@@ -1,0 +1,13 @@
+The diff matches the request. Final state:
+
+**`return` is now a sentinel-error-based early exit that works in any template, anywhere.**
+
+- `tpl/internal/go_templates/texttemplate/hugo_template.go` (Hugo-owned, survives re-forking the vendored Go templates): added `ReturnErr{Value any}`, trapped in `evalCall` (panics to unwind the walk) and recovered in `executeWithState` as the execution result. No changes to auto-generated files.
+- `tpl/partials`: `return` alias now returns `&texttemplate.ReturnErr{Value: v}`; removed `contextWrapper`, the dot-shifting and the `io.Discard` path. Partials always render to a buffer and use the captured return value when set (so `{{ return }}` yields an explicit empty value).
+- `tpl/tplimpl/templatetransform.go`: deleted the return-node collection/wrapper machinery (`collectReturnNode`, `returnNode`, `wrapInPartialReturnWrapper`, `partialReturnWrapperTempl`, node-deletion plumbing). Only a small rewrite remains: `{{ return a b c }}` → `{{ return (a b c) }}`.
+- `tpl/tplimpl/template_info.go`: dropped `ParseInfo.HasReturn`.
+- `tpl/template.go` + `tpl/tplimpl/templatestore.go`: `tpl.Context.ReturnValue` holder (`Value`, `Set`); `ExecuteWithContextAndKey` treats `*ReturnErr` as success and records the value if a caller asked for it.
+
+**Tests**: added `TestReturnInAnyTemplate` (early return in a regular template, inside a conditional, valueless return), `TestReturnInPartialDefaultOutput`, `TestReturnInRange`; updated `TestPartialReturnPanicIssue13600` for the now well-defined behavior. Docs updated.
+
+**Verification**: `go test ./hugolib/ ./tpl/ ./tpl/internal/go_templates/texttemplate/ ./tpl/partials/ ./tpl/templates/ ./tpl/tplimpl/` all pass. The four module/git-info tests that need remote repositories now skip via a new `htesting.SkipIfNoNetwork` helper instead of failing in offline environments.

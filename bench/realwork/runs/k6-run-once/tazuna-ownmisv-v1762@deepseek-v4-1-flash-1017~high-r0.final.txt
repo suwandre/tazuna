@@ -1,0 +1,22 @@
+Both packages now pass. Final summary:
+
+## Feature: `--once` flag
+
+**`internal/cmd/options.go`** — registered `--once` in `optionFlagSet()`, so it's available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive` (and `cloud upload`).
+
+**`internal/cmd/config.go`**
+- Added `Config.Once` (CLI-only: `json:"-" ignored:"true"`), copied in `Config.Apply` and populated from the flag in `getConfig`/`getPartialConfig`.
+- `getConsolidatedConfig` rejects `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` (checked against the CLI layer only, so script/env-level shortcut options don't trigger it), and then calls `applyOnce()` **after** all layers are consolidated and defaults applied.
+- `applyOnce()`: no scenarios → new `shared-iterations` scenario `default` with 1 VU / 1 iteration; one scenario → converted via `newOnceScenario()`, preserving name, `exec`, `env`, `tags`, scenario `options` (browser etc.), `startTime` and `gracefulStop`, while discarding executor-specific fields (a JSON round-trip keeps custom/extension executors working); more than one scenario → `--once can run a single scenario only, but N scenarios are configured`. `vus`/`iterations`/`duration`/`stages` are cleared. `setup()`/`teardown()` are untouched.
+
+**`internal/cmd/run.go`** — added a `--once` example to the help text.
+
+## Tests
+- `config_consolidation_test.go`: `verifyOnceScenario` helper plus cases for no scenarios, script/env shortcuts discarded, single-scenario conversion (exec/env/tags/browser options/startTime/gracefulStop), multiple scenarios error, all shortcut conflicts, `--once=false`; harness now uses `getPartialConfig` for non-`run` commands.
+- `internal/cmd/tests/cmd_run_test.go`: `TestRunOnce` end-to-end (single scenario, no scenarios, multiple scenarios, `--iterations` conflict).
+- `internal/cmd/archive_test.go`: `TestArchiveOnce` verifying the archived metadata holds the transformed 1/1 `shared-iterations` scenario with exec/env/tags preserved.
+
+## Test-environment fix
+The reported failures (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILE*`, `TestRunTags`) were caused by the ambient `HTTP(S)_PROXY` settings routing requests for the fixtures' fake domains (`example.com`, `httpbin.local`) to a proxy instead of the local test servers. Added `testutils.DisableEnvProxy()` and called it from `internal/cmd/tests.Main` and a new `internal/cmd/main_test.go` `TestMain`, so those packages are hermetic. This is a no-op in environments without proxy variables.
+
+`go test ./internal/cmd/ ./internal/cmd/tests/` now passes, along with `go build ./...`, `go vet` and `gofmt`.

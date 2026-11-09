@@ -1,0 +1,16 @@
+All green, and I confirmed the new plan test fails (panics on a nil `Importing`) without the fix.
+
+## Summary
+
+**Root cause:** `refactoring.FindImportStatements` deduplicated import blocks into an `addrs.Map[addrs.ConfigResource, ImportStatement]` — keyed by *configuration resource*, not by instance. Two `import` blocks targeting different instances of the same `for_each` resource collapsed to one entry, and the `existingResource.AbsToResource.Equal(toAddr)` check was always true (the map is keyed by that very address), so every block after the first was silently dropped. That's why the *first declared* block survived, and why single-instance resources were unaffected.
+
+**Fix** (`internal/refactoring/import_statement.go`):
+- `FindImportStatements` now returns an ordered `[]ImportStatement` (declaration order, a module's own blocks before its children's), so multiple blocks per resource can coexist.
+- Cross-module parent-overrides-child precedence is preserved, but only for blocks that actually collide: two blocks are now considered duplicates only when their `to` addresses can be statically resolved to the *same* instance (addresses resolved against their containing module with `UnkeyedInstanceShim`). If either address is dynamic (`for_each` on the import block), the previous first-wins behaviour is kept, since overlap can't be determined statically.
+- `internal/terraform/context_plan.go`: iterate the slice instead of `Map.Values()`.
+
+**Tests:**
+- `internal/refactoring/import_statement_test.go` + `testdata/import-statements/`: covers two blocks for different instances of one resource, a single-instance block, parent-overrides-child, and parent/child blocks targeting different instances of the same resource.
+- `TestContext2Plan_importForEachMultipleBlocks` in `internal/terraform/context_plan_import_test.go`: end-to-end reproduction of the report (two blocks importing `["a"]`/`["b"]`), asserting both instances are imported with the right IDs and planned as `NoOp` rather than one import + one create.
+
+Verified with `go test ./internal/refactoring/ ./internal/terraform/ ./internal/configs/` (all pass) and confirmed the new plan test fails without the fix.

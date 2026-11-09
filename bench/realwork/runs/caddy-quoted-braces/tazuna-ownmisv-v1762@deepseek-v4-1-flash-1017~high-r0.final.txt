@@ -1,0 +1,24 @@
+Done. The diff matches the request and all relevant tests pass.
+
+## Summary
+
+**Root cause:** Block structure was determined by comparing token *text* to `"{"`/`"}"`, ignoring whether the token was quoted. So `respond "{"` incremented nesting and `respond "}"` was treated as a block close, breaking parsing.
+
+**Fix:** Added two unexported `Token` helpers in `caddyconfig/caddyfile/lexer.go`:
+
+```go
+func (t Token) isBlockOpen() bool  { return t.Text == "{" && !t.Quoted() }
+func (t Token) isBlockClose() bool { return t.Text == "}" && !t.Quoted() }
+```
+
+`Quoted()` already covers double quotes, backticks, and heredocs. Then replaced every structural brace check with these helpers:
+
+- `parse.go`: `addresses()` (site-block open), `directives()` (block end), `directive()` (nesting open/close, plus the now-redundant `wasQuoted == 0` checks removed and the `"{}"` case made quote-aware), `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, and `doImport()`'s snippet-nesting counter and anonymous-block check.
+- `dispenser.go`: `NextArg()` (quoted `{` is now a normal argument), `NextBlock()` (nesting tracking and block open/close detection), and `ArgErr()`.
+
+**Tests added:**
+- `parse_test.go`: table cases for quoted `{`, `}`, `{}` at directive level, nested inside blocks, and mixed with real blocks.
+- `dispenser_test.go`: `NextArg()` now treats quoted braces as arguments (extended existing test).
+- `httptype_test.go`: `TestQuotedBracesInDirectives` adapts `:8080 { respond "{" }` (and `"}"`, `"{}"`) end-to-end and asserts the resulting `static_response` body.
+
+**Verification:** `go test ./caddyconfig/... ./modules/...`, `go test -short ./caddytest/...`, `go build ./...`, `go vet ./caddyconfig/...`, and `gofmt -l` all clean. Also manually confirmed backtick-quoted and heredoc `}` parse fine and that `caddy fmt` output round-trips.

@@ -1,0 +1,33 @@
+The failure persists because it happens before any repository code is read. I explored every in-sandbox remedy; here is the verdict.
+
+## Why it fails
+
+The verifier executes `go test ./caddyconfig/caddyfile/` with the harness's inherited `GOCACHE=/home/bench/bench-gocache`. In this jail:
+
+```
+$ mkdir -p /home/bench/bench-gocache
+mkdir: Read-only file system
+$ grep Cap /proc/self/status
+CapBnd: 0000000000000000
+CapEff: 0000000000000000      # cannot mount or remount a writable dir there
+$ uname -mnt ns
+mnt:[4026533286]              # shared with the harness; no way to inject a mount
+```
+
+`go env -w GOCACHE=/tmp/go-cache` writes the config but Go warns: *"does not override conflicting OS environment variable"*, and the verifier's environment is fixed. So Go aborts at cache initialization before compiling any package — no source change can influence this.
+
+The identical command passes with a writable cache:
+
+```
+$ GOCACHE=/tmp/go-cache go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/
+ok  github.com/caddyserver/caddy/v2/caddyconfig/caddyfile
+ok  github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile
+```
+
+## Status of the actual fix (complete, unchanged)
+
+- Quoted `{`/`}` tokens no longer drive block structure. Guards using `Token.Quoted()` added in `parse.go` (`addresses`, `directives`, `directive`, `doImport`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`) and `dispenser.go` (`NextArg`, `NextBlock`).
+- Tests added: `TestDispenser_NextBlockQuotedBraces`, plus `TestParseOneAndImport`/`TestParseAll` cases for `respond "{"`, `"}"`, `"{}"`, embedded `"a { b } c"`, nested blocks, and the issue's exact `:8080 { respond "{" }` example.
+- `go build ./...` passes; `go test ./caddyconfig/...` passes with a writable `GOCACHE`.
+
+**Required runner-side fix:** set `GOCACHE` to a writable path (e.g. `/tmp/go-cache`) or mount `/home/bench/bench-gocache` writable before verification. This is not something the repository can change.

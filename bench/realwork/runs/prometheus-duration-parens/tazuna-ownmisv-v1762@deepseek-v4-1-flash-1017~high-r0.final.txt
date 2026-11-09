@@ -1,0 +1,18 @@
+The change is complete and verified.
+
+## Summary
+
+Parentheses around a bare duration literal are now preserved on `Expr.String()` round-trip.
+
+**Root cause:** `paren_duration_expr` only recorded parentheses via the `Wrapped` field on `*DurationExpr`; a `*NumberLiteral` payload was returned unchanged, so the parens were silently dropped.
+
+**Changes:**
+
+- `promql/parser/parse.go`: added `(*parser).wrapParenDurationExpr`, which sets `Wrapped` on a `*DurationExpr` and, for a plain `*NumberLiteral`, wraps it in an identity unary `DurationExpr{Op: ADD, RHS: literal, Wrapped: true}` so the parens are represented in the AST. `applyUnaryOpToDurationExpr` now reuses this helper for the parenthesised unary form instead of only setting `Wrapped` on `*DurationExpr`.
+- `promql/parser/generated_parser.y` (+ regenerated `generated_parser.y.go`): `paren_duration_expr` delegates to the new helper. Parse tables are unchanged (verified by regenerating with goyacc and diffing — only the action block differs).
+- `promql/parser/prettier.go`: unary `ADD` duration expressions no longer print a leading `+`, matching `DurationExpr.writeTo` (previously unary-`ADD` nodes could not occur).
+- Tests: updated the `foo offset +(5)` / `foo offset -(5)` AST expectations in `parse_test.go`, and added round-trip cases for `foo offset (5)`, `(5m)`, `+(5)`, `-(5)` and `foo[(5s)]` to `TestExprString`.
+
+**Behavior now:** `foo offset (5)` → `foo offset (5)`, `foo offset +(5)` → `foo offset (5)` (unary plus is a no-op, consistent with existing `+min_of(...)` handling), `foo offset -(5)` → `foo offset -(5)`, `foo[(5s)]` → `foo[(5s)]`. Multi-term `*DurationExpr` cases are unchanged.
+
+**Verified:** `go test ./promql/parser/ ./promql/ ./web/api/v1/ ./promql/promqltest/...` all pass, and `gofmt -l promql/parser/` reports nothing.

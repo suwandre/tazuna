@@ -60,3 +60,4 @@
 {"task": "terraform-import-foreach", "harness": "tazuna-ownsubxa2-v581@deepseek-v4.1-flash-1017:max", "channels": ["local-blocked"]}
 {"task": "terraform-import-foreach", "harness": "tazuna-ownsubxtn-v708@deepseek-v4.1-flash-1017:max", "channels": ["local-blocked"]}
 {"task": "terraform-import-foreach", "harness": "tazuna-reviewed-v662@deepseek-v4.1-flash-1017:max", "channels": ["local-blocked", "peer-blocked"]}
+{"task": "caddy-quoted-braces", "harness": "tazuna-ownsubx-v1761@deepseek-v4.1-flash-1017:high", "channels": ["local"]}
