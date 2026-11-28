@@ -1,0 +1,12 @@
+{"setup": "tazuna 0.1.235 own loop", "result": {"peak_rss_mb": 6.1, "peak_rss_by_process_mb": {"tazuna main": 6.1}, "cpu_s": 0, "wall_s": 0.3, "fixed": false, "turns": null, "cost_usd": null}}
+{"setup": "tazuna 0.1.235 on the claude CLI 2.1.332", "result": {"peak_rss_mb": 246.2, "peak_rss_by_process_mb": {"claude": 234.3, "tazuna main": 7.7, "tazuna mcp": 6.5}, "cpu_s": 2.0, "wall_s": 17.3, "fixed": true, "turns": 8, "cost_usd": 0.001833}}
+{"setup": "pi 1.7.0", "result": {"peak_rss_mb": 115.7, "peak_rss_by_process_mb": {"node": 115.7}, "cpu_s": 0, "wall_s": 3.6, "fixed": true, "turns": null, "cost_usd": null}}
+{"setup": "opencode v2.4.2", "result": {"peak_rss_mb": 556.9, "peak_rss_by_process_mb": {"opencode": 471.9}, "cpu_s": 4.0, "wall_s": 13.2, "fixed": false, "turns": null, "cost_usd": null}}
+{"setup": "omp omp/19.2.1", "result": {"peak_rss_mb": 329.3, "peak_rss_by_process_mb": {"omp": 329.3}, "cpu_s": 2.0, "wall_s": 4.1, "fixed": true, "turns": null, "cost_usd": null}}
+{"setup": "tazuna 0.1.235 own loop", "result": {"peak_rss_mb": 5.9, "peak_rss_by_process_mb": {"tazuna main": 5.9}, "cpu_s": 0, "wall_s": 0.3, "fixed": false, "turns": null, "cost_usd": null}}
+{"setup": "tazuna 0.1.235 on the claude CLI 2.1.332", "result": {"peak_rss_mb": 250.2, "peak_rss_by_process_mb": {"claude": 237.9, "tazuna main": 7.6, "tazuna mcp": 6.4}, "cpu_s": 1.0, "wall_s": 4.7, "fixed": true, "turns": 3, "cost_usd": 0.000492}}
+{"setup": "pi 1.7.0", "result": {"peak_rss_mb": 115.1, "peak_rss_by_process_mb": {"node": 115.1}, "cpu_s": 0, "wall_s": 2.3, "fixed": true, "turns": null, "cost_usd": null}}
+{"setup": "opencode v2.4.2", "result": {"peak_rss_mb": 507.9, "peak_rss_by_process_mb": {"opencode": 422.7}, "cpu_s": 4.0, "wall_s": 44.8, "fixed": true, "turns": null, "cost_usd": null}}
+{"setup": "omp omp/19.2.1", "result": {"peak_rss_mb": 302.4, "peak_rss_by_process_mb": {"omp": 302.4}, "cpu_s": 1.0, "wall_s": 5.2, "fixed": true, "turns": null, "cost_usd": null}}
+{"setup": "tazuna 0.1.235 own loop (price set)", "result": {"peak_rss_mb": 16.6, "peak_rss_by_process_mb": {"tazuna engine": 9.5, "tazuna main": 7.2}, "cpu_s": 0, "wall_s": 4.2, "fixed": true, "turns": 4, "cost_usd": 0.000952}}
+{"setup": "tazuna 0.1.235 own loop (price set)", "result": {"peak_rss_mb": 17.3, "peak_rss_by_process_mb": {"tazuna engine": 9.5, "tazuna main": 7.7}, "cpu_s": 0, "wall_s": 7.0, "fixed": true, "turns": 5, "cost_usd": 0.001426}}
