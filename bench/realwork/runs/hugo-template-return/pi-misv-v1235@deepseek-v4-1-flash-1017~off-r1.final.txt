@@ -1,0 +1,27 @@
+Good. Final summary of the change.
+
+## Summary
+
+`return` is now a real template function returning a sentinel that the template engine traps, replacing the AST-wrapping hack. It works in **any** template, anywhere, any number of times.
+
+### Engine (`tpl/internal/go_templates/texttemplate/hugo_template.go`)
+- New `ReturnErr` sentinel (carrying the optional value) and `walkReturn` panic value.
+- `evalCall`: when a function returns `*ReturnErr`, panic with `walkReturn` — propagating through `if`/`with`/`range` bodies and unrolling the output.
+- `executeWithState` traps it and returns `(value, returned, err)`; for top-level templates a new `executeWithStateNoReturn` discards the value but still *stops rendering* (early exit).
+- `Executer` gained `ExecuteWithContextAndReturn`.
+
+### Partials (`tpl/partials`)
+- `Namespace.Return(args ...any) *ReturnErr`, registered as `return`.
+- `doInclude` no longer wraps the context in a `contextWrapper`, no longer discards output; it returns the trap value if the `return` was reached, otherwise the rendered output.
+
+### Transform (`tpl/tplimpl`)
+- Removed `partialReturnWrapperTempl`, `partialReturnWrapper`, `wrapInPartialReturnWrapper`, and the `(bool, error)` node-deletion plumbing.
+- `collectReturn` now just flags `ParseInfo.HasReturn` (partials) and groups the remaining words into a pipeline, so `{{ return add . 42 }}` keeps working.
+
+### Docs
+`functions/go-template/return.md` rewritten for early returns/multiple returns; `Include.md`/`IncludeCached.md` examples updated.
+
+### Tests added
+`TestPartialWithEarlyReturn`, `TestPartialReturnInsideRangeAndWith`, `TestPartialReturnNested`, `TestPartialWithUnreachedReturn`, `TestReturnEarlyInRegularTemplate`, `TestReturnEarlyInRegularTemplateInsideRange` (hugolib). `TestPartialReturnPanicIssue13600`'s expected error message was updated since the return value is now evaluated in the partial's own context.
+
+All `./tpl/...` and `./hugolib/...` tests pass except pre-existing network-dependent failures (`TestVimeoShortcode`, `TestGitInfoFromGitModule*`, `TestModulePrivateRepo`), which also fail on a clean checkout.

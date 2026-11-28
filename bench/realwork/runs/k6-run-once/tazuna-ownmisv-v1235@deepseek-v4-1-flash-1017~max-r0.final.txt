@@ -1,0 +1,27 @@
+I've implemented the `--once` flag and verified it. Summary of the change:
+
+## What changed
+
+**Flag wiring**
+- `internal/cmd/options.go`: added the `--once` bool flag to `optionFlagSet()`, so it is available to `k6 run`, `k6 archive`, `k6 cloud run` (both cloud and `--local-execution` modes) and `k6 cloud upload`.
+- `internal/cmd/config.go`: added `Once null.Bool` to `Config` (with `K6_ONCE` env support, `json:"-"` so it isn't persisted in config files), merged it in `Config.Apply`, and read it in `getConfig`/`getPartialConfig`.
+- `internal/cmd/cloud_run.go`: propagates `Once` for `k6 cloud run --local-execution`.
+- `internal/cmd/run.go`: added a `--once` example to the run help.
+
+**Execution-mode logic** (`internal/cmd/once.go`)
+- `getOnceConfig`: validates that `--once` isn't combined with any execution shortcut flag (`--vus`, `--duration`, `--iterations`, `--stage`) and gives the error an `InvalidConfig` exit code.
+- `applyOnce`: applied in `getConsolidatedConfig` *after* configuration consolidation. It:
+  - errors with `--once can run a single scenario only` when more than one scenario exists;
+  - preserves the scenario name, `exec`, scenario `env`, `tags` and scenario `options` (e.g. browser config);
+  - replaces the executor with `shared-iterations` and 1 VU / 1 iteration, discarding executor-specific fields;
+  - clears top-level `vus`, `iterations`, `duration` and `stages`.
+  - With no scenarios it creates a `default` shared-iterations scenario, so `default()` runs once.
+
+## Tests
+- `internal/cmd/once_test.go`: unit tests for `getOnceConfig` (all shortcut conflicts, `--once=false`), `applyOnce` (no/single/multiple scenarios, preservation and discarding of fields), and the cloud local-execution config wiring.
+- `internal/cmd/config_consolidation_test.go`: cases for `--once` across `run`, `archive` and `cloud run`, including scenario preservation, env var `K6_ONCE`, multiple scenarios and each shortcut conflict.
+- `internal/cmd/config_test.go`: `Config` env/Apply coverage for `Once`.
+- `internal/cmd/tests/cmd_run_test.go`: end-to-end `k6 run --once` tests (no scenarios with setup/teardown, single scenario with preserved exec/env/tags and thresholds, multiple scenarios, shortcut conflicts).
+- `internal/cmd/archive_test.go`: verifies `k6 archive --once` stores the transformed `shared-iterations` 1/1 scenario with `exec`, `env`, `tags` and browser options preserved.
+
+Verification: `go build ./...`, `go vet ./internal/cmd/...`, `gofmt`, `go test ./internal/cmd/`, `go test ./lib/executor/`, and the relevant `internal/cmd/tests` runs pass. The only failures (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`) are pre-existing on the base commit and reproduce there.

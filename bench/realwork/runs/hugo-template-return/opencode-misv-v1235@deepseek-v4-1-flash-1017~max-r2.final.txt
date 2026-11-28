@@ -1,0 +1,22 @@
+Implemented the `return` improvements.
+
+### What changed
+
+- Replaced the partial-only template rewriting with a sentinel `texttemplate.ErrValue` trapped directly in template execution.
+- `return` now works in all templates, including early returns inside conditionals and loops.
+- Multiple `return` statements are now safe: the first one actually executed wins.
+- Returns inside nested `{{ template }}` invocations stop only that nested template.
+- Partial return values are captured cleanly and preserve falsy values like `false`, `0`, and `""`.
+- Removed `HasReturn`, `contextWrapper`, and the partial return template transformation.
+- Moved the `return` function registration to the `templates` namespace.
+- Updated documentation and added integration tests for regular templates, conditionals, nested templates, and partial branch returns.
+
+### Tests
+
+Passed:
+
+- `go test ./tpl/internal/go_templates/texttemplate ./tpl/partials ./tpl/templates`
+- Relevant `hugolib` return/partial tests
+- `go test ./... -run '^$'` for full repository compilation
+
+The full `tpl/tplimpl` package still hits `TestVimeoShortcode` due blocked network access; the same failure occurs on the unmodified base commit.

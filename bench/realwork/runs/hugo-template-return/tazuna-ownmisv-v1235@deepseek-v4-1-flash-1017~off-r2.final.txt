@@ -1,0 +1,30 @@
+The `return` keyword now works in any template, at any position, and the template-rewriting hack is gone.
+
+## What changed
+
+**Template execution (Hugo's Go fork)** — `tpl/internal/go_templates/texttemplate/`
+- New `hugo_return.go`: a `ReturnErr` value (an `error`), plus `ReturnErrOf`/`ReturnValue` for unwrapping.
+- `state.returnErr`: set in `evalCall` when a called func returns a `*ReturnErr`, propagated to the caller in `executeWithState`.
+- `exec.go`: eight small `if s.returnErr != nil { return }` guards in `walk`, `walkIfOrWith`, `walkRange`, `walkTemplate`, `evalPipeline` — each marked `// Added for Hugo.` to keep the fork diff mechanical and easy to keep in sync.
+
+**Transform** — `tpl/tplimpl/templatetransform.go`
+- Deleted the `partialReturnWrapper` template, `wrapInPartialReturnWrapper`, and the `returnNode` plumbing.
+- `collectReturnNode` now only records `HasReturn` and rewrites `{{ return add . 42 }}` → `{{ return (add . 42) }}`, so the piped expression still evaluates as before.
+
+**Partials** — `tpl/partials`
+- Dropped `contextWrapper`/`Set`; the returned value now comes from the trapped error.
+- `return` moved out of the `partials` namespace into a new `tpl/tplreturn` package.
+
+**Page rendering** — `hugolib/site.go` treats a return as end-of-template, not a build failure; exposed as `tpl.IsReturnErr`.
+
+## Verification
+
+`go test` passes for `texttemplate`, `partials`, `templates`, `tplimplinit`, `tplreturn`, `collections`, and the `Partial|Return|Decorator|Shortcode` subset of `hugolib`. gofmt and vet are clean.
+
+Three failures in the wider suite are **pre-existing** — I confirmed each fails identically on the base commit with my changes stashed: `TestVimeoShortcode` (network), and `TestModulePrivateRepo` plus three `TestGitInfoFromGitModule*` (git/network).
+
+New tests cover early return from a regular template, from inside `if` and `range`, returning values from partials, and the too-many-args error. Docs were updated and I verified the examples' behaviour directly.
+
+## One deliberate behaviour change
+
+`TestPartialReturnPanicIssue13600` asserted that `{{ return (delimit . ", ") | string }}` reports the *downstream* `string` error. That was an artifact of the old code deleting the `return` token from the tree. `return` is now a real call, so the `delimit` failure surfaces first. I updated the test to assert a clear error and noted why. This is worth a second opinion if you consider the old precedence contractual.

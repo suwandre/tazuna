@@ -1,0 +1,13 @@
+The diff matches the request: quoted `{` / `}` are now treated as literal text everywhere block structure is determined, while unquoted braces keep their existing meaning.
+
+**What changed**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers that require the token to be unquoted (double quotes, backticks, heredocs all count as quoted).
+- `caddyconfig/caddyfile/parse.go`: all block-structure decisions now use those helpers — server-block address termination, `directives()`, `directive()` nesting/`Unexpected '}'` checks, `openCurlyBrace`/`closeCurlyBrace`, snippet/named-route `blockTokens()`, import-block `doImport` nesting and anonymous-block detection. The "site address cannot end with a curly brace" hint is skipped for quoted addresses, since a quoted brace is intentional.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg` (a quoted `{` is now a valid argument), `NextBlock` (opening/closing/nesting), and `ArgErr` use the same helpers, so `Dispenser`-based unmarshalers such as `respond` work correctly.
+
+**Tests added**
+- `parse_test.go`: quoted `{`/`}` as directive args, inside nested blocks, as `respond` args, and two server blocks where one body is `"{"` and the other `"}"` (block boundaries stay intact).
+- `dispenser_test.go`: `TestDispenser_QuotedCurlyBraces` covers `RemainingArgs`, `NextBlock` nesting with quoted braces in a block body, empty-block behavior, and `NextArg` returning a quoted `{`.
+- `httpcaddyfile/httptype_test.go`: `TestQuotedCurlyBraces` adapts `:8080 { respond "{" handle /foo* { respond "}" } }` and verifies the generated JSON contains `"body":"{"`, `"body":"}"` and the `handle` matcher.
+
+**Verification**: `go build ./...`, `go vet ./caddyconfig/...`, `go test -race -short ./caddyconfig/...` all pass, and the original failing input now adapts to `{"body":"{","handler":"static_response"}`.

@@ -1,0 +1,27 @@
+All tests pass after clearing the cache (the earlier failure was a transient disk-quota error while writing the test cache). Final state:
+
+## Summary
+
+**Root cause:** brace handling was based purely on token text (`d.Val() == "{"`), ignoring whether the token was quoted. So a quoted `"{"` was treated as a block opening and rejected as an argument, causing `respond "{"` to fail with *"wrong argument count or unexpected line ending after 'respond'"*.
+
+**Fix** — in `caddyconfig/caddyfile/`:
+
+- **`dispenser.go`**: added two helpers, `isBlockOpening()` and `isBlockClosing()`, that return true only for braces that are *not* quoted (`Token.Quoted()`). All structural brace checks now use them:
+  - `NextArg` (this was the direct cause of `respond "{"` failing)
+  - `NextBlock` (nesting tracking)
+  - `ArgErr`
+- **`parse.go`**: replaced textual brace comparisons with the same helpers in `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and the anonymous-block import check. Also made the snippet-detection switch in `doImport` skip quoted braces. Removed now-redundant `wasQuoted == 0` checks.
+
+**Tests added** (all verified to fail before the fix and pass after):
+
+- `caddyconfig/caddyfile/dispenser_test.go`: `TestDispenser_QuotedBracesAreArgs`, `TestDispenser_QuotedBracesDoNotCloseBlock`
+- `caddyconfig/caddyfile/parse_test.go`: `TestParseQuotedBraces`, `TestParseQuotedClosingBraceDoesNotEndBlock`
+- `caddyconfig/httpcaddyfile/builtins_test.go`: `TestQuotedBraces` — end-to-end adaptation, including the exact Caddyfile from the report
+
+`go build ./...` and `go test -race -short ./caddyconfig/... ./caddytest/... ./modules/...` are clean. `golangci-lint` isn't installed in this environment, so I couldn't run that gate.
+
+Two notes:
+- I found existing tests (`dir1 "{" a b "}"`, `dir1 "{}"`) that intentionally relied on quoted braces being inert — a good signal this fix matches intended semantics, and they still pass.
+- `git diff` at the end hit a `Disk quota exceeded` error on writing `.git/index.lock` (the tmpfs is ~73–80% full). That's an environment/filesystem issue, not a problem with the change; the working tree files are intact and tests pass. You may want to free space before committing.
+
+Since real Caddyfiles and downstream modules call `NextArg`/`NextBlock`, this is a parsing behavior change—worth a changelog note.

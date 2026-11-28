@@ -197,6 +197,20 @@ def candidates(task_name):
         if r:
             final = f.with_suffix(".final.txt")
             cands.append(dict(harness=h, run=int(run), diff=f.read_text(), r=r, final=final.read_text() if final.exists() else ""))
+    # JUDGE_PARTIAL=1: a run that ended without a result row (its time limit) is judged too, from the work it left
+    # (<stem>.diff.partial), in the same pool: leaving it out flattered the harnesses that time out (2026-11-28, the own-loop
+    # round at three efforts). Only where the run has no result and no saved diff (a re-run that finished replaces it).
+    if os.environ.get("JUDGE_PARTIAL"):
+        finished = {(r["harness"], r["run"]) for r in map(json.loads, RESULTS.read_text().splitlines()) if r["task"] == task_name}
+        for f in sorted((RUNS / task_name).glob("*.diff.partial")):
+            stem = f.name[:-len(".diff.partial")].replace("~", ":")
+            h, run = stem.rsplit("-r", 1)
+            if only and h not in only and stem not in only:
+                continue
+            if (h, int(run)) in finished or f.with_name(f.name[:-len(".partial")]).exists() or stem in skip \
+                    or ((task_name, h) in bad and h not in lifted):
+                continue
+            cands.append(dict(harness=h, run=int(run), diff=f.read_text(), r={"partial": True}, final="", partial=True))
     return cands
 
 
@@ -231,7 +245,8 @@ def judge_task(task_name, model, effort, passes):
             c = cands[i]
             diff = c["diff"] if len(c["diff"]) <= MAX_DIFF else c["diff"][:MAX_DIFF] + "\n[diff truncated]"
             reg = c["r"].get("regress")
-            facts = f"hidden PR tests {c['r']['passed']}/{c['r']['total']}" + ("" if reg is None else (", package suite FAILED" if reg else ", package suite passed"))
+            facts = (f"unfinished: stopped at the run's time limit ({int(os.environ.get('BENCH_TIMEOUT', 5400)) // 60} min); "
+                     "hidden tests not run") if c.get("partial") else f"hidden PR tests {c['r']['passed']}/{c['r']['total']}" + ("" if reg is None else (", package suite FAILED" if reg else ", package suite passed"))
             parts.append(f"# Candidate {cid} ({facts})\n```diff\n{diff or '(no changes)'}\n```")
         verdict = ask_judge("\n\n".join(parts), model, effort)
         for cid, i in ids.items():
@@ -242,7 +257,7 @@ def judge_task(task_name, model, effort, passes):
         if not scores[i]:
             continue
         avg = {k: statistics.mean(s[k] for s in scores[i]) for k in (DIMS_ANSWER if answer_kind(task) else DIMS) + ["overall"] if all(k in s for s in scores[i])}
-        rows.append(dict(task=task_name, harness=c["harness"], run=c["run"], judge=model, effort=effort,
+        rows.append(dict(task=task_name, harness=c["harness"], run=c["run"], judge=model, effort=effort, **({"partial": True} if c.get("partial") else {}),
                          passes=len(scores[i]), notes=[s.get("note", "") for s in scores[i]], **avg))
     return rows
 
@@ -294,7 +309,12 @@ def main():
     todo = [t for t in sorted(p.name for p in RUNS.iterdir() if p.is_dir()) if t not in done and (not tasks or t in tasks)]
     todo = [t for t in todo if candidates(t)]
     print(f"{len(todo)} tasks x {a.passes} passes = {len(todo) * a.passes} judge calls ({a.model} {a.effort})", flush=True)
-    if a.dry_run:
+    if a.dry_run:  # and each pool's size per harness (finished runs + unfinished ones under JUDGE_PARTIAL)
+        from collections import Counter
+        for t in todo:
+            cs = candidates(t)
+            print(f"  {t}: " + ", ".join(f"{h} {n}" + (f" ({p} unfinished)" if (p := sum(1 for c in cs if c['harness'] == h and c.get('partial'))) else "")
+                                         for h, n in sorted(Counter(c["harness"] for c in cs).items())), flush=True)
         return
     with ThreadPoolExecutor(6) as ex:
         list(ex.map(one, todo))

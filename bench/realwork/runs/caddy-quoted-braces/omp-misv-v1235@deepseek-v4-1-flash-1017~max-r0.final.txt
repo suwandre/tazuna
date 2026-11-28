@@ -1,0 +1,8 @@
+Quoted braces no longer participate in block structure:
+
+- `parse.go`: address parsing, directive nesting, `blockTokens`, import snippet tracking, and brace assertions now require unquoted `{`/`}`.
+- `dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr` ignore quoted braces.
+- Added regression tests for `respond "{"`, `"}"`, `"{}"`, nested blocks, multiple server blocks, and imported snippets containing quoted braces.
+- Added an HTTP adapter test covering the exact `:8080 { respond "{" }` case.
+
+Verified: `go test ./caddyconfig/caddyfile ./caddyconfig/httpcaddyfile` — pass.

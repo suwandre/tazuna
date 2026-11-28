@@ -1,0 +1,11 @@
+Done. Summary of the fix:
+
+**Root cause:** block structure was inferred by comparing a token's *text* to `"{"` / `"}"`, so a quoted `"{"` or `"}"` (or backtick/heredoc content) was treated as a real brace by the parser and dispenser. That made `respond "{"` swallow the enclosing server block's closing brace and made `respond "}"` a hard parse error.
+
+**Changes** (`caddyconfig/caddyfile`):
+- `dispenser.go`: added unexported `isOpenCurlyBrace()`, `isCloseCurlyBrace()`, and `isTokenQuoted()` helpers (based on `Token.Quoted()`), and used them in `NextArg`, `NextBlock`, and `ArgErr` so quoted braces are ordinary arguments and never change nesting.
+- `parse.go`: used the same helpers in `addresses`, `directives`, `directive` (also dropping the now-redundant `wasQuoted == 0` checks), `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, the import snippet-nesting tracker, and the anonymous-import-block check. The "address ends with `{`" hint now also ignores quoted tokens.
+- `dispenser_test.go`: new `TestDispenser_QuotedBraces` covering quoted/backtick braces as args, quoted `{` not opening a block, quoted braces not changing nesting, and `ArgErr` not misreporting them as block openers.
+- `parse_test.go`: new table cases in `TestParseOneAndImport` plus a `TestQuotedBraces` table covering the reported case, adjacent server blocks after `respond "{"`, `respond "}"`, `"{}"`, backticked braces, nested blocks, JSON values, and a snippet containing `respond "{"` imported elsewhere.
+
+**Verification:** `gofmt -l` clean, `go vet`, `go build ./...`, and `go test -race -short ./caddyconfig/...` all pass. `./caddytest/integration/...` has pre-existing failures in `TestProxyProtocol*` which reproduce identically with my changes stashed.

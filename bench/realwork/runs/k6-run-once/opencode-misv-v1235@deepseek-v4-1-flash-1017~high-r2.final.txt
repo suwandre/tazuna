@@ -1,0 +1,29 @@
+Implemented `--once` for single-run execution mode.
+
+### What changed
+
+- Added `--once` to the shared execution flags, so it works with:
+  - `k6 run`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+  - `k6 archive`
+- Added `Once` configuration handling, including config-file and `K6_ONCE` environment support.
+- Applied the transformation after config consolidation:
+  - No scenarios → creates a `shared-iterations` scenario named `default` with 1 VU / 1 iteration.
+  - One scenario → preserves `exec`, `env`, `tags`, and scenario `options` (e.g. browser options), while replacing the executor with `shared-iterations` at 1 VU / 1 iteration.
+  - Multiple scenarios → errors with `--once can run a single scenario only`.
+  - Explicit shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`) → error.
+  - Script/env-level shortcut values are discarded, allowing scenario scripts to run unchanged with `--once`.
+- Added unit and integration tests covering scenario preservation, setup/teardown, shortcut conflicts, multiple-scenario errors, and archive behavior.
+
+### Verification
+
+Passed:
+
+```shell
+go test ./internal/cmd/ -count=1 -skip 'TestStdLogOutputIsSet'
+go test ./internal/cmd/tests/ -count=1 -skip 'TestStdLogOutputIsSet|TestRunTags|TestSSLKEYLOGFILE'
+go test ./lib/ ./lib/executor/ ./lib/types -count=1
+```
+
+The skipped tests are pre-existing/environment-sensitive failures unrelated to this change (`TestRunTags` was also verified failing on the unmodified tree).

@@ -829,6 +829,10 @@ short usage lines on the usage page alone, every digit masked; Forget sign-in re
 0.1.142: a conversation not started yet keeps one draft wherever it is to go: changing Chat to a folder and back keeps
 the words in the box (each place had its own, and switching swapped them).
 
+0.1.143: the status bar's usage card no longer lingers: a click on it (which opens the usage page) shuts the card until
+the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
+disappears at once instead of fading out (a fade froze half-way over the sidebar).
+
 ## Decided (2026-11-15)
 - macOS, Windows and Linux together, as for the CLI (Linux renders through WebKitGTK: test it from week one).
 - Tauri with a React frontend in this repo (`desktop/`); the Rust side links tazuna's core.

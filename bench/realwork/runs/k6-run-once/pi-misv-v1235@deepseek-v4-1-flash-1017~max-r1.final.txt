@@ -1,0 +1,16 @@
+Implemented `--once` for `k6 run`, `k6 archive`, and `k6 cloud run`.
+
+### Changes
+- Added the `--once` flag with conflict validation against `--vus`, `--iterations`, `--duration`, and `--stage`.
+- Added post-consolidation scenario transformation to a `shared-iterations` executor with `1 VU / 1 iteration`.
+- Preserves scenario name, `exec`, `env`, `tags`, and scenario options such as browser settings.
+- Discards old executors and shortcut fields.
+- Errors with `--once can run a single scenario only` for multiple scenarios.
+- Ensures archives and cloud runs serialize the transformed scenario.
+- `setup()` and `teardown()` continue to run normally.
+
+### Tests added
+- `lib/executor/execution_config_shortcuts_once_local_test.go`
+- `internal/cmd/tests/cmd_run_once_local_test.go`
+
+Relevant tests pass, including race-enabled once tests. The full `internal/cmd` suite still has an unrelated network-dependent failure because external access to `example.com` is blocked in this environment.

@@ -1,0 +1,39 @@
+Done. Here's a summary of the changes.
+
+## Summary
+
+Reworked `return` from a parse-tree-rewriting hack into a real template function backed by a sentinel error that the template executor traps.
+
+### Template execution (`tpl/internal/go_templates/texttemplate`)
+- **`return.go`** (new): `ReturnError{Result any}` sentinel, an internal `returnPanic` used to unwind, and a `RetState` describing whether/with what a template returned.
+- **`hugo_template.go`**:
+  - `Executer.ExecuteWithContext` now also returns `*RetState`.
+  - In `evalCall`, a `*ReturnError` from a function is no longer treated as a template error; it's converted into an unwind (`handleReturn`).
+  - `executeWithState` recovers the return at the template boundary and records it in `state.retState` — so a `return` simply terminates *that* template and yields the value, instead of being a global panic.
+  - `try` no longer swallows a `return`.
+
+### `return` function (`tpl/partials`)
+- `Namespace.Return(args ...any) (any, error)` returns `&texttemplate.ReturnError{Result: ...}`.
+- `doInclude` no longer wraps context in a `contextWrapper` or uses `io.Discard`; it just reads `RetState.Result` after execution.
+
+### Template store (`tpl/tplimpl`)
+- Added `ExecuteWithContextAndKeyWithReturn`; `ExecuteWithContextAndKey` delegates and discards the state.
+
+### Transformations (`tpl/tplimpl/templatetransform.go`)
+- Removed the `partialReturnWrapper` machinery, `collectReturnNode`, `applyTransformationsAndSetReturnWrapper`, and the `contextWrapper`-driven rewriting.
+- Kept a tiny `handleReturn` transform that only rewrites the historical no-parens syntax, e.g. `{{ return add . 42 }}` → `{{ return (add . 42) }}`.
+- Simplified `applyTransformations` to return just `error`.
+
+### Behavior changes
+- `return` now works in **any** template (not just partials), and can appear **anywhere** — early returns inside `if`/`with`/`range` are honored; content after the `return` is not rendered.
+- A `return` inside a `range` terminates the whole template (including in partials).
+- `{{ return X | Y }}` no longer applies `Y` to the returned value (return happens first); one affected test was updated to match.
+
+### Docs
+- Rewrote `docs/content/en/functions/go-template/return.md` to drop the old "partials only / must be last / executes first occurrence regardless of position" caveats.
+
+### Tests
+- Added `TestReturnEarly` (early return, conditionals, return-in-range, nesting) and `TestReturnInNonPartialTemplate` in `hugolib/template_test.go`.
+- Updated the existing `Executer` test call and one templates test for the new semantics.
+
+`go build ./...` and `go vet ./tpl/...` are clean, and all `tpl/...` tests pass except the pre-existing `TestVimeoShortcode` (which fails identically on the untouched base — unrelated to this change).

@@ -1,0 +1,22 @@
+Implemented the `--once` flag. Summary of the changes:
+
+## Core transformation — `lib/executor/execution_config_shortcuts.go`
+- New `DeriveScenarioForSingleRun(opts)`:
+  - **No scenarios** → single `default` `shared-iterations` scenario with 1 VU / 1 iteration.
+  - **One scenario** → replaces the executor with `shared-iterations` (1 VU, 1 iteration) while preserving `exec`, `env`, `tags`, scenario `options` (e.g. browser), `startTime`, `gracefulStop`, and the scenario name. Executor-specific fields (`vus`, `iterations`, `duration`, `stages`, `rate`, …) are discarded.
+  - **Multiple scenarios** → error: `--once can run a single scenario only, but 2 scenarios are configured: a, b` (sorted names).
+- Uses a small `baseConfigProvider` interface (implemented via the embedded `BaseConfig` in `lib/executor/base_config.go`) so metadata is copied without a type switch.
+
+## Wiring — `internal/cmd/`
+- `options.go`: added the `--once` bool flag, plus `getOnceFlag`/`validateOnceFlag`, which rejects combining it with `--iterations`, `--duration` or `--stage` (`InvalidConfig` exit code).
+- `run.go`, `cloud_run.go`, `archive.go`: registered the flag (via `optionFlagSet`) and added `PreRunE` validation + examples. `--vus` is rejected later, since it's a config seed and can't be distinguished from defaults at parse time.
+- `test_load.go`: after config consolidation, when `--once` is set: reject an explicit CLI `--vus`, strip shortcut options (`Config.OmitExecutionShortcuts`), and derive via the new `deriveAndValidateSingleRunConfig`. The derived scenario is also written into the consolidated config so `k6 archive` and `k6 cloud run` (including `--local-execution`) persist and send the 1/1 scenario.
+- `config.go`: added `OmitExecutionShortcuts()` (keeps scenarios) and `deriveAndValidateSingleRunConfig()`.
+
+## Tests
+- `lib/executor/execution_config_shortcuts_test.go` (new): all six executor types, metadata preservation, no/empty/multiple scenarios.
+- `internal/cmd/config_test.go`: `TestValidateOnceFlag`, `TestConfigOmitExecutionShortcuts`, `TestDeriveAndValidateSingleRunConfig`.
+- `internal/cmd/tests/cmd_run_test.go`: `TestRunOnce` — no scenarios (with `setup`/`teardown`), single long-running scenario actually stopping after 1 iteration with a custom `exec`, multiple-scenario error, shortcut-flag conflicts, and archive metadata.
+- `internal/cmd/tests/cmd_cloud_run_test.go`: `TestCloudRunOnce` — verifies the uploaded archive carries the 1/1 `shared-iterations` scenario.
+
+All relevant packages pass with `-race`; the only failing tests in `./internal/cmd{,/tests}` (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`) fail identically on the pristine tree (sandbox network restrictions).

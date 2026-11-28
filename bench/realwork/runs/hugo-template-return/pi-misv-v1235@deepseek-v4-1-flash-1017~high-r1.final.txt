@@ -1,0 +1,23 @@
+Implemented improved `return` handling.
+
+### Changes
+- Added a `ReturnErr` sentinel in `texttemplate`, trapped during template execution.
+- `return` now works in all templates, including regular layouts, shortcodes, and render hooks.
+- Multiple `return` statements are supported; execution stops at the first one reached.
+- Early returns now work inside `if`, `with`, and `range`.
+- Removed the old partial return wrapper/context rewriting and `HasReturn` parse-info plumbing.
+- Partial returns are captured from the sentinel value, including falsy values and explicit `nil`.
+- Preserved existing unparenthesized syntax such as `{{ return add . 42 }}` and `{{ return math.ModBool . 2 }}`.
+- Updated return/partial documentation and tests.
+
+### Validation
+Relevant tests pass:
+
+```bash
+go test ./tpl/internal/go_templates/texttemplate ./tpl/partials ./tpl/templates -count=1
+go test ./tpl/tplimpl -run 'Return|Go18|Partial|Decorator' -count=1
+go test ./hugolib -run 'Return|Partial' -count=1
+go vet ./tpl/internal/go_templates/texttemplate ./tpl/partials ./tpl/tplimpl ./tpl/templates
+```
+
+The full `tpl/tplimpl` suite still has the pre-existing `TestVimeoShortcode` hash failure, which also fails on the clean base tree.

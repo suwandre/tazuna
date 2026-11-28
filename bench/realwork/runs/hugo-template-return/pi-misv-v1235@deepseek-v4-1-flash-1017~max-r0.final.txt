@@ -1,0 +1,19 @@
+Implemented improved `return` handling.
+
+Summary of changes:
+- Added a `ReturnErr` sentinel carrying an optional value, trapped during template execution.
+- `return` now works:
+  - In regular templates, shortcodes, and partials.
+  - Anywhere in a template, including inside conditionals and ranges.
+  - As an early return, stopping execution immediately.
+- Partial return values are captured without rewriting the template AST.
+- Preserved existing `{{ return add . 42 }}`-style syntax.
+- Removed the old return-node transformation, `contextWrapper`, and `ParseInfo.HasReturn`.
+- Removed the “last command / partial only” limitations from the docs.
+- Added integration tests covering regular templates, shortcodes, nested template invocations, early partial returns, and valueless returns.
+
+Validation:
+- `go test ./tpl/... -skip 'TestVimeoShortcode' -count=1`
+- `go test ./hugolib -skip 'TestModulePrivateRepo|TestGitInfoFromGitModule' -count=1`
+
+The skipped tests require external network access, which is blocked in this environment.

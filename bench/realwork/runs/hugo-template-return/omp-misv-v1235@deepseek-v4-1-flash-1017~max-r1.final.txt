@@ -1,0 +1,19 @@
+Implemented early `return` support for all templates.
+
+**Changes**
+- Added `ReturnError` sentinel and `ReturnValue` capture to `texttemplate`; `executeWithState` traps it at the template execution boundary.
+- Preserved keyword-style syntax: `{{ return add . 42 }}`, `{{ return $v }}`, and bare `{{ return }}` all work.
+- `return` now exits immediately from conditionals, loops, and regular templates, not just partials.
+- Isolated nested template executions so an inner `return` cannot overwrite an outer partial's return value.
+- Removed the partial return AST transformation (`partialReturnWrapper`, `collectReturnNode`, `ParseInfo.HasReturn`).
+- Partials now capture early returns via a per-execution context holder; `partial` and `partialCached` return values correctly, including `nil`.
+- Updated return/partial documentation and tests.
+
+**Verification**
+```
+go test ./tpl/partials ./tpl/templates ./tpl/collections \
+  ./tpl/internal/go_templates/texttemplate ./hugolib/pagesfromdata -count=1
+go test ./tpl/tplimpl -run 'TestReturn|TestPartial|TestGo18|TestLayoutsNewSetup' -count=1
+go test ./hugolib -run 'TestReturnEarlyInTemplate|TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialInline|TestPartialInlineBase|TestGo18Constructs' -count=1
+```
+All passed. A full `go test ./tpl/...` additionally hit unrelated environment failures: `tpl/css` requires `npm install`, and `tpl/tplimpl` Vimeo/X tests require remote HTTP access, both unavailable here.

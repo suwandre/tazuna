@@ -1,0 +1,25 @@
+Diff reviewed; it only touches brace-delimiter detection and tests. Summary:
+
+## What changed
+
+**Problem:** block parsing compared token text to `"{"`/`"}"` without checking whether the token was quoted, so a literal like `respond "{"` was treated as a block opener (and `"}"` as a closer), producing errors or wrong nesting.
+
+**Fix:** added two unexported helpers on `Token` in `caddyconfig/caddyfile/lexer.go`:
+
+- `isOpenCurlyBrace()` / `isCloseCurlyBrace()` — true only for an **unquoted** `{` / `}`, so double-quoted, backtick-quoted, and heredoc tokens are literal text.
+
+These are used everywhere a token was previously treated as a block delimiter:
+
+- `parse.go`: site-address block detection, `directives()` end-of-block, directive nesting/errors, `openCurlyBrace()`/`closeCurlyBrace()` assertions, `blockTokens()` (snippets/named routes), and import handling (snippet detection + anonymous import blocks). The now-redundant `wasQuoted` checks in `directive()` were dropped since quoted tokens no longer enter the brace branch.
+- `dispenser.go`: `NextArg()` (a quoted `{` is a normal argument again), `NextBlock()` nesting, and `ArgErr()`.
+- Also stopped the "site address ends with `{`" hint from firing on quoted addresses, since they can't be block openers.
+
+**Tests added:**
+
+- `parse_test.go` table cases: `:8080 { respond "{" }`, `"}"`, `"{" "}"`, `"{hello}"`, backtick `}` , a heredoc containing `}`, and a directive with a quoted-brace argument followed by a real block.
+- `dispenser_test.go`: `TestDispenser_QuotedCurlyBraces` covering `NextArg` and `NextBlock` (verifies a quoted `}` doesn't end a block early and a quoted `{` doesn't open one).
+- `caddytest/integration/caddyfile_adapt/respond_quoted_braces.caddyfiletest`: the exact Caddyfile from the issue adapts to a `static_response` with body `{`.
+
+## Verification
+
+`go build ./caddyconfig/...`; `go test -race -short ./caddyconfig/...` (caddyfile, httpcaddyfile); the new adapter fixture test; `gofmt`/`go vet` clean. I also confirmed `caddy fmt` leaves quoted braces untouched, so no formatter change was needed.

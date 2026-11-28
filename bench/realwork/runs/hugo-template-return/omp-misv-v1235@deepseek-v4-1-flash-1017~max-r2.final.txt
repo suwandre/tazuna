@@ -1,0 +1,17 @@
+Implemented the `return` rework.
+
+**Changes**
+- Added `tpl.ReturnErr` sentinel with optional `Value`.
+- `partials.Return` now returns the sentinel as an error; `{{ return }}` and `{{ return VALUE }}` terminate execution at the point of the statement.
+- `TemplateStore.ExecuteWithContextAndKey` traps `ReturnErr` via `errors.As`, returns the value to `partial`/`partialCached`, and swallows it for regular templates.
+- Removed the partial return wrapper and node-removal machinery; kept only `HasReturn` detection and a small normalization so existing syntax like `{{ return add . 42 }}` still works.
+- Partials no longer wrap the context or rewrite `.`/`$`.
+- Updated return/partial docs and adjusted the affected integration test.
+
+**Verification**
+- `go test ./hugolib -run 'Test(PartialWithReturn|ReturnInTemplate|PartialWithEarlyReturn|PartialWithZeroedArgs|PartialInline)'` — pass.
+- `go test ./tpl/partials ./tpl/templates` — pass.
+- `go test ./tpl/tplimpl -skip 'TestVimeoShortcode|TestXShortcodes'` — pass; those two require network.
+- `go test ./tpl/... -skip 'TestVimeoShortcode|TestXShortcodes'` — all pass except `TestCSSBuildBootstrapFromNPM` (npm registry unavailable).
+- Full `go test ./hugolib` — only network/git-module tests failed (`npm`, GitHub DNS).
+- `go vet` and `gofmt` clean.

@@ -1,0 +1,22 @@
+I've implemented the `--once` flag. Here's what it does now, verified against the built binary:
+
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **One scenario:** keeps its `exec`, `env`, `tags`, per-scenario `options` (including browser options), `startTime` and `gracefulStop`, but swaps the executor for `shared-iterations` with 1 VU / 1 iteration. Top-level `vus`/`iterations`/`duration`/`stages` are discarded.
+- **Multiple scenarios:** errors with `the --once option can only be used with a single scenario`.
+- **Combined with `--vus`/`--iterations`/`--duration`/`--stage`:** errors.
+- **`setup()`/`teardown()`** run normally.
+- Works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution` and `k6 archive` (the derived 1/1 scenario is stored in the archive so it runs as requested later).
+
+## Where the changes are
+- `internal/cmd/options.go`: adds the `--once` flag (so it's available on `run`, `archive`, `cloud run`, `cloud upload`).
+- `internal/cmd/config.go`, `cloud_run.go`: carries the flag through config parsing/consolidation, and routes to the new transform in `deriveAndValidateConfig`. `--once` also suppresses the misleading "cli level configuration overrode scenarios" warning.
+- `lib/executor/execution_config_shortcuts.go`: new `executor.ForceSingleIteration()`, which derives scenarios first (so it behaves consistently with existing scenarios/empty-scenarios handling) and then rewrites the single scenario.
+- `internal/cmd/archive.go`: persists the transformed scenarios when `--once` is used.
+- An example in `k6 run --help`.
+
+## Tests
+- `lib/executor/execution_config_shortcuts_test.go`: covers default, single scenario with preserved fields, multiple scenarios, each shortcut-flag conflict, and invalid scenario names.
+- `internal/cmd/config_consolidation_test.go`: new `--once` cases; the harness now uses the real `deriveAndValidateConfig`/`getPartialConfig` path instead of bypassing them, so it also covers `archive`/`cloud run`.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end runs asserting iteration count, `exec`, `setup`/`teardown`, the two error cases, and that `k6 archive --once` stores a 1/1 `shared-iterations` scenario.
+
+`go test ./lib/executor/` and `go test ./internal/cmd/` pass, as does the `internal/cmd/tests` package. Four tests fail in this environment (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute`, `TestRunTags`, plus some network/DNS tests in other packages); I confirmed they fail identically on the unmodified tree, so they're unrelated to this change.

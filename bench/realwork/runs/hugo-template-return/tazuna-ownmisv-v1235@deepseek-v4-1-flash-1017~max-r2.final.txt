@@ -1,0 +1,27 @@
+Implemented the improved `return` semantics.
+
+## What changed
+
+- **Sentinel error in the template engine** (`tpl/internal/go_templates/texttemplate`):
+  - Added `ReturnErr{Value any}`.
+  - `evalCommand` special-cases `return`, evaluates its optional argument (including pipelines like `{{ return add . 42 }}`), and panics with `ReturnErr`.
+  - `errRecover` converts that panic into an error returned from template execution. This avoids wrapping whole templates in a synthetic `range`/`Set` construct.
+- **`return` template func** (`tpl/partials`):
+  - `Namespace.Return(args ...any)` now returns `&ReturnErr{Value: ...}` via the `return` alias.
+- **Early exit in all templates** (`tpl/tplimpl`):
+  - `partials.Include` treats `ReturnErr` as the partial's return value.
+  - `TemplateStore` swallows `ReturnErr` for non-partial templates, so `return` now stops regular page/shortcode templates early instead of failing.
+  - Removed the old return-node transformation, `partialReturnWrapperTempl`, `contextWrapper`, and `ParseInfo.HasReturn`.
+- **Tests**:
+  - Early return from partials inside conditionals/loops.
+  - `{{ return }}` in a partial returning `nil`.
+  - Early return from regular templates (home and single).
+  - Updated the return-error test for the new execution path.
+- **Docs**: updated `return`, `partials.Include`, and `partials.IncludeCached` to remove the “last statement / only one return” limitation.
+
+## Verification
+
+- `go build ./...`
+- `go vet` on touched packages
+- `go test ./tpl/...` — all pass except the pre-existing `TestVimeoShortcode` failure (also fails on the base commit; it requires remote data/network).
+- `go test ./hugolib -run 'TestShortcode|TestPartial|TestInline|TestReturn'` — pass.

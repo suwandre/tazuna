@@ -1,0 +1,27 @@
+Implemented the fix.
+
+### Changes
+- Updated Caddyfile block parsing to treat quoted `{`, `}`, and `{}` tokens as literal arguments rather than block delimiters.
+- Applied this consistently across:
+  - `Dispenser.NextArg` / `NextBlock`
+  - Server block and directive parsing
+  - Named routes and snippets
+  - Import block parsing and nesting
+- Added regression tests for `respond "{"`, `respond "}"`, and `respond "{}"`, plus dispenser-level quoted-brace tests.
+
+The reported Caddyfile now adapts correctly:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+### Verification
+Ran the full suite with race detection:
+
+```bash
+go test -race -short ./...
+```
+
+All tests pass.

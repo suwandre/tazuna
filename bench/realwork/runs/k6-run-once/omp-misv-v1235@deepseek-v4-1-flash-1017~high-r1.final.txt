@@ -1,0 +1,28 @@
+Implemented `--once` across `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive`, and cloud upload.
+
+### Changes
+- **Flag**: added `--once` to the shared option flag set.
+- **Validation**: rejects combining `--once` with `--vus`, `--duration`, `--iterations`, or `--stage` using exit code `104`.
+- **Config resolution**: `Config.Once` is CLI-only and non-persisted; transformation runs after config consolidation.
+- **Transformation**:
+  - No scenarios → creates a `shared-iterations` scenario (`default`, 1 VU, 1 iteration).
+  - One scenario → preserves scenario name, `exec`, `env`, `tags`, and `options` (e.g. browser settings), while discarding executor-specific fields and using 1 VU / 1 iteration.
+  - Multiple scenarios → error: `--once can run a single scenario only`.
+  - Clears top-level `vus`, `iterations`, `duration`, and `stages`.
+
+### Tests
+Added coverage for:
+- Default/script-level execution override.
+- Single-scenario preservation.
+- Multiple-scenario rejection.
+- Shortcut-flag conflicts.
+- End-to-end `k6 run`.
+- Archive metadata containing the transformed scenario.
+
+Verification run:
+```shell
+go test ./internal/cmd/ -run 'TestConfigConsolidation|TestArchive' -count=1
+go test ./internal/cmd/tests/ -run 'TestRunOnce' -count=1
+go test ./internal/cmd/ -run 'TestOptions|TestConfig|TestDerive|TestValidate' -count=1
+```
+All passed.

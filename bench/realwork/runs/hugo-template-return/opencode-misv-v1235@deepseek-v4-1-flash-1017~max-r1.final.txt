@@ -1,0 +1,24 @@
+Implemented the improved `return` behavior.
+
+What changed:
+- `return` now works in all templates, not just partials.
+- It exits immediately, including from inside `if`, `with`, `range`, and nested blocks.
+- Partial return values are carried by a new `texttemplate.ErrValue` sentinel.
+- Removed the old partial return wrapper / `HasReturn` transformation machinery.
+- Added pipeline support for `{{ return add . 42 }}` and `{{ return $value | filter }}`.
+- Moved the `return` function registration to the `templates` namespace.
+- Updated docs and added integration tests for regular templates, partials, ranges, nil returns, and pipeline expressions.
+- Updated the Go templates fork script to preserve the new execution hooks.
+
+Tests run:
+
+```text
+go test ./tpl/templates ./tpl/partials ./tpl/tplimpl \
+  ./tpl/internal/go_templates/texttemplate \
+  ./tpl/internal/go_templates/htmltemplate \
+  -skip TestVimeoShortcode
+
+go test ./hugolib -run 'TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialInline'
+```
+
+All relevant tests pass. `TestVimeoShortcode` was skipped because it already fails in this environment due to an unrelated remote-data hash mismatch.

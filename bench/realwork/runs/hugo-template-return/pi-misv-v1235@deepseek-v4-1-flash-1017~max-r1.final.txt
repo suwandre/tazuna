@@ -1,0 +1,23 @@
+Implemented improved `return` support.
+
+### Changes
+- Added a `ReturnErr` sentinel trapped by template execution.
+- `return` now works anywhere in any template, including regular layouts, shortcodes, and nested template blocks.
+- Partial returns support early exit with or without a value.
+  - With a value: returns that value.
+  - Without a value: returns rendered output up to the return point.
+- Removed the old partial return-wrapper transformation and `HasReturn` tracking.
+- Preserved existing syntax such as `{{ return add . 42 }}`.
+- Return only exits the current template invocation; nested `{{ template }}` calls remain scoped.
+- Updated documentation and integration tests.
+
+### Tests
+Passed:
+
+```bash
+go test ./tpl/templates ./tpl/partials ./tpl/internal/... -count=1
+go test ./tpl/tplimpl -skip TestVimeoShortcode -count=1
+go test ./hugolib -skip 'TestGitInfoFromGitModule|TestModulePrivateRepo' -count=1
+```
+
+`./check.sh` could not complete because `staticcheck` installation is blocked by `GOPROXY=off` in this environment.

@@ -1,0 +1,18 @@
+All tests pass (the 3 failures I saw—`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`—also fail on the untouched base commit in this sandbox, due to blocked network/DNS).
+
+## Summary of changes
+
+**`--once` flag** (checked in `internal/cmd/options.go`, so it's available on `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive`, and `k6 cloud upload`).
+
+- `internal/cmd/config.go`
+  - Added `Config.Once` (`json:"once" envconfig:"K6_ONCE"`), merged in `Config.Apply`, and read from flags in `getPartialConfig`/`getConfig`.
+  - `getCloudRunLocalExecutionConfig` reads it too (`cloud_run.go`).
+  - New `applyOnce(conf)`: errors with `--once can run a single scenario only` when more than one scenario is configured; otherwise replaces the scenarios (or creates `default`) with a `shared-iterations` scenario of 1 VU / 1 iteration, preserving `exec`, `env`, `tags` and `options` while discarding `vus`, `iterations`, `duration`, `stages` and scheduling fields. `setup()`/`teardown()` are untouched.
+- `internal/cmd/test_load.go`
+  - Applied right after config consolidation and before scenario derivation (`DeriveScenariosFromShortcuts`), so the scenario config is preserved (#883, #2529) and the transformed scenarios are what `k6 archive` and `k6 cloud run` serialize. Combining `--once` with `--iterations` exits with `InvalidConfig` (`--once cannot be combined with --iterations`).
+
+**Tests**
+- `internal/cmd/config_test.go`: `K6_ONCE` env parsing, `Config.Apply` merge, and a table test of `applyOnce` (no scenarios, single scenario preserving exec/env/tags/browser options, multiple scenarios error).
+- `internal/cmd/tests/cmd_run_test.go`: end-to-end tests for `k6 run --once` (no scenarios; single scenario verifying exec/env/tags/setup/teardown and 1 iteration), shortcut discarding, `--once --iterations` error, multiple-scenario error, and `k6 archive --once` whose archive re-runs once with the original `exec`.
+
+Also manually verified with the built binary: `--once` on plain/single/multi-scenario scripts, archives (both directions), `cloud run --local-execution`, and `K6_ONCE=true`.

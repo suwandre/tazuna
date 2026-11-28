@@ -1,0 +1,17 @@
+Implemented support for quoted braces without affecting Caddyfile block parsing.
+
+Changes:
+- Updated structural brace handling in `caddyconfig/caddyfile/parse.go` to ignore quoted `{`, `}`, and `{}` tokens.
+- Updated `Dispenser` block/argument parsing in `caddyconfig/caddyfile/dispenser.go` to treat quoted braces as normal arguments.
+- Added regression tests covering:
+  - The reported `:8080 { respond "{" }` case
+  - Quoted closing braces
+  - Quoted `{}` tokens
+  - Backtick-quoted braces
+  - Nested blocks with quoted braces
+  - Direct dispenser behavior
+
+Validation:
+- `go test ./caddyconfig/...`
+- `go test -race -short ./caddyconfig/caddyfile/...`
+- `git diff --check`

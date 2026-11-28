@@ -1,0 +1,36 @@
+Implemented the improved `return` behavior.
+
+### What changed
+
+- Added a `ReturnErr` sentinel in the template execution fork.
+- `return` now exits immediately instead of being rewritten to the end of a partial.
+- Returns work in:
+  - partials, with an optional return value
+  - regular templates, preserving output already rendered
+  - nested blocks/template calls, where only the current template exits
+  - `if`, `with`, and `range` blocks
+- Removed the old partial return wrapper/template transformation and `ParseInfo.HasReturn`.
+- Updated `partials.Include` / `partials.IncludeCached` to capture the sentinel value directly.
+- Preserved legacy shorthand such as `{{ return add . 42 }}` by parsing it as `{{ return (add . 42) }}`.
+- Ensured `try` does not swallow a `return`.
+
+### Tests and docs
+
+Added/updated integration tests for:
+- early return in partials
+- early return in regular templates
+- returning only from the current template
+- return combined with pipelines
+- `try` interaction
+
+Updated the `return`, `partials.Include`, and `partials.IncludeCached` documentation.
+
+### Validation
+
+Passing:
+- `go test ./tpl/templates/... ./tpl/partials/...`
+- Return-related `hugolib`, `tplimpl`, and template internal tests
+- `go build ./...`
+- `gofmt` / `git diff --check`
+
+The full `./tpl/...` and `./hugolib/...` runs only fail in pre-existing network-dependent tests (`TestVimeoShortcode`, module/git-info tests) because outbound network access is blocked in this environment.

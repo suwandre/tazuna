@@ -1,0 +1,18 @@
+Build, vet, and gofmt are clean and both Caddyfile packages pass with `-race`.
+
+## Summary
+
+**Root cause:** block structure was decided purely from token *text*, so `"{"`, `"}"`, and `"{}"` were treated as real braces even though the lexer had recorded that they were quoted. That broke configs like `respond "{"`.
+
+**Fix:** added `Token.isUnquotedCurlyBrace()` (lexer.go), which returns true only for an unquoted `{`, `}`, or `{}`. Every place that structural brace handling happened now consults it:
+
+- `parse.go`: site-address brace detection, `directives()` block end, import block-mapping keys, snippet/import nesting tracking, `directive()` brace handling (opening, `{}`, closing, unmatched `}`), and the `openCurlyBrace`/`closeCurlyBrace` assertions.
+- `dispenser.go`: `NextArg()` (a quoted brace is a normal argument), `NextBlock()` nesting tracking, block-opening detection, and `ArgErr()`.
+
+So quoted braces are ordinary values; the config `:8080 { respond "{" }` now parses.
+
+**Behavior note:** because `"{"` no longer opens a block, a line ending with a quoted brace followed by a `{` on the next line is still an error — that's the pre-existing "brace must be on the previous line" rule; `dir1 "{" { … }` (brace on the same line) works.
+
+**Tests:** added table cases to `TestParseOneAndImport` covering quoted `{`, `}`, `{}`, multiple quoted braces per segment, a quoted brace followed by a real block, and the still-error cases of an unquoted `{` on a new line and an unexpected `}`.
+
+**Verification:** `go test -race -short ./caddyconfig/...`, `go build ./...`, `go vet ./caddyconfig/...`, `gofmt -l` — all clean.

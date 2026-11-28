@@ -1,0 +1,26 @@
+Implemented the `return` improvements.
+
+What changed:
+- Added a sentinel `texttemplate.ErrValue` and early-return handling in template execution.
+- `return` now works in regular templates, not just partials, and no longer needs to be the last statement.
+- No-value returns exit the current `with`, `range`, or template block early.
+- Value returns from partials unwind to the partial boundary and become the partial’s result.
+- Removed the old partial return template transformations and `contextWrapper`.
+- Moved `return` registration from `partials` to `templates`.
+- Preserved existing `{{ return add . 42 }}`-style syntax.
+- Updated documentation and added integration tests.
+
+Key files:
+- `tpl/internal/go_templates/texttemplate/exec.go`
+- `tpl/internal/go_templates/texttemplate/hugo_template.go`
+- `tpl/partials/partials.go`
+- `tpl/tplimpl/templatetransform.go`
+- `tpl/templates/return_integration_test.go`
+
+Tests run:
+- `go test ./tpl/internal/go_templates/texttemplate ./tpl/partials ./tpl/templates`
+- `go test ./tpl/tplimpl -skip TestVimeoShortcode`
+- `go test ./hugolib -run 'TestReturn|TestPartialWithReturn|TestPartialWithZeroedArgs|...'`
+- `go vet` on the affected packages
+
+`TestVimeoShortcode` still fails without my changes because the environment blocks its remote fetch; all other relevant tests pass.

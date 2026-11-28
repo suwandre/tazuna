@@ -1,0 +1,15 @@
+`--once` implemented for `k6 run`, `k6 cloud run` (cloud and `--local-execution`), and `k6 archive`.
+
+**Behavior**
+- `lib/executor/once.go` — `DeriveOnceConfig(opts)` builds a *new* `shared-iterations` scenario (1 VU, 1 iteration) from scratch, copying only `Name`, `exec`, `startTime`, `gracefulStop`, `env`, `tags`, `options` (browser config) from the single existing scenario; no scenario → `default` with `exec: default`. Clears `vus`, `iterations`, `duration`, `stages`. >1 scenario → `ErrOnceMultipleScenarios` ("--once can run a single scenario only").
+- Applied inside `getConsolidatedConfig`, after layer merge and before shortcut derivation, so it sees consolidated scenarios and leaves nothing for `DeriveScenariosFromShortcuts` to conflict with (the #883/#2529 ordering).
+- `internal/cmd/config.go` `validateOnceFlags` rejects CLI `--iterations`, `--duration`, `--stage`, and `--vus`≠1. Only CLI values are checked: `--once` deliberately discards stale `duration`/`vus` from a global config file, so config-file values are not an error.
+- `Config.Once` is CLI-only (`json:"-"`), wired in `getConfig`, `getPartialConfig`, `getCloudRunLocalExecutionConfig`. `k6 cloud upload` shares `runCloudTest` but exposes no `--once` flag, so it is unaffected.
+- `opts.VUs.Valid` is now keyed to `flags.Changed("vus")` (the `--vus` flagset default was making it always "explicitly set"); observable behavior unchanged for existing paths, which rely on `ValueOrZero`.
+
+**Tests**
+- `lib/executor/once_test.go`: no scenarios, shortcut-flag leftovers, full field preservation, multiple-scenario error, shortcut→once ordering.
+- `internal/cmd/config_consolidation_test.go`: `run`/`archive`/`cloud run` × (default, single named scenario with `exec`, multi-scenario error, each conflicting flag, `--vus 1`, config-file `duration` override). Also fixed the harness to read `--once` for the `archive` and `cloud run` flag sets.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `run` (1/1, `exec: myFn`, `default` not called), both error cases with exit code `InvalidConfig`, `archive -O -` metadata asserting the serialized scenario (executor/`vus`/`iterations`/`exec`/`env`/`tags`, top-level `vus`/`iterations`/`duration` null), and `cloud run --local-execution --once`.
+
+**Verification** — after the last edit: `go test ./internal/cmd/ ./lib/executor/` → both `ok`; `go test ./internal/cmd/tests/ -run 'TestRunOnce|TestArchiveOnce|TestCloudRunLocalExecutionOnce|TestCloudRunLocalExecution$|TestCloudRunCommandIncompatibleFlags|TestArchive'` → `ok`; `go build ./...` → OK; `gofmt -l internal lib` → clean.

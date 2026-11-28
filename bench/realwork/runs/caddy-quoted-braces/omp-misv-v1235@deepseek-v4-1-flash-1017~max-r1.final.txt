@@ -1,0 +1,10 @@
+Implemented quoted-brace handling in the Caddyfile parser.
+
+Changes:
+- `caddyconfig/caddyfile/dispenser.go`: added `isUnquoted()` and used it in `NextArg`, `NextBlock`, and `ArgErr`, so quoted braces are arguments and never block delimiters.
+- `caddyconfig/caddyfile/parse.go`: structural brace checks in `addresses`, `directives`, `directive`, `blockTokens`, `openCurlyBrace`, `closeCurlyBrace`, and import handling now require unquoted tokens.
+- Added parser coverage for `respond "{"`, `respond "}"`, and quoted braces as standalone directive args; added dispenser tests for `NextArg`/`NextBlock` with quoted braces.
+
+Verification:
+- `go test ./caddyconfig/...` — pass.
+- `go run ./cmd/caddy adapt` on the exact issue config — produces `static_response` with `"body": "{"`.

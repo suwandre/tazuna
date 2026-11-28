@@ -1,0 +1,20 @@
+Implemented `--once` for `k6 run`, `k6 cloud run`, `--local-execution`, and `k6 archive`.
+
+### Changes
+- Added `--once` flag with validation against `--vus`, `--duration`, `--iterations`, and `--stage`.
+- Added once-mode scenario derivation:
+  - No scenarios → default scenario with 1 VU / 1 iteration.
+  - Single scenario → replaced with `shared-iterations`, preserving `exec`, `env`, `tags`, scenario/browser `options`, and scenario name.
+  - Multiple scenarios → `--once can run a single scenario only`.
+- Clears conflicting execution fields and transforms archives/cloud uploads into the already-derived scenario.
+- Updated run, archive, and cloud help examples.
+- Added tests covering flag validation, scenario preservation, multiple-scenario rejection, archive reuse, environment configuration, setup/teardown, and actual single-iteration execution.
+
+### Validation
+Passed:
+```bash
+go test ./lib/executor ./lib ./internal/cmd -count=1 -skip 'TestStdLogOutputIsSet'
+go test ./internal/cmd/tests -run 'TestRunOnce|TestBinaryNameHelpStdout|TestSimpleTestStdin' -count=1
+```
+
+The full `internal/cmd/tests` suite still has unrelated failures because outbound requests are blocked by the benchmark environment (`TestRunTags`, SSLKEYLOG tests).

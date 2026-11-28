@@ -74,10 +74,16 @@ function Here({ here }: { here: Item[] }) {
 /** Every account, the conversation's own marked, the ones that need you in their colour: in groups under their account
  * written out whole, as the usage page has them, every line wrapping (a flat list of 13 rows cut "OmniRoute
  * OpenAI-compatibl…" and "this conversation, resets Sat 2:59…", design review 7). */
-function Card({ all, here }: { all: Item[]; here: Item[] }) {
+function Card({ all, here, quiet }: { all: Item[]; here: Item[];
+  /** shut until the pointer comes back in: a click opened the usage page over the window, and WebKit kept the hover (and focus
+   * came back to the bar when it closed), so the card stayed half-faded over the sidebar (the user, 2026-11-29) */
+  quiet?: boolean }) {
   const groups = [...new Set(all.map((i) => i.group))];
+  // keyboard focus shows it (focus-visible), focus handed back by a closing panel does not
+  // it fades in and goes at once: a fade out froze half-way over the sidebar while the window repainted under it
+  const show = quiet ? "" : "group-hover/use:visible group-hover/use:opacity-100 group-hover/use:transition-opacity group-hover/use:duration-150 group-has-[:focus-visible]/use:visible group-has-[:focus-visible]/use:opacity-100";
   return (
-    <span className="invisible absolute bottom-full left-2 z-30 pb-2 opacity-0 transition-opacity duration-150 group-hover/use:visible group-hover/use:opacity-100 group-focus-within/use:visible group-focus-within/use:opacity-100">
+    <span className={`invisible absolute bottom-full left-2 z-30 pb-2 opacity-0 ${show}`}>
       <span id="usage-card" role="tooltip" className="block max-h-[70vh] w-[400px] overflow-y-auto whitespace-normal rounded-xl border border-line-strong bg-card pb-1.5 text-[12.5px] text-ink-2 tz-float">
         {groups.map((g) => (
           <span key={g} className="block">
@@ -188,13 +194,14 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
   const warm = useWarm(numbers && !idle ? cache : null);
+  const [quiet, setQuiet] = useState(false);
   return (
     <footer aria-label="Status" className="relative z-20 flex h-7 flex-none items-center gap-4 overflow-x-clip overflow-y-visible whitespace-nowrap bg-desk px-3.5 text-[12px] tabular-nums text-muted">
-      <span className="group/use relative flex flex-none items-center gap-3">
-        <button onClick={openUsage} aria-describedby="usage-card" className={button}>
+      <span onMouseEnter={() => setQuiet(false)} className="group/use relative flex flex-none items-center gap-3">
+        <button onClick={() => { setQuiet(true); openUsage(); }} aria-describedby="usage-card" className={button}>
           <span className={`size-1.5 rounded-full ${tone[here.length && here.every((i) => i.level === "unknown") ? "unknown" : worst(here)]}`} aria-hidden="true" /><Here here={here} />
         </button>
-        <Card all={accounts} here={here} />
+        <Card all={accounts} here={here} quiet={quiet} />
       </span>
       {/* the reading again, now: it came at the start and every 15 minutes, and a plan moves faster than that while you
           work (the user, 2026-11-20: "it might change along the way", as MonoCode's bar has it). Two arrows, not the one

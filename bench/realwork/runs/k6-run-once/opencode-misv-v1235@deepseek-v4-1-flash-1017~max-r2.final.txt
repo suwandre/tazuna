@@ -1,0 +1,24 @@
+Implemented `--once` for single-run execution mode.
+
+### Changes
+- Added `--once` to `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive`, and cloud upload via the shared option flag set.
+- Transforms scenarios after config consolidation into one `shared-iterations` scenario with 1 VU and 1 iteration.
+- Preserves scenario `exec`, `env`, `tags`, and `options` such as browser settings.
+- Discards executor-specific fields, global `vus`, `iterations`, `duration`, and `stages`.
+- Rejects multiple scenarios with `--once can run a single scenario only`.
+- Rejects shortcut combinations such as `--once --iterations 10` with `--once cannot be combined with --iterations`.
+- `setup()` and `teardown()` continue to run normally.
+
+### Tests added
+- Executor transformation tests covering no scenarios, single scenario, multiple scenarios, and shortcut derivation.
+- `k6 run --once` integration tests.
+- `k6 archive --once` metadata verification.
+
+Relevant targeted tests pass:
+
+```bash
+go test ./lib/executor ./internal/cmd -run 'TestOnceTransformation|TestArchiveOnceFlagBehaviorChecks|TestConfigConsolidation' -count=1
+go test ./internal/cmd/tests -run 'TestRunOnceFlagBehaviorChecks' -count=1
+```
+
+Broader suite runs only hit unrelated sandbox network failures (`Blocked by the benchmark`) in existing HTTP/TLS tests.

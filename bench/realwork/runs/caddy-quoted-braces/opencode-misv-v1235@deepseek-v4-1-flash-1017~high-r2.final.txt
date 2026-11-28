@@ -1,0 +1,30 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+### Changes
+
+- Added quote-aware `isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers to `Dispenser`.
+- Updated parser and dispenser logic to ignore quoted `"{"`, `"}"`, and `"{}"` tokens for:
+  - Server block boundaries
+  - Directive nesting
+  - Snippet/import block nesting
+  - `NextArg` / `NextBlock` behavior
+  - Site address parsing
+- Added regression tests covering quoted braces inside blocks, as site addresses, across multiple server blocks, and in dispenser operations.
+
+The original example now adapts correctly:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+produces a static response with body `{`.
+
+### Tests
+
+```bash
+go test -race -short ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...
+```
+
+Both packages pass.

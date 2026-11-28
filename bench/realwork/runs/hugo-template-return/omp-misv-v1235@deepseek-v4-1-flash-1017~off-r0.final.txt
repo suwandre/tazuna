@@ -1,0 +1,23 @@
+`TestXShortcodes` / `TestVimeoShortcode` are the two network-dependent tests that fail identically on the base commit (verified earlier via stash). Everything else passes.
+
+## Summary
+
+`return` is now a real template function returning a sentinel `Terminator` error, trapped in the executor — no more partial-only `HasReturn` wrapper rewriting.
+
+**Executor (`tpl/internal/go_templates/texttemplate`)**
+- `Terminator{Value any}` + `NewTerminator`; `safeCall` converts a returned `Terminator` into an error.
+- `evalCall` (Hugo and stock paths) turns it into `panic(walkTerminate)` and records `state.isTerminated`/`terminatorValue`.
+- `errRecover` treats `walkTerminate` as a clean exit; `try`'s recover re-panics it so `return` inside `{{ with try … }}` isn't swallowed.
+- New `Executer.ExecuteWithContextAndReturn`; the old `ExecuteWithContext` delegates to a shared `execute`.
+
+**Templates (`tpl/tplimpl`)**
+- `returnFunc` registered in the parse func map (needs to be a parseable identifier) and resolved at execution via `GetFunc`. The old `tpl/partials` `return` stub is removed.
+- `TemplateStore.ExecuteWithContextAndReturn(ctx, key, ti, …)`; key threaded through so the `partialCached` circular-call guard still works.
+- Deleted `wrapInPartialReturnWrapper` / `collectReturnNode` / `ParseInfo.HasReturn` / `partialReturnWrapperTempl`.
+- `handleReturn` folds `{{ return add . 42 }}` into `{{ return (add . 42) }}` so the argument stays one expression.
+
+**Partials**: `doInclude` uses `ExecuteWithContextAndReturn` and returns the terminator value, else the buffered output; `contextWrapper` gone. `return` now works in any template (page, baseof, shortcode, deferred), stops at first execution, and `{{ return }}` yields empty `template.HTML`.
+
+**Tests**: `TestReturn`, `TestReturnInTemplate`, `TestReturnInBaseof`, `TestReturnInPartialCached`, `TestReturnNestedInTryAndDefer` (partials), `TestTemplateExecutorTerminator` (executor unit). Updated `TestPartialReturnPanicIssue13600`: the pipeline is now evaluated as written, so the real error (`can't iterate over`) surfaces instead of the old wrapper's arity error. Docs for `return` and `partial` rewritten.
+
+Check run after the last edit: `go build ./...`, `go vet ./tpl/tplimpl/ ./tpl/partials/`, and `go test` on `./tpl/partials/ ./tpl/templates/ ./tpl/tplimpl/ ./tpl/internal/go_templates/... ./hugolib/` (filtered by `Return|Include|Template|Partial|Shortcode`) — all ok except the two pre-existing network tests.

@@ -1,0 +1,17 @@
+The diff matches the request and tests pass. Final state:
+
+## Summary
+
+Added a `--once` flag that runs a script with 1 VU and 1 iteration while preserving scenario configuration.
+
+**Changes:**
+- `lib/options.go` — new `Options.Oncer` field (`json:"-"`, envconfig-ignored; not a script option), propagated in `Options.Apply()` so it survives config consolidation.
+- `internal/cmd/options.go`:
+  - registered the `--once` bool flag in `optionFlagSet()`, which is shared by `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`, and read it into `Options.Oncer` in `getOptions()`.
+  - `applyOnce()` validates and transforms: errors when combined with `--iterations`, `--vus` (≠1), `--duration`, `--stages`, or when more than one scenario is configured (`--once can run a single scenario only`); otherwise discards `vus`/`iterations`/`duration`/`stages` and replaces the executor(s) with a `shared-iterations` scenario of 1 VU / 1 iteration. With no scenarios it creates the `default` scenario (`{vus:1, iterations:1}` per-VU config is converted).
+  - `onceScenarioConfig()` keeps the scenario name, `exec`, `env`, `tags`, `startTime` and `gracefulStop`; setup/teardown/options are untouched.
+- `internal/cmd/config.go` — `deriveAndValidateConfig()` applies `applyOnce` after consolidation and before `DeriveScenariosFromShortcuts`, and maps errors to exit code 104 (`InvalidConfig`). Because the transformation happens before shortcut derivation and is part of the derived config, `run`/`cloud run --local-execution` run it, while `archive` and `cloud run` serialize the transformed scenarios into the archive.
+
+**Tests:** added `TestApplyOnce` in `internal/cmd/options_test.go` covering no-scenario, shortcut-discard, single-scenario preservation, and every error case.
+
+**Verification:** `go build ./...` passes; `go test ./internal/cmd/` (targeted: `TestApplyOnce`, `TestDeriveAndValidateConfig`, `TestArchive*`, `TestRunScript*`), `./internal/cmd/tests/`, `./lib/`, `./lib/executor/` all pass. The one failure in `internal/cmd` (`TestStdLogOutputIsSet`) is pre-existing — it also fails on the unmodified tree because the sandbox blocks a network request.

@@ -1,0 +1,14 @@
+Implemented early `return` support across all template types.
+
+Summary of changes:
+- Added a template-engine `ReturnError` sentinel handled during execution.
+- `return` now works in partials and regular templates, including inside `if`, `range`, `with`, and nested template blocks.
+- Removed the old partial return AST wrapping/transformation machinery and `ParseInfo.HasReturn`.
+- Partials now capture return values directly from execution; rendered output before a return is discarded when a value is returned.
+- Updated `return` registration and documentation.
+- Added/updated integration tests for early returns, conditional returns, nested templates, nil returns, and pipeline behavior.
+
+Validation:
+- `go test ./tpl/templates ./tpl/partials ./tpl/tplimpl ./tpl/internal/go_templates/texttemplate` passes.
+- Broader `go test ./tpl/... ./hugolib/...` passes except pre-existing network-dependent Vimeo/module tests blocked by the environment.
+- `go vet` on the changed packages passes.

@@ -1,0 +1,18 @@
+Fixed. Quoted `{`/`}` are now ordinary values; only unquoted braces structure blocks.
+
+**Root cause.** `parse.go`, `dispenser.go` compared `Val() == "{"`/`"}"` textually, so a quoted `"{` was indistinguishable from block syntax.
+
+**Change (`caddyconfig/caddyfile/`)**
+- `lexer.go`: a brace standing alone (preceded by whitespace or a preceding standalone brace, and followed by whitespace, EOF or another brace) is emitted as its own token and marked `wasQuoted='{'`/`'}'` — same trick heredocs use with `'<'`. Braces inside a longer token (`{block}`, `{args[0]}`, `localhost{`) stay data, so import placeholders and the "missing space before `{`" error are preserved.
+- `Token.isBlockBrace()`: the single predicate every structural check uses.
+- `parse.go` / `dispenser.go`: `addresses`, `directives`, `directive`, `blockTokens`, `doImport`, `NextArg`, `NextBlock`, `ArgErr` require `isBlockBrace()`. `openCurlyBrace`/`closeCurlyBrace` stay textual — they assert on tokens already positioned by the loop, and imported/replayed tokens reach them through code paths where classification is irrelevant.
+- `doImport`: re-marks spliced tokens, because snippet tokens are copied out of `p.tokens` and argument/block placeholders only produce a brace after substitution.
+- Dropped the now-redundant `wasQuoted == 0` sub-conditions in `directive()`; kept the quoted test for `{}`, where a literal `"{}"` must stay data.
+
+**Behavior change to note:** exactly one address token before its brace is no longer required to be space-separated — a lone `{`/`}` is now a token everywhere, so `{}`/`{ }` after a directive lex the same. All previously-erroring forms still error (`localhost{`, `dir1 { a b }`, `dir1 {}` — test cases 22/34/37 unchanged).
+
+**Tests added:** `TestLexerBlockBraces` (quote classification, escaped `\{`, `{}`, `{}{}`, quoted brace adjacent to text); `TestDispenser_NextBlock_QuotedBraces`; parser table cases for the issue's config, quoted `{`/`}` as directive args, nested blocks, and a quoted brace as a site address.
+
+**Verification (after last edit):** `gofmt -l` clean, `go vet ./caddyconfig/...` clean, `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` → both `ok`; `caddy adapt` on `:8080 { respond "{" }` → `{"body":"{","handler":"static_response"}`, likewise for `"}"`.
+
+Out of scope: `handle /x "{" {` still errors (a quoted `{` as a matcher argument). It errors on `HEAD` too — `handle`'s args are matcher-only and any non-matcher arg is rejected — so this is not a regression of this fix.

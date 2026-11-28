@@ -1,0 +1,27 @@
+Done. Quoted curly braces no longer affect block parsing.
+
+## Changes
+
+**`caddyconfig/caddyfile/lexer.go`** — Added two token helpers:
+```go
+func isOpenBrace(t Token) bool  { return !t.Quoted() && t.Text == "{" }
+func isCloseBrace(t Token) bool { return !t.Quoted() && t.Text == "}" }
+```
+
+**`caddyconfig/caddyfile/parse.go`** — Replaced every raw `Val() == "{"` / `"}"` check that participates in block structure with these helpers:
+- `addresses()` (open brace ending the address list; and the "no space before `{`" hint, which no longer fires for `"localhost{"`)
+- `directives()`, `directive()`, `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`
+- `doImport()` nesting/snippet replay and the anonymous-block check
+
+**`caddyconfig/caddyfile/dispenser.go`** — Same treatment for `NextArg()`, `NextBlock()`, and `ArgErr()`, adding `Dispenser.isOpenBrace/isCloseBrace`.
+
+The existing ad-hoc `wasQuoted == 0` checks in `directive()` are now redundant and were removed.
+
+## Tests
+
+- `TestParseOneAndImport` / `TestParseAll`: new cases for quoted, backtick, multi-line quoted, and brace-less-block braces.
+- New `TestQuotedCurlyBraces` in `parse_test.go`: verifies quoted braces are preserved as arguments (including a quoted brace immediately followed by a real block opener, and heredoc contents).
+- New `TestRespondWithQuotedBraces` in `caddyconfig/httpcaddyfile/builtins_test.go`: end-to-end adapter tests for `respond "{"`, `"}"`, `"{}"`, and `respond "{" { close }`.
+- Verified the original Caddyfile now adapts, and that genuine unquoted-brace errors (`{` on a new line, trailing tokens after `{`) are unchanged.
+
+`go build ./...`, `go test -race -short ./...` and `gofmt` are clean (golangci-lint isn't installed in this environment).

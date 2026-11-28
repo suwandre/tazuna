@@ -1,0 +1,26 @@
+Done. `TestVimeoShortcode` fails identically on the unmodified baseline (it requires network access).
+
+## Summary
+
+Reworked the `return` keyword from a parsed-away/hoisted transformation into a proper engine-level construct.
+
+**Vendored `text/template` fork** (small, well-marked additions):
+- `parse.ReturnNode` (`NodeReturn`) — carries an optional value pipe.
+- `state.returned`/`returnedVals`; `walk` stops as soon as a return executes, and `walkReturn` evaluates the optional value. Return inside a nested `{{template}}` only exits that template (fresh state copy).
+- `htmltemplate` escaper: `*parse.ReturnNode` is a no-op (the value is never printed).
+- `texttemplate.Executer` gains `ExecuteWithValuesForTemplate`, returning the value plus a `hasReturn` flag.
+
+**`tpl/tplimpl`**
+- `templatetransform.go`: all the `partialReturnWrapper` machinery is gone; the walk now just rewrites `{{return …}}` into a `parse.ReturnNode`. Works in any template, at any position (conditionals, loops, early exit).
+- `TemplateStore.ExecuteWithContextAndKeyAndReturnValue` shares the context/metrics/recursion-guard plumbing with the existing execute path.
+- Dropped `ParseInfo.HasReturn`.
+
+**`tpl/partials`**
+- `return` is a real template func returning `*texttemplate.ReturnValue` (a fallback used for `{{define}}` bodies, which the transformer doesn't visit).
+- `contextWrapper` and its template rewrite are removed; the partial just returns the engine's return value when present.
+
+**Tests/docs**
+- New integration tests: early return in partials, return inside `range`/`if`, bare `return`, pipeline values (`{{ return . | upper }}`), regular templates, shortcodes and `{{define}}` blocks.
+- Updated `TestPartialReturnPanicIssue13600` (the error now comes from evaluating the value) and rewrote `return.md`, removing the "must be the last statement / only one return" limitations.
+
+One behavioral note: `{{ return 1 2 }}` is no longer a dedicated error — it's now treated as a pipeline (`1 2`) and fails with the usual "can't give argument to non-function".

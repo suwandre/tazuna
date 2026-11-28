@@ -1,0 +1,50 @@
+All work is done. Summary:
+
+## Root cause
+
+The lexer was already correct: a quoted `"{` token gets its text set to `{` with `wasQuoted` recorded. But the Caddyfile **parser** decided block structure by comparing `token.Text == "{"` / `"}"` alone. So a quoted `"{"` was indistinguishable from a real opening brace, and a quoted `"}"` from a real closing brace — the parser then tried to open or close blocks on literal data.
+
+The original report showed `respond "{"`, which happens to *parse* (the extra nesting is tolerated at EOF), but it corrupts nesting counts. The mirror case `respond "}"` fails outright with `Unexpected '}' because no matching opening brace`.
+
+## Fix
+
+Added a small helper on `Token` in `caddyconfig/caddyfile/lexer.go`:
+
+```go
+func (t Token) isUnquotedRune(r rune) bool {
+	if t.wasQuoted > 0 {
+		return false
+	}
+	return t.Text == string(r)
+}
+```
+
+Every place that treats braces as syntax now uses it:
+
+- **`parse.go`** — `addresses()`, `directives()`, `directive()`, `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, and the snippet/`{block}` brace tracking inside `doImport()`. Also replaced two ad-hoc `wasQuoted == 0` checks in `directive()` with the helper.
+- **`dispenser.go`** — `NextArg()` and `NextBlock()`, which every directive module uses to walk sub-blocks. This matters beyond `Parse`: a module like `header` would previously have mis-counted a quoted `"}"` in its own args.
+- `addresses()` no longer rejects a quoted address ending in `{` (e.g. `"foo{"`), since that's data, not a missing space.
+
+Quoted braces also **preserve their literal text** for directives — verified end-to-end through the HTTP adapter:
+
+```json
+{"body":"{","handler":"static_response"}
+```
+
+The formatter was checked too; it already tracks quote state when deciding indentation, so it needed no change.
+
+## Tests
+
+- Extended `TestParseOneAndImport` with quoted `{`, `}`, both, nested blocks, backticks, and heredoc cases.
+- Added `TestQuotedBracesDoNotAffectBlocks`, covering the issue's config plus a check that the quoted brace reaches the directive as a literal.
+- Added `TestParseUnquotedBracesStillStructural`, asserting the fix didn't make *real* unbalanced braces legal.
+
+## Verification
+
+```
+go test -race -short ./caddyconfig/...   # ok (caddyfile, httpcaddyfile)
+go test -short ./modules/...             # all pass, no failures
+gofmt -l / go vet                        # clean
+```
+
+One note: while probing edge cases I found that Caddy currently accepts *some* trailing unbalanced `}` in certain positions (identical before and after this change), so that leniency is pre-existing and out of scope. I deliberately used inputs that are rejected both before and after for the negative test, rather than baking that existing behavior into a new assertion.

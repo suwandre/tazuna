@@ -1,0 +1,17 @@
+Implemented `--once` for all commands sharing the run option flag set (`run`, `archive`, `cloud run`, including `--local-execution`).
+
+Changes:
+- Added `--once` flag and conflict validation against `--vus`, `--iterations`, `--duration`, `--stage`.
+- Added CLI-only `Once` option, excluded from JSON/env serialization.
+- Added `DeriveScenariosFromOnce`:
+  - No scenarios → one `shared-iterations` scenario using `default`.
+  - One scenario → preserves name, `exec`, scenario `env`, `tags`, and scenario `options`; sets `vus=1`, `iterations=1`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Clears top-level `vus`, `iterations`, `duration`, and `stages`.
+- Applied transformation at the end of config consolidation, so `run`, `archive`, and cloud archive generation all use the same transformed config.
+- Added unit and consolidation tests.
+
+Verification:
+- `go test ./lib/executor ./internal/cmd` — pass
+- `go test ./lib` — pass
+- Manually verified `k6 run --once`, single-scenario preservation, multiple-scenario error, shortcut conflict error, and archived scenario metadata.

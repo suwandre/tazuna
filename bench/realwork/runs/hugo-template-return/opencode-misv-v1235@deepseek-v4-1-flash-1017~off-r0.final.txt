@@ -1,0 +1,36 @@
+All implemented and tested. Let me do a final summary of the changes.
+
+## Summary
+
+I replaced the fragile `return` implementation with a sentinel-error approach, freeing it from the old limitations.
+
+### What changed
+
+**`tpl/template.go`**
+- Added `tpl.ErrReturn` sentinel error and a `tpl.ReturnValue` holder plus a `ReturnValue` context dispatcher.
+
+**`tpl/partials/partials.go`**
+- Added `Namespace.Return(ctx, args...)`, aliased to the `return` keyword. It records the optional value in the current execution's `ReturnValue` holder and returns the sentinel.
+- Removed the `contextWrapper`/`Set` hack. `doInclude` now calls the new `ExecuteWithContextAndKeyAndReturnValue` and returns the value when a return was triggered, otherwise the rendered output (dot is passed through directly, no wrapper needed).
+
+**`tpl/tplimpl/templatestore.go`**
+- Added `ExecuteWithContextAndKeyAndReturnValue`. Each template execution sets up a fresh `ReturnValue` holder (so nested templates can't leak values), and traps `tpl.ErrReturn` — returning the value and keeping any output written before the `return`. The existing `ExecuteWithContext`/`ExecuteWithContextAndKey` now just delegate, so `return` also works in regular templates/shortcodes.
+
+**`tpl/tplimpl/templatetransform.go`**
+- Removed the `partialReturnWrapper` template, `wrapInPartialReturnWrapper`, `applyTransformationsAndSetReturnWrapper`, `collectReturnNode`, the `returnNode` field, and the `(bool, error)` plumbing.
+- Added a small `normalizeReturnPipe` that rewrites `{{ return a b | c }}` into `{{ return (a b | c) }}`, preserving the existing `{{ return add . 42 }}` syntax (and `| pipeline`) while shrinking the transformation surface. This runs for all template categories.
+
+**`tpl/tplimpl/template_info.go`**
+- Removed the now-unneeded `ParseInfo.HasReturn`.
+
+### Behaviour now supported
+- `return` works **anywhere** (not only as the last command): inside `if`, `range`, etc.
+- Works in **regular templates** too (stops rendering, keeps prior output).
+- Optional value; `{{ return }}` returns nothing.
+- Partial values propagate correctly; nested templates don't leak return values.
+
+### Tests
+- Added `TestReturnEarlyFromPartial`, `TestReturnNoValueFromPartial`, `TestReturnFromRegularTemplate`, `TestReturnKeepsOutputBeforeReturn` in `tpl/partials`.
+- Replaced the obsolete `TestPartialReturnPanicIssue13600` (which asserted the old broken pipeline behaviour) with `TestPartialReturnWithPipeline`.
+
+All `tpl/...` tests pass (excluding the pre-existing network-dependent `TestVimeoShortcode`, which also fails on the untouched base commit), and `go vet`/`go build ./...` are clean.

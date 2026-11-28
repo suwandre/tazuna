@@ -1,0 +1,31 @@
+I've implemented the `--once` flag. Here's a summary of the changes:
+
+## Implementation
+
+**Core option (`lib/options.go`)**
+- Added `Once null.Bool` to `lib.Options` with `json:"once"` and `envconfig:"K6_ONCE"`, plus handling in `Options.Apply()` so it participates in config consolidation (CLI > env > file > script).
+
+**Derivation (`lib/executor/execution_config_shortcuts.go`)**
+- `DeriveScenariosFromShortcuts()` now delegates to the new `DeriveOnceScenarios()` when `once` is set — this runs *after* config consolidation, avoiding the historical issues (#883, #2529) with shortcuts overriding scenarios.
+- Behavior:
+  - **No scenarios** → creates a `shared-iterations` scenario named `default` (1 VU, 1 iteration).
+  - **One scenario** → replaces *only* the executor with `shared-iterations` (1/1), preserving `exec`, `env`, `tags`, `startTime`, `gracefulStop`, and scenario `options` (e.g. browser).
+  - **Multiple scenarios** → error: *"`once` can run a single scenario only"*.
+  - **Combined with `--iterations`, `--duration`, `--stages`** → conflict errors.
+  - Clears top-level `vus`/`iterations`/`duration`/`stages` leftovers (the CLI `--vus` default of 1 is always "valid") so they don't leak into archives/cloud payloads.
+- `setup()`/`teardown()` run normally since they're not touched.
+
+**Generic scenario carry-over (`lib/executors.go`, `lib/executor/base_config.go`)**
+- Added a `ScenarioInfo` struct and a `ScenarioInfo()` method on the `ExecutorConfig` interface (implemented via the embedded `BaseConfig`), so the scenario fields can be preserved regardless of the concrete executor type.
+
+**CLI wiring (`internal/cmd/options.go`, `run.go`)**
+- `--once` is defined in `optionFlagSet()`, so it's available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive`, and `k6 cloud upload`. Added a run example.
+
+## Tests
+- New `lib/executor/execution_config_shortcuts_test.go` covering no-scenario, single-scenario preservation, executor replacement, multiple-scenario error, conflicts, and `once:false` fallback.
+- Added consolidation cases in `internal/cmd/config_consolidation_test.go` (runs against `run`, `archive`, `cloud run`).
+- Added `archive_test.go` case verifying the archive carries the transformed scenario.
+- Added end-to-end tests in `internal/cmd/tests/cmd_run_test.go` (default function, scenario/env/tags preservation, multiple-scenario error, `--iterations` conflict) and `cmd_cloud_run_test.go` (verifies the uploaded archive).
+- Updated the golden JSON in `TestExecutionTestOptionsDefaultValues` for the new `once` field.
+
+Verified `k6 run --once` produces e.g. `* mysc: 1 iterations shared among 1 VUs (... exec: myExec ...)`. All touched packages pass; the only failures seen (`TestRunTags`, `TestSSLKEYLOGFILE*`, `TestStdLogOutputIsSet`, DNS/network tests) are pre-existing on the base commit.

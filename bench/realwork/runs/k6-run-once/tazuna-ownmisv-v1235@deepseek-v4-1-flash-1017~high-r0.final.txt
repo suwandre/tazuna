@@ -1,0 +1,22 @@
+Done. Summary of the change:
+
+**Feature: `--once` / `K6_ONCE`**
+
+- `lib/executor/execution_config_shortcuts.go`
+  - New `ApplyOnce(opts lib.Options) (lib.Options, error)`: replaces the executor of the single configured scenario (or an implicit `default` scenario when none are configured) with `shared-iterations` at 1 VU / 1 iteration, preserving the scenario's base config (`exec`, `env`, `tags`, `options` incl. browser settings, `startTime`, `gracefulStop`), and discards `vus`/`iterations`/`duration`/`stages`. More than one scenario is an `ExecutionConflictError` ("--once can run a single scenario only…").
+  - `baseConfigFrom` extracts the executor-independent config generically (JSON round-trip, so extension executors work) and restores the default `gracefulStop` that a JSON round-trip drops.
+- `internal/cmd/config.go`
+  - New `Config.Once` (`json:"once"`, `envconfig:"K6_ONCE"`), merged in `Config.Apply`, read in `getConfig`/`getPartialConfig`.
+  - New `applyOnceConfig(conf Config)`: applies `executor.ApplyOnce` to the **consolidated** options, mapping errors to exit code 104.
+- `internal/cmd/test_load.go` — `consolidateDeriveAndValidateConfig` calls `applyOnceConfig` right after consolidation (before shortcut derivation and validation), so `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive` (and `cloud upload`) all share the behaviour, and the archive metadata records the transformed execution config.
+- `internal/cmd/options.go` — `--once` flag on the shared option flag set; `validateOnceFlags` rejects combining it with `--vus`, `--iterations`, `--duration` or `--stage` (exit code 104).
+- `internal/cmd/cloud_run.go` — `--once` wired into the local-execution config getter; `run.go` help example added.
+
+**Tests**
+- `lib/executor/execution_config_shortcuts_test.go`: no-scenario, single-scenario (all preserved fields), default gracefulStop, multiple scenarios error, pointer-typed executor.
+- `internal/cmd/config_consolidation_test.go`: harness now applies the once transform and gained a `onceError` expectation; new cases for `--once` alone, with runner options, via `K6_ONCE`, scenario preservation, multiple scenarios, and each conflicting shortcut flag (across `run`, `archive`, `cloud run` flagsets).
+- `internal/cmd/tests/cmd_run_test.go`: end-to-end `TestRunOnce` (custom exec, scenario env/tag, setup/teardown, exactly 1 iteration), `TestRunOnceWithoutScenarios`, multiple-scenario and shortcut-flag error cases.
+- `internal/cmd/archive_test.go`: `TestArchiveOnce` asserts the archive metadata contains one `shared-iterations` 1/1 scenario with `exec`/`env`/`tags` and no top-level `vus`/`iterations`.
+- `internal/cmd/cloud_test.go`: cloud local-execution config picks up `--once`.
+
+Verified with `go build ./...` and `go test` on `./lib/executor/`, `./internal/cmd/`, `./internal/cmd/tests/`; plus a manual run/archive check of the built binary. Pre-existing failures unrelated to this change (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`) also fail on the unmodified base commit.

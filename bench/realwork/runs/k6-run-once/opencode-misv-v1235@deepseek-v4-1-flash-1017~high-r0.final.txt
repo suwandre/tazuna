@@ -1,0 +1,29 @@
+Implemented `--once` for single-run execution mode.
+
+### What changed
+
+- Added `--once` to the shared option flags, covering `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- `--once` now:
+  - Runs with 1 VU and 1 iteration.
+  - Preserves the single scenario’s name, `exec`, `env`, `tags`, browser/scenario options, `startTime`, and `gracefulStop`.
+  - Replaces the executor with `shared-iterations`.
+  - Discards top-level `vus`, `iterations`, `duration`, and `stages`.
+  - Uses `default()` when no scenarios exist.
+  - Errors for multiple scenarios.
+  - Errors when combined with `--vus`, `--iterations`, `--duration`, or `--stage`.
+- Applied the transform after config consolidation so run, cloud, and archive all serialize/execute the transformed config consistently.
+- Supports `K6_ONCE` through the config layer as well.
+- Added executor-level transformation helpers and tests.
+
+### Validation
+
+Passed:
+
+```shell
+go test ./lib ./lib/executor -count=1
+go test ./internal/cmd -run 'TestConfigConsolidation|TestArchive|TestOnceFlag|TestDeriveAndValidateConfig' -count=1
+go test ./internal/cmd/tests -run 'TestSimpleTestStdin|TestExecutionTestOptionsDefaultValues|TestCloudRunWithArchive' -count=1
+go vet ./lib ./lib/executor ./internal/cmd
+```
+
+The broader `./internal/cmd/tests` run still hits unrelated environment-dependent failures because external network requests and SSL key logging are blocked in this environment.

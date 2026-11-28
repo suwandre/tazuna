@@ -1,0 +1,15 @@
+Implemented quote-aware block parsing.
+
+**Core change**
+- Added `Token.isBlockOpen()` / `Token.isBlockClose()` in `caddyconfig/caddyfile/lexer.go`: structural braces are `{`/`}` only when not quoted (quotes, backticks, or heredoc).
+- Replaced all structural brace comparisons in `parse.go` and `dispenser.go`:
+  - server block detection, directive segmentation, nesting, snippet/route block capture
+  - dispenser `NextArg`, `NextBlock`, `ArgErr`
+- Quoted `{}` and addresses ending in `{` no longer trigger brace-related errors.
+
+**Tests**
+- Parser regressions for quoted `{`, `}`, nested real blocks with quoted braces, and the exact `:8080 { respond "{" }` case.
+- Dispenser regressions for quoted braces as arguments and inside `NextBlock` nesting.
+- Adapter regression confirming `:8080 { respond "{" }` adapts successfully and preserves the `{` response body.
+
+Verification: `go test ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...` — both packages pass.

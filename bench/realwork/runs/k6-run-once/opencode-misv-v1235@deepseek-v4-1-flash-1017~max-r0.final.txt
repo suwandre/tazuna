@@ -1,0 +1,29 @@
+Implemented `--once` for single-run execution mode.
+
+### Changes
+- Added `--once` to the shared execution flags, so it works with:
+  - `k6 run`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+  - `k6 archive`
+- Added config support through `Config.Once` and `K6_ONCE`.
+- Transforms configuration after consolidation:
+  - No scenarios → one `shared-iterations` scenario running `default()` once.
+  - One scenario → preserves its name, `exec`, `env`, `tags`, and scenario `options`, replacing its executor with `shared-iterations` at 1 VU / 1 iteration.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Shortcut options → `--once cannot be combined with --vus`, `--duration`, `--iterations`, or `--stage`.
+- Setup and teardown continue to run normally.
+- Archives and cloud runs receive the transformed scenario configuration.
+
+### Tests
+Added tests covering scenario transformation, conflicts, CLI/env parsing, archive output, setup/teardown, and single/multiple scenarios.
+
+Relevant targeted tests pass:
+
+```bash
+go test ./lib/executor ./lib ./internal/cmd ./internal/cmd/tests \
+  -run 'Once|TestConfigConsolidation|TestDeriveAndValidateConfig|TestConfigEnv|TestConfigCmd|TestArchive|TestCloudRun' \
+  -count=1
+```
+
+The full `internal/cmd` and `internal/cmd/tests` suites still contain unrelated failures caused by the environment blocking requests to `https://example.com` (`TestStdLogOutputIsSet`, SSL keylog tests, and `TestRunTags`).

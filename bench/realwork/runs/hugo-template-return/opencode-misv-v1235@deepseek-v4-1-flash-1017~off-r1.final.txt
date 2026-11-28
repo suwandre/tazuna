@@ -1,0 +1,27 @@
+All green. Here's a summary of what I did.
+
+## Summary
+
+I replaced the old `return` implementation (template AST rewriting) with a sentinel-error approach that stops execution by unwinding, so `return` now works anywhere — including early returns inside `if`/`with`/`range` blocks and in regular templates, not just as the last command in a partial.
+
+### Core mechanism
+- **`ReturnErr`** (in `tpl/internal/go_templates/texttemplate`): a sentinel error carrying an optional `Value`.
+  - `evalCall` turns a returned/panicked `ReturnErr` into a Go panic that unwinds the whole execution.
+  - `executeWithState` (Hugo's entry point) preserves it so partials can read `Value`; the plain `Execute` path treats it as a successful early exit.
+  - `return` args are evaluated as a command (in `evalReturn`), so existing syntax like `{{ return add . 42 }}` and `{{ x | return }}` keeps working — no AST rewriting needed.
+
+### Wiring
+- **`tpl/partials`**: `Return(args ...any) ReturnErr`; `doInclude` runs into a buffer and, on a `ReturnErr`, returns `Value` (discarding rendered output); otherwise returns the rendered output as before. Removed the `contextWrapper`.
+- **`tpl/tplimpl`**: `ExecuteWithContextAndKey` returns the `ReturnErr` only for partials (so the value reaches the caller) and treats it as success elsewhere. Removed all the return-wrapper machinery (`partialReturnWrapper`, `wrapInPartialReturnWrapper`, `applyTransformationsAndSetReturnWrapper`, `collectReturnNode`, `HasReturn`).
+
+### Behavior change
+- `{{ return (x) | string }}` no longer errors: `return` evaluates `(x)` and stops before `string`. Updated `TestPartialReturnPanicIssue13600` → `TestPartialReturnInPipeline` to reflect this.
+
+### Tests
+- Added `TestTemplateReturnErr` (executor-level: stop in `if`/`range`/`with`/`template`, `return add 1 2`, piped return).
+- Added `TestReturnEarlyInPartial` (early return in partials via `with`/`range`, bare `return`).
+- Updated the partial-in-pipeline test.
+
+`go test ./tpl/...` and targeted `hugolib` tests pass. The only failure is the pre-existing, network-dependent `TestVimeoShortcode` (simple mode hashes remotely fetched oembed data), unrelated to this change. `gofmt`/`go vet` are clean; `check.sh` couldn't run because it tries to install `staticcheck` with `GOPROXY=off`.
+
+Note: the sandbox's small Go build-cache tmpfs kept hitting quota, so I routed test output through files under `/tmp` and used a dedicated worktree.

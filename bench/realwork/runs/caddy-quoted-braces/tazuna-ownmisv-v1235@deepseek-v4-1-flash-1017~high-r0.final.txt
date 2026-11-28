@@ -1,0 +1,18 @@
+Done.
+
+## Summary
+
+Quoted braces (`"{"`, `"}"`, `` `}` ``, heredocs containing braces) are now treated as literal token text rather than block delimiters during Caddyfile parsing.
+
+**Changed:**
+
+- `caddyconfig/caddyfile/parse.go` — all structural brace checks now skip tokens for which `Token.Quoted()` is true: site-address brace detection (and the "address ends with `{`" hint), server-block start/end assertions, directive nesting/`{}` handling, snippet/named-route brace matching, import placeholder snippet detection and anonymous-block detection.
+- `caddyconfig/caddyfile/dispenser.go` — `NextArg`, `NextBlock` (open/close tracking and empty-block detection), and `ArgErr` treat quoted braces as ordinary args/blocks, so `respond "{"` reaches the directive's unmarshaler.
+
+**Tests added:**
+
+- `TestQuotedBraces` in `parse_test.go`: `respond "{"`, `"}"`, `"{" "}"`, `"{}"`, backtick and heredoc braces, braces inside nested blocks, quoted brace on its own line, snippets, and an error case proving an unclosed block still fails.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go`: quoted braces as args and in `NextBlock` nesting.
+- `caddytest/integration/caddyfile_adapt/respond_quoted_braces.caddyfiletest`: full Caddyfile→JSON adaptation of the issue's example plus variants.
+
+**Verified:** `go test -race -short ./caddyconfig/... ./caddytest/integration/...` passes, `go build ./...` succeeds, `gofmt` clean.

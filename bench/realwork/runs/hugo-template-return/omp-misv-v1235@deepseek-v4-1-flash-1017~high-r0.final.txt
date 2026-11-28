@@ -1,0 +1,30 @@
+Implemented `return` as a real template keyword instead of a partial-only AST rewrite.
+
+### Changes
+
+- Added `return` to the template lexer/parser as `parse.ReturnNode`.
+  - Supports early return from any template, including inside `if`, `with`, and `range`.
+  - Preserves expression syntax: `{{ return add . 42 }}` and `{{ return (delimit . ", ") | string }}`.
+- Execution now terminates via a `ReturnError` sentinel caught in `errRecover`.
+- Removed the old partial-return machinery:
+  - `partialReturnWrapperTempl` / `wrapInPartialReturnWrapper`
+  - `collectReturnNode`
+  - `ParseInfo.HasReturn`
+  - `contextWrapper`
+- Partials capture the return value through a per-execution context holder. Output before `return` is discarded; no return value yields `nil`.
+- Updated `return`, `partial`, and `partialCached` docs.
+- Added early-return coverage in `TestReturnEarly`; replaced the old return-pipeline error test with `TestPartialReturnWithPipeline`.
+
+### Verification
+
+```
+go test ./hugolib -run 'TestReturnEarly|TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialInline|TestPartialInlineBase|TestPartialWithoutSuffixIssue13601' -count=1
+go test ./tpl/internal/go_templates/... ./tpl/partials ./tpl/templates -count=1
+go test ./tpl/tplimpl -run 'Return|Template|Transformed' -count=1
+go vet <changed packages>
+go build ./...
+```
+
+All passed.
+
+Full-suite runs additionally failed only in tests requiring external PostCSS/Git/network access (`TestRebuildVariationsAssetsPostCSSImport`, `TestModulePrivateRepo`, `TestGitInfoFromGitModule*`, `TestXShortcodes`, `TestVimeoShortcode`), unrelated to this change.

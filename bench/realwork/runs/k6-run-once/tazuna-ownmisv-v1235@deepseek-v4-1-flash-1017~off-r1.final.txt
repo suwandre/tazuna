@@ -1,0 +1,16 @@
+Done. `--once` is implemented as a config-level flag that transforms the already-consolidated options, so it works identically for `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+
+**How it works**
+- `lib/executor.ApplyOnce(opts)` (new exported func in `execution_config_shortcuts.go`) is called from `deriveAndValidateConfig` *after* `DeriveScenariosFromShortcuts`, so scenarios coming from the script/config are kept:
+  - no scenarios → a default `shared-iterations` scenario with 1 VU / 1 iteration;
+  - one scenario → its executor is replaced by `shared-iterations` (1/1) while keeping name, `exec`, `startTime`, `gracefulStop`, `env`, `tags`, and scenario `options` (e.g. browser); `vus`/`iterations`/`duration`/`stages` and per-scenario execution fields are dropped;
+  - >1 scenario → `ExecutionConflictError` ("--once can run a single scenario only, but 2 scenarios are configured: a, b"), which maps to the invalid-config exit code.
+- `--once` flag added to `optionFlagSet()` (so `run`, `archive`, `cloud run`/local-execution all get it); `getOptions` rejects combinations with `--vus`, `--iterations`, `--duration`, `--stage`.
+- The flag travels in an unexported `Config.once` field (set by `getConfig`/`getPartialConfig`/`getCloudRunLocalExecutionConfig`, forced from the CLI layer in `getConsolidatedConfig`), so archives are not affected by it.
+- `loadedTest.makeArchive(opts)` now takes the options to serialize, and `loadedAndConfiguredTest.makeArchive()` passes the derived options — this makes `k6 archive --once` (and cloud archives) contain the `--once` scenario instead of the original one; a regular `k6 archive` is unchanged.
+- Added usage examples to `run`/`archive`/`cloud run`.
+
+**Verification**
+- New unit tests in `lib/executor/execution_config_shortcuts_test.go` (`TestApplyOnce`: no scenarios, discarded shortcuts, single scenario preserving exec/env/tags/options/timeouts, non-shared-iterations executor, multiple scenarios error, derived-shortcut scenario) — passing.
+- Manually exercised the built binary: plain script (`default()`), single `ramping-vus` scenario (`myexec`, `env`, `tags`, browser options, `setup`/`teardown` all preserved, exactly 1 iteration), multi-scenario error, shortcut-combination errors, `archive --once` metadata + `run`/`inspect` of the resulting archive, and both cloud-run modes.
+- `go test ./lib/executor/ ./internal/cmd/`: only `TestStdLogOutputIsSet` fails, and it fails identically on the unmodified tree (unrelated stdlib HTTP log line). `go vet` and `gofmt` are clean; `golangci-lint` isn't installed in this environment.

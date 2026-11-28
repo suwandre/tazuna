@@ -1,0 +1,15 @@
+I need to stop here and report honestly: **the change is not complete and the tests still fail.** Round 2 verification failed for the same reason as round 1.
+
+**What I diagnosed this round (the real cause):**
+- `tpl/internal/go_templates/texttemplate/exec.go` — `state.errorf` panics with `ExecError{...}`, and `handleReturn`'s `recover()` sees that (not my `walkReturn`), re-panics, so `{{ return }}` never terminates a template. Debug output confirms: `DBG wrapped call return` is followed by `DBG recover ok=false` — the wrapped func *is* being dispatched, but the panic that should be `walkReturn` arrives as an error. I did not finish tracing why `evalWrappedFunc`'s `panic(walkReturn{...})` gets turned into an `ExecError` before `handleReturn` (likely another `recover`/error wrapper such as `try` in `evalCall` or `errRecover`).
+- `tpl/tplimpl/template_funcs.go` — `WrapFunc` used to assert `fn.Interface().(func(any, []reflect.Value) ...)`, which is wrong for the real `func(args ...any) *ErrValue` funcs; I replaced it with a `CallSlice`-based adapter (partial fix, compiles, not yet verified end-to-end).
+- `tpl/partials` + `tpl/tplimpl/templatestore.go` — partial results are again resolved at the store level (`ExecutePartialWithContextAndKey` calls the executer with an `errValue **ErrValue` out-param and returns `errValue.Value`, else the rendered string/`template.HTML`), and `tpl/partials.doInclude` is back to "result, err" only. This compiles and is the design I believe matches upstream, but nothing exercises it successfully yet because of the panic issue above.
+
+**Temporary debug code is still in the tree** (`fmt.Fprintln(os.Stderr, ...)` plus `os` imports in `hugo_template.go` and `exec.go`) and must be removed before finishing.
+
+**Remaining work:**
+1. Make the `ErrValue` return actually raise `walkReturn` through `evalWrappedFunc` (fix whichever `recover`/error path converts it), then delete the debug prints.
+2. Re-run `go test ./tpl/internal/go_templates/texttemplate/ ./tpl/partials/ ./tpl/templates/ ./tpl/tplimpl/` and fix the store/embedded/legacy template fallout (`TestLayoutsOldSetup`, `TestLayoutsNewSetup`, `TestOpengraphTemplate`, `TestSchemaTemplate`, `TestGetPageImagesTemplate`, `TestReturnExecuteFromTemplateInPartial`, decorator tests) — `TestVimeoShortcode` is pre-existing and out of scope.
+3. Add end-to-end tests for the new capability: early return from a regular template, return not being the last command, return inside `if`/`range`.
+
+No verification has passed, so I'm not claiming a working fix.

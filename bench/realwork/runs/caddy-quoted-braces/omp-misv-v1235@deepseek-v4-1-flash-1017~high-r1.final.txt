@@ -1,0 +1,12 @@
+Fixed: quoted `{`/`}` are now literal tokens everywhere block structure is decided.
+
+**Changes**
+- `lexer.go`: added `Token.isOpenBrace()` / `isCloseBrace()` — true only for unquoted braces.
+- `dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr` use the helpers. `respond "{"` is an argument, not a block opener; quoted braces inside `NextBlock` no longer change nesting.
+- `parse.go`: brace detection in `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and import snippet/mapping parsing all use the helpers. The address suffix check now ignores quoted tokens.
+- Tests: added parse cases for `respond "{"`, both quoted braces, and quoted `}` inside a nested block; added dispenser tests for `NextArg` and `NextBlock` with quoted braces.
+
+**Verification**
+- `go test ./caddyconfig/...` — pass.
+- `go test -race -short ./caddyconfig/caddyfile/` — pass.
+- `caddy adapt` on the issue's Caddyfile now yields `{"body":"{","handler":"static_response"}`.

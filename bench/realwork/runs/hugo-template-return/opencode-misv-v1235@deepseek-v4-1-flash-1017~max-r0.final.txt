@@ -1,0 +1,19 @@
+Implemented early `return` support via a sentinel error.
+
+### Changes
+- Added `texttemplate.ReturnErr` and trapped it in template execution.
+- `return` now works anywhere in any template, including inside `if`, `range`, `with`, and shortcodes.
+- Returning from a `block`/`template` stops only that invocation, preserving the surrounding layout.
+- Partials return values when specified. A bare `return` falls back to rendered output.
+- Removed the old partial-return AST rewriting, `contextWrapper`, and `HasReturn` machinery.
+- Updated the `return` documentation and added integration tests for early returns, conditional returns, `nil`, dollar context, and regular templates.
+- Updated the Go template fork script for the overridden `walkTemplate`.
+
+### Tests
+Passing:
+```sh
+go test ./tpl/... -skip '^TestVimeoShortcode$' -count=1
+go test ./hugolib -run 'Return|Partial|Template|Decorator|Rebuild' -count=1
+```
+
+The full `./tpl/...` and `./hugolib` runs still hit pre-existing environment failures: `TestVimeoShortcode` due a changed remote-response hash, and module tests that require blocked GitHub access. `TestVimeoShortcode` was confirmed to fail identically on the unmodified base.

@@ -1,0 +1,32 @@
+Done. All tests pass, including with `-race`.
+
+## Summary
+
+Quoted `"{"` / `"}"` (and backtick/heredoc variants) no longer affect Caddyfile block parsing — they're treated as literal values.
+
+### Root cause
+Block structure was determined by comparing token *text* (`d.Val() == "{"`), which is the same for quoted and unquoted braces. A quoted `"{"` incremented nesting, and a quoted `"}"` decremented it (or errored), so `respond "{"` required an extra closing brace and `respond "}"` closed the block early.
+
+### Changes
+
+**`caddyconfig/caddyfile/lexer.go`**
+- Added `Token.IsOpenCurlyBrace()` / `Token.IsCloseCurlyBrace()`, which return true only for *unquoted* `{` / `}` tokens.
+
+**`caddyconfig/caddyfile/parse.go`**
+- Replaced every brace-text check with the new helpers: `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and both brace-counting spots in `doImport` (snippet detection and import-block mapping).
+- The "site address cannot end with `{`" hint no longer fires on quoted tokens.
+- `replaceEnvVars` no longer expands `{$VAR}` inside quoted spans (a quoted `"{$FOO}"` is literal text), while vars outside quotes still expand. It only skips malformed spans, leaving real errors to the lexer.
+
+**`caddyconfig/caddyfile/dispenser.go`**
+- `NextArg`, `NextBlock`, and `ArgErr` use the quotation-aware helpers, so quoted braces are ordinary arguments and never open/close blocks.
+
+### Tests added
+- `TestQuotedCurlyBraces` (parse): the issue's exact input, quoted close brace, backticks, quoted brace plus real sub-block, unquoted braces still delimiting, quoted brace in a matcher.
+- `TestQuotedCurlyBracesInSnippet`: quoted brace inside a snippet body doesn't terminate it, and imports replay correctly.
+- `TestDispenser_QuotedCurlyBraces`: `NextArg`/`NextBlock` treat quoted braces as args.
+- `TestToken_CurlyBraceHelpers`: lexer-level token shape + helper behavior.
+- New `TestEnvironmentReplacement` cases for quoted placeholders.
+
+Verified end-to-end that `:8080 { respond "{" }` now adapts to valid JSON.
+
+Note: two pre-existing tests (`TestRecursiveImport`, `TestDirectiveImport`) intermittently failed during my run with `disk quota exceeded` when writing into `testdata/` — an environment filesystem/quota issue, unrelated to these changes; they pass consistently now.

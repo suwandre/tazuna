@@ -1,0 +1,15 @@
+Done. Summary of the change:
+
+**Core mechanism**
+- Added a `*texttemplate.ReturnError` sentinel (optional `Value`) in the patched template package. `evalCall` turns it into a panic, `errRecover` passes it through, and `try` does not swallow it.
+- `TemplateStore.ExecuteWithContext` now treats a `ReturnError` as normal termination, so `return` works in any template (pages, shortcodes, hooks, etc.). `ExecuteWithContextAndKey` leaves it unwrapped so `partials.Include` can extract `Value`; partial output is discarded when returning.
+- `partial` returns the sentinel value if a return happened, otherwise the rendered output as before.
+
+**Removed complexity**
+- Deleted the `contextWrapper`, the partial return wrapper template, `ParseInfo.HasReturn`, and all `collectReturnNode`/AST deletion logic.
+- `return` is now a regular namespace method (`partials.Namespace.Return`) rather than an anonymous function.
+- Kept a tiny AST rewrite (`CommandNode.WrapArgsInPipe`) so existing syntax like `{{ return add . 42 }}` still works.
+
+**Tests / docs**
+- New integration tests for early return in partials (including inside `range`), return not affecting the caller, return with/without value, return in regular templates and shortcodes. Updated the issue-13600 test for the new semantics (trailing pipeline is simply not executed).
+- Updated `return`, `Include`, and `IncludeCached` docs to remove the "must be last / only one return" limitations and document early return.

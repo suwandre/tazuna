@@ -1,0 +1,25 @@
+Implemented `--once` single-run mode.
+
+### Changes
+- Added `--once` to the shared run/archive/cloud flag set.
+- Added `Once` handling to configuration consolidation.
+- Added scenario transformation:
+  - No scenarios → `default` scenario with `shared-iterations`, 1 VU, 1 iteration.
+  - One scenario → preserves scenario name, `exec`, `env`, `tags`, and scenario `options` (e.g. browser options).
+  - Clears `vus`, `iterations`, `duration`, and `stages`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+- Shortcut conflicts are rejected, e.g. `--once cannot be combined with --iterations`.
+- Works for `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- Added tests in `lib/executor/once_test.go` and `internal/cmd/config_consolidation_test.go`.
+
+### Verification
+Passing:
+```bash
+go test -race ./lib/executor -run 'TestDeriveOnceScenario' -count=1
+go test -race ./internal/cmd -run 'TestConfigConsolidation' -count=1
+go vet ./lib/executor ./internal/cmd
+```
+
+Also manually verified run, scenario preservation, conflict errors, multiple-scenario errors, and archive round-tripping.
+
+One unrelated existing test, `TestStdLogOutputIsSet`, fails because its outbound request is blocked by the benchmark proxy.

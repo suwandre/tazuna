@@ -1,0 +1,22 @@
+Implemented.
+
+**Change**
+- `return` is now a real template func, `partials.Namespace.Return`, returning a `*texttemplate.ReturnError` sentinel with an optional value (`tpl/partials/partials.go`, `tpl/internal/go_templates/texttemplate/hugo_template.go`).
+- Template execution traps the sentinel at `executeWithState`, stopping only the current template execution. `tplimpl.ExecuteWithContextAndKey` consumes it and stores the value in `tpl.Context.ReturnValue` (`tpl/template.go`).
+- Removed the partial return wrapper/context rewriting and its AST transformations; parse-time work now only sets `ParseInfo.HasReturn` (`tpl/tplimpl/templatetransform.go`).
+- `return` now works:
+  - in regular templates, stopping rendering early;
+  - anywhere in a template, including conditionals, loops, and before other output;
+  - with no value (`{{ return }}`);
+  - with legacy unparenthesized expressions (`{{ return add . 42 }}`) and pipelines.
+- `try` no longer swallows a `return`.
+- Updated `return`, `partial`, and `partialCached` docs.
+
+**Verification**
+- `go test ./hugolib -run 'TestReturnEarly|TestReturnFromLayout|TestPartialWithReturn|...'` — pass.
+- `go test ./tpl/partials ./tpl/internal/go_templates/texttemplate` — pass.
+- `go test ./tpl/tplimpl -skip 'TestXShortcodes|TestVimeoShortcode'` — pass.
+- `go test ./tpl/templates` — pass.
+- `gofmt`, `go vet`, `git diff --check` — clean.
+
+`TestXShortcodes` and `TestVimeoShortcode` fail only in their remote-data modes because the fetched external content/hash differs; their local rendering modes pass.

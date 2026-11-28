@@ -1,0 +1,26 @@
+Implemented the improved `return` behavior.
+
+### What changed
+
+- Added a `ReturnErr` sentinel implementing a new `texttemplate.ReturnError` interface.
+- Template execution now detects and propagates the sentinel, allowing early return from **any template**, not just partials.
+- Removed the old partial-return wrapper/context-rewriting machinery and `ParseInfo.HasReturn`.
+- Partials now catch the sentinel directly and return its optional value.
+- A bare `{{ return }}` from a partial returns an empty string.
+- `return` inside a named template invoked with `{{ template }}` exits only that template, so e.g. a `baseof` footer still renders.
+- Preserved the existing expression syntax, so both work:
+  - `{{ return add . 42 }}`
+  - `{{ return (add . 42) }}`
+- Updated the `return`, `partials.Include`, and `partials.IncludeCached` documentation.
+- Added integration tests covering early returns, multiple returns, regular templates, empty returns, and `baseof` blocks.
+
+### Tests
+
+Ran:
+
+```bash
+go test ./tpl/... -count=1
+go test ./hugolib -run 'TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialCached|TestRebuildFromString' -count=1
+```
+
+All pass except the pre-existing `TestVimeoShortcode` hash mismatch in `tpl/tplimpl`, which I confirmed also fails on the unmodified base commit.

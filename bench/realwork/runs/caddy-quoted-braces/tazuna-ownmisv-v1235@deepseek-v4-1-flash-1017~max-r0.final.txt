@@ -1,0 +1,28 @@
+The work is complete. Final summary:
+
+## What changed
+
+Quoted `{` and `}` tokens are now treated as literal text by the Caddyfile parser instead of structural braces.
+
+**`caddyconfig/caddyfile/lexer.go`**
+- Added unexported helpers `Token.isOpenCurlyBrace()` / `Token.isCloseCurlyBrace()` that return true only for unquoted brace tokens (a quoted `"{"`, backtick-quoted, or heredoc brace is literal).
+
+**`caddyconfig/caddyfile/parse.go`**
+- `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and `doImport` (mapping keys, snippet detection) now use the helpers instead of comparing `Val()/Text == "{"`/`"}"`.
+- The site-address "ends with a curly brace" heuristic is skipped for quoted tokens.
+
+**`caddyconfig/caddyfile/dispenser.go`**
+- `NextArg` (a quoted `{` is now a valid argument), `NextBlock` (quoted braces no longer change nesting or terminate blocks early), and `ArgErr` use the helpers.
+
+## Tests
+
+- Added parse table cases in `caddyconfig/caddyfile/parse_test.go`: `respond "{"`, `respond "}"`, both together, quoted braces inside a nested block, a quoted `{` followed by a real block, and a trailing quoted `{` in an unbraced config.
+- Added `caddytest/integration/caddyfile_adapt/quoted_curly_braces.caddyfiletest`, verifying the issue's exact Caddyfile adapts to the expected JSON with bodies `{` and `}`.
+
+## Verification
+
+- `go build ./...`
+- `go test -race -short ./caddyconfig/... ./modules/caddyhttp/`
+- `go test ./caddytest/integration/ -run TestCaddyfileAdaptToJSON`
+- `go vet ./caddyconfig/caddyfile/`, `gofmt -l caddyconfig/caddyfile/`
+- Manual `caddy adapt` of `:8080 { respond "{" }` and `"}"`, both succeed.

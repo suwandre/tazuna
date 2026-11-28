@@ -1,0 +1,12 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (cloud and `--local-execution`), and `k6 archive`.
+
+- Added the shared CLI flag and parsed it into `lib.Options.Once`, excluded from JSON/env/archive serialization.
+- Transformation runs after config consolidation:
+  - No scenarios → `default` `shared-iterations` with 1 VU / 1 iteration.
+  - One scenario → same scenario name, 1 VU / 1 iteration, preserves `exec`, `env`, `tags`, and scenario `options`; discards executor-specific fields and top-level `vus`/`iterations`/`duration`/`stages`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+- Added conflicts for `--once` with `--vus`, `--iterations`, `--duration`, and `--stage`.
+- `setup()`/`teardown()` behavior is untouched.
+- Added unit and consolidation tests, including archive-safe serialization and direct `Config` handling.
+
+Verification: `go test ./lib ./lib/types ./lib/executor ./internal/cmd ./internal/cmd/tests` passes. Manual smoke tests confirmed run output, exit code 104 on conflicts/multiple scenarios, and archive replay. A broader `go test ./lib/...` hit an unrelated network-dependent failure in `lib/netext/httpext` (`TestDnsResolve`) because DNS is unavailable in this sandbox.

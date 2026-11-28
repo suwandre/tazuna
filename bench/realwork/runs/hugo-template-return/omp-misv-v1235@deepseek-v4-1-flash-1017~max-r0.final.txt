@@ -1,0 +1,21 @@
+Implemented early `return` for all templates.
+
+- `return` is now a normal template function in `tpl/templates`, returning a `*texttemplate.ErrValue` sentinel.
+- The template executor detects it, unwinds the current template via `walkReturn`, and `handleReturn` catches it per template invocation:
+  - part of a partial → value returned to `partial`/`partialCached`
+  - regular template → execution stops; a supplied value is rendered
+  - nested `{{ template }}` → only the nested template exits
+- Partial return values now flow through `TemplateStore.ExecutePartialWithContextAndKey`; the removed `contextWrapper` and return-command relocation are gone.
+- Added a small normalization for legacy expressions like `{{ return add . 42 }}` → `{{ return (add . 42) }}`.
+- Updated return/partial documentation and added integration tests covering early return, values, nil, pipelines, and nested templates.
+
+Verification passed:
+
+```text
+go build ./...
+go test ./tpl/templates ./tpl/partials ./tpl/internal/go_templates/...
+go test ./hugolib -run 'TestPartialWithReturn|TestPartialWithZeroedArgs|TestRebuildEditInlinePartial|TestPartialImport'
+go test ./tpl/tplimpl -skip 'TestVimeoShortcode|TestXShortcodes'
+```
+
+Full `./tpl/tplimpl` also runs, except the two remote-data shortcode tests (`TestVimeoShortcode`, `TestXShortcodes`) which fail in this offline environment.

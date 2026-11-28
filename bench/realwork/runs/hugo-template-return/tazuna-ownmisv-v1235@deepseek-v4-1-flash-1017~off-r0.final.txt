@@ -1,0 +1,27 @@
+All green (excluding the pre-existing `TestVimeoShortcode`).
+
+## What changed
+
+`return` is now a real control-flow statement trapped at template-execution boundaries, replacing the old parse-tree rewriting.
+
+**Executor (`tpl/internal/go_templates/texttemplate`)**
+- Added `RecoverablePanicError` — a marker error that `safeCall`/`evalCall` re-panic rather than convert into a template error, so it can travel up to the construct that traps it. `errRecover` always converts a stray one into a normal error, so it can never crash the process.
+- `try` passes recoverable panics through instead of swallowing them.
+- Added two small hooks: `ExecHelper.GetReturnInfo`, and `MaybeReturn` (implemented by return sentinels) to avoid importing `partials` from the executor.
+- `state.execHugo` wraps each template body and traps a return belonging to that template; used by both `executeWithState` and `walkTemplate`.
+
+**`partials`**
+- `Return(args ...any) *ReturnErr` panics with a sentinel carrying the optional value; `return` is mapped to it as a method on `*Namespace`.
+- `doInclude` reads the recorded value from `tpl.Context.Return`; the `contextWrapper`/`Set` plumbing is gone.
+
+**`tpl` / `tplimpl`**
+- `tpl.ReturnInfo` + `tpl.Context.Return`, created per top-level execution in `ExecuteWithContextAndKey`; `returnInfo.Trap` records depth/value and decides whether this frame trap applies.
+- Deleted the return machinery from `templatetransform.go` (`partialReturnWrapper*`, `returnNode`, `HasReturn` in `ParseInfo`).
+
+**Behaviour now supported:** multiple `return`s, `return` anywhere (not just last), early exit inside `if`/`range`, and early exit from regular templates (terminates without producing a value). A return in a nested partial only terminates that partial.
+
+**Tests:** `TestReturnEarlyAndMultiple`, `TestReturnInRegularTemplate`, `TestReturnNestedPartials` (integration), and `TestRecoverableReturnTrapped`/`TestRecoverableReturnUntrapped` (executor unit tests). Updated `TestPartialReturnPanicIssue13600`, whose expected error changed because the rewriting that produced "wrong number of args" is gone.
+
+**Docs:** `return.md` updated — restrictions removed, nil-return and partial/regular semantics documented.
+
+Verified with `go build ./...`, `go vet ./tpl/...`, `gofmt`, and `go test` on all five packages.

@@ -1,0 +1,14 @@
+Implemented the improved `return` keyword.
+
+Key changes:
+- Added `texttemplate.ErrValue` sentinel and early-return signalling in the template executor.
+- `return` now works anywhere in a template, including inside `if`, `with`, and `range`.
+- Removed the partial-only return AST transformations and `HasReturn`.
+- Moved `return` to the `templates` namespace.
+- Partials now capture the returned value from the sentinel instead of using a context wrapper.
+- Regular templates can return early without error.
+- Updated return/partial docs and added integration tests.
+
+Validation:
+- `go test ./tpl/... ./hugolib -skip 'TestVimeoShortcode|TestModulePrivateRepo|TestGitInfoFromGitModule' -count=1` passes.
+- The skipped tests also fail on the untouched base commit due to existing Vimeo hash expectations and unavailable network access for module tests.

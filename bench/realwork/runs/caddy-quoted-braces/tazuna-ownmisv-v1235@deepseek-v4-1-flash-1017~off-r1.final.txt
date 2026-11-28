@@ -1,0 +1,17 @@
+Understood — the verification stands from the prior runs.
+
+## Summary
+
+**Root cause:** the Caddyfile parser and dispenser detected block delimiters by comparing token *text* only (`Val() == "{"` / `"}"`), ignoring whether the token was quoted. So `respond "{"` was seen as an opening block brace, and `"{` `}` couldn't be used as literal arguments or values.
+
+**Change:**
+- `caddyconfig/caddyfile/lexer.go` — new exported `Token.IsBlockBrace()`, true only for *unquoted* `{` / `}` tokens (uses the existing `wasQuoted` field, so `"{"`, `"}"` and backtick-quoted braces are all literal).
+- `caddyconfig/caddyfile/parse.go` — guarded every block-delimiter check: server address parsing, directive/segment nesting, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens` (snippets & named routes), import block-mapping (anonymous-block rejection) and snippet detection over imported tokens.
+- `caddyconfig/caddyfile/dispenser.go` — guarded `NextArg` (quoted `{` is a valid argument now), both branches of `NextBlock`, and `ArgErr`.
+
+**Tests added** (`parse_test.go`):
+- `TestQuotedBracesDoNotAffectBlocks` — the reported `:8080 { respond "{" }` case, plus `"}"`, `"{}"`, `"a { b } c"`, backtick-quoted `}`; unmatched unquoted `}` still errors.
+- `TestQuotedBracesNestedBlocks` — quoted braces don't open/close nested blocks while real braces do.
+- `TestQuotedBracesInImportBlockMapping` — a quoted `{` as an import mapping key isn't mistaken for an anonymous block.
+
+**Verified:** `go build ./...` and `go test -race ./caddyconfig/... ./modules/caddyhttp/...` all pass, and the reported Caddyfile now parses with `respond` getting the literal `{` argument.

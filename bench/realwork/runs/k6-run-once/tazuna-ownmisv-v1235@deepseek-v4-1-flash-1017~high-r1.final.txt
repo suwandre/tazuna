@@ -1,0 +1,14 @@
+## Summary
+
+The only failures not present on the baseline were log-pollution flakes in `internal/cmd/tests` (`TestSubMetricThresholdNoData`, and occasionally `TestActiveVUsCount`):
+
+- k6's root command redirects the process-global `std log` to its own logger (`setupLoggers`), and k6 run tests are parallel.
+- The gRPC test service (`internal/lib/testutils/grpcservice`) logs every RPC via `log.Printf` by default, so a concurrently running gRPC test could inject random `ListFeatures called with: ...` / `GetFeature called with: ...` lines into another test's logger hook, breaking tests that assert on the exact log entries.
+
+**Fix** (`internal/cmd/tests/grpc.go`): when constructing the test gRPC servers, replace their default `Logf` with a no-op, so they no longer write to the global standard logger. This is confined to the test harness; no production behavior changed.
+
+**Verification**
+- `go test ./internal/cmd/tests/ -count=1` repeated 6× : only the known baseline failures remain (`TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`); no more `TestSubMetricThresholdNoData`/`TestActiveVUsCount` flakes.
+- Full run of `go test ./internal/cmd/ ./internal/cmd/tests/ ./lib/ ./lib/executor/`: `lib`, `lib/executor` pass; `internal/cmd` fails only on the baseline `TestStdLogOutputIsSet`, `internal/cmd/tests` only on the baseline three.
+- Targeted re-run of the gRPC, `--once`, and previously flaky tests (`TestGRPCMetrics*`, `TestRunOnce`, `TestCloudRunOnce`, `TestSubMetricThresholdNoData`, `TestActiveVUsCount`) passes repeatedly.
+- `go build ./...` and `go vet ./internal/cmd/tests/` clean.

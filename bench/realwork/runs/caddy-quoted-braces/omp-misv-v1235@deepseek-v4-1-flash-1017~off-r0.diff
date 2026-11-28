@@ -1,0 +1,415 @@
+diff --git a/caddyconfig/caddyfile/dispenser.go b/caddyconfig/caddyfile/dispenser.go
+index 66b9b10..9a9a092 100644
+--- a/caddyconfig/caddyfile/dispenser.go
++++ b/caddyconfig/caddyfile/dispenser.go
+@@ -90,7 +90,7 @@ func (d *Dispenser) NextArg() bool {
+ 	if !d.nextOnSameLine() {
+ 		return false
+ 	}
+-	if d.Val() == "{" {
++	if d.Token().isBlockBrace() && d.Val() == "{" {
+ 		// roll back; a block opening is not an argument
+ 		d.cursor--
+ 		return false
+@@ -169,9 +169,9 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 		if !d.Next() {
+ 			return false // should be EOF error
+ 		}
+-		if d.Val() == "}" && !d.nextOnSameLine() {
++		if d.Token().isBlockBrace() && d.Val() == "}" && !d.nextOnSameLine() {
+ 			d.nesting--
+-		} else if d.Val() == "{" && !d.nextOnSameLine() {
++		} else if d.Token().isBlockBrace() && d.Val() == "{" && !d.nextOnSameLine() {
+ 			d.nesting++
+ 		}
+ 		return d.nesting > initialNestingLevel
+@@ -179,12 +179,12 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 	if !d.nextOnSameLine() { // block must open on same line
+ 		return false
+ 	}
+-	if d.Val() != "{" {
++	if d.Val() != "{" || !d.Token().isBlockBrace() {
+ 		d.cursor-- // roll back if not opening brace
+ 		return false
+ 	}
+ 	d.Next() // consume open curly brace
+-	if d.Val() == "}" {
++	if d.Token().isBlockBrace() && d.Val() == "}" {
+ 		return false // open and then closed right away
+ 	}
+ 	d.nesting++
+@@ -406,7 +406,7 @@ func (d *Dispenser) Reset() {
+ // a line break or open curly brace was encountered instead of
+ // an argument.
+ func (d *Dispenser) ArgErr() error {
+-	if d.Val() == "{" {
++	if d.Token().isBlockBrace() && d.Val() == "{" {
+ 		return d.Err("unexpected token '{', expecting argument")
+ 	}
+ 	return d.Errf("wrong argument count or unexpected line ending after '%s'", d.Val())
+diff --git a/caddyconfig/caddyfile/dispenser_test.go b/caddyconfig/caddyfile/dispenser_test.go
+index f5d2260..cbfa552 100644
+--- a/caddyconfig/caddyfile/dispenser_test.go
++++ b/caddyconfig/caddyfile/dispenser_test.go
+@@ -168,6 +168,28 @@ func TestDispenser_NextBlock(t *testing.T) {
+ 	assertNextBlock(false, 8, 0) // empty block is as if it didn't exist
+ }
+ 
++func TestDispenser_NextBlock_QuotedBraces(t *testing.T) {
++	input := `foobar1 {
++			  	sub1 "{"
++			  	sub2 "}"
++			  }`
++	d := NewTestDispenser(input)
++
++	var got []string
++	for d.Next() {
++		for nesting := d.Nesting(); d.NextBlock(nesting); {
++			got = append(got, d.Val()+" "+strings.Join(d.RemainingArgs(), " "))
++		}
++	}
++
++	if len(got) != 2 || got[0] != `sub1 {` || got[1] != `sub2 }` {
++		t.Errorf("Expected sub-block with quoted brace args, got %v", got)
++	}
++	if d.Nesting() != 0 {
++		t.Errorf("Expected nesting to return to 0, got %d", d.Nesting())
++	}
++}
++
+ func TestDispenser_Args(t *testing.T) {
+ 	var s1, s2, s3 string
+ 	input := `dir1 arg1 arg2 arg3
+diff --git a/caddyconfig/caddyfile/lexer.go b/caddyconfig/caddyfile/lexer.go
+index 40ea2e5..97bff5b 100644
+--- a/caddyconfig/caddyfile/lexer.go
++++ b/caddyconfig/caddyfile/lexer.go
+@@ -108,6 +108,13 @@ func (l *lexer) next() (bool, error) {
+ 	var val []rune
+ 	var comment, quoted, btQuoted, inHeredoc, heredocEscaped, escaped bool
+ 	var heredocMarker string
++	// prevIsSpace reports whether the character read before ch was
++	// whitespace or that ch is the first character of the input; braces
++	// glued to the preceding character ("localhost{") stay part of it
++	prevIsSpace := true
++	// prevWasBrace reports whether the previous character was emitted as a
++	// block brace, so a following brace also stands alone ("{}{}")
++	prevWasBrace := false
+ 
+ 	makeToken := func(quoted rune) bool {
+ 		l.token.Text = string(val)
+@@ -122,6 +129,11 @@ func (l *lexer) next() (bool, error) {
+ 		// reached EOF, then no more tokens to read.
+ 		// If no EOF, then we had a problem.
+ 		ch, _, err := l.reader.ReadRune()
++		// a brace stands alone if the character before it was whitespace or
++		// was itself emitted as a standalone brace
++		prevSeparates := prevIsSpace || prevWasBrace
++		prevIsSpace = err == nil && unicode.IsSpace(ch)
++		prevWasBrace = false
+ 		if err != nil {
+ 			if len(val) > 0 {
+ 				if inHeredoc {
+@@ -290,6 +302,25 @@ func (l *lexer) next() (bool, error) {
+ 			escaped = false
+ 		}
+ 
++		// A curly brace opens or closes a block only when it is a token of
++		// its own, i.e. not preceded by non-space characters ("localhost{"
++		// stays one token and is still rejected when parsing addresses). It
++		// is marked as quoted, the same way heredocs are, so that parsers
++		// can tell block syntax apart from a literal "{" or "}" value. A
++		// brace that starts or continues a longer token, as in "{block}" or
++		// "{args[0]}", is data.
++		if len(val) == 0 && prevSeparates && (ch == '{' || ch == '}') {
++			next, _, err := l.reader.ReadRune()
++			if err == nil {
++				_ = l.reader.UnreadRune()
++			}
++			if err != nil || unicode.IsSpace(next) || next == '{' || next == '}' {
++				prevWasBrace = true
++				val = append(val, ch)
++				return makeToken(ch), nil
++			}
++		}
++
+ 		val = append(val, ch)
+ 	}
+ }
+@@ -347,6 +378,14 @@ func (t Token) Quoted() bool {
+ 	return t.wasQuoted > 0
+ }
+ 
++// isBlockBrace reports whether the token is block syntax, i.e. a "{"
++// or "}" which opens or closes a block rather than an ordinary value
++// such as "{". The lexer marks such tokens with the brace itself as
++// the quoting character, exactly as it marks heredoc tokens with '<'.
++func (t Token) isBlockBrace() bool {
++	return t.wasQuoted == '{' || t.wasQuoted == '}'
++}
++
+ // NumLineBreaks counts how many line breaks are in the token text.
+ func (t Token) NumLineBreaks() int {
+ 	lineBreaks := strings.Count(t.Text, "\n")
+diff --git a/caddyconfig/caddyfile/lexer_test.go b/caddyconfig/caddyfile/lexer_test.go
+index 89dde2d..5d4b6b3 100644
+--- a/caddyconfig/caddyfile/lexer_test.go
++++ b/caddyconfig/caddyfile/lexer_test.go
+@@ -521,6 +521,96 @@ EOF`),
+ 	}
+ }
+ 
++func TestLexerBlockBraces(t *testing.T) {
++	for i, tc := range []struct {
++		input     string
++		expectErr bool
++		expected  []struct {
++			text   string
++			quoted rune
++		}
++	}{
++		{
++			input: `a {` + "\n" + `}`,
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"a", 0}, {"{", '{'}, {"}", '}'},
++			},
++		},
++		{
++			// quoted braces are plain values, never block syntax
++			input: `respond "{" "}"`,
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"respond", 0}, {"{", '"'}, {"}", '"'},
++			},
++		},
++		{
++			input: "respond `{` `}`",
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"respond", 0}, {"{", '`'}, {"}", '`'},
++			},
++		},
++		{
++			// escaping keeps a bare brace as data
++			input: `respond \{ \}`,
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"respond", 0}, {`\{`, 0}, {`\}`, 0},
++			},
++		},
++		{
++			// adjacent braces are separate structural tokens
++			input: `a {}{}`,
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"a", 0}, {"{", '{'}, {"}", '}'}, {"{", '{'}, {"}", '}'},
++			},
++		},
++		{
++			// quoted braces still end at their closing quote
++			input: `a "{"b"}"`,
++			expected: []struct {
++				text   string
++				quoted rune
++			}{
++				{"a", 0}, {"{", '"'}, {`b"}"`, 0},
++			},
++		},
++	} {
++		actual, err := Tokenize([]byte(tc.input), "")
++		if tc.expectErr {
++			if err == nil {
++				t.Fatalf("Test %d: expected error but got none", i)
++			}
++			continue
++		}
++		if err != nil {
++			t.Fatalf("Test %d: unexpected error: %v", i, err)
++		}
++		if len(actual) != len(tc.expected) {
++			t.Fatalf("Test %d: expected %d token(s) but got %d: %v", i, len(tc.expected), len(actual), actual)
++		}
++		for j, exp := range tc.expected {
++			if actual[j].Text != exp.text || actual[j].wasQuoted != exp.quoted {
++				t.Fatalf("Test %d token %d: expected %q (quoted %q), got %q (quoted %q)",
++					i, j, exp.text, exp.quoted, actual[j].Text, actual[j].wasQuoted)
++			}
++		}
++	}
++}
++
+ func lexerCompare(t *testing.T, n int, expected, actual []Token) {
+ 	if len(expected) != len(actual) {
+ 		t.Fatalf("Test case %d: expected %d token(s) but got %d", n, len(expected), len(actual))
+diff --git a/caddyconfig/caddyfile/parse.go b/caddyconfig/caddyfile/parse.go
+index 38d3b9b..d43fcb5 100644
+--- a/caddyconfig/caddyfile/parse.go
++++ b/caddyconfig/caddyfile/parse.go
+@@ -229,7 +229,7 @@ func (p *parser) addresses() error {
+ 		}
+ 
+ 		// Open brace definitely indicates end of addresses
+-		if value == "{" {
++		if value == "{" && token.isBlockBrace() {
+ 			if expectingAnother {
+ 				return p.Errf("Expected another address but had '%s' - check for extra comma", value)
+ 			}
+@@ -242,8 +242,10 @@ func (p *parser) addresses() error {
+ 			break
+ 		}
+ 
+-		// Users commonly forget to place a space between the address and the '{'
+-		if strings.HasSuffix(value, "{") {
++		// Users commonly forget to place a space between the address and the
++		// '{'; a quoted value ending in '{' is data, and a bare brace is the
++		// block opening handled above
++		if value != "{" && !token.Quoted() && strings.HasSuffix(value, "{") {
+ 			return p.Errf("Site addresses cannot end with a curly brace: '%s' - put a space between the token and the brace", value)
+ 		}
+ 
+@@ -320,7 +322,7 @@ func (p *parser) blockContents() error {
+ func (p *parser) directives() error {
+ 	for p.Next() {
+ 		// end of server block
+-		if p.Val() == "}" {
++		if p.Val() == "}" && p.Token().isBlockBrace() {
+ 			// p.nesting has already been decremented
+ 			break
+ 		}
+@@ -384,7 +386,7 @@ func (p *parser) doImport(nesting int) error {
+ 		for bd.Next() {
+ 			currentMappingKey := bd.Val()
+ 
+-			if currentMappingKey == "{" {
++			if currentMappingKey == "{" && bd.Token().isBlockBrace() {
+ 				return p.Err("anonymous blocks are not supported")
+ 			}
+ 
+@@ -575,6 +577,17 @@ func (p *parser) doImport(nesting int) error {
+ 		}
+ 	}
+ 
++	// Tokens from a snippet were copied out of p.tokens and are spliced
++	// back here; a bare brace may also have been produced by an argument
++	// or block placeholder. Either way the token was not lexed in this
++	// context, so restore its block-brace classification.
++	for i, token := range tokensCopy {
++		if token.Text == "{" || token.Text == "}" {
++			token.wasQuoted = rune(token.Text[0])
++			tokensCopy[i] = token
++		}
++	}
++
+ 	// splice the imported tokens in the place of the import statement
+ 	// and rewind cursor so Next() will land on first imported token
+ 	p.tokens = append(tokensBefore, append(tokensCopy, tokensAfter...)...)
+@@ -641,24 +654,24 @@ func (p *parser) directive() error {
+ 	segment = append(segment, p.Token())
+ 
+ 	for p.Next() {
+-		if p.Val() == "{" {
++		if p.Val() == "{" && p.Token().isBlockBrace() {
+ 			p.nesting++
+-			if !p.isNextOnNewLine() && p.Token().wasQuoted == 0 {
++			if !p.isNextOnNewLine() {
+ 				return p.Err("Unexpected next token after '{' on same line")
+ 			}
+ 			if p.isNewLine() {
+ 				return p.Err("Unexpected '{' on a new line; did you mean to place the '{' on the previous line?")
+ 			}
+-		} else if p.Val() == "{}" {
+-			if p.isNextOnNewLine() && p.Token().wasQuoted == 0 {
++		} else if p.Val() == "{}" && !p.Token().Quoted() {
++			if p.isNextOnNewLine() {
+ 				return p.Err("Unexpected '{}' at end of line")
+ 			}
+ 		} else if p.isNewLine() && p.nesting == 0 {
+ 			p.cursor-- // read too far
+ 			break
+-		} else if p.Val() == "}" && p.nesting > 0 {
++		} else if p.Val() == "}" && p.Token().isBlockBrace() && p.nesting > 0 {
+ 			p.nesting--
+-		} else if p.Val() == "}" && p.nesting == 0 {
++		} else if p.Val() == "}" && p.Token().isBlockBrace() && p.nesting == 0 {
+ 			return p.Err("Unexpected '}' because no matching opening brace")
+ 		} else if p.Val() == "import" && p.isNewLine() {
+ 			if err := p.doImport(1); err != nil {
+@@ -750,7 +763,7 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 		tokens = append(tokens, p.Token())
+ 	}
+ 	for p.Next() {
+-		if p.Val() == "}" {
++		if p.Val() == "}" && p.Token().isBlockBrace() {
+ 			nesting--
+ 			if nesting == 0 {
+ 				if retainCurlies {
+@@ -759,7 +772,7 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 				break
+ 			}
+ 		}
+-		if p.Val() == "{" {
++		if p.Val() == "{" && p.Token().isBlockBrace() {
+ 			nesting++
+ 		}
+ 		tokens = append(tokens, p.tokens[p.cursor])
+diff --git a/caddyconfig/caddyfile/parse_test.go b/caddyconfig/caddyfile/parse_test.go
+index 9403f7a..5c6cbfc 100644
+--- a/caddyconfig/caddyfile/parse_test.go
++++ b/caddyconfig/caddyfile/parse_test.go
+@@ -162,6 +162,45 @@ func TestParseOneAndImport(t *testing.T) {
+ 			"localhost",
+ 		}, []int{1}},
+ 
++		// quoted braces are plain values and must not open or close blocks
++		{`localhost {
++		    respond "{"
++		  }`, false, []string{
++			"localhost",
++		}, []int{2}},
++
++		{`localhost {
++		    respond "}"
++		  }`, false, []string{
++			"localhost",
++		}, []int{2}},
++
++		{`localhost {
++		    respond "{" "}"
++		    dir2 "}"
++		  }`, false, []string{
++			"localhost",
++		}, []int{3, 2}},
++
++		{`localhost {
++		    handle /foo {
++		      respond "}"
++		    }
++		  }`, false, []string{
++			"localhost",
++		}, []int{6}},
++
++		{`:8080 {
++		    respond "{"
++		  }`, false, []string{
++			":8080",
++		}, []int{2}},
++
++		{`localhost, "{" {
++		  }`, false, []string{
++			"localhost", "{",
++		}, []int{}},
++
+ 		{`localhost:1234 {
+ 		    dir1 foo bar
+ 		    dir2

@@ -1,0 +1,11 @@
+Implemented the fix so quoted braces are treated as ordinary token text during Caddyfile block parsing.
+
+Changes:
+- Added `Token.IsOpenCurlyBrace()` / `Token.IsCloseCurlyBrace()`, which only match unquoted braces (`caddyconfig/caddyfile/lexer.go`).
+- Updated parser brace handling to ignore quoted braces across addresses, directives, imports, snippets, named routes, and block token collection (`caddyconfig/caddyfile/parse.go`).
+- Updated dispenser `NextArg`, `NextBlock`, and `ArgErr` handling (`caddyconfig/caddyfile/dispenser.go`).
+- Added regression tests for quoted `{` / `}` including the reported `respond "{"` case.
+
+Verified with:
+- `go test ./caddyconfig/...`
+- `go test -race ./caddyconfig/caddyfile/`

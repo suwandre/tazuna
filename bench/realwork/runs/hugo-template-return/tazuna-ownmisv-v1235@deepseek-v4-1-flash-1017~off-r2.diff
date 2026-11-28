@@ -1,0 +1,857 @@
+diff --git a/docs/content/en/functions/go-template/return.md b/docs/content/en/functions/go-template/return.md
+index 3825f44..5350bc9 100644
+--- a/docs/content/en/functions/go-template/return.md
++++ b/docs/content/en/functions/go-template/return.md
+@@ -1,6 +1,6 @@
+ ---
+ title: return
+-description: Used within partial templates, terminates template execution and returns the given value, if any.
++description: Terminates template execution and returns the given value, if any.
+ categories: []
+ keywords: []
+ params:
+@@ -10,7 +10,11 @@ params:
+     signatures: ['return [VALUE]']
+ ---
+ 
+-The `return` statement is a non-standard extension to Go's [`text/template`][] package. Used within _partial_ templates, the `return` statement terminates template execution and returns the given value, if any.
++The `return` statement is a non-standard extension to Go's [`text/template`][] package. It terminates template execution and returns the given value, if any.
++
++Use `return` to return early from any template, including partials and inline partials, and from any position within the template, such as inside `if`, `with`, or `range` blocks. This is often clearer than wrapping large blocks of a template in conditionals.
++
++In a _partial_ template, the returned value becomes the value returned by the `partial` function, so a partial may return data instead of rendering HTML. In other templates the returned value is discarded.
+ 
+ The returned value may be of any data type including, but not limited to, [`bool`](g), [`float`](g), [`int`](g), [`map`](g), [`resource`](g), [`slice`](g), or [`string`](g).
+ 
+@@ -62,32 +66,28 @@ Hugo renders:
+ 
+ ## Usage
+ 
+-> [!NOTE]
+-> Unlike `return` statements in other languages, Hugo executes the first occurrence of the `return` statement regardless of its position within logical blocks.
+-
+-A partial that returns a value must contain only one `return` statement, placed at the end of the template.
++Like `return` statements in other languages, Hugo executes the `return` statement when it is reached, and only the first `return` statement encountered is executed.
+ 
+-For example:
++This means you may return early, and it is fine to have several `return` statements as long as only one is reached:
+ 
+ ```go-html-template {file="layouts/_partials/is-even.html"}
+-{{ $result := false }}
+ {{ if math.ModBool . 2 }}
+-  {{ $result = "even" }}
++  {{ return "even" }}
+ {{ else }}
+-  {{ $result = "odd" }}
++  {{ return "odd" }}
+ {{ end }}
+-{{ return $result }}
+ ```
+ 
+-> [!NOTE]
+-> The construct below is incorrect; it contains more than one `return` statement.
++If you prefer a single `return` statement, that works too:
+ 
+-```go-html-template {file="layouts/_partials/do-not-do-this.html"}
++```go-html-template {file="layouts/_partials/is-even.html"}
++{{ $result := "odd" }}
+ {{ if math.ModBool . 2 }}
+-  {{ return "even" }}
+-{{ else }}
+-  {{ return "odd" }}
++  {{ $result = "even" }}
+ {{ end }}
++{{ return $result }}
+ ```
+ 
++A `return` statement inside a `range` block terminates the template, not just the current iteration. To skip an iteration, use `continue`, and to exit a loop use `break`.
++
+ [`text/template`]: https://pkg.go.dev/text/template
+diff --git a/hugolib/site.go b/hugolib/site.go
+index c23b756..f7889df 100644
+--- a/hugolib/site.go
++++ b/hugolib/site.go
+@@ -1745,6 +1745,10 @@ func (s *Site) renderForTemplate(ctx context.Context, name, outputFormat string,
+ 	}
+ 
+ 	if err = s.GetTemplateStore().ExecuteWithContext(ctx, templ, w, d); err != nil {
++		if tpl.IsReturnErr(err) {
++			// A return statement ends the template.
++			return nil
++		}
+ 		filename := name
+ 		if p, ok := d.(*pageState); ok {
+ 			filename = p.String()
+diff --git a/tpl/internal/go_templates/texttemplate/exec.go b/tpl/internal/go_templates/texttemplate/exec.go
+index eb67f04..d4164bf 100644
+--- a/tpl/internal/go_templates/texttemplate/exec.go
++++ b/tpl/internal/go_templates/texttemplate/exec.go
+@@ -265,6 +265,10 @@ func (s *state) walk(dot reflect.Value, node parse.Node) {
+ 		// Do not pop variables so they persist until next end.
+ 		// Also, if the action declares variables, don't print the result.
+ 		val := s.evalPipeline(dot, node.Pipe)
++		// Added for Hugo.
++		if s.returnErr != nil {
++			return
++		}
+ 		if len(node.Pipe.Decl) == 0 {
+ 			s.printValue(node, val)
+ 		}
+@@ -277,6 +281,10 @@ func (s *state) walk(dot reflect.Value, node parse.Node) {
+ 		s.walkIfOrWith(parse.NodeIf, dot, node.Pipe, node.List, node.ElseList)
+ 	case *parse.ListNode:
+ 		for _, node := range node.Nodes {
++			// Added for Hugo.
++			if s.returnErr != nil {
++				return
++			}
+ 			s.walk(dot, node)
+ 		}
+ 	case *parse.RangeNode:
+@@ -299,6 +307,10 @@ func (s *state) walk(dot reflect.Value, node parse.Node) {
+ func (s *state) walkIfOrWith(typ parse.NodeType, dot reflect.Value, pipe *parse.PipeNode, list, elseList *parse.ListNode) {
+ 	defer s.pop(s.mark())
+ 	val := s.evalPipeline(dot, pipe)
++	// Added for Hugo.
++	if s.returnErr != nil {
++		return
++	}
+ 	truth, ok := isTrue(indirectInterface(val))
+ 	if !ok {
+ 		s.errorf("if/with can't use %v", val)
+@@ -358,9 +370,17 @@ func (s *state) walkRange(dot reflect.Value, r *parse.RangeNode) {
+ 	}()
+ 	defer s.pop(s.mark())
+ 	val, _ := indirect(s.evalPipeline(dot, r.Pipe))
++	// Added for Hugo.
++	if s.returnErr != nil {
++		return
++	}
+ 	// mark top of stack before any variables in the body are pushed.
+ 	mark := s.mark()
+ 	oneIteration := func(index, elem reflect.Value) {
++		// Added for Hugo.
++		if s.returnErr != nil {
++			return
++		}
+ 		if len(r.Pipe.Decl) > 0 {
+ 			if r.Pipe.IsAssign {
+ 				// With two variables, index comes first.
+@@ -506,6 +526,10 @@ func (s *state) walkTemplate(dot reflect.Value, t *parse.TemplateNode) {
+ 	}
+ 	// Variables declared by the pipeline persist.
+ 	dot = s.evalPipeline(dot, t.Pipe)
++	// Added for Hugo.
++	if s.returnErr != nil {
++		return
++	}
+ 	newState := *s
+ 	newState.depth++
+ 	newState.tmpl = tmpl
+@@ -529,11 +553,19 @@ func (s *state) evalPipeline(dot reflect.Value, pipe *parse.PipeNode) (value ref
+ 	s.at(pipe)
+ 	value = missingVal
+ 	for _, cmd := range pipe.Cmds {
++		// Added for Hugo.
++		if s.returnErr != nil {
++			return
++		}
+ 		value = s.evalCommand(dot, cmd, value) // previous value is this one's final arg.
+ 		// If the object has type interface{}, dig down one level to the thing inside.
+ 		if value.Kind() == reflect.Interface && value.Type().NumMethod() == 0 {
+ 			value = value.Elem()
+ 		}
++		// Added for Hugo.
++		if s.returnErr != nil {
++			return
++		}
+ 	}
+ 	for _, variable := range pipe.Decl {
+ 		if pipe.IsAssign {
+diff --git a/tpl/internal/go_templates/texttemplate/hugo_return.go b/tpl/internal/go_templates/texttemplate/hugo_return.go
+new file mode 100644
+index 0000000..9dfebb9
+--- /dev/null
++++ b/tpl/internal/go_templates/texttemplate/hugo_return.go
+@@ -0,0 +1,79 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package template
++
++import (
++	"errors"
++)
++
++/*
++
++This file contains the Hugo addon that implements an early return from a template.
++
++See https://github.com/golang/go/issues/53015.
++
++A template function (e.g. "return") signals an early return by returning a
++*ReturnErr as its value. When a function call returns one, the rest of the
++template is not executed; the state's returnErr is set and execution unwinds
++back to the top level template, where ReturnValue makes the *ReturnErr
++available to the caller.
++
++The changes needed in the rest of this package are kept at a minimum (marked
++with "Added for Hugo" and, in most places, guarded by s.returnErr != nil) to
++make it easy to keep in sync with the upstream Go package.
++
++*/
++
++// ReturnErr is the value returned from a template function to
++// stop the execution of the template and optionally return a value.
++type ReturnErr struct {
++	// Value is the value returned to the caller, if any.
++	Value any
++
++	// Valued is set when Value is set, also when it is set to nil.
++	Valued bool
++}
++
++// Error implements the error interface, which means it can also
++// be returned as the second return value from a template function.
++func (e *ReturnErr) Error() string {
++	return "return"
++}
++
++// ReturnErrOf returns the *ReturnErr if err is, or wraps, one, else nil.
++func ReturnErrOf(err error) *ReturnErr {
++	var r *ReturnErr
++	if errors.As(err, &r) {
++		return r
++	}
++	return nil
++}
++
++// ReturnValue returns the *ReturnErr if the execution was stopped
++// by a function returning one, else the given error is returned as is
++// with a nil *ReturnErr.
++func ReturnValue(err error) (*ReturnErr, error) {
++	if err == nil {
++		return nil, nil
++	}
++	if r := ReturnErrOf(err); r != nil {
++		return r, nil
++	}
++	return nil, err
++}
++
++// setReturnErr sets the return value on the state and stops the execution.
++func (s *state) setReturnErr(r *ReturnErr) {
++	s.returnErr = r
++}
+diff --git a/tpl/internal/go_templates/texttemplate/hugo_template.go b/tpl/internal/go_templates/texttemplate/hugo_template.go
+index 37cd234..34db05d 100644
+--- a/tpl/internal/go_templates/texttemplate/hugo_template.go
++++ b/tpl/internal/go_templates/texttemplate/hugo_template.go
+@@ -104,6 +104,10 @@ func (t *Template) executeWithState(state *state, value reflect.Value) (err erro
+ 		state.errorf("%q is an incomplete or empty template", t.Name())
+ 	}
+ 	state.walk(value, t.Root)
++	// Added for Hugo.
++	if state.returnErr != nil {
++		err = state.returnErr
++	}
+ 	return
+ }
+ 
+@@ -121,6 +125,10 @@ type state struct {
+ 	node   parse.Node // current node, for errors
+ 	vars   []variable // push-down stack of variable values.
+ 	depth  int        // the height of the stack of executing templates.
++
++	// Added for Hugo. Set on the root state when a function returns a ReturnErr,
++	// see hugo_return.go.
++	returnErr *ReturnErr
+ }
+ 
+ func (s *state) evalFunction(dot reflect.Value, node *parse.IdentifierNode, cmd parse.Node, args []parse.Node, final reflect.Value) reflect.Value {
+@@ -418,6 +426,11 @@ func (s *state) evalCall(dot, fun reflect.Value, isBuiltin bool, node parse.Node
+ 	}
+ 	vv := unwrap(v)
+ 
++	// Added for Hugo. A *ReturnErr is trapped here and stops the execution.
++	if r, ok := v.Interface().(*ReturnErr); ok {
++		s.setReturnErr(r)
++	}
++
+ 	// Added for Hugo
+ 	if s.helper != nil {
+ 		s.helper.OnCalled(s.ctx, s.prep, name, argv, vv)
+diff --git a/tpl/partials/init.go b/tpl/partials/init.go
+index 7d45f0e..295dbc7 100644
+--- a/tpl/partials/init.go
++++ b/tpl/partials/init.go
+@@ -43,13 +43,6 @@ func init() {
+ 			[][2]string{},
+ 		)
+ 
+-		// TODO(bep) we need the return to be a valid identifiers, but
+-		// should consider another way of adding it.
+-		ns.AddMethodMapping(func() string { return "" },
+-			[]string{"return"},
+-			[][2]string{},
+-		)
+-
+ 		return ns
+ 	}
+ 
+diff --git a/tpl/partials/partials.go b/tpl/partials/partials.go
+index be552ee..b89e73b 100644
+--- a/tpl/partials/partials.go
++++ b/tpl/partials/partials.go
+@@ -19,7 +19,6 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"html/template"
+-	"io"
+ 	"strings"
+ 	"time"
+ 
+@@ -91,18 +90,6 @@ type Namespace struct {
+ 	cachedPartials *partialCache
+ }
+ 
+-// contextWrapper makes room for a return value in a partial invocation.
+-type contextWrapper struct {
+-	Arg    any
+-	Result any
+-}
+-
+-// Set sets the return value and returns an empty string.
+-func (c *contextWrapper) Set(in any) string {
+-	c.Result = in
+-	return ""
+-}
+-
+ // Include executes the named partial.
+ // If the partial contains a return statement, that value will be returned.
+ // Else, the rendered output will be returned:
+@@ -159,39 +146,28 @@ func (ns *Namespace) doInclude(ctx context.Context, key string, templ *tplimpl.T
+ 		data = dataList[0]
+ 	}
+ 
+-	info := templ.ParseInfo
++	b := bp.GetBuffer()
++	defer bp.PutBuffer(b)
+ 
+-	var w io.Writer
+-
+-	if info.HasReturn {
+-
+-		// Wrap the context sent to the template to capture the return value.
+-		// Note that the template is rewritten to make sure that the dot (".")
+-		// and the $ variable points to Arg.
+-		data = &contextWrapper{
+-			Arg: data,
++	err := ns.deps.GetTemplateStore().ExecuteWithContextAndKey(ctx, key, templ, b, data)
++	if err != nil {
++		if !tpl.IsReturnErr(err) {
++			return includeResult{err: err}
++		}
++		// A return statement in the partial.
++		r, _ := texttemplate.ReturnValue(err)
++		return includeResult{
++			name:   templ.Name(),
++			result: r.Value,
+ 		}
+-
+-		// We don't care about any template output.
+-		w = io.Discard
+-	} else {
+-		b := bp.GetBuffer()
+-		defer bp.PutBuffer(b)
+-		w = b
+-	}
+-
+-	if err := ns.deps.GetTemplateStore().ExecuteWithContextAndKey(ctx, key, templ, w, data); err != nil {
+-		return includeResult{err: err}
+ 	}
+ 
+ 	var result any
+ 
+-	if ctx, ok := data.(*contextWrapper); ok {
+-		result = ctx.Result
+-	} else if _, ok := templ.Template.(*texttemplate.Template); ok {
+-		result = w.(fmt.Stringer).String()
++	if _, ok := templ.Template.(*texttemplate.Template); ok {
++		result = b.String()
+ 	} else {
+-		result = template.HTML(w.(fmt.Stringer).String())
++		result = template.HTML(b.String())
+ 	}
+ 
+ 	return includeResult{
+diff --git a/tpl/template.go b/tpl/template.go
+index e36d203..463cbb9 100644
+--- a/tpl/template.go
++++ b/tpl/template.go
+@@ -88,6 +88,12 @@ func init() {
+ 	}
+ }
+ 
++// IsReturnErr reports whether err was caused by a return statement in a template.
++// Note that such an error means that the template ended early, not that it failed.
++func IsReturnErr(err error) bool {
++	return texttemplate.ReturnErrOf(err) != nil
++}
++
+ // StringBool is a helper struct to hold a string and a bool value.
+ type StringBool struct {
+ 	Str  string
+diff --git a/tpl/templates/templates_integration_test.go b/tpl/templates/templates_integration_test.go
+index 479103d..1d46756 100644
+--- a/tpl/templates/templates_integration_test.go
++++ b/tpl/templates/templates_integration_test.go
+@@ -277,7 +277,9 @@ P1.
+ 
+ 	b, err := hugolib.TestE(t, files)
+ 	b.Assert(err, qt.IsNotNil)
+-	b.Assert(err.Error(), qt.Contains, "wrong number of args for string: want 1 got 0")
++	// The error now comes from the failing argument to return (delimit),
++	// as return is evaluated as a function call.
++	b.Assert(err.Error(), qt.Contains, "error calling delimit")
+ }
+ 
+ func TestPartialWithoutSuffixIssue13601(t *testing.T) {
+@@ -377,3 +379,87 @@ date+2y: {{ $date.AddDate $mydata.myinteger 0 0 | time.Format "2006-01-02" }}|
+ 
+ 	b.AssertFileContent("public/index.html", "date: 2023-10-15", "date+2y: 2025-10-15")
+ }
++
++// The return statement may be used to return early from any template,
++// not only partials, and from within logical blocks.
++func TestReturnEarly(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++-- layouts/home.html --
++Home.
++{{ range seq 5 }}
++{{ if eq . 3 }}{{ return }}{{ end }}
++{{ . }}
++{{ end }}
++Not reached.
++-- layouts/_partials/p1.html --
++P1.
++{{ return 42 }}
++Not reached.
++`
++
++	b := hugolib.Test(t, files)
++
++	b.AssertFileContent("public/index.html", "Home.", "1", "2")
++	b.AssertFileContentExact("public/index.html", "Home.\n\n\n1\n\n\n2\n\n")
++}
++
++// A return statement inside a block stops the execution of the enclosing template.
++func TestReturnInsideIf(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++-- layouts/home.html --
++A{{ if true }}{{ return "early" }}{{ end }}B
++`
++
++	b := hugolib.Test(t, files)
++
++	b.AssertFileContent("public/index.html", "A")
++}
++
++// The return value, if any, is the value returned from the partial.
++func TestReturnValues(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++-- layouts/home.html --
++int: {{ partial "int.html" . }}
++str: {{ partial "str.html" . }}
++none: [{{ partial "none.html" . }}]
++computed: {{ partial "computed.html" 8 }}
++-- layouts/_partials/int.html --
++{{ return 42 }}
++-- layouts/_partials/str.html --
++{{ return "hello" }}
++-- layouts/_partials/none.html --
++before
++{{ return }}
++after
++-- layouts/_partials/computed.html --
++{{ return (add . 2) }}
++`
++
++	b := hugolib.Test(t, files)
++
++	b.AssertFileContent("public/index.html", "int: 42", "str: hello", "none: []", "computed: 10")
++}
++
++func TestReturnTooManyArgs(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++-- layouts/home.html --
++{{ return 1 2 }}
++`
++
++	b, err := hugolib.TestE(t, files)
++
++	b.Assert(err, qt.IsNotNil)
++	b.Assert(err.Error(), qt.Contains, "wrong number of args for return")
++}
+diff --git a/tpl/tplimpl/templates.go b/tpl/tplimpl/templates.go
+index be6487b..24b8d54 100644
+--- a/tpl/tplimpl/templates.go
++++ b/tpl/tplimpl/templates.go
+@@ -180,13 +180,14 @@ func (t *templateNamespace) applyBaseTemplate(overlay *TemplInfo, base keyTempla
+ 	}
+ 
+ 	tb.Template = &TemplInfo{
+-		Template: templ,
+-		base:     base.Info,
+-		PathInfo: overlay.PathInfo,
+-		Fi:       overlay.Fi,
+-		D:        overlay.D,
+-		matrix:   overlay.matrix,
+-		noBaseOf: true,
++		Template:  templ,
++		base:      base.Info,
++		PathInfo:  overlay.PathInfo,
++		Fi:        overlay.Fi,
++		D:         overlay.D,
++		matrix:    overlay.matrix,
++		noBaseOf:  true,
++		ParseInfo: overlay.ParseInfo,
+ 	}
+ 
+ 	variants := overlay.baseVariants.Get(base.Key)
+diff --git a/tpl/tplimpl/templatestore.go b/tpl/tplimpl/templatestore.go
+index 4721c1f..3dbe5a2 100644
+--- a/tpl/tplimpl/templatestore.go
++++ b/tpl/tplimpl/templatestore.go
+@@ -512,7 +512,14 @@ func (t *TemplateStore) ExecuteWithContext(ctx context.Context, ti *TemplInfo, w
+ 	return t.ExecuteWithContextAndKey(ctx, "", ti, wr, data)
+ }
+ 
++// ExecuteWithContextAndKey executes the given template.
++// If the template execution was stopped by a return statement, the returned error
++// is the return value wrapped in a *texttemplate.ReturnErr (see texttemplate.ReturnValue).
+ func (t *TemplateStore) ExecuteWithContextAndKey(ctx context.Context, key string, ti *TemplInfo, wr io.Writer, data any) error {
++	return t.executeWithContextAndKey(ctx, key, ti, wr, data)
++}
++
++func (t *TemplateStore) executeWithContextAndKey(ctx context.Context, key string, ti *TemplInfo, wr io.Writer, data any) (err error) {
+ 	defer func() {
+ 		ti.executionCounter.Add(1)
+ 		if ti.base != nil {
+@@ -547,6 +554,10 @@ func (t *TemplateStore) ExecuteWithContextAndKey(ctx context.Context, key string
+ 
+ 	execErr := t.storeSite.executer.ExecuteWithContext(ctx, ti, wr, data)
+ 	if execErr != nil {
++		if r, _ := texttemplate.ReturnValue(execErr); r != nil {
++			// A return statement in the template.
++			return execErr
++		}
+ 		return t.addFileContext(ti, "execute of template failed", execErr)
+ 	}
+ 	return nil
+diff --git a/tpl/tplimpl/templatetransform.go b/tpl/tplimpl/templatetransform.go
+index bab71fe..af71b2f 100644
+--- a/tpl/tplimpl/templatetransform.go
++++ b/tpl/tplimpl/templatetransform.go
+@@ -32,9 +32,6 @@ type templateTransformContext struct {
+ 	configChecked bool
+ 
+ 	t *TemplInfo
+-
+-	// Store away the return node in partials.
+-	returnNode *parse.CommandNode
+ }
+ 
+ func (c templateTransformContext) getIfNotVisited(name string) *TemplInfo {
+@@ -84,7 +81,7 @@ func applyTemplateTransformers(
+ 		panic(fmt.Errorf("template %s not parsed", t))
+ 	}
+ 
+-	if err := c.applyTransformationsAndSetReturnWrapper(tree); err != nil {
++	if _, err := c.applyTransformations(tree.Root); err != nil {
+ 		return c, fmt.Errorf("failed to transform template %q: %w", t.Name(), err)
+ 	}
+ 
+@@ -99,12 +96,6 @@ func getParseTree(templ tpl.Template) *parse.Tree {
+ }
+ 
+ const (
+-	// We parse this template and modify the nodes in order to assign
+-	// the return value of a partial to a contextWrapper via Set. We use
+-	// "range" over a one-element slice so we can shift dot to the
+-	// partial's argument, Arg, while allowing Arg to be falsy.
+-	partialReturnWrapperTempl = `{{ $_hugo_dot := $ }}{{ $ := .Arg }}{{ range (slice .Arg) }}{{ $_hugo_dot.Set ("PLACEHOLDER") }}{{ end }}`
+-
+ 	doDeferTempl = `{{ doDefer ("PLACEHOLDER1") ("PLACEHOLDER2") }}`
+ 
+ 	// _pushPartialDecorator is always falsy.
+@@ -117,7 +108,6 @@ const (
+ )
+ 
+ var (
+-	partialReturnWrapper    *parse.ListNode
+ 	doDefer                 *parse.ListNode
+ 	popPartialDecorator     *parse.ListNode
+ 	pushPartialDecorator    *parse.ListNode
+@@ -125,13 +115,7 @@ var (
+ )
+ 
+ func init() {
+-	templ, err := texttemplate.New("").Parse(partialReturnWrapperTempl)
+-	if err != nil {
+-		panic(err)
+-	}
+-	partialReturnWrapper = templ.Tree.Root
+-
+-	templ, err = texttemplate.New("").Funcs(texttemplate.FuncMap{"doDefer": func(string, string) string { return "" }}).Parse(doDeferTempl)
++	templ, err := texttemplate.New("").Funcs(texttemplate.FuncMap{"doDefer": func(string, string) string { return "" }}).Parse(doDeferTempl)
+ 	if err != nil {
+ 		panic(err)
+ 	}
+@@ -156,37 +140,8 @@ func init() {
+ 	popPartialDecoratorElse = templ.Tree.Root
+ }
+ 
+-// wrapInPartialReturnWrapper copies and modifies the parsed nodes of a
+-// predefined partial return wrapper to insert those of a user-defined partial.
+-func (c *templateTransformContext) wrapInPartialReturnWrapper(n *parse.ListNode) *parse.ListNode {
+-	wrapper := partialReturnWrapper.CopyList()
+-	rangeNode := wrapper.Nodes[2].(*parse.RangeNode)
+-	retn := rangeNode.List.Nodes[0]
+-	setCmd := retn.(*parse.ActionNode).Pipe.Cmds[0]
+-	setPipe := setCmd.Args[1].(*parse.PipeNode)
+-	// Replace PLACEHOLDER with the real return value.
+-	// Note that this is a PipeNode, so it will be wrapped in parens.
+-	setPipe.Cmds = []*parse.CommandNode{c.returnNode}
+-	rangeNode.List.Nodes = append(n.Nodes, retn)
+-
+-	return wrapper
+-}
+-
+-func (c *templateTransformContext) applyTransformationsAndSetReturnWrapper(tree *parse.Tree) error {
+-	_, err := c.applyTransformations(tree.Root)
+-	if err != nil {
+-		return err
+-	}
+-	if c.returnNode != nil {
+-		// This is a partial with a return statement.
+-		c.t.ParseInfo.HasReturn = true
+-		tree.Root = c.wrapInPartialReturnWrapper(tree.Root)
+-	}
+-	return nil
+-}
+-
+ // applyTransformations does 2 things:
+-// 1) Parses partial return statement.
++// 1) Collects the return statement in partials.
+ // 2) Tracks template (partial) dependencies and some other info.
+ func (c *templateTransformContext) applyTransformations(n parse.Node) (bool, error) {
+ 	switch x := n.(type) {
+@@ -210,11 +165,8 @@ func (c *templateTransformContext) applyTransformations(n parse.Node) (bool, err
+ 		}
+ 	case *parse.PipeNode:
+ 		c.collectConfig(x)
+-		for i, cmd := range x.Cmds {
+-			keep, _ := c.applyTransformations(cmd)
+-			if !keep {
+-				x.Cmds = slices.Delete(x.Cmds, i, i+1)
+-			}
++		for _, cmd := range x.Cmds {
++			c.applyTransformations(cmd)
+ 		}
+ 
+ 	case *parse.CommandNode:
+@@ -223,15 +175,9 @@ func (c *templateTransformContext) applyTransformations(n parse.Node) (bool, err
+ 		}
+ 		c.collectInnerInShortcode(x)
+ 		c.collectInnerInPartial(x)
+-		keep := c.collectReturnNode(x)
+-
+-		for _, elem := range x.Args {
+-			switch an := elem.(type) {
+-			case *parse.PipeNode:
+-				c.applyTransformations(an)
+-			}
+-		}
+-		return keep, c.err
++		c.collectReturnNode(x)
++		c.applyTransformationsToNodes(x.Args...)
++		return true, c.err
+ 	}
+ 
+ 	return true, c.err
+@@ -355,7 +301,7 @@ func (c *templateTransformContext) handleWithPartial(withNode *parse.WithNode) {
+ 			return
+ 		}
+ 
+-		if err := cc.applyTransformationsAndSetReturnWrapper(tree); err != nil {
++		if _, err := cc.applyTransformations(tree.Root); err != nil {
+ 			c.err = fmt.Errorf("failed to transform internal partial decorator template %q: %w", internalPartialName, err)
+ 			return
+ 		}
+@@ -566,23 +512,32 @@ func (c *templateTransformContext) collectInnerInPartial(n *parse.CommandNode) {
+ 	}
+ }
+ 
+-func (c *templateTransformContext) collectReturnNode(n *parse.CommandNode) bool {
+-	if c.t.category != CategoryPartial || c.returnNode != nil {
+-		return true
+-	}
+-
+-	if len(n.Args) < 2 {
+-		return true
++func (c *templateTransformContext) collectReturnNode(n *parse.CommandNode) {
++	if c.t.category != CategoryPartial || c.t.ParseInfo.HasReturn || len(n.Args) == 0 {
++		return
+ 	}
+ 
+ 	ident, ok := n.Args[0].(*parse.IdentifierNode)
+ 	if !ok || ident.Ident != "return" {
+-		return true
++		return
+ 	}
+ 
+-	c.returnNode = n
+-	// Remove the "return" identifiers
+-	c.returnNode.Args = c.returnNode.Args[1:]
++	// Make the rest of the commands an argument to return, so
++	// {{ return add . 42 }} is evaluated as {{ return (add . 42) }}.
++	if len(n.Args) > 1 {
++		pipe := &parse.PipeNode{
++			NodeType: parse.NodePipe,
++			Pos:      n.Pos,
++			Cmds: []*parse.CommandNode{
++				{
++					NodeType: parse.NodeCommand,
++					Pos:      n.Pos,
++					Args:     n.Args[1:],
++				},
++			},
++		}
++		n.Args = []parse.Node{n.Args[0], pipe}
++	}
+ 
+-	return false
++	c.t.ParseInfo.HasReturn = true
+ }
+diff --git a/tpl/tplimplinit/tplimplinit.go b/tpl/tplimplinit/tplimplinit.go
+index 4dc844c..feb02dc 100644
+--- a/tpl/tplimplinit/tplimplinit.go
++++ b/tpl/tplimplinit/tplimplinit.go
+@@ -51,6 +51,7 @@ import (
+ 	_ "github.com/gohugoio/hugo/tpl/templates"
+ 	_ "github.com/gohugoio/hugo/tpl/testinginternal"
+ 	_ "github.com/gohugoio/hugo/tpl/time"
++	_ "github.com/gohugoio/hugo/tpl/tplreturn"
+ 	_ "github.com/gohugoio/hugo/tpl/transform"
+ 	_ "github.com/gohugoio/hugo/tpl/urls"
+ )
+diff --git a/tpl/tplreturn/init.go b/tpl/tplreturn/init.go
+new file mode 100644
+index 0000000..be115b6
+--- /dev/null
++++ b/tpl/tplreturn/init.go
+@@ -0,0 +1,41 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package tplreturn
++
++import (
++	"context"
++
++	"github.com/gohugoio/hugo/deps"
++	"github.com/gohugoio/hugo/tpl/internal"
++)
++
++const namespaceName = "tplreturn"
++
++func init() {
++	f := func(d *deps.Deps) *internal.TemplateFuncsNamespace {
++		ns := &internal.TemplateFuncsNamespace{
++			Name:    namespaceName,
++			Context: func(cctx context.Context, args ...any) (any, error) { return nil, nil },
++		}
++
++		ns.AddMethodMapping(Return,
++			[]string{"return"},
++			[][2]string{},
++		)
++
++		return ns
++	}
++
++	internal.AddTemplateFuncsNamespace(f)
++}
+diff --git a/tpl/tplreturn/tplreturn.go b/tpl/tplreturn/tplreturn.go
+new file mode 100644
+index 0000000..f911b96
+--- /dev/null
++++ b/tpl/tplreturn/tplreturn.go
+@@ -0,0 +1,34 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Package tplreturn provides the return template function.
++package tplreturn
++
++import (
++	"fmt"
++
++	texttemplate "github.com/gohugoio/hugo/tpl/internal/go_templates/texttemplate"
++)
++
++// Return returns a *texttemplate.ReturnErr, which stops the execution
++// of the template. See https://github.com/golang/go/issues/53015.
++func Return(args ...any) (*texttemplate.ReturnErr, error) {
++	switch len(args) {
++	case 0:
++		return &texttemplate.ReturnErr{}, nil
++	case 1:
++		return &texttemplate.ReturnErr{Value: args[0], Valued: true}, nil
++	default:
++		return nil, fmt.Errorf("wrong number of args for return: want 0 or 1 got %d", len(args))
++	}
++}

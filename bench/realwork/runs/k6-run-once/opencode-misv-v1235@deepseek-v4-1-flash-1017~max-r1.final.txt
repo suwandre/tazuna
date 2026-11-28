@@ -1,0 +1,19 @@
+Implemented `--once` for single-run execution.
+
+Summary of changes:
+- Added `--once` to run/archive/cloud run flag handling.
+- Rejects `--once` combined with `--vus`, `--duration`, `--iterations`, or `--stage`.
+- Rejects multiple configured scenarios with `--once can run a single scenario only`.
+- Transforms execution after config consolidation into a `shared-iterations` scenario with 1 VU and 1 iteration.
+- Preserves scenario name, `exec`, `env`, `tags`, and scenario `options`.
+- Discards prior `vus`, `iterations`, `duration`, `stages`, and executor-specific fields.
+- Supports local runs, cloud runs, local cloud execution, archives, and `K6_ONCE`.
+- Added unit and integration tests covering default execution, single/multiple scenarios, preserved fields, conflict errors, and archive behavior.
+
+Validated with:
+- `go test ./internal/cmd -skip 'TestStdLogOutputIsSet'`
+- `go test ./internal/cmd/tests -run 'TestRunOnce|TestArchive'`
+- `go test ./lib/executor`
+- `go test ./lib`
+
+Some unrelated full-suite tests are blocked by the environment’s blocked external network/DNS.

@@ -1,0 +1,15 @@
+Implemented the fix.
+
+### Changes
+- Added token helpers to distinguish unquoted block braces from quoted literal braces.
+- Updated `Dispenser` methods (`NextArg`, `NextBlock`, `ArgErr`) so quoted `"{"` and `"}"` are treated as regular arguments.
+- Updated Caddyfile parsing so quoted braces do not open/close blocks, affect nesting, snippet detection, imported blocks, or site addresses.
+- Added unit and end-to-end regression tests covering:
+  - `respond "{"`, `respond "}"`, and `respond "{}"`
+  - Quoted braces inside nested blocks
+  - Quoted braces inside snippets
+  - Quoted braces as site addresses
+
+### Verification
+- `go test -race -short ./caddyconfig/...` passes.
+- The original example now adapts correctly and produces a `static_response` with body `"{"`.

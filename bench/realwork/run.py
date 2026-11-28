@@ -178,10 +178,12 @@ def relay(target, key, add=None, force=None, drop=()):
                     try:
                         b = json.loads(body)
                         if isinstance(b, dict) and "model" in b:
-                            keys = ("reasoning_effort", "reasoning", "thinking", "max_tokens", "max_completion_tokens", "temperature",
-                                    "top_p", "stream", "parallel_tool_calls", "tool_choice", "extra_body")
+                            # every field but the conversation and tool lists: an effort can sit anywhere (pi's Mistral client,
+                            # Mistral's `prompt_mode`, a nested `completion_args`), 2026-11-28
+                            big = ("messages", "tools", "input", "inputs", "system", "instructions")
                             with open(os.environ["BENCH_RELAY_LOG"], "a") as f:
-                                f.write(json.dumps({"t": time.time(), "path": self.path, "model": b["model"], **{k: b[k] for k in keys if k in b},
+                                f.write(json.dumps({"t": time.time(), "path": self.path, "ua": self.headers.get("user-agent", "")[:80],
+                                                    **{k: v for k, v in b.items() if k not in big},
                                                     "msgs": len(b.get("messages") or []), "tools": len(b.get("tools") or []), "bytes": len(body)}) + "\n")
                     except (ValueError, OSError):
                         pass
@@ -1262,8 +1264,9 @@ def run_opencode_sub(h, w, prompt, then=None):
     model, effort = model_effort(h)
     base, key, pid = sub_target(h)
     if pid == "mistral":  # OpenCode's own Mistral provider (its catalog has the model), only the URL and key changed
+        # its reasoningEffort goes out as written: thinking off is the API's "none" ("off" got a 422, 2026-11-28)
         cfg = {"provider": {"mistral": {"options": {"baseURL": relay(base, key) + "/v1", "apiKey": "relay"},
-                                        "models": {model: {"options": {"reasoningEffort": effort}}}}}}
+                                        "models": {model: {"options": {"reasoningEffort": {"off": "none"}.get(effort, effort)}}}}}}
     else:
         url = relay("https://subrouter.ai/v1", key)
         cfg = {"provider": {"subrouter": {"npm": "@ai-sdk/openai-compatible", "name": "SubRouter", "options": {"baseURL": url, "apiKey": "relay"},
@@ -1335,6 +1338,9 @@ def run_omp_sub(h, w, prompt, then=None):
     if pid == "mistral":  # OMP speaks OpenAI's API to Mistral; its own flag reads Mistral's streamed thinking parts
         entry["api"] = "openai-completions"
         entry["compat"]["mistralReasoningContentParts"] = True
+        # thinking off as "none", OMP's own setting for APIs that take it: by default (thinkingFormat "openai") its
+        # --thinking off sends the lowest level instead, "low", and the model thought (2026-11-28)
+        entry["compat"]["reasoningDisableMode"] = "none-effort"
     url = relay(base, key) + "/v1"
     (agent / "models.yml").write_text(json.dumps({"providers": {pid: {"baseUrl": url, "apiKey": "relay", "api": "openai-completions", "models": [entry]}}}))
     env = only_keys(env_for(base_name(h), PI_CODING_AGENT_DIR=str(agent), BENCH_JAIL_ALSO=str(agent)))
@@ -1656,7 +1662,8 @@ def _run_job(task, h, i):
                 r["passed"], r["total"], r["regress"] = hidden_score(task, w)
                 break
             except Exception as e:
-                msg = str(e)
+                # a time limit says so first (its message is the whole jailed command line, cut before "timed out")
+                msg = f"timeout after {e.timeout:.0f}s" if isinstance(e, subprocess.TimeoutExpired) else str(e)
                 if LIMIT_RE.search(msg) and attempt < 7:
                     log(f"{task.name} {h} r{i}: limit hit, sleeping 15m ({msg[:150]})")
                     time.sleep(900)

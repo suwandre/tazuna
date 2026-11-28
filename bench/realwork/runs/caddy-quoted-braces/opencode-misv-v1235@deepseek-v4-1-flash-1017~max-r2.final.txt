@@ -1,0 +1,18 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+### Changes
+- Unquoted `{` and `}` remain structural block delimiters.
+- Quoted braces (`"{"`, `"}"`, `` `{` ``, heredoc braces) are now treated as literal tokens in:
+  - Caddyfile parser block detection, nesting, snippets, and imports.
+  - Dispenser argument/block handling (`NextArg`, `NextBlock`, `ArgErr`).
+- Added regression tests covering:
+  - `respond "{"`, `respond "}"`, and `respond "{}"`.
+  - Nested blocks containing quoted braces.
+  - Snippets/imports containing quoted braces.
+  - Full Caddyfile adaptation through `httpcaddyfile`.
+
+### Verification
+- `go test -race -count=1 ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...`
+- `go test -short ./...`
+
+All passed.

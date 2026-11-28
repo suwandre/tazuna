@@ -1,0 +1,22 @@
+Done. `--once` is implemented for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+## Changes
+
+**`lib/executor/execution_config_shortcuts.go`** — new `ApplyOnceOptions(opts)`:
+- Errors when combined with `iterations`, `duration`, or `stages` shortcuts, or when more than one scenario is configured (`--once` can run a single scenario only).
+- Discards `vus`, `iterations`, `duration`, `stages`.
+- Replaces each (single) scenario's executor with `shared-iterations` (1 VU / 1 iteration), preserving `exec`, `env`, `tags`, scenario `options` (e.g. browser), `startTime`, and `gracefulStop`.
+- With no scenarios, leaves it to the normal derivation, which runs `default()` 1 VU / 1 iteration.
+
+**`internal/cmd/test_load.go`** — applies the transformation in `consolidateDeriveAndValidateConfig`, *after* config consolidation (avoiding the issues from #883/#2529), to both the consolidated and derived configs, so `archive` and `cloud run` serialize the effective settings.
+
+**`internal/cmd/config.go`** — new `Config.Once` field (`json:"once"`, `envconfig:"K6_ONCE"`), merged in `Apply`, read in `getConfig`/`getPartialConfig`, plus a warning when it overrides existing execution settings.
+
+**`internal/cmd/options.go`** — registers `--once` (so it's available to all option-flag users). **`cloud_run.go`** — propagates it in `getCloudRunLocalExecutionConfig`. **`run.go`/`archive.go`/`cloud_run.go`** — help examples.
+
+## Tests
+- `lib/executor/execution_config_shortcuts_test.go`: unit tests for no/single scenario preservation, shortcut and multi-scenario errors.
+- `internal/cmd/once_test.go` + `testdata/once/`: `k6 run --once` (single scenario, no scenarios, `--vus` override, multiple scenarios, each shortcut flag), `archive --once` (verifying the archived scenario is `shared-iterations` with exec/env/tags and no `vus`/`iterations`), and flag registration on `run`/`archive`/`cloud run`.
+- `config_consolidation_test.go`: cases across `run`/`archive`/`cloud run` flagsets.
+
+Verified manually that `exec`, env, tags, browser `options`, and `setup`/`teardown` are preserved with 1 VU/1 iteration, and that archives round-trip. The only failures in `internal/cmd`/`internal/cmd/tests` are pre-existing environment-related ones (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`), confirmed failing on the clean tree too.

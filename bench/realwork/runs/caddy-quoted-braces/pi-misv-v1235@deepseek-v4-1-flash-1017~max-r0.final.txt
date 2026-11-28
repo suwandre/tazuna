@@ -1,0 +1,17 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+### Changes
+- Added unquoted brace helpers to `caddyconfig/caddyfile/lexer.go`.
+- Updated parser logic in `caddyconfig/caddyfile/parse.go` so quoted `"{"`, `"}"`, `"{}"`, backtick braces, and heredoc braces are treated as ordinary tokens.
+- Updated `Dispenser.NextArg`, `NextBlock`, and `ArgErr` in `caddyconfig/caddyfile/dispenser.go` to ignore quoted braces structurally.
+- Added tests covering standalone quoted braces, multiple directives, imports, and dispenser behavior.
+
+### Verification
+Passed:
+- `go test ./caddyconfig/...`
+- `go test -race -short ./caddyconfig/caddyfile`
+- `go test -short ./modules/caddyhttp/... ./modules/caddytls/...`
+
+The reported config now adapts successfully to JSON with `respond "{"` producing a static response body of `{`.
+
+The integration suite was also run, but its proxy protocol tests failed with unrelated HTTP 405/502 errors; all directly affected packages pass.

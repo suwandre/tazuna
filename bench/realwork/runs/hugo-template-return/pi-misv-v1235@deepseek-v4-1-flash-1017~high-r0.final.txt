@@ -1,0 +1,27 @@
+Implemented the `return` improvements.
+
+### Changes
+- Added a `ReturnErr` sentinel carrying an optional value.
+- `return` now works in all templates, not just partials.
+- `return` can appear anywhere, including inside `if`, `with`, `range`, and nested template invocations.
+- Removed the partial return context wrapper and the old whole-template return transformation.
+- Rewrote return parsing to support existing forms like `{{ return add . 42 }}` and pipelines like `{{ return "foo" | upper }}`.
+- Partial returns are extracted from the sentinel and still work with `partialCached` and decorators.
+- Regular template returns stop rendering early without producing an error.
+- Updated the Go template fork patch mechanism for the overridden `walkTemplate`.
+
+### Tests
+Added integration coverage for:
+- Early return from regular layouts.
+- Early return from shortcodes.
+- Partial returns that are not the last command.
+- Return pipelines, loops, and valueless returns.
+- Return from a nested `{{ template }}` invocation.
+
+Relevant test suites pass:
+
+```bash
+go test ./tpl/partials ./tpl/tplimpl ./tpl/templates ./hugolib -skip 'VimeoShortcode|ModulePrivateRepo|GitInfoFromGitModule|TestModule' -count=1
+```
+
+A broader run only hit unrelated network-dependent failures for Vimeo remote data and module downloads.

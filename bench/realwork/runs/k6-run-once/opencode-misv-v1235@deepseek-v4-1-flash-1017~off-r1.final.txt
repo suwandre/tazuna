@@ -1,0 +1,29 @@
+I've added the `--once` flag. It runs the script with 1 VU and 1 iteration while keeping the configured scenario's `exec`, `env`, `tags`, `options` (e.g. browser), `startTime` and `gracefulStop`. All tests I added pass.
+
+## Behaviour
+
+| Case | Result |
+|---|---|
+| No scenarios (script exports `default`) | Runs `default()` once |
+| Single scenario | Same scenario name and `exec`, but 1 VU / 1 iteration; executor fields (`vus`, `iterations`, `duration`, `stages`, `rate`, …) are discarded |
+| Multiple scenarios | Error: `--once can run a single scenario only` |
+| With `--vus`/`-u`, `--duration`/`-d`, `--iterations`/`-i`, `--stage`/`-s` | Error: `--once can't be combined with --iterations` (etc.) |
+| `setup()` / `teardown()` | Run normally |
+
+It's available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`. An archive built with `--once` runs the 1/1 scenario when executed later.
+
+## How it works
+
+- **Flag** (`internal/cmd/options.go`): defined in the shared option flag set. Combining it with a shortcut flag is rejected when the flags are read (same place existing flag errors are reported, exit code `-1`).
+- **Transformation** (`internal/cmd/config.go`, `applyOnceOptions`): replaces the executor derivation with a `shared-iterations` config. It runs *after* config consolidation (so no config layer can override it) and *after* the script's own options are merged, addressing #883 / #2529.
+- **Flag lookup** (`internal/cmd/test_load.go`): `archive` and `cloud run --local-execution` don't declare `--once` themselves, so the lookup also checks parent commands.
+- **Archive** (`internal/cmd/archive.go`): normally archives the consolidated options. For `--once` it archives the derived ones, otherwise the archive would silently keep the original scenario.
+
+## Tests
+
+- `internal/cmd/config_consolidation_test.go`: runs each case against `k6 run`, `k6 archive` and `k6 cloud run` — no scenarios, single scenario with preserved exec/env/tags/browser options, multiple scenarios, each incompatible flag, and shortcut options from other layers being overridden.
+- `internal/cmd/tests/cmd_run_once_test.go` (new): end-to-end runs, scenario env/tags actually applied at runtime, the "without `--once`" baseline, round-tripping an archive and running it.
+
+`go build ./...`, `go vet` and `gofmt -s` are clean.
+
+Three pre-existing failures remain in these packages (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`). I confirmed they fail identically with my changes stashed — the sandbox blocks outbound requests to `example.com`. `golangci-lint` couldn't run here because `make lint` downloads its config from the network.

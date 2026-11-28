@@ -1,0 +1,15 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+Changes:
+- Added `Token.isUnquoted()` to distinguish structural braces from quoted/backtick/heredoc braces.
+- Updated parser block detection, directive parsing, imports, snippets, and named routes to ignore quoted braces.
+- Updated `Dispenser` methods (`NextArg`, `NextBlock`, `ArgErr`) so quoted braces are treated as normal arguments/tokens.
+- Added parser and dispenser regression tests covering quoted `{`, `}`, backticks, heredocs, and nested blocks.
+
+Verified:
+- `go test -race -short ./caddyconfig/caddyfile/...` ✅
+- `go test ./caddyconfig/...` ✅
+- `go test ./caddytest/integration -run TestCaddyfileAdaptToJSON` ✅
+- Original reproducer now adapts successfully to a `respond` body of `{` ✅
+
+The full integration suite still has unrelated pre-existing proxy-protocol test failures (502/405 responses).

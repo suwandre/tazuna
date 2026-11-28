@@ -1,0 +1,11 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+Changes:
+- Added token helpers that distinguish unquoted `{` / `}` from quoted braces.
+- Updated parser block detection, directive nesting, snippet/import handling, and address parsing to ignore quoted braces structurally.
+- Updated `Dispenser.NextArg`, `NextBlock`, and `ArgErr` so quoted braces remain ordinary arguments/content.
+- Added regression tests covering quoted braces in directives, nested blocks, addresses, and dispenser parsing.
+
+Validation:
+- `go test -race -short ./caddyconfig/...` passes.
+- `go test -short ./...` passes.

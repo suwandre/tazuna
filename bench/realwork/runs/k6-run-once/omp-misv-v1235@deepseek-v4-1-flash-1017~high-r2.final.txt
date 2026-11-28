@@ -1,0 +1,31 @@
+Implemented `--once` across `k6 run`, `k6 cloud run`, `--local-execution`, and `k6 archive`.
+
+## Changes
+
+- **Flag registration** — `internal/cmd/options.go`
+  - Added `--once`.
+  - Rejects combination with `--vus`, `--iterations`, `--duration`, or `--stage` (`--once cannot be combined with --iterations`).
+
+- **Config plumbing** — `internal/cmd/config.go`, `cloud_run.go`, `common.go`
+  - Added `Config.Once`, propagated through consolidation and the relevant flag getters.
+  - Applied the transformation in `getConsolidatedConfig()` after every config layer is merged, so script/config/env shortcuts cannot overwrite it.
+
+- **Scenario transformation** — `lib/executor/execution_config_shortcuts.go`
+  - Added `DeriveScenariosForOnce()`.
+  - Preserves scenario name, `exec`, `env`, `tags`, and scenario `options` (including browser options).
+  - Replaces the executor with `shared-iterations` at 1 VU / 1 iteration.
+  - Clears top-level `vus`, `iterations`, `duration`, and `stages`.
+  - Returns `--once can run a single scenario only, but N scenarios are configured: …` for multiple scenarios.
+  - No scenarios → creates a single `default` shared-iterations scenario.
+
+- **Tests**
+  - Added consolidation cases covering default execution, shortcut discarding, scenario preservation, multiple-scenario errors, and shortcut-flag conflicts.
+  - Added `TestRunOnceFlagPreservesScenarioAndSetupTeardown`, verifying `exec`, scenario env, `setup()`/`teardown()`, and exactly one iteration.
+
+## Verification
+
+- `go build ./...` — pass.
+- `go test ./lib/executor/ -count=1` — pass.
+- `go test ./internal/cmd/ -count=1` — pass.
+- `go test ./internal/cmd/tests -count=1 -run 'TestRunOnceFlagPreservesScenarioAndSetupTeardown|TestExecutionTestOptionsDefaultValues|TestCloudRunWithArchive|TestK6CloudRun'` — pass.
+- Manually confirmed `k6 archive --once` writes metadata with top-level execution fields `null` and one `shared-iterations` scenario at `vus: 1, iterations: 1`, preserving `exec`, `env`, `tags`, and browser `options`.

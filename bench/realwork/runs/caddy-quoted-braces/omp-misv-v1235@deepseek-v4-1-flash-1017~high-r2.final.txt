@@ -1,0 +1,20 @@
+Fixed. Quoted braces are now literal text for block structure.
+
+**Changes**
+
+- `caddyconfig/caddyfile/lexer.go`: added `Token.IsOpenBrace()` / `Token.IsCloseBrace()` — true only for unquoted `{` / `}`, covering double-quoted, backtick, and heredoc tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock`, `ArgErr` now use the brace predicates instead of `Val()` string compares.
+- `caddyconfig/caddyfile/parse.go`: address parsing, directive/nesting tracking, snippet detection during imports, `openCurlyBrace`/`closeCurlyBrace`, and `blockTokens` use the predicates. The "address ends with `{`" heuristic now skips quoted tokens.
+
+**Tests**
+
+- `parse_test.go`: new table cases for `dir1 "{"`, `dir2 "}"`, quoted braces alongside args, and an unclosed block still erroring.
+- `dispenser_test.go`: `TestDispenser_NextBlockQuotedBraces` asserts quoted braces don't change nesting.
+
+**Verification**
+
+- `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` — pass.
+- End-to-end: `caddy adapt` on the issue's Caddyfile emits `"body":"{"` with no parse error.
+- `gofmt -l` — clean.
+
+`/tmp/cf_brace` is a throwaway outside the repo; no repo artifacts added.

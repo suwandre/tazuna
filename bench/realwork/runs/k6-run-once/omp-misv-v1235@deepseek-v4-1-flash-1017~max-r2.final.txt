@@ -1,0 +1,17 @@
+Implemented `--once`.
+
+**Changes**
+- Added `--once` to shared execution flags (`k6 run`, `k6 archive`, `k6 cloud run`, including `--local-execution`).
+- Added post-consolidation transformation in `getConsolidatedConfig`:
+  - No scenarios → default scenario using `shared-iterations` with 1 VU / 1 iteration.
+  - One scenario → preserves name, `exec`, `env`, `tags`, and scenario `options`; replaces executor with `shared-iterations`; resets timing/executor-specific fields.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Shortcut CLI flags → explicit errors (`--once cannot be combined with --iterations`, `--vus`, `--duration`, or `--stage`).
+  - Script/config-level shortcut values are discarded rather than rejected.
+- Added `DeriveScenariosFromOnce` in `lib/executor` and `BaseConfig.GetBaseConfig()` for preserving scenario-level configuration.
+- Included `--once` in `lib.Options` for consistent parsing/consolidation.
+
+**Tests**
+- Added consolidation tests covering no scenarios, single-scenario preservation, multiple scenarios, shortcut conflicts, and discarded execution settings.
+- `go test ./internal/cmd ./lib/executor ./lib -count=1` — all passed.
+- Manually verified `k6 run --once` and `k6 archive --once` followed by running the archive; both executed the preserved custom scenario exactly once.

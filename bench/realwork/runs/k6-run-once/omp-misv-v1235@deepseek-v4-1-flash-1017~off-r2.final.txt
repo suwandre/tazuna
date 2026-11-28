@@ -1,0 +1,24 @@
+`--once` is implemented end to end.
+
+## What changed
+
+**Flag + config** (`internal/cmd/options.go`, `config.go`, `cloud_run.go`)
+- `optionFlagSet()` registers `--once`, so it is available on `run`, `archive`, `cloud run` and `cloud run --local-execution`.
+- `Config.Once null.Bool` (CLI flag only; not read from the config file or env). Read by `getConfig`, `getPartialConfig` and `getCloudRunLocalExecutionConfig`; merged in `Config.Apply`.
+
+**Transform** (`internal/cmd/config.go`)
+- `deriveAndValidateConfig` now takes the CLI config layer and calls `applyOnce` instead of `DeriveScenariosFromShortcuts` when `--once` is set.
+- `applyOnce` runs *after* consolidation (issue #883/#2529 ordering):
+  - errors with exit code 104 on `--once` + CLI `--vus/--iterations/--duration/--stage` (`--once cannot be combined with ...`); shortcut values from the config file or env are overridden, not rejected.
+  - errors on more than one scenario (`--once can run a single scenario only`).
+  - keeps the scenario name (so the `scenario` tag/`execution.scenario.name` are preserved), its `exec` (defaults to `default`), and the rest of `lib.Options` (env, tags, browser options, thresholds, ...).
+  - replaces the executor with `shared-iterations` 1 VU / 1 iteration; clears `vus`, `iterations`, `duration`, `stages`.
+- `k6 archive` / `k6 cloud run` serialize the consolidated options, so `test_load.go` copies the transformed scenarios into `consolidatedConfig` — otherwise the archived metadata kept the original executor.
+
+## Tests
+
+- `internal/cmd/config_consolidation_test.go`: `--once` cases across `run`, `archive`, `cloud run` (no scenarios; single scenario keeping name/exec; shortcuts from file/env overridden; multiple scenarios error; each shortcut conflict error). Harness now mirrors production (`--once` parsed, `applyOnce` used).
+- `internal/cmd/tests/cmd_run_once_test.go` (new): `run --once` with a `constant-arrival-rate` + `exec` + `setup()`/`teardown()` script — asserts exactly 1 `iterations` sample and 1 `fn_counter` sample tagged `scenario=myScenario`; default-function run; error cases (104); `archive --once` metadata; `cloud run --once` uploaded archive metadata; `cloud run --local-execution --once` request options.
+- Release notes entry in `release notes/v2.2.0.md`.
+
+**Verification:** `go test ./internal/cmd/ ./internal/cmd/tests/ -count=1` → both `ok`; new e2e tests also passed under `-race`; `go vet` clean, `gofmt` clean. `golangci-lint` isn't installed here, so `make lint` was not run.

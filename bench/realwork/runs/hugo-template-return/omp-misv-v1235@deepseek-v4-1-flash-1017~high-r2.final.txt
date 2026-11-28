@@ -1,0 +1,25 @@
+Implemented early `return` semantics for all templates.
+
+### Changes
+- Added `texttemplate.ErrValue` sentinel and `WrappedFunc`, with depth-aware `walkReturn` recovery.
+- `return` now:
+  - Stops execution immediately, including inside `if`/`range`/nested blocks.
+  - Works in regular templates, not only partials.
+  - Optionally returns a value to `partial` callers.
+  - Returns only from the current template invocation when invoked via `{{ template }}`.
+- Moved `return` registration from `partials` to `templates`; added `Namespace.Return`.
+- Added `TemplateStore.ExecutePartialWithContextAndKey` and made `ExecuteWithContext` swallow return sentinels at the top level.
+- Removed the old return template transformations, `HasReturn` parse info, and `contextWrapper`.
+- Preserved `{{ return add . 42 }}` shorthand.
+
+### Tests
+- Added `TestReturnInTemplates` covering top-level return, return inside `if`/`range`, nested templates, and partial return values.
+- Updated the partial-return error expectation for the new pipeline behavior.
+- Added `WrapFunc` support to the texttemplate test helper.
+
+Checks run:
+- `go test ./tpl/internal/go_templates/texttemplate ./tpl/templates ./tpl/partials` — pass.
+- `go test ./hugolib -run 'TestReturnInTemplates|TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialInline'` — pass.
+- `go test ./tpl/tplimpl -run 'TestGo18Constructs|TestPartial|TestLayoutsNewSetup'` — pass.
+
+Full `go test ./tpl/tplimpl` still reports `TestXShortcodes` and `TestVimeoShortcode`; both also fail on unmodified `HEAD` in a separate worktree, so they are pre-existing/environmental.

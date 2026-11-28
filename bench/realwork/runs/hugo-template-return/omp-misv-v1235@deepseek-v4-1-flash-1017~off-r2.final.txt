@@ -1,0 +1,26 @@
+All green, `gofmt` clean. Final state:
+
+## What changed
+
+**Engine** (`tpl/internal/go_templates/texttemplate/`), minimal fork surface:
+- `exec.go`: `ReturnErr` sentinel + `PartialReturnHandler` writer interface (`MarkPartialStart`/`PartialReturn`). `walkTemplate` and `executeWithState` trap `ReturnErr`, keep per-frame output marks, and convert a multi-return partial func to a `(value, nil)` pair that the action prints.
+- `hugo_template.go`: `evalCall` traps `ReturnErr` in `partial`/`partialCached`/`Include`/`IncludeCached` frames only.
+- `funcs.go`: `safeCall` re-panics `ReturnErr` instead of wrapping it as an error.
+
+**Removed**: `contextWrapper`, `HasReturn`, the `_hugo_dot.Set` return wrapper template, `collectReturnNode`, the `keep`/`slices.Delete` command-stripping path.
+
+**`templates.Return(args ...any) (any, error)`** in the `templates` namespace, aliased `return`. `tplimpl.wrapReturnArgs` wraps trailing args in a `PipeNode` so `{{ return add . 42 }}` keeps its old meaning (tiny, name-scoped; not the old wrapper machinery).
+
+**`partials.doInclude`**: always renders into a pooled buffer wrapped in `partialBuffer`; a returned value truncates to that partial's start offset and becomes the result.
+
+## Semantics now
+- `{{ return v }}` — anywhere in a partial, any nesting depth; value is the result, output discarded.
+- `{{ return }}` — early exit, output so far kept.
+- Works in inline partials (`define`), `partialCached`, and in regular templates that call partials.
+
+## Verification
+`go test ./tpl/... ./bufferpool/ ./resources/resource_transformers/templates/` and `./hugolib/ -run 'Template|Partial|Shortcode|Return|Defer|Decorator'`: all pass. New tests: `TestReturnEarly` (nested with/range/nested-partial/falsy/cached, no-value), `TestReturnInRegularTemplate`.
+
+Pre-existing-failure pair, confirmed failing on a clean tree: `TestXShortcodes`, `TestVimeoShortcode` (oEmbed network). `TestCSSBuildBootstrapFromNPM` fails on `getaddrinfo EAI_AGAIN registry.npmjs.org`.
+
+One behavioral change to note: `TestPartialReturnPanicIssue13600` asserted the old transform artifact (`wrong number of args for string`); the pipeline is now evaluated normally and surfaces the real error (`can't iterate over *hugolib.pageState`), so that assertion moved.

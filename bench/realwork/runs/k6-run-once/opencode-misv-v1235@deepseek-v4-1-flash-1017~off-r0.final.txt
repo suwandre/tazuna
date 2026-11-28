@@ -1,0 +1,30 @@
+Done. Here's a summary of the change.
+
+## What was added
+
+`--once` (and its `K6_ONCE` env var / `"once"` JSON config key) runs a scenario-based script with **1 VU × 1 iteration** while keeping the script's scenario settings.
+
+### Behavior
+- **No scenarios** → runs `default()` as a single `shared-iterations` scenario named `default` with 1/1.
+- **One scenario** → keeps its name, `exec`, `env`, `tags`, `startTime`, `gracefulStop`, scenario `options` (e.g. browser), but swaps the executor to `shared-iterations` with 1/1. `vus`, `iterations`, `duration`, `stages` are discarded.
+- **Multiple scenarios** → error: `` using `once` and multiple `scenarios` simultaneously is not allowed, `once` can run a single scenario only``.
+- **With `--iterations` / `--duration` / `--stage`** → errors (e.g. `` using `once` and `iterations` options simultaneously is not allowed``).
+- **With `--vus`** → allowed; the value is simply discarded (it doesn't contradict a single iteration).
+- `setup()`/`teardown()` run normally.
+- Works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive` (the archive is stored with the transformed scenario, so it runs correctly when executed later).
+
+### Implementation
+- `lib/executor/once.go` — new `ApplyOnceToScenarios()` builds the single `shared-iterations` config, copying the source scenario's `BaseConfig` (preserving exec/env/tags/options) while forcing the executor type. Handles both value and pointer executor configs.
+- `internal/cmd/config.go` — `Config.Once` field, propagated from CLI/env and applied in `deriveAndValidateConfig` **after consolidation, before shortcut derivation** (per the issue's note about #883/#2529). Also added `optionsForArchiving()` so archive and cloud uploads serialize the transformed options.
+- `internal/cmd/options.go` — the `--once` flag; `getPartialConfig`, `getConfig`, and `getCloudRunLocalExecutionConfig` read it.
+- `internal/cmd/run.go` — help example.
+
+### Tests
+- `lib/executor/once_test.go` — unit tests for the transformation (no/one/multiple scenarios, env/tags/exec/options preservation, pointer configs).
+- `internal/cmd/config_consolidation_test.go` — cases for `--once` across the `run`/`archive`/`cloud run` flag sets; the harness now routes through `deriveAndValidateConfig` so `--once` is exercised.
+- `internal/cmd/tests/cmd_run_features_test.go` — end-to-end `TestRunOnce` (default fn with setup/teardown, single scenario preserving exec/env/tags, multiple-scenario error, iterations conflict).
+- `internal/cmd/archive_test.go` — `TestArchiveOnce` verifies the serialized metadata.
+
+Test results: `./lib/executor/` and `./internal/cmd/` pass. The `./internal/cmd/tests/` suite passes except for `TestStdLogOutputIsSet`, `TestRunTags`, and the two `TestSSLKEYLOGFILE*` tests — I confirmed these fail identically on a clean checkout (pre-existing and unrelated to this change).
+
+One note: I placed the transform so it also applies when `--once` is set via the JSON config file, even though the issue only mentions a flag. Say the word if you'd prefer to restrict it to the CLI flag/env only.

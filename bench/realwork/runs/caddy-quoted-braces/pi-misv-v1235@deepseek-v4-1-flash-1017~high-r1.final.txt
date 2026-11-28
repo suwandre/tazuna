@@ -1,0 +1,15 @@
+Implemented quoted-brace handling so `"{"` and `"}"` are treated as ordinary tokens during block parsing.
+
+Changes:
+- `caddyconfig/caddyfile/dispenser.go`: brace checks now ignore quoted tokens in `NextArg`, `NextBlock`, `ArgErr`, etc.
+- `caddyconfig/caddyfile/parse.go`: server addresses, directives, imports, snippets, and block token collection now ignore quoted braces.
+- `caddyconfig/caddyfile/parse_test.go`: added cases for quoted `{`, `}`, and `{}` inside blocks.
+- `caddyconfig/caddyfile/dispenser_test.go`: added coverage for quoted braces through `NextArg` and `NextBlock`.
+
+Verified the original config now adapts successfully and ran:
+
+```bash
+go test -short ./...
+```
+
+All tests passed.

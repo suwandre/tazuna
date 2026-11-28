@@ -1,0 +1,21 @@
+## Summary
+
+Quoted braces no longer affect Caddyfile block parsing, so this now works:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+**What changed**
+
+- `caddyconfig/caddyfile/lexer.go`: added two `Token` methods, `IsOpenBrace()` and `IsCloseBrace()`, which are true only for an *unquoted* token whose text is exactly `{` or `}`.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock` and `ArgErr` now use those predicates instead of comparing `Val() == "{"` / `"}"`, so a quoted `"{"` is a normal argument and a quoted `"}"` does not close a block.
+- `caddyconfig/caddyfile/parse.go`: same substitution in every place block structure is tracked — site addresses, `directives`, `directive` (including a now-redundant `wasQuoted` check), `doImport` (block mapping + snippet detection), `openCurlyBrace`, `closeCurlyBrace`, and `blockTokens`.
+- `caddyconfig/caddyfile/lexer_test.go`: new table-driven `TestTokenIsBrace` covering bare `{`/`}`, `"{"`, `"}"`, `` `{` ``, `` `}` ``, `{}`, `{{.Foo}}`, `"{{.Foo}}"`, and an ordinary word.
+
+**Verification**
+
+- `go build ./...`, `go vet ./caddyconfig/...`, and `go test -race -short ./caddyconfig/...` all pass (existing parse/dispenser/formatter/adapter tests included).
+- Manually adapted `:8080 { respond "{" }`, `respond "}"`, `respond `{``, `respond "{" { close }`, nested `route`/`handle` blocks containing quoted braces, and `header X-Test "}"` / `vars src "{"` through the Caddyfile→JSON adapter — all adapt as expected.

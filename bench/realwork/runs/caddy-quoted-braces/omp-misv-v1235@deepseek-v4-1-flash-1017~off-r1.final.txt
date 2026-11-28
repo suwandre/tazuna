@@ -1,0 +1,17 @@
+Quoted braces no longer take part in block parsing.
+
+**Change**
+- `dispenser.go`: new `Dispenser.OpenCurlyBrace()` / `CloseCurlyBrace()` — true only for an unquoted `{`/`}`. `NextBlock` (argument iteration) now uses them, so `"{env.VAR}"`, `"{root}"`, `"{"` args stay arguments.
+- `parse.go`: `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens` use the same predicates. `doImport`'s snippet-nesting counter ignores quoted `{`/`}`.
+- `directive()`: the "unexpected next token after `{` on same line" and "unexpected `{` on a new line" checks are skipped when the token before the brace is quoted — so `file_server "{"` followed by a block on the next line works; unquoted `dir1 { a b }` still errors.
+
+Heredocs (`<<EOF`, `wasQuoted == '<'`) stay `Quoted()`, unchanged.
+
+**Tests** (`go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` — both `ok`)
+- `TestParseQuotedBraces`: `respond "{"`, `respond "}"`, `respond "{" "}"`, `try_files {path} … "{"`, two headers, quoted-arg then block on next line, snippet import containing `"}"`; asserts `respond {}` and unquoted `{` on its own line still error.
+- `TestParseImportWithQuotedBraces`: imported file with `respond "}"` (new `testdata/import_quoted_braces.txt`).
+- `TestParseOneAndImport`: added the single-line `dir1 "{" a b` workaround case.
+
+**Limit unchanged by design:** in a brace-less site block (`localhost` with no `{`), the first directive's own tokens are never brace-checked, so `dir1 "{" a b` passes while `dir1 "{"` + block still errors there; the trailing `"}"` workaround remains. Fixing that skip is a separate parser change.
+
+Note: the workspace tmpfs hit intermittent hard quota (writes failing at 6 GB "free"); all failures seen were `disk quota exceeded`, and the final full run passed after clearing the Go cache.

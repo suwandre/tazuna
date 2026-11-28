@@ -1,0 +1,33 @@
+All passing. Here's a summary of the change.
+
+## What was wrong
+
+The Caddyfile parser decided whether a token opened or closed a block by comparing its text only (`p.Val() == "{"`). A quoted `"{"` (or `"}"`) has the same text, so it was counted as a real brace. That's why `respond "{"` looked like a nested block opening and left the server block unclosed.
+
+## Fix
+
+**`caddyconfig/caddyfile/lexer.go`** — new helper on `Token`:
+
+```go
+func (t Token) IsUnquoted(text string) bool {
+	return t.Text == text && !t.Quoted()
+}
+```
+
+**`caddyconfig/caddyfile/parse.go`** — every brace/`import` structural check now uses `IsUnquoted`, in `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens` and `valLooksLikeGlobalOptionsAfterImportedSnippets`. Two now-redundant `wasQuoted == 0` guards were removed since the token check covers them. The "address ends with `{`" hint is also skipped for quoted addresses.
+
+**`caddyconfig/caddyfile/dispenser.go`** — same treatment in `NextArg`, `NextBlock` and `ArgErr`. `Prev` now also restores `nesting` when rewinding over a closing brace that `NextBlock` counted, so callers that peek then step back don't corrupt block depth.
+
+The `caddyconfig/...` adapter result for the reported input is now `{"body":"{","handler":"static_response"}` with no warnings (and `caddy fmt` is stable on it).
+
+## Tests added
+
+- `TestParseOneAndImport`: quoted `{`/`}`/`{}`, backticks, multiple quoted braces per line, a quoted `{` on its own line, an address ending in a quoted `{`, and the unchanged unquoted-brace error.
+- `TestQuotedBracesDoNotAffectBlockParsing`: parses each case and asserts full token order and that nesting returns to zero.
+- `TestDispenserQuotedBraces`: `NextArg`/`NextBlock` treat quoted braces as arguments but still open/close real blocks; `Prev` restores nesting.
+- `TestTokenIsUnquoted`: unit test for the helper.
+- `TestFormatter`: quoted-brace formatting stays intact.
+
+Verified with `go vet`, `gofmt`, and `go test -short` on `./caddyconfig/...`, `./caddytest/...`, and `./modules/caddyhttp/...` (also ran `-race` on `./caddyconfig/...` earlier). `golangci-lint` isn't installed in this environment, so that gate wasn't run.
+
+One note: the formatter already handled quoted braces, so no change was needed there. I deliberately did **not** touch `NextBlock`'s existing quirk where a `}` followed by anything on the same line isn't treated as a close (it only affects non-canonical brace placement, not quoted braces). That's a separate behavior worth its own issue if you want it addressed.

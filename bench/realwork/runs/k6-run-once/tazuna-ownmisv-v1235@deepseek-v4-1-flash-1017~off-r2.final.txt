@@ -1,0 +1,20 @@
+Added `--once` for `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution` and `k6 archive`.
+
+## What changed
+
+- **Flag**: `--once` registered in `optionFlagSet()`, so every command that accepts the execution options (run, archive, cloud run, cloud upload) accepts it. It is read into a new `Config.Once` field (`json:"-"`, not settable via config files/env) by `getConfig`, `getPartialConfig` and `getCloudRunLocalExecutionConfig`.
+- **Transformation** (`internal/cmd/once.go`, `applyOnceMode`): applied in `deriveAndValidateConfig` *after* `DeriveScenariosFromShortcuts` and consolidation, so it replaces whatever execution config came from the script, env, config file or CLI shortcuts:
+  - no scenarios → a `shared-iterations` scenario named `default` with 1 VU / 1 iteration (setup/teardown still run);
+  - one scenario (including the ones synthesized from shortcuts) → rewritten as `shared-iterations` with 1/1, keeping `exec`, `env`, `tags`, `startTime`, `gracefulStop` and per-scenario `options` (browser); all top-level `vus`, `iterations`, `duration`, `stages` are cleared and other options preserved;
+  - more than one scenario → `--once can only be used with a single scenario` (exit code 104);
+  - combined with `--iterations` / `--duration` / `--stage` (or their env/config equivalents) → `the --once flag cannot be combined with …` (104).
+- **Archive/cloud**: `k6 archive` and `k6 cloud run` write only the consolidated options to the runner; they now use the derived (once-transformed) options when `--once` is set, so the uploaded/archived metadata carries the 1/1 scenario instead of the original executor. `--local-execution` goes through the normal run path.
+- **Guard**: `getOnceFlag` tolerates flag sets without `--once` (e.g. cloud-only subcommands).
+
+## Tests
+
+- `internal/cmd/once_test.go`: unit tests for `applyOnceMode` (no scenarios, shortcuts-derived config, single scenario preservation, multiple scenarios, each conflicting shortcut, exit codes).
+- `internal/cmd/tests/cmd_run_once_test.go` + `testdata/once/*.js`: end-to-end `k6 run --once` (setup/teardown, exec/env preservation, defaults not called, errors, each conflicting flag) and an `archive --once` → `run archive.tar` round trip.
+- Verified: `go test ./internal/cmd/ -run 'TestApplyOnceMode|TestConfigConsolidation'`, `go test ./internal/cmd/tests/ -run 'TestRunOnce|TestCloudRun'`, `go vet ./internal/cmd/...`, `gofmt` clean. The only failure in the full `./internal/cmd/` package is `TestStdLogOutputIsSet`, which fails identically on the untouched baseline (sandbox network blocking).
+
+Note: mid-session the sandbox filesystem hit repeated "disk quota exceeded" write truncations; I restored the affected files (including a truncated tail of `config.go`) and everything now builds, vets and passes.

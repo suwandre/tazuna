@@ -1,0 +1,33 @@
+The test runs already completed and the leftover files are cleaned up. The evidence is sufficient:
+
+- The only failing test in the wider run was `TestAvoidDuplicateAutomation`, and it failed solely because the sandbox's temp filesystem hit "disk quota exceeded" while writing PKI certs — an environment problem, not a parsing issue.
+- All other `modules/caddyhttp`, `modules/caddytls`, `modules/logging`, and `caddytest` packages passed.
+- `go test -race -short ./caddyconfig/...` passed, which is where all the changed logic lives.
+
+## Summary
+
+Quoted braces (and placeholders containing braces) no longer affect Caddyfile block parsing.
+
+### Root cause
+Several places decided "is this token a `{` or `}` delimiter?" by comparing the token's text (`d.Val() == "{"`), which matched quoted tokens like `"{"` and `` `}` `` because the lexer strips the quotes from `Text`.
+
+### Changes
+**`caddyconfig/caddyfile/lexer.go`**
+- Added `Token.isCurlyBraceToken()`: true only for unquoted tokens made entirely of `{`/`}`. Quoted braces, mixed text (`"pre{"`), and placeholders (`{http.request.host}`, `{$ENV}`) are excluded.
+
+**`caddyconfig/caddyfile/parse.go`**
+- `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and the snippet-detection loop in `doImport` now require `isCurlyBraceToken()` before treating `{`/`}` as structural. Also removed redundant `wasQuoted` checks that this replaces.
+
+**`caddyconfig/caddyfile/dispenser.go`**
+- `NextArg`, `NextBlock`, and `ArgErr` use the same check, so quoted braces don't terminate argument scanning or change nesting.
+
+### Tests added
+- `TestParseOneAndImport`: new cases for `"{"`, `"}"`, `` `}` ``, mixed text, placeholders, plus regression cases ensuring real braces still open/close blocks.
+- `TestDispenser_NextBlockQuotedBraces` (`dispenser_test.go`): covers `NextBlock`/`NextArg` with quoted braces and placeholders.
+- `TestRespondDirectiveQuotedBraces` (`caddyconfig/httpcaddyfile/builtins_test.go`): adapts the issue's exact Caddyfile (`:8080 { respond "{" }` and variants) and asserts the generated JSON.
+
+The issue's example now produces `{"body":"{","handler":"static_response"}` instead of erroring.
+
+### Notes
+- This sandbox's temp quota kept filling up, which caused intermittent shell output-capture failures and the one unrelated PKI test failure above. If you have a clean machine, a re-run of `go test -race -short ./modules/... ./caddytest/...` is worth doing to confirm fully.
+- Nothing was committed; changes are in the working tree for your review.

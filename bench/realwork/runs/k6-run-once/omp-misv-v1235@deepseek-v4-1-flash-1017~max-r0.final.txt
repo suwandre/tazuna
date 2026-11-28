@@ -1,0 +1,15 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+Key changes:
+- `lib/executor.DeriveOnceScenario()` replaces execution config with a single `shared-iterations` scenario at 1 VU / 1 iteration.
+- Preserves scenario name, `exec`, `options` (browser config), `env`, and `tags`.
+- Drops `vus`, `iterations`, `duration`, and `stages`.
+- Errors on multiple scenarios with `--once can run a single scenario only`.
+- Rejects CLI shortcut combinations with `--once cannot be combined with --<flag>` for `--vus`, `--iterations`, `--duration`, and `--stage`.
+- Transformation runs after config consolidation, so it applies consistently to run, cloud, and archive paths.
+
+Verification:
+- `go test ./lib/executor -count=1` — pass
+- `go test ./internal/cmd -count=1` — pass
+- `go test ./internal/cmd/tests -count=1` — pass
+- Manual CLI checks confirmed 1 iteration, preservation of scenario name/exec/env, correct archive metadata, and exit code 104 for multiple scenarios and conflicting shortcut flags.

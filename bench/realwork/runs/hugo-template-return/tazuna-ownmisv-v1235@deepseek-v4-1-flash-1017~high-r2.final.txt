@@ -1,0 +1,27 @@
+## Summary
+
+`return` is now a real early-return: a sentinel panic unwound to the nearest template execution boundary, with no template rewriting.
+
+**`tpl/internal/go_templates/texttemplate`** (the small fork patch)
+- New `ReturnValue{Value any}` sentinel and `Return(args ...any)` template function.
+- `evalCommand` special-cases the `return` identifier (`evalReturn`), so `{{ return add . 42 }}` works and `{{ return }}` yields a nil value; it panics with the sentinel.
+- `evalCall` unwraps a returned `*ReturnValue` (covers other call paths); `try` re-panics returns instead of swallowing them.
+- `walkTemplate` consumes the sentinel, so a `return` inside a `{{ template }}` invocation only ends that template; `executeWithState` stores a top-level return value in the state.
+- `Executer.ExecuteWithContext` now returns `(*ReturnValue, error)`; `errRecover` ignores a stray sentinel for direct `Template.Execute` users.
+
+**`tpl/tplimpl`**
+- `ParseInfo.HasReturn` removed; all return-node collection/wrapping (`collectReturnNode`, `partialReturnWrapper`, `applyTransformationsAndSetReturnWrapper`) deleted. `applyTransformations` no longer edits/removes nodes.
+- Added `TemplateStore.ExecuteWithContextAndKeyReturn`, which exposes the return value; existing exported `ExecuteWithContext`/`ExecuteWithContextAndKey` keep their signatures and discard it.
+
+**`tpl/partials`**
+- `contextWrapper`/`Set` and the `io.Discard` special case are gone; `doInclude` renders to a buffer and uses the returned `ReturnValue` if present, otherwise the rendered output as before.
+- The `return` alias is now registered as `texttemplate.Return`.
+
+**Docs**: `return.md`, `Include.md`, `IncludeCached.md` no longer claim a single trailing `return` in partials is required, and document early return anywhere.
+
+**Tests**
+- New `TestReturnAnywhere` (hugolib): early return in if/else and inside `range`, bare `{{ return }}`, return in a regular template (shortcode), and return in a nested `{{ template }}`.
+- New `TestTemplateExecutorReturn` (texttemplate unit): return value propagation and early exit.
+- Updated `TestTemplateExecutor` for the new executer signature and `TestPartialReturnPanicIssue13600` to exercise a failing return pipeline under the new implementation.
+
+Verified with `go test` on `./tpl/...` and targeted `hugolib` tests (all pass), plus `gofmt`/`go vet`. `TestVimeoShortcode` and the module/git-info tests fail identically on the base commit (network/GOPROXY unavailable), unrelated to this change.

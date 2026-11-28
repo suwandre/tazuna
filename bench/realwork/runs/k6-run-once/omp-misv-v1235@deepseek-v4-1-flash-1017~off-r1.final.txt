@@ -1,0 +1,22 @@
+Added `--once` for `k6 run`, `k6 cloud run --local-execution`, and `k6 archive`.
+
+**Design** — `--once` is a CLI-only flag, not a `lib.Options` field. It's read into `Config.Once` and applied in `getConsolidatedConfig` *after* all layers (CLI, file, script, env) merge and after script scenarios exist. `lib.ExecutorConfig` has no interface for reading an executor's type-specific fields, so rewriting scenarios at the `lib.Options` level would need a type switch over every executor. Instead it's done on the consolidated options.
+
+**Changes**
+- `lib/executor/execution_config_shortcuts.go`: new `ApplyOnce(lib.Options)` + `ErrOnceMultipleScenarios` (a typed `OnceError`, so `errors.Is` and exit code 104 work).
+  - Applies after consolidation and derivation, so it sees *resolved* scenarios: the single script scenario is used as a template; if there are none, it uses a bare shared-iterations config.
+  - Builds a `shared-iterations` scenario named after the template, with 1 VU and 1 iteration, and copies `exec`, `env`, `tags`, scenario `options`, and `gracefulStop`. It deliberately resets `startTime`, so a delayed scenario runs immediately. It clears the top-level VUs, iterations, duration, and stages so they can't conflict with the new scenario.
+  - `exec` is only copied if it differs from the implicit `default`, so the archive metadata stays clean.
+- `internal/cmd/config.go`: `Config.Once` field (JSON `-`, and cleared after reading a config file, so it can't be flipped from a file), propagated in `Apply`, populated in `getConfig`/`getPartialConfig`, and enforced in `getConsolidatedConfig`. `getConsolidatedConfig` now takes the CLI `FlagSet` for the conflict check: `--once` with any of `--vus`, `--iterations`, `--duration`, `--stage` is rejected; these flags are rejected whether they were set on the CLI, in a config file, or through an environment variable. Multiple scenarios → `--once can run a single scenario only`.
+- `internal/cmd/options.go` / `cloud_run.go` / `run.go`: flag registration, `cloud run` without `--local-execution` rejects `--once`, and an example.
+- `--once` never enters serialized options, but archives contain the transformed scenario because `makeArchive` writes the runner's options after derivation. Cloud (non-local) reject is explicit rather than silently ignoring the flag.
+
+**Tests**
+- `lib/executor/execution_config_shortcuts_test.go`: no scenarios, single scenario with all inherited fields, multiple scenarios error.
+- `internal/cmd/config_consolidation_test.go`: e2e consolidation cases across `run`/`archive`/`cloud run` (scenario preserved, shortcuts discarded, env-derived shortcut discarded, all four conflict flags, multi-scenario).
+- `internal/cmd/run_once_test.go`: real `k6 run --once` (default fn, scenario exec/env/tags with setup/teardown and exactly one iteration, both errors) and `k6 archive --once` metadata assertions.
+- `internal/cmd/tests/cmd_cloud_run_test.go`: `cloud run --once` without `--local-execution` → exit 104 with the new message.
+
+Verified: `go build ./...`, `go vet`, `gofmt`, and `go test` on `./lib/executor/`, `./internal/cmd/`, `./internal/cmd/tests/` — all pass. Manual `k6 run --once` on a `ramping-arrival-rate` scenario printed `1 iterations shared among 1 VUs`, `exec: apiCall`, `maxDuration: 10m0s`, and the env var, and ran exactly one iteration.
+
+Note: I deliberately left `--once` off `k6 cloud upload` and `k6 inspect`. It was not requested for them.

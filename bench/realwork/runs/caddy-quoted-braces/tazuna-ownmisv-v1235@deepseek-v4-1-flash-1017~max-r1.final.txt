@@ -1,0 +1,19 @@
+All clean (gofmt reports nothing, `git diff --check` is clean). Here's a summary of the change.
+
+## What changed
+
+**Root cause:** block structure was decided by comparing a token's *text* to `"{"`/`"}"`. A quoted token like `"{"` has text `{`, so it was counted as a block delimiter by both the parser and the dispenser.
+
+**Fix:** structural brace detection now requires the token to be *unquoted*.
+
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isBlockOpen()` / `Token.isBlockClose()`, which check `Text` **and** that `wasQuoted == 0` (so double quotes, backticks, and heredocs are all handled uniformly).
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg` (a quoted `{` is a normal argument now), `NextBlock` (nesting is only adjusted by unquoted braces), and `ArgErr` use the new predicates.
+- `caddyconfig/caddyfile/parse.go`: same treatment for addresses (a quoted `{` can be a site address; the missing-space hint ignores quoted tokens), `directives`, `directive`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens` (snippets/named routes), and the snippet-detection brace counting in `doImport`.
+
+**Tests:** added `TestQuotedBracesAreNotBlockDelimiters` (issue's exact example, quoted `}`, backticks, `{foo}`, quoted braces around a real nested block, heredoc braces, quoted brace as a site address, and two error cases proving quoted braces can't open/close a block) plus new `TestParseOneAndImport` table cases.
+
+## Verification
+
+- `go build ./...`, `go vet ./caddyconfig/caddyfile/`, `gofmt` clean.
+- `go test -race -short ./caddyconfig/...` and `go test -short ./modules/caddyhttp/...` pass.
+- Manually adapted the issue's Caddyfile through the HTTP adapter: it now yields `{"body":"{","handler":"static_response"}`, and `respond "}"`, `respond "}{foo}"`, and `route { respond "}" }` all adapt correctly.

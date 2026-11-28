@@ -1,0 +1,13 @@
+Implemented quoted-brace handling in Caddyfile block parsing.
+
+Changes:
+- Added `Token.isOpenBrace()` / `Token.isCloseBrace()` helpers that ignore quoted and heredoc tokens.
+- Updated parser and dispenser logic so quoted braces are treated as literal tokens for:
+  - server block boundaries
+  - address parsing
+  - directive segments
+  - nested blocks and `NextBlock`
+  - import/snippet parsing
+- Added regression tests for the reported `respond "{"` case, quoted closing braces, quoted site addresses, and dispenser behavior.
+
+Validation: `go test -race -short ./...` passes.

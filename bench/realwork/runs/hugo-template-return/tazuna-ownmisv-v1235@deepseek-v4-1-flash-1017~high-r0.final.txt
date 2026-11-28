@@ -1,0 +1,24 @@
+Done. Summary of the change:
+
+**Design**: `return` is now a real template func returning a sentinel error; the template engine unwinds with it and the caller decides what to do with it. The old parse-time return rewriting is gone.
+
+**`tpl/internal/go_templates/texttemplate`** (small, local fork additions)
+- Added exported `ReturnErr{Value any}` sentinel (`hugo_template.go`).
+- `evalCall` panics with the sentinel when a func returns it (also via the `error` return path); `try` re-panics instead of swallowing it.
+- `errRecover` lets `*ReturnErr` escape as an error.
+- `walkTemplate` catches it via new `walkNamedTemplate`, so `return` only exits the current named template (`{{ define }}`/`{{ block }}`), not the whole render.
+
+**`tpl/partials`**
+- `Namespace.Return(args ...any) *texttemplate.ReturnErr`, registered as the `return` alias (replaces the no-op placeholder).
+- `doInclude` no longer wraps data in `contextWrapper` or discards output: it buffers normally and turns a returned `ReturnErr` into the partial result (no value → `nil`).
+
+**`tpl/tplimpl`**
+- `ExecuteWithContextAndKey` returns `ReturnErr` for partials; for all other template categories (layouts, shortcodes, render hooks, deferred templates) it swallows it as a plain early exit.
+- Removed `ParseInfo.HasReturn`, `returnNode`, `wrapInPartialReturnWrapper`, the wrapper template, and the command-deletion logic from the transformer.
+- Kept one tiny idempotent parse normalization so the documented syntax `{{ return add . 42 }}` still evaluates its expression (otherwise Go's grammar treats `add` as an argument of `return`).
+
+**Tests**
+- New: `TestReturnErr`, `TestReturnErrInNamedTemplate` (engine), `TestReturnEarlyFromPartial`, `TestReturnEarlyFromLayout` (partials), `TestReturnInNamedTemplate` (blocks/baseof).
+- Updated `TestPartialReturnPanicIssue13600` for the now-natural expression error, and docs for `return`/`partialCached` (early return, multiple returns, block/named-template semantics).
+
+**Verification**: `go build ./tpl/... ./hugolib/...`, `go vet`, and `go test ./tpl/...` plus the partial/shortcode/template tests in `hugolib` pass. The only failures (`TestVimeoShortcode`, module-fetching tests) are network-dependent and fail identically on the base commit.

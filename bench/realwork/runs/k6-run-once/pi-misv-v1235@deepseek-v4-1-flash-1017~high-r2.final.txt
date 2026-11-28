@@ -1,0 +1,21 @@
+Implemented `--once` support.
+
+### Changes
+- Added `--once` to the shared option flag set, so it works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive`, and related archive paths.
+- Added `DeriveOnceScenario()` in `lib/executor`:
+  - Uses a single `shared-iterations` scenario with `vus: 1`, `iterations: 1`.
+  - Preserves scenario name, `exec`, `env`, `tags`, and scenario options such as browser settings.
+  - Discards shortcut and executor-specific fields.
+  - Rejects multiple scenarios with `--once can run a single scenario only`.
+- Added validation rejecting `--once` combined with `--vus`, `--iterations`, `--duration`, or `--stage`.
+- Applied the transformation after config consolidation and before normal shortcut derivation.
+- Added `Once` to config/options so archive and cloud paths receive the transformed scenario while the flag itself is not serialized.
+- Added unit tests for scenario derivation, conflict validation, and consolidated config behavior.
+
+### Verification
+- `go test ./lib/executor` ✅
+- Targeted `internal/cmd` tests for once/config consolidation ✅
+- `go test ./... -run '^$'` compilation pass ✅
+- Manual checks confirmed default/single-scenario execution, setup/teardown, error cases, and archive round-tripping.
+
+The full `go test ./internal/cmd` hits an unrelated environment failure in `TestStdLogOutputIsSet` because outbound network access is blocked.

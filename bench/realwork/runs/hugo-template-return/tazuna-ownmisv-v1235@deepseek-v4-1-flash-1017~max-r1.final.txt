@@ -1,0 +1,21 @@
+Final state is green. Summary of the change:
+
+## What changed
+
+**`tpl/internal/go_templates/texttemplate/hugo_template.go`** (the Hugo-only part of the template fork):
+- Added `ReturnErr` sentinel (implements `error`) carrying the optional return value, and `asReturnErr`, which also finds it wrapped in an `ExecError`.
+- `evalCall` now panics with the `ReturnErr` when a called func returns one, i.e. execution stops right at the `return` keyword.
+- `evalCall`'s `try` handler re-panics `ReturnErr` so `try` never swallows a return.
+- `executeWithState` traps `ReturnErr` at the top of each template execution and returns it as a value; `Executer.ExecuteWithContext` now returns `(*ReturnErr, error)`. Any panic still goes through `errRecover` as before.
+- `return`'s arguments are evaluated as a pipeline (`wrapReturnArgsInPipeline`), so `{{ return add . 42 }}` and `{{ return (add . 42) }}` both work.
+
+**`tpl/partials`**: the dummy `func() string { return "" }` is replaced by a real `Namespace.Return(args ...any) (any, error)` returning the sentinel; `doInclude` uses the returned value from `ExecuteWithContextAndKey` instead of the old `contextWrapper`. Removed `contextWrapper`/`Set`.
+
+**`tpl/tplimpl`**: removed the return-specific template rewriting (`partialReturnWrapper`, `wrapInPartialReturnWrapper`, `collectReturnNode`, `ParseInfo.HasReturn`); the transform pass now only collects template info. `ExecuteWithContextAndKey` returns the `*ReturnErr` from the executor; `ExecuteWithContext` keeps its signature.
+
+**Docs**: updated `docs/content/en/functions/go-template/return.md` (works in all template types, terminates at first return, pipeline args).
+
+## Verification
+- New tests: `TestReturnAnywhere` (home/single/shortcode early return), `TestReturnInPartialEarly` (early return, multiple paths, no value, pipeline value, multiple args), `TestTemplateExecutorReturn` (executor-level).
+- Updated `TestPartialReturnPanicIssue13600` for the new error path.
+- `go build ./...`, `go vet ./tpl/... ./hugolib/ ...`, and `go test ./tpl/... ./hugolib/` pass except pre-existing failures (`TestVimeoShortcode`, module/git network tests), which also fail on the clean base.

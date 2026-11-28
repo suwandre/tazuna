@@ -1,0 +1,18 @@
+Implemented quote-aware curly brace handling.
+
+Changes:
+- Added token helpers to identify only unquoted `{` / `}` as structural braces.
+- Updated parser and dispenser block logic to ignore quoted braces.
+- Ensured quoted braces remain valid directive arguments via `NextArg` / `NextBlock`.
+- Added tests covering:
+  - `respond "{"` and `respond "}"`
+  - quoted braces between multiple server blocks
+  - snippets containing quoted braces
+  - dispenser argument/block behavior
+  - end-to-end Caddyfile adaptation
+
+Validation:
+- `go test ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...`
+- `go test ./caddyconfig/...`
+
+All passed.

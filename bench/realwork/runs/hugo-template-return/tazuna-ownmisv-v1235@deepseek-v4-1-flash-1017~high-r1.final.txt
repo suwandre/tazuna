@@ -1,0 +1,23 @@
+Done. Summary of the change:
+
+**Engine (`tpl/internal/go_templates/texttemplate`)**
+- Added `ReturnError` — a sentinel error carrying an optional `Value`.
+- `evalCall` turns that sentinel into a panic instead of an `ExecError` (and `try` re-panics rather than swallowing it), so `return` can appear anywhere: inside `if`/`with`/`range`, as the first of several statements, or in a pipeline (`{{ "foo" | return }}`).
+- `errRecover` returns the sentinel as the execution error, so the executer stops cleanly.
+
+**Partials (`tpl/partials`)**
+- `Namespace.Return(args ...any)` is now the `return` keyword: it returns `&texttemplate.ReturnError{Value: val}`.
+- Removed the `contextWrapper` and the old "dot/`$` rewriting" hack; the partial is executed with its actual data.
+- If the partial has a `return`, a `tpl.ReturnValue` holder is installed in the context and its value is used; otherwise the rendered output is returned (a partial with a conditional return that isn't hit falls back to its output).
+
+**Store (`tpl/tplimpl`)**
+- `ExecuteWithContextAndKey` treats `*texttemplate.ReturnError` as a normal early exit (captured into the partial's holder when the template names match), so `return` works in regular templates, shortcodes, deferred blocks etc. without surfacing as an error.
+
+**Transformations (`tpl/tplimpl/templatetransform.go`)**
+- Deleted `wrapInPartialReturnWrapper`, the pre-parsed wrapper template and the pipe-command deletion logic. `HasReturn` is still detected, and `{{ return add . 42 }}` is rewritten to `{{ return (add . 42) }}` so command arguments are evaluated before being passed.
+
+**Docs & tests**
+- Updated `return.md`, `partials/Include.md`, `partials/IncludeCached.md` (early/conditional returns are now allowed and work in all templates).
+- Added `TestPartialWithEarlyReturn` (early return, multiple returns, return from within `range`, piped return, valueless return) and `TestReturnInRegularTemplate`; adjusted the error assertion in `TestPartialReturnPanicIssue13600` (the pipeline is now evaluated correctly, so the real `delimit` error is reported).
+
+Verified with `go build ./...`, `go vet`, `gofmt`, and `go test ./tpl/... ./hugolib/`. The only remaining failures (`TestVimeoShortcode`, `TestGitInfoFromGitModule*`, `TestModulePrivateRepo`) also fail on the unmodified base commit here (offline network/GOPROXY=off).

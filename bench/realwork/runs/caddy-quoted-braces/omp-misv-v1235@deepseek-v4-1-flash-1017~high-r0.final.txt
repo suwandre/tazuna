@@ -1,0 +1,18 @@
+Quoted curly braces are now literal tokens in every block-structure check.
+
+**Parser** (`caddyconfig/caddyfile/parse.go`):
+- `addresses`: quoted `{` no longer ends addresses; quoted trailing `{` no longer triggers the "put a space" error.
+- `directives`, `directive`: quoted `{`/`}` no longer alter `nesting`, end blocks, or error as unmatched.
+- `openCurlyBrace`/`closeCurlyBrace`: assert unquoted braces only.
+- `blockTokens`: quoted braces don't break snippet/named-route extraction.
+- `doImport`: quoted braces in imports no longer count toward snippet nesting or trigger "anonymous blocks are not supported".
+
+**Dispenser** (`caddyconfig/caddyfile/dispenser.go`): `NextArg`, `NextBlock`, and `ArgErr` treat quoted `{`/`}` as normal arguments rather than block delimiters, so handlers like `respond` accept `"{"`.
+
+**Tests**:
+- `parse_test.go`: table cases for quoted `{`, `}`, backtick quoting, the exact issue config, and nested blocks; `TestParseQuotedBraces` covers snippet and named-route paths.
+- `dispenser_test.go`: `TestDispenser_QuotedBraces` verifies nesting stability and argument handling.
+
+Verification:
+- `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` → both `ok`.
+- `go run ./cmd/caddy adapt --config` on the issue's Caddyfile now yields `{"body":"{","handler":"static_response"}` instead of failing.

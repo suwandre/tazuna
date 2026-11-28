@@ -1,0 +1,30 @@
+Implemented `--once` for single-run execution mode.
+
+## Changes
+
+- **Flag**: Added `--once` to the shared option flag set, so it is available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- **Config plumbing**: Added a CLI-only `Once` field to the internal `Config` (not serialized/read from files or env), parsed by `getConfig`, `getPartialConfig`, and the cloud local-execution config.
+- **Transformation**: Added `applyOnce()` in `internal/cmd/config.go`, called after config consolidation in `consolidateDeriveAndValidateConfig`:
+  - Errors when combined with `--vus`, `--iterations`, `--duration`, or `--stage`.
+  - Errors when the consolidated config has more than one scenario.
+  - Clears top-level `vus`, `iterations`, `duration`, and `stages`.
+  - Creates a single `shared-iterations` scenario with 1 VU / 1 iteration.
+  - Preserves the scenario name, `exec`, `env`, `tags`, and scenario `options` (e.g. browser options).
+  - With no scenarios, creates a `default` shared-iterations scenario, leaving `setup()`/`teardown()` behavior untouched.
+- Because it runs after consolidation, it works consistently for `run`, `cloud run`, local cloud execution, and archives.
+
+## Tests
+
+- `internal/cmd/once_test.go`: unit coverage for no-scenario, single-scenario preservation, default exec, multiple scenarios, and all shortcut-flag conflicts.
+- `internal/cmd/tests/cmd_run_test.go`: end-to-end `TestRunOnce` (verifies 1/1 execution, `exec`, `env`, tags, setup/teardown) and `TestRunOnceErrors`.
+- `internal/cmd/archive_test.go`: `TestArchiveOnce` verifies the archived metadata contains the transformed 1/1 `shared-iterations` scenario with preserved configuration.
+
+Relevant tests pass:
+
+```bash
+go build ./...
+go test ./internal/cmd/ -run 'TestApplyOnce|TestConfigConsolidation|TestArchive|TestOptions|TestRuntimeOptions' -count=1
+go test ./internal/cmd/tests/ -run 'TestRunOnce|TestSimpleTestStdin|TestWrongEnvVarIterations|TestExecutionTestOptionsDefaultValues|TestCloudRunCommandIncompatibleFlags' -count=1
+```
+
+The broader `internal/cmd`/integration suite still has unrelated failures in this sandbox where outbound requests are blocked (`https://example.com` / TLS fixture tests), not caused by this change.
