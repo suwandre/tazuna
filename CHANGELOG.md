@@ -16,6 +16,82 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Own loop against OpenCode, OMP and pi at three thinking levels, 2026-11-28 (bench only)
+
+The README's cheap-model round again, for tazuna 0.1.235's own loop (`tazuna-ownmisv`, `--no-escalate`: no Claude use)
+against OpenCode 2.4.2, OMP 19.2.1 and pi 1.7.0 on their own Mistral support (run.py's `-misv` harnesses), all on
+DeepSeek V4.1 Flash 1017 through Mistral's API on the Vibe plan, at three levels: off (no thinking, "none" on the wire),
+high (DeepSeek's level that stands for xhigh) and max. caddy-quoted-braces, hugo-template-return and k6-run-once × 3 runs
+per harness and level, one round per level with the four harnesses interleaved, no web, a build cache of its own per
+run, on the bench VM (8 vCPU), unattended (`own-1235.sh`). Judge: blind GPT-6.2 Sol xhigh through SubRouter, one pool
+per task and level holding the four harnesses' runs, 2 passes (`own-1235-judge.sh`). Per harness: judge = the mean over
+the three tasks of each task's mean over all 3 attempts, a run cut off at the time limit judged from the work it left
+(below), the finished runs alone in brackets where they differ; hidden tests = runs passing all of them, of 9; cost = the
+sum over the three tasks of the mean cost per finished run at Mistral's API prices ($0.30/M input, $0.007/M cached input,
+$1.20/M output; tazuna's own count at those prices, the others' from their tokens); minutes likewise; cached input =
+cache reads / all input, the mean over runs (`report_1235.py own`).
+
+Off, 8 runs at once (minutes hold the re-runs, at 3 at once):
+
+| Harness | Judge | caddy / hugo / k6 | All hidden tests pass | Cost, three tasks | Minutes | Cached input |
+|---|---|---|---|---|---|---|
+| pi 1.7.0 | 5.44 (5.97) | 7.33 / 4.17 / 4.83 | 4 of 9 | $0.46 | 111 | 98.0% |
+| tazuna 0.1.235 | 4.89 | 6.50 / 3.83 / 4.33 | 3 of 9 | $0.36 | 76 | 97.8% |
+| OpenCode 2.4.2 | 4.33 | 5.67 / 3.17 / 4.17 | 2 of 9 | $0.51 | 79 | 98.6% |
+| OMP 19.2.1 | 3.61 (3.78) | 2.67 / 3.00 / 5.17 | 2 of 9 | $0.84 | 118 | 99.0% |
+
+High, 6 at once:
+
+| Harness | Judge | caddy / hugo / k6 | All hidden tests pass | Cost, three tasks | Minutes | Cached input |
+|---|---|---|---|---|---|---|
+| tazuna 0.1.235 | 6.39 | 8.33 / 5.00 / 5.83 | 6 of 9 | $0.48 | 52 | 98.1% |
+| pi 1.7.0 | 6.39 | 9.33 / 5.17 / 4.67 | 5 of 9 | $0.50 | 38 | 97.4% |
+| OMP 19.2.1 | 6.33 | 8.33 / 4.17 / 6.50 | 6 of 9 | $0.44 | 28 | 98.0% |
+| OpenCode 2.4.2 | 6.06 | 8.33 / 4.17 / 5.67 | 6 of 9 | $0.56 | 47 | 98.2% |
+
+Max, 6 at once:
+
+| Harness | Judge | caddy / hugo / k6 | All hidden tests pass | Cost, three tasks | Minutes | Cached input |
+|---|---|---|---|---|---|---|
+| tazuna 0.1.235 | 6.39 | 8.33 / 4.83 / 6.00 | 5 of 9 | $0.52 | 41 | 97.8% |
+| OpenCode 2.4.2 | 6.33 | 9.17 / 5.17 / 4.67 | 5 of 9 | $1.03 | 60 | 98.6% |
+| OMP 19.2.1 | 6.33 | 8.67 / 4.33 / 6.00 | 6 of 9 | $0.51 | 32 | 98.3% |
+| pi 1.7.0 | 6.17 | 8.83 / 4.50 / 5.17 | 6 of 9 | $0.54 | 40 | 97.9% |
+
+- Quality: level at high (gaps up to 0.33) and at max (up to 0.22), under the 0.75 line; tazuna 6.39 at both, first
+  with pi at high and by 0.06 at max. At off pi leads tazuna by 0.55 (within noise); OMP trails pi by 1.83 and tazuna by
+  1.28 (beyond it), OpenCode by 0.72. Off to high adds 0.95-2.72 for every harness, beyond noise for all four; high to
+  max moves none beyond it (OpenCode +0.27, pi -0.22, tazuna and OMP 0.00).
+- Cost: tazuna the least at off (23% under pi, 30% under OpenCode, 58% under OMP); OMP the least at high (tazuna 10%
+  more, inside the 15% line); at max tazuna, OMP and pi within 7% of each other while OpenCode costs 84% more than at
+  high. Off to high costs tazuna 35% more, OpenCode 10%, pi 9%, and OMP 48% less (with thinking off its runs went the
+  longest). High to max: 8-15%, OpenCode 84%.
+- Cached input 97.4-99.0% everywhere (Mistral reports no cache writes), no harness more than 1.6 points from another.
+- Minutes, within a level only: OMP the fastest at high and max; tazuna the slowest at high (52 against 28-47) and third
+  at max.
+- Time limit and re-runs: at 8 at once the VM ran at a load average of ~60 (every run building Go with a cold cache of its
+  own) and Mistral rate-limited calls (429); 6 of off's 36 runs hit the 90-minute limit, all on hugo-template-return
+  (tazuna 1, OMP 2, pi 3). Re-run once at 3 at once: 4 finished (tazuna's in 30 minutes, OMP's in 66, pi's in 46 and
+  81), OMP r1 and pi r0 hit the limit again. High and max then ran 6 at once: no limit at high, one at max (tazuna, hugo),
+  which finished on its re-run in 18 minutes.
+- Unfinished runs in the pool: judge.py's `JUDGE_PARTIAL=1` judges a run that ended without a result row from its
+  `<run>.diff.partial`, told to the judge as unfinished at the time limit with hidden tests not run; a re-run that
+  finished replaces it. Leaving them out flattered the harnesses that time out: in the same pool the finished runs alone
+  give pi 5.97 and OMP 3.78; a first off pool without them (`judge-own1235-off.sol.jsonl.without-partials`) had pi 5.67,
+  tazuna 4.72, OpenCode 4.33, OMP 3.81.
+- Fixes for off, found before the round (`smoke_levels.py`, one tiny task per harness and level, and the relay log): OMP
+  sent "low" for `--thinking off` (its default thinking format sends the lowest level, and the model thought), now
+  `reasoningDisableMode: none-effort` sends "none"; OpenCode sent "off", which Mistral refused (422), now "none". run.py's
+  relay log keeps every request field but the conversation and tools, plus the user agent; a time limit's error reads
+  "timeout after Ns".
+- On the wire: the relay log holds 11,439 calls from OpenCode, OMP and pi; at off every one "none", at high and max every
+  agent call "high" or "max", and 49 side calls (session titles and the like: two messages, at most one tool) went
+  without thinking (OpenCode 18, OMP 31). tazuna calls Mistral itself and was checked by a smoke call at each level.
+- Spend: $19.74 of Vibe plan use at API prices for the finished runs, about $22.5 with the timed-out ones (estimated: an
+  unfinished run leaves no usage row). Judging: 24 calls (18, and 6 for off's first pool), about $0.12 of SubRouter money.
+- Not comparable with the 2026-11-12 round (one SubRouter route at high, Fable 5.2 judge; tazuna 0.1.106, OpenCode 2.2,
+  OMP 18.18, pi 1.5).
+
 ## Earlier Claude-path rounds judged again beside 2026-11-28 (bench only)
 
 Every surviving complete set of the README's earlier Claude-path setups on the six Go tasks went into one pool per task

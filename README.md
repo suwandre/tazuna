@@ -76,8 +76,13 @@ web and the repos' history), 2 runs a task (Sonnet 0.0.37: 1), and boss mode did
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-dark.svg">
-  <img alt="Judge score on DeepSeek V4.1 Flash at high, four harnesses on the same route, three Go PRs, three runs each: OpenCode 6.44, OMP 6.00, tazuna 0.1.106 5.78, pi 5.78" src="docs/img/own-loop-light.svg">
+  <img alt="Judge score against cost per task on DeepSeek V4.1 Flash 1017 on Mistral's API, four harnesses at three thinking levels, three Go PRs, three runs each (2026-11-28). tazuna 0.1.235: off 4.89 at $0.12, high 6.39 at $0.16, max 6.39 at $0.17. OpenCode 2.4.2: off 4.33 at $0.17, high 6.06 at $0.19, max 6.33 at $0.34. OMP 19.2.1: off 3.61 at $0.28, high 6.33 at $0.15, max 6.33 at $0.17. pi 1.7.0: off 5.44 at $0.15, high 6.39 at $0.17, max 6.17 at $0.18" src="docs/img/own-loop-light.svg">
 </picture>
+
+Judged by the same blind GPT-6.2 Sol xhigh, two passes, one pool per task and level holding the four harnesses' runs. A
+run cut off at the 90-minute limit (after one re-run) is judged from the diff it left, so every harness has all 9
+attempts in the mean. A point is the mean of the three task means; its cost the mean per finished run at Mistral's API
+prices, per task.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/same-model-dark.svg">
@@ -93,15 +98,18 @@ In short: on the same Claude model, tazuna 0.1.235 and Claude Code 2.1.332 score
 complete model and effort configs of the 2026-11-28 round; on Haiku high, cut short at 8-9 runs each, Claude Code leads
 by 0.92, too few runs to tell. tazuna costs less in six of seven: 20-24% less on four, 10-11% on Opus medium and Haiku
 high (inside cost noise), the same on Haiku medium. On Opus medium its lead shrank from 25% (2026-11-11) to 11%. It
-finished faster in six of seven, with 8 runs at once on one VM. On a cheap model, tazuna's own loop scores level with
-OpenCode, OMP and pi (within judge noise) and is about as fast (2026-11-12); Command Code scored higher at twelve times
-the cost and ran past the time limit (2026-11-09). Judged again in one pool with their earlier runs (2026-10-09 to
-11-09), neither harness's score moved beyond noise on Opus low, Opus medium or Sonnet medium; on Opus medium tazuna's
-cost per task rose 41% since 0.0.28, Claude Code's 16%.
+finished faster in six of seven, with 8 runs at once on one VM. On a cheap model (DeepSeek V4.1 Flash on Mistral's
+API, 2026-11-28), tazuna's own loop, OpenCode, OMP and pi all score within judge noise at high and at max, tazuna first
+at both (level with pi at high); with thinking off pi leads tazuna by 0.55 (within noise), OMP trails both beyond it,
+and tazuna costs the least (23% under pi). High to max adds nothing measurable for any of them, while OpenCode's cost
+nearly doubles; OMP finished fastest at both. Command Code scored higher at twelve times the cost and ran past the time
+limit (2026-11-09). Judged again in one pool with their earlier runs (2026-10-09 to 11-09), neither harness's score
+moved beyond noise on Opus low, Opus medium or Sonnet medium; on Opus medium tazuna's cost per task rose 41% since
+0.0.28, Claude Code's 16%.
 
 How to read these: tasks are real merged PRs (Go: caddy, hugo, k6, prometheus, terraform) with the PR's own tests hidden
 from the agent, and a blind judge scoring every candidate for a task together (GPT-6.2 Sol xhigh for the 2026-11-28
-round; Fable 5.2 high, Opus 5.5 xhigh or an earlier Sol for older rounds). One run varies by about ±1.5 judge points, so
+rounds; Fable 5.2 high, Opus 5.5 xhigh or an earlier Sol for older rounds). One run varies by about ±1.5 judge points, so
 judge differences under 0.75 count as noise, and cost differences under 15%. Judges disagree on single runs, so compare
 means within a round, not scores across rounds. All rounds since 2026-11-09 run on one Linux VM, every harness in the
 same sandbox. Every measured change is in the [changelog](CHANGELOG.md); the kit is in [bench/](bench/README.md); the
@@ -182,9 +190,37 @@ Low against medium effort, the same six PRs × 3 runs, judged per effort (2026-1
 
 Medium adds about 0.2 judge points over low for either harness, at about 1.8× the cost.
 
-Own loop, DeepSeek V4.1 Flash 1017 at high on one SubRouter route, three Go PRs (caddy, hugo, k6) × 3 runs, no web
-for any agent and a build cache of its own per run (2026-11-12). Judge: blind Fable 5.2 high, the mean of the per-task
-means:
+Own loop, DeepSeek V4.1 Flash 1017 on Mistral's API (the Vibe plan) at three thinking levels, three Go PRs (caddy, hugo,
+k6) × 3 runs per harness and level, no web for any agent and a build cache of its own per run, tazuna 0.1.235 against
+OpenCode 2.4.2, OMP 19.2.1 and pi 1.7.0 (2026-11-28). Judge: blind GPT-6.2 Sol xhigh, one pool per task and level, 2
+passes, the mean of the task means over all 9 attempts; a run cut off at the 90-minute limit after one re-run (OMP and
+pi, one hugo run each at off) is judged from the diff it left, and the finished runs alone are in brackets. Cost: the sum
+over the three tasks of the mean cost per finished run, at Mistral's API prices. Minutes: the same sum; off ran 8 at
+once on the VM, overloaded, high and max 6 at once, and the re-runs 3 at once (6 at off, 1 at max): compare minutes
+within a level only. Cached input as above. Every agent call went out at its level (OpenCode, OMP and pi checked in a
+relay log, tazuna by a smoke call).
+
+| Level | Harness | Judge | caddy / hugo / k6 | All hidden tests pass | Cost, three tasks | Minutes | Cached input |
+|---|---|---|---|---|---|---|---|
+| off | pi 1.7.0 | 5.44 (5.97) | 7.33 / 4.17 / 4.83 | 4 of 9 | $0.46 | 111 | 98.0% |
+| | **tazuna 0.1.235** | 4.89 | 6.50 / 3.83 / 4.33 | 3 of 9 | $0.36 | 76 | 97.8% |
+| | OpenCode 2.4.2 | 4.33 | 5.67 / 3.17 / 4.17 | 2 of 9 | $0.51 | 79 | 98.6% |
+| | OMP 19.2.1 | 3.61 (3.78) | 2.67 / 3.00 / 5.17 | 2 of 9 | $0.84 | 118 | 99.0% |
+| high | **tazuna 0.1.235** | 6.39 | 8.33 / 5.00 / 5.83 | 6 of 9 | $0.48 | 52 | 98.1% |
+| | pi 1.7.0 | 6.39 | 9.33 / 5.17 / 4.67 | 5 of 9 | $0.50 | 38 | 97.4% |
+| | OMP 19.2.1 | 6.33 | 8.33 / 4.17 / 6.50 | 6 of 9 | $0.44 | 28 | 98.0% |
+| | OpenCode 2.4.2 | 6.06 | 8.33 / 4.17 / 5.67 | 6 of 9 | $0.56 | 47 | 98.2% |
+| max | **tazuna 0.1.235** | 6.39 | 8.33 / 4.83 / 6.00 | 5 of 9 | $0.52 | 41 | 97.8% |
+| | OpenCode 2.4.2 | 6.33 | 9.17 / 5.17 / 4.67 | 5 of 9 | $1.03 | 60 | 98.6% |
+| | OMP 19.2.1 | 6.33 | 8.67 / 4.33 / 6.00 | 6 of 9 | $0.51 | 32 | 98.3% |
+| | pi 1.7.0 | 6.17 | 8.83 / 4.50 / 5.17 | 6 of 9 | $0.54 | 40 | 97.9% |
+
+Thinking pays: off to high adds 0.95-2.72 judge points for every harness (beyond noise for all four) at 48% less to 35%
+more cost. High to max moves no score beyond noise and costs 8-15% more, OpenCode 84% more.
+
+The same three PRs earlier, at high only on one SubRouter route, × 3 runs, no web for any agent and a build cache of its
+own per run (2026-11-12). Judge: blind Fable 5.2 high, the mean of the per-task means (not comparable with the Sol scores
+above):
 
 | Harness | Judge | caddy / hugo / k6 | All hidden tests pass | Median minutes |
 |---|---|---|---|---|

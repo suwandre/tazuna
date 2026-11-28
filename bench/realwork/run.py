@@ -1669,7 +1669,7 @@ def _run_job(task, h, i):
                     time.sleep(900)
                     continue
                 log(f"{task.name} {h} r{i}: ERROR {msg[:600]}")
-                try:  # a run stopped by its budget or timeout keeps its work for a look (judge.py reads *.diff only)
+                try:  # a run stopped by its budget or timeout keeps its work (judge.py reads it under JUDGE_PARTIAL=1)
                     out = RUNS / task.name
                     out.mkdir(parents=True, exist_ok=True)
                     (out / f"{fname(h)}-r{i}.diff.partial").write_text(capture_diff(w))

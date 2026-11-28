@@ -1,34 +1,100 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 268" width="760" height="268" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="own-loop">
-<text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">Own loop: four harnesses on the same model</text>
-<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">DeepSeek V4.1 Flash 1017 at high on one SubRouter route; caddy, hugo, k6, three runs each, no web, a build cache</text>
-<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">per run; blind Fable 5.2 judge, mean of the per-task means (2026-11-12).</text>
-<rect x="680" y="17" width="10" height="10" rx="2" fill="#898781"/>
-<text x="695.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">others</text>
-<rect x="616" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
-<text x="631.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
-<text x="210.0" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">0</text>
-<text x="285.2" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">2</text>
-<text x="360.4" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">4</text>
-<text x="435.6" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">6</text>
-<text x="510.8" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">8</text>
-<text x="586.0" y="254.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">10</text>
-<text x="16.0" y="110.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">Judge score</text>
-<line x1="210.0" x2="210.0" y1="116" y2="238" stroke="#c3c2b7" stroke-width="1"/>
-<line x1="285.2" x2="285.2" y1="116" y2="238" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="360.4" x2="360.4" y1="116" y2="238" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="435.6" x2="435.6" y1="116" y2="238" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="510.8" x2="510.8" y1="116" y2="238" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="586.0" x2="586.0" y1="116" y2="238" stroke="#e1e0d9" stroke-width="1"/>
-<text x="200.0" y="132.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">OpenCode 2.2</text>
-<path d="M210,120 H448.1 A4,4 0 0 1 452.1,124 V134 A4,4 0 0 1 448.1,138 H210 Z" fill="#898781"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="458.1" y="133.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">6.44, 42 min</text>
-<text x="200.0" y="162.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">OMP 18.18</text>
-<path d="M210,150 H431.6 A4,4 0 0 1 435.6,154 V164 A4,4 0 0 1 431.6,168 H210 Z" fill="#898781"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="441.6" y="163.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">6.00, 30 min</text>
-<text x="200.0" y="192.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna 0.1.106</text>
-<path d="M210,180 H423.3 A4,4 0 0 1 427.3,184 V194 A4,4 0 0 1 423.3,198 H210 Z" fill="#2a78d6"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="433.3" y="193.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">5.78, 29 min</text>
-<text x="200.0" y="222.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">pi 1.5</text>
-<path d="M210,210 H423.3 A4,4 0 0 1 427.3,214 V224 A4,4 0 0 1 423.3,228 H210 Z" fill="#898781"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="433.3" y="223.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">5.78, 24 min</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 534" width="760" height="534" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="own-loop">
+<text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">Effort against cost, four harnesses on one cheap model</text>
+<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">DeepSeek V4.1 Flash 1017 on Mistral's API at three thinking levels; caddy, hugo and k6, three runs each, hidden tests</text>
+<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">and one blind GPT-6.2 Sol judge pool per task and level (2026-11-28). A run cut off at the time limit is judged from the</text>
+<text x="16.0" y="78.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">work it left. Up and to the left is better; under 0.75 judge points is within noise. One scale in all four panels.</text>
+<rect x="652" y="17" width="10" height="10" rx="2" fill="#898781"/>
+<text x="667.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">the others</text>
+<rect x="588" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="603.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
+<text x="36.0" y="110.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">tazuna 0.1.235</text>
+<line x1="70.0" x2="375.0" y1="272.0" y2="272.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="62.0" y="276.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">3.0</text>
+<line x1="70.0" x2="375.0" y1="234.5" y2="234.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="238.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">4.0</text>
+<line x1="70.0" x2="375.0" y1="197.0" y2="197.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="201.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5.0</text>
+<line x1="70.0" x2="375.0" y1="159.5" y2="159.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="163.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.0</text>
+<line x1="70.0" x2="375.0" y1="122.0" y2="122.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="126.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.0</text>
+<text x="70.0" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.00</text>
+<text x="157.1" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.10</text>
+<text x="244.3" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.20</text>
+<text x="331.4" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.30</text>
+<path d="M173.4,201.1 L209.4,144.9 L222.0,144.9" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="173.4" cy="201.1" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="209.4" cy="144.9" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="222.0" cy="144.9" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="164.4" y="205.1" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">off 4.89</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="205.4" y="134.9" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">high 6.39</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="226.0" y="134.9" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">max 6.39</text>
+<text x="391.0" y="110.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">OpenCode 2.4.2</text>
+<line x1="425.0" x2="730.0" y1="272.0" y2="272.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="417.0" y="276.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">3.0</text>
+<line x1="425.0" x2="730.0" y1="234.5" y2="234.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="238.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">4.0</text>
+<line x1="425.0" x2="730.0" y1="197.0" y2="197.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="201.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5.0</text>
+<line x1="425.0" x2="730.0" y1="159.5" y2="159.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="163.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.0</text>
+<line x1="425.0" x2="730.0" y1="122.0" y2="122.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="126.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.0</text>
+<text x="425.0" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.00</text>
+<text x="512.1" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.10</text>
+<text x="599.3" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.20</text>
+<text x="686.4" y="288.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.30</text>
+<path d="M572.2,222.1 L587.5,157.2 L723.9,147.1" fill="none" stroke="#898781" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="572.2" cy="222.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="587.5" cy="157.2" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="723.9" cy="147.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="581.2" y="226.1" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">off 4.33</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="591.5" y="175.2" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">high 6.06</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="723.9" y="136.1" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">max 6.33</text>
+<text x="36.0" y="320.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">OMP 19.2.1</text>
+<line x1="70.0" x2="375.0" y1="482.0" y2="482.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="62.0" y="486.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">3.0</text>
+<line x1="70.0" x2="375.0" y1="444.5" y2="444.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="448.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">4.0</text>
+<line x1="70.0" x2="375.0" y1="407.0" y2="407.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="411.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5.0</text>
+<line x1="70.0" x2="375.0" y1="369.5" y2="369.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="373.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.0</text>
+<line x1="70.0" x2="375.0" y1="332.0" y2="332.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62.0" y="336.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.0</text>
+<text x="70.0" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.00</text>
+<text x="157.1" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.10</text>
+<text x="244.3" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.20</text>
+<text x="331.4" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.30</text>
+<path d="M313.9,459.1 L197.3,357.1 L216.9,357.1" fill="none" stroke="#898781" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="313.9" cy="459.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="197.3" cy="357.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="216.9" cy="357.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="322.9" y="463.1" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">off 3.61</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="193.3" y="347.1" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">high 6.33</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="220.9" y="347.1" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">max 6.33</text>
+<text x="391.0" y="320.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">pi 1.7.0</text>
+<line x1="425.0" x2="730.0" y1="482.0" y2="482.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="417.0" y="486.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">3.0</text>
+<line x1="425.0" x2="730.0" y1="444.5" y2="444.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="448.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">4.0</text>
+<line x1="425.0" x2="730.0" y1="407.0" y2="407.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="411.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5.0</text>
+<line x1="425.0" x2="730.0" y1="369.5" y2="369.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="373.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.0</text>
+<line x1="425.0" x2="730.0" y1="332.0" y2="332.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="417.0" y="336.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.0</text>
+<text x="425.0" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.00</text>
+<text x="512.1" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.10</text>
+<text x="599.3" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.20</text>
+<text x="686.4" y="498.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.30</text>
+<path d="M558.5,390.5 L570.0,354.9 L582.3,363.1" fill="none" stroke="#898781" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="558.5" cy="390.5" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="570.0" cy="354.9" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="582.3" cy="363.1" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="549.5" y="394.5" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">off 5.44</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="566.0" y="344.9" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">high 6.39</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="586.3" y="381.1" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">max 6.17</text>
+<text x="380.0" y="520.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">cost per task (Mistral's API prices; the round ran on its Vibe plan)</text>
+<text x="20" y="290.0" font-size="11" fill="#6e6d68" text-anchor="middle" transform="rotate(-90 20 290.0)">judge score (1-10)</text>
 </svg>

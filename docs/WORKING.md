@@ -53,6 +53,15 @@ work.
 - One machine runs a round at a time; the bench VM is the default now. Minutes are not comparable across machines.
 - `--workers 8` on the Mac (4 left it idle). Check free disk before a large round; Go build caches filled the Mac's disk
   once (`~/bench-gocache`, `$TMPDIR` go-build*).
+- On the bench VM (8 vCPU) run 5-6 at once. 8 overloaded it on 2026-11-28 (load average ~60, every run building Go with
+  a cold cache of its own; Mistral answered 429s), and 6 of 36 runs hit the 90-minute limit; at 6, one of 72.
+- Cap a cheap model's runs sooner, e.g. 45 minutes (`BENCH_TIMEOUT=2700`): at high and max every finished run of that
+  round took under 45, and each run that hit the 90-minute limit held a slot for an hour and a half, then went again.
+- Give each run a warmed but separate Go build cache: warm one at the task's base commit before any agent runs and copy
+  it into each run's own (separate, because hidden-test names leaked through a shared one on 2026-11-12). Not built yet:
+  run.py starts every run on an empty cache, so every run builds Go from cold.
+- Timed-out runs are judged from their partial diff (`JUDGE_PARTIAL=1`), so no harness's mean leaves out its failures.
+  Report the finished runs alone beside it.
 - Session background commands die at 2 hours with their children: start long rounds with `nohup ... &` and poll the log.
 - In bash scripts with `caffeinate -ims -w $$ &`, wait on the job pids, never a bare `wait` (it waits for caffeinate,
   which waits for the script).

@@ -144,6 +144,56 @@ def effort(name):
     return name, y0 + 18, out
 
 
+def own_effort(name):
+    # The 2026-11-28 own-loop round on the bench VM (CHANGELOG): DeepSeek V4.1 Flash 1017 on Mistral's API, caddy, hugo, k6 x 3
+    # runs per harness and level, one blind GPT-6.2 Sol xhigh judge pool per task and level (judge-own1235-*.sol.jsonl, runs
+    # cut off at the time limit judged from their partial diff). judge = mean of the task means over all 9 attempts; cost per
+    # task = the three tasks' sum of mean cost per finished run / 3, at Mistral's API prices (report_1235.py own).
+    # (harness, colour, [(level, cost per task, judge, label side), ...])
+    series = [
+        ("tazuna 0.1.235", "hi", [("off", 0.1187, 4.89, "left"), ("high", 0.1600, 6.39, "above-left"),
+                                  ("max", 0.1744, 6.39, "above-right")]),
+        ("OpenCode 2.4.2", "lo", [("off", 0.1689, 4.33, "right"), ("high", 0.1865, 6.06, "below-right"),
+                                  ("max", 0.3430, 6.33, "above")]),
+        ("OMP 19.2.1", "lo", [("off", 0.2799, 3.61, "right"), ("high", 0.1461, 6.33, "above-left"),
+                              ("max", 0.1686, 6.33, "above-right")]),
+        ("pi 1.7.0", "lo", [("off", 0.1532, 5.44, "left"), ("high", 0.1664, 6.39, "above-left"),
+                            ("max", 0.1805, 6.17, "below-right")]),
+    ]
+    sub = ["DeepSeek V4.1 Flash 1017 on Mistral's API at three thinking levels; caddy, hugo and k6, three runs each, hidden tests",
+           "and one blind GPT-6.2 Sol judge pool per task and level (2026-11-28). A run cut off at the time limit is judged from the",
+           "work it left. Up and to the left is better; under 0.75 judge points is within noise. One scale in all four panels."]
+    out = header("Effort against cost, four harnesses on one cheap model", sub, [("tazuna", "hi"), ("the others", "lo")])
+    gap, ph, xmax, lo_j, hi_j = 50, 150, 0.35, 3.0, 7.0
+    pw = (W - 30 - 70 - gap) / 2
+    y0 = 46 + 16 * len(sub) + 4
+    for k, (title, color, pts) in enumerate(series):
+        left = 70 + (k % 2) * (pw + gap)
+        right = left + pw
+        top = y0 + 24 + (k // 2) * (ph + 60)
+        bottom = top + ph
+        sx = lambda v, left=left: left + pw * v / xmax
+        sy = lambda v, bottom=bottom: bottom - ph * (v - lo_j) / (hi_j - lo_j)
+        out.append(text(left - 34, top - 12, title, 12, "ink", weight=600))
+        for t in (3, 4, 5, 6, 7):
+            out.append(f'<line x1="{left}" x2="{right:.1f}" y1="{sy(t):.1f}" y2="{sy(t):.1f}" stroke="{{{"axis" if t == lo_j else "grid"}}}" stroke-width="1"/>')
+            out.append(text(left - 8, sy(t) + 4, f"{t:.1f}", 11, "muted", "end"))
+        for c in (0, 0.1, 0.2, 0.3):
+            out.append(text(sx(c), bottom + 16, f"${c:.2f}", 11, "muted", "middle"))
+        d = " ".join(f"{'M' if i == 0 else 'L'}{sx(c):.1f},{sy(j):.1f}" for i, (_, c, j, _) in enumerate(pts))
+        out.append(f'<path d="{d}" fill="none" stroke="{{{color}}}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+        for e, c, j, side in pts:
+            out.append(dot(sx(c), sy(j), color))
+        for e, c, j, side in pts:
+            out.append(label_at(sx(c), sy(j), f"{e} {j:.2f}", side, bold=color == "hi"))
+    y1 = y0 + 24 + 2 * ph + 60
+    out.append(text(W / 2, y1 + 38, "cost per task (Mistral's API prices; the round ran on its Vibe plan)", 11, "muted", "middle"))
+    mid = (y0 + y1) / 2
+    out.append(f'<text x="20" y="{mid:.1f}" font-size="11" fill="{{muted}}" text-anchor="middle" '
+               f'transform="rotate(-90 20 {mid:.1f})">judge score (1-10)</text>')
+    return name, y1 + 52, out
+
+
 def versions(name):
     # Every surviving complete set of these setups on the six Go tasks, judged again on 2026-11-28 in one blind GPT-6.2 Sol
     # xhigh pool per task and setup, 2 passes (judge-ver-*.sol.jsonl, CHANGELOG): judge = mean of the task means; cost per
@@ -249,16 +299,7 @@ def charts():
          ("Kimi K3.1 Pro", [("Kimi Code", 20.5, "lo", "20.5 min, judge 7.25, 11/13 tests"),
                             ("tazuna", 14.25, "hi", "14.3 min, judge 6.88, 11/13 tests")])],
         25, (0, 5, 10, 15, 20, 25), lambda t: f"{t} min", "same-model")
-    yield bars(
-        "Own loop: four harnesses on the same model",
-        ["DeepSeek V4.1 Flash 1017 at high on one SubRouter route; caddy, hugo, k6, three runs each, no web, a build cache",
-         "per run; blind Fable 5.2 judge, mean of the per-task means (2026-11-12)."],
-        [("tazuna", "hi"), ("others", "lo")],
-        [("Judge score", [("OpenCode 2.2", 6.44, "lo", "6.44, 42 min"),
-                          ("OMP 18.18", 6.00, "lo", "6.00, 30 min"),
-                          ("tazuna 0.1.106", 5.78, "hi", "5.78, 29 min"),
-                          ("pi 1.5", 5.78, "lo", "5.78, 24 min")])],
-        10, (0, 2, 4, 6, 8, 10), lambda t: f"{t}", "own-loop")
+    yield own_effort("own-loop")
     yield bars(
         "Memory",
         ["Peak RAM on the bench VM (Linux x86_64), tazuna 0.1.235 (2026-11-28). UI: bench/footprint.py; Claude Code's own UI",
