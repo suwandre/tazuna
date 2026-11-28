@@ -12,9 +12,9 @@ THEMES = {
     # dataviz reference palette, slot 1 and the muted gray; surfaces are GitHub's page backgrounds (the SVGs are
     # transparent and sit on them). Validated: blue vs gray ΔE 15.9 under CVD, both ≥ 3:1 on either surface.
     "light": dict(ink="#0b0b0b", ink2="#52514e", muted="#6e6d68", grid="#e1e0d9", axis="#c3c2b7",
-                  hi="#2a78d6", lo="#898781", ring="#ffffff"),
+                  hi="#2a78d6", lo="#898781", ring="#ffffff", band="0.1"),
     "dark": dict(ink="#f0efec", ink2="#c3c2b7", muted="#9a9890", grid="#2a2e35", axis="#3d434c",
-                 hi="#3987e5", lo="#898781", ring="#0d1117"),
+                 hi="#3987e5", lo="#898781", ring="#0d1117", band="0.2"),
 }
 FONT = "system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
 W = 760
@@ -34,7 +34,10 @@ def header(title, sub, legend):
     for name, color in reversed(legend):
         width = 7 * len(name) + 22
         x -= width
-        out.append(f'<rect x="{x}" y="17" width="10" height="10" rx="2" fill="{{{color}}}"/>')
+        if color.endswith("-hollow"):  # a hollow marker's key: the outline only
+            out.append(f'<rect x="{x + 1}" y="18" width="8" height="8" rx="2" fill="none" stroke="{{{color[:-7]}}}" stroke-width="2"/>')
+        else:
+            out.append(f'<rect x="{x}" y="17" width="10" height="10" rx="2" fill="{{{color}}}"/>')
         out.append(text(x + 15, 26, name, 12, "ink2"))
     return out
 
@@ -70,58 +73,191 @@ def bars(title, sub, legend, groups, domain, ticks, unit_fmt, name):
     return name, height, out
 
 
-def scatter(name):
-    # (label, cost per task in USD, judge, tazuna?, label side): the 2026-11-28 round on the bench VM (CHANGELOG), Opus 5.5
-    # medium, six tasks x 3 runs, one blind GPT-6.2 Sol judge pool per task; judge = mean of the task means, cost = the
-    # six tasks' sum of mean cost per run / 6
-    pts = [
-        ("Claude Code 2.1.332", 6.3082 / 6, 6.94, False, "above"),
-        ("tazuna 0.1.235", 5.5868 / 6, 6.83, True, "below"),
+def halo(s):
+    """A text in the page colour's halo: grid lines and bands run behind a label, not through it."""
+    return s.replace("<text ", '<text stroke="{ring}" stroke-width="4" paint-order="stroke" ', 1)
+
+
+def dot(x, y, color, hollow=False):
+    # >= 8px markers in a 2px ring of the page colour; a hollow one is a setup apart (cut short, opt-in)
+    if hollow:
+        return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{{ring}}" stroke="{{{color}}}" stroke-width="2.5"/>'
+    return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="{{{color}}}" stroke="{{ring}}" stroke-width="2"/>'
+
+
+def label_at(x, y, s, side, bold=False):
+    dx, dy, anchor = {"above": (0, -11, "middle"), "below": (0, 19, "middle"), "left": (-9, 4, "end"),
+                      "right": (9, 4, "start"), "above-left": (-4, -10, "end"), "above-right": (4, -10, "start"),
+                      "below-left": (-4, 18, "end"), "below-right": (4, 18, "start")}[side]
+    return halo(text(x + dx, y + dy, s, 11, "ink", anchor, 600 if bold else 400))
+
+
+def effort(name):
+    # The 2026-11-28 round on the bench VM (CHANGELOG): six Go tasks x 3 runs per harness and config, one blind GPT-6.2 Sol
+    # xhigh judge pool per task and config (judge-1235-*.sol.jsonl). judge = mean of the task means; cost per task = the six
+    # tasks' sum of mean cost per run / 6. Haiku high stopped after 8 (Claude Code) and 9 (tazuna) of 18 runs.
+    # (effort, cost per task, judge, label side)
+    panels = [
+        ("Haiku 5.5", 0.35, {
+            "lo": [("low", 0.047, 6.78, "above-right"), ("medium", 0.119, 6.39, "below"), ("high", 0.296, 6.96, "right")],
+            "hi": [("low", 0.037, 6.39, "below-right"), ("medium", 0.122, 6.50, "above"), ("high", 0.266, 6.04, "right")]}),
+        ("Sonnet 5.5", 0.35, {
+            "lo": [("low", 0.239, 5.97, "below-right"), ("medium", 0.264, 6.19, "right")],
+            "hi": [("low", 0.191, 5.97, "above-left"), ("medium", 0.212, 5.94, "below")]}),
+        ("Opus 5.5", 1.25, {
+            "lo": [("low", 0.543, 6.42, "below"), ("medium", 1.051, 6.94, "above")],
+            "hi": [("low", 0.414, 6.47, "above"), ("medium", 0.931, 6.83, "below")]}),
     ]
-    sub = ["Six merged Go PRs, three runs each, hidden tests and a blind GPT-6.2 Sol judge scoring both harnesses together; Opus",
-           "5.5 at medium (2026-11-28). Up and to the left is better; under 0.75 judge points is within noise."]
-    out = header("tazuna against Claude Code, same model", sub, [("tazuna", "hi"), ("Claude Code", "lo")])
-    left, right, top, bottom = 70, W - 40, 90, 360
-    sx = lambda v: left + (right - left) * v / 1.25  # from $0: the cost gap at its true size
-    sy = lambda v: bottom - (bottom - top) * (v - 6.25) / 1.0
-    for t in (6.25, 6.5, 6.75, 7.0, 7.25):
-        out.append(f'<line x1="{left}" x2="{right}" y1="{sy(t):.1f}" y2="{sy(t):.1f}" stroke="{{grid}}" stroke-width="1"/>')
-        out.append(text(left - 8, sy(t) + 4, f"{t:.2f}", 11, "muted", "end"))
-    for t in (0, 0.25, 0.50, 0.75, 1.00, 1.25):
-        out.append(text(sx(t), bottom + 18, f"${t:.2f}", 11, "muted", "middle"))
-    out.append(f'<line x1="{left}" x2="{right}" y1="{bottom}" y2="{bottom}" stroke="{{axis}}" stroke-width="1"/>')
-    out.append(text((left + right) / 2, bottom + 38, "cost per task", 11, "muted", "middle"))
-    out.append(f'<text x="20" y="{(top + bottom) / 2:.1f}" font-size="11" fill="{{muted}}" text-anchor="middle" '
-               f'transform="rotate(-90 20 {(top + bottom) / 2:.1f})">judge score (1-10)</text>')
-    for label, cost, judge, ours, side in sorted(pts, key=lambda p: p[3]):  # tazuna's point on top
-        x, y = sx(cost), sy(judge)
-        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="{{{"hi" if ours else "lo"}}}" stroke="{{ring}}" stroke-width="2"/>')
-        dy = {"above": -14, "below": 22}[side]
-        out.append(text(x, y + dy, f"{label}: {judge:.2f} at ${cost:.2f}", 12, "ink", "middle", 600 if ours else 400))
-    return name, bottom + 52, out
+    sub = ["Six merged Go PRs, three runs each, hidden tests and one blind GPT-6.2 Sol judge pool per task and config, both",
+           "harnesses together (2026-11-28; Claude Code 2.1.332, tazuna 0.1.235). Up and to the left is better; under 0.75 judge",
+           "points is within noise. Cost from $0 on each panel's own scale. Haiku high: stopped after 8 and 9 of 18 runs."]
+    out = header("Effort against cost, same model", sub, [("tazuna", "hi"), ("Claude Code", "lo")])
+    left, right, y0, ph = 70, W - 30, 46 + 16 * len(sub) + 4, 118
+    lo_j, hi_j = 5.5, 7.5
+    for title, xmax, series in panels:
+        out.append(text(16, y0 + 12, title, 12, "ink", weight=600))
+        top, bottom = y0 + 24, y0 + 24 + ph
+        sx = lambda v, xmax=xmax: left + (right - left) * v / xmax
+        sy = lambda v, top=top, bottom=bottom: bottom - (bottom - top) * (v - lo_j) / (hi_j - lo_j)
+        for t in (5.5, 6.0, 6.5, 7.0, 7.5):
+            out.append(f'<line x1="{left}" x2="{right}" y1="{sy(t):.1f}" y2="{sy(t):.1f}" stroke="{{grid}}" stroke-width="1"/>')
+            out.append(text(left - 8, sy(t) + 4, f"{t:.1f}", 11, "muted", "end"))
+        out.append(f'<line x1="{left}" x2="{right}" y1="{bottom}" y2="{bottom}" stroke="{{axis}}" stroke-width="1"/>')
+        step = 0.05 if xmax < 1 else 0.25
+        for i in range(round(xmax / step) + 1):
+            out.append(text(sx(i * step), bottom + 16, f"${i * step:.2f}", 11, "muted", "middle"))
+        for color in ("lo", "hi"):  # tazuna drawn last, on top
+            pts = series[color]
+            for (e0, c0, j0, _), (e1, c1, j1, _) in zip(pts, pts[1:]):
+                dash = ' stroke-dasharray="5 4"' if e1 == "high" else ""
+                out.append(f'<line x1="{sx(c0):.1f}" y1="{sy(j0):.1f}" x2="{sx(c1):.1f}" y2="{sy(j1):.1f}" stroke="{{{color}}}" '
+                           f'stroke-width="2" stroke-linecap="round"{dash}/>')
+            for e, c, j, side in pts:
+                out.append(dot(sx(c), sy(j), color, hollow=e == "high"))
+                runs = {"lo": " (8 runs)", "hi": " (9 runs)"}[color] if e == "high" else ""
+                out.append(label_at(sx(c), sy(j), f"{e} {j:.2f}{runs}", side, bold=color == "hi"))
+        y0 = bottom + 30
+    out.append(text((left + right) / 2, y0 + 4, "cost per task (API prices)", 11, "muted", "middle"))
+    mid = (46 + 16 * len(sub) + 4 + y0) / 2
+    out.append(f'<text x="20" y="{mid:.1f}" font-size="11" fill="{{muted}}" text-anchor="middle" '
+               f'transform="rotate(-90 20 {mid:.1f})">judge score (1-10)</text>')
+    return name, y0 + 18, out
+
+
+def versions(name):
+    # Every surviving complete set of these setups on the six Go tasks, judged again on 2026-11-28 in one blind GPT-6.2 Sol
+    # xhigh pool per task and setup, 2 passes (judge-ver-*.sol.jsonl, CHANGELOG): judge = mean of the task means; cost per
+    # task = the six tasks' sum of mean cost per run / 6 (claude's own total_cost_usd); tests = runs passing every hidden test.
+    # Series: (name, colour, hollow, [(day of 2026, judge, cost per task, runs passing, runs), ...]); day 282 = Oct 9.
+    rows = [
+        ("Opus 5.5 low",
+         ["2026-11-09 on the Mac, 2 runs a task: Claude Code 2.1.319, tazuna 0.1.83 without boss mode (hollow: with it, then",
+          "the default for headless runs). 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without."],
+         [("Claude Code", "lo", False, [(313, 6.42, 0.550, 8, 12), (332, 6.47, 0.543, 13, 18)]),
+          ("tazuna", "hi", False, [(313, 6.17, 0.399, 8, 12), (332, 6.42, 0.414, 12, 18)]),
+          ("boss", "hi", True, [(313, 6.00, 0.2451, 7, 12)])]),
+        ("Opus 5.5 medium",
+         ["2026-10-09 on the Mac, 2 runs a task, before the bench's jail (web and repo history open; the leak scan flags none of",
+          "these runs): Claude Code 2.1.295, tazuna 0.0.28 (its default, a Haiku explorer; hollow: 0.0.32's boss mode, opt-in then,",
+          "2026-10-10). 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without boss mode."],
+         [("Claude Code", "lo", False, [(282, 7.08, 0.910, 8, 12), (332, 6.67, 1.051, 11, 18)]),
+          ("tazuna", "hi", False, [(282, 7.29, 0.661, 8, 12), (332, 6.86, 0.931, 12, 18)]),
+          ("boss", "hi", True, [(283, 7.42, 0.449, 8, 12)])]),
+        ("Sonnet 5.5 medium",
+         ["2026-10-11 on the Mac, 1 run a task, before the jail: tazuna 0.0.37 (its default, a Haiku explorer); no Claude Code run",
+          "on Sonnet medium then. 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without boss mode."],
+         [("Claude Code", "lo", False, [(332, 6.06, 0.264, 10, 18)]),
+          ("tazuna", "hi", False, [(284, 6.00, 0.224, 4, 6), (332, 5.69, 0.212, 10, 18)])]),
+    ]
+    cols = [("Judge score", (5.0, 8.0), (5, 6, 7, 8), lambda v: f"{v:g}", lambda p: f"{p[1]:.2f}"),
+            ("Cost per task", (0, 1.25), (0, 0.5, 1.0), lambda v: f"${v:.2f}", lambda p: f"${p[2]:.2f}"),
+            ("Runs passing every hidden test", (0, 100), (0, 50, 100), lambda v: f"{v:g}%", lambda p: f"{p[3]}/{p[4]}")]
+    value = [lambda p: p[1], lambda p: p[2], lambda p: 100 * p[3] / p[4]]
+    sub = ["The same six Go PRs. Every surviving run of these setups judged again together, hidden-test results given: one blind",
+           "GPT-6.2 Sol xhigh pool per task and model, 2 passes (2026-11-28). Shaded: 0.75 judge points, the noise line, either",
+           "side of a harness's first score; a later score inside it is no change. Cost and tests do not depend on the judge."]
+    out = header("Over versions: tazuna and Claude Code", sub, [("tazuna", "hi"), ("boss mode", "hi-hollow"), ("Claude Code", "lo")])
+    gap, ph = 22, 100
+    cw = (W - 32 - 2 * gap) / 3
+    y = 46 + 16 * len(sub) - 2
+    month = lambda d: f"Oct {d - 273}" if d <= 304 else f"Nov {d - 304}"
+    for title, detail, series in rows:
+        out.append(text(16, y + 12, title, 12, "ink", weight=600))
+        for i, line in enumerate(detail):
+            out.append(text(16, y + 28 + 14 * i, line, 11, "ink2"))
+        top = y + 28 + 14 * len(detail) + 22
+        bottom = top + ph
+        days = [p[0] for s in series for p in s[3]]
+        d0, d1 = min(days), max(days)
+        pad = (d1 - d0) * 0.22
+        for c, (ctitle, (v0, v1), ticks, tick_fmt, val_fmt) in enumerate(cols):
+            x0 = 16 + c * (cw + gap)
+            left, right = x0 + 34, x0 + cw - 4
+            sx = lambda d, left=left, right=right: left + (right - left) * (d - d0 + pad) / (d1 - d0 + 2 * pad)
+            sy = lambda v, v0=v0, v1=v1, top=top, bottom=bottom: bottom - (bottom - top) * (v - v0) / (v1 - v0)
+            out.append(text(x0, top - 10, ctitle, 11, "muted"))
+            for t in ticks:
+                out.append(f'<line x1="{left}" x2="{right}" y1="{sy(t):.1f}" y2="{sy(t):.1f}" stroke="{{{"axis" if t == ticks[0] else "grid"}}}" stroke-width="1"/>')
+                out.append(text(left - 6, sy(t) + 4, tick_fmt(t), 11, "muted", "end"))
+            for d in sorted({d0, d1}):
+                out.append(text(sx(d), bottom + 15, month(d), 11, "muted", "middle"))
+            if c == 0:  # the noise band from each harness's first score on
+                for _, color, hollow, pts in series:
+                    if len(pts) > 1:
+                        b0, b1 = sy(min(v1, pts[0][1] + 0.75)), sy(max(v0, pts[0][1] - 0.75))
+                        out.append(f'<rect x="{sx(pts[0][0]):.1f}" y="{b0:.1f}" width="{sx(pts[-1][0]) - sx(pts[0][0]):.1f}" '
+                                   f'height="{b1 - b0:.1f}" fill="{{{color}}}" fill-opacity="{{band}}"/>')
+            marks = []
+            for _, color, hollow, pts in series:
+                xy = [(sx(p[0]), sy(value[c](p)), p) for p in pts]
+                for (xa, ya, _), (xb, yb, _) in zip(xy, xy[1:]):
+                    out.append(f'<line x1="{xa:.1f}" y1="{ya:.1f}" x2="{xb:.1f}" y2="{yb:.1f}" stroke="{{{color}}}" stroke-width="2" stroke-linecap="round"/>')
+                marks += [(xa, ya, color, hollow, val_fmt(p)) for xa, ya, p in xy]
+            # labels: points a few px apart in x form a group; the highest is labelled above, the lowest below, one between on the right
+            groups = []
+            for m in sorted(marks):
+                if groups and m[0] - groups[-1][-1][0] < 8:
+                    groups[-1].append(m)
+                else:
+                    groups.append([m])
+            for g in groups:
+                g.sort(key=lambda m: m[1])
+                for m in g:
+                    out.append(dot(m[0], m[1], m[2], m[3]))
+                # the same value at the same height is said once; a label below that would reach the baseline goes outward
+                # (right of the earlier points, left of the later ones), as does a point between two others
+                g = [m for i, m in enumerate(g) if not (i and m[4] == g[i - 1][4] and m[1] - g[i - 1][1] < 2)]
+                out_side = "right" if g[0][0] < (left + right) / 2 else "left"
+                for i, m in enumerate(g):
+                    side = "above" if i == 0 else "below" if i == len(g) - 1 and m[1] + 19 < bottom - 2 else out_side
+                    same = sum(1 for n in marks if n[4] == m[4] and abs(n[0] - m[0]) < 8 and abs(n[1] - m[1]) < 2) > 1
+                    out.append(label_at(m[0], m[1], m[4], side, bold=m[2] == "hi" and not m[3] and not same))
+        y = bottom + 30
+    return name, y, out
 
 
 def charts():
-    yield scatter("harnesses")
+    yield effort("harnesses")
+    yield versions("versions")
     yield bars(
         "Same model: its maker's harness against tazuna",
         ["Minutes per task, shorter is better; four Go PRs, one run each, blind judge (DeepSeek on Mistral's API:",
          "tazuna 0.1.73 against Vibe CLI 3.1 at max; Kimi on SubRouter: tazuna 0.1.4 against Kimi Code 2.4.0)."],
         [("tazuna's own loop", "hi"), ("the maker's harness", "lo")],
-        [("DeepSeek V4.1 Flash", [("Mistral Vibe CLI", 21, "lo", "21 min · judge 7.50 · 10/11 tests"),
-                                  ("tazuna", 7, "hi", "7 min · judge 8.00 · 11/11 tests")]),
-         ("Kimi K3.1 Pro", [("Kimi Code", 20.5, "lo", "20.5 min · judge 7.25 · 11/13 tests"),
-                            ("tazuna", 14.25, "hi", "14.3 min · judge 6.88 · 11/13 tests")])],
+        [("DeepSeek V4.1 Flash", [("Mistral Vibe CLI", 21, "lo", "21 min, judge 7.50, 10/11 tests"),
+                                  ("tazuna", 7, "hi", "7 min, judge 8.00, 11/11 tests")]),
+         ("Kimi K3.1 Pro", [("Kimi Code", 20.5, "lo", "20.5 min, judge 7.25, 11/13 tests"),
+                            ("tazuna", 14.25, "hi", "14.3 min, judge 6.88, 11/13 tests")])],
         25, (0, 5, 10, 15, 20, 25), lambda t: f"{t} min", "same-model")
     yield bars(
         "Own loop: four harnesses on the same model",
         ["DeepSeek V4.1 Flash 1017 at high on one SubRouter route; caddy, hugo, k6, three runs each, no web, a build cache",
          "per run; blind Fable 5.2 judge, mean of the per-task means (2026-11-12)."],
         [("tazuna", "hi"), ("others", "lo")],
-        [("Judge score", [("OpenCode 2.2", 6.44, "lo", "6.44 · 42 min"),
-                          ("OMP 18.18", 6.00, "lo", "6.00 · 30 min"),
-                          ("tazuna 0.1.106", 5.78, "hi", "5.78 · 29 min"),
-                          ("pi 1.5", 5.78, "lo", "5.78 · 24 min")])],
+        [("Judge score", [("OpenCode 2.2", 6.44, "lo", "6.44, 42 min"),
+                          ("OMP 18.18", 6.00, "lo", "6.00, 30 min"),
+                          ("tazuna 0.1.106", 5.78, "hi", "5.78, 29 min"),
+                          ("pi 1.5", 5.78, "lo", "5.78, 24 min")])],
         10, (0, 2, 4, 6, 8, 10), lambda t: f"{t}", "own-loop")
     yield bars(
         "Memory",

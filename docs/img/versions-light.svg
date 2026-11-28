@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 730" width="760" height="730" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="versions">
+<text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">Over versions: tazuna and Claude Code</text>
+<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">The same six Go PRs. Every surviving run of these setups judged again together, hidden-test results given: one blind</text>
+<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">GPT-6.2 Sol xhigh pool per task and model, 2 passes (2026-11-28). Shaded: 0.75 judge points, the noise line, either</text>
+<text x="16.0" y="78.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">side of a harness's first score; a later score inside it is no change. Cost and tests do not depend on the judge.</text>
+<rect x="645" y="17" width="10" height="10" rx="2" fill="#898781"/>
+<text x="660.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Claude Code</text>
+<rect x="561" y="18" width="8" height="8" rx="2" fill="none" stroke="#2a78d6" stroke-width="2"/>
+<text x="575.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">boss mode</text>
+<rect x="496" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="511.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
+<text x="16.0" y="104.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">Opus 5.5 low</text>
+<text x="16.0" y="120.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">2026-11-09 on the Mac, 2 runs a task: Claude Code 2.1.319, tazuna 0.1.83 without boss mode (hollow: with it, then</text>
+<text x="16.0" y="134.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">the default for headless runs). 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without.</text>
+<text x="16.0" y="160.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Judge score</text>
+<line x1="50.0" x2="240.0" y1="270.0" y2="270.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="44.0" y="274.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5</text>
+<line x1="50.0" x2="240.0" y1="236.7" y2="236.7" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="240.7" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6</text>
+<line x1="50.0" x2="240.0" y1="203.3" y2="203.3" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="207.3" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7</text>
+<line x1="50.0" x2="240.0" y1="170.0" y2="170.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="174.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">8</text>
+<text x="79.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 9</text>
+<text x="211.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<rect x="79.0" y="197.7" width="131.9" height="50.0" fill="#898781" fill-opacity="0.1"/>
+<rect x="79.0" y="206.0" width="131.9" height="50.0" fill="#2a78d6" fill-opacity="0.1"/>
+<line x1="79.0" y1="222.7" x2="211.0" y2="221.0" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="79.0" y1="231.0" x2="211.0" y2="222.7" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="79.0" cy="222.7" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="79.0" cy="231.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="79.0" cy="236.7" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="79.0" y="211.7" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">6.42</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="88.0" y="235.0" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">6.17</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="79.0" y="255.7" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">6.00</text>
+<circle cx="211.0" cy="221.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="211.0" cy="222.7" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="210.0" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">6.47</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="241.7" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">6.42</text>
+<text x="266.0" y="160.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Cost per task</text>
+<line x1="300.0" x2="490.0" y1="270.0" y2="270.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="294.0" y="274.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.00</text>
+<line x1="300.0" x2="490.0" y1="230.0" y2="230.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="234.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.50</text>
+<line x1="300.0" x2="490.0" y1="190.0" y2="190.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="194.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$1.00</text>
+<text x="329.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 9</text>
+<text x="461.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="329.0" y1="226.0" x2="461.0" y2="226.6" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="329.0" y1="238.1" x2="461.0" y2="236.9" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="329.0" cy="226.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="329.0" cy="238.1" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="329.0" cy="250.4" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="329.0" y="215.0" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$0.55</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="338.0" y="242.1" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">$0.40</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="338.0" y="254.4" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">$0.25</text>
+<circle cx="461.0" cy="226.6" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="461.0" cy="236.9" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="461.0" y="215.6" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$0.54</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="461.0" y="255.9" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">$0.41</text>
+<text x="516.0" y="160.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Runs passing every hidden test</text>
+<line x1="550.0" x2="740.0" y1="270.0" y2="270.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="544.0" y="274.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">0%</text>
+<line x1="550.0" x2="740.0" y1="220.0" y2="220.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="224.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">50%</text>
+<line x1="550.0" x2="740.0" y1="170.0" y2="170.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="174.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">100%</text>
+<text x="579.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 9</text>
+<text x="711.0" y="285.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="579.0" y1="203.3" x2="711.0" y2="197.8" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="579.0" y1="203.3" x2="711.0" y2="203.3" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="579.0" cy="203.3" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="579.0" cy="203.3" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="579.0" cy="211.7" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="579.0" y="192.3" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">8/12</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="579.0" y="230.7" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">7/12</text>
+<circle cx="711.0" cy="197.8" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="711.0" cy="203.3" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="711.0" y="186.8" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">13/18</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="711.0" y="222.3" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">12/18</text>
+<text x="16.0" y="312.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">Opus 5.5 medium</text>
+<text x="16.0" y="328.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">2026-10-09 on the Mac, 2 runs a task, before the bench's jail (web and repo history open; the leak scan flags none of</text>
+<text x="16.0" y="342.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">these runs): Claude Code 2.1.295, tazuna 0.0.28 (its default, a Haiku explorer; hollow: 0.0.32's boss mode, opt-in then,</text>
+<text x="16.0" y="356.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">2026-10-10). 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without boss mode.</text>
+<text x="16.0" y="382.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Judge score</text>
+<line x1="50.0" x2="240.0" y1="492.0" y2="492.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="44.0" y="496.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5</text>
+<line x1="50.0" x2="240.0" y1="458.7" y2="458.7" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="462.7" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6</text>
+<line x1="50.0" x2="240.0" y1="425.3" y2="425.3" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="429.3" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7</text>
+<line x1="50.0" x2="240.0" y1="392.0" y2="392.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="396.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">8</text>
+<text x="79.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 9</text>
+<text x="211.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<rect x="79.0" y="397.7" width="131.9" height="50.0" fill="#898781" fill-opacity="0.1"/>
+<rect x="79.0" y="392.0" width="131.9" height="48.7" fill="#2a78d6" fill-opacity="0.1"/>
+<line x1="79.0" y1="422.7" x2="211.0" y2="436.3" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="79.0" y1="415.7" x2="211.0" y2="430.0" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="81.7" cy="411.3" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<circle cx="79.0" cy="415.7" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="79.0" cy="422.7" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="81.7" y="400.3" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">7.42</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="88.0" y="419.7" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">7.29</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="79.0" y="441.7" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">7.08</text>
+<circle cx="211.0" cy="430.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="211.0" cy="436.3" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="419.0" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">6.86</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="455.3" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">6.67</text>
+<text x="266.0" y="382.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Cost per task</text>
+<line x1="300.0" x2="490.0" y1="492.0" y2="492.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="294.0" y="496.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.00</text>
+<line x1="300.0" x2="490.0" y1="452.0" y2="452.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="456.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.50</text>
+<line x1="300.0" x2="490.0" y1="412.0" y2="412.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="416.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$1.00</text>
+<text x="329.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 9</text>
+<text x="461.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="329.0" y1="419.2" x2="461.0" y2="407.9" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="329.0" y1="439.1" x2="461.0" y2="417.5" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="329.0" cy="419.2" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="329.0" cy="439.1" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="331.7" cy="456.1" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="329.0" y="408.2" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$0.91</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="338.0" y="443.1" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">$0.66</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="331.7" y="475.1" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$0.45</text>
+<circle cx="461.0" cy="407.9" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="461.0" cy="417.5" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="461.0" y="396.9" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$1.05</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="461.0" y="436.5" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">$0.93</text>
+<text x="516.0" y="382.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Runs passing every hidden test</text>
+<line x1="550.0" x2="740.0" y1="492.0" y2="492.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="544.0" y="496.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">0%</text>
+<line x1="550.0" x2="740.0" y1="442.0" y2="442.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="446.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">50%</text>
+<line x1="550.0" x2="740.0" y1="392.0" y2="392.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="396.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">100%</text>
+<text x="579.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 9</text>
+<text x="711.0" y="507.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="579.0" y1="425.3" x2="711.0" y2="430.9" stroke="#898781" stroke-width="2" stroke-linecap="round"/>
+<line x1="579.0" y1="425.3" x2="711.0" y2="425.3" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="579.0" cy="425.3" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="579.0" cy="425.3" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="581.7" cy="425.3" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="579.0" y="414.3" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">8/12</text>
+<circle cx="711.0" cy="425.3" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="711.0" cy="430.9" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="711.0" y="414.3" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">12/18</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="711.0" y="449.9" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">11/18</text>
+<text x="16.0" y="534.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">Sonnet 5.5 medium</text>
+<text x="16.0" y="550.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">2026-10-11 on the Mac, 1 run a task, before the jail: tazuna 0.0.37 (its default, a Haiku explorer); no Claude Code run</text>
+<text x="16.0" y="564.0" font-size="11" font-weight="400" text-anchor="start" fill="#52514e">on Sonnet medium then. 2026-11-28 on the bench VM, 3 runs: Claude Code 2.1.332, tazuna 0.1.235 without boss mode.</text>
+<text x="16.0" y="590.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Judge score</text>
+<line x1="50.0" x2="240.0" y1="700.0" y2="700.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="44.0" y="704.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">5</text>
+<line x1="50.0" x2="240.0" y1="666.7" y2="666.7" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="670.7" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6</text>
+<line x1="50.0" x2="240.0" y1="633.3" y2="633.3" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="637.3" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7</text>
+<line x1="50.0" x2="240.0" y1="600.0" y2="600.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="44.0" y="604.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">8</text>
+<text x="79.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 11</text>
+<text x="211.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<rect x="79.0" y="641.7" width="131.9" height="50.0" fill="#2a78d6" fill-opacity="0.1"/>
+<line x1="79.0" y1="666.7" x2="211.0" y2="677.0" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="79.0" cy="666.7" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="79.0" y="655.7" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">6.00</text>
+<circle cx="211.0" cy="664.7" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="211.0" cy="677.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="653.7" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">6.06</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="211.0" y="696.0" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">5.69</text>
+<text x="266.0" y="590.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Cost per task</text>
+<line x1="300.0" x2="490.0" y1="700.0" y2="700.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="294.0" y="704.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.00</text>
+<line x1="300.0" x2="490.0" y1="660.0" y2="660.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="664.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$0.50</text>
+<line x1="300.0" x2="490.0" y1="620.0" y2="620.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="294.0" y="624.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">$1.00</text>
+<text x="329.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 11</text>
+<text x="461.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="329.0" y1="682.1" x2="461.0" y2="683.0" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="329.0" cy="682.1" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="329.0" y="671.1" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">$0.22</text>
+<circle cx="461.0" cy="678.9" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="461.0" cy="683.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="461.0" y="667.9" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">$0.26</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="452.0" y="687.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">$0.21</text>
+<text x="516.0" y="590.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Runs passing every hidden test</text>
+<line x1="550.0" x2="740.0" y1="700.0" y2="700.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="544.0" y="704.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">0%</text>
+<line x1="550.0" x2="740.0" y1="650.0" y2="650.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="654.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">50%</text>
+<line x1="550.0" x2="740.0" y1="600.0" y2="600.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="544.0" y="604.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">100%</text>
+<text x="579.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Oct 11</text>
+<text x="711.0" y="715.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">Nov 28</text>
+<line x1="579.0" y1="633.3" x2="711.0" y2="644.4" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="579.0" cy="633.3" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="579.0" y="622.3" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">4/6</text>
+<circle cx="711.0" cy="644.4" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="711.0" cy="644.4" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="711.0" y="633.4" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">10/18</text>
+</svg>

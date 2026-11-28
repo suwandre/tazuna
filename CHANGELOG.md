@@ -16,6 +16,35 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Earlier Claude-path rounds judged again beside 2026-11-28 (bench only)
+
+Every surviving complete set of the README's earlier Claude-path setups on the six Go tasks went into one pool per task
+and model with the 2026-11-28 runs: blind GPT-6.2 Sol xhigh through SubRouter, 2 passes, hidden-test results given, run
+on the Mac from a merged copy (diffs from both machines, result rows from the VM; `judge-ver-*.sol.jsonl`). Pools: Opus
+5.5 low, 12 runs a task (Claude Code 2.1.319 and tazuna 0.1.83 with and without boss mode, 2026-11-09 on the Mac, 2
+each; the 2026-11-28 pair, 3 each); Opus 5.5 medium, 12 (Claude Code 2.1.295 and tazuna 0.0.28, 2026-10-09, and 0.0.32's
+opt-in boss mode, 2026-10-10, on the Mac, 2 each; the 2026-11-28 pair); Sonnet 5.5 medium, 7 (tazuna 0.0.37, 2026-10-11,
+1; the 2026-11-28 pair). About 39 calls (a stream retry, and a reply cut off on one task judged again), $0.078 of
+SubRouter money. Old to new, judge / runs passing every hidden test / cost per task:
+
+- Opus low: Claude Code 6.42 to 6.47, 8/12 to 13/18, $0.55 to $0.54; tazuna 6.17 to 6.42, 8/12 to 12/18, $0.40 to $0.41.
+  Boss mode, 0.1.83: 6.00, 7/12, $0.25.
+- Opus medium: Claude Code 7.08 to 6.67, 8/12 to 11/18, $0.91 to $1.05 (+16%); tazuna 7.29 to 6.86, 8/12 to 12/18, $0.66
+  to $0.93 (+41%). Boss mode, 0.0.32: 7.42, 8/12, $0.45.
+- Sonnet medium: tazuna 6.00 to 5.69, 4/6 to 10/18, $0.22 to $0.21; Claude Code 2.1.332 6.06, 10/18, $0.26 (no earlier
+  run on Sonnet medium).
+- Every judge change is inside the 0.75 line; tazuna's cost rise on Opus medium is beyond the 15% line, Claude Code's at
+  it. The 2026-11-28 runs score up to 0.27 apart from their own round's pools (Claude Code on Opus medium: 6.67 here,
+  6.94 there).
+- Setups differ beyond the version: the Mac against the bench VM; the October runs came before the jail (web and the
+  repos' history open; the leak scan flags none of these runs); 2 runs a task then, 3 now; boss mode not run now.
+- Left out: tazuna-dsexplorer-v47 (0.0.48's DeepSeek explorer, measured and dropped, never the default) and
+  tazuna-advisor-v37 (opt-in, Opus advising Sonnet); the 2026-11-10/11 rounds (Claude Code 2.1.322, tazuna
+  0.1.91-0.1.96), whose diffs survive on the VM but whose rows were lost from results.jsonl (their claude-11xx.out logs
+  keep hidden tests and cost, not the cache split); the VM's own 2026-11-09 round (v1124, 3 tasks).
+- Claude Code versions: 2.1.319 from bench/realwork/claude-low-1109.sh; 2.1.295 from the claude version tazuna's own
+  sessions recorded on the Mac that day (cc-v31's diffs were written 16:11-16:47 on 2026-10-09; 2.1.296 came at 22:33).
+
 ## Claude path against Claude Code on seven models and efforts, 2026-11-28 (bench only)
 
 The README's Claude-path round again, for tazuna 0.1.235 (`--no-boss`, as on 2026-11-11) against Claude Code 2.1.332, on
@@ -24,17 +53,18 @@ Opus 5.5 medium and six more configs: the same six Go PRs × 3 runs, both harnes
 tazuna; Sonnet and Opus high finished no run. Judge: blind GPT-6.2 Sol xhigh through SubRouter, one pool per task and
 config, 2 passes. Per harness: judge = the mean over the six tasks of each task's mean; hidden tests = runs passing all
 of them; cost = the sum over the six tasks of the mean cost per run (API prices; plan runs, not billed); minutes
-likewise. Each cell reads Claude Code / tazuna:
+likewise; cached input = cache reads / (input + cache writes + cache reads) per run (tazuna's own cache-hit measure,
+`Usage::cache_hit`), the mean over runs. Each cell reads Claude Code / tazuna:
 
-| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes |
-|---|---|---|---|---|
-| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 |
-| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 |
-| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 |
-| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 |
-| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 |
-| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 |
-| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 |
+| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes | Cached input |
+|---|---|---|---|---|---|
+| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 | 96.3% / 95.0% |
+| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 | 94.8% / 91.6% |
+| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 | 94.8% / 91.6% |
+| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 | 97.0% / 96.3% |
+| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 | 94.3% / 91.5% |
+| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 | 96.0% / 93.2% |
+| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 | 97.4% / 96.4% |
 
 - Quality: level in the six complete configs (gaps 0.00-0.39, under the 0.75 line); hidden tests within 2 runs of 18
   everywhere. On the cut-short Haiku high Claude Code leads by 0.92 on 1-2 runs a task, too few to tell.
@@ -42,6 +72,8 @@ likewise. Each cell reads Claude Code / tazuna:
   (inside it), level on Haiku medium. On Opus medium the lead was 25% on 2026-11-11; that table summed task medians, and
   by medians this round is $6.07 against $5.29 (13% less): Claude Code costs 10% more than then, tazuna 27% more. Medians
   also put Haiku medium at 25% less ($0.56 against $0.42): a few long tazuna runs lift its mean.
+- Cached input: tazuna 0.7-3.2 points lower in every config, because it reads 15-21% fewer cached tokens a run (fewer
+  calls, a shorter prompt) while writing about as many; the lower share comes with the lower cost, not against it.
 - Minutes: tazuna faster in six of seven (6-19%), slower on Sonnet low (+7%). With 8 runs at once on 8 vCPU the minutes
   carry the load and are not comparable with earlier rounds.
 - A second judge on Opus medium, GPT-6.2 Astra xhigh: Claude Code 6.56, tazuna 6.75 (Sol: 6.94, 6.83). Both judges have

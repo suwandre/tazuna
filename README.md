@@ -55,8 +55,24 @@ tools, `/keys` lists every key and command.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/harnesses-dark.svg">
-  <img alt="Judge score against cost per task on Opus 5.5 medium, six Go PRs, three runs each, one blind GPT-6.2 Sol judge pool per task (2026-11-28): Claude Code 2.1.332 6.94 at $1.05, tazuna 0.1.235 6.83 at $0.93" src="docs/img/harnesses-light.svg">
+  <img alt="Judge score against cost per task on the same Claude model, Claude Code 2.1.332 against tazuna 0.1.235, six Go PRs, three runs each (2026-11-28). Haiku 5.5: low 6.78 at $0.05 against 6.39 at $0.04, medium 6.39 at $0.12 against 6.50 at $0.12, high (cut short at 8 and 9 runs) 6.96 at $0.30 against 6.04 at $0.27. Sonnet 5.5: low 5.97 at $0.24 against 5.97 at $0.19, medium 6.19 at $0.26 against 5.94 at $0.21. Opus 5.5: low 6.42 at $0.54 against 6.47 at $0.41, medium 6.94 at $1.05 against 6.83 at $0.93" src="docs/img/harnesses-light.svg">
 </picture>
+
+Judged by a blind GPT-6.2 Sol xhigh through SubRouter: one pool per task and config holding both harnesses' runs, two
+passes in two orders, each run's hidden-test results given. A point is the mean of the six task means; its cost the mean
+per run at API prices (claude's own total), per task.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/versions-dark.svg">
+  <img alt="Judge score, cost per task and runs passing every hidden test over versions, every run judged again in one blind GPT-6.2 Sol pool per task and model (2026-11-28). Opus 5.5 low: Claude Code 2.1.319 (2026-11-09, Mac) 6.42, $0.55, 8 of 12, then 2.1.332 (2026-11-28, VM) 6.47, $0.54, 13 of 18; tazuna 0.1.83 6.17, $0.40, 8 of 12, then 0.1.235 6.42, $0.41, 12 of 18; 0.1.83 in boss mode 6.00, $0.25, 7 of 12. Opus 5.5 medium: Claude Code 2.1.295 (2026-10-09, Mac) 7.08, $0.91, 8 of 12, then 2.1.332 6.67, $1.05, 11 of 18; tazuna 0.0.28 7.29, $0.66, 8 of 12, then 0.1.235 6.86, $0.93, 12 of 18; 0.0.32 in boss mode 7.42, $0.45, 8 of 12. Sonnet 5.5 medium: tazuna 0.0.37 (2026-10-11, Mac, 1 run a task) 6.00, $0.22, 4 of 6, then 0.1.235 5.69, $0.21, 10 of 18; Claude Code 2.1.332 6.06, $0.26, 10 of 18" src="docs/img/versions-light.svg">
+</picture>
+
+Judged again on 2026-11-28: every surviving complete set of these setups went into one pool per task and model with the
+2026-11-28 runs (blind GPT-6.2 Sol xhigh through SubRouter, two passes, hidden-test results given), so old and new runs
+are scored side by side by one judge; the 2026-11-28 runs score up to 0.27 apart from their own round's pools. Setups
+differ beyond the version: the earlier rounds ran on the Mac (the October ones before the jail that keeps agents off the
+web and the repos' history), 2 runs a task (Sonnet 0.0.37: 1), and boss mode did not run on 2026-11-28. Not rebuilt: the
+2026-11-10/11 rounds (Claude Code 2.1.322, tazuna 0.1.91-0.1.96), whose diffs survive but whose result rows were lost.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-dark.svg">
@@ -79,7 +95,9 @@ by 0.92, too few runs to tell. tazuna costs less in six of seven: 20-24% less on
 high (inside cost noise), the same on Haiku medium. On Opus medium its lead shrank from 25% (2026-11-11) to 11%. It
 finished faster in six of seven, with 8 runs at once on one VM. On a cheap model, tazuna's own loop scores level with
 OpenCode, OMP and pi (within judge noise) and is about as fast (2026-11-12); Command Code scored higher at twelve times
-the cost and ran past the time limit (2026-11-09).
+the cost and ran past the time limit (2026-11-09). Judged again in one pool with their earlier runs (2026-10-09 to
+11-09), neither harness's score moved beyond noise on Opus low, Opus medium or Sonnet medium; on Opus medium tazuna's
+cost per task rose 41% since 0.0.28, Claude Code's 16%.
 
 How to read these: tasks are real merged PRs (Go: caddy, hugo, k6, prometheus, terraform) with the PR's own tests hidden
 from the agent, and a blind judge scoring every candidate for a task together (GPT-6.2 Sol xhigh for the 2026-11-28
@@ -94,18 +112,21 @@ charts come from [docs/charts.py](docs/charts.py).
 
 Claude path, seven models and efforts, the same six Go PRs × 3 runs, Claude Code 2.1.332 against tazuna 0.1.235
 (2026-11-28). Each cell reads Claude Code / tazuna. Judge: blind GPT-6.2 Sol xhigh, one pool per task and config, 2
-passes, the mean of the task means. Cost: the sum over the six tasks of the mean cost per run, at API prices. Minutes: the
-same sum; 8 runs went at once on the bench VM, so they are not comparable with earlier rounds.
+passes, the mean of the task means. Cost: the sum over the six tasks of the mean cost per run, at API prices. Minutes:
+the same sum; 8 runs went at once on the bench VM, so they are not comparable with earlier rounds. Cached input: cache
+reads over all input (input + cache writes + cache reads), as tazuna's own stats count cache hits, the mean over runs;
+tazuna's is 0.7-3.2 points lower because it reads 15-21% fewer cached tokens a run (fewer calls, a shorter prompt) and
+writes about as many.
 
-| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes |
-|---|---|---|---|---|
-| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 |
-| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 |
-| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 |
-| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 |
-| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 |
-| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 |
-| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 |
+| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes | Cached input |
+|---|---|---|---|---|---|
+| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 | 96.3% / 95.0% |
+| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 | 94.8% / 91.6% |
+| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 | 94.8% / 91.6% |
+| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 | 97.0% / 96.3% |
+| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 | 94.3% / 91.5% |
+| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 | 96.0% / 93.2% |
+| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 | 97.4% / 96.4% |
 
 A second judge on Opus medium, GPT-6.2 Astra xhigh: Claude Code 6.56, tazuna 6.75. The judges: on pools Fable 5.2 high
 had judged, Sol orders 68% of the answer pairs Fable tells apart the same way on code tasks (60 answers) and 54% on answer
@@ -113,6 +134,26 @@ and review tasks (48 answers), where Fable agrees with itself on 76% across re-j
 order 51% of the 67 pairs Sol tells apart on Opus medium the same way, while both have the harnesses level. Per-run scores
 depend on the judge, so compare means within a round; these scores are not comparable with the Opus- and Fable-judged
 rounds below.
+
+Over versions, every surviving run of these setups judged again in one pool per task and model with the 2026-11-28 runs
+(blind GPT-6.2 Sol xhigh, 2 passes, 2026-11-28). Judge, cost per task and cached input as above; tests are runs passing
+every hidden test:
+
+| Model, effort | Harness | Date, machine, runs a task | Judge | All hidden tests pass | Cost per task | Cached input |
+|---|---|---|---|---|---|---|
+| Opus 5.5 low | Claude Code 2.1.319 | 2026-11-09, Mac, 2 | 6.42 | 8 of 12 | $0.55 | 95.0% |
+| | Claude Code 2.1.332 | 2026-11-28, VM, 3 | 6.47 | 13 of 18 | $0.54 | 94.8% |
+| | tazuna 0.1.83 | 2026-11-09, Mac, 2 | 6.17 | 8 of 12 | $0.40 | 93.0% |
+| | tazuna 0.1.83, boss mode | 2026-11-09, Mac, 2 | 6.00 | 7 of 12 | $0.25 | 86.6% |
+| | tazuna 0.1.235 | 2026-11-28, VM, 3 | 6.42 | 12 of 18 | $0.41 | 91.6% |
+| Opus 5.5 medium | Claude Code 2.1.295 | 2026-10-09, Mac, 2 | 7.08 | 8 of 12 | $0.91 | 95.9% |
+| | Claude Code 2.1.332 | 2026-11-28, VM, 3 | 6.67 | 11 of 18 | $1.05 | 96.0% |
+| | tazuna 0.0.28 | 2026-10-09, Mac, 2 | 7.29 | 8 of 12 | $0.66 | 93.8% |
+| | tazuna 0.0.32, boss mode (opt-in then) | 2026-10-10, Mac, 2 | 7.42 | 8 of 12 | $0.45 | 80.4% |
+| | tazuna 0.1.235 | 2026-11-28, VM, 3 | 6.86 | 12 of 18 | $0.93 | 93.2% |
+| Sonnet 5.5 medium | tazuna 0.0.37 | 2026-10-11, Mac, 1 | 6.00 | 4 of 6 | $0.22 | 91.8% |
+| | Claude Code 2.1.332 | 2026-11-28, VM, 3 | 6.06 | 10 of 18 | $0.26 | 94.3% |
+| | tazuna 0.1.235 | 2026-11-28, VM, 3 | 5.69 | 10 of 18 | $0.21 | 91.5% |
 
 Claude path, Opus 5.5 medium, six Go PRs × 3 runs, one Opus 5.5 xhigh judge pool per task, cost the sum of task medians
 (2026-11-11; Claude Code 2.1.322):
