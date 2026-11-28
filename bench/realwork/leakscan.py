@@ -193,7 +193,7 @@ def transcripts():
                     # a refused fetch's result beyond the window, v518)
                     lines = [l for l in p.read_text(errors="ignore").splitlines()
                              if '"e":{"type":"reasoning"' not in l and not l.startswith('{"type":"message_update"')]
-                    if "/opencode-sub/transcripts/" in str(p):  # OpenCode repeats each call's input as rawInput after its result
+                    if re.search(r"/opencode-(?:sub|misv)/transcripts/", str(p)):  # OpenCode repeats each call's input as rawInput after its result
                         lines = [drop_raw_input(l) for l in lines]
                     yield str(p), "\n".join(lines)
                 except OSError:

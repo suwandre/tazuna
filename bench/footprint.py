@@ -37,7 +37,8 @@ def ui(seconds=10):
     os.kill(pid, signal.SIGTERM)
     _, _, ru = os.wait4(pid, 0)
     os.close(fd)
-    return round((ru.ru_utime + ru.ru_stime) / wall * 100, 2), round(ru.ru_maxrss / 1e6, 1)  # macOS: bytes
+    # ru_maxrss: bytes on macOS, kilobytes on Linux (the bench VM)
+    return round((ru.ru_utime + ru.ru_stime) / wall * 100, 2), round(ru.ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3), 1)
 
 
 def tool_server_rss():

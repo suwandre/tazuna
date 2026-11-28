@@ -1,33 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 412" width="760" height="412" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="harnesses">
 <text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">tazuna against Claude Code, same model</text>
-<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Six merged Go PRs, three runs each, hidden tests and a blind Opus judge scoring all three setups together; Opus 5.5</text>
-<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">at medium (2026-11-11). Up and to the left is better; under 0.75 judge points is within noise.</text>
+<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Six merged Go PRs, three runs each, hidden tests and a blind GPT-6.2 Sol judge scoring both harnesses together; Opus</text>
+<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">5.5 at medium (2026-11-28). Up and to the left is better; under 0.75 judge points is within noise.</text>
 <rect x="645" y="17" width="10" height="10" rx="2" fill="#898781"/>
 <text x="660.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Claude Code</text>
 <rect x="581" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
 <text x="596.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
 <line x1="70" x2="720" y1="360.0" y2="360.0" stroke="#e1e0d9" stroke-width="1"/>
-<text x="62.0" y="364.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.00</text>
+<text x="62.0" y="364.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.25</text>
 <line x1="70" x2="720" y1="292.5" y2="292.5" stroke="#e1e0d9" stroke-width="1"/>
-<text x="62.0" y="296.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.25</text>
+<text x="62.0" y="296.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.50</text>
 <line x1="70" x2="720" y1="225.0" y2="225.0" stroke="#e1e0d9" stroke-width="1"/>
-<text x="62.0" y="229.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.50</text>
+<text x="62.0" y="229.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.75</text>
 <line x1="70" x2="720" y1="157.5" y2="157.5" stroke="#e1e0d9" stroke-width="1"/>
-<text x="62.0" y="161.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">6.75</text>
+<text x="62.0" y="161.5" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.00</text>
 <line x1="70" x2="720" y1="90.0" y2="90.0" stroke="#e1e0d9" stroke-width="1"/>
-<text x="62.0" y="94.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.00</text>
-<text x="110.6" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.30</text>
-<text x="273.1" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.50</text>
-<text x="435.6" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.70</text>
-<text x="598.1" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.90</text>
+<text x="62.0" y="94.0" font-size="11" font-weight="400" text-anchor="end" fill="#6e6d68">7.25</text>
+<text x="70.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.00</text>
+<text x="200.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.25</text>
+<text x="330.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.50</text>
+<text x="460.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$0.75</text>
+<text x="590.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$1.00</text>
+<text x="720.0" y="378.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">$1.25</text>
 <line x1="70" x2="720" y1="360" y2="360" stroke="#c3c2b7" stroke-width="1"/>
 <text x="395.0" y="398.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">cost per task</text>
 <text x="20" y="225.0" font-size="11" fill="#6e6d68" text-anchor="middle" transform="rotate(-90 20 225.0)">judge score (1-10)</text>
-<line x1="386.9" y1="254.7" x2="427.5" y2="179.1" stroke="#2a78d6" stroke-width="2" stroke-dasharray="4 4"/>
-<circle cx="614.4" cy="179.1" r="6" fill="#898781" stroke="#ffffff" stroke-width="2"/>
-<text x="614.4" y="165.1" font-size="12" font-weight="400" text-anchor="middle" fill="#0b0b0b">Claude Code  6.67 · $0.92</text>
-<circle cx="427.5" cy="179.1" r="6" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
-<text x="427.5" y="165.1" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">tazuna 0.1.96  6.67 · $0.69</text>
-<circle cx="386.9" cy="254.7" r="6" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
-<text x="378.9" y="276.7" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">tazuna 0.1.95  6.39 · $0.64</text>
+<circle cx="616.7" cy="173.7" r="6" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<text x="616.7" y="159.7" font-size="12" font-weight="400" text-anchor="middle" fill="#0b0b0b">Claude Code 2.1.332: 6.94 at $1.05</text>
+<circle cx="554.2" cy="203.4" r="6" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text x="554.2" y="225.4" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">tazuna 0.1.235: 6.83 at $0.93</text>
 </svg>

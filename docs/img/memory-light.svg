@@ -1,44 +1,54 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" width="760" height="296" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="memory">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 402" width="760" height="402" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="memory">
 <text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">Memory</text>
-<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Peak RAM on an M5 Pro. UI: tazuna 0.1.83 (bench/footprint.py) against Claude Code's own UI (2026-10-08).</text>
-<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Whole agent run on one small fix: tazuna 0.0.50 (bench/agent_footprint.py).</text>
-<rect x="589" y="17" width="10" height="10" rx="2" fill="#898781"/>
-<text x="604.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">with the claude CLI</text>
-<rect x="525" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
-<text x="540.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
-<text x="210.0" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">0 MB</text>
-<text x="272.7" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">50 MB</text>
-<text x="335.3" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">100 MB</text>
-<text x="398.0" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">150 MB</text>
-<text x="460.7" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">200 MB</text>
-<text x="523.3" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">250 MB</text>
-<text x="586.0" y="282.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">300 MB</text>
-<text x="16.0" y="110.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">The terminal UI</text>
-<line x1="210.0" x2="210.0" y1="116" y2="178" stroke="#c3c2b7" stroke-width="1"/>
-<line x1="272.7" x2="272.7" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="335.3" x2="335.3" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="398.0" x2="398.0" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="460.7" x2="460.7" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="523.3" x2="523.3" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="586.0" x2="586.0" y1="116" y2="178" stroke="#e1e0d9" stroke-width="1"/>
-<text x="200.0" y="132.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">Claude Code</text>
-<path d="M210,120 H444.1 A4,4 0 0 1 448.1,124 V134 A4,4 0 0 1 444.1,138 H210 Z" fill="#898781"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="454.1" y="133.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">190 MB</text>
-<text x="200.0" y="162.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna</text>
-<path d="M210,150 H215.8 A4,4 0 0 1 219.8,154 V164 A4,4 0 0 1 215.8,168 H210 Z" fill="#2a78d6"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="225.8" y="163.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">7.8 MB</text>
-<text x="16.0" y="198.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">A whole agent run</text>
-<line x1="210.0" x2="210.0" y1="204" y2="266" stroke="#c3c2b7" stroke-width="1"/>
-<line x1="272.7" x2="272.7" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="335.3" x2="335.3" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="398.0" x2="398.0" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="460.7" x2="460.7" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="523.3" x2="523.3" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<line x1="586.0" x2="586.0" y1="204" y2="266" stroke="#e1e0d9" stroke-width="1"/>
-<text x="200.0" y="220.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna on the claude CLI</text>
-<path d="M210,208 H559.4 A4,4 0 0 1 563.4,212 V222 A4,4 0 0 1 559.4,226 H210 Z" fill="#898781"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="569.4" y="221.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">262-282 MB</text>
-<text x="200.0" y="250.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna's own loop</text>
-<path d="M210,238 H233.6 A4,4 0 0 1 237.6,242 V252 A4,4 0 0 1 233.6,256 H210 Z" fill="#2a78d6"/>
-<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="243.6" y="251.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">21-22 MB</text>
+<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Peak RAM on the bench VM (Linux x86_64), tazuna 0.1.235 (2026-11-28). UI: bench/footprint.py; Claude Code's own UI</text>
+<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">is the 2026-10-08 reading on an M5 Pro, not measured again. A whole agent run on one small fix (bench/agent_footprint.py,</text>
+<text x="16.0" y="78.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">two runs): DeepSeek V4.1 Flash on Mistral's API, except tazuna on the claude CLI 2.1.332 (Haiku 5.5 low).</text>
+<rect x="470" y="17" width="10" height="10" rx="2" fill="#898781"/>
+<text x="485.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">others, and tazuna on the claude CLI</text>
+<rect x="406" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="421.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
+<text x="210.0" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">0 MB</text>
+<text x="272.7" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">100 MB</text>
+<text x="335.3" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">200 MB</text>
+<text x="398.0" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">300 MB</text>
+<text x="460.7" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">400 MB</text>
+<text x="523.3" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">500 MB</text>
+<text x="586.0" y="388.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">600 MB</text>
+<text x="16.0" y="126.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">The terminal UI</text>
+<line x1="210.0" x2="210.0" y1="132" y2="194" stroke="#c3c2b7" stroke-width="1"/>
+<line x1="272.7" x2="272.7" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="335.3" x2="335.3" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="398.0" x2="398.0" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="460.7" x2="460.7" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="523.3" x2="523.3" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="586.0" x2="586.0" y1="132" y2="194" stroke="#e1e0d9" stroke-width="1"/>
+<text x="200.0" y="148.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">Claude Code (2026-10-08)</text>
+<path d="M210,136 H325.1 A4,4 0 0 1 329.1,140 V150 A4,4 0 0 1 325.1,154 H210 Z" fill="#898781"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="335.1" y="149.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">190 MB</text>
+<text x="200.0" y="178.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna</text>
+<path d="M210,166 H212.6 A4,4 0 0 1 216.6,170 V180 A4,4 0 0 1 212.6,184 H210 Z" fill="#2a78d6"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="222.6" y="179.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">10.6 MB</text>
+<text x="16.0" y="214.0" font-size="12" font-weight="600" text-anchor="start" fill="#0b0b0b">A whole agent run</text>
+<line x1="210.0" x2="210.0" y1="220" y2="372" stroke="#c3c2b7" stroke-width="1"/>
+<line x1="272.7" x2="272.7" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="335.3" x2="335.3" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="398.0" x2="398.0" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="460.7" x2="460.7" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="523.3" x2="523.3" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="586.0" x2="586.0" y1="220" y2="372" stroke="#e1e0d9" stroke-width="1"/>
+<text x="200.0" y="236.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">OpenCode 2.4.2</text>
+<path d="M210,224 H555.1 A4,4 0 0 1 559.1,228 V238 A4,4 0 0 1 555.1,242 H210 Z" fill="#898781"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="565.1" y="237.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">508-557 MB</text>
+<text x="200.0" y="266.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">OMP 19.2.1</text>
+<path d="M210,254 H412.2 A4,4 0 0 1 416.2,258 V268 A4,4 0 0 1 412.2,272 H210 Z" fill="#898781"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="422.2" y="267.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">302-329 MB</text>
+<text x="200.0" y="296.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna on the claude CLI</text>
+<path d="M210,284 H362.7 A4,4 0 0 1 366.7,288 V298 A4,4 0 0 1 362.7,302 H210 Z" fill="#898781"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="372.7" y="297.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">246-250 MB</text>
+<text x="200.0" y="326.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">pi 1.7.0</text>
+<path d="M210,314 H278.7 A4,4 0 0 1 282.7,318 V328 A4,4 0 0 1 278.7,332 H210 Z" fill="#898781"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="288.7" y="327.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">115-116 MB</text>
+<text x="200.0" y="356.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">tazuna's own loop</text>
+<path d="M210,344 H216.8 A4,4 0 0 1 220.8,348 V358 A4,4 0 0 1 216.8,362 H210 Z" fill="#2a78d6"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="226.8" y="357.0" font-size="12" font-weight="400" text-anchor="start" fill="#0b0b0b">17 MB</text>
 </svg>

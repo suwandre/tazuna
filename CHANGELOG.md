@@ -16,6 +16,49 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Claude path against Claude Code on seven models and efforts, 2026-11-28 (bench only)
+
+The README's Claude-path round again, for tazuna 0.1.235 (`--no-boss`, as on 2026-11-11) against Claude Code 2.1.332, on
+Opus 5.5 medium and six more configs: the same six Go PRs × 3 runs, both harnesses interleaved in one round per config,
+8 runs at once on the bench VM (8 vCPU), unattended. Haiku high was stopped after 8 of 18 runs for Claude Code and 9 for
+tazuna; Sonnet and Opus high finished no run. Judge: blind GPT-6.2 Sol xhigh through SubRouter, one pool per task and
+config, 2 passes. Per harness: judge = the mean over the six tasks of each task's mean; hidden tests = runs passing all
+of them; cost = the sum over the six tasks of the mean cost per run (API prices; plan runs, not billed); minutes
+likewise. Each cell reads Claude Code / tazuna:
+
+| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes |
+|---|---|---|---|---|
+| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 |
+| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 |
+| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 |
+| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 |
+| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 |
+| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 |
+| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 |
+
+- Quality: level in the six complete configs (gaps 0.00-0.39, under the 0.75 line); hidden tests within 2 runs of 18
+  everywhere. On the cut-short Haiku high Claude Code leads by 0.92 on 1-2 runs a task, too few to tell.
+- Cost: tazuna less in six of seven, 20-24% on four (beyond the 15% line), 11% on Opus medium and 10% on Haiku high
+  (inside it), level on Haiku medium. On Opus medium the lead was 25% on 2026-11-11; that table summed task medians, and
+  by medians this round is $6.07 against $5.29 (13% less): Claude Code costs 10% more than then, tazuna 27% more. Medians
+  also put Haiku medium at 25% less ($0.56 against $0.42): a few long tazuna runs lift its mean.
+- Minutes: tazuna faster in six of seven (6-19%), slower on Sonnet low (+7%). With 8 runs at once on 8 vCPU the minutes
+  carry the load and are not comparable with earlier rounds.
+- A second judge on Opus medium, GPT-6.2 Astra xhigh: Claude Code 6.56, tazuna 6.75 (Sol: 6.94, 6.83). Both judges have
+  the harnesses level, yet Astra puts only 34 of the 67 pairs Sol tells apart (51%) in the same order.
+- Judge calibration, Sol xhigh against Fable 5.2 high on pools Fable had judged: code tasks (own6, 60 answers) 68% of the
+  pairs Fable tells apart in the same order (156 of 231), answer and review tasks (rep1c, 48 answers) 54% (45 of 84);
+  Fable agrees with itself on 76% across re-judged pools (2,128 pairs). Per-run scores depend on the judge: compare means
+  within a round; these scores are not comparable with the Fable- or Opus-judged rounds.
+- Judging cost about $0.22 of SubRouter money. The runs used $79.68 of plan usage at API prices (233 runs).
+- Footprint, measured before the round on the same VM (Linux x86_64): `bench/tier0.sh` at 0.1.235: binary 8.44 MB,
+  replay render 6 ms, first frame 5.9 ms, UI 10.6 MB RAM at 1.8% CPU while animating, tool server 4.8 MB, first turn
+  2,863 input tokens (claude 2.1.332). A whole agent run on one small fix (`bench/agent_footprint.py`, 2 runs each):
+  tazuna's own loop on Mistral's DeepSeek V4.1 Flash 1017 at high 16.6-17.3 MB, tazuna on the claude CLI 2.1.332 (Haiku
+  5.5 low) 246-250 MB; on the same Mistral model pi 1.7.0 115-116 MB, OMP 19.2.1 302-329 MB, OpenCode 2.4.2 508-557 MB
+  (one of its two runs did not fix the bug). The own loop's first two tries stopped at once (no price for the dollar cap
+  on a `--provider` URL) and are left out. Claude Code's own UI was not measured again.
+
 ## 0.1.235 (2026-11-27): compaction for the own loop
 
 A safety net for sessions near their model's window (the own loop had none: such a session failed). Runs that stay below

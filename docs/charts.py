@@ -71,38 +71,33 @@ def bars(title, sub, legend, groups, domain, ticks, unit_fmt, name):
 
 
 def scatter(name):
-    # (label, cost per task in USD, judge, tazuna?, label side, effort) — 2026-11-10 rounds on the bench VM (CHANGELOG
-    # 0.1.93): the mean over six tasks of each task's median cost and of its judge score, 3 runs a task
-    pts = [  # one judge pool per task (CHANGELOG 0.1.96): Opus 5.5 medium, six tasks × 3 runs; cost = the six tasks' sum / 6
-        ("Claude Code", 0.92, 6.67, False, "above", "medium"),
-        ("tazuna 0.1.96", 0.69, 6.67, True, "above", "medium"),
-        ("tazuna 0.1.95", 0.64, 6.39, True, "below", "medium"),
+    # (label, cost per task in USD, judge, tazuna?, label side): the 2026-11-28 round on the bench VM (CHANGELOG), Opus 5.5
+    # medium, six tasks x 3 runs, one blind GPT-6.2 Sol judge pool per task; judge = mean of the task means, cost = the
+    # six tasks' sum of mean cost per run / 6
+    pts = [
+        ("Claude Code 2.1.332", 6.3082 / 6, 6.94, False, "above"),
+        ("tazuna 0.1.235", 5.5868 / 6, 6.83, True, "below"),
     ]
-    sub = ["Six merged Go PRs, three runs each, hidden tests and a blind Opus judge scoring all three setups together; Opus 5.5",
-           "at medium (2026-11-11). Up and to the left is better; under 0.75 judge points is within noise."]
+    sub = ["Six merged Go PRs, three runs each, hidden tests and a blind GPT-6.2 Sol judge scoring both harnesses together; Opus",
+           "5.5 at medium (2026-11-28). Up and to the left is better; under 0.75 judge points is within noise."]
     out = header("tazuna against Claude Code, same model", sub, [("tazuna", "hi"), ("Claude Code", "lo")])
     left, right, top, bottom = 70, W - 40, 90, 360
-    sx = lambda v: left + (right - left) * (v - 0.25) / 0.80
-    sy = lambda v: bottom - (bottom - top) * (v - 6.0) / 1.0
-    for t in (6.0, 6.25, 6.5, 6.75, 7.0):
+    sx = lambda v: left + (right - left) * v / 1.25  # from $0: the cost gap at its true size
+    sy = lambda v: bottom - (bottom - top) * (v - 6.25) / 1.0
+    for t in (6.25, 6.5, 6.75, 7.0, 7.25):
         out.append(f'<line x1="{left}" x2="{right}" y1="{sy(t):.1f}" y2="{sy(t):.1f}" stroke="{{grid}}" stroke-width="1"/>')
         out.append(text(left - 8, sy(t) + 4, f"{t:.2f}", 11, "muted", "end"))
-    for t in (0.30, 0.50, 0.70, 0.90):
+    for t in (0, 0.25, 0.50, 0.75, 1.00, 1.25):
         out.append(text(sx(t), bottom + 18, f"${t:.2f}", 11, "muted", "middle"))
     out.append(f'<line x1="{left}" x2="{right}" y1="{bottom}" y2="{bottom}" stroke="{{axis}}" stroke-width="1"/>')
     out.append(text((left + right) / 2, bottom + 38, "cost per task", 11, "muted", "middle"))
     out.append(f'<text x="20" y="{(top + bottom) / 2:.1f}" font-size="11" fill="{{muted}}" text-anchor="middle" '
                f'transform="rotate(-90 20 {(top + bottom) / 2:.1f})">judge score (1-10)</text>')
-    # tazuna's step from 0.1.95 to 0.1.96: a thin line, so the change reads as one move
-    a, b = pts[2], pts[1]
-    out.append(f'<line x1="{sx(a[1]):.1f}" y1="{sy(a[2]):.1f}" x2="{sx(b[1]):.1f}" y2="{sy(b[2]):.1f}" '
-               f'stroke="{{hi}}" stroke-width="2" stroke-dasharray="4 4"/>')
-    for label, cost, judge, ours, side, _ in sorted(pts, key=lambda p: p[3]):  # tazuna's points on top
+    for label, cost, judge, ours, side in sorted(pts, key=lambda p: p[3]):  # tazuna's point on top
         x, y = sx(cost), sy(judge)
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="{{{"hi" if ours else "lo"}}}" stroke="{{ring}}" stroke-width="2"/>')
-        # labels clear of the low-to-medium lines: beside a point the line leaves to the right, else above or below it
-        dx, dy, anchor = {"right": (10, 4, "start"), "above": (0, -14, "middle"), "below": (-8, 22, "start")}[side]
-        out.append(text(x + dx, y + dy, f"{label}  {judge:.2f} · ${cost:.2f}", 12, "ink", anchor, 600 if ours else 400))
+        dy = {"above": -14, "below": 22}[side]
+        out.append(text(x, y + dy, f"{label}: {judge:.2f} at ${cost:.2f}", 12, "ink", "middle", 600 if ours else 400))
     return name, bottom + 52, out
 
 
@@ -130,13 +125,17 @@ def charts():
         10, (0, 2, 4, 6, 8, 10), lambda t: f"{t}", "own-loop")
     yield bars(
         "Memory",
-        ["Peak RAM on an M5 Pro. UI: tazuna 0.1.83 (bench/footprint.py) against Claude Code's own UI (2026-10-08).",
-         "Whole agent run on one small fix: tazuna 0.0.50 (bench/agent_footprint.py)."],
-        [("tazuna", "hi"), ("with the claude CLI", "lo")],
-        [("The terminal UI", [("Claude Code", 190, "lo", "190 MB"), ("tazuna", 7.8, "hi", "7.8 MB")]),
-         ("A whole agent run", [("tazuna on the claude CLI", 282, "lo", "262-282 MB"),
-                                ("tazuna's own loop", 22, "hi", "21-22 MB")])],
-        300, (0, 50, 100, 150, 200, 250, 300), lambda t: f"{t} MB", "memory")
+        ["Peak RAM on the bench VM (Linux x86_64), tazuna 0.1.235 (2026-11-28). UI: bench/footprint.py; Claude Code's own UI",
+         "is the 2026-10-08 reading on an M5 Pro, not measured again. A whole agent run on one small fix (bench/agent_footprint.py,",
+         "two runs): DeepSeek V4.1 Flash on Mistral's API, except tazuna on the claude CLI 2.1.332 (Haiku 5.5 low)."],
+        [("tazuna", "hi"), ("others, and tazuna on the claude CLI", "lo")],
+        [("The terminal UI", [("Claude Code (2026-10-08)", 190, "lo", "190 MB"), ("tazuna", 10.6, "hi", "10.6 MB")]),
+         ("A whole agent run", [("OpenCode 2.4.2", 557, "lo", "508-557 MB"),
+                                ("OMP 19.2.1", 329, "lo", "302-329 MB"),
+                                ("tazuna on the claude CLI", 250, "lo", "246-250 MB"),
+                                ("pi 1.7.0", 116, "lo", "115-116 MB"),
+                                ("tazuna's own loop", 17.3, "hi", "17 MB")])],
+        600, (0, 100, 200, 300, 400, 500, 600), lambda t: f"{t} MB", "memory")
 
 
 def main():

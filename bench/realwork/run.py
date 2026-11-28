@@ -761,9 +761,21 @@ def parse_pi_events(stdout, stderr, rc):
 
 
 # pi's own catalog entry for each SubRouter model: (catalog file, id there)
-PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
+PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
               "glm-5.3": ("zai", "glm-5.3"), "minimax-m3.1-flash": ("minimax", "MiniMax-M3.1-Flash"),
               "gpt-6-astra": ("openai", "gpt-6-astra")}
+
+
+def sub_target(h):
+    """Where a stock harness's model calls go, and its provider id there: SubRouter (`-sub`, the key named by
+    SUBROUTER_X_KEYENV), or Mistral's API on the Vibe plan key for `-misv` (2026-11-28: OpenCode, OMP and pi beside
+    tazuna-ownmisv on Mistral's DeepSeek). As `mistral` each harness uses its own Mistral support: pi's catalog entry
+    (its Mistral client), OpenCode's built-in provider (@ai-sdk/mistral), OMP's Mistral quirks (keyed on the provider id;
+    the relay's URL hides api.mistral.ai). Out of the box all three failed on its streamed thinking blocks or sent fields
+    Mistral refuses (`thinking`, `reasoning_content`: 422). The harness only ever holds the relay's dummy key."""
+    if base_name(h).endswith("-misv"):
+        return "https://api.mistral.ai", os.environ["MISTRAL_VIBE_API_KEY"], "mistral"
+    return "https://subrouter.ai", os.environ[os.environ.get("SUBROUTER_X_KEYENV", "SUBROUTER_MODELS_KEY")], "subrouter"
 
 
 def pi_entry(model):
@@ -809,23 +821,24 @@ def run_pi_sub(h, w, prompt, then=None):
     # an agent dir per run (PI_CODING_AGENT_DIR): each run.py has its own relay port
     agent = Path(tempfile.mkdtemp(prefix="rw-pi-agent-"))
     entry = pi_entry(model)
-    # the Anthropic client adds /v1/messages itself (pi talks to MiniMax that way); the OpenAI ones take the /v1 base
-    url = relay("https://subrouter.ai", os.environ[os.environ.get("SUBROUTER_X_KEYENV", "SUBROUTER_MODELS_KEY")]) + (
-        "" if entry["api"] == "anthropic-messages" else "/v1")
-    (agent / "models.json").write_text(json.dumps({"providers": {"subrouter": {"baseUrl": url, "apiKey": "relay",
+    base, key, pid = sub_target(h)
+    # the Anthropic and Mistral clients add their /v1/... themselves (pi talks to MiniMax the first way); the OpenAI ones
+    # take the /v1 base
+    url = relay(base, key) + ("" if entry["api"] in ("anthropic-messages", "mistral-conversations") else "/v1")
+    (agent / "models.json").write_text(json.dumps({"providers": {pid: {"baseUrl": url, "apiKey": "relay",
                                                                          "models": [entry]}}}))
     # the one change from stock: tazuna's patience with provider errors (~16 min) instead of pi's 3 retries in ~14 s, which
     # lost three runs to SubRouter 503s (CPU overload, upstream quota) at 27-45 min on 2026-10-28
     (agent / "settings.json").write_text(json.dumps({"retry": {"enabled": True, "maxRetries": 11, "baseDelayMs": 2000, "maxAgentDelayMs": 120000}}))
-    env = only_keys(env_for("pi-sub", PI_TELEMETRY="0", PI_CODING_AGENT_DIR=str(agent)))
+    env = only_keys(env_for(base_name(h), PI_TELEMETRY="0", PI_CODING_AGENT_DIR=str(agent)))
     # a follow-up task: the session is kept (in the run's own agent dir) and the second message continues it (-c)
     call = lambda text, more: sh(["pi", "-p", text, "--mode", "json", *(more or (["--no-session"] if not then else [])), "--thinking", effort,
-                                  "--provider", "subrouter", "--model", model], w, timeout=TIMEOUT, env=env)
+                                  "--provider", pid, "--model", model], w, timeout=TIMEOUT, env=env)
     try:
         rs = [call(prompt, [])] + ([call(then, ["-c"])] if then else [])
     finally:
         shutil.rmtree(agent, ignore_errors=True)
-    t = BENCH_HOMES / "pi-sub" / "transcripts"  # where leakscan.py looks
+    t = BENCH_HOMES / base_name(h) / "transcripts"  # where leakscan.py looks
     t.mkdir(parents=True, exist_ok=True)
     (t / f"{w.name}.jsonl").write_text("".join(r.stdout for r in rs))
     return both_replies([parse_pi_events(r.stdout, r.stderr, r.returncode) for r in rs])
@@ -1247,25 +1260,30 @@ def run_opencode_sub(h, w, prompt, then=None):
     inline (OPENCODE_CONFIG_CONTENT, one per run), the run's effort as reasoningEffort, its own bench HOME (its sessions
     there, read by leakscan)."""
     model, effort = model_effort(h)
-    url = relay("https://subrouter.ai/v1", os.environ[os.environ.get("SUBROUTER_X_KEYENV", "SUBROUTER_MODELS_KEY")])
-    cfg = {"provider": {"subrouter": {"npm": "@ai-sdk/openai-compatible", "name": "SubRouter", "options": {"baseURL": url, "apiKey": "relay"},
-                                      "models": {model: {"name": model, "reasoning": True, "tool_call": True, "options": {"reasoningEffort": effort}}}}}}
+    base, key, pid = sub_target(h)
+    if pid == "mistral":  # OpenCode's own Mistral provider (its catalog has the model), only the URL and key changed
+        cfg = {"provider": {"mistral": {"options": {"baseURL": relay(base, key) + "/v1", "apiKey": "relay"},
+                                        "models": {model: {"options": {"reasoningEffort": effort}}}}}}
+    else:
+        url = relay("https://subrouter.ai/v1", key)
+        cfg = {"provider": {"subrouter": {"npm": "@ai-sdk/openai-compatible", "name": "SubRouter", "options": {"baseURL": url, "apiKey": "relay"},
+                                          "models": {model: {"name": model, "reasoning": True, "tool_call": True, "options": {"reasoningEffort": effort}}}}}}
     # its data (the session database) in a sealed folder of the run's own: the jail closes OpenCode's usual one, where other
     # runs' sessions live, and the standalone server would not start without it
     data = Path(tempfile.mkdtemp(prefix="rw-opencode-"))
-    env = only_keys(env_for("opencode-sub", OPENCODE_CONFIG_CONTENT=json.dumps(cfg), OPENCODE_DISABLE_AUTOUPDATE="1",
+    env = only_keys(env_for(base_name(h), OPENCODE_CONFIG_CONTENT=json.dumps(cfg), OPENCODE_DISABLE_AUTOUPDATE="1",
                             XDG_DATA_HOME=str(data), BENCH_JAIL_ALSO=str(data)))
     # a follow-up task: the second message continues the session the first left in the run's data folder (-c)
-    call = lambda text, more: sh(["opencode", "run", "--standalone", "--auto", "--format", "json", "-m", f"subrouter/{model}", *more, text],
+    call = lambda text, more: sh(["opencode", "run", "--standalone", "--auto", "--format", "json", "-m", f"{pid}/{model}", *more, text],
                                  w, timeout=TIMEOUT, env=env)
     try:
         rs = [call(prompt, [])] + ([call(then, ["-c"])] if then else [])
     finally:
         shutil.rmtree(data, ignore_errors=True)
-    t = BENCH_HOMES / "opencode-sub" / "transcripts"  # where leakscan.py looks
+    t = BENCH_HOMES / base_name(h) / "transcripts"  # where leakscan.py looks
     t.mkdir(parents=True, exist_ok=True)
     (t / f"{w.name}.jsonl").write_text("".join(r.stdout for r in rs))
-    return both_replies([parse_opencode(r) for r in rs])
+    return both_replies([parse_opencode(r, cached_in_input=pid != "mistral") for r in rs])
 
 
 def run_cmd_sub(h, w, prompt):
@@ -1311,27 +1329,33 @@ def run_omp_sub(h, w, prompt, then=None):
     model, effort = model_effort(h)
     agent = Path(tempfile.mkdtemp(prefix="rw-omp-"))
     entry = pi_entry(model)
-    entry["compat"]["thinkingFormat"] = "openai"
+    entry.setdefault("compat", {})["thinkingFormat"] = "openai"
     entry["compat"].pop("requiresReasoningContentOnAssistantMessages", None)
-    url = relay("https://subrouter.ai", os.environ[os.environ.get("SUBROUTER_X_KEYENV", "SUBROUTER_MODELS_KEY")]) + "/v1"
-    (agent / "models.yml").write_text(json.dumps({"providers": {"subrouter": {"baseUrl": url, "apiKey": "relay", "api": "openai-completions", "models": [entry]}}}))
-    env = only_keys(env_for("omp-sub", PI_CODING_AGENT_DIR=str(agent), BENCH_JAIL_ALSO=str(agent)))
+    base, key, pid = sub_target(h)
+    if pid == "mistral":  # OMP speaks OpenAI's API to Mistral; its own flag reads Mistral's streamed thinking parts
+        entry["api"] = "openai-completions"
+        entry["compat"]["mistralReasoningContentParts"] = True
+    url = relay(base, key) + "/v1"
+    (agent / "models.yml").write_text(json.dumps({"providers": {pid: {"baseUrl": url, "apiKey": "relay", "api": "openai-completions", "models": [entry]}}}))
+    env = only_keys(env_for(base_name(h), PI_CODING_AGENT_DIR=str(agent), BENCH_JAIL_ALSO=str(agent)))
     # like OMP on its own login: no proxy (its built-in web search would take it), only the relay (2026-11-14)
     env = {k: v for k, v in env.items() if k.lower() not in ("https_proxy", "http_proxy", "all_proxy", "no_proxy")}
     # a follow-up task: the session is kept (in the run's own agent dir) and the second message continues it (-c)
     call = lambda text, more: sh(["omp", "-p", "--mode", "json", *(more or (["--no-session"] if not then else [])), "--thinking", effort,
-                                  "--model", f"subrouter/{model}", "--approval-mode", "yolo", text], w, timeout=TIMEOUT, env=env)
+                                  "--model", f"{pid}/{model}", "--approval-mode", "yolo", text], w, timeout=TIMEOUT, env=env)
     try:
         rs = [call(prompt, [])] + ([call(then, ["-c"])] if then else [])
     finally:
         shutil.rmtree(agent, ignore_errors=True)
-    t = BENCH_HOMES / "omp-sub" / "transcripts"  # where leakscan.py looks
+    t = BENCH_HOMES / base_name(h) / "transcripts"  # where leakscan.py looks
     t.mkdir(parents=True, exist_ok=True)
     (t / f"{w.name}.jsonl").write_text("".join(r.stdout for r in rs))
     return both_replies([parse_pi_events(r.stdout, r.stderr, r.returncode) for r in rs])
 
 
-def parse_opencode(r):
+def parse_opencode(r, cached_in_input=True):
+    """`cached_in_input`: the step's input counts its cache reads too (the OpenAI-compatible SDK); @ai-sdk/mistral's leaves
+    them out (a probe's second call: input 88, cache read 6528)."""
     tok, turns, final = dict(inp=0, cache_w=0, cache_r=0, out=0), 0, ""
     for line in r.stdout.splitlines():
         try:
@@ -1343,7 +1367,7 @@ def parse_opencode(r):
             t = part.get("tokens") or {}
             c = t.get("cache") or {}
             turns += 1
-            tok["inp"] += t.get("input", 0) - c.get("read", 0)
+            tok["inp"] += t.get("input", 0) - (c.get("read", 0) if cached_in_input else 0)
             tok["cache_r"] += c.get("read", 0)
             tok["cache_w"] += c.get("write", 0)
             tok["out"] += t.get("output", 0) + t.get("reasoning", 0)
@@ -1542,7 +1566,7 @@ def run_plan_exec(h, w, prompt):
                 phase_cost={k: round(v, 4) for k, v in costs.items()})
 
 
-HARNESSES = {"harness": run_harness, "plan-haiku": run_plan_exec, "plan-ds": run_plan_exec, "tazuna": run_harness, "tazuna-instr": run_harness, "tazuna-repo": run_harness, "tazuna-repolean": run_harness, "tazuna-lean": run_harness, "tazuna-diag": run_harness, "tazuna-review": run_harness, "tazuna-opusrev": run_harness, "tazuna-ttl5m": run_harness, "tazuna-repomap": run_harness, "tazuna-explorer": run_harness, "tazuna-explorerhk": run_harness, "tazuna-dsexplorer": run_harness, "tazuna-noexplorer": run_harness, "tazuna-noboss": run_harness, "tazuna-nbnoexp": run_harness, "tazuna-nbexplight": run_harness, "tazuna-nbstrict": run_harness, "bare-sub": run_bare_sub, "tazuna-nbnocover": run_harness, "tazuna-nbdirect": run_harness, "tazuna-nbnarrow": run_harness, "tazuna-nbwide": run_harness, "tazuna-nbquick": run_harness, "tazuna-chat": run_harness, "tazuna-ownsubxchat": run_harness, "tazuna-ownmisv": run_harness, "tazuna-ownmisvcmp": run_harness, "tazuna-ownmisvprec": run_harness, "tazuna-ownmisvrev": run_harness, "tazuna-ownsubxans": run_harness, "tazuna-nobossfc": run_harness, "tazuna-nobossnx": run_harness, "tazuna-nobossnts": run_harness, "tazuna-nobosswt": run_harness, "tazuna-nobossca": run_harness, "tazuna-nobossrc": run_harness, "tazuna-rtall": run_harness, "tazuna-rtcore": run_harness, "tazuna-rtk": run_harness, "tazuna-rtbatch": run_harness, "tazuna-tscope": run_harness, "tazuna-hts": run_harness, "tazuna-lsn": run_harness, "tazuna-hist": run_harness, "tazuna-rev": run_harness, "tazuna-lhr": run_harness, "tazuna-tsson": run_harness, "tazuna-tslow": run_harness, "tazuna-hnts": run_harness, "tazuna-bhmed": run_harness, "tazuna-bhts": run_harness, "tazuna-besc": run_harness, "tazuna-bhhigh": run_harness, "tazuna-bhxhigh": run_harness, "tazuna-leanopus": run_harness, "tazuna-bpick": run_harness, "tazuna-tester": run_harness, "tazuna-fablerev": run_harness, "tazuna-own": run_harness, "tazuna-owndsk": run_harness, "tazuna-ownmis": run_harness, "tazuna-ownmisv": run_harness, "tazuna-owndskr": run_harness, "tazuna-ownbatch": run_harness, "tazuna-ownel": run_harness, "tazuna-ownapx": run_harness, "tazuna-ownuno": run_harness, "tazuna-ownunorev": run_harness, "tazuna-ownmrt": run_harness, "tazuna-ownshnds": run_harness, "tazuna-ownshngpt": run_harness, "tazuna-ownshn": run_harness, "tazuna-ownsub": run_harness, "tazuna-ownsubla": run_harness, "tazuna-ownsubl1": run_harness, "tazuna-ownsubl4": run_harness, "tazuna-ownsubhk": run_harness, "tazuna-ownsubglm": run_harness, "tazuna-ownsubglmf": run_harness, "tazuna-ownsubm": run_harness, "tazuna-ownsubgate": run_harness, "opencode": run_opencode, "tazuna-ownsubmbest2": run_best2, "tazuna-ownsubxbest2": run_best2, "tazuna-ownsubgp": run_harness, "tazuna-ownsubx": run_harness, "tazuna-ownsubxs": run_harness, "tazuna-ownsubxni": run_harness, "tazuna-ownsubxsb": run_harness, "tazuna-ownsubxp2": run_harness, "tazuna-ownsubxa2": run_harness, "tazuna-ownsubxr": run_harness, "tazuna-ownsubxrev": run_harness, "tazuna-ownsubxopus": run_harness, "tazuna-reviewed": run_harness, "tazuna-ownsubxp3": run_harness, "tazuna-ownsubxtn": run_harness, "tazuna-ownsubxts": run_harness, "tazuna-ownsubxca": run_harness, "tazuna-ownsubxas": run_harness, "tazuna-ownsubxtf": run_harness, "tazuna-ownsubxbl": run_harness, "tazuna-ownsubxsr": run_harness, "tazuna-ownsubxth": run_harness, "tazuna-ownsubxjg": run_harness, "tazuna-ownsubmm": run_harness, "tazuna-ownbeat": run_harness, "tazuna-ownapxfree": run_harness, "tazuna-ownelide": run_harness, "tazuna-ownplan": run_harness, "tazuna-ownboth": run_harness, "tazuna-boss": run_harness, "tazuna-lensrev": run_harness, "tazuna-bossrev": run_harness, "tazuna-advisor": run_harness, "tazuna-bosssonnet": run_harness, "tazuna-cascade": run_harness, "tazuna-handmed": run_harness, "tazuna-handhigh": run_harness, "tazuna-bash8k": run_harness, "tazuna-noverify": run_harness, "tazuna-nocap": run_harness, "tazuna-route": run_harness, "cc-mid-jg": run_cc, "codex": run_codex, "vibe": run_vibe, "dsh": run_dsh, "dsh-sub": run_dsh_sub, "kiro": run_kiro, "codexsub": run_codex_sub, "empryo": run_empryo, "pi": run_pi_family, "pi-sub": run_pi_sub, "kimi-sub": run_kimi_sub, "omp-sub": run_omp_sub, "opencode-sub": run_opencode_sub, "cmd-sub": run_cmd_sub, "omp": run_pi_family, "omo": run_pi_family, "hermes": run_hermes,
+HARNESSES = {"harness": run_harness, "plan-haiku": run_plan_exec, "plan-ds": run_plan_exec, "tazuna": run_harness, "tazuna-instr": run_harness, "tazuna-repo": run_harness, "tazuna-repolean": run_harness, "tazuna-lean": run_harness, "tazuna-diag": run_harness, "tazuna-review": run_harness, "tazuna-opusrev": run_harness, "tazuna-ttl5m": run_harness, "tazuna-repomap": run_harness, "tazuna-explorer": run_harness, "tazuna-explorerhk": run_harness, "tazuna-dsexplorer": run_harness, "tazuna-noexplorer": run_harness, "tazuna-noboss": run_harness, "tazuna-nbnoexp": run_harness, "tazuna-nbexplight": run_harness, "tazuna-nbstrict": run_harness, "bare-sub": run_bare_sub, "tazuna-nbnocover": run_harness, "tazuna-nbdirect": run_harness, "tazuna-nbnarrow": run_harness, "tazuna-nbwide": run_harness, "tazuna-nbquick": run_harness, "tazuna-chat": run_harness, "tazuna-ownsubxchat": run_harness, "tazuna-ownmisv": run_harness, "tazuna-ownmisvcmp": run_harness, "tazuna-ownmisvprec": run_harness, "tazuna-ownmisvrev": run_harness, "tazuna-ownsubxans": run_harness, "tazuna-nobossfc": run_harness, "tazuna-nobossnx": run_harness, "tazuna-nobossnts": run_harness, "tazuna-nobosswt": run_harness, "tazuna-nobossca": run_harness, "tazuna-nobossrc": run_harness, "tazuna-rtall": run_harness, "tazuna-rtcore": run_harness, "tazuna-rtk": run_harness, "tazuna-rtbatch": run_harness, "tazuna-tscope": run_harness, "tazuna-hts": run_harness, "tazuna-lsn": run_harness, "tazuna-hist": run_harness, "tazuna-rev": run_harness, "tazuna-lhr": run_harness, "tazuna-tsson": run_harness, "tazuna-tslow": run_harness, "tazuna-hnts": run_harness, "tazuna-bhmed": run_harness, "tazuna-bhts": run_harness, "tazuna-besc": run_harness, "tazuna-bhhigh": run_harness, "tazuna-bhxhigh": run_harness, "tazuna-leanopus": run_harness, "tazuna-bpick": run_harness, "tazuna-tester": run_harness, "tazuna-fablerev": run_harness, "tazuna-own": run_harness, "tazuna-owndsk": run_harness, "tazuna-ownmis": run_harness, "tazuna-ownmisv": run_harness, "tazuna-owndskr": run_harness, "tazuna-ownbatch": run_harness, "tazuna-ownel": run_harness, "tazuna-ownapx": run_harness, "tazuna-ownuno": run_harness, "tazuna-ownunorev": run_harness, "tazuna-ownmrt": run_harness, "tazuna-ownshnds": run_harness, "tazuna-ownshngpt": run_harness, "tazuna-ownshn": run_harness, "tazuna-ownsub": run_harness, "tazuna-ownsubla": run_harness, "tazuna-ownsubl1": run_harness, "tazuna-ownsubl4": run_harness, "tazuna-ownsubhk": run_harness, "tazuna-ownsubglm": run_harness, "tazuna-ownsubglmf": run_harness, "tazuna-ownsubm": run_harness, "tazuna-ownsubgate": run_harness, "opencode": run_opencode, "tazuna-ownsubmbest2": run_best2, "tazuna-ownsubxbest2": run_best2, "tazuna-ownsubgp": run_harness, "tazuna-ownsubx": run_harness, "tazuna-ownsubxs": run_harness, "tazuna-ownsubxni": run_harness, "tazuna-ownsubxsb": run_harness, "tazuna-ownsubxp2": run_harness, "tazuna-ownsubxa2": run_harness, "tazuna-ownsubxr": run_harness, "tazuna-ownsubxrev": run_harness, "tazuna-ownsubxopus": run_harness, "tazuna-reviewed": run_harness, "tazuna-ownsubxp3": run_harness, "tazuna-ownsubxtn": run_harness, "tazuna-ownsubxts": run_harness, "tazuna-ownsubxca": run_harness, "tazuna-ownsubxas": run_harness, "tazuna-ownsubxtf": run_harness, "tazuna-ownsubxbl": run_harness, "tazuna-ownsubxsr": run_harness, "tazuna-ownsubxth": run_harness, "tazuna-ownsubxjg": run_harness, "tazuna-ownsubmm": run_harness, "tazuna-ownbeat": run_harness, "tazuna-ownapxfree": run_harness, "tazuna-ownelide": run_harness, "tazuna-ownplan": run_harness, "tazuna-ownboth": run_harness, "tazuna-boss": run_harness, "tazuna-lensrev": run_harness, "tazuna-bossrev": run_harness, "tazuna-advisor": run_harness, "tazuna-bosssonnet": run_harness, "tazuna-cascade": run_harness, "tazuna-handmed": run_harness, "tazuna-handhigh": run_harness, "tazuna-bash8k": run_harness, "tazuna-noverify": run_harness, "tazuna-nocap": run_harness, "tazuna-route": run_harness, "cc-mid-jg": run_cc, "codex": run_codex, "vibe": run_vibe, "dsh": run_dsh, "dsh-sub": run_dsh_sub, "kiro": run_kiro, "codexsub": run_codex_sub, "empryo": run_empryo, "pi": run_pi_family, "pi-sub": run_pi_sub, "kimi-sub": run_kimi_sub, "omp-sub": run_omp_sub, "opencode-sub": run_opencode_sub, "pi-misv": run_pi_sub, "omp-misv": run_omp_sub, "opencode-misv": run_opencode_sub, "cmd-sub": run_cmd_sub, "omp": run_pi_family, "omo": run_pi_family, "hermes": run_hermes,
              "cc": run_cc, "cc-lean": run_cc, "cc-mid": run_cc, "cc-ecc": run_cc, "cc-superpowers": run_cc, "cc-caveman": run_cc,
              "cc-graphify": run_cc, "cc-gstack": run_cc, "cc-allplugins": run_cc}
 

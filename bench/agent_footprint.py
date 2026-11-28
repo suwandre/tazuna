@@ -5,14 +5,18 @@ Runs one tiny bug fix headlessly and samples the process tree every 0.25 s. Prin
   e.g. own loop:    ... --data any --provider https://api.cheaperinference.com/v1 --key-env CHEAPER_INFERENCE_API_KEY \\
                         --model deepseek-v4.1-flash --effort max --no-escalate
        claude path: ... --model claude-haiku-5-5 --effort low
+  another agent CLI: python3 bench/agent_footprint.py --cmd pi -p {prompt} --provider mistral --model ... (every
+                    {prompt} becomes the task's text; its key from the environment, as that CLI reads it)
 
 - peak_rss_mb: the largest sum of RSS over the harness processes at one moment; peak_rss_by_process_mb: per kind
 - cpu_s: CPU seconds used by the harness processes (highest cumulative value seen per process, summed)
 """
 import json, os, subprocess, sys, tempfile, time
 
-BIN, FLAGS = os.path.abspath(sys.argv[1]), sys.argv[2:]
-HARNESS = ("tazuna", "claude", "node")  # tazuna, its engine and tool server; the claude CLI and its MCP servers
+CMD = sys.argv[2:] if sys.argv[1] == "--cmd" else None
+BIN, FLAGS = (None, None) if CMD else (os.path.abspath(sys.argv[1]), sys.argv[2:])
+# tazuna, its engine and tool server; the claude CLI and its MCP servers; OpenCode and OMP (single binaries), pi (node)
+HARNESS = ("tazuna", "claude", "node", "opencode", "omp", "bun")
 
 
 def kind(cmd):
@@ -49,13 +53,15 @@ def tree(root):
 with tempfile.TemporaryDirectory() as work:
     open(os.path.join(work, "calc.py"), "w").write("def add(a, b):\n    return a - b\n")
     open(os.path.join(work, "test_calc.py"), "w").write("from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n")
-    open(os.path.join(work, "prompt.txt"), "w").write("Fix the bug in calc.py so that `python3 -m pytest -q` passes. Change nothing else.\n")
+    task = "Fix the bug in calc.py so that `python3 -m pytest -q` passes. Change nothing else."
+    open(os.path.join(work, "prompt.txt"), "w").write(task + "\n")
     subprocess.run(["git", "init", "-q"], cwd=work)
     subprocess.run(["git", "add", "-A"], cwd=work)
     subprocess.run(["git", "-c", "user.email=b@b", "-c", "user.name=b", "commit", "-qm", "seed"], cwd=work)
     t0 = time.monotonic()
-    p = subprocess.Popen([BIN, "--run", "prompt.txt", "--verify", "python3 -m pytest -q", *FLAGS], cwd=work,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    argv = [a.replace("{prompt}", task) for a in CMD] if CMD else [BIN, "--run", "prompt.txt", "--verify", "python3 -m pytest -q", *FLAGS]
+    p = subprocess.Popen(argv, cwd=work,
+                         stdout=subprocess.DEVNULL if CMD else subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     peak_total, peak_by, cpu = 0, {}, {}
     while p.poll() is None:
         total = 0
@@ -70,7 +76,10 @@ with tempfile.TemporaryDirectory() as work:
         time.sleep(0.25)
     wall = time.monotonic() - t0
     out = p.stdout.read().strip().splitlines() if p.stdout else []
-    result = json.loads(out[-1]) if out else {}
+    try:
+        result = json.loads(out[-1]) if out and not CMD else {}
+    except ValueError:
+        result = {}
     fixed = "a + b" in open(os.path.join(work, "calc.py")).read()
 
 print(json.dumps({"peak_rss_mb": round(peak_total / 1024, 1),

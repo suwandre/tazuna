@@ -55,7 +55,7 @@ tools, `/keys` lists every key and command.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/harnesses-dark.svg">
-  <img alt="Judge score against cost per task on Opus 5.5 medium, six Go PRs, three runs each, one judge pool: Claude Code 6.67 at $0.92, tazuna 0.1.96 6.67 at $0.69, tazuna 0.1.95 6.39 at $0.64" src="docs/img/harnesses-light.svg">
+  <img alt="Judge score against cost per task on Opus 5.5 medium, six Go PRs, three runs each, one blind GPT-6.2 Sol judge pool per task (2026-11-28): Claude Code 2.1.332 6.94 at $1.05, tazuna 0.1.235 6.83 at $0.93" src="docs/img/harnesses-light.svg">
 </picture>
 
 <picture>
@@ -70,24 +70,52 @@ tools, `/keys` lists every key and command.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.svg">
-  <img alt="Memory: Claude Code's UI 190 MB against tazuna's 7.8 MB; a whole agent run on the claude CLI 262-282 MB against 21-22 MB on tazuna's own loop" src="docs/img/memory-light.svg">
+  <img alt="Peak memory, tazuna 0.1.235 on the bench VM: tazuna's UI 10.6 MB against Claude Code's own UI 190 MB (2026-10-08, not measured again); a whole agent run 17 MB on tazuna's own loop, 115-116 MB for pi 1.7.0, 246-250 MB for tazuna on the claude CLI 2.1.332, 302-329 MB for OMP 19.2.1, 508-557 MB for OpenCode 2.4.2" src="docs/img/memory-light.svg">
 </picture>
 
-In short: on Opus, tazuna 0.1.96 scores the same as Claude Code at 25% less cost and in about two thirds of the time.
-On a cheap model, tazuna's own loop scores level with OpenCode, OMP and pi (within judge noise) and is about as fast;
-Command Code scored higher at twelve times the cost and ran past the time limit (2026-11-09).
+In short: on the same Claude model, tazuna 0.1.235 and Claude Code 2.1.332 score level within judge noise in the six
+complete model and effort configs of the 2026-11-28 round; on Haiku high, cut short at 8-9 runs each, Claude Code leads
+by 0.92, too few runs to tell. tazuna costs less in six of seven: 20-24% less on four, 10-11% on Opus medium and Haiku
+high (inside cost noise), the same on Haiku medium. On Opus medium its lead shrank from 25% (2026-11-11) to 11%. It
+finished faster in six of seven, with 8 runs at once on one VM. On a cheap model, tazuna's own loop scores level with
+OpenCode, OMP and pi (within judge noise) and is about as fast (2026-11-12); Command Code scored higher at twelve times
+the cost and ran past the time limit (2026-11-09).
 
 How to read these: tasks are real merged PRs (Go: caddy, hugo, k6, prometheus, terraform) with the PR's own tests hidden
-from the agent, and a blind judge scoring every candidate for a task together (Opus 5.5 xhigh for the rounds shown here;
-Fable 5.2 high from 2026-11-11 on). One run varies by about ±1.5 judge
-points, so judge differences under 0.75 count as noise. All rounds since 2026-11-09 run on one Linux VM, every harness in
-the same sandbox. Every measured change is in the [changelog](CHANGELOG.md); the kit is in [bench/](bench/README.md); the
+from the agent, and a blind judge scoring every candidate for a task together (GPT-6.2 Sol xhigh for the 2026-11-28
+round; Fable 5.2 high, Opus 5.5 xhigh or an earlier Sol for older rounds). One run varies by about ±1.5 judge points, so
+judge differences under 0.75 count as noise, and cost differences under 15%. Judges disagree on single runs, so compare
+means within a round, not scores across rounds. All rounds since 2026-11-09 run on one Linux VM, every harness in the
+same sandbox. Every measured change is in the [changelog](CHANGELOG.md); the kit is in [bench/](bench/README.md); the
 charts come from [docs/charts.py](docs/charts.py).
 
 <details>
 <summary>The numbers as tables</summary>
 
-Claude path, Opus 5.5 medium, six Go PRs × 3 runs, one judge pool per task (2026-11-11; Claude Code 2.1.322):
+Claude path, seven models and efforts, the same six Go PRs × 3 runs, Claude Code 2.1.332 against tazuna 0.1.235
+(2026-11-28). Each cell reads Claude Code / tazuna. Judge: blind GPT-6.2 Sol xhigh, one pool per task and config, 2
+passes, the mean of the task means. Cost: the sum over the six tasks of the mean cost per run, at API prices. Minutes: the
+same sum; 8 runs went at once on the bench VM, so they are not comparable with earlier rounds.
+
+| Model, effort | Judge | All hidden tests pass | Cost, six tasks | Minutes |
+|---|---|---|---|---|
+| Haiku 5.5 low | 6.78 / 6.39 | 11 / 9 of 18 | $0.28 / $0.22 (-22%) | 109 / 89 |
+| Sonnet 5.5 low | 5.97 / 5.97 | 9 / 9 of 18 | $1.43 / $1.15 (-20%) | 67 / 72 |
+| Opus 5.5 low | 6.42 / 6.47 | 13 / 12 of 18 | $3.26 / $2.48 (-24%) | 95 / 87 |
+| Haiku 5.5 medium | 6.39 / 6.50 | 10 / 10 of 18 | $0.71 / $0.73 (+3%) | 146 / 130 |
+| Sonnet 5.5 medium | 6.19 / 5.94 | 10 / 10 of 18 | $1.59 / $1.27 (-20%) | 81 / 76 |
+| Opus 5.5 medium | 6.94 / 6.83 | 11 / 12 of 18 | $6.31 / $5.59 (-11%) | 128 / 114 |
+| Haiku 5.5 high, cut short | 6.96 / 6.04 | 6 of 8 / 5 of 9 | $1.77 / $1.60 (-10%) | 129 / 121 |
+
+A second judge on Opus medium, GPT-6.2 Astra xhigh: Claude Code 6.56, tazuna 6.75. The judges: on pools Fable 5.2 high
+had judged, Sol orders 68% of the answer pairs Fable tells apart the same way on code tasks (60 answers) and 54% on answer
+and review tasks (48 answers), where Fable agrees with itself on 76% across re-judged pools (2,128 pairs). Sol and Astra
+order 51% of the 67 pairs Sol tells apart on Opus medium the same way, while both have the harnesses level. Per-run scores
+depend on the judge, so compare means within a round; these scores are not comparable with the Opus- and Fable-judged
+rounds below.
+
+Claude path, Opus 5.5 medium, six Go PRs × 3 runs, one Opus 5.5 xhigh judge pool per task, cost the sum of task medians
+(2026-11-11; Claude Code 2.1.322):
 
 | Task | Claude Code | tazuna 0.1.96 | tazuna 0.1.95 |
 |---|---|---|---|
@@ -129,7 +157,7 @@ later DeepSeek agents of every harness read the hidden tests' names out of the s
 gives agents no web, hides the repo's history, and gives each run its own build cache; leakscan flags any transcript
 holding three of the hidden tests' new names.
 
-Same model, its maker's harness, four Go PRs, one run each:
+Same model, its maker's harness, four Go PRs, one run each (DeepSeek 2026-11-07, Kimi 2026-10-29/30):
 
 | Model | Harness | Judge | Hidden tests | Minutes per task | Cost per task |
 |---|---|---|---|---|---|
@@ -142,9 +170,11 @@ Earlier round, eight harnesses on Claude Sonnet 5.5 high, six Go PRs × 2 runs (
 OMP 6.54, Claude Code 6.38, Hermes 6.21, pi 6.08, tazuna lean 6.04, OMO 5.38, Empryo 5.12 (judge; median cost
 $0.28-0.55 a task).
 
-Footprint: binary 4.4 MB; UI 7.8 MB RAM, ~2% CPU while animating, first frame in 8 ms (tazuna 0.1.83). Claude Code's own
-UI: 190 MB, 0.45 s to start (2026-10-08). A whole agent run: 21-22 MB on the own loop, 262-282 MB on the claude CLI
-(tazuna 0.0.50).
+Footprint, tazuna 0.1.235 on the bench VM (Linux x86_64, 8 vCPU, 2026-11-28): binary 8.4 MB; UI 10.6 MB RAM, ~1.8% CPU
+while animating, first frame in 5.9 ms. A whole agent run on one small fix: 17 MB on the own loop (DeepSeek V4.1 Flash on
+Mistral's API), 246-250 MB on the claude CLI 2.1.332; on the same Mistral model pi 1.7.0 115-116 MB, OMP 19.2.1 302-329
+MB, OpenCode 2.4.2 508-557 MB. Claude Code's own UI was not measured again: 190 MB, 0.45 s to start (2026-10-08, on the
+Mac).
 
 </details>
 
