@@ -302,6 +302,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-11-29: the own loop sends DeepSeek its reasoning back on Mistral too (0.1.236, as Mistral's thinking blocks; it
+  refuses `reasoning_content`): at high judge 6.50 to 7.94, cost and time halved, now faster and cheaper than OpenCode,
+  OMP and pi on that round's tasks. Thinking off sends no pass note (it acted as a stop): level with pi at off, at about
+  twice off's small cost. Open from the same study: the Claude path's Opus medium cost since 0.0.28 (+41% against Claude
+  Code's +16%) points at 0.1.121's explorer rule (0.0.28's runs had 12-30 Haiku explorer messages a task, 0.1.235's
+  none: Opus reads for itself); measuring it costs Claude usage, so it waits for the user.
 - 2026-11-27: the compaction A/B (Mistral Vibe's DeepSeek V4.1 Flash 1017, 3 tasks-hard x 3 runs, forced at 80k vs none;
   CHANGELOG 0.1.235): a compacted run keeps the thread (judge 6.50 vs 6.25 on the pairs that compacted, hidden tests 4/4
   each; each compaction followed by `git diff` and re-reading the code, never a restart), but it pays for the re-reading:

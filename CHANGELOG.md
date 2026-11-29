@@ -16,6 +16,52 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.236 (2026-11-29): the own loop's DeepSeek gets its reasoning back on Mistral; thinking off stops later
+
+Two causes found in the 2026-11-28 round's transcripts, each fixed and measured against tazuna 0.1.235 (the round's own
+binary) in an A/B on the bench VM: DeepSeek V4.1 Flash 1017 through Mistral's API on the Vibe plan, caddy-quoted-braces,
+hugo-template-return and k6-run-once, both arms interleaved in one round, 60-minute limit (a cut-off run judged from the
+work it left). Judge: blind GPT-6.2 Sol xhigh through SubRouter, one pool per task with both arms and pi 1.7.0's runs of
+2026-11-28 at that level as anchors, 2 passes. Judge = mean of the task means over all attempts; cost and minutes = sums
+over the tasks of the mean per finished run at Mistral's API prices (`ab_rb.py`, `ab_offfix.py`).
+
+**High: reasoning back.** At high tazuna wrote 837 output tokens a call against 480-591 for OpenCode, OMP and pi, at half
+their context a call: they send DeepSeek its earlier reasoning back, tazuna did not on Mistral, so the model planned again
+at every step. Mistral refuses `reasoning_content` (422, extra_forbidden) and takes the reasoning as a thinking block of
+the assistant's content; a probe showed it reaches the model (the prompt grows by its length, a code word planted only
+there was recalled, never in the control). 3 runs per arm and task:
+
+| high | judge | caddy / hugo / k6 | all hidden tests pass | cost, three tasks | minutes | output a call | calls a run |
+|---|---|---|---|---|---|---|---|
+| 0.1.235 | 6.50 | 9.50 / 4.00 / 6.00 | 5 of 9 | $0.40 | 49 | 770 | 79 |
+| 0.1.236 | 7.94 | 8.17 / 7.17 / 8.50 | 8 of 9 | $0.20 | 22 | 533 | 45 |
+| pi 1.7.0 (2026-11-28) | 6.50 | 8.83 / 4.50 / 6.17 | 5 of 9 | $0.50 | 38 | 591 | 72 |
+
+Judge +1.44 (beyond the 0.75 noise line), half the cost and less than half the time. Beside the 2026-11-28 round (another
+day; 0.1.235 measured then at 52 minutes and $0.48, today at 49 and $0.40), tazuna at high is now the fastest of the four
+(OMP 28 minutes, pi 38, OpenCode 47) and the cheapest ($0.44-0.56 for the others). Mistral Vibe use: $1.80 at API prices.
+
+**Off: no pass note.** With thinking off the "tests pass, finish" note worked as a stop order: runs ended after their
+first green test run, often on a scratch test. At effort off (and none) that note and the "nothing changed" note are no
+longer sent; high and max send the same requests as before. 5 runs per arm on caddy and k6, 3 on hugo:
+
+| off | judge | caddy / hugo / k6 | all hidden tests pass | cost, caddy + k6 | minutes, caddy + k6 |
+|---|---|---|---|---|---|
+| 0.1.235 | 4.52 | 6.90 / 3.17 / 3.50 | 6 of 13 | $0.11 | 18 |
+| 0.1.236 | 5.16 | 6.90 / 3.17 / 5.40 | 9 of 13 | $0.21 | 32 |
+| pi 1.7.0 (2026-11-28) | 5.39 | 7.33 / 4.17 / 4.67 | 4 of 9 | | |
+
+Judge +0.64 (inside noise; k6 +1.90), three more runs passing every hidden test, at about twice the cost and time on the
+two tasks every run finished (hugo: 0.1.235 finished none of 3 inside the limit, 0.1.236 one). Level with pi at off now.
+Mistral Vibe use: $3.33 at API prices (unfinished runs counted at $0.30).
+
+- The own loop sends DeepSeek its earlier reasoning back on Mistral's API, as Mistral's thinking blocks.
+- At effort off/none: no pass note and no "nothing changed" note. A failed test check no longer counts its rounds ("round
+  1 of 2"), and before each test check the run's added lines are scanned once for debugging leftovers (`DBG`, Go
+  `fmt.Fprint*(os.Stderr` and `println(`, `console.log(`, `breakpoint()`, new scratch test files), listed back to the
+  model; skipped with `--no-verify`.
+- Mortera: the balance counts rupiah held for calls under way (it read "Rp 0 left" during a call while credits remained).
+
 ## Own loop against OpenCode, OMP and pi at three thinking levels, 2026-11-28 (bench only)
 
 The README's cheap-model round again, for tazuna 0.1.235's own loop (`tazuna-ownmisv`, `--no-escalate`: no Claude use)
