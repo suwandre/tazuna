@@ -586,11 +586,12 @@ export default function App() {
   // pop it over the conversation at launch)
   const [panelAsked, setPanelAsked] = useState(false);
   // the sheet over the conversation shut by Esc, a click outside or a jump: in this run only, the kept choice stays (a
-  // glance at 1300 px shut the docked panel everywhere); another conversation, or a window that narrows, starts it shut
+  // glance at 1300 px shut the docked panel everywhere); another conversation starts it shut. A window that narrows with
+  // the panel open carries it over the conversation instead of discarding the choice (the user, 2026-11-29)
   const dismissSheet = () => setPanelAsked(false);
-  // the window's width: the work panel closes by itself below 1280 px, and below 1000 px the sidebar opens over the
-  // conversation from the header's button (at 980 px the panel left the conversation 430 px and the composer's pills
-  // wrapped; design review, 2026-11-18)
+  // the window's width: an open work panel floats over the conversation where it no longer fits beside it, and below
+  // 1000 px the sidebar opens over the conversation from the header's button (at 980 px the panel left the conversation
+  // 430 px and the composer's pills wrapped; design review, 2026-11-18)
   const width = useWidth();
   const narrow = width < 1000;
   const [navOpen, setNavOpen] = useState(false);
@@ -624,7 +625,17 @@ export default function App() {
   toggleNow.current = togglePanel;
   const dismissNow = useRef(dismissSheet);
   dismissNow.current = dismissSheet;
-  useEffect(() => { if (col.over) setPanelAsked(false); }, [active, col.over]);
+  // Remember whether the panel was visibly open beside the conversation. A layout effect consumes that memory before
+  // paint when the window crosses into the overlay width, so the same open panel reappears as the sheet rather than
+  // shutting for a frame; a kept choice at launch or a conversation switch still starts the sheet shut.
+  const dockedOpen = useRef(false);
+  useEffect(() => { if (!col.over) dockedOpen.current = panelOpen; }, [col.over, panelOpen]);
+  useLayoutEffect(() => {
+    if (!col.over) return;
+    if (dockedOpen.current) setPanelAsked(true);
+    else setPanelAsked(false);
+    dockedOpen.current = false;
+  }, [active, col.over]);
   // a click on one of the composer's numbers: the panel open at Stats over its scope (Stats.tsx `openStats`), the number
   // the focus goes back to; nothing while a side chat or a subagent has the column (it opened by itself when they shut)
   const [statsAsk, setStatsAsk] = useState<{ scope: "turn" | "all"; n: number }>({ scope: "all", n: 0 });
