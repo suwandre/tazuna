@@ -85,9 +85,8 @@ function start(folder: string | null): Promise<void> {
     if (owed) { ack(owed); owed = 0; }
     term.onData((data) => {
       invoke("pty_write", { id, data }).catch(refused);
-      // Windows' console does not say when a command ends: the header's branch is read again a moment after one is entered
-      // (ponytail: a fixed 1.5 s, enough for a `git switch`; a longer checkout shows at the next reply or window focus)
-      if (windows && data.includes("\r")) setTimeout(() => terms.nudge(key), 1500);
+      // Unix can miss a short job between samples; Windows does not report jobs. Recheck the branch after Enter as well.
+      if (folder && data.includes("\r")) setTimeout(() => terms.nudge(key), 1500);
     });
     // mouse reports past 127 and the like, byte for byte
     term.onBinary((data) => { invoke("pty_write", { id, bytes: Array.from(data, (c) => c.charCodeAt(0) & 255) }).catch(refused); });

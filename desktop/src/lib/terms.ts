@@ -10,8 +10,7 @@ import { useSyncExternalStore } from "react";
 /** `running`: what runs in front of the shell ("" at its prompt; never set on Windows, whose console does not tell); `n`:
  * its number in the folder, given when it starts and kept (the second one's tab is "api-gateway 2" for good). */
 export type TermSession = { id: number; running: string; n: number };
-/** `back`: how many times a session here came back to its prompt (a command ended: the branch may have changed), or on
- * Windows, where that is not told, a command was entered (`nudge`). */
+/** `back`: branch refreshes requested after a command was entered (`nudge`) or seen to end. */
 export type TermFolder = { list: TermSession[]; on: number | null; back: number };
 type Terms = Record<string, TermFolder>;
 
@@ -91,6 +90,10 @@ export function demoTerms() {
       s["/n"].list.map((x) => label(x, "api")).join(",")), "node,api 2"],
     ["a new one after a close: past the highest", ((s = added(removed(s, 8), "/n", 10)), s["/n"].list.map((x) => label(x, "api")).join(",")), "api 2,api 3"],
     ["a command entered (Windows) counts as a way back", String(nudged(s, "/n")["/n"].back - s["/n"].back), "1"],
+    ["a quick command missed by the foreground sampler still refreshes its folder", (() => {
+      const next = nudged(ran(s, 9, ""), "/n");
+      return `${next["/n"].back - s["/n"].back} ${next["/p"].back - s["/p"].back}`;
+    })(), "1 0"],
   ];
   const bad = cases.filter(([, got, want]) => got !== want).map(([what, got, want]) => `${what}: ${got} (wanted ${want})`);
   if (bad.length) throw new Error(bad.join("\n"));

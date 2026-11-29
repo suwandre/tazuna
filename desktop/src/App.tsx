@@ -584,8 +584,7 @@ export default function App() {
   const [openApps, setOpenApps] = useState<string[]>([]);
   useEffect(() => { if (inTauri) core.openIn().then((a) => setOpenApps(a ?? [])).catch(() => {}); }, []);
   // the folder's branch for the header (git_branch reads .git/HEAD): again on another folder, after each reply, when the
-  // window comes back (a checkout in another terminal) and when a command in this folder's terminal ends (a `git switch`;
-  // on Windows, a moment after one is entered)
+  // window comes back (a checkout in another terminal), and after a command is entered or seen to end in this terminal.
   const [branch, setBranch] = useState<string | null>(null);
   const termBack = useTerms(keyOf(folder)).back;
   useEffect(() => {
