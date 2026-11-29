@@ -139,6 +139,8 @@ use session::Session;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
     time::{Duration, Instant},
 };
 use tachyonfx::EffectManager;
@@ -1129,9 +1131,98 @@ fn not_started(text: impl Into<serde_json::Value>) -> serde_json::Value {
     n
 }
 
-fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::mpsc::Sender<serde_json::Value>) {
+#[derive(Default)]
+enum ChatChild {
+    #[default]
+    Starting,
+    Running(Child),
+    Stopped,
+}
+
+#[derive(Clone)]
+struct ChatRun {
+    id: u64,
+    child: Arc<Mutex<ChatChild>>,
+}
+
+impl ChatRun {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { id: NEXT.fetch_add(1, Ordering::Relaxed), child: Arc::default() }
+    }
+
+    fn spawn(&self, cmd: &mut Command) -> std::io::Result<Option<(Option<std::process::ChildStdin>, Option<std::process::ChildStdout>)>> {
+        let mut state = self.child.lock().unwrap();
+        if matches!(*state, ChatChild::Stopped) {
+            return Ok(None);
+        }
+        let mut child = cmd.spawn()?;
+        let pipes = (child.stdin.take(), child.stdout.take());
+        *state = ChatChild::Running(child);
+        Ok(Some(pipes))
+    }
+
+    fn wait(&self) {
+        loop {
+            let running = match &mut *self.child.lock().unwrap() {
+                ChatChild::Running(child) => matches!(child.try_wait(), Ok(None)),
+                _ => false,
+            };
+            if !running {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn stop(self) {
+        if let ChatChild::Running(mut child) = std::mem::replace(&mut *self.child.lock().unwrap(), ChatChild::Stopped) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[derive(Default)]
+struct AppChats(Vec<ChatRun>);
+
+impl AppChats {
+    fn accepts(&mut self, cmd: &serde_json::Value) -> bool {
+        let Some(id) = cmd["chat_id"].as_u64() else { return true };
+        let Some(i) = self.0.iter().position(|run| run.id == id) else { return false };
+        let done = cmd["type"] == "tazuna_chat_end";
+        if done || cmd["e"]["type"] == "result" {
+            self.0.swap_remove(i);
+        }
+        !done
+    }
+
+    fn interrupt(&mut self, live: &mut live::Live, s: &mut Session) {
+        if !self.0.is_empty() {
+            for run in self.0.drain(..) {
+                run.stop();
+            }
+            let (t, e) = live.note(json!({"type": "harness_interrupt", "tazuna_chat": true}));
+            s.apply(&e, t);
+            if live.idle() {
+                let (t, e) = live.note(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "tazuna_chat": true}));
+                s.apply(&e, t);
+                return;
+            }
+        }
+        if let Some((t, e)) = live.interrupt() {
+            s.apply(&e, t);
+        }
+    }
+}
+
+fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::mpsc::Sender<serde_json::Value>) -> ChatRun {
     use std::io::{BufRead, Write};
+    let run = ChatRun::new();
+    let worker = run.clone();
     std::thread::spawn(move || {
+        let id = worker.id;
+        let done = || { let _ = tx.send(json!({"type": "tazuna_chat_end", "chat_id": id})); };
         let date = platform::shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         let prompt = live::chat_prompt(&date);
         let mut cmd = match &c.provider {
@@ -1143,7 +1234,7 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
                 k
             }
             Some((url, key_env)) => {
-                let Ok(exe) = std::env::current_exe() else { return };
+                let Ok(exe) = std::env::current_exe() else { return done() };
                 let mut k = std::process::Command::new(exe);
                 k.args(["engine", "--url", url, "--key-env", key_env, "--model", &c.model, "--effort", &c.effort, "--permission-mode", "bypassPermissions"])
                     .env("TAZUNA_SYSTEM_PROMPT", &prompt)
@@ -1157,22 +1248,25 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
                 k
             }
         };
-        let child = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
-        let Ok(mut child) = child else {
-            let _ = tx.send(json!({"type": "tazuna_chat_event", "q": &text, "e": not_started("could not start the chat answer")}));
-            return;
+        let (stdin, out) = match worker.spawn(cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())) {
+            Ok(Some(pipes)) => pipes,
+            Ok(None) => return,
+            Err(_) => {
+                let _ = tx.send(json!({"type": "tazuna_chat_event", "chat_id": id, "q": &text, "e": not_started("could not start the chat answer")}));
+                return done();
+            }
         };
         let sent = with_prior(&text, prior.as_ref());
-        if let Some(mut stdin) = child.stdin.take() {
+        if let Some(mut stdin) = stdin {
             let _ = writeln!(stdin, "{}", json!({"type": "user", "message": {"role": "user", "content": sent}}));
         }
-        if let Some(out) = child.stdout.take() {
+        if let Some(out) = out {
             for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
                 if let Ok(e) = serde_json::from_str::<serde_json::Value>(&line) && chat_shows(&e) {
                     // with its own question: two chat answers can overlap (one shared question handed the wrong one on); a
                     // result with what the chat was sent, which a hand-off gives the agent. Each event marked as the chat's:
                     // its stream keeps its call apart from the agent's it may overlap (session.rs chat_stream)
-                    let mut ev = json!({"type": "tazuna_chat_event", "q": &text, "e": e});
+                    let mut ev = json!({"type": "tazuna_chat_event", "chat_id": id, "q": &text, "e": e});
                     ev["e"]["tazuna_chat"] = json!(true);
                     if ev["e"]["type"] == "result" {
                         ev["sent"] = json!(sent);
@@ -1181,8 +1275,10 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
                 }
             }
         }
-        let _ = child.wait();
+        worker.wait();
+        done();
     });
+    run
 }
 
 /// Which of a chat answer's events reach the screen. Not its start-up event: it would replace the session's model and tools
@@ -1197,9 +1293,9 @@ fn chat_shows(e: &serde_json::Value) -> bool {
 /// A message the router answers as a chat (`why`: the line that says so): a one-off chat answer beside the agent. Shown and
 /// recorded already.
 #[inline(never)]
-fn chat_answer(live: &mut live::Live, s: &mut Session, text: String, why: &str, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+fn chat_answer(live: &mut live::Live, s: &mut Session, text: String, why: &str, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> ChatRun {
     s.apply(&json!({"type": "harness_info", "text": why}), live.elapsed_ms());
-    chat_turn(RouteCtx::of(live), text, prior, tx.clone());
+    chat_turn(RouteCtx::of(live), text, prior, tx.clone())
 }
 
 /// One event of a router chat answer (chat_turn's `tazuna_chat_event`: the event and its question), on screen. Its result
@@ -1232,7 +1328,7 @@ fn chat_event(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, c
 /// on screen or in the model's history (live.rs retry); a router chat answer is asked again. Otherwise it says there is
 /// nothing to retry.
 #[inline(never)]
-fn app_retry(live: &mut live::Live, s: &mut Session, turn: &mut Option<(String, bool)>, cwd: &std::path::Path, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+fn app_retry(live: &mut live::Live, s: &mut Session, turn: &mut Option<(String, bool)>, cwd: &std::path::Path, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>, chats: &mut AppChats) {
     let at = live.elapsed_ms();
     if !live.idle() || turn.as_ref().is_some_and(|t| !t.1) {
         return s.apply(&note("a reply is running: retry once it has ended (or stop it)", true), at);
@@ -1248,7 +1344,8 @@ fn app_retry(live: &mut live::Live, s: &mut Session, turn: &mut Option<(String, 
     if let Some(why) = chat {
         let (t, e) = live.note(json!({"type": "harness_retry"}));
         s.apply(&e, t);
-        return chat_answer(live, s, text, &why, prior, tx);
+        chats.0.push(chat_answer(live, s, text, &why, prior, tx));
+        return;
     }
     // what the failed try changed goes with the retry's card (its own stood under the try that is gone)
     let before = turn.as_ref().map(|t| t.0.clone()).or_else(|| s.changes.iter().find(|c| c.at_block > p).map(|c| c.before.clone())).or_else(|| turns::snapshot(cwd));
@@ -1703,6 +1800,7 @@ fn app_server(a: &Args) -> Result<()> {
     emit(&s, &untrusted, &live, model_restore.as_ref());
     let mut last_reply = String::new();
     let mut chat_last: Option<ChatLast> = None;
+    let mut chats = AppChats::default();
     // the router: on as in the terminal; the settings page turns it off (the terminal's /route off)
     let mut route_on = !a.no_route;
     // creator mode: writes and edits inside this folder (a panel's or plugin's own, under the desktop app's folder) are
@@ -1741,7 +1839,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 // a short follow-up to a chat answer: a chat again, with the exchange before it
                                 s.apply(&json!({"type": "harness_user", "text": text}), at);
                                 live.note(json!({"type": "harness_user", "text": text}));
-                                chat_answer(&mut live, &mut s, text.to_string(), "answered as a chat: a follow-up to the last chat answer", chat_last.clone(), &tx);
+                                chats.0.push(chat_answer(&mut live, &mut s, text.to_string(), "answered as a chat: a follow-up to the last chat answer", chat_last.clone(), &tx));
                                 true
                             } else if open && !follow {
                                 // no sign of the code: the router's check decides, off this thread (the terminal's flow); the
@@ -1787,13 +1885,9 @@ fn app_server(a: &Args) -> Result<()> {
                                 s.apply(&e, t);
                             }
                         }
-                        Some("interrupt") => {
-                            if let Some((t, e)) = live.interrupt() {
-                                s.apply(&e, t);
-                            }
-                        }
+                        Some("interrupt") => chats.interrupt(&mut live, &mut s),
                         // the error card's Retry: the last message again, not a second copy of it (C11)
-                        Some("retry") => app_retry(&mut live, &mut s, &mut turn, &cwd, chat_last.clone(), &tx),
+                        Some("retry") => app_retry(&mut live, &mut s, &mut turn, &cwd, chat_last.clone(), &tx, &mut chats),
                         Some("new") => {
                             if let Err(e) = restart_session(&mut live, &mut s, None) {
                                 info(&mut s, format!("{e:#}"));
@@ -1931,7 +2025,7 @@ fn app_server(a: &Args) -> Result<()> {
                             } else if cmd["general"] == true && live.idle() {
                                 // shown since the send: recorded now
                                 live.note(json!({"type": "harness_user", "text": text}));
-                                chat_answer(&mut live, &mut s, text, "answered as a chat: not about this project", chat_last.clone(), &tx);
+                                chats.0.push(chat_answer(&mut live, &mut s, text, "answered as a chat: not about this project", chat_last.clone(), &tx));
                                 true
                             } else {
                                 agent_send(&mut live, &mut s, &text, &cwd, &mut turn, &mut undo_note, false)
@@ -2056,7 +2150,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 s.apply(&e, t);
                             }
                         }
-                        Some("tazuna_chat_event") => chat_event(&mut live, &mut s, &cmd, &mut chat_last, &mut last_reply),
+                        Some("tazuna_chat_event" | "tazuna_chat_end") => {
+                            if chats.accepts(&cmd) {
+                                chat_event(&mut live, &mut s, &cmd, &mut chat_last, &mut last_reply);
+                            }
+                        }
                         // not over the window's own pick, saved or new
                         Some("tazuna_signed_out") if !picked => if let Some((t, e)) = signed_out_start(&mut live, &s, a) {
                             s.apply(&e, t);
@@ -6780,6 +6878,38 @@ mod tests {
         assert!(super::chat_shows(&json!({"type": "system", "subtype": "call_waiting", "message": "the provider is still processing"})));
         assert!(!super::chat_shows(&json!({"type": "system", "subtype": "init", "model": "x"})));
         assert!(super::chat_shows(&json!({"type": "result", "result": "hi"})));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_desktop_interrupt_ends_the_router_chat_and_drops_its_late_events() {
+        use crate::{live, session::{self, Session}};
+        use serde_json::json;
+        use std::io::Read;
+        use std::process::Stdio;
+
+        let mut live = live::Live::new("local", "medium").unwrap();
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "harness_user", "text": "tell me a story"}), 0.0);
+        s.apply(&json!({"type": "stream_event", "tazuna_chat": true, "event": {"type": "message_start"}}), 1.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "tazuna_chat": true, "message": "HTTP 503: down · trying again in 30s"}), 2.0);
+        let run = super::ChatRun::new();
+        let late = json!({"type": "tazuna_chat_event", "chat_id": run.id, "e": {"type": "result", "subtype": "success"}});
+        let mut cmd = crate::platform::shell("exec sleep 60", &[]);
+        let (_, out) = run.spawn(cmd.stdout(Stdio::piped())).unwrap().unwrap();
+        let mut out = out.unwrap();
+        let pending = super::ChatRun::new();
+        let mut chats = super::AppChats(vec![run, pending.clone()]);
+        chats.interrupt(&mut live, &mut s);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(out.read(&mut [0])).unwrap());
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap().unwrap(), 0, "the killed child closed stdout");
+        assert!(pending.spawn(&mut cmd).unwrap().is_none(), "a stopped chat cannot spawn late");
+        assert!(!chats.accepts(&late), "a queued result from the stopped chat must not be applied");
+        assert!(s.retryable().is_some(), "the chat ended as a retryable failure");
+        assert!(matches!(s.blocks.last(), Some(session::Block::Done(d)) if d.stopped));
+        let _ = std::fs::remove_file(&live.rec_path);
     }
 
     /// `-c` and `--resume`: by the session being resumed, an own-loop one back on its provider (an unchecked route too), a
