@@ -302,6 +302,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-11-29: the desktop gets the chat's folder in the header (name + branch chip, one menu that also takes the old
+  "Open in"), an integrated terminal (xterm.js on a Rust PTY, tabs Work / Terminal in the work panel, paper background in
+  the light theme) and later a browser tab for local servers with an element picker (panel width, a 50/50 split on
+  demand; the agent does not drive it). Picked from desktop/mockups/v14.html (S1 a, S2 a, S3 a). Footprint measured
+  before and after; the terminal loads nothing until first opened.
 - 2026-11-29: the own loop sends DeepSeek its reasoning back on Mistral too (0.1.236, as Mistral's thinking blocks; it
   refuses `reasoning_content`): on the study's tasks judge 6.50 to 7.94 at half the cost and time, but on three held-out
   tasks (same day, all five harnesses) only the saving held (-22% cost, -26% time, level with OMP) and quality stayed
