@@ -1,6 +1,7 @@
 import { ShieldQuestion } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { View } from "../lib/tazuna";
+import { keysOf } from "../lib/types";
 import { Sep } from "./Sep";
 import { Given, PathLabel, writes } from "./Step";
 
@@ -11,6 +12,11 @@ addEventListener("keydown", (e) => { gap = e.timeStamp - lastKey; lastKey = e.ti
 const back = () => { lastKey = performance.now(); };
 addEventListener("focus", back);
 document.addEventListener("visibilitychange", back);
+
+const textFocused = () => {
+  const t = document.activeElement;
+  return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable);
+};
 
 /** Whether a key answers the question: only after a pause of 800 ms, never one typed into a text field (the box too, empty:
  * "explain why" answered allow+always, deny and allow, and a first "y" of "you…" would have; design review 13), nor one
@@ -48,6 +54,24 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
   const [readyFor, setReadyFor] = useState<string | null>(null);
   useLayoutEffect(() => { const t = setTimeout(() => setReadyFor(key), 600); return () => clearTimeout(t); }, [key]);
   const ready = readyFor === key;
+  // y / a / n never answer while a text field has the focus (`answers`): say how the keys are reached instead of
+  // advertising letters that would type into the field. Focusin/out capture: focus does not bubble.
+  const [inText, setInText] = useState(textFocused);
+  useEffect(() => {
+    const read = () => setInText(textFocused());
+    document.addEventListener("focusin", read, true);
+    document.addEventListener("focusout", read, true);
+    window.addEventListener("focus", read);
+    window.addEventListener("blur", read);
+    read();
+    return () => {
+      document.removeEventListener("focusin", read, true);
+      document.removeEventListener("focusout", read, true);
+      window.removeEventListener("focus", read);
+      window.removeEventListener("blur", read);
+    };
+  }, []);
+  const keyLetters = keys && !inText;
   // answered from the card's buttons (or with nothing focused): the focus goes to the box, not to the page, where the
   // next words typed answered the next question ("yes but use npm ci" allowed it). The box's own textarea: a hidden
   // mirror comes first
@@ -90,14 +114,15 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
           : <pre className="mb-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{what}</pre>}
         <div className="flex items-center gap-1.5">
-          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></button>
+          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (
             <button disabled={!ready} onClick={() => answer(true, true)} className={`${btn} border border-line text-ink`}
               title={`${asking.note}, for the rest of the session`}>
-              Always <kbd className="ml-1 font-mono text-faint">a</kbd>
+              Always{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
             </button>
           )}
-          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>Decline <kbd className="ml-1 font-mono text-faint">n</kbd></button>
+          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>Decline{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
+          {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} for keys</span>}
           {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>
       </div>
