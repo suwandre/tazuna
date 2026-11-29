@@ -68,11 +68,29 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         inner.width = READING_WIDTH;
     }
     f.render_widget(frame, main);
-    let (last_block, trows, top_line) = render_transcript(f, inner, transcript(s, v, th, &OPTS, inner.width as usize), v.scroll, th);
+    let lines = transcript(s, v, th, &OPTS, inner.width as usize);
+    // a question that waits is pinned over the stream while its step is out of the stream's view, until it is answered
+    // (design review 14, D10): every call is a row of its own here, and the calls after the one asked about scrolled its
+    // step out of the panel. In view, the step and the box at the bottom say it already. Zen folds those calls into one
+    // line with the asked call under it, so its step stays at the live end. Not where it would leave the stream under
+    // three rows.
+    // (its first row, where the question is: an edit's diff under it can be in view while the question is not)
+    let hidden = |i: usize| {
+        let (start, h, _) = transcript_window(lines.0.len(), inner.height, v.scroll);
+        lines.2.iter().position(|o| *o == Some(i)).is_some_and(|k| k < start || k >= start + h)
+    };
+    let mut pinned = None;
+    if let Some(q) = v.asking.as_ref().filter(|_| inner.height >= PIN_ROWS + 3 && s.asked_call().is_some_and(hidden)) {
+        let [pin, rest] = Layout::vertical([Constraint::Length(PIN_ROWS), Constraint::Min(3)]).areas(inner);
+        let b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(th.warn));
+        f.render_widget(Paragraph::new(pin_rows(q, v, th, pin.width.saturating_sub(2))).block(b), pin);
+        (inner, pinned) = (rest, Some(pin));
+    }
+    let (last_block, trows, top_line) = render_transcript(f, inner, lines, v.scroll, th);
     if narrow {
         if !v.live {
             draw_replay_footer(f, composer, v, th);
-            return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, ..Default::default() };
+            return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, pin: pinned, ..Default::default() };
         }
         let mut b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(if v.asking.is_some() { th.warn } else { th.border }));
         // the mode under a draft too: under 110 columns there is no session panel to say it, and the placeholder's pill goes
@@ -82,7 +100,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         }
         let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
         f.render_widget(Paragraph::new(hint).block(b), composer);
-        return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), ..Default::default() };
+        return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
     }
 
     let tools = tool_tally(s);
@@ -139,8 +157,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let misses = s.cache_misses();
     let miss = match misses {
         0 => String::new(),
-        1 => " · 1 miss".to_string(),
-        n => format!(" · {n} misses"),
+        1 => "   1 miss".to_string(),
+        n => format!("   {n} misses"),
     };
     // of everything sent, the share read back from claude's cache (a tenth of the price); what went into the cache is
     // its own line: written once at a premium, it is most of what a turn adds
@@ -148,16 +166,21 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // once, at a premium)
     // the session's share, and the last call's (what Claude Code's cache meters show: one call after a short exchange
     // reads ~99%, the whole session less, since every call writes what is new once)
-    let last = s.last_call_hit().map_or(String::new(), |h| format!(" · last {:.0}%", h * 100.0));
+    let last = s.last_call_hit().map_or(String::new(), |h| format!("   last {:.0}%", h * 100.0));
     gauge(f, g2, s.usage.cache_hit(), &format!("{:<12}{} {:.0}%{last}", "cache read", human(s.usage.cache_read), s.usage.cache_hit() * 100.0), if misses == 0 { th.accent } else { th.warn }, th);
     f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{:<12}", "cache write"), st(th.text)), Span::styled(human(s.usage.cache_write), st(th.text)), Span::styled(miss, st(th.warn))])), g3);
     // how long the cache stays warm: after that the next call writes the whole context again
     if let Some((left, ttl)) = cache_life {
         let life = if ttl >= 3_600_000.0 { "1h" } else { "5m" };
-        // expired: what the next message costs, before it is sent (Session::rebuild)
-        let cold = s.rebuild().map_or(String::new(), |(t, _)| format!(" · next re-reads {}", human(t)));
-        let (text, color) = if left > 0.0 { (format!("{} of {life}", clock_str(left)), th.dim) } else { (format!("expired ({life}){cold}"), th.warn) };
-        f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{:<12}", "cache life"), st(th.text)), Span::styled(text, st(color))])), g4);
+        // expired: what the next message costs, before it is sent (Session::rebuild), in the 22 columns beside the label,
+        // the cache's life in the label: beside a count (50k and more) "cold (5m), re-reads" never fits ("expired (5m) ·
+        // next re-reads 120.0k" ran past the panel's edge until 2026-11-29)
+        let (label, text, color) = match (left > 0.0, s.rebuild()) {
+            (true, _) => ("cache life".to_string(), format!("{} of {life}", clock_str(left)), th.dim),
+            (false, Some((t, _))) => (format!("cache ({life})"), format!("cold, re-reads {}", human(t)), th.warn),
+            (false, None) => ("cache life".to_string(), format!("expired ({life})"), th.warn),
+        };
+        f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{label:<12}"), st(th.text)), Span::styled(text, st(color))])), g4);
     }
 
     // tokens per turn
@@ -195,15 +218,15 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
                 let c = s.call_time(i);
                 let mut l = vec![Span::styled(format!("#{} ", i + 1), st(th.faint)), Span::styled(human(data[i]), st(th.text)), Span::styled(" out", st(th.faint))];
                 if let Some(ms) = c.and_then(|c| c.ttft_ms) {
-                    l.extend([Span::styled(" · ", st(th.faint)), Span::styled(super::tenths(ms / 1000.0), st(th.text)), Span::styled(" first", st(th.faint))]);
+                    l.extend([Span::styled("   ", st(th.faint)), Span::styled(super::tenths(ms / 1000.0), st(th.text)), Span::styled(" first", st(th.faint))]);
                 }
                 if let Some(c) = c.filter(|c| c.gen_ms > 0.0) {
-                    l.extend([Span::styled(" · ", st(th.faint)), Span::styled(format!("{:.0}", c.out as f64 / c.gen_ms * 1000.0), st(th.text)), Span::styled(" t/s", st(th.faint))]);
+                    l.extend([Span::styled("   ", st(th.faint)), Span::styled(format!("{:.0}", c.out as f64 / c.gen_ms * 1000.0), st(th.text)), Span::styled(" t/s", st(th.faint))]);
                 }
                 Line::from(l)
             }
             None if data.is_empty() => Line::from(Span::styled("output per model call", st(th.faint))),
-            None => Line::from(Span::styled(format!("out per call · #{}–{} · click", first + 1, data.len()), st(th.faint))),
+            None => Line::from(Span::styled(format!("out per call   #{}–{}   click", first + 1, data.len()), st(th.faint))),
         };
         if compact_chart {
             label.spans.insert(0, Span::raw(" "));
@@ -222,10 +245,10 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         // it ends); between calls the last one's exact figures
         let secs = |ms: f64| super::tenths(ms / 1000.0);
         let pace_line = match (s.in_flight(), s.calls.last()) {
-            (Some((start, None, _)), _) => vec![Span::styled("waiting for first token · ", st(th.faint)), Span::styled(secs(v.clock_ms - start), st(th.text))],
+            (Some((start, None, _)), _) => vec![Span::styled("waiting for first token   ", st(th.faint)), Span::styled(secs(v.clock_ms - start), st(th.text))],
             (Some((start, Some(first), est)), _) => {
                 let rate = if v.clock_ms - first > 500.0 { format!("≈{:.0}", est / (v.clock_ms - first) * 1000.0) } else { "…".into() };
-                vec![Span::styled(rate, st(th.text)), Span::styled(" t/s · ", st(th.faint)), Span::styled(secs(first - start), st(th.text)), Span::styled(" to first token", st(th.faint))]
+                vec![Span::styled(rate, st(th.text)), Span::styled(" t/s   ", st(th.faint)), Span::styled(secs(first - start), st(th.text)), Span::styled(" to first token", st(th.faint))]
             }
             // between calls the session's figures, as the run's summary line has them: the last call's alone (743 tok/s beside
             // the summary's 788, a user asking which was right, 2026-11-12) are one click away, on the chart above
@@ -236,11 +259,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
                     l.extend([Span::styled(format!("{r:.0}"), st(th.text)), Span::styled(" t/s writing", st(th.faint))]);
                 }
                 if let Some(e) = e2e {
-                    l.extend([Span::styled(if l.is_empty() { "" } else { " · " }, st(th.faint)), Span::styled(format!("{e:.0}"), st(th.text)),
+                    l.extend([Span::styled(if l.is_empty() { "" } else { "   " }, st(th.faint)), Span::styled(format!("{e:.0}"), st(th.text)),
                         Span::styled(if tps.is_some() { " end to end" } else { " t/s end to end" }, st(th.faint))]);
                 }
                 if let Some(t) = ttft {
-                    l.extend([Span::styled(if l.is_empty() { "" } else { " · " }, st(th.faint)), Span::styled(secs(t), st(th.text)), Span::styled(" to first token", st(th.faint))]);
+                    l.extend([Span::styled(if l.is_empty() { "" } else { "   " }, st(th.faint)), Span::styled(secs(t), st(th.text)), Span::styled(" to first token", st(th.faint))]);
                 }
                 l
             }
@@ -257,7 +280,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     f.render_widget(b, p_tokens);
 
     // cost
-    let b = hot_panel("cost · click: all accounts", th, under_mouse(v, p_cost));
+    let b = hot_panel("cost   click: all accounts", th, under_mouse(v, p_cost));
     let a = b.inner(p_cost).inner(Margin { horizontal: 1, vertical: 0 });
     f.render_widget(b, p_cost);
     let per_turn = if s.turns > 0 { s.cost() / s.turns as f64 } else { 0.0 };
@@ -276,7 +299,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let a = Panel::bordered().inner(p_tools).inner(Margin { horizontal: 1, vertical: 0 });
     let row_at = |i: usize| Rect::new(a.x, a.y + i as u16, a.width, 1);
     let hot_row = (0..tools.len().min(a.height as usize)).find(|i| under_mouse(v, row_at(*i)));
-    let b = hot_panel("tools · click: calls", th, hot_row.is_some());
+    let b = hot_panel("tools   click: calls", th, hot_row.is_some());
     f.render_widget(b, p_tools);
     // the name column as wide as the longest name ("ScheduleWakeup" ran into its count), cut only when the panel is
     // too narrow for the counts beside it
@@ -345,7 +368,23 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         draw_replay_footer(f, composer, v, th);
     }
 
-    Areas { pulse: p_tools, last_block, transcript: inner, rows: trows, files: Some(p_files), cost: Some(p_cost), tool_rows, tokens: Some(p_tokens), bars: bars_at, top_line, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), ..Default::default() }
+    Areas { pulse: p_tools, last_block, transcript: inner, rows: trows, files: Some(p_files), cost: Some(p_cost), tool_rows, tokens: Some(p_tokens), bars: bars_at, top_line, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() }
+}
+
+/// The pinned question's height: its two rows in a box.
+const PIN_ROWS: u16 = 4;
+
+/// A waiting question as the pin draws it: what asks with the call beside it (cut to the row; the box at the bottom has it
+/// whole, with its reason), and the answers under it as that box names them; with a draft in the box, where every key
+/// types, what that box says beside them.
+fn pin_rows(q: &str, v: &View, th: &Theme, width: u16) -> Vec<Line<'static>> {
+    let rows = asking_rows(q, th, width, v.confirm && v.input.is_empty(), false);
+    let keys = if v.input.is_empty() { rows[rows.len() - 1].clone() } else { Line::from(Span::styled("   answer with an empty box", st(th.faint))) };
+    let mut head = rows[0].clone();
+    let call = asking_parts(q, width).2.join(" ");
+    let room = (width as usize).saturating_sub(head.width() + 2);
+    head.spans.push(Span::styled(format!("  {}", ellipsis(&call, room)), st(th.text)));
+    vec![head, keys]
 }
 
 fn kv(k: &str, v: &str, th: &Theme) -> Span<'static> {

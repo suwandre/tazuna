@@ -3388,14 +3388,14 @@ struct Earlier {
 }
 
 impl Earlier {
-    /// "8m ago · 2 messages · fix the login · Opus 5.5" (until 0.1.180 with "(4cb8a388)" after it: an id said nothing to a
+    /// "8m ago   2 messages   fix the login   Opus 5.5" (dots until 2026-11-29; until 0.1.180 with "(4cb8a388)" after it: an id said nothing to a
     /// reader); the model it ran on last, where it goes on (until 0.1.191 the panel said "on claude" for every row), and
     /// "now" under a minute, not "0m ago"
     fn row(&self) -> String {
         let ago = session::unix_now().saturating_sub(self.last_at) / 60;
         let when = match ago { 0 => "now".into(), 1..60 => format!("{ago}m ago"), 60..1440 => format!("{}h ago", ago / 60), _ => format!("{}d ago", ago / 1440) };
-        let on = if self.model.is_empty() { String::new() } else { format!(" · {}", ui::model_short(&self.model)) };
-        format!("{when} · {} message{} · {}{on}", self.messages, if self.messages == 1 { "" } else { "s" },
+        let on = if self.model.is_empty() { String::new() } else { format!("   {}", ui::model_short(&self.model)) };
+        format!("{when}   {} message{}   {}{on}", self.messages, if self.messages == 1 { "" } else { "s" },
             session::shown(self.first.lines().next().unwrap_or_default(), 100))
     }
 }
@@ -4958,7 +4958,7 @@ fn run_live(
             KeyCode::Char('t') if ctrl => {
                 v.design = v.design.next();
                 v.design.save();
-                v.toast = Some((format!("design: {} · ctrl-t for {}", v.design.name(), v.design.next().name()), Instant::now()));
+                v.toast = Some((format!("design: {}, ctrl-t for {}", v.design.name(), v.design.next().name()), Instant::now()));
                 fx.boot = true;
             }
             // the whole screen drawn again: anything another program wrote over it is gone
@@ -5995,9 +5995,9 @@ fn runnable_start(a: &Args, base: &Path) -> Option<(models::Choice, String)> {
 fn cant_run(on_claude: bool, installed: bool, signed_out: bool, none_runs: bool) -> Option<&'static str> {
     match (on_claude && (!installed || signed_out), none_runs, installed) {
         (false, ..) => None,
-        (true, true, _) => Some("pick a model · /model"),
-        (true, false, true) => Some("Claude isn't signed in · /model"),
-        (true, false, false) => Some("Claude isn't installed · /model"),
+        (true, true, _) => Some("pick a model with /model"),
+        (true, false, true) => Some("Claude isn't signed in: /model"),
+        (true, false, false) => Some("Claude isn't installed: /model"),
     }
 }
 
@@ -6554,7 +6554,7 @@ mod tests {
         super::continue_from(&mut s, &mut live, Some(rec.clone()));
         this_sitting(&mut s);
         let recap = ui::recap(&s, &[]).unwrap();
-        assert!(recap.contains("· 1 turn ·") && recap.contains("1 file changed +3 −0") && recap.ends_with("· 3 s"), "{recap}");
+        assert!(recap.contains("   1 turn   ") && recap.contains("1 file changed +3 −0") && recap.ends_with("   3 s"), "{recap}");
         // /resume, from a conversation already under way
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
@@ -6565,7 +6565,7 @@ mod tests {
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
         this_sitting(&mut s);
         let recap = ui::recap(&s, &[]).unwrap();
-        assert!(recap.contains("· 1 turn ·") && recap.contains("1 file changed +3 −0") && recap.ends_with("· 3 s"), "{recap}");
+        assert!(recap.contains("   1 turn   ") && recap.contains("1 file changed +3 −0") && recap.ends_with("   3 s"), "{recap}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6869,10 +6869,10 @@ mod tests {
     fn the_status_says_why_claude_cannot_run() {
         assert_eq!(super::cant_run(true, true, false, true), None, "Claude runs: ready");
         assert_eq!(super::cant_run(false, false, false, false), None, "another model runs");
-        assert_eq!(super::cant_run(true, false, false, true), Some("pick a model · /model"), "the start found none");
-        assert_eq!(super::cant_run(true, true, true, true), Some("pick a model · /model"), "signed out, and none found then");
-        assert_eq!(super::cant_run(true, false, false, false), Some("Claude isn't installed · /model"), "--model claude, -c: a local model may run");
-        assert_eq!(super::cant_run(true, true, true, false), Some("Claude isn't signed in · /model"));
+        assert_eq!(super::cant_run(true, false, false, true), Some("pick a model with /model"), "the start found none");
+        assert_eq!(super::cant_run(true, true, true, true), Some("pick a model with /model"), "signed out, and none found then");
+        assert_eq!(super::cant_run(true, false, false, false), Some("Claude isn't installed: /model"), "--model claude, -c: a local model may run");
+        assert_eq!(super::cant_run(true, true, true, false), Some("Claude isn't signed in: /model"));
     }
 
     #[test]

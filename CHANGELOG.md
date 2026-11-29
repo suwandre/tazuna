@@ -16,6 +16,19 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.237 (2026-11-29): the terminal pins a waiting question; zen shows the cache share; no middle dots
+
+From an outside UI review (its D10 and D11). No metric moves: render time 8 ms before and after, startup, CPU, memory and
+binary size unchanged (`bench/render_ms.py`, `bench/footprint.py`).
+
+- Cockpit pins a permission question at the top of the transcript while its step is scrolled out of view (the question,
+  the call, its keys; "answer with an empty box" while a draft is typed), so a long stream no longer hides the one
+  decision that blocks the run. Zen keeps its asked step at the live end already.
+- Zen's status row says "87% cached" after the cost (the same share as the desktop's, 100 only when all of it was), the
+  first thing it drops when narrow.
+- No "·"-joined phrases on any terminal screen: one-row text uses spacing, wrapped text commas, a provider's reasons a
+  line each; commands and messages stay as they came. The expired-cache row fits cockpit's context panel.
+
 ## 0.1.236 (2026-11-29): the own loop's DeepSeek gets its reasoning back on Mistral; thinking off stops later
 
 Two causes found in the 2026-11-28 round's transcripts, each fixed and measured against tazuna 0.1.235 (the round's own

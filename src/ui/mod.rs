@@ -286,7 +286,7 @@ impl Design {
     /// The words for that, in the message box for a moment, with the key that switches here (`key`: ctrl-t in a
     /// session, tab in a replay, where ctrl-t does nothing).
     pub fn gone_note(name: &str, key: &str) -> String {
-        format!("{name} is gone: this is zen · {key}: cockpit")
+        format!("{name} is gone: this is zen, {key} for cockpit")
     }
 
     pub fn number(self) -> usize {
@@ -556,6 +556,8 @@ pub struct Areas {
     pub list_top: Option<usize>,
     /// ctrl-b's task rows: a click opens one.
     pub task_rows: Vec<(Rect, usize)>,
+    /// Cockpit's pinned question over the stream, where it shows: the overlays still open over both.
+    pub pin: Option<Rect>,
 }
 
 /// One file this conversation changed, with its lines added and removed (git).
@@ -647,11 +649,13 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     // 0.1.193 each overlay had a width and a place of its own (five of them, design review 11).
     let full = f.area();
     let w = full.width.saturating_sub(4).min(zen::MAX_WIDTH).max(full.width.min(20));
-    let band = if areas.transcript.height >= 8 { Rect { x: full.x + (full.width - w) / 2, width: w, y: areas.transcript.y, height: areas.transcript.height } } else { full };
+    // the stream with the pin over it: under the pin's rows a short screen's overlays covered the header and the box
+    let stream = areas.pin.map_or(areas.transcript, |p| p.union(areas.transcript));
+    let band = if stream.height >= 8 { Rect { x: full.x + (full.width - w) / 2, width: w, y: stream.y, height: stream.height } } else { full };
     // the box holds only `/…`: its commands over it, or that none matches (the menu just went)
     let slash = v.asking.is_none() && v.input.len() > 1 && v.input.starts_with('/') && !v.input.contains(char::is_whitespace);
     if v.live && (!v.menu.is_empty() || (slash && v.hints.is_empty())) {
-        draw_menu(f, v, th, Rect { x: full.x + (full.width - w) / 2, width: w, y: areas.transcript.y, height: areas.transcript.height });
+        draw_menu(f, v, th, Rect { x: full.x + (full.width - w) / 2, width: w, y: stream.y, height: stream.height });
     }
     if let Some(p) = &v.tasks {
         areas.task_rows = draw_tasks(f, p, th, band);
@@ -692,7 +696,7 @@ fn overlay(f: &mut Frame, th: &Theme, area: Rect, title: &str, count: &str, keys
     let count = if name.width() + count.width() + 4 <= room { count } else { "" };
     let left = room.saturating_sub(if count.is_empty() { 0 } else { count.width() + 4 });
     let name = ellipsis(name, left);
-    let more = if more.is_empty() || left < name.width() + 6 { String::new() } else { format!("  {}", ellipsis(more, left - name.width() - 2)) };
+    let more = if more.is_empty() || left < name.width() + 6 { String::new() } else { format!("  {}", ellipsis(&undot(more), left - name.width() - 2)) };
     let mut block = Block::new().borders(Borders::ALL).border_style(st(th.border)).style(Style::new().bg(th.canvas))
         .title_top(Line::from(vec![Span::raw(" "), Span::styled(name, st(th.text).add_modifier(Modifier::BOLD)), Span::styled(more, st(th.faint)), Span::raw(" ")]));
     if !count.is_empty() {
@@ -1212,7 +1216,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
 fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
     let iw = band.width.saturating_sub(4) as usize;
     let wrapped = |text: &str, c: Color| -> Vec<Line<'static>> {
-        wrap_words(text, iw).into_iter().map(|l| Line::from(Span::styled(l, st(c)))).collect()
+        wrap_words(&commas(text), iw).into_iter().map(|l| Line::from(Span::styled(l, st(c)))).collect()
     };
     let (title, keys, lines) = match &p.form {
         // a sign-in's page: its warning first where it has one, how it goes, where the tokens stay
@@ -1299,7 +1303,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                 let left = row.chars().count();
                 lines.push(Line::from(vec![
                     Span::styled(row, if on { picked(th) } else { st(th.text) }),
-                    Span::styled(ellipsis(state, iw.saturating_sub(left)), st(if ok { th.ok } else { th.faint })),
+                    Span::styled(ellipsis(&undot(state), iw.saturating_sub(left)), st(if ok { th.ok } else { th.faint })),
                 ]));
             }
             if !note.is_empty() {
@@ -1381,7 +1385,7 @@ fn model_cells(rows: &[(&str, &str)], lw: usize) -> Vec<(String, String)> {
 
 /// /model: Claude's models and the checked routes; ready ones in the text colour, a missing key greyed out, an untrusted
 /// provider (the code would go there) in the warning colour, a route checked long ago marked stale. The columns fit the
-/// panel's width: the label gives way first (cut in the middle, so "· fast" stays), then the scores go; the price always
+/// panel's width: the label gives way first (cut in the middle, so "fast" stays), then the scores go; the price always
 /// shows. The selected row in full (provider, price, cache, age, the reason it cannot be picked) wraps below the list.
 fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     // OMP's layout: the providers on the left, the selected one's models on the right; a narrow screen keeps the models
@@ -1451,10 +1455,11 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let (gname, _, gok, gwhy) = p.groups.get(p.group).cloned().unwrap_or_else(|| ("models".into(), p.rows.len(), true, String::new()));
     // the details under the list: the selected model in full, wrapped; with the providers in hand, the provider's state
     let detail: Vec<Line<'static>> = if !p.in_models && two {
-        let state = if gok || p.group == 0 { format!("{} models · enter or → to pick one", p.rows.len()) } else { gwhy.clone() };
+        let state = if gok || p.group == 0 { format!("{} models, enter or → to pick one", p.rows.len()) } else { gwhy.clone() };
         let terms = if gok && p.group > 0 { gwhy.clone() } else { String::new() };
         [(gname.clone(), th.text), (state, if gok || p.group == 0 { th.dim } else { th.warn }), (terms, th.warn)].into_iter().filter(|(t, _)| !t.is_empty())
-            .flat_map(|(t, c)| wrap_words(&t, iw.saturating_sub(1)).into_iter().map(move |l| Line::from(Span::styled(format!(" {l}"), st(c))))).collect()
+            // a provider's reasons (why it cannot be picked, its terms) a line each: as one wrapped row two sentences ran together
+            .flat_map(|(t, c)| t.split(" · ").flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
     } else {
         p.rows.get(p.selected).map(|r| {
             let price = match r.price.as_str() { "plan" => "on the plan".to_string(), "free" => "free".to_string(), p => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")) };
@@ -1465,10 +1470,10 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
                 _ => r.note.clone(),
             };
             let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, _ if r.stale => th.warn, _ => th.dim };
-            let head: Vec<String> = [Some(r.label.clone()), Some(price)].into_iter().chain(scores).flatten().collect();
-            [(head.join(" · "), th.text), (r.place.clone(), th.dim), (why, color)].into_iter()
+            let head: Vec<String> = [Some(commas(&r.label)), Some(price)].into_iter().chain(scores).flatten().collect();
+            [(head.join(", "), th.text), (r.place.clone(), th.dim), (why, color)].into_iter()
                 .filter(|(text, _)| !text.is_empty())
-                .flat_map(|(text, c)| wrap_words(&text, iw.saturating_sub(1)).into_iter().map(move |l| Line::from(Span::styled(format!(" {l}"), st(c)))))
+                .flat_map(|(text, c)| wrap_words(&commas(&text), iw.saturating_sub(1)).into_iter().map(move |l| Line::from(Span::styled(format!(" {l}"), st(c)))))
                 .collect()
         }).unwrap_or_default()
     };
@@ -1504,7 +1509,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     };
     // a model chosen: the right pane picks its effort
     if let Some((label, levels, at, _, note)) = &p.effort {
-        let mut lines = vec![Line::from(vec![Span::styled(cut(label.clone()), st(th.text).add_modifier(Modifier::BOLD)), Span::styled(" · effort", st(th.faint))]), Line::from("")];
+        let mut lines = vec![Line::from(vec![Span::styled(cut(commas(label)), st(th.text).add_modifier(Modifier::BOLD)), Span::styled("   effort", st(th.faint))]), Line::from("")];
         for (i, l) in levels.iter().enumerate() {
             let style = if i == *at { picked(th) } else { st(th.text) };
             lines.push(Line::from(Span::styled(cut(format!("{} {l} ", if i == *at { "›" } else { " " })), style)));
@@ -1514,13 +1519,15 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
             .into_iter().map(|l| Line::from(Span::styled(l, st(th.faint)))));
         if !note.is_empty() {
             lines.push(Line::from(""));
-            lines.extend(wrap_words(note, iw).into_iter().map(|l| Line::from(Span::styled(l, st(th.warn)))));
+            lines.extend(wrap_words(&commas(note), iw).into_iter().map(|l| Line::from(Span::styled(l, st(th.warn)))));
         }
         f.render_widget(Paragraph::new(lines), right);
         return;
     }
     let mut lines: Vec<Line<'static>> = vec![search, cols(" ", "model", "", "$/M in / out", "bench", "AA", st(th.faint), false)];
-    let shown: Vec<(&str, &str)> = p.rows.iter().skip(first).take(room).map(|r| (r.label.as_str(), r.provider.as_str())).collect();
+    // "deepseek-v4.1-flash-1017 · fast" as "deepseek-v4.1-flash-1017, fast", as pretty_label joins them
+    let labels: Vec<String> = p.rows.iter().skip(first).take(room).map(|r| commas(&r.label)).collect();
+    let shown: Vec<(&str, &str)> = p.rows.iter().skip(first).take(room).zip(&labels).map(|(r, l)| (l.as_str(), r.provider.as_str())).collect();
     for ((i, r), (name, prov)) in p.rows.iter().enumerate().skip(first).take(room).zip(model_cells(&shown, lw)) {
         let on = i == p.selected && (p.in_models || !two);
         let mark = if on { "›" } else if r.current { "•" } else { " " };
@@ -1668,7 +1675,7 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
     }
     match s.activity {
         // the turn is over, but claude's background work goes on: say so where "done" would be (ctrl-b lists it)
-        Activity::Ready | Activity::Done if v.bg_running > 0 => (spin, format!("{} working in background · ctrl-b", v.bg_running), th.accent),
+        Activity::Ready | Activity::Done if v.bg_running > 0 => (spin, format!("{} working in background   ctrl-b", v.bg_running), th.accent),
         Activity::Ready if let Some(why) = v.cant_run => ("!", why.into(), th.warn),
         Activity::Ready => ("", "ready".into(), th.dim),
         // a compaction (claude's or the own loop's): its own word, not "thinking" nor the provider's queue in warn
@@ -1875,7 +1882,7 @@ pub fn play_str(v: &View, paused: &str) -> String {
 /// Replay's secondary controls live above the conversation, leaving a single strip for state and essential keys.
 fn draw_replay_metadata(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
     let speed = if v.speed < 1.0 { format!("{}×", v.speed) } else { format!("{:.1}×", v.speed) };
-    let details = format!("{}  {speed}  ←/→ speed · ↑/↓ scroll", clock_str((v.clock_ms - v.since_ms).max(0.0)));
+    let details = format!("{}  {speed}  ←/→ speed   ↑/↓ scroll", clock_str((v.clock_ms - v.since_ms).max(0.0)));
     split_row(f, area, Line::from(Span::styled("Offline recording", st(th.dim))),
         Line::from(Span::styled(details, st(th.dim))), None);
 }
@@ -1884,7 +1891,7 @@ fn draw_replay_metadata(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
 fn draw_replay_footer(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
     let [rule, row] = ratatui::layout::Layout::vertical([ratatui::layout::Constraint::Length(1), ratatui::layout::Constraint::Min(0)]).areas(area);
     f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), st(th.border))), rule);
-    let state = format!("Replay · {}", if v.paused { "Paused" } else { "Playing" });
+    let state = format!("Replay {}", if v.paused { "paused" } else { "playing" });
     let label = if row.width as usize >= state.width() + 10 { state.as_str() } else { "Replay" };
     let mut keys = vec![format!("Space {}", if v.paused { "resume" } else { "pause" }), "Tab layout".into(),
         format!("e {}", if v.expand_all { "fold" } else { "expand" }), "q quit".into()];
@@ -2233,7 +2240,7 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
         let first = ellipsis(q.lines().next().unwrap_or_default(), width.saturating_sub(4 + more.len()));
         lines.push(Line::default());
         lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled(format!("{first}{more}"), st(th.dim))]));
-        lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled("queued · goes after this reply", st(th.faint))]));
+        lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled("queued, goes after this reply", st(th.faint))]));
         owners.resize(lines.len(), None);
     }
     let tail = lines.len() - before;
@@ -2272,8 +2279,8 @@ fn working_row(s: &Session, v: &View, th: &Theme) -> Line<'static> {
         facts.push(format!("↓ {} tokens", human(s.run_output())));
     }
     facts.push(doing(s));
-    // each fact whole, the dot held to the one before it: the row breaks between facts at 60 columns
-    spans.push(Span::styled(format!("  {}", facts.iter().map(|f| whole(f)).collect::<Vec<_>>().join("\u{a0}· ")), st(th.faint)));
+    // each fact whole, the gap held to the one before it: the row breaks between facts at 60 columns
+    spans.push(Span::styled(format!("  {}", facts.iter().map(|f| whole(f)).collect::<Vec<_>>().join("\u{a0}\u{a0} ")), st(th.faint)));
     Line::from(spans)
 }
 
@@ -2320,7 +2327,7 @@ fn background_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Lin
     let pulse = lerp(th.dim, th.accent, 0.5 + 0.5 * (v.clock_ms / 1600.0 * std::f64::consts::TAU).sin());
     let waiting = matches!(s.activity, Activity::Ready | Activity::Done);
     let head = format!("{} {}{n} background task{}", spinner(v.clock_ms), if waiting { "waiting on " } else { "" }, if n == 1 { "" } else { "s" });
-    let mut out = vec![(Line::default(), None), (Line::from(vec![Span::styled(head, st(pulse).add_modifier(Modifier::ITALIC)), Span::styled("  click one to open it · ctrl-b: all of them", st(th.faint))]), None)];
+    let mut out = vec![(Line::default(), None), (Line::from(vec![Span::styled(head, st(pulse).add_modifier(Modifier::ITALIC)), Span::styled("  click one to open it   ctrl-b: all of them", st(th.faint))]), None)];
     let cut = |s: String| if s.width() > width { format!("{}…", s.chars().take(width.saturating_sub(1)).collect::<String>()) } else { s };
     for (i, t) in v.running.iter().enumerate().take(4) {
         let who = if !t.agent.is_empty() { t.agent.clone() } else { t.kind.trim_start_matches("local_").to_string() };
@@ -2332,7 +2339,7 @@ fn background_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Lin
         if t.tools > 0 {
             facts.push(format!("{} tool call{}", t.tools, if t.tools == 1 { "" } else { "s" }));
         }
-        out.push((Line::from(vec![Span::styled(cut(format!("  {who} · {} · {}", t.description, facts.join(" · "))), st(th.dim))]), Some(TASK_ROW + i)));
+        out.push((Line::from(vec![Span::styled(cut(format!("  {who}   {}   {}", t.description, facts.join("   "))), st(th.dim))]), Some(TASK_ROW + i)));
         if !t.doing.is_empty() {
             out.push((Line::from(Span::styled(cut(format!("    └ {}", t.doing)), st(th.faint))), Some(TASK_ROW + i)));
         }
@@ -2359,12 +2366,8 @@ fn lerp(a: Color, b: Color, t: f64) -> Color {
 /// bottom) and the block on each screen row.
 /// Also returns the transcript line on the area's first row (a mouse selection holds lines, not rows).
 pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), owners): (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>), scroll: usize, th: &Theme) -> (Option<Rect>, Vec<Option<usize>>, usize) {
-    // scrolled up: the last row says how far the end is (nothing said the view was not at the end, design review 11);
-    // the transcript keeps the rows above it
-    let marked = scroll > 0 && area.height > 2 && lines.len() > area.height as usize;
-    let h = area.height as usize - usize::from(marked);
+    let (start, h, marked) = transcript_window(lines.len(), area.height, scroll);
     let max_scroll = lines.len().saturating_sub(h);
-    let start = max_scroll.saturating_sub(scroll.min(max_scroll));
     let visible: Vec<Line> = lines.into_iter().skip(start).take(h).collect();
     let shown = visible.len();
     f.render_widget(Paragraph::new(visible), area);
@@ -2383,8 +2386,18 @@ pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), o
     (last, rows, start)
 }
 
+/// The transcript's lines `height` rows show, `scroll` rows up from the end: the first, how many, and whether the last
+/// row says how far the end is (scrolled up: nothing said the view was not at the end, design review 11; the transcript
+/// keeps the rows above it).
+pub fn transcript_window(len: usize, height: u16, scroll: usize) -> (usize, usize, bool) {
+    let marked = scroll > 0 && height > 2 && len > height as usize;
+    let h = height as usize - usize::from(marked);
+    let max_scroll = len.saturating_sub(h);
+    (max_scroll.saturating_sub(scroll.min(max_scroll)), h, marked)
+}
+
 /// The line tazuna leaves in the terminal after a conversation, over the way back to it (design review 13,
-/// desktop/mockups/v10.html T6): "手 tazuna · 3 turns · 2 files changed +5 −1 · $0.04 · 4 min". This sitting's runs only:
+/// desktop/mockups/v10.html T6): "手 tazuna   3 turns   2 files changed +5 −1   $0.04   4 min" (dots until 2026-11-29). This sitting's runs only:
 /// those after the notice a continued (`-c`) or resumed (/resume) conversation opens with, which follows the earlier
 /// conversation's replayed blocks. Its files are git's since the conversation began (`git`) and those its runs' edit tools
 /// changed outside git; the money as the header splits it (`cost_str`); the time is the runs' own. None before a run
@@ -2424,7 +2437,7 @@ pub fn recap(s: &Session, git: &[Changed]) -> Option<String> {
     });
     let secs: f64 = runs.iter().map(|d| d.secs).sum();
     parts.push(if secs < 60.0 { format!("{secs:.0} s") } else { format!("{} min", (secs / 60.0).round() as u64) });
-    Some(parts.join(" · "))
+    Some(parts.join("   "))
 }
 
 /// tazuna's mark in two cells, as the window's: 手 (te, the hand of 手綱, the reins) on the accent, between half blocks that
@@ -2470,7 +2483,7 @@ fn start_facts(s: &Session, room: usize) -> String {
     let files = s.lane["reason"].as_str().unwrap_or_default().split([',', ';']).map(str::trim).find(|p| p.ends_with(" tracked files") || p.ends_with(" tracked file"));
     let mut facts: Vec<String> = profile.into_iter().chain(files.map(String::from)).collect();
     loop {
-        let line = facts.iter().map(String::as_str).chain(["/keys for every key"]).collect::<Vec<_>>().join(" · ");
+        let line = facts.iter().map(String::as_str).chain(["/keys for every key"]).collect::<Vec<_>>().join("   ");
         if line.width() <= room || facts.is_empty() {
             return ellipsis(&line, room);
         }
@@ -2516,8 +2529,8 @@ fn read_branch(dir: &std::path::Path) -> Option<String> {
 pub fn esc_hint(v: &View) -> &'static str {
     match (v.live, v.vim, v.input.is_empty()) {
         (false, ..) | (true, "INSERT", _) | (true, "NORMAL", false) => "",
-        (true, _, true) => " · esc stops",
-        _ => " · esc clears the draft",
+        (true, _, true) => "   esc stops",
+        _ => "   esc clears the draft",
     }
 }
 
@@ -2537,7 +2550,7 @@ fn news_lines(n: &crate::versions::News, th: &Theme) -> Vec<Prefixed> {
     const SHOWN: usize = 3;
     let from = match n.items.len() {
         0 | 1 => format!("  from {}", n.from),
-        k => format!("  from {} · {k} versions", n.from),
+        k => format!("  from {}, {k} versions", n.from),
     };
     let mut out: Vec<Prefixed> = vec![(
         Line::from(vec![
@@ -2558,7 +2571,7 @@ fn news_lines(n: &crate::versions::News, th: &Theme) -> Vec<Prefixed> {
     out.push((
         Line::from(vec![
             Span::raw("  "),
-            Span::styled(if more > 0 { format!("and {more} more · ") } else { String::new() }, st(th.faint)),
+            Span::styled(if more > 0 { format!("and {more} more: ") } else { String::new() }, st(th.faint)),
             Span::styled("/changelog", st(th.accent)),
             Span::styled(if more > 0 { " has them all" } else { " has every note" }, st(th.faint)),
         ]),
@@ -2576,13 +2589,15 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
         Block::Notice { text, error, .. } => {
             // claude not signed in: without the window's Settings and Retry
             let text = if text == crate::session::CLAUDE_NOT_SIGNED_IN { CLAUDE_NOT_SIGNED_IN } else { text.as_str() };
-            let shown = if open { text.to_string() } else { readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string()) };
+            // tazuna's joins as commas, opened too: notices are mostly tazuna's own wording, and ctrl-o opens them all (a
+            // provider's own rare " · " reads as well as a comma)
+            let shown = if open { commas(text) } else { commas(&readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string())) };
             vec![(
                 Line::from(vec![
                     Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint })),
                     // cut only where that saves room: "(+6 chars · click to show)" took 26 to hide 6 (design review 11)
                     Span::styled(if open || shown.chars().count() <= NOTICE_CHARS + 30 { shown } else {
-                        format!("{}… (+{} chars · {})", shown.chars().take(NOTICE_CHARS).collect::<String>(), shown.chars().count() - NOTICE_CHARS, if v.live { "click to show" } else { "e to expand" })
+                        format!("{}… (+{} chars, {})", shown.chars().take(NOTICE_CHARS).collect::<String>(), shown.chars().count() - NOTICE_CHARS, if v.live { "click to show" } else { "e to expand" })
                     }, st(if *error { th.err } else { th.dim })),
                 ]),
                 vec![Span::raw("  ")],
@@ -2606,7 +2621,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let mut out = vec![(
                 Line::from(vec![
                     Span::styled(if loud { "! " } else { "· " }, st(if loud { th.err } else { th.faint })),
-                    Span::styled(r.why.clone(), st(color).add_modifier(if loud { Modifier::BOLD } else { Modifier::empty() })),
+                    Span::styled(commas(&r.why), st(color).add_modifier(if loud { Modifier::BOLD } else { Modifier::empty() })),
                     Span::styled(format!("  {}", whole(&state)), st(color)),
                     Span::styled(if open { FOLD_OPEN } else { FOLD_SHUT }, st(th.faint)),
                 ]),
@@ -2649,7 +2664,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             // each new total over the second after it, as Claude Code's does
             let shown = if *live { s.thinking_shown(*tokens, v.clock_ms) } else { *tokens };
             if shown > 0 {
-                spans.push(Span::styled(format!(" · {}{shown} tok", if *exact { "" } else { "~" }), st(th.faint)));
+                spans.push(Span::styled(format!("   {}{shown} tok", if *exact { "" } else { "~" }), st(th.faint)));
             }
             vec![(Line::from(spans), vec![])]
         }
@@ -2727,11 +2742,11 @@ const VERIFY_FAIL_LINES: usize = 8;
 fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixed> {
     let (glyph, color, state) = match x.ok {
         _ if x.no_tests => ("·", th.faint, "no tests found".to_string()),
-        _ if x.timed_out => ("·", th.faint, format!("timed out after {:.0}s · not verified", x.secs)),
-        _ if x.cannot_run => ("·", th.faint, "could not run (command not found) · not verified".to_string()),
+        _ if x.timed_out => ("·", th.faint, format!("timed out after {:.0}s, not verified", x.secs)),
+        _ if x.cannot_run => ("·", th.faint, "could not run (command not found), not verified".to_string()),
         None => (spinner(v.clock_ms), th.accent, "running…".to_string()),
-        Some(true) => ("✓", th.ok, format!("passed · {}", tenths(x.secs))),
-        Some(false) => ("✗", th.err, format!("failed · {}", tenths(x.secs))),
+        Some(true) => ("✓", th.ok, format!("passed in {}", tenths(x.secs))),
+        Some(false) => ("✗", th.err, format!("failed in {}", tenths(x.secs))),
     };
     let round = if x.round > 1 { format!(" (round {})", x.round) } else { String::new() };
     let mut out = vec![(
@@ -2739,7 +2754,7 @@ fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixe
             Span::styled(format!("{glyph} "), st(color)),
             Span::styled("verify", st(th.ink2).add_modifier(Modifier::BOLD)),
             Span::styled(format!(" {}{round}", x.cmd), st(th.dim)),
-            Span::styled(format!("  · {state}"), st(th.faint)),
+            Span::styled(format!("   {state}"), st(th.faint)),
         ]),
         vec![Span::raw("         ")],
     )];
@@ -2769,7 +2784,7 @@ fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Ve
         (Line::from([vec![bar()], ink.collect()].concat()), cont)
     }).collect();
     if more > 0 {
-        out.push((Line::from(vec![bar(), Span::styled(format!("… {more} more lines · {fold_hint}"), st(th.faint))]), vec![bar()]));
+        out.push((Line::from(vec![bar(), Span::styled(format!("… {more} more lines, {fold_hint}"), st(th.faint))]), vec![bar()]));
     }
     out
 }
@@ -2804,10 +2819,10 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     if let Some((n, last)) = &t.sub {
         // a running subagent: its progress, not its whole transcript
         let last: String = last.chars().take(60).collect();
-        meta = if meta.is_empty() { format!("{} · {last}", whole(&format!("{n} steps"))) } else { format!("{meta} · {}", whole(&format!("{n} steps"))) };
+        meta = if meta.is_empty() { format!("{}   {last}", whole(&format!("{n} steps"))) } else { format!("{meta}   {}", whole(&format!("{n} steps"))) };
     }
     if let (true, Some(secs)) = (o.durations, t.secs()) {
-        meta.push_str(&format!(" · {}", tenths(secs)));
+        meta.push_str(&format!("   {}", tenths(secs)));
     }
     let gutter = || vec![Span::raw("    "), Span::styled(BAR, st(th.faint))];
     // closed, the call is one short summary (a subagent's whole prompt ran 25 rows, 2026-11-02); opened (a click, or
@@ -2822,7 +2837,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     }
     // the counts and time on the same row when it all fits, else on a row of their own under the summary (wrapped
     // straight after a long command they were hard to find)
-    let meta = if meta.is_empty() { String::new() } else { format!("  · {meta}") };
+    let meta = if meta.is_empty() { String::new() } else { format!("   {meta}") };
     let fits = 2 + name.width().max(6) + 1 + summary.width() + meta.width() <= width;
     let mut head = vec![
         Span::styled(format!("{glyph} "), st(gcolor)),
@@ -3329,13 +3344,13 @@ fn code_rows(text: &str, hang: usize, style: Style, th: &Theme, width: usize) ->
 
 /// A markdown table as the window draws it: a quiet header, one rule under it, the rows under each other with no grid
 /// and no blank row between them; a `---:` column stands to the right. Its columns are fitted to `width`: a column wider
-/// than its share wraps inside its cell. Too narrow for that, the rows read as "a · b · c". Until 0.1.193 a full grid of
+/// than its share wraps inside its cell. Too narrow for that, the rows read as "a   b   c". Until 0.1.193 a full grid of
 /// box lines with a rule between wrapped rows (design review 11, desktop/mockups/v8.html).
 fn table(rows: &[Vec<String>], right: &[bool], th: &Theme, width: usize) -> Vec<Prefixed> {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
     let room = width.saturating_sub(2 * n.saturating_sub(1));
     if n == 0 || room < 3 * n {
-        return rows.iter().map(|r| (Line::from(inline(&r.join(" · "), th)), vec![])).collect();
+        return rows.iter().map(|r| (Line::from(inline(&r.join("   "), th)), vec![])).collect();
     }
     let cell = |r: usize, c: usize| -> Vec<Span<'static>> {
         let spans = inline(rows[r].get(c).map_or("", String::as_str), th);
@@ -3422,6 +3437,10 @@ pub fn wrap(mut line: Line<'static>, width: usize, cont: &[Span<'static>]) -> Ve
         if w + ww + glued > width && w > start && !held {
             flush(&mut cur, &mut w, &mut start, &mut out);
         }
+        // a gap's spaces do not start a row (three-space gaps left one or two there, 2026-11-29)
+        if w == start && !out.is_empty() && word.trim().is_empty() {
+            continue;
+        }
         let word = word.replace(NBSP, " ");
         if ww > width.saturating_sub(w) {
             // longer than a whole row: split by character
@@ -3445,12 +3464,12 @@ pub fn wrap(mut line: Line<'static>, width: usize, cont: &[Span<'static>]) -> Ve
     out
 }
 
-/// `facts` after `head`, as many on a row as fit in `room` columns (each whole, " · " between two on one row).
+/// `facts` after `head`, as many on a row as fit in `room` columns (each whole, three spaces between two on one row).
 fn fact_rows(head: &str, facts: &[String], room: usize) -> Vec<String> {
     let mut rows = vec![head.to_string()];
     for f in facts.iter().map(|f| whole(f)) {
         let last = rows.last_mut().expect("one row at least");
-        let sep = if *last == head { " " } else { " · " };
+        let sep = if *last == head { " " } else { "   " };
         if last.width() + sep.width() + f.width() <= room {
             last.push_str(sep);
             last.push_str(&f);
@@ -3472,21 +3491,35 @@ fn whole(s: &str) -> String {
     s.replace(' ', "\u{a0}")
 }
 
+/// Text tazuna builds (a title, a provider's state), shown on one row: its " · " joins as the terminal's spacing (the
+/// user, 2026-11-27: middle dots read as AI slop). Its width stays, so columns hold. Not for a command, a message or a
+/// provider's own words, which are shown as they are, nor for text wrapped by words (`commas`).
+fn undot(t: &str) -> String {
+    t.replace(" · ", "   ")
+}
+
+/// The same for text wrapped by words: its joins as commas, as the window's unDot (a wrap keeps one space between words,
+/// so the spacing ran two parts together).
+fn commas(t: &str) -> String {
+    t.replace(" · ", ", ")
+}
+
 const REPLAY_KEYS: &str = "tab design · space pause · ←/→ speed · ↑/↓ scroll · e expand · q quit";
 
-/// As many whole key hints as fit in `room` columns, most used first; "/keys all" ends them when some are left out.
+/// As many whole key hints (apart by " · " in `keys`) as fit in `room` columns, most used first, shown apart by spacing;
+/// "/keys all" ends them when some are left out.
 fn fitted_keys(keys: &str, room: usize) -> String {
     let all: Vec<&str> = keys.split(" · ").collect();
     let mut shown: Vec<&str> = vec![];
     for (i, k) in all.iter().enumerate() {
-        let more = if i + 1 < all.len() { " · /keys all".width() } else { 0 };
+        let more = if i + 1 < all.len() { "   /keys all".width() } else { 0 };
         if shown.iter().map(|s| s.width() + 3).sum::<usize>() + k.width() + more > room {
             shown.push("/keys all");
-            return shown.join(" · ");
+            return shown.join("   ");
         }
         shown.push(k);
     }
-    shown.join(" · ")
+    shown.join("   ")
 }
 
 /// The composer row: typed text with a cursor in live mode, a placeholder and key hints otherwise.
@@ -3512,13 +3545,13 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
             tail.push(Span::styled(format!("  [{}]", v.vim), st(th.accent)));
         }
         if v.bg_running > 0 {
-            tail.push(Span::styled(format!("  [{} background · ctrl-b]", v.bg_running), st(th.accent)));
+            tail.push(Span::styled(format!("  [{} background, ctrl-b]", v.bg_running), st(th.accent)));
         }
         if v.cold > 0 {
             tail.push(Span::styled(format!("  [cache cold: the next message re-reads {} tokens]", human(v.cold)), st(th.warn)));
         }
         // the placeholder gives way first, whole: to the cold cache's count and to "shift-tab mode" (design review 14)
-        let used = 3 + usize::from(v.live) + Line::from(tail.clone()).width() + if v.live { "   shift-tab mode · /keys all".width() } else { 0 };
+        let used = 3 + usize::from(v.live) + Line::from(tail.clone()).width() + if v.live { "   shift-tab mode   /keys all".width() } else { 0 };
         if v.live {
             spans.push(Span::styled("▍", st(th.accent)));
         }
@@ -3530,7 +3563,7 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
             let used: usize = spans.iter().map(|s| s.content.width()).sum::<usize>() + 3;
             // two hints and the way to the rest: seven of them read as a manual in the message box (design review 4); no
             // "@ files", which the placeholder says
-            let keys = if v.live { fitted_keys("shift-tab mode · ctrl-v image · /keys all", (width as usize).saturating_sub(used)) } else { REPLAY_KEYS.to_string() };
+            let keys = if v.live { fitted_keys("shift-tab mode · ctrl-v image · /keys all", (width as usize).saturating_sub(used)) } else { undot(REPLAY_KEYS) };
             spans.push(Span::styled(format!("   {keys}"), st(th.faint)));
         }
     }
@@ -3648,7 +3681,7 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool) -> V
     keys.extend([key("n"), word(" decline")]);
     // with a draft in the box every key types (main.rs): the answers wait for it to be empty, said beside them, or on a row
     // of its own where it does not fit (it was cut at 80 columns beside "a always")
-    let empty_box = "   · answer with an empty box";
+    let empty_box = "   answer with an empty box";
     if typed && Line::from(keys.clone()).width() + empty_box.width() <= width as usize {
         keys.push(Span::styled(empty_box, st(th.faint)));
         out.push(Line::from(keys));
@@ -3678,7 +3711,7 @@ fn asking_parts(q: &str, width: u16) -> (String, Vec<String>, Vec<String>) {
             last.push_str(" …");
         }
     }
-    let reason = reason(note);
+    let reason = commas(&reason(note));
     (tool.to_string(), if reason.is_empty() { vec![] } else { wrap_words(&reason, room) }, rows)
 }
 
@@ -3826,7 +3859,7 @@ pub fn composer_step(v: &View, width: u16, down: bool) -> Option<usize> {
 /// 13); its dot went (design review 14: "● auto   ● ready" read as two lamps). `short`, where room is tight: full says "full".
 pub fn mode_pill(mode: &str, th: &Theme, short: bool) -> Vec<Span<'static>> {
     let (word, style) = match (mode, short) {
-        ("full", false) => (" full · never asks ".to_string(), st(th.warn).bg(lerp(th.bg, th.warn, 0.18))),
+        ("full", false) => (" full, never asks ".to_string(), st(th.warn).bg(lerp(th.bg, th.warn, 0.18))),
         ("full", true) => (" full ".to_string(), st(th.warn).bg(lerp(th.bg, th.warn, 0.18))),
         ("auto", _) => (" auto ".to_string(), st(th.ok)),
         _ => (format!(" {mode} "), st(th.accent)),
@@ -3971,7 +4004,7 @@ mod tests {
                     let rows = (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>();
                     let screen = rows.join("\n");
                     let strip = rows.last().unwrap();
-                    assert!(strip.contains(if paused { "Replay · Paused" } else { "Replay · Playing" }) && strip.contains("q quit"), "{width} {design:?}: {screen}");
+                    assert!(strip.contains(if paused { "Replay paused" } else { "Replay playing" }) && strip.contains("q quit"), "{width} {design:?}: {screen}");
                     assert!(!screen.contains("connecting") && !screen.contains(PLACEHOLDER), "{screen}");
                     if !initialized { assert!(!screen.contains("thinking"), "{screen}"); }
                     assert!(screen.contains("Offline recording"), "{screen}");
@@ -4213,14 +4246,14 @@ mod tests {
             (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>()
         };
         // 78 columns (the user's screen, 2026-11-01: a 70-column panel cut every price), 50 and 120: every price whole and
-        // in one column; "· fast" survives a cut label
+        // in one column; "fast" survives a cut label
         for w in [50u16, 78, 120] {
             let lines = draw(&p, w);
             let rows: Vec<&String> = lines.iter().filter(|l| l.contains("0.0387 / 0.194")).collect();
             assert_eq!(rows.len(), 4, "{w}: {lines:#?}");
             let at: Vec<usize> = rows.iter().map(|l| l[..l.find("0.0387 / 0.194").unwrap_or_else(|| panic!("{w}: price cut: {l}"))].chars().count()).collect();
             assert!(at.windows(2).all(|x| x[0] == x[1]), "{w}: {rows:?}");
-            assert!(rows[1].contains("· fast"), "{w}: {}", rows[1]);
+            assert!(rows[1].contains(", fast"), "{w}: {}", rows[1]);
             // the judge's score and AA's index as two numbers to the right, under their own heads; the runs are in the details
             let head = lines.iter().find(|l| l.contains("$/M in / out")).unwrap();
             assert!(head.contains("bench") && head.trim_end_matches(['│', ' ']).ends_with("AA"), "{w}: {head}");
@@ -4270,7 +4303,7 @@ mod tests {
         assert!(!text.contains("‹") && text.contains("← providers") && text.contains("enter chooses") && text.contains("esc closes") && text.contains("4 models"), "{text}");
         p.effort = Some(("deepseek-v4.1-flash-1017".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort · enter use · esc models", String::new()));
         let text = draw(&p, 120).join("\n");
-        assert!(text.contains("deepseek-v4.1-flash-1017 · effort") && text.contains("› max") && text.contains("  high") && text.contains("esc models"), "{text}");
+        assert!(text.contains("deepseek-v4.1-flash-1017   effort") && text.contains("› max") && text.contains("  high") && text.contains("esc models"), "{text}");
         // a Claude switch in a long conversation shows its price under the levels, and asks for a second enter
         p.effort = Some(("Opus 5.5".into(), vec!["medium".into(), "high".into()], 1, "enter again to switch · esc models",
             "Enter again to switch: the next message re-reads ~514k tokens without the cache (≈ $4.11 of plan usage).".into()));
@@ -4330,7 +4363,7 @@ mod tests {
         // 80 columns with 0.1.196's longest names: a state whole beside the longest name (it lost "trusted yet", review 11)
         let mut wide = LoginPanel { filter: String::new(), rows: vec![row("Alibaba Model Studio China", "key in this terminal only · not trusted yet"), row("DeepSeek", "logged in")],
             selected: 1, form: None };
-        assert!(draw(&wide, 80).join("\n").contains("Alibaba Model Studio China  key in this terminal only · not trusted yet"), "{}", draw(&wide, 80).join("\n"));
+        assert!(draw(&wide, 80).join("\n").contains("Alibaba Model Studio China  key in this terminal only   not trusted yet"), "{}", draw(&wide, 80).join("\n"));
         wide.rows[0].1 = "x".repeat(200);
         assert!(draw(&wide, 80).join("\n").contains("xxx…"), "longer still: cut with …");
         p.form = Some(LoginForm { name: "Mortera".into(), page: "https://mortera.cloud".into(), opened: true, place: "your Mortera dashboard".into(),
@@ -4409,7 +4442,7 @@ mod tests {
         assert!(closed[0].contains("explorer: Inspect load-secrets.sh retry impact") && closed[0].contains("▸") && !closed.concat().contains("fetch_secret"), "{closed:#?}");
         assert!(closed.len() <= 6, "{} rows: {closed:#?}", closed.len());
         assert_eq!((owners[0], owners.last().copied().flatten()), (Some(0), Some(1)));
-        assert!(closed.last().unwrap().starts_with("         · 1 line · 4.3 s"), "a long call's counts on a row of their own: {closed:#?}");
+        assert!(closed.last().unwrap().starts_with("         1 line   4.3 s"), "a long call's counts on a row of their own: {closed:#?}");
         v.open.insert(0);
         let (opened, _) = text(&v);
         assert!(opened.concat().contains("How is fetch_secret invoked") && opened.concat().contains("It runs sequentially") && opened[0].contains("▾"), "{opened:#?}");
@@ -4456,7 +4489,7 @@ mod tests {
         assert_eq!([1, 2, 3, 4, 5].map(Design::from_number), [Some(Design::Zen), Some(Design::Cockpit), Some(Design::Zen), Some(Design::Zen), None]);
         assert_eq!([1, 2, 3, 4].map(Design::gone), [Some("aurora"), None, None, Some("timeline")]);
         assert_eq!((Design::Zen.number(), Design::Cockpit.number(), Design::Zen.next(), Design::Cockpit.next()), (3, 2, Design::Cockpit, Design::Zen));
-        assert_eq!(Design::gone_note("timeline", "tab"), "timeline is gone: this is zen · tab: cockpit");
+        assert_eq!(Design::gone_note("timeline", "tab"), "timeline is gone: this is zen, tab for cockpit");
         // a saved 1 or 4: reading it (every start: --run, --help, the app-server) leaves the file, so the note waits for
         // a screen; a session or replay opening settles it to zen's 3, once
         let dir = std::env::temp_dir().join(format!("tazuna-design-{}", std::process::id()));
@@ -4500,16 +4533,16 @@ mod tests {
             apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": reason, "profile": profile}), 0.0);
             start_facts(&s, 100)
         };
-        assert_eq!(facts("lean", "tiny repo, 3 tracked files"), "lean profile · 3 tracked files · /keys for every key");
-        assert_eq!(facts("repo", "4150 tracked files; repo config: CLAUDE.md"), "repo profile · 4150 tracked files · /keys for every key");
-        assert_eq!(facts("chat", "not a git repo; no repo config; not in a project: chat (/profile repo for the coding agent)"), "chat · /keys for every key");
+        assert_eq!(facts("lean", "tiny repo, 3 tracked files"), "lean profile   3 tracked files   /keys for every key");
+        assert_eq!(facts("repo", "4150 tracked files; repo config: CLAUDE.md"), "repo profile   4150 tracked files   /keys for every key");
+        assert_eq!(facts("chat", "not a git repo; no repo config; not in a project: chat (/profile repo for the coding agent)"), "chat   /keys for every key");
         // narrow: whole facts go, the file count first, then the profile; the keys' hint is cut last
         let mut s = Session::new("", "medium");
         apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 3 tracked files", "profile": "lean"}), 0.0);
         assert_eq!([start_facts(&s, 52), start_facts(&s, 50), start_facts(&s, 21), start_facts(&s, 10)],
-            ["lean profile · 3 tracked files · /keys for every key", "lean profile · /keys for every key", "/keys for every key", "/keys for…"]);
+            ["lean profile   3 tracked files   /keys for every key", "lean profile   /keys for every key", "/keys for every key", "/keys for…"]);
         let rows = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 60, 20).0);
-        assert!(rows.iter().any(|r| r.trim() == "lean profile · /keys for every key"), "the welcome at 60 columns: {rows:#?}");
+        assert!(rows.iter().any(|r| r.trim() == "lean profile   /keys for every key"), "the welcome at 60 columns: {rows:#?}");
     }
 
     #[test]
@@ -4594,11 +4627,11 @@ mod tests {
     fn the_session_picker_lists_and_marks_the_selected_one() {
         let s = Session::new("", "medium");
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
-        v.sessions = Some(SessionsPanel { rows: vec!["8m ago · 2 messages · review PR 1370  (4cb8a388)".into(), "2h ago · 5 messages · fix the login  (aa11bb22)".into()], selected: 1 });
+        v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1 });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         term.draw(|f| { draw(f, &s, &v); }).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(text.contains("┌ resume a conversation ─") && text.contains(" 2/2 ─┐") && text.contains("  8m ago · 2 messages · review PR 1370") && text.contains("› 2h ago · 5 messages · fix the login")
+        assert!(text.contains("┌ resume a conversation ─") && text.contains(" 2/2 ─┐") && text.contains("  8m ago   2 messages   review PR 1370") && text.contains("› 2h ago   5 messages   fix the login")
             && text.contains("↑↓ move   enter opens   esc closes"), "{text}");
     }
 
@@ -4612,9 +4645,9 @@ mod tests {
         let (lines, last, owners) = transcript(&s, &v, Design::Cockpit.theme(), &cockpit::OPTS, 100);
         let text: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect()).collect();
         assert!(text[1].contains("waiting on 2 background tasks"), "{text:#?}");
-        assert_eq!(text[2], "  explorer · Tick workflows loss window check · 1m 12s · 21.1k tokens · 3 tool calls");
+        assert_eq!(text[2], "  explorer   Tick workflows loss window check   1m 12s   21.1k tokens   3 tool calls");
         assert_eq!(text[3], "    └ Running Show Ledger tick workflow");
-        assert_eq!(text[4], "  bash · Tick workflows loss window check · 12s");
+        assert_eq!(text[4], "  bash   Tick workflows loss window check   12s");
         // a click on a task's rows opens it: they belong to the task, not to a block
         assert_eq!(&owners[owners.len() - 4..], [None, Some(TASK_ROW), Some(TASK_ROW), Some(TASK_ROW + 1)]);
         assert_eq!((last.0, owners[..owners.len() - 4].iter().all(Option::is_none)), (0, true));
@@ -4664,8 +4697,8 @@ mod tests {
 
     #[test]
     fn key_hints_fit_whole_and_point_to_the_rest() {
-        assert_eq!(fitted_keys("a · bb · cc", 100), "a · bb · cc");
-        assert_eq!(fitted_keys("a · bb · cc", 16), "a · /keys all", "never a hint cut in half");
+        assert_eq!(fitted_keys("a · bb · cc", 100), "a   bb   cc");
+        assert_eq!(fitted_keys("a · bb · cc", 16), "a   /keys all", "never a hint cut in half");
         let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let line: String = composer_line(&v, Design::Cockpit.theme(), "›", PLACEHOLDER, 90).spans.iter().map(|s| s.content.to_string()).collect();
         assert!(line.width() <= 90 && line.ends_with("/keys all"), "{line}");
@@ -4832,7 +4865,7 @@ mod tests {
         };
         let (side, areas) = render(&s, &v, 120, 44);
         assert!(side.contains("×14") && side.contains("30.7m") && side.contains("avg 2.2m"), "{side}");
-        assert!(side.contains("2.0k") && side.contains("out per call · #"), "an axis label and the caption: {side}");
+        assert!(side.contains("2.0k") && side.contains("out per call   #"), "an axis label and the caption: {side}");
         assert_eq!(areas.tool_rows.len(), 1);
         let (rect, first) = areas.bars.unwrap();
         v.hover_call = Some(first + 2);
@@ -4847,7 +4880,7 @@ mod tests {
                 assert!(text.contains("1200 t/s writing") && text.contains("1043 end to end") && text.contains("1.5 s to first token"), "all pace metrics must fit the fixed rail at {width}×{height}, live={live}: {side}");
                 let chart = areas.bars.unwrap().0;
                 assert!(chart.height >= 2, "keep both the upper value and zero axis labels at {width}×{height}, live={live}: {side}");
-                assert!(side.contains("out per call · #"), "keep the chart caption: {side}");
+                assert!(side.contains("out per call   #"), "keep the chart caption: {side}");
             }
         }
         // The real live case had three tool types. A replay/single-tool fixture left enough rail space and hid the bug.
@@ -4868,7 +4901,7 @@ mod tests {
             v.cursor = input.len();
             let (side, areas) = render(&s, &v, 120, 34);
             let text = side.lines().map(|l| l.trim_matches(['│', ' '])).collect::<Vec<_>>().join(" ");
-            assert!(areas.bars.unwrap().0.height >= 2 && side.contains("out per call · #") && text.contains("1.5 s to first token"), "keep both axes, caption and pace with an extra composer row: {side}");
+            assert!(areas.bars.unwrap().0.height >= 2 && side.contains("out per call   #") && text.contains("1.5 s to first token"), "keep both axes, caption and pace with an extra composer row: {side}");
         }
         v.input.clear();
         v.cursor = 0;
@@ -4906,7 +4939,7 @@ mod tests {
         v.clock_ms = 5000.0;
         assert_eq!(activity(&s, &v, th), (spinner(5000.0), "retrying in 6 s".to_string(), th.err));
         let screen = render(&s, &v);
-        assert!(screen.contains("! the provider is rate limiting this model  try 2 failed") && screen.contains("trying again in 6 s · esc stops"), "{screen}");
+        assert!(screen.contains("! the provider is rate limiting this model  try 2 failed") && screen.contains("trying again in 6 s   esc stops"), "{screen}");
         assert!(!screen.contains("Rate limit reached") && screen.contains("edit ×1   ✓"), "{screen}");
         v.expand_all = true;
         assert!(render(&s, &v).contains("HTTP 429: Rate limit reached (rate_limit_error)"), "opened: the provider's own words");
@@ -4960,12 +4993,12 @@ mod tests {
         on(&mut w, serde_json::json!({"type": "stream_event", "event": {"type": "message_start"}}), 1_500.0);
         (v.input, v.hints, v.cursor, v.expand_all, v.clock_ms) = (String::new(), vec![], 0, false, 13_000.0);
         let screen = render(&w, &v);
-        assert!(screen.contains("Working  12 s · thinking") && screen.contains(" working · esc stops"), "{screen}");
+        assert!(screen.contains("Working  12 s   thinking") && screen.contains(" working   esc stops"), "{screen}");
         (v.input, v.cursor) = ("half a thought".into(), 14);
         let screen = render(&w, &v);
-        assert!(screen.contains("working · esc clears the draft") && !screen.contains("esc stops"), "{screen}");
+        assert!(screen.contains("working   esc clears the draft") && !screen.contains("esc stops"), "{screen}");
         v.vim = "INSERT";
-        assert!(!render(&w, &v).contains("· esc"), "vim's esc changes mode");
+        assert!(!render(&w, &v).contains("esc stops") && !render(&w, &v).contains("esc clears"), "vim's esc changes mode");
     }
 
     /// The review of design review 11's fixes: the question pinned to the wrong one of two calls, a plan's call as raw
@@ -5226,8 +5259,8 @@ mod tests {
         let text = |n: &crate::versions::News| news_lines(n, th).iter().map(|(l, _)| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>();
         let items = |k: usize| (0..k).map(|i| (format!("0.1.{}", 199 - i), format!("change {i}"))).collect();
         let five = text(&crate::versions::News { from: "0.1.194".into(), to: "0.1.199".into(), items: items(5) });
-        assert_eq!(five, ["↑ updated to 0.1.199  from 0.1.194 · 5 versions", "  0.1.199  change 0", "  0.1.198  change 1", "  0.1.197  change 2",
-            "  and 2 more · /changelog has them all"]);
+        assert_eq!(five, ["↑ updated to 0.1.199  from 0.1.194, 5 versions", "  0.1.199  change 0", "  0.1.198  change 1", "  0.1.197  change 2",
+            "  and 2 more: /changelog has them all"]);
         let one = text(&crate::versions::News { from: "0.1.198".into(), to: "0.1.199".into(), items: items(1) });
         assert_eq!(one, ["↑ updated to 0.1.199  from 0.1.198", "  0.1.199  change 0", "  /changelog has every note"]);
     }
@@ -5288,7 +5321,7 @@ mod tests {
         let p = (1..=20).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n\n");
         let text = |open| prompt_lines(&p, th, open, 80, true).iter().map(|(l, _)| l.to_string()).collect::<Vec<_>>().join("\n");
         let closed = text(false);
-        assert!(closed.contains("more lines · click to show") && !closed.contains("line 20"), "{closed}");
+        assert!(closed.contains("more lines, click to show") && !closed.contains("line 20"), "{closed}");
         let opened = text(true);
         assert!(opened.contains("line 20") && !opened.contains("more lines"), "{opened}");
         let replay = prompt_lines(&p, th, false, 80, false).iter().map(|(l, _)| l.to_string()).collect::<String>();
@@ -5346,7 +5379,7 @@ mod tests {
                 let rows = rows_of(&b);
                 let screen = rows.join("\n");
                 let y = rows.iter().position(|r| r.contains("Working")).unwrap_or_else(|| panic!("{design:?} {w}: {screen}"));
-                assert!(rows[y].contains("手  Working  12 s · ↓ 1.2k tokens ·") && rows[y + 1].trim_matches([' ', '│']).starts_with("editing src/components/settings/appearance.rs"),
+                assert!(rows[y].contains("手  Working  12 s   ↓ 1.2k tokens") && rows[y + 1].trim_matches([' ', '│']).starts_with("editing src/components/settings/appearance.rs"),
                     "{design:?} {w}: the facts whole, the row broken between them: {screen}");
                 let (x, yy) = (rows[y].chars().position(|c| c == 'W').unwrap() as u16, y as u16);
                 let lit = |b: &ratatui::buffer::Buffer| (0..7u16).filter(|i| b[(x + i, yy)].fg == th.accent).collect::<Vec<_>>();
@@ -5356,7 +5389,7 @@ mod tests {
                 assert!(b[(mark, yy)].symbol() == "手" && b[(mark, yy)].fg != at(13_280.0)[(mark, yy)].fg, "{design:?} {w}: the mark pulses");
                 if design == Design::Zen {
                     let status = rows.iter().rev().find(|r| !r.trim().is_empty()).unwrap();
-                    assert!(status.contains(" working · esc stops") && !status.contains("12 s"), "{w}: the status in short: {status}");
+                    assert!(status.contains(" working   esc stops") && !status.contains("12 s"), "{w}: the status in short: {status}");
                 }
                 let asked = View { design, clock_ms: 12_480.0, asking: Some("edit: src/components/settings/appearance.rs".into()), ..live_view() };
                 assert!(!rows_of(&frame(&s, &asked, w, h).0).concat().contains("Working"), "a question speaks for itself");
@@ -5482,7 +5515,7 @@ mod tests {
         for design in [Design::Zen, Design::Cockpit] {
             for (w, h) in [(80u16, 24u16), (60, 20)] {
                 for (mode, word, colour, ground) in [("auto", " auto ", th.ok, None), ("ask", " ask ", th.accent, None), ("plan", " plan ", th.accent, None),
-                    ("full", " full · never asks ", th.warn, Some(lerp(th.bg, th.warn, 0.18)))] {
+                    ("full", " full, never asks ", th.warn, Some(lerp(th.bg, th.warn, 0.18)))] {
                     let (b, _) = frame(&s, &View { design, mode: mode.into(), ..live_view() }, w, h);
                     let rows = rows_of(&b);
                     let screen = rows.join("\n");
@@ -5499,7 +5532,7 @@ mod tests {
         let mut busy = Session::new("", "medium");
         apply(&mut busy, serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
         let typed = "a follow up typed while it works";
-        for (session, w, mode, shown, gone) in [(&busy, 60u16, "auto", " auto ", "●"), (&busy, 60, "full", " full ", "never asks"), (&s, 60, "auto", " auto ", "●"), (&busy, 100, "full", " full · never asks ", "●")] {
+        for (session, w, mode, shown, gone) in [(&busy, 60u16, "auto", " auto ", "●"), (&busy, 60, "full", " full ", "never asks"), (&s, 60, "auto", " auto ", "●"), (&busy, 100, "full", " full, never asks ", "●")] {
             let v = View { design: Design::Zen, input: typed.into(), cursor: typed.len(), mode: mode.into(), ..live_view() };
             let rows = rows_of(&frame(session, &v, w, 20).0);
             let status = rows.iter().rev().find(|r| r.contains("working") || r.contains("ready")).unwrap();
@@ -5568,14 +5601,14 @@ mod tests {
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
         let git = [Changed { path: "main.rs".into(), added: 2, removed: 1, diff: None }];
-        assert_eq!(recap(&s, &git).as_deref(), Some("手 tazuna · 3 turns · 2 files changed +5 −1 · $0.03 + $0.03 on Claude plan · 4 min"));
+        assert_eq!(recap(&s, &git).as_deref(), Some("手 tazuna   3 turns   2 files changed +5 −1   $0.03 + $0.03 on Claude plan   4 min"));
         let mut unknown = Session::new("", "medium");
         unknown.blocks.push(run(5.0, None, false, vec![]));
-        assert_eq!(recap(&unknown, &[]).as_deref(), Some("手 tazuna · 1 turn · cost not known · 5 s"));
+        assert_eq!(recap(&unknown, &[]).as_deref(), Some("手 tazuna   1 turn   cost not known   5 s"));
         let mut one = Session::new("", "medium");
         apply(&mut one, serde_json::json!({"type": "harness_user", "text": "hi"}), 0.0);
         apply(&mut one, serde_json::json!({"type": "result", "subtype": "success", "duration_ms": 2_000, "total_cost_usd": 0.0}), 1.0);
-        assert_eq!(recap(&one, &[]).as_deref(), Some("手 tazuna · 1 turn · $0 · 2 s"));
+        assert_eq!(recap(&one, &[]).as_deref(), Some("手 tazuna   1 turn   $0   2 s"));
     }
 
     /// A plan's own loop is named in the money (the user, 2026-11-25): "plan" once whatever the name, the recap says whose
@@ -5589,12 +5622,12 @@ mod tests {
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
         s.blocks.push(run(0.05, Some("Mistral Vibe"), Some((0.3, 0.007, 1.2))));
-        assert_eq!(recap(&s, &[]).as_deref(), Some("手 tazuna · 1 turn · $0.05 on Mistral Vibe plan · 1 min"));
+        assert_eq!(recap(&s, &[]).as_deref(), Some("手 tazuna   1 turn   $0.05 on Mistral Vibe plan   1 min"));
         s.blocks.push(run(0.4, None, Some((4.0, 0.4, 20.0))));
-        assert_eq!(recap(&s, &[]).as_deref(), Some("手 tazuna · 2 turns · $0.45 on plans · 2 min"));
+        assert_eq!(recap(&s, &[]).as_deref(), Some("手 tazuna   2 turns   $0.45 on plans   2 min"));
         let mut k = Session::new("", "medium");
         k.blocks.push(run(0.0, Some("Kimi Code"), None));
-        assert_eq!(recap(&k, &[]).as_deref(), Some("手 tazuna · 1 turn · on Kimi Code plan · 1 min"));
+        assert_eq!(recap(&k, &[]).as_deref(), Some("手 tazuna   1 turn   on Kimi Code plan   1 min"));
         // its answer line, drawn
         let mut a = Session::new("", "medium");
         apply(&mut a, serde_json::json!({"type": "system", "subtype": "init", "model": "kimi-k3", "price_per_m": [0, 0, 0], "provider": "Kimi Code", "plan": true}), 0.0);
@@ -5669,5 +5702,181 @@ mod tests {
             let canvas = buf[(colours.len() as u16, 0)].bg;
             assert!(got.iter().all(|c| *c != canvas) && buf[(0, 0)].fg != Color::Rgb(0, 0, 0), "light {light}: each apart from the canvas {canvas:?}");
         }
+    }
+
+    /// Design review 14, D10: cockpit pins a question that waits over the stream while its step is out of view, the call
+    /// beside it and the answers under it (with a draft in the box, what that box says); its step in view, no pin; answered,
+    /// the pin goes and the stream has its rows back. Zen folds those calls into one line with the asked call under it: its
+    /// step stays at the live end, and no pin. No middle dot on either screen (the user, 2026-11-27).
+    #[test]
+    fn cockpit_pins_a_waiting_question_over_a_long_stream() {
+        let mut s = Session::new("", "medium");
+        apply(&mut s, serde_json::json!({"type": "harness_user", "text": "Run the migration and update the tests."}), 0.0);
+        let mut calls = vec![serde_json::json!({"type": "tool_use", "id": "c0", "name": "Bash", "input": {"command": "psql -f migrate.sql"}})];
+        calls.extend((1..=30).map(|i| serde_json::json!({"type": "tool_use", "id": format!("c{i}"), "name": "Read", "input": {"file_path": format!("src/db/m{i}.ts")}})));
+        apply(&mut s, serde_json::json!({"type": "assistant", "message": {"content": calls}}), 1_000.0);
+        for i in 1..=30 {
+            apply(&mut s, serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": format!("c{i}"), "content": "ok"}]}}), 1_000.0 + i as f64);
+        }
+        let asked = View { asking: Some("Bash: psql -f migrate.sql  (always = this command)".into()), ..live_view() };
+        let th = Design::Cockpit.theme();
+        // the step in view: no pin, the step and the box at the bottom say it
+        let mut few = Session::new("", "medium");
+        apply(&mut few, serde_json::json!({"type": "harness_user", "text": "Run the migration."}), 0.0);
+        apply(&mut few, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c0", "name": "Bash", "input": {"command": "psql -f migrate.sql"}}]}}), 1_000.0);
+        let screen = rows_of(&frame(&few, &asked, 120, 34).0).join("\n");
+        assert!(screen.contains("waits for your answer") && !screen.contains("Allow this command?  psql"), "{screen}");
+        for (w, h) in [(120u16, 34u16), (80, 24)] {
+            let (b, area) = frame(&s, &asked, w, h);
+            let rows = rows_of(&b);
+            let screen = rows.join("\n");
+            let y = rows.iter().position(|r| r.contains("? Allow this command?  psql -f migrate.sql")).unwrap_or_else(|| panic!("{w}: {screen}"));
+            assert!(rows[y + 1].contains("y allow   a always   n decline") && y + 3 == area.y as usize, "{w}: the pin over the stream: {screen}");
+            let corner = rows[y - 1].chars().position(|c| c == '╭').unwrap() as u16;
+            assert_eq!(b[(corner, y as u16 - 1)].fg, th.warn, "{w}: its box in the question's colour");
+            assert!(!screen.contains("waits for your answer") && !screen.contains('·'), "{w}: its step scrolled out of the stream: {screen}");
+            let typed = View { input: "and then".into(), cursor: 8, asking: asked.asking.clone(), ..live_view() };
+            let rows = rows_of(&frame(&s, &typed, w, h).0);
+            let y = rows.iter().position(|r| r.contains("Allow this command?  psql")).unwrap();
+            assert!(rows[y + 1].contains("   answer with an empty box") && !rows[y + 1].contains("allow"), "{w}: every key types: {}", rows.join("\n"));
+            let zen = rows_of(&frame(&s, &View { design: Design::Zen, asking: asked.asking.clone(), ..live_view() }, w, h).0).join("\n");
+            assert!(zen.contains("waits for your answer") && zen.contains("ran 30 tools") && !zen.contains("Allow this command?  psql") && !zen.contains('·'), "{w}: zen keeps its step in sight: {zen}");
+        }
+        // a short terminal keeps three rows of the stream: no pin, the box at the bottom still asks
+        let short = rows_of(&frame(&s, &asked, 80, 12).0).join("\n");
+        assert!(!short.contains("Allow this command?  psql") && short.contains("y allow"), "{short}");
+        // the exact limit at 80 columns: 15 rows leave the stream seven, the pin and three under it; 14 rows, no pin
+        let pin_at = |h: u16| rows_of(&frame(&s, &asked, 80, h).0).iter().any(|r| r.contains("Allow this command?  psql"));
+        assert!(pin_at(15) && !pin_at(14), "the pin leaves the stream three rows at least");
+        // scrolled up to the step: in view, no pin; scrolled back down it went out of view: the pin again
+        let up = rows_of(&frame(&s, &View { scroll: 100, asking: asked.asking.clone(), ..live_view() }, 120, 34).0).join("\n");
+        assert!(up.contains("waits for your answer") && !up.contains("Allow this command?  psql"), "{up}");
+        let part = rows_of(&frame(&s, &View { scroll: 3, asking: asked.asking.clone(), ..live_view() }, 120, 34).0).join("\n");
+        assert!(!part.contains("waits for your answer") && part.contains("Allow this command?  psql"), "{part}");
+        // an overlay opens over the stream and the pin: at 80x18 ctrl-b's tasks covered the header and the box
+        let tasks = View { tasks: Some(TasksPanel { rows: vec![], selected: 0 }), asking: asked.asking.clone(), ..live_view() };
+        let rows = rows_of(&frame(&s, &tasks, 80, 18).0);
+        assert!(rows[0].contains("tazuna") && rows.iter().any(|r| r.contains("background tasks")) && rows.iter().any(|r| r.contains("y allow")), "{}", rows.join("\n"));
+        // an edit asked about, its diff longer than the stream: the diff's rows in view, the question not, so the pin
+        let mut edit = Session::new("", "medium");
+        apply(&mut edit, serde_json::json!({"type": "harness_user", "text": "Rewrite the config."}), 0.0);
+        let new: String = (1..=60).map(|i| format!("line {i}\n")).collect();
+        apply(&mut edit, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "e1", "name": "edit", "input": {"path": "config.toml", "old": "x", "new": new}}]}}), 1_000.0);
+        let rows = rows_of(&frame(&edit, &View { asking: Some("edit: config.toml".into()), open: [1].into(), ..live_view() }, 120, 34).0).join("\n");
+        assert!(rows.contains("line 60") && !rows.contains("waits for your answer") && rows.contains("Allow this edit?  config.toml"), "{rows}");
+        apply(&mut s, serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c0", "content": "ALTER TABLE"}]}}), 2_000.0);
+        let (b, area) = frame(&s, &live_view(), 120, 34);
+        assert!(!rows_of(&b).concat().contains("Allow this command?") && area.y == 2, "answered: the stream from the panel's top");
+    }
+
+    /// Design review 14, D11: zen's one row says the share of the session's input read from the cache after the cost, in
+    /// the row's quiet colour ("87% cached", as the window says it); it is the first part to go where the row is short (the
+    /// plan stays on the row), and there is none before anything is read from a cache.
+    #[test]
+    fn zen_says_the_cache_share_after_the_cost() {
+        let mut s = Session::new("", "medium");
+        s.model = "claude-opus-5-5".into();
+        s.usage = crate::session::Usage { input: 300, cache_write: 1_000, cache_read: 8_700, output: 500 };
+        let v = View { design: Design::Zen, ..live_view() };
+        let top = |s: &Session, w: u16| frame(s, &v, w, 24).0;
+        let b = top(&s, 100);
+        let row = &rows_of(&b)[0];
+        let at = row.find(&format!("{}   87% cached", cost_str(&s))).unwrap_or_else(|| panic!("{row}"));
+        let x = (row[..at].chars().count() + cost_str(&s).chars().count() + 3) as u16;
+        assert_eq!((b[(x, 0)].symbol(), b[(x, 0)].fg), ("8", Design::Zen.theme().dim), "{row}");
+        let row = &rows_of(&top(&s, 40))[0];
+        assert!(row.contains(&cost_str(&s)) && row.contains("Opus") && !row.contains("cached"), "narrow: the share goes first: {row}");
+        s.limits = Some((1.0, 33.0));
+        let rows = rows_of(&top(&s, 100));
+        assert!(rows[0].contains("87% cached   Claude 5h 1%  wk 33%"), "{}", rows[0]);
+        let rows = rows_of(&top(&s, 66));
+        assert!(rows[0].contains("wk 33%") && !rows[0].contains("cached") && rows[1].trim().is_empty(), "the share goes before the plan wraps: {rows:#?}");
+        // the plan wrapped under the row (52 to 60 columns here): no share on the row above it either
+        for w in 56..=60 {
+            let rows = rows_of(&top(&s, w));
+            assert!(rows[1].contains("wk 33%") && !rows[0].contains("cached") && !rows[1].contains("cached"), "{w}: {rows:#?}");
+        }
+        // 100 only when all of it was read from the cache, else at most 99, and at least 1 (the window's pct1)
+        s.limits = None;
+        for (input, read, want) in [(40, 9_960, "99% cached"), (0, 5_000, "100% cached"), (100_000, 10, "1% cached")] {
+            s.usage = crate::session::Usage { input, cache_read: read, ..Default::default() };
+            assert!(rows_of(&top(&s, 100))[0].contains(want), "{want}: {}", rows_of(&top(&s, 100))[0]);
+        }
+        for usage in [crate::session::Usage::default(), crate::session::Usage { input: 5_000, output: 100, ..Default::default() }] {
+            s.usage = usage;
+            assert!(!rows_of(&top(&s, 100))[0].contains("cached"), "nothing read from a cache: no share");
+        }
+    }
+
+    /// No middle dot joining tazuna's own text (the user, 2026-11-27): one row says its joins with spacing, wrapped text
+    /// with commas (a wrap keeps one space between words), the provider pane its reasons a line each, a notice commas
+    /// opened or closed; a command and a message stay as they came. A gap's spaces never start a wrapped row. (A notice's
+    /// "·" bullet is a mark.)
+    #[test]
+    fn tazunas_own_text_has_no_middle_dot_and_verbatim_text_stays() {
+        let th = Design::Cockpit.theme();
+        let screen = |w: u16, h: u16, draw: &dyn Fn(&mut Frame)| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            term.draw(|f| draw(f)).unwrap();
+            rows_of(term.backend().buffer())
+        };
+        // a tool's calls: the title spaced, the command as it ran
+        let p = ListPanel { title: "bash ×1 · 0.4 s in all · 0.4 s a call · longest 0.4 s".into(), head: String::new(), rows: vec![("  1    0.4 s  ✓  echo 'a · b'".into(), Tone::Plain)],
+            scroll: 0, links: vec![None], link_from: 17, hscroll: 0, details: vec![Some("echo 'a · b'".into())], open: [0].into(), pending: false };
+        let rows = screen(100, 12, &|f| { draw_list(f, &p, th, 0.0, f.area()); });
+        assert!(rows[0].contains("0.4 s in all   0.4 s a call") && !rows[0].contains('·') && rows.iter().filter(|r| r.contains("echo 'a · b'")).count() == 2, "{}", rows.join("\n"));
+        // /login: a provider's note wrapped with commas
+        let p = LoginPanel { filter: String::new(), rows: vec![("Kimi".into(), "not logged in".into(), "its terms bar other harnesses · use at your own risk".into())], selected: 0, form: None };
+        let rows = screen(60, 20, &|f| draw_login(f, &p, th, f.area())).join("\n");
+        assert!(rows.contains("its terms bar other harnesses, use at your own risk") && !rows.contains('·'), "{rows}");
+        // a question's reason, wrapped with commas
+        let text: Vec<String> = asking_rows("bash: ls  (once only: outside the project · the agent asked twice)", th, 98, false, false).iter().map(|l| l.to_string()).collect();
+        assert_eq!(text[1], "   outside the project, the agent asked twice");
+        // /model: the details with commas, the effort step's label too, the provider's reasons a line each
+        let row = ModelRow { label: "deepseek-v4.1-flash-1017 · fast".into(), provider: String::new(), place: "SubRouter · kriora".into(), price: "0.0387 / 0.194".into(),
+            note: "cached 81% · checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(), state: 0, current: false, stale: false, why: String::new() };
+        let mut p = ModelsPanel { rows: vec![row], selected: 0, filter: String::new(), groups: vec![("All models".into(), 1, true, String::new()), ("SubRouter".into(), 1, true, String::new())],
+            group: 1, in_models: true, effort: None };
+        let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
+        assert!(text.contains("deepseek-v4.1-flash-1017, fast, $0.0387 / $0.194 per M tokens (in / out), bench 6.8 (308), AA 32") && text.contains("SubRouter, kriora")
+            && text.contains("cached 81%, checked today") && !text.contains('·'), "{text}");
+        p.effort = Some(("deepseek-v4.1-flash-1017 · fast".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort · enter use · esc models", String::new()));
+        let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
+        assert!(text.contains("deepseek-v4.1-flash-1017, fast   effort") && !text.contains('·'), "{text}");
+        (p.effort, p.in_models, p.groups[1]) = (None, false, ("Kimi".into(), 1, false, "no KIMI_API_KEY in this terminal · its terms bar other harnesses".into()));
+        let rows = screen(120, 30, &|f| draw_models(f, &p, th, f.area()));
+        let at = rows.iter().position(|r| r.contains("no KIMI_API_KEY in this terminal")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
+        assert!(rows[at + 1].contains("its terms bar other harnesses") && !rows.concat().contains('·'), "{}", rows.join("\n"));
+        // a notice: closed with commas, opened as it came
+        let mut s = Session::new("", "medium");
+        apply(&mut s, serde_json::json!({"type": "harness_info", "text": "route: on · general questions inside a project are answered as a chat"}), 0.0);
+        let closed = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 100, 12).0).join("\n");
+        assert!(closed.contains("· route: on, general questions") && !closed.contains("on · general"), "the bullet, no joiner: {closed}");
+        let opened = rows_of(&frame(&s, &View { design: Design::Zen, open: [0].into(), ..live_view() }, 100, 12).0).join("\n");
+        assert!(opened.contains("route: on, general questions") && !opened.contains("on · general"), "{opened}");
+        // a gap's spaces do not start the next row, whether the word before it ends one column short of the edge or at it
+        let rows: Vec<String> = wrap(Line::from("aaaa   bbbb"), 5, &[]).iter().map(|l| l.to_string()).collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1], "bbbb", "{rows:?}");
+        let rows: Vec<String> = wrap(Line::from("· route: on   general questions"), 11, &[Span::raw("  ")]).iter().map(|l| l.to_string()).collect();
+        assert!(rows.iter().skip(1).all(|r| !r.starts_with("   ")), "{rows:?}");
+    }
+
+    /// Cockpit's context panel in its 38 columns: each row whole, joined by spacing, with no middle dot (2026-11-29: "expired
+    /// (5m) · next re-reads 120.0k" ran past the panel's edge).
+    #[test]
+    fn the_context_panel_fits_its_column() {
+        use crate::session::Usage;
+        let mut s = Session::new("", "medium");
+        s.model = "claude-opus-5-5".into();
+        s.usage = Usage { input: 1_200, cache_write: 9_500, cache_read: 71_000, output: 0 };
+        s.turn_usage = vec![Usage { input: 100, cache_write: 60_000, ..Default::default() }, Usage { input: 100, cache_write: 50_000, cache_read: 10_000, output: 0 },
+            Usage { input: 100, cache_write: 2_000, cache_read: 58_000, output: 0 }];
+        (s.context, s.context_window, s.cache_ttl_ms, s.last_call_ms) = (120_000, Some(200_000), Some(300_000.0), Some(0.0));
+        let rows = rows_of(&frame(&s, &View { clock_ms: 400_000.0, ..live_view() }, 120, 34).0);
+        for want in ["cache read  71.0k 87%   last 97%", "cache write 9.5k   1 miss", "cache (5m)  cold, re-reads 120.0k  │"] {
+            assert!(rows.iter().any(|r| r.contains(want)), "{want}: {}", rows.join("\n"));
+        }
+        assert!(!rows.concat().contains('·'), "{}", rows.join("\n"));
     }
 }

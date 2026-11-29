@@ -26,6 +26,18 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         right.push(gap());
         right.append(&mut extra);
     }
+    // after the cost, the share of this session's input read from the cache, as the window says it (design review 14,
+    // D11): 100 only when all of it was, else at most 99 and at least 1 (types.ts pct1). The first part to go where the
+    // row is short, before the plan wraps under it, and gone while the plan is under it. None before anything is read
+    // from a cache: no input yet, or a provider that reports no cache.
+    let u = &s.usage;
+    if u.cache_read > 0 && (one_row || extra.is_empty()) {
+        let pct = if u.cache_read >= u.total_in() { 100 } else { ((u.cache_hit() * 100.0).round() as u64).clamp(1, 99) };
+        let cached = [gap(), Span::styled(format!("{pct}% cached"), st(th.dim))];
+        if Line::from([right.clone(), cached.to_vec()].concat()).width() + "tazuna".len() + 4 <= w as usize {
+            right.splice(4..4, cached);
+        }
+    }
     if !v.live {
         let [top, under, metadata, _, body, footer] = Layout::vertical([
             Constraint::Length(1), Constraint::Length(u16::from(!one_row && !extra.is_empty())),
@@ -59,7 +71,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let shift = u16::from(col.x > full.x);
     let rest = [said, vec![
         Span::styled(if v.live { String::new() } else { format!("   {}", play_str(v, "paused")) }, st(th.faint)),
-        Span::styled(if v.live { "" } else { "   tab · e · q" }, st(th.faint)),
+        Span::styled(if v.live { "" } else { "   tab   e   q" }, st(th.faint)),
     ]].concat();
     // the permission mode as a word in its colour, always, auto too (design review 13: auto showed nothing, beside a question
     // nothing but full did). Where it would leave a draft under 30 columns (9 at 60 columns), full says just "full".
