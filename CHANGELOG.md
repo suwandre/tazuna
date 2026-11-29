@@ -41,6 +41,25 @@ Judge +1.44 (beyond the 0.75 noise line), half the cost and less than half the t
 day; 0.1.235 measured then at 52 minutes and $0.48, today at 49 and $0.40), tazuna at high is now the fastest of the four
 (OMP 28 minutes, pi 38, OpenCode 47) and the cheapest ($0.44-0.56 for the others). Mistral Vibe use: $1.80 at API prices.
 
+**Held-out check (same day, all five interleaved).** The causes were found on the three tasks above, so the gain was
+checked on three others the study never looked at (hugo-section-slug, prometheus-duration-parens, terraform-import-foreach),
+0.1.236 and 0.1.235 beside pi 1.7.0, OMP 19.2.1 and OpenCode 2.4.2 on their own Mistral support, 3 runs each, one judge
+pool per task with all 45 runs (`ho.sh`, `ho_report.py`):
+
+| high, held out | judge | hugo / prometheus / terraform | all hidden tests pass | cost, three tasks | minutes | output a call | calls a run |
+|---|---|---|---|---|---|---|---|
+| tazuna 0.1.236 | 6.56 | 7.83 / 6.17 / 5.67 | 6 of 9 | $0.29 | 31 | 567 | 62 |
+| tazuna 0.1.235 | 7.28 | 8.17 / 8.17 / 5.50 | 7 of 9 | $0.37 | 42 | 785 | 77 |
+| pi 1.7.0 | 6.89 | 7.50 / 6.50 / 6.67 | 6 of 9 | $0.40 | 36 | 525 | 73 |
+| OMP 19.2.1 | 6.89 | 8.00 / 6.83 / 5.83 | 6 of 9 | $0.28 | 31 | 488 | 69 |
+| OpenCode 2.4.2 | 6.94 | 7.33 / 7.67 / 5.83 | 6 of 9 | $0.46 | 42 | 471 | 87 |
+
+The saving holds: 22% less cost and 26% less time than 0.1.235, output a call down from 785 to 567, level with OMP as the
+cheapest and fastest. The quality gain does not: all five lie within 0.72, inside the 0.75 noise line, 0.1.236 the lowest
+(prometheus: every run of both versions passed its hidden test; one 0.1.236 run judged 4.5 pulled its mean down). Read
+the study tasks' +1.44 as mostly noise and selection: tazuna 0.1.236 is level on quality at high and among the cheapest
+and fastest, not ahead. Mistral Vibe use: about $5 at API prices.
+
 **Off: no pass note.** With thinking off the "tests pass, finish" note worked as a stop order: runs ended after their
 first green test run, often on a scratch test. At effort off (and none) that note and the "nothing changed" note are no
 longer sent; high and max send the same requests as before. 5 runs per arm on caddy and k6, 3 on hugo:

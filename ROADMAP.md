@@ -303,8 +303,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 ## Decision log
 
 - 2026-11-29: the own loop sends DeepSeek its reasoning back on Mistral too (0.1.236, as Mistral's thinking blocks; it
-  refuses `reasoning_content`): at high judge 6.50 to 7.94, cost and time halved, now faster and cheaper than OpenCode,
-  OMP and pi on that round's tasks. Thinking off sends no pass note (it acted as a stop): level with pi at off, at about
+  refuses `reasoning_content`): on the study's tasks judge 6.50 to 7.94 at half the cost and time, but on three held-out
+  tasks (same day, all five harnesses) only the saving held (-22% cost, -26% time, level with OMP) and quality stayed
+  level with all (6.56-7.28, noise). Lesson: check a fix on tasks it was not found on before quoting its gain. Thinking off sends no pass note (it acted as a stop): level with pi at off, at about
   twice off's small cost. Open from the same study: the Claude path's Opus medium cost since 0.0.28 (+41% against Claude
   Code's +16%) points at 0.1.121's explorer rule (0.0.28's runs had 12-30 Haiku explorer messages a task, 0.1.235's
   none: Opus reads for itself); measuring it costs Claude usage, so it waits for the user.
