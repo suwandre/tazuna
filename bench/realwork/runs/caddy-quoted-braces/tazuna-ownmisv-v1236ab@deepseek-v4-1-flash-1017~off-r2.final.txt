@@ -1,0 +1,26 @@
+Done.
+
+## What changed
+
+Quoted braces (double-quoted `"{"`, backtick `` `{` ``, and heredocs) are now treated as ordinary literal text and never open or close blocks.
+
+**Root cause:** the lexer already recorded `wasQuoted`, but the parser and dispenser decided structure purely from token *text*, so `respond "}"` closed the server block early and `respond "{"` silently skewed nesting.
+
+**Fix (smallest consistent change):**
+- `caddyconfig/caddyfile/lexer.go` — added two `Token` methods, `IsOpenBrace()`/`IsCloseBrace()`, which are true only for **unquoted** `{`/`}`. (New exported functions only; nothing existing changed.)
+- `caddyconfig/caddyfile/parse.go` — every structural brace check now uses them: `addresses` (incl. the "address ends with `{`" hint, which is now skipped for quoted tokens), `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, the snippet-nesting counter in `doImport`, and anonymous import-block detection.
+- `caddyconfig/caddyfile/dispenser.go` — same for `NextArg`, `NextBlock`, and `ArgErr`, so quoted braces are plain arguments and don't affect nesting.
+
+`"{}"` handling is unchanged, since a quoted token is never a structural brace by definition.
+
+## Tests added
+- `parse_test.go`: table cases for `"{"`, `"}"`, both together, backtick-quoted, heredoc multi-line `{`/`}`, braces mixed into longer quoted strings, quoted braces inside nested blocks, still-unbalanced-block errors, a quoted `}` as a site address, and a snippet containing a quoted `}`.
+- `dispenser_test.go`: `NextArg`/`NextBlock`/`ArgErr` treat quoted braces as arguments and never change nesting.
+- `httpcaddyfile/httptype_test.go`: the exact config from the issue adapts end-to-end and the static_response body is literally `{`.
+
+## Verification
+`go build ./...`, `go vet ./caddyconfig/...`, and `go test -race -short` pass for `./caddyconfig/...`, `./modules/caddyhttp/...`, and `./caddytest/...`.
+
+One note: I ran into repeated "disk quota exceeded" errors in this sandbox (the shared tmpfs build cache); tests pass with `GOCACHE` pointed at the ext4 mount. That's environmental, not related to the change.
+
+Two pre-existing quirks I deliberately left alone: `NextBlock` leaves the cursor on a block's closing brace after it decrements (reproduces on unmodified code with any argument), and `parseVariadic` rejecting `}` inside `{args[x:y]}` index ranges — neither is about quoted braces.

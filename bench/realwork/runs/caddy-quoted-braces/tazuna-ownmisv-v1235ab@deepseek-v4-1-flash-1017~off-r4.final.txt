@@ -1,0 +1,24 @@
+The change is complete and verified. Summary:
+
+## What changed
+
+Quoted `"{"` and `"}"` tokens are no longer treated as block delimiters anywhere in the Caddyfile parser, lexer, or dispenser.
+
+**`caddyconfig/caddyfile/lexer.go`**
+- Added an unexported `synthetic` field to `Token` (also copied in `Clone()`), which marks a quoted-brace token that the parser deliberately treated as a structural brace (see below).
+- Added `Token.isQuotedBrace()`, true when the token is a quoted `{` or `}`.
+
+**`caddyconfig/caddyfile/parse.go`**
+- All structural brace checks (addresses, directive nesting, `openCurlyBrace`/`closeCurlyBrace`, directives loop, snippets, named routes, import block mapping, import variadic/snippet nesting tracking) now go through a new `parser.isBrace`, which ignores user-quoted braces but still honors `synthetic` ones.
+- When re-collecting a block's tokens for snippets/named routes (`blockTokens`), synthetic braces are turned back into their original quoted text (`requoteSyntheticBrace`), so they don't become real block delimiters when the snippet is re-imported and re-lexed.
+
+**`caddyconfig/caddyfile/dispenser.go`**
+- Same treatment via a new `Dispenser.isBrace` in `NextArg`, `NextBlock`, and `ArgErr`.
+
+**Why "synthetic":** `RemainingArgs()` stops at any `{`, so to let a quoted `"{"` survive as an argument, quoted braces are later unquoted into structural tokens (keeping `wasQuoted` and `synthetic`) for the directive level, while quoted `}` is turned into `"}"`. That means `respond "{"` works, and so does `respond "{" { body "}" }` without the quoted brace and the real block brace being confused. `NextBlock` skips its "empty block" early-return when the opening brace was consumed as an argument.
+
+## Tests
+
+- `TestQuotedCurlyBraces` in `parse_test.go` covers: quoted `{` (the reported failing case), quoted `}`, both quotes, backtick quoted braces, a quoted `{` opening a block alongside a quoted `}`, quoted braces in site addresses, and an unclosed block (error).
+- Verified manually with `caddy adapt`: the issue's example now adapts to `"body": "{"`, and quoted braces work in matchers (`@m header X-Test "{"`) as well.
+- `go test -race -short ./caddyconfig/... ./modules/caddyhttp/`, `go build ./...`, `go vet ./caddyconfig/...`, `gofmt` all clean.

@@ -1,0 +1,19 @@
+**Note:** per the repo's AI contribution rules, any code from this session is AI-assisted and must be disclosed in a PR, and the human operator must be able to explain every line.
+
+## What changed
+
+The Caddyfile parser decided block structure by comparing token *text* to `"{"`/`"}"`, so a quoted `"{"` or `"}"` was mistaken for a real brace. Now a brace only counts structurally when it is **unquoted**.
+
+- `caddyconfig/caddyfile/lexer.go`: added unexported `Token.isOpenCurlyBrace()` / `Token.isCloseCurlyBrace()`, which require the token to not be quoted.
+- `caddyconfig/caddyfile/parse.go`: replaced every structural brace check in `addresses()`, `directives()`, `directive()`, `blockTokens()`, `openCurlyBrace()`, `closeCurlyBrace()`, and the snippet scanner in `doImport()` with the new helpers. I also added two fixes to `addresses()`, since removing the brace comparison made them reachable: a quoted `"{"` no longer triggers the "put a space before the brace" hint (it's a valid address), and `"example.com{"` still gets that hint. I also cleaned up a `wasQuoted` check that became redundant.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg()`, `NextBlock()`, and `ArgErr()` now only treat unquoted braces as block syntax, so `d.NextBlock()` doesn't miscount around quoted braces.
+- Left `"{}"` handling alone (it doesn't involve a quoted brace) and left the formatter alone, because it already tracked quotes correctly.
+
+`:8080 { respond "{" }` now parses, as do `"}"`, `` `{` ``, `"{ }"`, nested blocks, snippets/imports, and placeholders like `{http.request.uri}`.
+
+## Tests
+
+- `TestQuotedBracesAreNotBlockSyntax` (table-driven, `parse_test.go`): quoted `{`/`}`, backticks, nested blocks, snippets+imports, placeholders, quoted braces *not* opening a block, and unmatched unquoted braces still erroring. I confirmed these cases fail on the pre-fix code.
+- `TestDispenser_NextArg_QuotedBraces` and `TestDispenser_NextBlock_QuotedBraces` (`dispenser_test.go`), covering `Val()`, `NextArg()`, `NextBlock()` nesting, and `ArgErr()`.
+
+Verified with `gofmt`, `go vet`, `go build ./...`, `go test -race -short ./caddyconfig/...`, and the full `go test -short ./...` (all pass). I also checked a throwaway end-to-end adaptation of the issue's Caddyfile, which yields a `static_response` body of `{` (`"}"` → `}`), with the placeholder case unchanged.

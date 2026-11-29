@@ -1,0 +1,23 @@
+Both cases now adapt correctly.
+
+## Summary
+
+**Problem:** The parser treated every token whose text was `{` or `}` as structural block delimiters, even when the brace was quoted. So `respond "{"` made the parser think a block was opening and ran to EOF.
+
+**Fix:** Centralized the "is this a structural brace?" decision in two small helpers on `Dispenser` (`isOpenBrace`/`isCloseBrace`), which return true only for unquoted `{`/`}` tokens. All block-parsing code now uses them:
+
+- `caddyconfig/caddyfile/dispenser.go` — `NextArg`, `NextBlock`, `ArgErr`.
+- `caddyconfig/caddyfile/parse.go` — server address parsing, `directives`, `directive` (nesting + the same-line/`{}`/mismatch errors), `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, `doImport` (snippet detection, anonymous-block rejection, and the `{block}`/`{blocks.*}` block-token splicing).
+- Literal brace text (`"{"`, `"}"`, backticked, heredoc, `"{x}"`) is now passed through as an ordinary argument.
+
+Genuinely unbalanced *unquoted* braces still produce the exact same errors as before (`Unexpected '}' because no matching opening brace`, `Unexpected next token after '{' on same line`, etc.).
+
+**Tests added:**
+- `TestParseOneAndImport` — quoted/open/close brace arguments, nested blocks, import blocks, plus negative cases proving a quoted brace neither opens nor closes a block and doesn't mask a missing brace.
+- `TestQuotedBracesInSnippetsAndImports` — snippets and imported files containing quoted braces, including `{block}` expansion.
+- `TestDispenser_QuotedBraces` — `NextArg`/`NextBlock`/nesting behavior with quoted braces.
+- `TestQuotedBracesAreNotBlocks` (httpcaddyfile) — the exact issue input adapts to a `static_response` body of `{` (and `}`), plus a nested-block case.
+
+**Verification:** `go build ./...`, `go vet ./caddyconfig/...`, `gofmt` clean; `go test -race -short ./caddyconfig/... ./caddytest/... ./modules/caddyhttp/...` passes; `caddy adapt` on both `respond "{"` and `respond "}"` produces the expected JSON. The only repo-wide `-race -short` failure is a pre-existing data race in `modules/caddytls` (`TestAvoidDuplicateAutomation`), which also fails on an unmodified tree. `golangci-lint` is not installed in this environment.
+
+Note: this change was AI-assisted (deepseek-v4-1-flash-1017) and should be reviewed/disclosed per the project's contribution rules.

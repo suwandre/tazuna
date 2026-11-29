@@ -1,0 +1,10 @@
+Implemented the `return` improvements:
+
+- Added a `ReturnErr` sentinel in the patched template execution package; it is trapped in `evalCall`, propagated by `errRecover`, and re-panics through `try`.
+- `return` now stops execution from any template, partial or not. Partials receive the optional returned value; non-partials simply stop successfully.
+- Removed the old return-slot transformation/wrapper. Kept a small AST rewrite so existing forms like `{{ return add . 42 }}` still evaluate correctly.
+- Bare `{{ return }}` returns `nil` from partials.
+- Added integration tests for early return in regular templates, inside ranges, multiple/early partial returns, bare return, and `try`.
+- Updated the return and partial docs to remove the old one-return/end-of-template limitations.
+
+Verification: `tpl/partials`, `tpl/templates`, targeted `hugolib` and `tpl/tplimpl` tests pass. The only full-package failure was `TestVimeoShortcode`, which requires remote data and failed due to unavailable network in this environment.

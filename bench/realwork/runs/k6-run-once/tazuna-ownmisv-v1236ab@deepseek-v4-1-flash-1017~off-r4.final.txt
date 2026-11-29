@@ -1,0 +1,15 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`.
+
+**Design**
+- The flag is defined in `optionFlagSet()`, so it is available to every command that shares the run options (run, cloud run, archive).
+- The transform happens *after* config consolidation, in `consolidateDeriveAndValidateConfig`: a new `applyOnce()` converts the consolidated options into a single `shared-iterations` scenario with 1 VU / 1 iteration. With no scenarios it creates `default`; with one scenario it keeps that scenario's name, `exec`, `env`, `tags`, `startTime`, `gracefulStop` and scenario `options` (browser); it drops executor-specific fields plus the `vus`, `iterations`, `duration` and `stages` shortcuts. Multiple scenarios return "`--once can run a single scenario only`".
+- The transform is applied to the derived config (used by `run`) and to the consolidated config (which `cloud run` and `archive` serialize back to the runner/archive), so both paths get 1/1.
+- `--once` combined with `--vus`/`--iterations`/`--duration`/`--stage` fails early with an `InvalidConfig` exit code and a clear error.
+- `deriveAndValidateConfigWithOnce()` is a new helper; the existing `deriveAndValidateConfig()` is unchanged and delegates to it with `once=false`.
+
+**Tests** (added/updated)
+- `internal/cmd/run_once_test.go`: flag registration, `applyOnce` unit cases (no scenario, shortcut discarding, single-scenario preservation, multi-scenario error), derivation via the once helper, `k6 run --once` with setup/exec/teardown, `k6 archive --once` (no scenario / single scenario / multi-scenario error), and all four shortcut-flag conflicts.
+- `internal/cmd/tests/cmd_run_test.go`: `TestRunWithOnce` end-to-end (1/1 shared iters, custom `exec` kept, multi-scenario error).
+- `internal/cmd/tests/cmd_cloud_run_test.go`: `TestCloudRunWithOnce` (uploaded archive carries the 1/1 scenario with exec/tags), `TestCloudRunLocalExecutionWithOnce`, and a `--once --iterations` incompatibility case.
+
+**Verification**: `go build ./...`, `go vet ./internal/cmd/...`, `gofmt` clean, `go test ./internal/cmd/... ./lib/executor/` (all new tests pass). The remaining failures (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILE*`, `TestRunTags`) reproduce on the unmodified tree and are unrelated (they need network/host environment that isn't available here).

@@ -1,0 +1,27 @@
+I've added `--once` for single-run execution mode.
+
+## What changed
+
+**New file `internal/cmd/once.go`**
+- `onceFlagSet()` registers the `--once` flag.
+- `applyOnceMode(opts)` does the transformation, after config consolidation and before shortcut derivation/validation (avoiding the #883/#2529 conflicts):
+  - no scenarios → a `default` shared-iterations scenario;
+  - one scenario → replaced with a shared-iterations scenario **with the same name**, 1 VU / 1 iteration, keeping `exec`, `env` and `tags`;
+  - more than one scenario → error `--once can run a single scenario only, but N scenarios were specified: [...]`;
+  - discards `vus`, `iterations`, `duration`, `stages` (the shortcut values) and any executor-specific fields.
+- `checkOnceFlagConflicts(flags)` rejects `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage`, with the `InvalidConfig` exit code.
+
+**Wiring**
+- `Config` gained an `Once` field (`json:"-"`, so it's never written to the config file or the archive); it's parsed via `getOnce()` in `getPartialConfig`/`getConfig`, and honoured by `Config.Apply`.
+- The flag is registered on `run`, `archive` and `cloud run` (which covers `cloud run --local-execution`, since that reuses the run command). `cloud run` (remote) uploads the once-mode archive, which the cloud executes as-is.
+- `consolidateDeriveAndValidateConfig` (shared by all three commands) checks conflicts, then applies the transformation. `setup()`/`teardown()` are untouched, so they still run.
+
+## Tests
+- `internal/cmd/config_consolidation_test.go`: new cases across `run`/`archive`/`cloud run` flag sets for no scenario, single scenario (exec/env/tags kept), multiple scenarios (error) from config file and script options, and each conflicting shortcut flag.
+- `internal/cmd/once_test.go`: end-to-end `run` tests (real execution shows `1 iterations shared among 1 VUs`, the scenario's `exec` runs with its `env`, setup/teardown run, and all conflict/multi-scenario errors) and `archive` tests inspecting `metadata.json`.
+- `internal/cmd/tests/cmd_cloud_run_once_test.go`: `cloud run --local-execution --once` uploads an archive with the transformed scenario, plus the two error cases.
+
+## Verification
+- `go vet ./internal/cmd/...`, `gofmt -l` clean.
+- `go test ./internal/cmd/` and the cloud/archive integration tests pass.
+- Three failures (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestRunTags`) also fail on the untouched base commit in this sandbox (network/proxy-related), so they're pre-existing and unrelated.

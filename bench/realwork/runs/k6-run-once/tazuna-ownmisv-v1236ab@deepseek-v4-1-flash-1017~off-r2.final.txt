@@ -1,0 +1,20 @@
+## Summary
+
+Added `--once` to `k6 run`, `k6 archive`, `k6 cloud run` (cloud and `--local-execution`) and `k6 cloud upload`.
+
+**How it works** (`internal/cmd/config.go`)
+- New `Config.Once` field, CLI-only (no env/JSON), parsed from a shared `onceFlagSet()`.
+- `deriveAndValidateConfig` now does this, in order:
+  1. `validateOnceOptions` runs **before** `DeriveScenariosFromShortcuts` — it errors on `--iterations`, `--duration`, `--stage`/`stages`, or more than one scenario (`--once can run a single scenario only, the script defines N scenarios`). It must run first because the derivation turns `--vus` into an implicit `iterations` scenario.
+  2. Derivation runs as before.
+  3. `applyOnceOptions` (after consolidation, as the issue asks) rewrites the execution config to a single `shared-iterations` scenario with 1 VU / 1 iteration, keeping the scenario's name, `exec`, `env`, and tags; with no scenarios it targets the `default` export. It clears `vus`, `iterations`, `duration`, `stages` and execution segments, which were already folded into scenarios and would otherwise be serialized into archives.
+- `setup()`/`teardown()` are untouched and run normally.
+
+**Archives** (`archive.go`, `cloud.go`, `outputs_cloud.go`): those paths serialize the runner *before* `k6 run` applies the derived options, so when `--once` is set they now use the derived options, making the archive itself a single-run test. Without `--once` behavior is unchanged.
+
+**Tests**
+- Unit: `TestApplyOnceOptions`, `TestValidateOnceOptions`, `TestDeriveAndValidateConfigOnce`, `TestGetConfigOnceFlag` (`config_test.go`).
+- Integration: `TestRunOnce`, `TestArchiveOnce` (`cmd_run_test.go`), `TestCloudRunOnce`, and a `--local-execution --once` case in `TestCloudRunLocalExecution` (`cmd_cloud_run_test.go`) — all pass.
+- `go test ./internal/cmd/... ./lib/executor/...` shows only 4 failures (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative/Absolute`, `TestRunTags`), which I confirmed also fail on the unmodified base commit (environment-related, not caused by this change).
+
+One note: since the conflict check happens before derivation, a script that itself sets both `vus` and `iterations` (a config k6 already rejects as conflicting) will be reported as `--once cannot be combined with --iterations` rather than the usual vus/iterations conflict message.

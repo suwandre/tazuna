@@ -1,0 +1,25 @@
+I'm done. Summary of the change:
+
+## What changed
+
+**`--once` flag** (`internal/cmd/options.go`)
+- Added `--once` to the shared `optionFlagSet()`, so it is available in `k6 run`, `k6 cloud run` (both remote and `--local-execution`) and `k6 archive`.
+- `getOptions` rejects it when combined with any shortcut flag actually specified (`--vus/-u`, `--iterations/-i`, `--duration/-d`, `--stage/-s`) with `--once cannot be combined with --<flag>` (exit code 104, `InvalidConfig`).
+- When `--once` is set, the CLI layer's `vus`/`iterations`/`duration`/`stages` are left unset, so the script/config/env values can't clobber the script's scenarios during consolidation.
+
+**Transformation** (`internal/cmd/config.go`, applied in `internal/cmd/test_load.go` after config consolidation — not via the shortcut derivation, avoiding the #883/#2529-style conflicts)
+- `applyOnceConfig`/`deriveOnceScenarios`: replaces execution config with a single `shared-iterations` scenario with 1 VU / 1 iteration; discards `vus`, `iterations`, `duration`, `stages`.
+  - With no scenarios: creates `default` (so `default()` runs).
+  - With one scenario: keeps its name, `exec`, `env`, `tags`, `startTime`; drops the executor-specific fields.
+  - With more than one scenario: `--once can run a single scenario only`.
+- `onceScenarioConfig` wraps the shared-iterations config so the execution plan always reports exactly 1 planned VU (the original executor's graceful stop could otherwise cause more VUs to start), and includes the final zero-VU step needed for end-of-test detection (required by the cloud output).
+- Validation (including `exec` function existence) runs for `--once` too, instead of being skipped.
+- Because the transformation is applied to the consolidated config, `k6 archive --once` persists the 1/1 scenario, and rerunning the archive behaves the same.
+
+**Tests**
+- `internal/cmd/config_test.go`: `TestApplyOnceConfig` (all transformation cases, error case, execution plan, preservation of non-Options `Config` fields — this caught a real bug where assigning `Options` wholesale clobbered `NoUsageReport`) and `TestOnceFlagConflicts`.
+- `internal/cmd/config_consolidation_test.go`: `--once` consolidation across `run`/`archive`/`cloud run`, including env/config shortcut overrides being discarded.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `run` (single scenario, default, setup/teardown, env overrides), `archive` (metadata + running the archive), `cloud run`, and error cases.
+- `TestCloudRunOnceLocalExecution` added next to the other local-execution cloud tests.
+
+**Verification:** `go test`/`go test -race` on `./internal/cmd/...` pass, plus manual runs of the built binary for each documented scenario. The only failures in those packages (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`, `lib/netext/httpext.TestDnsResolve`) also fail on the clean tree in this environment (DNS/browser/benchmark setup).

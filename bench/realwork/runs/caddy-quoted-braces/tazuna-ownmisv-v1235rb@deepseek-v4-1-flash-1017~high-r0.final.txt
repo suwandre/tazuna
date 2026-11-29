@@ -1,0 +1,15 @@
+Done. Summary of the change:
+
+**Root cause:** block delimiters were detected purely by token text (`"{"` / `"}"`), so a quoted literal brace such as `respond "{"` was mistaken for a block opener (and `"}"` for a closer), breaking parsing.
+
+**Fix** — braces only delimit blocks when the token is *not* quoted (`Token.Quoted()`, which also covers backticks and heredocs):
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg` (quoted `{` is a normal argument), `NextBlock` (quoted braces neither open, close, nor produce an "empty block"; a quoted `{` is not treated as a block opening), and `ArgErr`.
+- `caddyconfig/caddyfile/parse.go`: site addresses (`{` ends addresses; "did you forget a space" check), `directives`, `directive` nesting tracking, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens` (snippet / named-route bodies), and `doImport`'s brace counting / anonymous-block check.
+- This also simplifies the now-redundant `wasQuoted == 0` sub-checks in `directive`.
+
+**Tests added:**
+- `TestParseOneAndImport` cases for quoted `{`/`}`, backticked braces, braces inside nested blocks, and a quoted trailing brace in a site address.
+- `TestDispenser_QuotedBraces` covering `NextArg`/`NextBlock`/`Nesting` behavior with quoted braces.
+- New adapt integration test `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest` (the exact failing config now adapts to a `static_response` with body `{`, plus a quoted `}` case).
+
+**Verification:** `go build ./...`, `go vet ./caddyconfig/...`, `go test -race -short ./caddyconfig/...`, `go test ./modules/caddyhttp/...`, and `TestCaddyfileAdaptToJSON` all pass; I also confirmed the new tests fail against the unpatched parser. `golangci-lint` isn't installed in this environment.

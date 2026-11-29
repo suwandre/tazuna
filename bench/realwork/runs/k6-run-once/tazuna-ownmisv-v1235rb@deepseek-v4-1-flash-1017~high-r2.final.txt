@@ -1,0 +1,21 @@
+Final diff review done; the change covers `k6 run`, `k6 cloud run` (cloud and `--local-execution`) and `k6 archive` (they all share `optionFlagSet()` and the `loadAndConfigureLocalTest`/`getConsolidatedConfig` path).
+
+## Summary
+
+**New flag** — `internal/cmd/options.go`
+- Adds `--once` to `optionFlagSet()`, so it's available on `run`, `archive`, `cloud run` (and `cloud upload`).
+- `getOptions()` now rejects `--once` combined with `--vus`/`--iterations`/`--duration`/`--stage` (exit code 104, message `--once cannot be combined with --<flag>`); `--once=false` is a no-op.
+
+**Config plumbing** — `internal/cmd/config.go`, `internal/cmd/cloud_run.go`
+- New non-serialized `Config.Once` field (`json:"-"`/`envconfig:"-"`), populated by `getConfig`, `getPartialConfig` and `getCloudRunLocalExecutionConfig`, and propagated in `Config.Apply`.
+- `getConsolidatedConfig()` resolves `--once` *after* all layers (script/config file/env/CLI) are consolidated and defaults applied, so it overrides `scenarios`, `vus`, `iterations`, `duration` and `stages` from any source.
+
+**Transformation** — `internal/cmd/once.go`
+- `applyOnce()` errors with `--once can run a single scenario only` when the consolidated config has >1 scenario; otherwise it replaces the executor with a `shared-iterations` config with 1 VU / 1 iteration, preserving the scenario name, `exec`, `env`, `tags` and scenario `options` (e.g. browser), and clears the shortcut fields.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for `applyOnce` (no scenarios, shortcuts discarded, config preserved, multiple scenarios error).
+- `internal/cmd/config_consolidation_test.go`: `--once` cases for `run`, `archive`, `cloud run` (single scenario, script/config/env shortcuts overridden, preserved exec/env/tags/browser options, multiple scenarios, each conflicting flag, `--once=false`), plus `getPartialConfig` used in the harness so `Once` is carried for all subcommands.
+- Verified by hand: `k6 run --once` runs 1 iteration with the scenario's exec/tags/env and runs setup/teardown; `k6 archive --once` writes the transformed `shared-iterations` scenario into `metadata.json`; the two error cases produce the expected messages.
+
+**Test results**: `go test ./internal/cmd/ -run 'TestApplyOnce|TestConfigConsolidation|TestConfig'` and `go test ./internal/cmd/tests/ -run 'TestK6CloudRun|TestCloudRun|TestArchive'` pass; `go test ./lib/executor/` passes. Two failures in the wider `./internal/cmd/...` run (`TestStdLogOutputIsSet`, `TestRunTags`) are pre-existing/environmental — `TestRunTags` fails identically on the untouched base commit, and `TestStdLogOutputIsSet` fails due to the sandbox blocking `example.com`.

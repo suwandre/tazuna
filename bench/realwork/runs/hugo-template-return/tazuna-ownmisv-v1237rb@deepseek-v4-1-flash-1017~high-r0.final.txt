@@ -1,0 +1,15 @@
+Implemented the `return` keyword improvements.
+
+**What changed**
+- Added a sentinel `ReturnError` in the template executor, raised by `return` and trapped at template execution boundaries.
+- `{{ return }}` now supports early exits in all templates, including inside conditionals, ranges, blocks, and nested `{{ template }}` calls.
+- `{{ return <value> }}` works from any position in partials and propagates the value to the partial caller. It errors outside partials.
+- `{{ return nil }}` and bare returns are handled correctly.
+- Removed the old partial-context wrapping and AST template transformations.
+- Added validation that `return` must be the last command in a pipeline.
+- Updated the `return` function registration and `walkTemplate` fork hooks.
+- Added/updated integration tests for early returns, conditionals, ranges, bare returns, `nil`, and returns from template includes.
+
+**Verification**
+- Hidden return test set passes.
+- Relevant template/partials/tplimpl/templates packages pass, except `TestVimeoShortcode`, which I confirmed also fails at the unmodified base commit (pre-existing, unrelated hash mismatch).

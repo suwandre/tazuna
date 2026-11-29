@@ -1,0 +1,19 @@
+Both failures are pre-existing on the base commit. The change is complete.
+
+## Summary
+
+Added a `--once` flag that runs a test as a single iteration in a single VU while preserving the scenario configuration.
+
+**New behavior**
+- `lib/executor/execution_config_single_run.go`: `DeriveSingleRunScenarios()` replaces the execution configuration with a `shared-iterations` scenario (`1` VU, `1` iteration), keeps the scenario name, `exec`, scenario `env` and `tags`, and discards the `vus`/`iterations`/`duration`/`stages` shortcut options. With multiple scenarios it deterministically uses the first one (sorted by name).
+- `internal/cmd/config.go`: new `Config.Once` (flag `--once`, env `K6_ONCE`), `addOnceFlag()`, `deriveExecutionOptions()` (scenario derivation now takes the `once` mode) and `pinDerivedScenarios()`. `deriveAndValidateConfig()` passes the mode through; when multiple scenarios are configured the exec functions of the discarded ones aren't validated (they may not exist).
+- `internal/cmd/test_load.go`: after consolidation and derivation, the consolidated options (used for the archive / cloud payload) get the derived scenarios, so `k6 archive --once`, `k6 cloud run --once` and `cloud run --local-execution --once` serialize the single-run scenario instead of the original executor.
+- Flag registered on `k6 run` (with a usage example), `k6 archive` and `k6 cloud run`.
+- `lib/options.go`: new `Options.GetDerivedExecutionConfig()` helper (additive, no existing APIs changed).
+
+**Error cases** (`exitcodes.InvalidConfig`): `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage`; more than one scenario configured (`--once can run a single scenario only, ...`); and an invalid `exec` on the selected single scenario.
+
+**Verified**
+- Manual runs: no scenarios (`default()` runs once), single scenario (keeps `exec`, tags, env; `setup`/`teardown` run), multiple scenarios (error), conflicts (errors) via `k6 run`, `k6 archive` (archive metadata contains the single-run scenario) and `k6 cloud run`.
+- `go test ./internal/cmd/ ./lib/ ./lib/executor/` passes, including new cases in `TestConfigConsolidation` covering `--once`, `--once=true`, `--once=false`, `K6_ONCE`, scenario preservation and multi-scenario selection. `gofmt`/`go vet` clean.
+- Two failures (`TestStdLogOutputIsSet`, `TestRunTags`) also fail on the untouched base commit — unrelated to this change.

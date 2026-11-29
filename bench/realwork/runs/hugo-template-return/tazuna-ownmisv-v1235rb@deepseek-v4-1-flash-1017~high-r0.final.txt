@@ -1,0 +1,24 @@
+`TestVimeoShortcode` also fails on the unmodified base commit (verified via `git stash`), so it's a pre-existing network-dependent failure, not caused by this change.
+
+## Summary
+
+`return` is now a real early-exit, implemented as a sentinel error trapped at the template execution boundary — no more template rewriting of the return statement.
+
+**Template execution (`tpl/internal/go_templates/texttemplate/hugo_template.go`)**
+- Added `ReturnErr` (an `error` with an optional `Value`) and a `ReturnValue` holder passed via `WithReturnValue`/`ReturnValueFromContext`.
+- `executeWithState` now recovers that sentinel, records the value on the holder (if any) and ends execution quietly, so no error leaks to callers. It works in any template, at any position, including inside `if`/`range`/`with`.
+- No changes to the generated upstream files (`exec.go`/`parse`), so the fork stays easy to maintain.
+
+**Partials (`tpl/partials`)**
+- `Namespace.Return(args ...any) (any, error)` returns `&texttemplate.ReturnErr{Value: value}` and is registered for `return` (and `partials.Return`). A no-value `return` yields `""`.
+- `Include`/`IncludeCached` install a `ReturnValue` holder only for partials that contain a return, then use the captured value; if the return never executes, the rendered output is used as before. The old `contextWrapper` / partial return wrapper is gone.
+
+**Transforms (`tpl/tplimpl/templatetransform.go`)**
+- Dropped the `returnNode` machinery and `partialReturnWrapperTempl`; `HasReturn` is now just a scan for `return`/`partials.Return`.
+- `{{ return A B }}` is rewritten to `{{ return (A B) }}` (the old transform accidentally made the first arg the pipeline's final arg, which is why `{{ return add . 42 }}` used to fail).
+
+**Tests / docs**
+- New `TestReturnEarlyInPartial` (early return in branch, chained `partials.Return`, return after output, both branches) and `TestReturnInRegularTemplate` (return in a page template, in a range).
+- Updated `TestPartialReturnPanicIssue13600` (now fails on the inner `delimit` call rather than the old transform artifact) and the `return.md`, `Include.md`, `IncludeCached.md` docs to describe early return and its use outside partials.
+
+Verified with `go test` on `./tpl/...`, `./hugolib/`, `./resources/page/...`; only pre-existing failures remain (`TestVimeoShortcode` and the git-module tests, both failing identically on the base commit).

@@ -1,0 +1,16 @@
+I did not finish the task: the behavior is implemented, but no new tests were added for it, and I have not verified it end to end.
+
+**What the diff currently does**
+- `--once` flag added to `optionFlagSet()` (`internal/cmd/options.go`), so it's shared by `run`, `archive`, `cloud run` and `cloud`.
+- `executor.DeriveOnceFromScenarios()` in `lib/executor/execution_config_shortcuts.go` builds one `shared-iterations` scenario with 1 VU / 1 iteration, carrying over `exec`, `env`, `tags`, `startTime`, `gracefulStop` and `options` (browser options), and clears `vus`/`iterations`/`duration`/`stages`.
+- `getConsolidatedConfig()` takes an `once` bool and applies the transform **after** all config layers are merged (the #883/#2529 ordering concern).
+- `archive` and non-local `cloud run` reject `--once` via `rejectOnceFlag()`; local execution goes through `cmd.Run`'s flag set.
+- `config_consolidation_test.go` was only adjusted for the new `getConsolidatedConfig` signature.
+
+**Gaps against the request**
+1. No unit tests for `DeriveOnceFromScenarios`: exec/env/tags/browser-option preservation, the `default()`-only case, and the error cases (multiple scenarios, `--iterations`/`--vus`/`--duration`/`--stages`).
+2. No config-consolidation test cases (`opts{cli: []string{"--once"}}` etc.) covering precedence across flags/script/env.
+3. No end-to-end check that `--once` actually runs one iteration while preserving `exec`, nor that `setup()`/`teardown()` still run.
+4. Unverified behaviors: exclusivity check for `--once --iterations 10` currently happens in `getConsolidatedConfig`, so the error text/exit code path is untested; and semantics of rejecting `--once` for `archive`/cloud (the brief asks those to work) don't match what's implemented — this discrepancy should be resolved before finishing.
+
+**Verification so far:** `go build ./...` passes, and `go test ./internal/cmd/ -run TestConfigConsolidation` passes. Nothing else was run.

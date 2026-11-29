@@ -1,0 +1,33 @@
+Implemented `--once` single-run mode.
+
+### What changed
+
+- **`--once` flag** added to the shared option flag set, so it applies to:
+  - `k6 run`
+  - `k6 cloud run` and `k6 cloud run --local-execution`
+  - `k6 archive`
+- **`lib.Options.Once`** added (CLI/env only, not serialized) and merged through `Options.Apply`.
+- **Config consolidation** now applies the run-once transformation *after* consolidation, before normal scenario derivation, so archive and cloud uploads include the transformed scenario.
+- **Scenario transformation**:
+  - No scenarios → default scenario with `shared-iterations`, `vus: 1`, `iterations: 1`.
+  - One scenario → same scenario name, preserving `exec`, `env`, `tags`, and scenario `options` (including browser options), while replacing the executor with `shared-iterations` 1/1.
+  - Clears `vus`, `iterations`, `duration`, `stages`, and `Once`.
+  - Multiple scenarios → error: `--once can run a single scenario only`.
+- **Conflict validation**: `--once` with `--vus`, `--duration`, `--iterations`, or `--stage` → error: `--once cannot be combined with ...`.
+- `setup()` / `teardown()` are untouched and run normally.
+
+### Tests
+
+Added tests in:
+- `lib/executor/run_once_test.go`: transformation behavior, field preservation, multi-scenario rejection, shortcut conflicts.
+- `internal/cmd/config_consolidation_test.go`: `--once` through run/archive/cloud-run flag sets, single-scenario preservation, multi-scenario and shortcut-flag errors.
+
+Targeted tests pass:
+
+```bash
+go test ./lib/executor/ -run 'RunOnce' -count=1
+go test ./internal/cmd/ -run 'TestConfigConsolidation' -count=1
+go test ./internal/cmd/tests/ -run 'TestSimpleTestStdin|TestRunScriptErrorsAndAbort|TestArchive' -count=1
+```
+
+A broader `go test ./internal/cmd/` run hit an unrelated pre-existing failure in `TestStdLogOutputIsSet` because external network access is blocked in this environment (`Blocked by the benchmark`).

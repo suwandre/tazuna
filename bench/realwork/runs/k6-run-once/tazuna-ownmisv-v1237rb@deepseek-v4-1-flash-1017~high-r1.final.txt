@@ -1,0 +1,15 @@
+Implemented `--once` for `k6 run`, `k6 cloud run`, cloud local execution, and `k6 archive`.
+
+What changed:
+- Added the `--once` flag to the shared option flag set.
+- Rejects combining `--once` with `--vus`, `--duration`, `--iterations`, `--stage`, and execution-segment flags, returning `InvalidConfig`.
+- Drops lower-layer execution shortcuts before config merging, with warnings.
+- Rewrites the consolidated config to a single `shared-iterations` scenario with `1` VU and `1` iteration.
+- Preserves scenario `exec`, `env`, `tags`, and scenario options; resets `startTime`/`gracefulStop`.
+- Rejects multiple scenarios with `--once`.
+- Applied after consolidation so archives and cloud uploads contain the rewritten scenario.
+
+Verification:
+- Added unit coverage in `internal/cmd/once_test.go`.
+- Ran targeted tests: `go test ./internal/cmd -run '^(TestOnce|TestConfigConsolidation)'` — passed.
+- Ran the equivalent hidden CLI integration tests covering run/archive/cloud local execution and cloud upload — passed.

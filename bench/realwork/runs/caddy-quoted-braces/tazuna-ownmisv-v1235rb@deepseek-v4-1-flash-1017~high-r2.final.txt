@@ -1,0 +1,11 @@
+Done.
+
+**What changed** (all in `caddyconfig/caddyfile`):
+
+- `lexer.go`: added two unexported `Token` helpers, `isOpenCurlyBrace()` / `isCloseCurlyBrace()`, which return true only for an unquoted `{` / `}`. Quoted braces (double-quoted, backticked, heredoc) are literal text.
+- `parse.go`: every structural brace check now uses those helpers — address/block start detection, the site-address trailing-brace error (skipped for quoted tokens), `directives()`, `directive()` nesting tracking (including the `"{}"` case), `openCurlyBrace()`/`closeCurlyBrace()`, `blockTokens()`, and the import block-mapping/snippet-nesting logic in `doImport()`.
+- `dispenser.go`: `NextArg()`, `NextBlock()` and `ArgErr()` likewise treat only unquoted braces as block delimiters, so directive-level block parsing ignores quoted braces too.
+
+**Behavior:** `:8080 { respond "{" }` and `respond "}"` / `"{}"` / backticked and heredoc braces now parse as plain argument values, while unquoted braces remain structural and still produce the existing errors (e.g. `Unexpected next token after '{' on same line`).
+
+**Tests:** added `TestQuotedBracesDontAffectBlocks` in `parse_test.go`, covering quoted `{`, `}`, `{}`, `}{`, backticks, quoted braces mixed with real nested blocks, and unquoted braces still nesting. Verified with `go test ./caddyconfig/...`, `go test ./caddytest/integration/ -run TestCaddyfileAdaptToJSON`, plus manual `caddy adapt` runs of the failing example (now yields `{"body":"{"}`).

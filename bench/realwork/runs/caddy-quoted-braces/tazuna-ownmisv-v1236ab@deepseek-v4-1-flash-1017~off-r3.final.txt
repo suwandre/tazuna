@@ -1,0 +1,39 @@
+## Summary
+
+Quoted braces are now treated as literal text by the Caddyfile parser and dispenser, so:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+adapts cleanly (previously `respond "}"` failed with "no matching opening brace", and `respond "{"` broke block nesting).
+
+### Changes
+
+**`caddyconfig/caddyfile/lexer.go`** — added an unexported helper `Token.isCurlyBrace()`: true only for unquoted tokens whose text is exactly `{`, `}`, or `{}`. Quoted/heredoc tokens are never structural.
+
+**`caddyconfig/caddyfile/parse.go`** — every brace comparison that drives block structure now goes through the helper:
+- `addresses()` (open brace ends addressees)
+- `directives()` (close brace ends the server block — this was the actual source of the reported failure)
+- `directive()` (nesting, `{}`, and both `}` error branches; the now-redundant inline `wasQuoted` checks were removed)
+- `openCurlyBrace()` assertion
+- `blockTokens()` (named routes / snippets keep quoted braces inside their body)
+- `doImport()` (anonymous-block detection and snippet-nesting tracking in imported tokens, and import block-mapping keys)
+
+**`caddyconfig/caddyfile/dispenser.go`** — `NextArg()` no longer treats a quoted `{` as a block opener, `NextBlock()` uses the helper when opening and when adjusting nesting, and `ArgErr()` only special-cases a structural `{`. The `NextBlock` nesting check uses `isNextOnNewLine()` (true at EOF) instead of `!nextOnSameLine()`, which advanced the cursor and couldn't see the current token — the existing semantics are preserved exactly.
+
+### Tests
+- `parse_test.go` (`TestParseAll`): accepts `respond "}"`, `respond "{" "}"`, `respond "{}"`, backtick-quoted multi-line braces, and multiple blocks; still rejects an unclosed block.
+- `dispenser_test.go` (new `TestDispenser_QuotedBraces`): quoted braces are ordinary `NextArg` arguments and don't affect `NextBlock`/`Nesting()`.
+
+### Verification
+- `go test -race ./caddyconfig/... ./modules/caddyhttp/...` passes (this caught two intermediate regressions in `NextBlock` and in module unmarshaling, both fixed).
+- End-to-end check through the Caddyfile adapter produced the expected static_response for the issue's example.
+- `go build ./...` and `gofmt` clean. (`golangci-lint` isn't installed here.)
+- `go test -race -short ./...`: only failure is `TestAvoidDuplicateAutomation` in `modules/caddytls`, which I confirmed also fails on the unmodified base commit (pre-existing certmagic race, unrelated).
+
+Per the repo's contribution rules I haven't committed or opened a PR.
+
+Note on scope: I intentionally did **not** change `replaceEnvVars`, which substitutes `{$VAR}` before tokenization and can still alter quoted text containing that exact pattern; the lexer still needs to see that. That's a separate pre-existing quirk, not part of block parsing.

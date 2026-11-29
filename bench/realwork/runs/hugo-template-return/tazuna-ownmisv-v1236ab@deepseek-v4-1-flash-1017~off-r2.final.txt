@@ -1,0 +1,18 @@
+`return` is now a real template function backed by a sentinel error, caught in the template executor. The old AST wrapper is gone.
+
+**Design**: `return` is a normal varargs func that returns `(any, error)` where the error implements a `ReturnedValue` interface. `errRecover` unwraps it into a `*ReturnValue`, so execution unwinds naturally through every block — no more "last command only" restriction.
+
+**Template engine patch (~50 lines, well contained)**
+- `texttemplate`: new `ReturnedValue` interface and `ReturnValue` wrapper (`First()`, `Unwrap()`); `errRecover` converts a wrapped `ReturnedValue` from an `ExecError` into a `*ReturnValue`. `GoFuncs["return"] = ReturnFunc`.
+- `exec.go` `errRecover`/`hugo_template.go` only.
+
+**Hugo**
+- `partials.Return` is the registered `return` func, returning an unexported `returnErr` implementing `ReturnedValue`. `Include`/`IncludeCached` catch it via `errors.As` and use `First()` as the result.
+- Removed `ParseInfo.HasReturn`, `contextWrapper`, `partialReturnWrapper`, `collectReturnNode`, and `wrapInPartialReturnWrapper`. The only remaining transform is a 15-line normalization of `{{ return f a b }}` → `{{ return (f a b) }}` to preserve existing usage.
+- `return` outside a partial (layout, shortcode) now fails with a clear `the return statement is only allowed in partials` render error instead of a cryptic message.
+
+**Tests** — new unit tests for executor semantics (value/no-value/nested templates) and integration tests for: early return in `if`, `range`, nested blocks and piped `return`; `return` with no value; `return` in nested/cached partials and inside `{{ template }}`; and clear failures outside partials (layout and shortcode). Updated `TestPartialReturnPanicIssue13600`, which asserted the old pipe-reslicing behavior.
+
+**Docs** — `return.md` and the `Include`/`IncludeCached` pages now document early return and that multiple/unconditional `return` statements are allowed.
+
+**Verification**: `go test ./tpl/... ./hugolib/` passes except `TestVimeoShortcode`, `TestGitInfoFromGitModule*`, and `TestModulePrivateRepo`, which fail identically on the base commit (network/git/environment dependent). `gofmt` and `go vet` are clean. One caveat: `\`return X | func\`` now pipes into `func` rather than being ignored, which is more correct but differs from the old rewrite — the only affected repo usage was a test assertion, which I updated.

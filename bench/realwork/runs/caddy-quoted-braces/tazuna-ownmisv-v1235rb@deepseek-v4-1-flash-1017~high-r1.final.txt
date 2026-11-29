@@ -1,0 +1,18 @@
+Done. The final state of the change is verified.
+
+## Summary
+
+Quoted braces (`"{"`, `"}"`, `"{}"`) are now treated as literal text by the Caddyfile block parser instead of affecting block nesting.
+
+**Changes**
+
+- `caddyconfig/caddyfile/lexer.go`: added unexported helpers on `Token` — `isOpenBrace()`, `isCloseBrace()`, `isEmptyBlock()` — which are true only when the token text is the brace and the token was **not** quoted (double quotes, backticks, or heredoc).
+- `caddyconfig/caddyfile/parse.go`: replaced all raw `Val() == "{"` / `"}"` / `"{}"` block-structure checks with the new helpers, covering site addresses, server blocks, named routes/snippets (`blockTokens`), directive segments, snippet-detection during imports, import block mappings, and the `openCurlyBrace`/`closeCurlyBrace` assertions. The "forgot a space before `{`" address check now only fires for unquoted tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr` now use the helpers, so quoted braces are ordinary arguments and don't change nesting for module unmarshalers either.
+
+**Tests added**
+
+- `parse_test.go`: `TestQuotedBracesDoNotAffectBlockParsing` — `respond "{"`, `respond "}"`, `respond "{}"`, nested blocks containing quoted braces, quoted braces inside snippets, plus an error case for an unquoted stray `}`.
+- `dispenser_test.go`: `TestDispenser_NextBlockQuotedBraces` — quoted braces as `NextArg` values and inside a `NextBlock` loop with correct nesting.
+
+**Verification**: `go build ./...` and `go test -race -short ./caddyconfig/...` pass; also manually confirmed the reported config `:8080 { respond "{" }` now adapts to valid JSON (and likewise for `"}"` and `"{}"`).

@@ -1,0 +1,29 @@
+All green. Summary of the work:
+
+## What changed
+
+Quoted braces are now always literal text and never affect block structure.
+
+**New helper** — `caddyconfig/caddyfile/lexer.go`: `Token.IsBrace()` returns true only for an *unquoted* `{` or `}`. (`Quoted()` already existed; `IsBrace` is a new exported method on the concrete type.)
+
+**Parser** — `caddyconfig/caddyfile/parse.go`: every place that decided block structure by comparing `Val()` to `"{"`/`"}"` now also requires `Token().IsBrace()`:
+- `addresses()` — a quoted `"{"` is a literal site address (and the "no space before `{`" hint no longer fires on quoted text)
+- `directives()`, `directive()` — opening/closing server and nested blocks
+- `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()` — block assertions and snippet/named-route capture
+- `doImport()` — snippet detection during token splicing
+
+**Dispenser** — `caddyconfig/caddyfile/dispenser.go`: `NextArg()` (a quoted `"{"` is a real argument, not a block opener), `NextBlock()`, and `ArgErr()`.
+
+The formatter already treated quoted braces as literal, so it needed no change.
+
+## Semantics note
+
+A quoted `"{"` is now simply an argument, so `respond "{"` sets the body to `{` rather than opening a block. Conversely, `respond "{" "200"` is body `{` + status `200`; combining quoted braces in one directive now behaves like any other two arguments (no existing repo config relied on the old interpretation).
+
+## Tests added
+- `TestTokenIsBrace` (lexer), `TestDispenser_QuotedBraces`, `TestDispenser_NextBlock_QuotedBraces`
+- New cases in `TestParseOneAndImport` (quoted `{`/`}` in directives, nested blocks, site addresses) and a `TestQuotedBraces` table covering snippets, imports, addresses, and the error cases that must still fail
+- Integration adapt test `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`
+
+## Verification
+`go build ./...`, `go vet`, and `go test -race -short ./...` pass (the `caddytls` `TestAvoidDuplicateAutomation` race is pre-existing/flaky — it fails identically on the pristine tree with `-count=5` and passed in the final full run). `caddy adapt` on the exact Caddyfile from the issue now produces the expected `static_response` with body `{`.

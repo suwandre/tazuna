@@ -1,0 +1,12 @@
+Summary of changes:
+
+- Added `Token.isUnquoted(text)` in `caddyconfig/caddyfile/lexer.go` so structural syntax can be distinguished from identical quoted text.
+- Updated every structural brace check in `parse.go` (addresses, server-block boundaries, directives, imports/snippets, `blockTokens`) to ignore quoted `{`/`}`/`{}`.
+- Updated `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`) so quoted braces are treated as literal arguments rather than block delimiters.
+- Added regression tests:
+  - `parse_test.go`: the original `respond "{"` case, plus quoted `{`/`}`/`{}` within and across directives.
+  - `dispenser_test.go`: quoted braces as arguments, quoted `{` not opening a block, quoted `}` not affecting nesting, and `RemainingArgs` preserving all quoted brace tokens.
+
+Verified with `go test -race -short ./caddyconfig/...` and `go build ./...`; all passed. An HTTP-adapter smoke test also confirmed `:8080 { respond "{" }` adapts successfully.
+
+Note: this change was AI-assisted (DeepSeek via the coding agent harness).

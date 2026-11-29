@@ -1,0 +1,15 @@
+Implemented the improved `return` keyword.
+
+What changed:
+- Added a `ReturnError` sentinel in the template executor.
+- `return` now exits early from any template, including regular templates.
+- Bare `return` is trapped at template boundaries; valued returns propagate to the partial invocation.
+- Partial return values are captured directly from the sentinel, removing the old context wrapper.
+- Removed the old return-node rewriting/transformation machinery and `HasReturn`.
+- Added validation that `return` is the last command in a pipeline.
+- Updated `return` to resolve to a variadic no-op function.
+- Added integration tests covering early returns, blocks, template includes, conditional/range partial returns, bare returns, `nil`, and valued returns outside partials.
+
+Verified with:
+- `go test ./tpl/...` — passes except pre-existing unrelated `TestVimeoShortcode` hash failure, which also fails on the base commit.
+- Targeted `hugolib`, `tpl/partials`, and `tpl/templates` return tests all pass.

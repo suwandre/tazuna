@@ -1,0 +1,13 @@
+Confirmed — no changes since the passing run, so the final state is green.
+
+## Summary
+
+Quoted braces (`"{"`, `"}"`, `` `{` ``, `` `}` ``) are now treated as literal text and no longer affect Caddyfile block parsing. Previously only the parser's `directive()` check inspected `wasQuoted`, so `:8080 { respond "{" }` failed in the dispenser/block-nesting logic.
+
+**Changes:**
+
+- `caddyconfig/caddyfile/dispenser.go`: added two unexported helpers, `isOpenBrace()` / `isCloseBrace()`, which require the token text to be `{`/`}` *and* the token to be unquoted. Used them in `NextArg()`, `NextBlock()` (both nesting tracking and block open/empty-block detection), and `ArgErr()`.
+- `caddyconfig/caddyfile/parse.go`: replaced raw `Val() == "{"` / `"}"` comparisons with the helpers in `addresses()` (also gated the "address ends with `{`" heuristic on being unquoted), `directives()` (server block end), `directive()` (redundant `wasQuoted` check removed since the helper covers it), `openCurlyBrace()`, `closeCurlyBrace()`, and `blockTokens()` (snippet/named-route capture). The `"{}"` special case already checked `wasQuoted`.
+- `caddyconfig/caddyfile/dispenser_test.go`: added `TestDispenser_QuotedBraces`, covering quoted `{`/`}` as arguments (`NextArg`) and as tokens inside a block (`NextBlock`), including nested-block tracking and final nesting level.
+
+**Verification:** `go build ./...` passes and `go test -race -short ./caddyconfig/...` passes. I also manually adapted the issue's exact Caddyfile (`:8080 { respond "{" }`) plus variants with escaped braces, backtick-quoted braces, and a quoted-brace site address; all adapted without errors once the http server type is registered (my ad-hoc external test lacked that, which is why it reported "no server type").

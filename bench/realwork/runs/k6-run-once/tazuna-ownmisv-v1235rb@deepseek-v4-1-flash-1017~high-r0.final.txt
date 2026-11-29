@@ -1,0 +1,24 @@
+Done. Summary of the change:
+
+## What changed
+
+**`--once` flag** (`internal/cmd/options.go`)
+- Added `--once` to the shared `optionFlagSet()`, so it is available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive`, and `k6 cloud upload`.
+- `validateOnceFlag` rejects combining it with the shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`) with an `InvalidConfig` (104) exit code, e.g. `--once cannot be combined with --iterations`.
+
+**Transformation after consolidation** (`internal/cmd/config.go`, `internal/cmd/test_load.go`)
+- `Config.Once` carries the flag from all CLI config getters (`getConfig`, `getPartialConfig`, `getCloudRunLocalExecutionConfig`); it is not serialized (`json:"-"`).
+- `applyOnceScenario` runs in `consolidateDeriveAndValidateConfig` after `getConsolidatedConfig` and before derivation/validation, so archives and local/cloud runs all see the rewritten config:
+  - no scenarios → execution shortcuts are cleared, so the normal 1 VU/1 iteration default is derived;
+  - one scenario → replaced with a `shared-iterations` executor of 1 VU/1 iteration, preserving name, `exec`, `env`, `tags` and `options` (browser settings), and discarding `vus`, `iterations`, `duration`, `stages`;
+  - more than one scenario → `--once can run a single scenario only`.
+- `setup()`/`teardown()` and thresholds are untouched.
+
+## Tests added
+- `config_consolidation_test.go`: cases for all command flagsets (run/archive/cloud run) — no scenarios, env-provided shortcuts discarded, all four conflict flags, `--once=false`, single scenario preserved (exec/env/tags/browser options), scenario without `exec`, multiple scenarios.
+- `internal/cmd/tests/cmd_run_test.go`: `TestOnceScriptExecution` (end-to-end run asserting the custom exec ran exactly once with preserved env/config), `TestOnceWithoutScenarios`, `TestOnceErrors` (all error cases).
+- `internal/cmd/archive_test.go`: `TestArchiveWithOnce` verifies the archive metadata contains the rewritten scenario.
+- `internal/cmd/config_test.go`: `TestGetCloudRunLocalExecutionConfigOnce` covers the cloud local-execution getter.
+
+## Verification
+`go build ./...`, `gofmt`, `go vet`, and `go test` for `./internal/cmd/`, `./internal/cmd/tests/`, and `./lib/executor/` pass, except pre-existing failures in this sandbox that also fail on the base commit (`TestRunTags`, `TestSSLKEYLOGFILE*`, `TestStdLogOutputIsSet`). I also spot-checked the binary manually: `k6 run --once` on a single-scenario script, on a scenario-less script, the multiple-scenario error, the flag conflict error, `k6 cloud run --help`, and `k6 archive --once` metadata.

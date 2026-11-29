@@ -1,0 +1,23 @@
+The `TestStdLogOutputIsSet` failure is pre-existing (I confirmed it fails on a clean stash of the base commit as well). Everything else passes.
+
+## Summary
+
+Added the `--once` flag to `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+**Execution logic** (`lib/executor/execution_config_shortcuts.go`)
+- New `DeriveOnceScenario(opts, logger)`:
+  - Errors if `iterations`, `duration`, or `stages` are set (`using `once` and `iterations` options simultaneously is not allowed`, etc.), with equivalents for `--duration`/`--stage`.
+  - Errors for more than one scenario: `--once can run a single scenario only`.
+  - Runs the shared shortcut derivation first, then replaces the single scenario's executor with `shared-iterations` (1 VU, 1 iteration), keeping the scenario's name, `exec`, `env`, `tags`, and `options` (so browser options survive) and discarding `vus`/`iterations`/`duration`/`stages`. With no scenarios, it runs `default()`.
+  - It is invoked from `deriveAndValidateConfig`, i.e. after config consolidation across script, config file, env, and CLI, so `setup()`/`teardown()` and thresholds are untouched.
+
+**CLI plumbing** (`internal/cmd`)
+- `onceFlagSet()` defines `--once`; it's added to the `run`, `cloud run`, and `archive` flag sets.
+- `Config.Once` is a new `null.Bool` (JSON `"-"` so archives aren't affected), merged in `Config.Apply`, and read via `getOnceFlag` (safe for flagsets like `k6 config` that don't define it). Set in `getConfig`, `getPartialConfig`, and `getCloudRunLocalExecutionConfig`.
+- The misleading "`cli` level configuration overrode scenarios configuration entirely" warning is suppressed when `--once` is used, since it only triggered from the `--vus` default that `--once` replaces.
+
+**Tests**
+- New `lib/executor/execution_config_shortcuts_test.go` covering default, single-scenario preservation, multiple-scenario error, and each conflicting shortcut option.
+- New consolidation cases in `config_consolidation_test.go` (run across `run`/`archive`/`cloud run`) for the same paths; the test harness now applies `DeriveOnceScenario` when `Once` is set and uses `getPartialConfig`.
+
+**Verification:** `go build ./...`, `go vet`, `gofmt` clean; `go test ./internal/cmd/ ./lib/executor/` passes except the pre-existing `TestStdLogOutputIsSet`. I also ran a built binary against scripts with one/two scenarios and with `--iterations`, reproducing the expected output and error messages.

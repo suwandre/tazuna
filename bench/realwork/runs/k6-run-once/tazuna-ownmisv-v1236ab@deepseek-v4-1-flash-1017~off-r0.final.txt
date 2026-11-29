@@ -1,0 +1,19 @@
+Everything works end to end. Summary of the change:
+
+## What changed
+
+**New `--once` flag** on `k6 run`, `k6 cloud run` (both cloud and `--local-execution`), and `k6 archive`.
+
+- `internal/cmd/config.go`
+  - Added `Once null.Bool` to `Config` (parsed from the `--once` flag, layered/applied like the other config fields), and the flag to `configFlagSet()`.
+  - `getConsolidatedConfig` now applies the incantation **after** config consolidation (as requested, to avoid the #883/#2529 shortcut-override problems):
+    - `validateOnceConfig` rejects `--iterations`, `--duration`, `--stages`, `--execution-segment`, `--execution-segment-sequence`, and more than one scenario (with `InvalidConfig` exit codes). The checks run on the consolidated options, so they also catch values coming from script options, config file, or env.
+    - `applyOnce` replaces the executor(s) with a single `shared-iterations` scenario with `vus=1`, `iterations=1`, discarding `vus`/`iterations`/`duration`/`stages`. It keeps the scenario name, `exec` function, scenario `env`, `tags`, and browser `options`, and falls back to the default scenario when no scenarios are configured. Root options (`env`, `tags`, `setup`/`teardown`, etc.) are untouched.
+- `internal/cmd/cloud_run.go`, `internal/cmd/archive.go`, `internal/cmd/cloud.go`: wire the flag through to `getConfig`-style config getters for the commands that expose it (`cloud upload`/`inspect`, which share the code but don't expose it, are unaffected).
+- `internal/cmd/run.go`: added a `--once` example.
+
+**Tests**
+- `internal/cmd/config_once_test.go`: unit tests for validation (each conflicting flag, multiple/zero/one scenario), the transformation (preserved exec/env/tags/browser options, discarded shortcut fields), and the flag going through `getConsolidatedConfig` + `deriveAndValidateConfig`.
+- `internal/cmd/tests/cmd_run_once_test.go`: integration tests for `k6 run` (default script, single scenario preserving exec and running `setup`/`teardown`, multiple-scenario error, each incompatible flag, unknown elsewhere), `k6 archive` (archive metadata contains the 1/1 shared-iterations scenario, and running the archive runs once), and `k6 cloud run` in both cloud and `--local-execution` modes (cloud archive metadata is transformed).
+
+Verified with `go test` on `./internal/cmd/...`, `./lib/...`, plus manual runs of a built binary. The only failing tests (`TestSSLKEYLOGFILE*`, `TestRunTags`, `TestStdLogOutputIsSet`, `TestDnsResolve`) also fail on the unmodified tree in this sandbox (no network egress / TLS keylog support).

@@ -1,0 +1,14 @@
+Implemented `--once` for single-run execution mode.
+
+### Changes
+- Added the `--once` flag to the shared execution option set, covering `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- Added conflict validation so `--once` cannot be combined with CLI execution shortcuts (`--vus`, `--duration`, `--iterations`, `--stage`, execution segments).
+- Drops conflicting shortcuts from lower-priority config layers (config file, script options, env) so `--once` always wins.
+- Rewrites the consolidated scenario(s) to a single `shared-iterations` scenario with 1 VU / 1 iteration, preserving scenario `exec`, `env`, `tags`, and `options`.
+- Rejects multiple scenarios with `--once can run only with a single scenario`.
+- Added unit tests in `internal/cmd/once_test.go`.
+
+### Verification
+- `go test -count=1 ./internal/cmd -run '^(TestOnceFlag|TestConfigConsolidation|TestDeriveAndValidateConfig|TestConfigCmd|TestConfigApply)'` passes.
+- End-to-end `--once` flows for run, archive, cloud run local execution, and cloud run archive upload were validated and passed.
+- Broader tests only showed pre-existing environment/network-dependent failures (`example.com` blocked in the sandbox).

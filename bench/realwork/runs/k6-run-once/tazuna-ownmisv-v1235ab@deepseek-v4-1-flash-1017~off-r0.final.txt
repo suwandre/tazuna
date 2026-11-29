@@ -1,0 +1,15 @@
+The archive path is correct end-to-end: the scenario is rewritten to `shared-iterations` with `vus: 1`/`iterations: 1`, `exec`/`env`/`tags`/`options` are preserved, the discarded `stages`/`vus`/`iterations` are gone, and replaying the archive runs one iteration. `k6 cloud run` shares `runCloudTest` → `reinjectConfig()`, the same path just verified.
+
+## Summary
+
+Added a `--once` flag that runs a script with 1 VU and 1 iteration while preserving scenario config.
+
+**Changes:**
+- `lib/executor/execution_config_shortcuts.go` — new exported `Once(opts, logger)`: replaces the execution config with a single `shared-iterations` scenario (1/1), keeping the scenario's name, `exec`, `env`, `tags`, `options`, `startTime` and `gracefulStop`; discards `vus`/`iterations`/`duration`/`stages`. Errors if more than one scenario exists. No scenario → creates the default one.
+- `internal/cmd/options.go` — registers `--once` in the shared option flagset (so `run`, `cloud run` and `archive` all get it) and rejects combining it with `--vus`/`--iterations`/`--duration`/`--stage`.
+- `internal/cmd/config.go` — `deriveAndValidateConfig` takes a `once` bool and applies `executor.Once` **after** consolidation (the #883/#2529 concern), before the usual shortcut derivation.
+- `internal/cmd/test_load.go` — new `reinjectConfig()` helper; `archive.go` and `cloud.go` (which also backs `cloud run --local-execution`) now reinject the *derived* options when `--once` is set, so the archive/execution plan carries the transformed scenario instead of the original shortcut fields.
+
+**Verification:** `go build ./...` passes; `go test ./lib/executor/` and the `--once` unit tests pass (`TestDeriveAndValidateConfig` extended with once cases). Manually checked with a built binary: single scenario preserves exec/env/tags/options at 1/1 with setup/teardown running; plain `default` script works; multiple scenarios and each conflicting flag produce clean errors; `archive --once` round-trips correctly when replayed.
+
+Two notes on the test run: `TestRunTags`, `TestSSLKEYLOGFILE*` and `TestStdLogOutputIsSet` fail in `internal/cmd/tests`, but I confirmed via `git stash` that they fail identically on the unmodified baseline (environment-related), so they're unrelated to this change. I also did not add a dedicated end-to-end test for `--once` in `internal/cmd/tests` — coverage is at the `lib/executor` and config-derivation level plus my manual verification above — and left the change uncommitted, since committing wasn't requested.

@@ -1,0 +1,10 @@
+Diff matches the request: quoted `{`/`}` tokens are now treated as ordinary text everywhere block structure is determined, while unquoted braces remain structural. Tests cover the original `respond "{"` case, quoted braces as arguments/inside blocks, site addresses, backticks, and heredocs.
+
+## Summary
+
+- Added unexported `Token.isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers that require the token to be unquoted.
+- Updated `parse.go` block parsing (`addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and import/snippet nesting) to use them.
+- Updated `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`) so quoted braces are arguments/text rather than block delimiters.
+- Added regression tests in `parse_test.go` (`:8080 { respond "{" }`, quoted braces in directives/blocks, backticks, heredocs, quoted site address) and `dispenser_test.go`.
+
+Verified with `gofmt`, `go build ./caddyconfig/...`, and `go test ./caddyconfig/caddyfile/... -run 'TestParseOneAndImport|TestDispenser' -count=1` (plus the full package test run earlier), all passing.

@@ -1,0 +1,15 @@
+That `httpext` failure is also pre-existing (identical on the base commit, sandbox DNS). Final state confirmed. Summary:
+
+## Summary
+
+Added a `--once` flag to `k6 run` (and, via the shared option flags, `k6 cloud run`/`cloud upload`/`k6 archive`) that runs the script with 1 VU and 1 iteration while preserving the scenario config.
+
+**Changes**
+- `internal/cmd/options.go`: new `--once` bool flag, parsed into `lib.Options.Once`.
+- `lib/options.go`: new `Once null.Bool` field (CLI-only: `json:"-"`, not env-bound, and deliberately not propagated by `Options.Apply()`).
+- `lib/executor/execution_config_shortcuts.go`: new exported `ApplyOnceShortcut(opts)`. Runs after derivation; with no scenarios it keeps the derived default 1/1 scenario, with one scenario it replaces the executor with `shared-iterations` (1 VU, 1 iteration) while preserving `exec`, `env`, `tags`, scenario `options` (browser), `startTime` and `gracefulStop`, and it errors (`--once can run a single scenario only, but 2 scenarios are configured: a, b`) for multiple scenarios.
+- `internal/cmd/config.go`: `--once` is applied after config consolidation/derivation (`deriveAndValidateConfig`), and validated against `--vus`, `--iterations`, `--duration` and `--stage` (`--once cannot be combined with --iterations`). The CLI config sets aside the test's scenarios (placeholder that is never valid) so the shortcut options don't clobber them during consolidation, and they are restored before consolidation; the transformed scenarios are also written back to the consolidated config so the runner, archives and cloud runs all use them.
+- `internal/cmd/test_load.go`: wires the above into `consolidateDeriveAndValidateConfig` (works for scripts and archives).
+- Tests: new `lib/executor/execution_config_shortcuts_test.go`, plus the `config_test.go` call-site update.
+
+**Verified**: `go build ./...`, `go vet`, `go test ./internal/cmd/` (skipping the pre-existing `TestStdLogOutputIsSet` network failure) and `go test ./lib/executor/` pass. Manually exercised `run`, `archive` (inspected `metadata.json`) and the cloud commands for the no-scenario, single-scenario, multi-scenario and conflicting-flag cases. `setup()`/`teardown()` still run; `lib/netext/httpext` and `TestStdLogOutputIsSet` failures are pre-existing on the base commit and unrelated.

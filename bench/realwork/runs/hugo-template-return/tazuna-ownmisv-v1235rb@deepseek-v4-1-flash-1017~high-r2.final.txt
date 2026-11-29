@@ -1,0 +1,28 @@
+All tests pass except `TestVimeoShortcode` and the module/git network tests, which fail identically on the base commit (they need network access).
+
+## Summary
+
+`return` is now a plain template func that raises a sentinel "return" signal in the template engine, replacing the AST rewriting of the old implementation.
+
+**Engine** (`tpl/internal/go_templates/texttemplate`)
+- New exported sentinel `ErrReturn`. `evalCall` turns it into a panic; `executeWithState` recovers it as a normal (non-error) end of execution, and `walkTemplate` recovers it per `{{ template }}`/`block` call so a return in a named template only exits that template — small, contained additions to the fork.
+
+**Partials** (`tpl/partials`)
+- `Namespace.Return` writes its optional argument into a per-invocation holder carried in the context (guarded by the current `TemplInfo`, so an inner `resources.ExecuteAsTemplate` return can't leak into the caller), then returns `ErrReturn`.
+- Registered as method `Return` with the `return` alias; the old dummy `func() string { return "" }` is gone.
+- `doInclude` no longer wraps the partial's data in a `contextWrapper` and the partial gets its real dot/`$` — the wrapper template was deleted. Partial return values are read from the holder.
+
+**Transforms** (`tpl/tplimpl`)
+- Removed `partialReturnWrapper`, `wrapInPartialReturnWrapper`, the `returnNode` state and the command-deletion plumbing; transformations now just detect `HasReturn` for partials and normalize the `{{ return add . 42 }}` shorthand into `{{ return (add . 42) }}`.
+
+**Behavior changes (now supported)**
+- Early return from any template (layouts, shortcodes, render hooks, partials, named templates).
+- Return not limited to the last command; `{{ return }}` without a value; returns inside `if`/`range`/`with`.
+- Pipelines on the return value now work (`{{ return (delimit . ", ") | string }}` previously errored).
+
+**Tests**
+- New `TestReturnInPartial` (early/conditional/range return, valueless return and falsy handling).
+- New `TestReturnInRegularTemplate` (home template, named template via `{{ template }}`, shortcodes, render hooks).
+- `TestPartialReturnPanicIssue13600` was asserting the old transformation quirk; renamed to `TestPartialReturnWithPipe` and now asserts the correct value.
+
+Verified with `go build ./...`, `go vet`, `gofmt`, and `go test` on `./tpl/...`, `./tpl/internal/...`, `./docshelper/...` and `./hugolib/`.

@@ -1,0 +1,21 @@
+`run_test.go` only has the error cases; the positive test moved to the `tests` package. Everything is in place.
+
+## Summary
+
+Added a `--once` flag to `k6 run`, `k6 cloud run` (both cloud and `--local-execution`), `k6 archive` and `k6 cloud upload` (all share `optionFlagSet()`).
+
+**Implementation** (`internal/cmd/once.go`, `applyOnce`):
+- Runs after config consolidation and before scenario derivation, so shortcut options from any layer can't override it.
+- Keeps the single configured scenario's name, `exec`, `env`, `tags` and `options` (browser), replaces its executor with `shared-iterations` at 1 VU / 1 iteration, and discards `vus`, `iterations`, `duration`, `stages` and other executor fields.
+- No scenarios → creates the `default` scenario, so the exported `default` function runs once; `setup()`/`teardown()` are untouched.
+- Errors (exit code 104, `InvalidConfig`) for multiple scenarios, and when combined with the execution shortcut flags `--vus`, `--iterations`, `--duration`, `--stage` (shortcuts coming from env/JSON/script options are just discarded).
+- The flag is a `Config` field (`Once`), so it works from CLI, `K6_ONCE` and the JSON config file.
+
+**Tests added**
+- `internal/cmd/once_test.go`: unit tests for the transform (no scenarios, preserved fields, shortcuts cleared, multiple-scenario error, each conflicting flag, `--once` unset) and for `getConfig`/`getPartialConfig`/`getCloudRunLocalExecutionConfig` plumbing.
+- `config_consolidation_test.go`: table cases for `run`/`archive`/`cloud run`, including shortcut-discarding layers and error cases.
+- `archive_test.go`: archived metadata contains a 1/1 `shared-iterations` scenario with `exec`/`env`/`tags` preserved, and the multiple-scenario error.
+- `cmd_run_test.go`: end-to-end `k6 run --once` (1 iteration, scenario exec/env/tags used, `setup`/`teardown` run) plus error exit codes.
+- `cmd_cloud_run_test.go`: `k6 cloud run --once` (inspected uploaded archive) and `k6 cloud run --local-execution --once` (inspected pushed options).
+
+**Verification**: `go build ./...`, `go vet ./internal/cmd/...`, `gofmt`, and `go test` on `internal/cmd` and `internal/cmd/tests` pass for all new/related tests. Four pre-existing failures in those packages (`TestSSLKEYLOGFILE*`, `TestRunTags`, `TestStdLogOutputIsSet`) also fail on the untouched base commit — they're sandbox network/CA related, not caused by this change.

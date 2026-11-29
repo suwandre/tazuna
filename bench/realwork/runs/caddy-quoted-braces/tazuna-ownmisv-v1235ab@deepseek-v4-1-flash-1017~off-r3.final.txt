@@ -1,0 +1,26 @@
+Everything relevant passes. Summary of the change:
+
+## What changed
+
+**Root cause:** block parsing compared only token *text* (`Val() == "{"` / `"}"`) and ignored whether the token was quoted. So `respond "{"` was treated as opening a block, and `respond "}"` as closing one.
+
+**Fix** — every place that treats a token as a block delimiter now also requires that it isn't quoted:
+
+- `caddyconfig/caddyfile/lexer.go`: new `Token.IsCurlyBrace()` helper (unquoted `{` or `}`).
+- `caddyconfig/caddyfile/parse.go`: `addresses()`, `directives()`, `directive()` (including the `{}` check and the `wasQuoted == 0` comparisons, which are now redundant), `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, and the snippet/nesting tracking inside `doImport()`.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg()` (a quoted `{` is now a valid argument), `NextBlock()` nesting tracking, and `ArgErr()` (so it reports a wrong-argument-count error rather than "unexpected '{'" for a quoted brace).
+
+Quoted braces now round-trip as ordinary text: `respond "{"`, `respond "}"`, `respond "{}"`, `respond "{{}}"`, and quoted braces inside imported snippets all adapt correctly.
+
+## Tests added
+- `parse_test.go`: `TestQuotedBracesDoNotAffectBlockParsing` (snippets with quoted braces imported into a site block) plus new cases in `TestParseOneAndImport` (quoted `{`/`}` at top level and nested).
+- `dispenser_test.go`: `TestDispenser_QuotedCurlyBraces` and `TestToken_IsCurlyBrace`.
+- `httpcaddyfile/httptype_test.go`: `TestQuotedBraces`, adapting the exact Caddyfile from the issue plus `}`, `{}`, `{{}}` and snippet-import variants.
+
+## Verification
+- Confirmed each new test **fails** on the unpatched code and passes with the fix.
+- `go build ./...`, `go vet ./caddyconfig/...` clean; `gofmt` clean.
+- `go test -race -short` passes for `./caddyconfig/...`, `./modules/caddyhttp/...`, `./modules/logging/...`, `./modules/metrics/...`, and `./caddytest/integration/...`.
+- `modules/caddytls` has a pre-existing `TestAvoidDuplicateAutomation` data race, unrelated to this change (it reproduces identically on the pristine tree).
+
+No exported APIs were changed; `IsCurlyBrace` is a new read-only method on the concrete `Token` type. Per the repo's AI contribution rules, this was AI-assisted work (`deepseek-v4-1-flash-1017`) and should be disclosed accordingly when contributed.

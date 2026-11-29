@@ -1,0 +1,244 @@
+diff --git a/internal/cmd/config.go b/internal/cmd/config.go
+index 617cdec..5f34a38 100644
+--- a/internal/cmd/config.go
++++ b/internal/cmd/config.go
+@@ -62,6 +62,7 @@ type Config struct {
+ 	Collectors map[string]json.RawMessage `json:"collectors"`
+ }
+ 
++
+ // Validate checks if all of the specified options make sense
+ func (c Config) Validate() []error {
+ 	errors := c.Options.Validate()
+@@ -97,6 +98,9 @@ func (c Config) Apply(cfg Config) Config {
+ 
+ // getPartialConfig returns a Config but only parses the Options inside.
+ func getPartialConfig(flags *pflag.FlagSet) (Config, error) {
++	if err := rejectOnceFlag(flags); err != nil {
++		return Config{}, err
++	}
+ 	opts, err := getOptions(flags)
+ 	if err != nil {
+ 		return Config{}, err
+@@ -107,6 +111,9 @@ func getPartialConfig(flags *pflag.FlagSet) (Config, error) {
+ 
+ // Gets configuration from CLI flags.
+ func getConfig(flags *pflag.FlagSet) (Config, error) {
++	if err := rejectOnceFlag(flags); err != nil {
++		return Config{}, err
++	}
+ 	opts, err := getOptions(flags)
+ 	if err != nil {
+ 		return Config{}, err
+@@ -214,8 +221,13 @@ func readEnvConfig(envMap map[string]string) (Config, error) {
+ // TODO: add better validation, more explicit default values and improve consistency between formats
+ // TODO: accumulate all errors and differentiate between the layers?
+ func getConsolidatedConfig(
+-	gs *state.GlobalState, cliConf Config, runnerOpts lib.Options, flags *features.Flags,
++	gs *state.GlobalState, cliConf Config, runnerOpts lib.Options,
++	flags *features.Flags, once bool,
+ ) (Config, error) {
++	if once {
++		gs.Logger.Debug("The --once flag is set, using a single shared-iterations scenario")
++	}
++
+ 	fileConf, err := readDiskConfig(gs)
+ 	if err != nil {
+ 		err = fmt.Errorf("failed to load the configuration file from the local file system: %w", err)
+@@ -238,6 +250,17 @@ func getConsolidatedConfig(
+ 	warnOnShortHandOverride(conf.Options, cliConf.Options, "cli", gs.Logger)
+ 	conf = conf.Apply(cliConf)
+ 
++	if once {
++		// This has to happen after the configuration from all the layers is
++		// consolidated, otherwise lower-priority execution settings could
++		// override the ones we are about to derive, and the exec, env and tags
++		// of the scenario would be lost.
++		conf.Options, err = executor.DeriveOnceFromScenarios(conf.Options)
++		if err != nil {
++			return Config{}, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++
+ 	if flags != nil && flags.MergeRunTags {
+ 		conf.RunTags = mergeRunTags(
+ 			fileConf.RunTags,
+@@ -275,6 +298,24 @@ func mergeRunTags(layers ...map[string]string) map[string]string {
+ 	return merged
+ }
+ 
++// rejectOnceFlag returns an error if the --once flag is set. It is used by the
++// commands that run the test elsewhere (cloud) or just save its configuration
++// (archive) and thus can't honor a single-run execution.
++func rejectOnceFlag(flags *pflag.FlagSet) error {
++	once, err := flags.GetBool("once")
++	if err != nil {
++		// the flag isn't registered for this command
++		return nil //nolint:nilerr
++	}
++	if once {
++		return errext.WithExitCodeIfNone(
++			errors.New("a sub-command was run with the --once flag, which is unsupported"),
++			exitcodes.InvalidConfig,
++		)
++	}
++	return nil
++}
++
+ func warnOnShortHandOverride(a, b lib.Options, bName string, logger logrus.FieldLogger) {
+ 	if a.Scenarios != nil &&
+ 		(b.Duration.Valid || b.Iterations.Valid || b.Stages != nil || b.Scenarios != nil) {
+diff --git a/internal/cmd/config_consolidation_test.go b/internal/cmd/config_consolidation_test.go
+index 71274f3..667557d 100644
+--- a/internal/cmd/config_consolidation_test.go
++++ b/internal/cmd/config_consolidation_test.go
+@@ -608,7 +608,8 @@ func runTestCase(t *testing.T, testCase configConsolidationTestCase, subCmd stri
+ 	if testCase.options.runner != nil {
+ 		opts = *testCase.options.runner
+ 	}
+-	consolidatedConfig, err := getConsolidatedConfig(ts.GlobalState, cliConf, opts, testCase.options.features)
++	once := flagSet.Lookup("once") != nil && flagSet.Lookup("once").Value.String() == "true"
++	consolidatedConfig, err := getConsolidatedConfig(ts.GlobalState, cliConf, opts, testCase.options.features, once)
+ 	if testCase.expected.consolidationError {
+ 		require.Error(t, err)
+ 		return
+diff --git a/internal/cmd/options.go b/internal/cmd/options.go
+index 5dd9e55..b7a4289 100644
+--- a/internal/cmd/options.go
++++ b/internal/cmd/options.go
+@@ -28,6 +28,8 @@ func optionFlagSet() *pflag.FlagSet {
+ 	flags.DurationP("duration", "d", 0, "test duration limit")
+ 	flags.Int64P("iterations", "i", 0, "script total iteration limit (among all VUs)")
+ 	flags.StringSliceP("stage", "s", nil, "add a `stage`, as `[duration]:[target]`")
++	flags.Bool("once", false, "run the test once, with 1 VU and 1 iteration, "+
++		"while preserving the scenario configuration")
+ 	flags.String("execution-segment", "", "limit execution to the specified segment, e.g. 10%, 1/3, 0.2:2/3")
+ 	flags.String("execution-segment-sequence", "", "the execution segment sequence") // TODO better description
+ 	flags.BoolP("paused", "p", false, "start the test in a paused state")
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..c87d420 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -543,9 +543,17 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		}
+ 	}
+ 
++	// The --once flag is only honored by the commands that actually run the
++	// test locally, these errors out in the CLI config getters.
++	onceFlag := cmd.Flags().Lookup("once")
++	once := onceFlag != nil && onceFlag.Changed && onceFlag.Value.String() == "true"
++	if once {
++		once, _ = cmd.Flags().GetBool("once") // the flag is a bool, there can't be an error
++	}
++
+ 	gs.Logger.Debug("Consolidating config layers...")
+ 	consolidatedConfig, err := getConsolidatedConfig(
+-		gs, cliConfig, lt.initRunner.GetOptions(), lt.preInitState.FeatureFlags)
++		gs, cliConfig, lt.initRunner.GetOptions(), lt.preInitState.FeatureFlags, once)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/lib/executor/execution_config_shortcuts.go b/lib/executor/execution_config_shortcuts.go
+index 39d936c..21d6783 100644
+--- a/lib/executor/execution_config_shortcuts.go
++++ b/lib/executor/execution_config_shortcuts.go
+@@ -1,9 +1,14 @@
+ package executor
+ 
+ import (
++	"fmt"
++	"maps"
++	"slices"
++
+ 	"github.com/sirupsen/logrus"
+ 	"gopkg.in/guregu/null.v3"
+ 
++	"go.k6.io/k6/v2/internal/lib/consts"
+ 	"go.k6.io/k6/v2/lib"
+ 	"go.k6.io/k6/v2/lib/types"
+ )
+@@ -131,3 +136,84 @@ func DeriveScenariosFromShortcuts(opts lib.Options, logger logrus.FieldLogger) (
+ 
+ 	return result, nil
+ }
++
++// OnceError is the error type returned by DeriveOnceFromScenarios() when the
++// --once behavior can't be applied to the specified options.
++type OnceError string
++
++func (e OnceError) Error() string {
++	return string(e)
++}
++
++var _ error = OnceError("")
++
++// DeriveOnceFromScenarios turns the execution configuration into a single
++// shared-iterations scenario running 1 VU and 1 iteration, while preserving the
++// scenario configuration (exec function, env, tags) as much as possible.
++//
++// If the options contain more than one scenario, or any of the execution
++// shortcut options (vus, iterations, duration, stages) were explicitly
++// specified, an error is returned.
++func DeriveOnceFromScenarios(opts lib.Options) (lib.Options, error) {
++	result := opts
++
++	if opts.Iterations.Valid {
++		return result, OnceError("using `once` and `iterations` options simultaneously is not allowed")
++	}
++	if opts.VUs.Valid {
++		return result, OnceError("using `once` and `vus` options simultaneously is not allowed")
++	}
++	if opts.Duration.Valid {
++		return result, OnceError("using `once` and `duration` options simultaneously is not allowed")
++	}
++	if opts.Stages != nil {
++		return result, OnceError("using `once` and `stages` options simultaneously is not allowed")
++	}
++	if len(opts.Scenarios) > 1 {
++		return result, OnceError(fmt.Sprintf(
++			"`once` can run a single scenario only, but %d scenarios were specified", len(opts.Scenarios),
++		))
++	}
++
++	onceScenario := NewSharedIterationsConfig(lib.DefaultScenarioName)
++	onceScenario.VUs = null.IntFrom(1)
++	onceScenario.Iterations = null.IntFrom(1)
++
++	// There's at most one scenario at this point, but sort the names anyway so
++	// the result doesn't depend on map iteration order.
++	for _, name := range slices.Sorted(maps.Keys(opts.Scenarios)) {
++		scenario := opts.Scenarios[name]
++		if exec := scenario.GetExec(); exec != consts.DefaultFn {
++			onceScenario.Exec = null.StringFrom(exec)
++		}
++		onceScenario.Env = mapsClone(scenario.GetEnv())
++		onceScenario.Tags = mapsClone(scenario.GetTags())
++		// Keep the executor-independent timing settings, they don't change what runs
++		if startTime := scenario.GetStartTime(); startTime > 0 {
++			onceScenario.StartTime = types.NullDurationFrom(startTime)
++		}
++		onceScenario.GracefulStop = types.NullDurationFrom(scenario.GetGracefulStop())
++		onceScenario.Options = scenario.GetScenarioOptions()
++		break
++	}
++
++	result.Scenarios = lib.ScenarioConfigs{lib.DefaultScenarioName: onceScenario}
++	result.VUs = null.NewInt(1, true)
++	result.Iterations = null.NewInt(1, true)
++	result.Duration = types.NewNullDuration(0, false)
++	result.Stages = nil
++
++	return result, nil
++}
++
++// mapsClone returns a shallow copy of the provided map, or nil if it is empty.
++func mapsClone(m map[string]string) map[string]string {
++	if len(m) == 0 {
++		return nil
++	}
++	result := make(map[string]string, len(m))
++	for k, v := range m {
++		result[k] = v
++	}
++	return result
++}

@@ -1,0 +1,332 @@
+diff --git a/internal/cmd/archive.go b/internal/cmd/archive.go
+index 859a53b..92e177c 100644
+--- a/internal/cmd/archive.go
++++ b/internal/cmd/archive.go
+@@ -22,11 +22,12 @@ func (c *cmdArchive) run(cmd *cobra.Command, args []string) error {
+ 	}
+ 
+ 	// It's important to NOT set the derived options back to the runner
+-	// here, only the consolidated ones. Otherwise, if the script used
++	// here, usually only the consolidated ones. Otherwise, if the script used
+ 	// an execution shortcut option (e.g. `iterations` or `duration`),
+ 	// we will have multiple conflicting execution options since the
+-	// derivation will set `scenarios` as well.
+-	if err := test.initRunner.SetOptions(test.consolidatedConfig.Options); err != nil {
++	// derivation will set `scenarios` as well. The --once flag is the
++	// exception, see reinjectConfig().
++	if err := test.reinjectConfig(); err != nil {
+ 		return err
+ 	}
+ 
+diff --git a/internal/cmd/cloud.go b/internal/cmd/cloud.go
+index c750eeb..47215f5 100644
+--- a/internal/cmd/cloud.go
++++ b/internal/cmd/cloud.go
+@@ -188,11 +188,12 @@ func runCloudTest(gs *state.GlobalState, cmd *cobra.Command, args []string, opts
+ 	}
+ 
+ 	// It's important to NOT set the derived options back to the runner
+-	// here, only the consolidated ones. Otherwise, if the script used
++	// here, usually only the consolidated ones. Otherwise, if the script used
+ 	// an execution shortcut option (e.g. `iterations` or `duration`),
+ 	// we will have multiple conflicting execution options since the
+-	// derivation will set `scenarios` as well.
+-	if err := test.initRunner.SetOptions(test.consolidatedConfig.Options); err != nil {
++	// derivation will set `scenarios` as well. The --once flag is the
++	// exception, see reinjectConfig().
++	if err := test.reinjectConfig(); err != nil {
+ 		return err
+ 	}
+ 
+diff --git a/internal/cmd/config.go b/internal/cmd/config.go
+index 617cdec..017e423 100644
+--- a/internal/cmd/config.go
++++ b/internal/cmd/config.go
+@@ -318,10 +318,21 @@ func applyDefault(conf Config) Config {
+ }
+ 
+ func deriveAndValidateConfig(
+-	conf Config, isExecutable func(string) bool, logger logrus.FieldLogger,
++	conf Config, isExecutable func(string) bool, once bool, logger logrus.FieldLogger,
+ ) (result Config, err error) {
+ 	result = conf
+-	result.Options, err = executor.DeriveScenariosFromShortcuts(conf.Options, logger)
++	options := conf.Options
++	// --once is applied after the configuration has been consolidated, so that
++	// the scenario defined by the highest priority configuration layer (e.g. the
++	// script) is the one that gets transformed, and not one overridden by a
++	// shortcut flag. See https://github.com/grafana/k6/issues/883 and
++	// https://github.com/grafana/k6/issues/2529
++	if once {
++		if options, err = executor.Once(options, logger); err != nil {
++			return conf, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++	result.Options, err = executor.DeriveScenariosFromShortcuts(options, logger)
+ 	if err == nil {
+ 		err = validateConfig(result, isExecutable)
+ 	}
+diff --git a/internal/cmd/config_test.go b/internal/cmd/config_test.go
+index 5036e50..7c0f57c 100644
+--- a/internal/cmd/config_test.go
++++ b/internal/cmd/config_test.go
+@@ -14,6 +14,7 @@ import (
+ 	"go.k6.io/k6/v2/cmd/state"
+ 	"go.k6.io/k6/v2/errext"
+ 	"go.k6.io/k6/v2/errext/exitcodes"
++	"go.k6.io/k6/v2/internal/lib/testutils"
+ 	"go.k6.io/k6/v2/lib"
+ 	"go.k6.io/k6/v2/lib/executor"
+ 	"go.k6.io/k6/v2/lib/fsext"
+@@ -150,17 +151,20 @@ func TestDeriveAndValidateConfig(t *testing.T) {
+ 		name   string
+ 		conf   Config
+ 		isExec bool
++		once   bool
+ 		err    string
+ 	}{
+-		{"defaultOK", Config{}, true, ""},
++		{"defaultOK", Config{}, true, false, ""},
+ 		{
+ 			"defaultErr",
+ 			Config{},
+ 			false,
++			false,
+ 			"executor default: function 'default' not found in exports",
+ 		},
+ 		{
+-			"nonDefaultOK", Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++			"nonDefaultOK",
++			Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
+ 				"per_vu_iters": executor.PerVUIterationsConfig{
+ 					BaseConfig: executor.BaseConfig{
+ 						Name: "per_vu_iters", Type: "per-vu-iterations", Exec: null.StringFrom("nonDefault"),
+@@ -169,7 +173,10 @@ func TestDeriveAndValidateConfig(t *testing.T) {
+ 					Iterations:  null.IntFrom(1),
+ 					MaxDuration: types.NullDurationFrom(time.Second),
+ 				},
+-			}}}, true, "",
++			}}},
++			true,
++			false,
++			"",
+ 		},
+ 		{
+ 			"nonDefaultErr",
+@@ -184,15 +191,40 @@ func TestDeriveAndValidateConfig(t *testing.T) {
+ 				},
+ 			}}},
+ 			false,
++			false,
+ 			"executor per_vu_iters: function 'nonDefaultErr' not found in exports",
+ 		},
++		{
++			"onceKeepsExec",
++			Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"my_scenario": executor.RampingVUsConfig{
++					BaseConfig: executor.BaseConfig{
++						Name: "my_scenario", Type: "ramping-vus", Exec: null.StringFrom("nonDefault"),
++					},
++				},
++			}}},
++			true,
++			true,
++			"",
++		},
++		{
++			"onceOnlyDefaultExec",
++			Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"my_scenario": executor.RampingVUsConfig{
++					BaseConfig: executor.BaseConfig{Name: "my_scenario", Type: "ramping-vus"},
++				},
++			}}},
++			false,
++			true,
++			"executor my_scenario: function 'default' not found in exports",
++		},
+ 	}
+ 
+ 	for _, tc := range testCases {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			t.Parallel()
+ 			_, err := deriveAndValidateConfig(tc.conf,
+-				func(_ string) bool { return tc.isExec }, nil)
++				func(_ string) bool { return tc.isExec }, tc.once, testutils.NewLogger(t))
+ 			if tc.err != "" {
+ 				var ecerr errext.HasExitCode
+ 				assert.ErrorAs(t, err, &ecerr)
+diff --git a/internal/cmd/options.go b/internal/cmd/options.go
+index 5dd9e55..5ed5f3b 100644
+--- a/internal/cmd/options.go
++++ b/internal/cmd/options.go
+@@ -27,6 +27,8 @@ func optionFlagSet() *pflag.FlagSet {
+ 	flags.Int64P("vus", "u", 1, "number of virtual users")
+ 	flags.DurationP("duration", "d", 0, "test duration limit")
+ 	flags.Int64P("iterations", "i", 0, "script total iteration limit (among all VUs)")
++	flags.Bool("once", false, "run the test once, with a single VU and a single iteration, "+
++		"keeping the scenario configuration (exec, env, tags, options)")
+ 	flags.StringSliceP("stage", "s", nil, "add a `stage`, as `[duration]:[target]`")
+ 	flags.String("execution-segment", "", "limit execution to the specified segment, e.g. 10%, 1/3, 0.2:2/3")
+ 	flags.String("execution-segment-sequence", "", "the execution segment sequence") // TODO better description
+@@ -79,6 +81,12 @@ func optionFlagSet() *pflag.FlagSet {
+ 
+ //nolint:funlen,gocognit,cyclop // this needs breaking up but probably should wait for croconf
+ func getOptions(flags *pflag.FlagSet) (lib.Options, error) {
++	if flags.Changed("once") {
++		if err := validateOnceFlags(flags); err != nil {
++			return lib.Options{}, err
++		}
++	}
++
+ 	opts := lib.Options{
+ 		VUs:                     getNullInt64(flags, "vus"),
+ 		Duration:                getNullDuration(flags, "duration"),
+@@ -248,6 +256,24 @@ func getOptions(flags *pflag.FlagSet) (lib.Options, error) {
+ 	return opts, nil
+ }
+ 
++// onceIncompatibleFlags are the execution shortcut flags that can't be combined
++// with --once, since --once replaces the whole execution configuration with a
++// single 1 VU / 1 iteration scenario.
++//
++//nolint:gochecknoglobals
++var onceIncompatibleFlags = []string{"vus", "iterations", "duration", "stage"}
++
++// validateOnceFlags returns an error if --once is combined with any of the
++// execution shortcut flags.
++func validateOnceFlags(flags *pflag.FlagSet) error {
++	for _, name := range onceIncompatibleFlags {
++		if flags.Changed(name) {
++			return fmt.Errorf("--once cannot be combined with --%s", name)
++		}
++	}
++	return nil
++}
++
+ func parseTagNameValue(nv string) (string, string, error) {
+ 	if nv == "" {
+ 		return "", "", errTagEmptyString
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..3375de6 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -568,7 +568,8 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		}
+ 	}
+ 
+-	derivedConfig, err := deriveAndValidateConfig(consolidatedConfig, lt.initRunner.IsExecutable, gs.Logger)
++	once := cmd.Flags().HasFlags() && cmd.Flags().Changed("once")
++	derivedConfig, err := deriveAndValidateConfig(consolidatedConfig, lt.initRunner.IsExecutable, once, gs.Logger)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -580,6 +581,7 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		loadedTest:         lt,
+ 		consolidatedConfig: consolidatedConfig,
+ 		derivedConfig:      derivedConfig,
++		once:               once,
+ 	}, nil
+ }
+ 
+@@ -589,6 +591,27 @@ type loadedAndConfiguredTest struct {
+ 	*loadedTest
+ 	consolidatedConfig Config
+ 	derivedConfig      Config
++
++	// once is set when the test was configured with the --once flag.
++	once bool
++}
++
++// reinjectConfig sets back on the runner the options that will be used to
++// build the test archive and to describe the test execution.
++//
++// Usually only the consolidated options are set back on the runner. If the
++// derived ones were set instead, a script that used an execution shortcut
++// option (e.g. `iterations` or `duration`) would end up with multiple
++// conflicting execution options, since the derivation sets `scenarios` as well.
++//
++// The --once flag is the exception, since its derived options are the only ones
++// that reflect the actual execution to be archived and reported, and they never
++// conflict with the shortcut options (which it rejects).
++func (lct *loadedAndConfiguredTest) reinjectConfig() error {
++	if lct.once {
++		return lct.initRunner.SetOptions(lct.derivedConfig.Options)
++	}
++	return lct.initRunner.SetOptions(lct.consolidatedConfig.Options)
+ }
+ 
+ func loadAndConfigureLocalTest(
+diff --git a/lib/executor/execution_config_shortcuts.go b/lib/executor/execution_config_shortcuts.go
+index 39d936c..e6a32ff 100644
+--- a/lib/executor/execution_config_shortcuts.go
++++ b/lib/executor/execution_config_shortcuts.go
+@@ -46,6 +46,69 @@ func getSharedIterationsScenario(iters null.Int, duration types.NullDuration, vu
+ 	return lib.ScenarioConfigs{lib.DefaultScenarioName: ds}
+ }
+ 
++// Once returns a copy of the given options where the execution configuration
++// is replaced with a single scenario that runs a single iteration on a single
++// VU (i.e. the `--once` shortcut).
++//
++// The scenario keeps its exec function, its env and tags, as well as its
++// options and gracefulStop. All the other executor-specific fields (vus,
++// iterations, duration, stages, etc.) are discarded, since they are replaced
++// by the shared-iterations executor.
++//
++// If there is no scenario configured, a new default scenario is created. If
++// there is more than one, an ExecutionConflictError is returned, since only a
++// single scenario can be run once at a time.
++func Once(opts lib.Options, logger logrus.FieldLogger) (lib.Options, error) {
++	result := opts
++	if err := onceScenario(&result, logger); err != nil {
++		return opts, err
++	}
++	return result, nil
++}
++
++func onceScenario(opts *lib.Options, logger logrus.FieldLogger) error {
++	if len(opts.Scenarios) > 1 {
++		return ExecutionConflictError(
++			"--once can run a single scenario only, but multiple scenarios are configured",
++		)
++	}
++
++	name := lib.DefaultScenarioName
++	scenario := NewSharedIterationsConfig(name)
++	for scenarioName, sc := range opts.Scenarios {
++		name = scenarioName
++		scenario.BaseConfig = BaseConfig{
++			Name:         scenarioName,
++			Type:         sharedIterationsType,
++			StartTime:    types.NewNullDuration(sc.GetStartTime(), true),
++			GracefulStop: types.NewNullDuration(sc.GetGracefulStop(), true),
++			Env:          sc.GetEnv(),
++			Exec:         null.StringFrom(sc.GetExec()),
++			Tags:         sc.GetTags(),
++			Options:      sc.GetScenarioOptions(),
++		}
++		if scenario.BaseConfig.Exec.String == "" {
++			scenario.BaseConfig.Exec = null.String{}
++		}
++	}
++
++	scenario.VUs = null.NewInt(1, true)
++	scenario.Iterations = null.NewInt(1, true)
++
++	opts.Scenarios = lib.ScenarioConfigs{name: scenario}
++
++	// The execution shortcuts are superseded by the derived scenario, but we
++	// have to clear them, otherwise the derivation of the shortcuts will fail
++	// with a conflict error because `scenarios` is now set.
++	opts.VUs = null.NewInt(0, false)
++	opts.Iterations = null.NewInt(0, false)
++	opts.Duration = types.NewNullDuration(0, false)
++	opts.Stages = nil
++
++	logger.Debugf("running the %q scenario once", name)
++	return nil
++}
++
+ // DeriveScenariosFromShortcuts checks for conflicting options and turns any
+ // shortcut options (i.e. duration, iterations, stages) into the proper
+ // long-form scenario/executor configuration in the scenarios property.

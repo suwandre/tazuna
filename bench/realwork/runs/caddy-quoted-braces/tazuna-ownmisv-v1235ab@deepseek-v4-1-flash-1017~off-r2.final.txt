@@ -1,0 +1,19 @@
+That last run wasn't wasted: it was the first one after the naming/cleanup edit, so it's the run that validates it (integration and `caddyhttp` packages also passed, and the CLI now adapts the issue's Caddyfile).
+
+## Summary
+
+**Root cause:** block structure was decided purely by token *text* (`d.Val() == "{"`), ignoring whether the token was quoted. So a quoted `"{"` was treated as a block opener (ending argument collection), and a quoted `"}"` decremented nesting or triggered "Unexpected '}'".
+
+**Fix** (smallest change, following existing style):
+- `caddyconfig/caddyfile/lexer.go`: added two unexported `Token` helpers, `isOpenCurlyBraceToken()` / `isCloseCurlyBraceToken()`, which are true only for *unquoted* `{` / `}` (covers `"..."`, backticks and heredocs via the existing `Quoted()`).
+- `caddyconfig/caddyfile/parse.go`: all block-structural brace checks now use these helpers — `addresses()`, `directives()`, `directive()` (nesting, `{}` error, unexpected-`}` errors), `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`. The reserved-token `{}` error now only fires for an unquoted `{}`, and a now-redundant `wasQuoted == 0` check was removed.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg()`, `NextBlock()` and `ArgErr()` use the same helpers, so holders that walk segments/blocks treat quoted braces as ordinary arguments.
+
+Quoted braces are now plain text everywhere; real braces still work exactly as before.
+
+**Tests (all verified to fail without the fix):**
+- `parse_test.go`: `TestQuotedCurlyBraces` — `"{"`, `"}"`, `"{}"`, `"}{"`, backticked braces, quoted braces inside directive lines and nested blocks, plus a genuine unclosed block still erroring.
+- `dispenser_test.go`: `TestDispenser_QuotedCurlyBraces` — quoted braces as args via `RemainingArgs`/`NextArg`, `NextBlock` nesting across quoted braces, `}` argument not closing a block.
+- `caddyconfig/httpcaddyfile/httptype_test.go`: `TestQuotedCurlyBraces` — end-to-end `caddyfile.Adapter` adaptation for `respond "{"`, `respond "}"`, `respond "{}"`, backticks, `redir /foo "{"`, and `handle` sub-blocks.
+
+**Verification:** `go build ./...`, `go vet` on both packages, `go test -race -short ./caddyconfig/...`, `go test -short ./caddytest/integration/... ./modules/caddyhttp/`, and `caddy adapt` on the exact Caddyfile from the issue (now yields `{"body":"{"}`). `golangci-lint` is not installed in this environment, so that gate wasn't run.

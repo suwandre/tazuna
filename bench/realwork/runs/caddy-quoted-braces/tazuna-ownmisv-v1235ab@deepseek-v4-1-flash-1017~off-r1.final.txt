@@ -1,0 +1,15 @@
+The diff matches the request: block parsing now only treats *unquoted* `{`/`}` as block delimiters.
+
+## Summary
+
+Quoted curly braces (double-quoted, backtick-quoted, and heredoc) are now treated as literal text and no longer affect block parsing, so `respond "{"` inside a site block works.
+
+**What changed**
+
+- `caddyconfig/caddyfile/dispenser.go`: added unexported helpers `isOpenCurlyBrace()` / `isCloseCurlyBrace()` (via `isCurlyBrace`), which match the token text *and* require it to be unquoted. All block-structure checks use them: `NextArg`, `NextBlock`, `ArgErr`. Quoted braces are therefore ordinary arguments.
+- `caddyconfig/caddyfile/parse.go`: the parser's block tracking now uses the same helpers — site address termination, server block closing, directive segment collection, brace assertions (`openCurlyBrace`/`closeCurlyBrace`), `blockTokens`, and glob-import block mapping. Quoted braces are also excluded from snippet/nesting bookkeeping during `import`, and the "site addresses can't end with `{`" hint now only fires for unquoted tokens, so a quoted site address containing a brace isn't rejected.
+
+**Tests**
+
+- Added `TestDispenser_QuotedCurlyBraces` covering quoted and backtick-quoted braces as arguments, `NextBlock` not opening a block on them, and a real block still opening on an unquoted `{`.
+- Verified with `go build ./...` and `go test ./caddyconfig/...` (both packages pass). Also manually checked that `:8080 {\n\trespond "{"\n}`, `respond `}``, `respond "}" { … }`, and `respond "{a}"` all adapt successfully.

@@ -1,0 +1,438 @@
+diff --git a/internal/cmd/archive.go b/internal/cmd/archive.go
+index 859a53b..2b8081d 100644
+--- a/internal/cmd/archive.go
++++ b/internal/cmd/archive.go
+@@ -60,6 +60,7 @@ func (c *cmdArchive) flagSet() *pflag.FlagSet {
+ 	flags.SortFlags = false
+ 	flags.AddFlagSet(optionFlagSet())
+ 	flags.AddFlagSet(runtimeOptionFlagSet(false))
++	addOnceFlag(flags)
+ 	flags.StringVarP(
+ 		&c.archiveOut, "archive-out", "O", c.archiveOut,
+ 		"archive output filename. Dash (-) is a reserved value that causes the archive to be output to stdout.",
+diff --git a/internal/cmd/cloud_run.go b/internal/cmd/cloud_run.go
+index add1188..d186c2c 100644
+--- a/internal/cmd/cloud_run.go
++++ b/internal/cmd/cloud_run.go
+@@ -218,6 +218,7 @@ func (c *cmdCloudRun) flagSet() *pflag.FlagSet {
+ 		"only when using the local-execution mode, don't push logs to the cloud",
+ 	)
+ 	flags.StringArray("features", nil, "enable feature flags (comma-separated)")
++	addOnceFlag(flags)
+ 
+ 	return flags
+ }
+diff --git a/internal/cmd/config.go b/internal/cmd/config.go
+index 617cdec..2a02b3b 100644
+--- a/internal/cmd/config.go
++++ b/internal/cmd/config.go
+@@ -41,6 +41,21 @@ func configFlagSet() *pflag.FlagSet {
+ 	return flags
+ }
+ 
++// onceFlagHelp is the help message of the --once flag.
++const onceFlagHelp = "run a single iteration with a single VU, while preserving the scenario " +
++	"configuration (a single scenario only); can't be combined with the vus, iterations, " +
++	"duration or stages options"
++
++// addOnceFlag registers the --once flag in the provided flag set, if it isn't
++// already registered.
++func addOnceFlag(flags *pflag.FlagSet) {
++	if flags.Lookup("once") != nil {
++		return
++	}
++
++	flags.Bool("once", false, onceFlagHelp)
++}
++
+ // Config ...
+ type Config struct {
+ 	lib.Options
+@@ -58,6 +73,10 @@ type Config struct {
+ 	// need to be able to pass down a configuration option that is only relevant to the cloud run command.
+ 	NoArchiveUpload null.Bool `json:"noArchiveUpload" envconfig:"K6_NO_ARCHIVE_UPLOAD"`
+ 
++	// Once is an option that is only used when running a test, it runs the test
++	// with a single iteration and a single VU, while preserving the scenario configuration.
++	Once null.Bool `json:"once" envconfig:"K6_ONCE"`
++
+ 	// TODO: deprecate
+ 	Collectors map[string]json.RawMessage `json:"collectors"`
+ }
+@@ -89,6 +108,9 @@ func (c Config) Apply(cfg Config) Config {
+ 	if cfg.NoArchiveUpload.Valid {
+ 		c.NoArchiveUpload = cfg.NoArchiveUpload
+ 	}
++	if cfg.Once.Valid {
++		c.Once = cfg.Once
++	}
+ 	if len(cfg.Collectors) > 0 {
+ 		c.Collectors = cfg.Collectors
+ 	}
+@@ -102,7 +124,12 @@ func getPartialConfig(flags *pflag.FlagSet) (Config, error) {
+ 		return Config{}, err
+ 	}
+ 
+-	return Config{Options: opts}, nil
++	var once null.Bool
++	if flags.Lookup("once") != nil {
++		once = getNullBool(flags, "once")
++	}
++
++	return Config{Options: opts, Once: once}, nil
+ }
+ 
+ // Gets configuration from CLI flags.
+@@ -115,11 +142,18 @@ func getConfig(flags *pflag.FlagSet) (Config, error) {
+ 	if err != nil {
+ 		return Config{}, err
+ 	}
++
++	var once null.Bool
++	if flags.Lookup("once") != nil {
++		once = getNullBool(flags, "once")
++	}
++
+ 	return Config{
+ 		Options:       opts,
+ 		Out:           out,
+ 		Linger:        getNullBool(flags, "linger"),
+ 		NoUsageReport: getNullBool(flags, "no-usage-report"),
++		Once:          once,
+ 
+ 		// As the "run" and the "cloud run" commands share the same implementation
+ 		// we enforce the run command to ignore the no-archive-upload flag, and always
+@@ -318,16 +352,55 @@ func applyDefault(conf Config) Config {
+ }
+ 
+ func deriveAndValidateConfig(
+-	conf Config, isExecutable func(string) bool, logger logrus.FieldLogger,
++	conf Config, once bool, isExecutable func(string) bool, logger logrus.FieldLogger,
+ ) (result Config, err error) {
+ 	result = conf
+-	result.Options, err = executor.DeriveScenariosFromShortcuts(conf.Options, logger)
++	result.Options, err = deriveExecutionOptions(conf.Options, once, logger)
+ 	if err == nil {
+-		err = validateConfig(result, isExecutable)
++		if once && len(conf.Scenarios) > 1 {
++			// Only the first scenario will be run, so we can't validate the exec
++			// functions of the discarded ones, as they could be missing.
++			err = consolidateErrorMessage(
++				result.Validate(), "There were problems with the specified script configuration:")
++		} else {
++			err = validateConfig(result, isExecutable)
++		}
+ 	}
+ 	return result, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
+ }
+ 
++// deriveExecutionOptions transforms the shortcut execution options into the
++// long-form scenario configuration. If once is true, the scenarios are replaced
++// with a single iteration in a single VU shared-iterations scenario instead.
++func deriveExecutionOptions(
++	opts lib.Options, once bool, logger logrus.FieldLogger,
++) (lib.Options, error) {
++	if !once {
++		return executor.DeriveScenariosFromShortcuts(opts, logger)
++	}
++
++	return executor.DeriveSingleRunScenarios(opts, logger)
++}
++
++// pinDerivedScenarios replaces the execution configuration of the options with
++// the already derived one, while keeping the rest of the options as they are.
++//
++// The provided options are expected to be the consolidated ones, e.g. to be
++// archived or sent to the cloud, so they should keep their shortcut execution
++// options, which other k6 instances will derive the scenarios from. But those
++// options could also contain the scenarios derived from the shortcut options,
++// which will be different from the ones in derivedOptions if they were derived
++// in a different way, e.g. by a single run. As any explicitly specified
++// scenarios have precedence over the shortcut options, we need the derived
++// scenarios to be the ones that are kept.
++func pinDerivedScenarios(opts, derivedOptions lib.Options) lib.Options {
++	if derivedOptions.Scenarios != nil {
++		opts.Scenarios = derivedOptions.Scenarios
++	}
++
++	return opts
++}
++
+ func validateConfig(conf Config, isExecutable func(string) bool) error {
+ 	errList := conf.Validate()
+ 
+diff --git a/internal/cmd/config_consolidation_test.go b/internal/cmd/config_consolidation_test.go
+index 71274f3..8d09eca 100644
+--- a/internal/cmd/config_consolidation_test.go
++++ b/internal/cmd/config_consolidation_test.go
+@@ -59,6 +59,39 @@ func verifyConstLoopingVUs(vus null.Int, duration time.Duration) func(t *testing
+ 	}
+ }
+ 
++// verifySingleRun checks that the execution configuration is a single
++// shared-iterations scenario with a single VU and a single iteration, that
++// nothing is preserved from the shortcut execution options, and that the
++// provided scenario validation is satisfied by the resulting scenario.
++func verifySingleRun(
++	expectedName string, validateScenario func(t *testing.T, c executor.SharedIterationsConfig),
++) func(t *testing.T, c Config) {
++	return func(t *testing.T, c Config) {
++		require.Len(t, c.Scenarios, 1)
++		exec, ok := c.Scenarios[expectedName]
++		require.True(t, ok)
++		require.IsType(t, executor.SharedIterationsConfig{}, exec)
++		sharedIterConfig, ok := exec.(executor.SharedIterationsConfig)
++		require.True(t, ok)
++		assert.Equal(t, expectedName, sharedIterConfig.Name)
++		if validateScenario != nil {
++			validateScenario(t, sharedIterConfig)
++		}
++		// Everything except for the scenario's own configuration (i.e. the exec
++		// function, the env and the tags), which is preserved, should be the
++		// default of the executor.
++		expectedScenario := executor.NewSharedIterationsConfig(expectedName)
++		expectedScenario.Exec = sharedIterConfig.Exec
++		expectedScenario.Env = sharedIterConfig.Env
++		expectedScenario.Tags = sharedIterConfig.Tags
++		assert.Equal(t, expectedScenario, sharedIterConfig)
++		assert.Equal(t, null.Int{}, c.VUs)
++		assert.Equal(t, null.Int{}, c.Iterations)
++		assert.Equal(t, types.NullDuration{}, c.Duration)
++		assert.Nil(t, c.Stages)
++	}
++}
++
+ func verifyRampingVUs(startVus null.Int, stages []executor.Stage) func(t *testing.T, c Config) {
+ 	return func(t *testing.T, c Config) {
+ 		exec := c.Scenarios[lib.DefaultScenarioName]
+@@ -152,6 +185,77 @@ func getConfigConsolidationTestCases() []configConsolidationTestCase {
+ 		{opts{cli: []string{"--execution", ""}}, exp{cliParseError: true}, nil},
+ 		{opts{cli: []string{"--stage", "10:20s"}}, exp{cliReadError: true}, nil},
+ 		{opts{cli: []string{"--stage", "1000:20"}}, exp{cliReadError: true}, nil}, // intentionally unsupported
++		// Check the single run execution values
++		// The archive and cloud run flagsets don't have the shortcut options, so
++		// their getOptions() fails, and they are only tested with the "run" command
++		{opts{cli: []string{"--once"}, cmds: []string{"run"}}, exp{}, verifySingleRun(lib.DefaultScenarioName, nil)},
++		{
++			opts{cli: []string{"--once=true"}, cmds: []string{"run"}},
++			exp{},
++			verifySingleRun(lib.DefaultScenarioName, nil),
++		},
++		{
++			opts{env: []string{"K6_ONCE=true"}, cmds: []string{"run"}},
++			exp{},
++			verifySingleRun(lib.DefaultScenarioName, nil),
++		},
++		{opts{cli: []string{"--once=false"}, cmds: []string{"run"}}, exp{}, verifyOneIterPerOneVU},
++		{
++			// The scenario is preserved, but its executor isn't
++			opts{cli: []string{"--once"}, cmds: []string{"run"}, runner: &lib.Options{Scenarios: lib.ScenarioConfigs{
++				"my_scenario": executor.PerVUIterationsConfig{
++					BaseConfig: executor.BaseConfig{
++						Name: "my_scenario",
++						Type: "per-vu-iterations",
++						Exec: null.StringFrom("myExec"),
++						Env:  map[string]string{"key": "value"},
++						Tags: map[string]string{"tag": "value"},
++					},
++					VUs:        null.IntFrom(5),
++					Iterations: null.IntFrom(10),
++				},
++			}}},
++			exp{},
++			verifySingleRun("my_scenario", func(t *testing.T, c executor.SharedIterationsConfig) {
++				assert.Equal(t, null.StringFrom("myExec"), c.Exec)
++				assert.Equal(t, map[string]string{"key": "value"}, c.Env)
++				assert.Equal(t, map[string]string{"tag": "value"}, c.Tags)
++			}),
++		},
++		{
++			// Neither the exec function nor the env and tags are set
++			opts{cli: []string{"--once"}, cmds: []string{"run"}, runner: &lib.Options{Scenarios: lib.ScenarioConfigs{
++				"my_scenario": executor.PerVUIterationsConfig{
++					BaseConfig: executor.BaseConfig{Name: "my_scenario", Type: "per-vu-iterations"},
++				},
++			}}},
++			exp{},
++			verifySingleRun("my_scenario", func(t *testing.T, c executor.SharedIterationsConfig) {
++				assert.Equal(t, null.String{}, c.Exec)
++				assert.Nil(t, c.Env)
++				assert.Nil(t, c.Tags)
++			}),
++		},
++		{
++			// When there are multiple scenarios, the first one is used (the
++			// rejection of this configuration is tested in TestValidateOnceConfig)
++			opts{
++				cli:  []string{"--once"},
++				cmds: []string{"run"},
++				runner: &lib.Options{Scenarios: lib.ScenarioConfigs{
++					"b": executor.ConstantVUsConfig{
++						BaseConfig: executor.BaseConfig{Name: "b", Type: "constant-vus", Exec: null.StringFrom("execB")},
++					},
++					"a": executor.PerVUIterationsConfig{
++						BaseConfig: executor.BaseConfig{Name: "a", Type: "per-vu-iterations", Exec: null.StringFrom("execA")},
++					},
++				}},
++			},
++			exp{},
++			verifySingleRun("a", func(t *testing.T, c executor.SharedIterationsConfig) {
++				assert.Equal(t, null.StringFrom("execA"), c.Exec)
++			}),
++		},
+ 		// Check if CLI shortcuts generate correct execution values
+ 		{opts{cli: []string{"--vus", "1", "--iterations", "5"}}, exp{}, verifySharedIters(I(1), I(5))},
+ 		{opts{cli: []string{"-u", "2", "-i", "6"}}, exp{}, verifySharedIters(I(2), I(6))},
+@@ -616,7 +720,7 @@ func runTestCase(t *testing.T, testCase configConsolidationTestCase, subCmd stri
+ 	require.NoError(t, err)
+ 
+ 	derivedConfig := consolidatedConfig
+-	derivedConfig.Options, err = executor.DeriveScenariosFromShortcuts(consolidatedConfig.Options, ts.Logger)
++	derivedConfig.Options, err = deriveExecutionOptions(consolidatedConfig.Options, consolidatedConfig.Once.Bool, ts.Logger)
+ 	if testCase.expected.derivationError {
+ 		require.Error(t, err)
+ 		return
+diff --git a/internal/cmd/config_test.go b/internal/cmd/config_test.go
+index 5036e50..6797b81 100644
+--- a/internal/cmd/config_test.go
++++ b/internal/cmd/config_test.go
+@@ -191,7 +191,7 @@ func TestDeriveAndValidateConfig(t *testing.T) {
+ 	for _, tc := range testCases {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			t.Parallel()
+-			_, err := deriveAndValidateConfig(tc.conf,
++			_, err := deriveAndValidateConfig(tc.conf, false,
+ 				func(_ string) bool { return tc.isExec }, nil)
+ 			if tc.err != "" {
+ 				var ecerr errext.HasExitCode
+diff --git a/internal/cmd/run.go b/internal/cmd/run.go
+index 6e4a886..4cddab5 100644
+--- a/internal/cmd/run.go
++++ b/internal/cmd/run.go
+@@ -509,6 +509,7 @@ func (c *cmdRun) flagSet() *pflag.FlagSet {
+ 	flags.AddFlagSet(optionFlagSet())
+ 	flags.AddFlagSet(runtimeOptionFlagSet(true))
+ 	flags.AddFlagSet(configFlagSet())
++	addOnceFlag(flags)
+ 	return flags
+ }
+ 
+@@ -544,6 +545,9 @@ func getCmdRun(gs *state.GlobalState) *cobra.Command {
+   # Run a single VU, 10 times.
+   {{.}} run -i 10 script.js
+ 
++  # Run a single iteration of the script, preserving its scenarios configuration.
++  {{.}} run --once script.js
++
+   # Run 5 VUs, splitting 10 iterations between them.
+   {{.}} run -u 5 -i 10 script.js
+ 
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..edcc2e9 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -568,11 +568,20 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		}
+ 	}
+ 
+-	derivedConfig, err := deriveAndValidateConfig(consolidatedConfig, lt.initRunner.IsExecutable, gs.Logger)
++	derivedConfig, err := deriveAndValidateConfig(
++		consolidatedConfig, cliConfig.Once.Bool, lt.initRunner.IsExecutable, gs.Logger)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
++	if cliConfig.Once.Bool {
++		// The consolidated config is used to build the archive or to be sent to the cloud,
++		// so it must keep the resulting scenarios, but not the shortcut options that were
++		// discarded, which would otherwise override them.
++		consolidatedConfig.Options = pinDerivedScenarios(
++			consolidatedConfig.Options.GetDerivedExecutionConfig(), derivedConfig.Options)
++	}
++
+ 	// tag only derived options; consolidated stays clean so cloud/archive don't serialize feature tags
+ 	applyFeatureRunTags(&derivedConfig.Options, lt.preInitState.FeatureFlags.Tags())
+ 
+diff --git a/lib/executor/execution_config_single_run.go b/lib/executor/execution_config_single_run.go
+new file mode 100644
+index 0000000..31f3c97
+--- /dev/null
++++ b/lib/executor/execution_config_single_run.go
+@@ -0,0 +1,51 @@
++package executor
++
++import (
++	"maps"
++	"slices"
++
++	"github.com/sirupsen/logrus"
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/internal/lib/consts"
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++// DeriveSingleRunScenarios replaces the execution configuration of the provided
++// options with a single shared-iterations scenario that runs a single iteration
++// with a single VU, preserving everything that is not related to the executor
++// (i.e. the scenario name, the exec function, the executors' own environment
++// variables and tags).
++//
++// The shortcut execution options (i.e. vus, iterations, duration and stages)
++// are discarded, since they would override the single run configuration.
++func DeriveSingleRunScenarios(opts lib.Options, logger logrus.FieldLogger) (lib.Options, error) {
++	result := opts
++	result.VUs = null.Int{}
++	result.Duration = types.NullDuration{}
++	result.Iterations = null.Int{}
++	result.Stages = nil
++
++	scenario := NewSharedIterationsConfig(lib.DefaultScenarioName)
++	if len(opts.Scenarios) > 0 {
++		// Only a single scenario can be run, so use the first one (in the order
++		// they will be executed in) and preserve its execution configuration.
++		names := slices.Sorted(maps.Keys(opts.Scenarios))
++		scenarioName := names[0]
++		config := opts.Scenarios[scenarioName]
++		scenario.Name = scenarioName
++		if exec := config.GetExec(); exec != consts.DefaultFn {
++			// the exec function is only set if it's not the default one
++			scenario.Exec = null.StringFrom(exec)
++		}
++		scenario.Env = config.GetEnv()
++		scenario.Tags = config.GetTags()
++	}
++
++	result.Scenarios = lib.ScenarioConfigs{
++		scenario.Name: scenario,
++	}
++
++	return result, nil
++}
+diff --git a/lib/options.go b/lib/options.go
+index 5e9e2da..8f8bad4 100644
+--- a/lib/options.go
++++ b/lib/options.go
+@@ -534,6 +534,21 @@ func (o Options) Apply(opts Options) Options {
+ 	return o
+ }
+ 
++// GetDerivedExecutionConfig returns the result of keeping only the execution
++// configuration of the options, i.e. the scenarios, the execution segment and
++// its sequence. The shortcut execution options (vus, duration, iterations and
++// stages) are discarded.
++//
++// This is useful when the execution configuration must be preserved across
++// consolidations, e.g. for archives, while the shortcut options are derivable.
++func (o Options) GetDerivedExecutionConfig() Options {
++	return Options{
++		Scenarios:                o.Scenarios,
++		ExecutionSegment:         o.ExecutionSegment,
++		ExecutionSegmentSequence: o.ExecutionSegmentSequence,
++	}
++}
++
+ // Validate checks if all of the specified options make sense
+ func (o Options) Validate() []error {
+ 	// TODO: validate all of the other options... that we should have already been validating...

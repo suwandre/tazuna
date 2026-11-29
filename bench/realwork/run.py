@@ -1222,7 +1222,9 @@ def run_harness(h, w, prompt, then=None):
                    "PATH": f"{JG.parent}:{env['PATH']}"}
             pf.write_text(JG_NOTE + prompt)
         try:
-            r = sh([str(HARNESS_BIN), "--run", str(pf), *turns, *pin, *extra], w, timeout=TIMEOUT, env=env)
+            # HARNESS_BINS (label=binary,...): a binary per label, so two tazuna builds interleave in one round (2026-11-29)
+            binary = dict(x.split("=", 1) for x in os.environ.get("HARNESS_BINS", "").split(",") if x).get(h.split("@")[0], HARNESS_BIN)
+            r = sh([str(binary), "--run", str(pf), *turns, *pin, *extra], w, timeout=TIMEOUT, env=env)
         finally:
             if jg_dir:
                 shutil.rmtree(jg_dir, ignore_errors=True)
@@ -1618,7 +1620,7 @@ def wait_gate():
 
 def base_name(h):
     """'tazuna-repo-v10@model:effort' -> 'tazuna-repo': a -vNN suffix labels a tazuna version, same flags."""
-    return re.sub(r"-v\d+$", "", h.split("@")[0])
+    return re.sub(r"-v\d+[a-z]*$", "", h.split("@")[0])  # a letter after the number: another arm of that version
 
 
 def runner(h):

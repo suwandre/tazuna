@@ -1,0 +1,19 @@
+Done.
+
+## Summary
+
+Quoted curly braces (including backtick-quoted and heredoc content) are now treated as literal text and no longer affect Caddyfile block structure.
+
+**Changes**
+- `caddyconfig/caddyfile/lexer.go`: added unexported `Token.isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers that only report true for *unquoted* `{` / `}` tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr` use the helpers, so quoted braces are consumed as ordinary arguments/blocks content and never change nesting.
+- `caddyconfig/caddyfile/parse.go`: all block-structure brace checks now use the helpers — site addresses, `directives`, `directive`, `openCurlyBrace`/`closeCurlyBrace`, named-route/snippet `blockTokens`, and import block handling (including snippet detection in `doImport`). The missing-space heuristic (`foo{`) now skips quoted tokens too.
+
+**Tests**
+- `TestQuotedBraces` (parse): quoted `{`, `}`, `{}`, heredoc `{`, nested blocks, and snippets imported into a block.
+- `TestDispenser_QuotedBraces`: quoted braces are valid args for `NextArg` and don't alter nesting during `NextBlock` iteration.
+
+**Verification**
+- `go test -race ./caddyconfig/...` and `go test -race -short ./caddyconfig/... ./modules/caddyhttp/...` pass.
+- `go build ./...`, `go vet ./caddyconfig/caddyfile/`, `gofmt -l` clean.
+- `caddy adapt` on the issue's exact config now yields `{"body": "{"}` (and also works for `"}"` and heredoc variants).

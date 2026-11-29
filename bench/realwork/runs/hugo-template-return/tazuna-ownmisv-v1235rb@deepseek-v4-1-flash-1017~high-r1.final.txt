@@ -1,0 +1,20 @@
+Done. Final state of the change:
+
+**Core mechanism**
+- New `tpl.ReturnError` sentinel (`tpl/return.go`) carrying an optional `Value` and a `Valueless` flag.
+- `partials.Return(args ...any)` now returns that sentinel as its error, and is registered under the `return` alias (replacing the dummy no-op function).
+- `TemplateStore.executeWithContextAndKey` traps `*tpl.ReturnError` (`errors.As`), returning it from a new `ExecuteWithContextAndKeyAndReturnValue` method instead of an execution error, so a `return` is no longer an error for any template kind.
+
+**Removed complexity**
+- Deleted the whole-template `partialReturnWrapper` transformation, `contextWrapper`, and `ParseInfo.HasReturn`-based result capture; `partials.Include` now always buffers output and uses the trapped return value when present.
+- Kept `ParseInfo.HasReturn` (still populated by a simple scan) to avoid removing an exported field.
+- The only remaining transformation is a local rewrite of `return F a b | G` → `return (F a b | G)` so the previous `{{ return add . 42 }}`-style syntax keeps working (Go only auto-calls niladic functions in argument position).
+
+**Behavior**
+- `return` now works in any template, may appear anywhere (including inside `if`/`range`/`with`) and multiple times; execution stops at the first one reached.
+- In partials the value is returned to `partial`/`partialCached`; without a value an empty `template.HTML`/string is returned as before. Outside partials, output rendered before the `return` is kept.
+- Added integration tests covering early return in partials, regular templates, inside a range, falsy context, valueless return, `partialCached`, nested template executions, and function/pipeline forms; updated `TestPartialReturnPanicIssue13600` (the old expected error was an artifact of the transformation).
+
+**Verification**: `go build ./...`, `go vet ./tpl/...`, and `go test ./tpl/... ./hugolib/` pass except pre-existing network-dependent failures (`TestVimeoShortcode`, git-module tests, remote-resource tests), which fail identically on the base commit.
+
+Docs for `return`, `partial`, and `partialCached` were updated to describe early returns and drop the "single, last statement" restriction.
