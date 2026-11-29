@@ -102,9 +102,11 @@ finished faster in six of seven, with 8 runs at once on one VM. On a cheap model
 API, 2026-11-28), tazuna's own loop, OpenCode, OMP and pi all score within judge noise at high and at max, tazuna first
 at both (level with pi at high); with thinking off pi leads tazuna by 0.55 (within noise), OMP trails both beyond it,
 and tazuna costs the least (23% under pi). High to max adds nothing measurable for any of them, while OpenCode's cost
-nearly doubles; OMP finished fastest at both. tazuna 0.1.236 (2026-11-29, A/B against 0.1.235 with pi's runs in the
-same judge pools): at high 7.94 against 6.50 for both 0.1.235 and pi, 8 of 9 runs passing every hidden test, at half
-the cost and in 22 minutes against pi's 38 and OMP's 28; at off level with pi (5.16 against 5.39). Command Code scored higher at twelve times the cost and ran past the time
+nearly doubles; OMP finished fastest at both. tazuna 0.1.236 fixed two causes found in that round's transcripts
+(2026-11-29, A/B against 0.1.235 on the same three Go tasks, so the gain may read high; rivals' runs from the day before,
+judged in the same pools): at high 7.94 against 6.50 for both 0.1.235 and pi, at half the cost, in 22 minutes against
+pi's 38 and OMP's 28; at off level with pi (5.16 against 5.39). Only DeepSeek on Mistral's API is measured so far; a
+same-day round on three other tasks is running. Command Code scored higher at twelve times the cost and ran past the time
 limit (2026-11-09). Judged again in one pool with their earlier runs (2026-10-09 to 11-09), neither harness's score
 moved beyond noise on Opus low, Opus medium or Sonnet medium; on Opus medium tazuna's cost per task rose 41% since
 0.0.28, Claude Code's 16%.
