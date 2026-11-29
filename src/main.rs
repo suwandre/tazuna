@@ -3257,7 +3257,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     use ui::Tone::{Head, Plain, Rule};
     let parts: [(&str, &[(&str, &str)]); 3] = [
         ("Writing", &[("enter", "send"), ("\\⏎ or ctrl-j", "a new line"), ("tab", "complete a /command or an @file"), ("@", "a file of this folder"),
-            ("!cmd", "run cmd here, then send its output to the model (a turn starts)"), ("ctrl-v", "paste an image"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
+            ("!cmd", "run cmd here; its output goes to the model"), ("ctrl-v", "paste an image"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
             ("↑ ↓", "your earlier messages"), ("ctrl-z or cmd-z", "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
             ("shift-tab", "the next permission mode")]),
         ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
@@ -3273,8 +3273,15 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
         rows.extend(keys.iter().map(|(k, what)| (format!("  {k:<16}{what}"), Plain)));
     }
     rows.extend([(String::new(), Plain), ("Commands".into(), Head), (String::new(), Rule)]);
-    for c in ["model", "effort", "usage", "resume", "rewind", "diff", "new", "mcp", "boss", "loop", "vim", "changelog", "update", "keys"] {
-        rows.push((format!("  /{c:<15}{}", crate::editor::describe(c)), Plain));
+    // shorter than the menu's descriptions: an 80-column terminal gives the overlay 72 columns of text
+    for (c, what) in [
+        ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("usage", "Plan use and API balance; track a provider"),
+        ("resume", "Continue an earlier conversation"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
+        ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
+        ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
+        ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
+    ] {
+        rows.push((format!("  /{c:<15}{what}"), Plain));
     }
     rows
 }
@@ -6728,6 +6735,14 @@ mod tests {
         let (note, own) = super::composer_released(&mut ed, read, |_: &str| panic!("a click copies nothing"));
         assert!(note.is_none() && own.is_none() && ed.anchor.is_none() && ed.cursor == 7);
         assert!(super::keys_rows().iter().any(|(r, _)| r.contains("ctrl-z or cmd-z") && r.contains("redo")), "/keys says it");
+    }
+
+    #[test]
+    fn keys_rows_fit_an_80_column_overlay() {
+        use unicode_width::UnicodeWidthStr;
+        // 80 columns less the overlay's margins, border and padding: no help row needs sideways scrolling there
+        let wide = super::keys_rows().iter().map(|(r, _)| r.width()).max().unwrap_or(0);
+        assert!(wide <= 72, "widest /keys row: {wide}");
     }
 
     /// `--theme`: auto (the terminal's background) unless given, terminal for its own background, and --help says so
