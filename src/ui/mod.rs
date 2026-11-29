@@ -50,7 +50,7 @@ const DARK: Theme = Theme {
 };
 const LIGHT: Theme = Theme {
     bg: hex(0xf6f4ef), canvas: hex(0xf6f4ef), surface: hex(0xfffefb), field: hex(0xefebe3), border: hex(0xd8d2c5), text: hex(0x23221e), ink2: hex(0x3f3c35),
-    dim: hex(0x5b574f), faint: hex(0x69655d), accent: hex(0x3d4aa8), warn: hex(0xa76a14), err: hex(0xb4473a), ok: hex(0x3b7d4f),
+    dim: hex(0x5b574f), faint: hex(0x625e56), accent: hex(0x3d4aa8), warn: hex(0xa76a14), err: hex(0xb4473a), ok: hex(0x3b7d4f),
 };
 
 /// The light palette (`--theme light`, or a light terminal), and a terminal that does not say it takes 24-bit colour: set
@@ -5683,6 +5683,26 @@ mod tests {
             assert!(b[(w / 2, y)].bg == cat.surface && b[(word, pill)].fg == cat.ok, "{w}: the band on the surface, the mode a word in its colour");
             assert!(b[(0, 0)].bg == Color::Reset && b[(w / 2, y - 1)].bg == Color::Reset && b[(1, pill)].bg == Color::Reset, "{w}: the canvas left to the terminal");
         }
+    }
+
+    /// WCAG's relative luminance, for the palette's RGB colours only.
+    fn luminance(c: Color) -> f64 {
+        let Color::Rgb(r, g, b) = c else { panic!("the palette is RGB: {c:?}") };
+        let lin = |x: u8| { let x = x as f64 / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+    }
+
+    /// The light terminal's thinnest text level is quieter than `dim`, never faint enough to read as disabled.
+    #[test]
+    fn light_faint_text_stays_readable_on_paper() {
+        let (faint, dim) = (contrast(LIGHT.faint, LIGHT.canvas), contrast(LIGHT.dim, LIGHT.canvas));
+        assert!(faint >= 5.5, "faint on the light canvas: {faint:.2}:1");
+        assert!(dim > faint, "dim {dim:.2}:1 should stay stronger than faint {faint:.2}:1");
     }
 
     /// 256 colours: the diff's bands and marks and a pill's ground take cube colours of their own (dark and light), where the
