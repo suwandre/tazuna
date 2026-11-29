@@ -39,6 +39,8 @@ pub struct Run {
     pub reviewed: bool,
     /// The independent reviewer's result (`--review-model`), for the run log.
     pub review: Option<Value>,
+    /// Debugging leftovers already sent back (verify.rs `leftovers`): each is told once.
+    pub leftovers: Vec<String>,
     /// The cheaper lane's part of an escalated run (`escalated`).
     lane: Option<Value>,
     /// Times the conversation was compacted in this run (a `compact_boundary`: claude's, or the own loop's since
@@ -90,6 +92,7 @@ impl Run {
             types_before: None,
             reviewed: false,
             review: None,
+            leftovers: Vec::new(),
             lane: None,
             compactions: 0,
         }

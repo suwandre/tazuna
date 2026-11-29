@@ -2263,6 +2263,20 @@ impl Live {
             return vec![self.record(json!({"type": "harness_review_start", "model": model, "effort": effort}))];
         }
         let Some(run) = self.runs.front_mut() else { return vec![] };
+        // debugging leftovers go back once each before the tests run, so a fix round's prints are caught before the last one
+        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed) };
+        if found.iter().any(|f| !run.leftovers.contains(f)) {
+            let text = format!("debugging leftovers sent back: {}", found.len());
+            run.leftovers.extend(found.iter().cloned());
+            return match self.write_user(&verify::leftovers_note(&found)) {
+                Ok(()) => vec![self.record(json!({"type": "harness_info", "text": text}))],
+                Err(e) => {
+                    let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the leftovers: {e:#}"), "error": true}))];
+                    out.extend(self.finish_front());
+                    out
+                }
+            };
+        }
         let tests = verify::command(&self.verify, &self.cwd, &changed);
         // the baseline stays with the run, so fix rounds compare against the state before the run too. Waited for on
         // verification's thread: here it froze the screen until the type check ended, after every reply (2026-11-11)
@@ -2345,7 +2359,7 @@ impl Live {
             if cross {
                 self.session_id = None;
             }
-            let feedback = verify::feedback(&o, round);
+            let feedback = verify::feedback(&o);
             let msg = if cross {
                 format!("{}\n\n---\nA cheaper model already worked on this task; its changes are in the working tree (`git diff` shows them). Its result does not pass yet. Continue from there: fix what is wrong, or redo it.\n\n{feedback}", self.task)
             } else {

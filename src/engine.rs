@@ -854,6 +854,13 @@ const GREEN: &str = "The tests pass and your change includes tests. Check the di
 then finish with a short summary. Run tests, builds or linters again only if you change code.";
 const RERUN: &str = "Nothing changed since the last passing run, so this run told you nothing new.";
 
+/// GREEN and RERUN go out with thinking on only. With thinking off DeepSeek V4.1 Flash read GREEN as a stop order: it ended
+/// its turn within 7 turns of the note in 9 of 13 runs (1 of 10 at high), 7 of those 13 notes came after a passing scratch
+/// test while the real suite failed, and tazuna trailed pi there, 4.89 to 5.44 (2026-11-28). High and max keep them.
+fn pass_notes(effort: Option<&str>) -> bool {
+    !matches!(effort, Some("off" | "none"))
+}
+
 fn is_test(cmd: &str) -> bool {
     ["go test", "cargo test", "cargo nextest", "pytest", "npm test", "npm run test", "yarn test", "pnpm test", "jest",
      "vitest", "mvn test", "gradle test", "make test", "ctest", "rspec", "phpunit", "dotnet test", "mix test"]
@@ -891,9 +898,7 @@ fn tree_kinds(dir: &std::path::Path) -> Option<(u64, bool, bool)> {
     let status = String::from_utf8_lossy(&status).into_owned();
     let (mut tests, mut code) = (false, false);
     for path in status.lines().filter_map(|l| l.get(3..)) {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        let test = name.contains("_test.") || name.starts_with("test_") || name.contains(".test.") || name.contains(".spec.")
-            || path.starts_with("tests/") || path.contains("/tests/") || path.starts_with("test/") || path.contains("/test/");
+        let test = crate::verify::test_file(path);
         (tests, code) = (tests || test, code || !test);
         if let Ok(m) = std::fs::metadata(dir.join(path)) {
             (path, m.len(), m.modified().ok()).hash(&mut h);
@@ -1677,7 +1682,7 @@ impl Loop {
                 let text = after_nudge(&answered, text);
                 return end(self, "success", text, turns, usage);
             }
-            let (mut results, mut note) = (vec![], None);
+            let (mut results, mut note, notes) = (vec![], None, pass_notes(self.effort.as_deref()));
             for (id, name, input) in parsed {
                 let cmd = (name == "bash").then(|| input.as_ref().and_then(|i| i["command"].as_str()).map(String::from)).flatten();
                 let (text, is_error) = match input {
@@ -1708,7 +1713,7 @@ impl Loop {
                 let base = (!baseline_told && cmd.as_deref().is_some_and(|c| c.contains("go test")))
                     .then(|| baseline.as_ref().and_then(|r| r.try_recv().ok())).flatten();
                 baseline_told |= base.is_some();
-                note = cmd.and_then(|c| test_note(&c, &text, tree_state, &mut green, &mut told)).map(String::from).or(note);
+                note = cmd.and_then(|c| test_note(&c, &text, tree_state, &mut green, &mut told)).filter(|_| notes).map(String::from).or(note);
                 if let Some(b) = base {
                     note = Some(note.map_or(b.clone(), |n| format!("{n}\n{b}")));
                 }
@@ -3257,6 +3262,86 @@ mod tests {
         assert!(both && h1 != h2, "test and code");
         std::fs::remove_file(dir.join("a_test.go")).unwrap();
         assert!(matches!(super::tree_kinds(&dir), Some((_, false, true))), "code without a test");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn thinking_off_gets_no_pass_note_and_high_and_max_send_what_they_sent() {
+        use super::{pass_notes, GREEN, RERUN};
+        assert!(!pass_notes(Some("off")) && !pass_notes(Some("none")));
+        assert!(pass_notes(Some("high")) && pass_notes(Some("max")) && pass_notes(Some("low")) && pass_notes(None));
+        fn none(_: &str, _: &str, _: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
+            anyhow::bail!("no other route")
+        }
+        let dir = std::env::temp_dir().join(format!("tazuna-passnote-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // one turn with two passing test runs and nothing changed between them (RERUN at least; GREEN too where this
+        // checkout's own changes hold tests and code: the tree check reads the process's directory), then the answer
+        let run = |effort: &str| -> Vec<Value> {
+            let sent = Rc::new(RefCell::new(vec![]));
+            let s = sent.clone();
+            let test = |id: &str| json!({"id": id, "type": "function", "function": {"name": "bash", "arguments": json!({"command": "printf 'ok  \\tpkg\\t0.1s\\n' # go test ./..."}).to_string()}});
+            let replies = RefCell::new(VecDeque::from([
+                json!({"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [test("t1"), test("t2")]}}], "usage": {}}),
+                json!({"choices": [{"message": {"role": "assistant", "content": "done"}}], "usage": {}}),
+            ]));
+            let mut l = Loop {
+                call: Box::new(move |b: &Value| {
+                    s.borrow_mut().push(b.clone());
+                    Ok(replies.borrow_mut().pop_front().expect("two calls"))
+                }),
+                api: Api::Chat,
+                system: "sys".into(),
+                model: "deepseek-v4.1-flash-1017".into(),
+                effort: Some(effort.into()),
+                price: (1e-6, 1e-7, 4e-6),
+                tools: vec![],
+                msgs: vec![json!({"role": "system", "content": "sys"})],
+                marks: vec![],
+                max_out: None,
+                saved: None,
+                server: crate::mcp::Server::new(dir.clone()),
+                hub: None,
+                session: "s".into(),
+                cost: 0.0,
+                task: (std::time::Instant::now(), 0.0),
+                queued: VecDeque::new(),
+                mode: "bypassPermissions".into(),
+                asked: 0,
+                send_reasoning: false,
+                cache_key: true,
+                routes: VecDeque::new(),
+                plan: false,
+                route_calls: vec![],
+                connector: none,
+                comp: Compaction::default(),
+                out: Box::new(|_: &Value| {}),
+            };
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("fix it"), false, &rx);
+            sent.take()
+        };
+        let is_note = |m: &Value| m["role"] == "user" && [GREEN, RERUN].contains(&m["content"].as_str().unwrap_or_default());
+        let (off, high, max) = (run("off"), run("high"), run("max"));
+        assert_eq!(high.len(), 2, "{high:?}");
+        let notes: Vec<&str> = high[1]["messages"].as_array().unwrap().iter().filter(|m| is_note(m)).filter_map(|m| m["content"].as_str()).collect();
+        assert!(notes.last() == Some(&RERUN), "high still gets its notes: {notes:?}");
+        // max sends high's bytes with its own level; off sends them without the notes, with "none"
+        let at = |bodies: &[Value], e: &str| -> String {
+            bodies.iter().map(|b| {
+                let mut b = b.clone();
+                b["reasoning_effort"] = json!(e);
+                serde_json::to_string(&b).unwrap()
+            }).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(at(&max, "high"), at(&high, "high"), "max and high differ only in their level");
+        assert!(max[0]["reasoning_effort"] == "max" && high[0]["reasoning_effort"] == "high" && off[0]["reasoning_effort"] == "none");
+        let without: Vec<Value> = high.iter().map(|b| {
+            let mut b = b.clone();
+            b["messages"].as_array_mut().unwrap().retain(|m| !is_note(m));
+            b
+        }).collect();
+        assert_eq!(at(&off, "x"), at(&without, "x"), "off: the same requests without the notes");
         std::fs::remove_dir_all(&dir).ok();
     }
 

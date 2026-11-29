@@ -417,14 +417,103 @@ fn trim(out: &str) -> String {
     format!("[... trimmed ...]\n{}", &s[cut..])
 }
 
-/// The message that sends a failure back to claude.
-pub fn feedback(o: &Outcome, round: u32) -> String {
+/// The message that sends a failure back to claude: what failed and what to do. No round count: "round 2 of 2" pushed a
+/// DeepSeek run at thinking off to give up mid-debug and leave its `DBG` prints in the diff (hugo, judged 1.5-2, 2026-11-28).
+pub fn feedback(o: &Outcome) -> String {
     format!(
-        "Verification failed (round {round} of {MAX_ROUNDS}): `{}` exited with {}.\n\n```\n{}\n```\n\nFix the cause of these failures, run the tests again, and finish with a short summary.{}",
+        "Verification failed: `{}` exited with {}.\n\n```\n{}\n```\n\nFix the cause of these failures, run the tests again, and finish with a short summary.{}",
         o.cmd,
         o.code.map_or("a timeout".into(), |c| format!("code {c}")),
         o.output,
         if std::env::var_os("TAZUNA_FIX_CODE").is_some() { FIX_CODE } else { "" }
+    )
+}
+
+/// A test file by its path: `_test.`, `test_*`, `.test.`, `.spec.`, or under a `test/` or `tests/` folder.
+pub fn test_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.contains("_test.") || name.starts_with("test_") || name.contains(".test.") || name.contains(".spec.")
+        || path.starts_with("tests/") || path.contains("/tests/") || path.starts_with("test/") || path.contains("/test/")
+}
+
+/// Debugging leftovers in what this run added (`changed`: its files), one line each: added lines of non-test code with a
+/// `DBG` marker, a Go `fmt.Fprint*(os.Stderr` or builtin `println(`, JavaScript's `console.log(`, Python's `breakpoint()`
+/// or `pdb.set_trace`, past as many as the file lost (a print that was there before and only changed is not new); and new
+/// scratch test files (`zz_*`, `tmp_*`, `*dbg*`, `*debug*`, `*scratch*`). DeepSeek runs left both in their diffs
+/// (`fmt.Fprintf(os.Stderr, "DBG ...")`, zz_dbg_test.go; 2026-11-28).
+// ponytail: line patterns, not a parser; a pre-existing uncommitted print in a file the run changed counts as added
+pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
+    let git = |args: &[&str]| {
+        Command::new("git").arg("-C").arg(cwd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    };
+    let code = |p: &str| p.ends_with(".go") || p.ends_with(".py") || JS.iter().any(|e| p.ends_with(e));
+    let mine = |p: &str| changed.iter().any(|c| c == p);
+    let (mut out, mut files) = (vec![], std::collections::BTreeMap::<String, (Vec<String>, Vec<String>)>::new());
+    // new files (untracked, or added to the index); an untracked one is not in `git diff HEAD`: every line of it is added
+    for l in git(&["status", "--porcelain", "-uall"]).lines().filter(|l| l.starts_with("??") || l.starts_with('A')) {
+        let p = l.get(3..).unwrap_or_default().trim_matches('"');
+        if !mine(p) || !code(p) {
+            continue;
+        }
+        let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+        if test_file(p) {
+            if ["zz_", "tmp_"].iter().any(|s| name.starts_with(s)) || ["dbg", "debug", "scratch"].iter().any(|s| name.contains(s)) {
+                out.push(format!("{p}: a scratch test file"));
+            }
+        } else if l.starts_with("??") && std::fs::metadata(cwd.join(p)).is_ok_and(|m| m.len() < 1 << 20)
+            && let Ok(t) = std::fs::read_to_string(cwd.join(p))
+        {
+            files.insert(p.to_string(), (t.lines().map(String::from).collect(), vec![]));
+        }
+    }
+    let (mut at, mut header) = (None, false);
+    for l in git(&["diff", "HEAD", "--no-color", "--no-ext-diff", "-U0"]).lines() {
+        if l.starts_with("diff --git") {
+            (at, header) = (None, true);
+        } else if header {
+            if let Some(p) = l.strip_prefix("+++ b/") {
+                at = Some(p.to_string()).filter(|p| mine(p) && code(p) && !test_file(p));
+            }
+            header = !l.starts_with("@@");
+        } else if let Some(p) = &at {
+            let (added, removed) = files.entry(p.clone()).or_default();
+            if let Some(a) = l.strip_prefix('+') {
+                added.push(a.to_string());
+            } else if let Some(r) = l.strip_prefix('-') {
+                removed.push(r.to_string());
+            }
+        }
+    }
+    for (p, (added, removed)) in &files {
+        let mut was = removed.iter().filter(|l| debug_line(p, l)).count();
+        for a in added.iter().filter(|l| debug_line(p, l)) {
+            if was > 0 {
+                was -= 1;
+            } else {
+                out.push(format!("{p}: {}", a.trim().chars().take(120).collect::<String>()));
+            }
+        }
+    }
+    out
+}
+
+fn debug_line(path: &str, l: &str) -> bool {
+    // Go's builtin println, not fmt.Println or Fprintln
+    let println = l.match_indices("println(").any(|(i, _)| !l[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'));
+    l.contains("DBG")
+        || (path.ends_with(".go") && ((l.contains("fmt.Fprint") && l.contains("os.Stderr")) || println))
+        || (JS.iter().any(|e| path.ends_with(e)) && l.contains("console.log("))
+        || (path.ends_with(".py") && (l.contains("breakpoint()") || l.contains("pdb.set_trace")))
+}
+
+/// The note that lists `leftovers` once, before the tests run.
+pub fn leftovers_note(found: &[String]) -> String {
+    let more = found.len().saturating_sub(20);
+    format!(
+        "Your change still holds what look like debugging leftovers:\n{}{}\n\nRemove each one the task does not need (delete a scratch test file), then finish with a short summary.",
+        found.iter().take(20).map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n"),
+        if more > 0 { format!("\n- and {more} more") } else { String::new() }
     )
 }
 
@@ -456,6 +545,56 @@ mod tests {
         assert!(o.ok && o.preexisting == ["TestOld"], "only the old failure left: {}", o.output);
         let wt = String::from_utf8(Command::new("git").args(["worktree", "list"]).current_dir(&dir).output().unwrap().stdout).unwrap();
         assert_eq!(wt.lines().count(), 1, "the worktree is gone: {wt}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failure_says_what_failed_and_what_to_do_without_a_round_count() {
+        let o = Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0,
+            output: "--- FAIL: TestA".into(), failed: vec![], preexisting: vec![] };
+        let f = feedback(&o);
+        assert!(f.starts_with("Verification failed: `go test ./a/` exited with code 1.") && f.contains("--- FAIL: TestA") && f.contains("Fix the cause"), "{f}");
+        assert!(!f.contains("round") && !f.contains(&format!("of {MAX_ROUNDS}")), "no countdown: {f}");
+    }
+
+    #[test]
+    fn debugging_leftovers_are_found_in_what_the_run_added() {
+        let dir = std::env::temp_dir().join(format!("tazuna-leftovers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let sh = |c: &str| assert!(crate::platform::shell(c, &[]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{c}");
+        let w = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        w("a.go", "package a\n\nfunc A() {\n\tfmt.Fprintf(os.Stderr, \"usage\")\n}\n");
+        w("b.go", "package a\n");
+        w("a_test.go", "package a\n");
+        w("untouched.go", "package a\n");
+        sh("git init -q && git add -A && git -c user.email=a@b -c user.name=a commit -qm base");
+        // a stderr print that was there and only changed is not new; the DBG line is
+        w("a.go", "package a\n\nfunc A() {\n\tfmt.Fprintf(os.Stderr, \"usage: a\\n\")\n\tfmt.Fprintf(os.Stderr, \"DBG x=%v\\n\", 1)\n}\n");
+        w("b.go", "package a\n\nfunc B() {\n\tprintln(\"here\")\n\tfmt.Println(\"ok\")\n\tfmt.Fprintln(w, \"ok\")\n}\n");
+        w("a_test.go", "package a\n\nfunc init() { println(\"in a test: fine\") }\n");
+        w("c.go", "package a\n\nfunc C() { fmt.Fprintln(os.Stderr, \"c\") }\n");
+        w("zz_dbg_test.go", "package a\n");
+        w("tmp_ret_test.go", "package a\n");
+        w("real_test.go", "package a\n");
+        w("web/x.ts", "export const x = 1;\nconsole.log(x);\n");
+        w("untouched.go", "package a\n\nfunc U() { println(\"not this run's\") }\n");
+        let changed: Vec<String> = ["a.go", "b.go", "a_test.go", "c.go", "zz_dbg_test.go", "tmp_ret_test.go", "real_test.go", "web/x.ts"].map(String::from).to_vec();
+        let mut found = leftovers(&dir, &changed);
+        found.sort();
+        assert_eq!(found, [
+            "a.go: fmt.Fprintf(os.Stderr, \"DBG x=%v\\n\", 1)",
+            "b.go: println(\"here\")",
+            "c.go: func C() { fmt.Fprintln(os.Stderr, \"c\") }",
+            "tmp_ret_test.go: a scratch test file",
+            "web/x.ts: console.log(x);",
+            "zz_dbg_test.go: a scratch test file",
+        ]);
+        let note = leftovers_note(&found);
+        assert!(note.contains("- b.go: println(\"here\")") && note.contains("Remove each one the task does not need"), "{note}");
+        // cleaned up: nothing left
+        sh("git checkout -q -- a.go b.go && rm c.go zz_dbg_test.go tmp_ret_test.go web/x.ts");
+        assert!(leftovers(&dir, &changed).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
