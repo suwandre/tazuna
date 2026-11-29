@@ -25,12 +25,14 @@ fs.mkdirSync(OUT, { recursive: true });
 const log = [];
 (async () => {
   const browser = await chromium.launch();
-  const ctxOf = async ({ theme = "dark", w = 1280, h = 800, setup = true, extra = "", mac = false, scale = 1, motion = "no-preference" } = {}) => {
+  const ctxOf = async ({ theme = "dark", w = 1280, h = 800, setup = true, extra = "", mac = false, win = false, scale = 1, motion = "no-preference" } = {}) => {
     // a Linux agent: on a Mac one the app leaves its shortcuts to the native menus, which a browser does not have. `mac`:
     // a Mac's agent all the same, for the title bar's row (the overlay's traffic lights drawn where the real window has them).
     // `scale` 2: a Retina screen's device pixels; `motion` "reduce": reduced motion
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/140", deviceScaleFactor: scale, reducedMotion: motion });
-    await ctx.addInitScript(mac ? MOCK.replace("X11; Linux x86_64) Chrome/140", "Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15") + (process.env.LIGHTS === "0" ? "" : LIGHTS) : MOCK);
+    // `win`: a Windows agent (the terminal's Windows ways)
+    await ctx.addInitScript(mac ? MOCK.replace("X11; Linux x86_64) Chrome/140", "Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15") + (process.env.LIGHTS === "0" ? "" : LIGHTS)
+      : win ? MOCK.replace("X11; Linux x86_64", "Windows NT 10.0; Win64; x64") : MOCK);
     if (extra) await ctx.addInitScript(extra);
     const p = await ctx.newPage(); p.errs = [];
     p.on("pageerror", (e) => p.errs.push(String(e)));
@@ -234,7 +236,7 @@ const log = [];
     // what the panel measures: its width, the separator's values, the text's gaps on the sheet and the box's
     const geo = (p) => p.evaluate(([SEP, RAIL]) => { const m = document.querySelector("main").getBoundingClientRect(), t = document.querySelector("[data-msg]")?.getBoundingClientRect(), c = document.querySelector("[data-composer]")?.getBoundingClientRect();
       const a = document.querySelector(RAIL), sep = document.querySelector(SEP), over = !!document.querySelector("div[data-panel] " + RAIL);
-      return { panel: a ? Math.round((over ? a.parentElement : a).getBoundingClientRect().width) : 0, over, now: sep && +sep.getAttribute("aria-valuenow"), max: sep && +sep.getAttribute("aria-valuemax"), min: sep && +sep.getAttribute("aria-valuemin"),
+      return { panel: a ? Math.round((over ? a.closest("div[data-panel]") : a).getBoundingClientRect().width) : 0, over, now: sep && +sep.getAttribute("aria-valuenow"), max: sep && +sep.getAttribute("aria-valuemax"), min: sep && +sep.getAttribute("aria-valuemin"),
         left: t && Math.round(t.left + 28 - m.left), right: t && Math.round(m.right - (t.right - 28)), text: t && Math.round(t.width - 56), boxLeft: c && Math.round(c.left - m.left), boxRight: c && Math.round(m.right - c.right),
         kept: localStorage.getItem("tazuna.panel-width") }; }, [SEP, RAIL]);
     const even = (g) => Math.abs(g.left - g.right) <= 1 && Math.abs(g.boxLeft - g.boxRight) <= 1;
@@ -984,6 +986,266 @@ const log = [];
   // header's "Open in" (its editors under a rule); best-of's check rows by Space; a retry's countdown with Stop and Change
   // model, the live status above a message the core holds (`queued`) and kept in place when one comes; the picker's
   // Current row; an undone turn's card
+  // design review 14's build (mockups/v14.html, the user's picks S1-a, S2-a, the terminal on paper in light; ONLY=v14): the
+  // header's folder with its branch and its one menu (Open in folded into it), the branch dropped first in a short header, a
+  // plain chat's header with nothing extra, a project row's path from ~ on hover; the work panel's tabs (Work, Terminal),
+  // the terminal idle, running (Stop, the tab's spinner, the Work tab's dot), two sessions, all closed; the PTY asked for
+  // in the project's folder, its size after the panel's width, Ctrl-C from Stop, a close; the in-page audit on each. At
+  // 1440 x 900 (the panel beside) and 1100 x 750 (over the conversation), light and dark
+  if (!process.env.ONLY || process.env.ONLY === "v14") {
+    const ok = (c, what) => { if (!c) throw new Error(what); };
+    const AUDIT = require("./audit.cjs");
+    // (left out: the shimmering words, drawn by a background through their transparent text, and a colour-mix() ground the
+    // audit reads as fractions: both the conversation's, measured elsewhere)
+    const audit = async (p, name) => { const a = await p.evaluate(AUDIT);
+      const contrast = Object.fromEntries(Object.entries(a.contrast).filter(([k]) => !k.startsWith("rgba(0, 0, 0, 0)") && !/ on rgb\(0\.\d/.test(k)));
+      if (Object.keys(contrast).length || a.clipped.length || a.overflowX) log.push(`FAIL ${name} audit: ${JSON.stringify({ contrast, clipped: a.clipped, overflowX: a.overflowX })}`); };
+    const stopBtn = (p) => p.locator("button[title='Stop (Ctrl+C)']");
+    const ptab = (p, n) => (n ? p.getByRole("tablist", { name: "The work panel shows" }).getByRole("tab", { name: n }) : p.getByRole("tablist", { name: "The work panel shows" }).getByRole("tab"));
+    const stabs = (p) => p.getByRole("tablist", { name: "Terminals" }).getByRole("tab");
+    const inTerm = (p) => p.evaluate(() => !!document.activeElement?.closest(".xterm"));
+    // the chosen session's ×, by its place (the window's tooltip takes a hovered element's title away)
+    const closeX = (p) => p.locator("[role=tablist][aria-label=Terminals] span:has(> [role=tab][aria-selected=true]) > button[aria-hidden=true]");
+    const sent = (p, cmd) => p.evaluate((c) => window.__SENT__.filter(([x]) => x === c).map(([, a]) => a), cmd);
+    const RUN = "npm test\n\n\x1b[90m> api-gateway@1.4.0 test\n> vitest run\x1b[0m\n\n \x1b[32m✓\x1b[0m tests/retry.test.ts \x1b[90m(6 tests) 41ms\x1b[0m\n \x1b[32m✓\x1b[0m tests/limits.test.ts \x1b[90m(4 tests) 18ms\x1b[0m\n \x1b[31m✗\x1b[0m tests/proxy.test.ts \x1b[90m(3 tests | 1 failed)\x1b[0m\n   \x1b[31mAssertionError: expected 502 to be 504\x1b[0m\n";
+    const DEV = "npm run dev\n\n\x1b[90m> api-gateway@1.4.0 dev\n> vite\x1b[0m\n\n  \x1b[1;32mVITE\x1b[0m \x1b[32mv7.3.8\x1b[0m  \x1b[90mready in\x1b[0m \x1b[1m312\x1b[0m \x1b[90mms\x1b[0m\n\n  \x1b[32m➜\x1b[0m  \x1b[1mLocal\x1b[0m:   \x1b[36mhttp://localhost:5173/\x1b[0m\n  \x1b[32m➜\x1b[0m  \x1b[90mNetwork: use --host to expose\x1b[0m\n";
+    const APPS = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => c === "open_in" ? (a?.app ? [] : ["files", "terminal", "vscode", "zed"]) : inv(c, a); })();`;
+    for (const theme of ["light", "dark"]) for (const [w, h] of [[1440, 900], [1100, 750]]) {
+      const T = `v14-${theme}-${w}`, [ctx, p] = await ctxOf({ theme, w, h, mac: true, extra: APPS });
+      const place = () => p.locator("main > header button[aria-haspopup=menu][title^='~']");
+      await step(p, `${T}-head`, async () => {
+        await open(p, "Fix the flaky retry test");
+        await p.waitForTimeout(300);
+        const t = await place().innerText();
+        ok(/api-gateway/.test(t) && /fix\/retry-backoff/.test(t), `the header's place: ${t}`);
+        ok(await place().getAttribute("title") === "~/api-gateway", `its tooltip: ${await place().getAttribute("title")}`);
+        ok(!(await p.locator("main > header button").filter({ hasText: /^Open in/ }).count()), "the header still has its own Open in");
+        await audit(p, `${T}-head`);
+      });
+      await step(p, `${T}-head-menu`, async () => {
+        await place().click(); await p.waitForTimeout(250);
+        const items = await p.getByRole("menu").locator("[role=menuitem], [role=separator], div.font-mono").evaluateAll((es) => es.map((e) => e.getAttribute("role") === "separator" ? "|" : e.textContent));
+        ok(items.join(",") === "~/api-gateway,|,Open terminal here,Open in File manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal" || items.join(",") === "~/api-gateway,|,Open terminal here,Open in the file manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal" || items.join(",") === "~/api-gateway,|,Open terminal here,Open in Finder,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal", `the folder's menu: ${items}`);
+        await audit(p, `${T}-head-menu`);
+      });
+      await esc(p);
+      if (w === 1440) await step(p, `${T}-tooltip`, async () => {
+        const row = side(p).locator("button[title^='~']").first();
+        ok(await row.getAttribute("title") === "~/api-gateway", `the project row's tooltip: ${await row.getAttribute("title")}`);
+        await row.hover(); await p.mouse.move(5, 5); await row.hover({ position: { x: 30, y: 10 } }); await p.waitForTimeout(900);
+        const tip = await p.evaluate(() => document.querySelector(".tz-tip")?.textContent ?? "");
+        ok(tip === "~/api-gateway", `the tooltip: "${tip}"`);
+      });
+      await p.mouse.move(w / 2, h / 2);
+      await step(p, `${T}-panel-work`, async () => {
+        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        const tabs = await ptab(p).allInnerTexts();
+        ok(tabs.join(",") === "Work,Terminal", `the panel's tabs: ${tabs}`);
+        ok(await p.locator(`#${await ptab(p, "Work").getAttribute("aria-controls")}[role=tabpanel]`).count() === 1, "the Work tab controls no panel");
+        ok(!(await sent(p, "pty_open")).length, "a shell started before the Terminal tab opened");
+        await audit(p, `${T}-panel-work`);
+      });
+      await step(p, `${T}-term-idle`, async () => {
+        await ptab(p, /^Terminal/).click(); await p.waitForTimeout(900);
+        const opened = await sent(p, "pty_open");
+        ok(opened.length === 1 && opened[0].cwd === "/Users/x/api-gateway", `pty_open: ${JSON.stringify(opened)}`);
+        ok((await p.locator(".xterm-rows").innerText()).includes("api-gateway fix/retry-backoff %"), "no prompt in the terminal");
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway", `the sessions: ${await stabs(p).allInnerTexts()}`);
+        ok(await inTerm(p), "the Terminal tab pressed: the keyboard is not in the terminal");
+        await audit(p, `${T}-term-idle`);
+      });
+      await step(p, `${T}-term-running`, async () => {
+        await p.evaluate((s) => { const [id] = window.__TERM__.ids(); window.__TERM__.out(id, s); window.__TERM__.busy(id, "node"); }, RUN); await p.waitForTimeout(400);
+        ok((await stabs(p).allInnerTexts()).join(",") === "node", `the running tab: ${await stabs(p).allInnerTexts()}`);
+        ok(await stopBtn(p).count() === 1, "no Stop while it runs");
+        ok((await sent(p, "pty_ack")).length > 0, "nothing drawn was acknowledged");
+        await audit(p, `${T}-term-running`);
+      });
+      await step(p, `${T}-term-dot`, async () => {
+        await ptab(p, "Work").click(); await p.waitForTimeout(300);
+        ok(await p.locator("[role=tab] span[title='A command is running']").count() === 1, "no dot on Terminal while a command runs");
+      });
+      await step(p, `${T}-term-stopped`, async () => {
+        await ptab(p, /^Terminal/).click(); await p.waitForTimeout(500);
+        await stopBtn(p).click(); await p.waitForTimeout(300);
+        ok((await sent(p, "pty_interrupt")).length === 1, "Stop sent no interrupt");
+        ok(!(await stopBtn(p).count()), "Stop stayed after the command ended");
+        // input its program does not read is refused: said, not dropped silently
+        await p.evaluate(() => { window.__TERM__.refuse = true; });
+        await p.locator(".xterm-helper-textarea").focus(); await p.keyboard.type("a"); await p.waitForTimeout(300);
+        ok((await p.getByText("Input dropped: the program in this terminal isn't reading it").count()) === 1, "refused input was not said");
+        await p.evaluate(() => { window.__TERM__.refuse = false; });
+        // the panel's width: the PTY's size follows (its edge by the keyboard, 64 px wider)
+        const before = (await sent(p, "pty_resize")).at(-1)?.cols ?? 0;
+        const edge = p.getByRole("separator", { name: "Width of the work panel" });
+        await edge.focus(); await p.keyboard.press("Shift+ArrowLeft"); await p.waitForTimeout(500);
+        const after = (await sent(p, "pty_resize")).at(-1)?.cols ?? 0;
+        ok(after > before, `the PTY's columns after a wider panel: ${before} to ${after}`);
+        await edge.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(400);
+      });
+      await step(p, `${T}-term-two`, async () => {
+        await p.getByRole("button", { name: "New terminal" }).click(); await p.waitForTimeout(700);
+        await p.evaluate((s) => { const ids = window.__TERM__.ids(), id = ids[ids.length - 1]; window.__TERM__.out(id, s); window.__TERM__.busy(id, "node"); }, DEV); await p.waitForTimeout(400);
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,node", `two sessions: ${await stabs(p).allInnerTexts()}`);
+        await audit(p, `${T}-term-two`);
+        // each keeps the number it started with: the second, idle, is "2"
+        await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.busy(ids[ids.length - 1], ""); }); await p.waitForTimeout(200);
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,api-gateway 2", `numbered: ${await stabs(p).allInnerTexts()}`);
+        await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.busy(ids[ids.length - 1], "node"); }); await p.waitForTimeout(200);
+      });
+      await step(p, `${T}-term-confirm`, async () => {
+        // closing one that runs a command asks first; Esc takes the question back
+        const kills = (await sent(p, "pty_kill")).length;
+        await closeX(p).click(); await p.waitForTimeout(250);
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,Stop and close?" && (await sent(p, "pty_kill")).length === kills, `the question: ${await stabs(p).allInnerTexts()}`);
+        await p.screenshot({ path: `${OUT}/${T}-term-confirm-asked.png` });
+        await stabs(p).nth(1).focus(); await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,node", `after Esc: ${await stabs(p).allInnerTexts()}`);
+      });
+      await step(p, `${T}-term-keys`, async () => {
+        // the sessions: the arrows move and choose, the focus stays on the tabs
+        await stabs(p).nth(1).focus(); await p.keyboard.press("ArrowLeft"); await p.waitForTimeout(200);
+        const chosen = await stabs(p).evaluateAll((ts) => ts.map((t) => `${t.textContent}:${t.getAttribute("aria-selected")}:${t.tabIndex}`).join(","));
+        ok(chosen === "api-gateway:true:0,node:false:-1", `after ArrowLeft: ${chosen}`);
+        ok(await p.evaluate(() => document.activeElement?.getAttribute("role")) === "tab", "the focus left the tabs");
+        ok(await p.locator(`#tz-term-panel[role=tabpanel][aria-labelledby="${await stabs(p).first().getAttribute("id")}"]`).count() === 1, "the session's panel is not labelled by its tab");
+        await p.keyboard.press("End"); await p.waitForTimeout(200);
+        // the panel's tabs: by the arrows, and Terminal reached that way leaves the keyboard on the tabs
+        await ptab(p, /^Terminal/).focus(); await p.keyboard.press("ArrowLeft"); await p.waitForTimeout(250);
+        ok(await ptab(p, "Work").getAttribute("aria-selected") === "true", "ArrowLeft did not choose Work");
+        await p.keyboard.press("ArrowRight"); await p.waitForTimeout(400);
+        ok(await ptab(p, /^Terminal/).getAttribute("aria-selected") === "true" && !(await inTerm(p)), "Terminal by the arrows: not chosen, or it took the keyboard");
+        // F6 leaves the terminal for its session tab
+        await p.locator(".xterm-helper-textarea").focus(); await p.keyboard.press("F6"); await p.waitForTimeout(150);
+        ok(await p.evaluate(() => document.activeElement?.getAttribute("role") === "tab" && document.activeElement?.closest("[aria-label=Terminals]") != null), "F6 did not leave the terminal");
+      });
+      await step(p, `${T}-term-exit`, async () => {
+        await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.exit(ids[ids.length - 1]); }); await p.waitForTimeout(300);
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway", `after a shell ended: ${await stabs(p).allInnerTexts()}`);
+      });
+      await step(p, `${T}-term-empty`, async () => {
+        // the chosen one closed by ⌘⌫ on its tab, a Mac's Delete (Backspace alone closes nothing)
+        await stabs(p).first().focus(); await p.keyboard.press("Backspace"); await p.waitForTimeout(200);
+        ok(await stabs(p).count() === 1, "Backspace closed a session");
+        await p.keyboard.press("Meta+Backspace"); await p.waitForTimeout(300);
+        ok((await sent(p, "pty_kill")).length === 1, `pty_kill: ${JSON.stringify(await sent(p, "pty_kill"))}`);
+        // ⌘W (the menu's close) with the keyboard on a session's tab: the session, not the window (the mock keeps both of
+        // StrictMode's listeners, so the close may be sent twice)
+        await p.getByRole("button", { name: "New terminal" }).last().click(); await p.waitForTimeout(600);
+        await stabs(p).first().focus();
+        await p.evaluate(() => window.__TAURI_INTERNALS__.emit("menu", "close")); await p.waitForTimeout(300);
+        ok(!(await stabs(p).count()) && (await sent(p, "pty_kill")).length >= 2 && !(await sent(p, "plugin:window|close")).length, "⌘W on the session's tab closed the window, or no session");
+        ok((await p.locator("main ~ div, [data-panel]").filter({ hasText: "No terminal open" }).count()) > 0, "no empty state");
+      });
+      await step(p, `${T}-term-failed`, async () => {
+        await p.evaluate(() => { window.__TERM__.fail = "not a folder: /Users/x/api-gateway"; });
+        await p.getByRole("button", { name: "New terminal" }).last().click(); await p.waitForTimeout(500);
+        ok((await p.locator("main ~ div, [data-panel]").filter({ hasText: "Could not start a terminal: not a folder: /Users/x/api-gateway" }).count()) > 0, "the failure is not said");
+        await audit(p, `${T}-term-failed`);
+      });
+      await step(p, `${T}-term-kept`, async () => {
+        await p.getByRole("button", { name: "New terminal" }).last().click(); await p.waitForTimeout(600);
+        const kills = (await sent(p, "pty_kill")).length;
+        await closeX(p).click(); await p.waitForTimeout(250);
+        ok((await sent(p, "pty_kill")).length === kills + 1, "the × closed nothing");
+        await p.getByRole("button", { name: "New terminal" }).last().click(); await p.waitForTimeout(600);
+        const n = (await sent(p, "pty_open")).length;
+        // another conversation in the same folder: the same sessions, nothing new, the keyboard where it was. Over the
+        // conversation (1100) the panel shuts with the click on the sidebar, and its switch opens it on Work
+        await p.locator("[data-composer] textarea").first().focus();
+        await open(p, "Bump the TLS library"); await p.waitForTimeout(500);
+        if (w < 1372) {
+          await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+          ok(await ptab(p, "Work").getAttribute("aria-selected") === "true", "the panel's switch did not open it on Work");
+          await ptab(p, /^Terminal/).click(); await p.waitForTimeout(400);
+        } else ok(!(await inTerm(p)), "the terminal took the keyboard on a switch");
+        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway", `the folder's sessions in its other conversation: ${await stabs(p).allInnerTexts()}`);
+        ok((await sent(p, "pty_open")).length === n, "a shell started on a switch");
+      });
+      await step(p, `${T}-term-elsewhere`, async () => {
+        // a conversation in another place (a plain chat, home): none of the project's sessions, and none started; the
+        // project's open one is counted there, quietly
+        const n = (await sent(p, "pty_open")).length;
+        await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.busy(ids[ids.length - 1], "node"); }); await p.waitForTimeout(200);
+        await open(p, "Names for a grey cat"); await p.waitForTimeout(500);
+        if (w < 1372) { await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400); }
+        else {
+          ok(!(await stabs(p).count()) && (await p.locator("main ~ div").filter({ hasText: "No terminal open" }).count()) > 0, "another folder shows this one's sessions");
+          ok((await p.locator("main ~ div").filter({ hasText: "1 open in another folder" }).count()) > 0, "the project's terminal is not counted");
+        }
+        ok((await sent(p, "pty_open")).length === n && !(await inTerm(p)), "a shell started or took the keyboard in another folder");
+        ok(!(await place().count()), "a plain chat's header has the folder's button");
+        ok((await p.locator("main > header").innerText()).startsWith("Chat"), `the plain chat's header: ${await p.locator("main > header").innerText()}`);
+      });
+      await step(p, `${T}-plain`, async () => {
+        await ptab(p, "Work").click(); await p.waitForTimeout(200);
+        await audit(p, `${T}-plain`);
+      });
+      await ctx.close();
+    }
+    // on Windows and Linux the shell's keys win in the terminal (Ctrl+K is the shell's kill-line, not the palette); F6 leaves
+    // it, and then the window's Ctrl+K opens the palette
+    {
+      const T = "v14-light-1440-linux", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, extra: APPS });
+      await step(p, `${T}-term-keys`, async () => {
+        await open(p, "Fix the flaky retry test");
+        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
+        ok(await inTerm(p), "the Terminal tab pressed: the keyboard is not in the terminal");
+        await p.keyboard.press("Control+k"); await p.waitForTimeout(300);
+        ok(!(await p.getByRole("dialog", { name: "Commands" }).count()), "Ctrl+K in the terminal opened the palette");
+        ok((await sent(p, "pty_write")).some((a) => a.data === "\x0b"), "Ctrl+K did not reach the shell");
+        await p.keyboard.press("F6"); await p.waitForTimeout(150);
+        await p.keyboard.press("Control+k"); await p.waitForTimeout(400);
+        ok(await p.getByRole("dialog", { name: "Commands" }).count() === 1, "out of the terminal by F6, Ctrl+K does not open the palette");
+        await esc(p);
+        // Delete on a tab closes it
+        await stabs(p).first().focus(); await p.keyboard.press("Delete"); await p.waitForTimeout(300);
+        ok((await sent(p, "pty_kill")).length === 1, "Delete on a tab closed nothing");
+      });
+      await ctx.close();
+    }
+    // on Windows, whose console does not say what runs: Stop always, and every close asks first
+    {
+      const T = "v14-light-1440-windows", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, win: true, extra: APPS });
+      await step(p, `${T}-term-close`, async () => {
+        await open(p, "Fix the flaky retry test");
+        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
+        ok(await stopBtn(p).count() === 1, "no Stop on Windows");
+        await closeX(p).click(); await p.waitForTimeout(250);
+        ok((await stabs(p).allInnerTexts()).join(",") === "Close this terminal?" && !(await sent(p, "pty_kill")).length, `the question: ${await stabs(p).allInnerTexts()}`);
+        await p.screenshot({ path: `${OUT}/${T}-term-close-asked.png` });
+        await closeX(p).click(); await p.waitForTimeout(250);
+        ok((await sent(p, "pty_kill")).length === 1 && !(await stabs(p).count()), "the second × closed nothing");
+      });
+      await ctx.close();
+    }
+    // a short header drops the branch first (the folder's name would be cut): at 1100 with the side chat beside the sheet
+    for (const theme of ["light", "dark"]) {
+      // each conversation's last view, to send one of them again changed (by its session's id)
+      const LAST = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); window.__views = {}; T.emit = (e, p) => { if (p?.msg?.type === "view") window.__views[p.tid] = p; return emit(e, p); };
+        window.__again = (sid, f) => { const { tid, msg } = Object.values(window.__views).find((v) => v.msg.session_id === sid); T.view(tid, f({ ...msg, from: 0 })); }; })();`;
+      const T = `v14-${theme}-1100`, [ctx, p] = await ctxOf({ theme, w: 1100, h: 750, mac: true, extra: APPS + LAST });
+      await step(p, `${T}-head-narrow`, async () => {
+        await open(p, "Fix the flaky retry test");
+        await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(600);
+        const chip = p.locator("main > header button[aria-haspopup=menu] span.rounded-full"), name = p.locator("main > header button[aria-haspopup=menu] > span.truncate");
+        ok(await chip.count() === 1 && !(await chip.isVisible()), "the branch stayed in a short header");
+        ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth), "the folder's name is cut");
+        await p.screenshot({ path: `${OUT}/${T}-head-narrow-side.png` });
+        await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(600);
+        ok(await chip.isVisible(), "the branch did not come back with the room");
+        // a new title (no resize): measured again, the branch stays where the name still fits
+        await p.evaluate(() => window.__again("p1", (v) => ({ ...v, blocks: v.blocks.map((b, i) => (i === 0 ? { ...b, text: "Make the flaky retry test wait on the fake clock instead of a real sleep, then run the suite ten times" } : b)) })));
+        ok((await p.locator("main > header h1").innerText()).startsWith("Make the flaky"), `the title did not change: ${await p.locator("main > header h1").innerText()}`);
+        await p.waitForTimeout(300);
+        ok(await chip.isVisible() && await name.evaluate((e) => e.scrollWidth <= e.clientWidth), "the branch went with a longer title");
+      });
+      await ctx.close();
+    }
+    if (process.env.ONLY === "v14") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
+  }
   if (!process.env.ONLY || process.env.ONLY === "r14") {
     const ok = (c, what) => { if (!c) throw new Error(what); };
     const L14 = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T), inv = T.invoke.bind(T);
@@ -1008,18 +1270,19 @@ const log = [];
         ok(await row.evaluate((r) => document.activeElement === r), "the focus did not come back to the row");
       });
       await step(p, `${T}-project-menu`, async () => {
-        await side(p).locator("button[title^='/']").first().click({ button: "right" }); await p.waitForTimeout(200);
+        await side(p).locator("button[title^='~']").first().click({ button: "right" }); await p.waitForTimeout(200);
         const t = await p.getByRole("menu").innerText();
         ok(t.includes("New chat here") && t.includes("Copy path"), `the project's menu: ${t}`);
       });
       await esc(p);
       await step(p, `${T}-open-in`, async () => {
+        // "Open in" is the header folder's menu since design review 14 (mockups/v14.html), the other apps under a rule
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button").filter({ hasText: "Open in" }).click(); await p.waitForTimeout(200);
+        await p.locator("main > header button[aria-haspopup=menu][title^='~']").click(); await p.waitForTimeout(200);
         const items = await p.getByRole("menu").locator("[role=menuitem], [role=separator]").evaluateAll((es) => es.map((e) => e.getAttribute("role") === "separator" ? "|" : e.textContent));
-        ok(items.join(",") === "File manager,Terminal,|,VS Code,Zed", `Open in: ${items}`);
+        ok(items.join(",") === "|,Open terminal here,Open in the file manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal", `Open in: ${items}`);
         await p.screenshot({ path: `${OUT}/${T}-open-in-menu.png` });
-        await p.getByRole("menuitem", { name: "Zed" }).click(); await p.waitForTimeout(100);
+        await p.getByRole("menuitem", { name: "Open in Zed" }).click(); await p.waitForTimeout(100);
         ok(JSON.stringify(await p.evaluate(() => window.__opened)) === '["/Users/x/api-gateway","zed"]', `opened ${JSON.stringify(await p.evaluate(() => window.__opened))}`);
       });
       await step(p, `${T}-undone`, async () => {
@@ -1907,7 +2170,7 @@ const log = [];
     await ctx.addInitScript(MOCK); await ctx.addInitScript(slow);
     const p = await ctx.newPage();
     await p.goto(BASE); await p.evaluate(() => localStorage.setItem("tazuna.setup", "1")); await p.reload(); await p.waitForTimeout(150);
-    await step(p, "project-opened-early", async () => { await side(p).locator('button[title="/Users/x/api-gateway"]').click(); await p.waitForTimeout(2500); });
+    await step(p, "project-opened-early", async () => { await side(p).locator('button[title="~/api-gateway"]').click(); await p.waitForTimeout(2500); });
     log.push(`project opened early: ${await side(p).locator("a").count()} conversations in the sidebar (some wanted)`);
     await ctx.close(); }
   // the core does not start: its reason and Try again, no demo numbers around it (desktop 0.1.77)
@@ -2138,7 +2401,7 @@ const log = [];
     await ctx.close(); }
   { const [ctx, p] = await ctxOf({ w: 1024, h: 768 });
     await step(p, "d-project-model-picker-fits", async () => {
-      await side(p).locator('button[title="/Users/x/api-gateway"]').click();
+      await side(p).locator('button[title="~/api-gateway"]').click();
       await p.getByTitle("Model and effort").click();
       await p.getByLabel("Search models and providers").fill("opus");
       const price = p.getByText("$ per M, in / out", { exact: true });

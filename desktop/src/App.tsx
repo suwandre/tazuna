@@ -1,5 +1,5 @@
-import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, LoaderCircle, MessagesSquare, PanelLeft, PanelRight } from "lucide-react";
+import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Copy, Folder, FolderOpen, GitBranch, LoaderCircle, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, type Completions } from "./components/Composer";
@@ -19,13 +19,14 @@ import { prChip, type Pr } from "./lib/pr";
 import { checkUpdate, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
-import { PANEL, capital, filesApp, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
+import { PANEL, capital, filesApp, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
+import { askTerminal, keyOf, useTerms } from "./lib/terms";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Slot, slots } from "./lib/slots";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, macOverlay } from "./components/Sidebar";
+import { Sidebar, copyPath, macOverlay } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers } from "./components/Stats";
@@ -51,7 +52,9 @@ const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type UsageSource, type View } from "./lib/tazuna";
 import { listen } from "@tauri-apps/api/event";
-import { MenuRule, PopMenu, accentButton, menuItem, quietButton } from "./components/Controls";
+import { MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
+// the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
+const TerminalPane = lazy(() => import("./components/Terminal"));
 
 const RECENT = "tazuna.projects";
 const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
@@ -422,6 +425,11 @@ export default function App() {
       else if (id === "settings") setOverlay("settings");
       else if (id === "usage") setOverlay("usage");
       else if (id === "update") checkUpdate(true);
+      // ⌘W: the terminal's session when it or its tabs have the keyboard (components/Terminal.tsx), else the window
+      else if (id === "close") {
+        if (document.activeElement?.closest(".xterm, [role=tablist][aria-label=Terminals], #tz-term-panel")) window.dispatchEvent(new Event("tazuna-term-close"));
+        else import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {});
+      }
     });
     return () => { off.then((f) => f()); };
   }, []);
@@ -575,6 +583,18 @@ export default function App() {
   // what a project's folder can open in on this machine (the file manager, a terminal, the editors installed): asked once
   const [openApps, setOpenApps] = useState<string[]>([]);
   useEffect(() => { if (inTauri) core.openIn().then((a) => setOpenApps(a ?? [])).catch(() => {}); }, []);
+  // the folder's branch for the header (git_branch reads .git/HEAD): again on another folder, after each reply, when the
+  // window comes back (a checkout in another terminal) and when a command in this folder's terminal ends (a `git switch`;
+  // on Windows, a moment after one is entered)
+  const [branch, setBranch] = useState<string | null>(null);
+  const termBack = useTerms(keyOf(folder)).back;
+  useEffect(() => {
+    if (!inTauri || !folder) { setBranch(null); return; }
+    const read = () => { core.gitBranch(folder).then(setBranch).catch(() => setBranch(null)); };
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [folder, replies, termBack]);
   useEffect(() => { if (inTauri) getVersion().then(setAppVersion).catch(() => {}); }, []);
   // the work panel (the right column): by rule (lib/types.ts `panelState`), and by hand (⌘\, the header's button): one
   // choice for the window, kept like its width, so moving to another conversation keeps the layout (the user, 2026-11-27:
@@ -582,6 +602,10 @@ export default function App() {
   // and the messages now). Over the conversation (a narrow window) it is a sheet: a click on another conversation shuts it
   const [panelOn, setPanelOn] = useState(() => localStorage.getItem(PANEL_OPEN) === "1");
   const setPanel = (on: boolean) => { setPanelOn(on); setPanelAsked(true); localStorage.setItem(PANEL_OPEN, on ? "1" : "0"); };
+  // what the panel shows (its tabs, design review 14: Work, Terminal): kept while the window runs, across conversations;
+  // the panel opened by its switch (⌘\, the header's button with the files changed) shows Work, and the window starts on it
+  // (a Terminal kept from before started a shell at every launch)
+  const [panelTab, setPanelTab] = useState<PanelTab>("work");
   // opened or shut by hand in this run: the sheet over the conversation shows only then (a choice kept from before did not
   // pop it over the conversation at launch)
   const [panelAsked, setPanelAsked] = useState(false);
@@ -617,9 +641,20 @@ export default function App() {
   // the control pressed (the tab, the header's button), where focus goes back when the panel over the conversation shuts:
   // WebKit does not focus a button on a click, so what had focus then was the page
   const opener = useRef<HTMLElement | null>(null);
-  const togglePanel = (e?: { currentTarget: EventTarget | null }) => {
+  const togglePanel = (e?: { currentTarget: EventTarget | null }, tab: PanelTab = "work") => {
     opener.current = (e?.currentTarget as HTMLElement | undefined) ?? (document.activeElement as HTMLElement | null);
+    if (!panelOpen) setPanelTab(tab);
     setPanel(!panelOpen);
+  };
+  /** The panel's tabs pressed: Terminal asks for a terminal in this folder (one starts there if it has none; nothing else
+   * starts one). */
+  const chooseTab = (t: PanelTab, byKey?: boolean) => { if (t === "term") askTerminal(keyOf(folder), !byKey); setPanelTab(t); };
+  /** "Open terminal here" (the header's folder menu): the panel on its Terminal tab, in this conversation's folder. A
+   * subagent's sheet gives the column back; a side chat keeps it (the item is not offered then: closing it would end it). */
+  const openTerminal = () => {
+    askTerminal(keyOf(folder));
+    setAgent(null);
+    if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
   };
   const toggleNow = useRef(togglePanel);
   toggleNow.current = togglePanel;
@@ -645,6 +680,7 @@ export default function App() {
       if (paneOwns.current) return;
       opener.current = from;
       setPanel(true);
+      setPanelTab("work");
       setStatsAsk((a) => ({ scope, n: a.n + 1 }));
     };
     window.addEventListener("tazuna-stats", open);
@@ -778,7 +814,8 @@ export default function App() {
     const pop = popRef.current;
     (pop?.querySelector<HTMLElement>(FOCUSABLE) ?? pop)?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || escFor({ menu: !!document.querySelector(MENUS), over: true }) !== "panel") return;
+      // Esc in the terminal is the shell's (vim, less); on a session tab asking whether to close, it takes the question back
+      if (e.key !== "Escape" || (e.target as Element).closest?.(".xterm, [data-esc-own]") || escFor({ menu: !!document.querySelector(MENUS), over: true }) !== "panel") return;
       e.stopPropagation(); dismissNow.current();
     };
     const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-panel]")) dismissNow.current(); };
@@ -1089,7 +1126,7 @@ export default function App() {
   // that cannot be said (a title without the polite opening repeated the whole message, design review 12)
   const said = title.replace(/…$/, "").toLowerCase(), at = given ? -1 : firstAsked.toLowerCase().indexOf(said);
   const more = at < 0 ? "" : firstAsked.slice(at + said.length).replace(/^[\s.?!,;:]+/, "");
-  const sidebar = <Sidebar active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
+  const sidebar = <Sidebar home={home} active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     chats={inTauri ? rowsOf(home ? sessions[home] : undefined) : demo.chats}
     projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: rowsOf(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p) })) : demo.projects}
     onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
@@ -1134,15 +1171,15 @@ export default function App() {
         <header data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pr-4 ${narrow && macOverlay ? "pl-[calc(92*var(--tz-pt)-8px)]" : "pl-7"}`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {narrow && <button onClick={(e) => { e.currentTarget.focus(); setNavOpen(true); }} aria-label="Conversations" aria-haspopup="dialog" aria-controls="conversation-drawer" title="Conversations" className={`${macOverlay ? "" : "-ml-3"} grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} /></button>}
-            <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span><span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] shrink-[0.3]" : ""} min-w-0`}>{title}</h1>
+            {inTauri && folder ? <FolderPlace path={folder} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal} />
+              : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] shrink-[0.3]" : ""} min-w-0`}>{title}</h1>
             {view && more && <span className="min-w-0 truncate text-[12px] font-normal text-faint" aria-hidden="true">— {more}</span>}</div>
           <div className="flex flex-none items-center gap-1.5">
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
               side: inTauri && view?.session_id ? () => (side ? closeSide(active) : openSide(active)) : undefined, sideOpen: !!side,
               pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
-              files: changes,
-              openIn: folder && openApps.length ? { path: folder, apps: openApps } : undefined }}>
+              files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
             </HeaderCtx.Provider>
           </div>
@@ -1153,7 +1190,7 @@ export default function App() {
         </div>}
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} />
-        : fresh ? <Start place={folder ? base(folder) : null} composer={composer} recent={startRecent} onResume={(r) => open(r.dir, r.id)} onFolder={pick} today={todayOf(rows)} onUsage={() => setOverlay("usage")}
+        : fresh ? <Start home={home} place={folder ? base(folder) : null} composer={composer} recent={startRecent} onResume={(r) => open(r.dir, r.id)} onFolder={pick} today={todayOf(rows)} onUsage={() => setOverlay("usage")}
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
@@ -1253,13 +1290,14 @@ export default function App() {
           onStop={agentTask ? () => { core.taskStopIn(agentHere.tid, agentTask.id).catch(() => {}); } : undefined} /></div>
         : side ? <SideChat key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />
-        : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></div>
+        : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder}>
+            <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
-      {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className="tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none">
-        <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider>
+      {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
       {overlay === "palette" && <Palette actions={actions()} query={paletteQ} onClose={() => setOverlay(null)} />}
@@ -1340,9 +1378,7 @@ const titleOf = (first?: string) => shortTitle(first) || "New conversation";
 export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean;
   pr?: string | null; openPr?: () => void; cost?: number; panelOpen?: boolean; togglePanel?: (e?: { currentTarget: EventTarget | null }) => void;
   /** the files this conversation changed, counted on the work panel's switch */
-  files?: number;
-  /** a project conversation: its folder and the apps it opens in ("files", "terminal", editors) */
-  openIn?: { path: string; apps: string[] } }>({ modelLabel: "", effort: "", branch: "", changed: 0 });
+  files?: number }>({ modelLabel: "", effort: "", branch: "", changed: 0 });
 
 function ModelChip() {
   const h = useContext(HeaderCtx);
@@ -1363,26 +1399,69 @@ function SideChip() {
     className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
 }
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
-/** The apps "Open in" names, by the ids the shell sends. */
+/** The apps the folder's menu opens it in, by the ids the shell sends. */
 const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F"), terminal: "Terminal", vscode: "VS Code", cursor: "Cursor", zed: "Zed", windsurf: "Windsurf" };
-/** "Open in": a project's folder in the file manager, a terminal or an editor installed here (design review 14; other
- * harnesses have it). */
-function OpenInChip() {
-  const h = useContext(HeaderCtx);
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
-  if (!h.openIn) return null;
-  const { path, apps } = h.openIn;
+/** Where the conversation works (design review 14, A and S1-a of mockups/v14.html): the folder's name and its branch, one
+ * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
+ * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
+ * or the title cut under 120 px. */
+function FolderPlace({ path, branch, apps, home, title, onTerminal }: { path: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
+    const c = chip.current, head = c?.closest("header"), h1 = head?.querySelector("h1"), name = c?.previousElementSibling;
+    if (!c || !head || !h1 || !name) return;
+    const cut = (e: Element) => e.scrollWidth > e.clientWidth;
+    const fit = () => { c.hidden = false; c.hidden = cut(name) || (cut(h1) && h1.clientWidth < 120); };
+    const ro = new ResizeObserver(fit);
+    ro.observe(head);
+    ro.observe(h1);
+    return () => ro.disconnect();
+  }, [branch, path, title]);
+  const item = (icon: ReactNode, label: string, go: () => void) =>
+    <button key={label} role="menuitem" onClick={() => { setAt(null); go(); }} className={menuItem}>{icon}{label}</button>;
+  const ico = { size: 14, strokeWidth: 1.5, className: "flex-none text-muted" };
+  const others = [...apps.filter((a) => a !== "files" && a !== "terminal"), ...apps.filter((a) => a === "terminal")];
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={`Open ${path} in another app`}
-      className={`flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] ${at ? "bg-field text-ink" : "text-muted hover:text-ink"}`}>Open in<ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></button>
-    {at && <PopMenu at={at} label="Open in" anchor={button.current} onClose={() => setAt(null)}>
-      {/* the editors apart, under a rule */}
-      {apps.map((a, i) => <Fragment key={a}>{i > 0 && i === apps.findIndex((x) => x !== "files" && x !== "terminal") && <MenuRule />}
-        <button role="menuitem" onClick={() => { setAt(null); core.openIn(path, a).catch((e) => console.error(e)); }} className={menuItem}>{APP_NAMES[a] ?? a}</button></Fragment>)}
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
+      className={`-ml-1.5 flex h-7 min-w-0 max-w-[45%] flex-none items-center gap-1.5 rounded-md pl-1.5 pr-1 ${at ? "bg-hover text-ink-2" : "text-muted hover:text-ink-2"}`}>
+      <Folder size={14} strokeWidth={1.5} className="flex-none text-faint" /><span className="truncate">{path.split(/[\\/]/).filter(Boolean).pop() ?? path}</span>
+      {branch && <span ref={chip} className="flex h-[22px] min-w-0 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal text-ink-2 [&[hidden]]:hidden">
+        <GitBranch size={12} strokeWidth={1.75} className="flex-none text-faint" /><span className="max-w-[160px] truncate">{branch}</span></span>}
+      <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
+    {at && <PopMenu at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
+      <div className="truncate px-3 pb-1.5 pt-1 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
+      <MenuRule />
+      {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
+      {apps.includes("files") && item(<FolderOpen {...ico} />, `Open in ${filesApp}`, () => { core.openIn(path, "files").catch((e) => console.error(e)); })}
+      {item(<Copy {...ico} />, "Copy path", () => copyPath(path))}
+      {others.length > 0 && <MenuRule />}
+      {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { core.openIn(path, a).catch((e) => console.error(e)); }))}
     </PopMenu>}
   </>;
 }
-slots.register({ id: "header.open-in", slot: "header.actions", order: 30, source: "tazuna", render: OpenInChip });
+
+type PanelTab = "work" | "term";
+/** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections) and
+ * Terminal, a dot on Terminal while a command runs there out of sight; one width for every tab. A new tab is one more
+ * option and one more body here. */
+function WorkPanel({ tab, onTab, folder, over, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; children: ReactNode }) {
+  const busy = useTerms(keyOf(folder)).list.some((s) => s.running);
+  const pad = over ? "px-4" : "pl-2.5 pr-4";
+  return (
+    <div className={`flex min-h-0 flex-col ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
+      <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
+        <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
+          ["work", <span className="flex items-center gap-1.5"><PanelRight size={14} strokeWidth={1.5} />Work</span>],
+          ["term", <span className="flex items-center gap-1.5"><SquareTerminal size={14} strokeWidth={1.5} />Terminal
+            {busy && tab !== "term" && <span title="A command is running" className="size-1.5 rounded-full bg-live shadow-[0_0_0_3px_var(--live-soft)]" />}</span>],
+        ]} />
+      </div>
+      <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
+        {tab === "work" ? children : inTauri ? <Suspense fallback={null}><TerminalPane folder={folder} /></Suspense> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+    </div>
+  );
+}
 function PrChip() {
   const h = useContext(HeaderCtx);
   return h.pr ? <button onClick={h.openPr} title="The pull request: checks and reviews" className={`rounded-full border px-2.5 py-1 text-[12px] hover:bg-hover ${h.pr.includes("✗") ? "border-bad/40 text-bad" : "border-line text-ink-2"}`}>{h.pr}</button> : null;

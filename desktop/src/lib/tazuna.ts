@@ -325,6 +325,8 @@ export const core = {
   openLink: (url: string) => invoke("open_link", { url }),
   /** a project's folder in the file manager ("files"), a terminal or an editor; without an app, the ids of those here */
   openIn: (path?: string, app?: string) => invoke<string[]>("open_in", { path, app }),
+  /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
+  gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
   rename: (id: string, title: string) => to("op", { msg: { op: "rename", id, title } }),
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),

@@ -2,7 +2,7 @@ import { CircleAlert, FolderOpen, MessageSquare, Plus, RotateCcw } from "lucide-
 import type { ReactNode } from "react";
 import { age } from "./Sidebar";
 import { Sep } from "./Sep";
-import { keysOf, pctText, usd } from "../lib/types";
+import { keysOf, pctText, tilde, usd } from "../lib/types";
 import { Mark } from "./Mark";
 import { accentButton, quietButton } from "./Controls";
 
@@ -37,7 +37,9 @@ export function CoreFailed({ error, folder, onRetry, onChat }: { error: string; 
 export type StartItem = { id: string; title: string; full?: string; place: string; dir: string | null; at: number };
 export type StartProject = { path: string; name: string; count: number };
 
-export function Start({ place, composer, recent, projects, onResume, onProject, onFolder, today, onUsage }: {
+export function Start({ place, composer, recent, projects, onResume, onProject, onFolder, today, onUsage, home }: {
+  /** the home folder: the projects' paths from ~ */
+  home?: string | null;
   /** today's runs on this machine from the run log (lib/usage.ts `today`): the ledger line; null or absent, no line */
   today?: { runs: number; paid: number; cachePct: number | null } | null; onUsage?: () => void;
   /** the project's name, or null in a chat */
@@ -91,7 +93,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
               <button key={p.path} onClick={() => onProject(p.path)} title={p.path} className={row}>
                 <FolderOpen size={14} strokeWidth={1.5} className="flex-none text-muted" />
                 <span className="min-w-0 flex-1"><span className="block truncate text-ink">{p.name}</span>
-                  <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{p.path.replace(/^\/(Users|home)\/[^/]+/, "~")}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
+                  <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{tilde(p.path, home)}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
               </button>
             ))}
             <button onClick={onFolder} className={row}>

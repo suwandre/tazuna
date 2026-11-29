@@ -187,6 +187,38 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   over the conversation, then it is Stop (`escFor`). Where scrollbars always show, the text and the box keep the same
   edges. The rules are one function with its check (`panelState`, `demoPanel`, lib/types.ts; the column's CSS is
   `.tz-col`). (Design reviews of 2026-11-18, prototype `mockups/v2.html`, 11, 12 and 14.)
+- The work panel has tabs on the window's top row (design review 14, S2-a of `mockups/v14.html`; App.tsx `WorkPanel`, a
+  Segmented as a tablist over its panels): Work (its sections) and Terminal, a `live` dot on Terminal while a command runs
+  there out of sight; the tab is kept while the window runs, across conversations, but the panel's switch (⌘\, the
+  header's button with the files changed) opens it on Work, and a launch starts on Work (a Terminal kept from before
+  started a shell at every launch); one width for every tab. The terminal (components/Terminal.tsx, loaded the first time
+  its tab shows; xterm.js on a real PTY, src-tauri/src/pty.rs) runs the user's login shell (PowerShell 7 or Windows
+  PowerShell on Windows where installed, else ComSpec) in the conversation's folder (the home folder in a plain chat), its
+  sessions the folder's (lib/terms.ts): a chat in the same folder shows the same ones. A session starts only when asked
+  for: the Terminal tab or Open terminal here pressed (the keyboard goes to the terminal then, and only then; not when the
+  arrows reach the tab), or +; another folder's conversation shows its own sessions or "No terminal open" with New
+  terminal, never a new shell; one that cannot start says why there, and the terminals open in other folders are counted
+  there, quietly ("2 open in other folders"). Sessions are not tied to the conversations open: one ends when closed (× or
+  Delete on its tab, ⌘⌫ there on a Mac, ⌘W in it or on its tabs; one running a command asks first, its tab saying "Stop and
+  close?" until a second press, Esc or a few seconds; on Windows, whose console does not say what runs, every close asks
+  "Close this terminal?"), on a reload of the page and on quit. A folder that vanished ends nothing (a remount, a rename, a
+  `git switch` may bring it back): its sessions live on until closed. Session
+  tabs: an icon, the folder's name (numbered from the second session, the number kept for good) or what runs in front of
+  the shell (a spinner while it does, Unix only), × on the chosen one, + for another; the arrows, Home and End move between
+  them. Stop does what a typed Ctrl-C does: where the terminal turns Ctrl-C into an interrupt (a shell's commands), what was
+  typed or pasted ahead is dropped and the job in front is interrupted, by signal, past any input still queued; a program in
+  raw mode (ssh, docker exec, an editor) gets Ctrl-C as input, as a signal would end ssh itself; on Windows Ctrl-C as input,
+  offered always (its console does not say what runs). Output comes in batches (a frame's worth, at most 64 KB) that the
+  window acknowledges once drawn; past a megabyte not drawn the shell's side stops reading, so a flood waits on the PTY and
+  Stop still gets through. Input goes through a queue of its own (256 KB, written in 1 KB pieces), so a program that reads
+  nothing blocks nobody: a typed Ctrl-C is Stop (never behind a paste), and input past the queue is refused and said ("Input
+  dropped: the program in this terminal isn't reading it"). Keys are the shell's, as in a terminal (Tab, Esc, and on Windows
+  and Linux Ctrl+K, N, O and \ too); on a Mac the window's ⌘ shortcuts pass it, and ⌘W there or on its tabs closes the
+  session (elsewhere the focused window: a console reader's closes itself). F6 leaves it for its session tab, and then the window's Ctrl
+  shortcuts work. A link a program marks (OSC 8) opens in the browser. Closing a session hangs up its process groups. Drawn
+  in the app's tokens: on paper (`term` = card) in light, a step under the sheet in dark; the app's mono at 12 px; its ANSI
+  colours the palette's, each 4.5:1 on its ground (black in dark aside). No exit code or Run again under a command: the
+  shell does not say it without hooks in the user's startup files.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;
@@ -365,10 +397,18 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   key, Shift+F10) on a row opens its menu (PopMenu): a conversation's Rename and Remove from the list (the × button's
   question), and a project's folder in the file manager and Copy path; a project's row has New chat here, the folder and
   Copy path (design review 14).
-- A project conversation's header has "Open in": the file manager, a terminal and the editors installed (VS Code, Cursor,
-  Zed, Windsurf, under a rule; the shell's `open_in` command: an existing folder, never a macOS package, and an app of its
-  list only, each by its absolute path with a PATH of absolute entries, never a shell; only the terminal starts in the
-  folder). Its model
+- A project conversation's header starts with where it works (design review 14, S1-a of `mockups/v14.html`): one button,
+  a folder icon, the folder's name and its branch in a chip (main.rs `git_branch` reads the nearest .git's HEAD: read again on
+  another folder, after each reply and when the window comes back; none outside a repository or on a detached HEAD), and a
+  chevron (App.tsx `FolderPlace`). A short header drops the branch first: when the name would be cut, or the title cut under
+  120 px. Its menu: the path from ~ (mono, faint), Open terminal here (the work panel on its Terminal tab), the file
+  manager, Copy path, then under a rule the other apps it opens in, the editors installed (VS Code, Cursor, Zed, Windsurf)
+  and the system's terminal (the header's own "Open in" until then: one place; the shell's `open_in` command: an existing
+  folder, never a macOS package, and an app of its list only, each by its absolute path with a PATH of absolute entries,
+  never a shell; only the terminal starts in the folder); Open terminal here is not offered while a side chat holds the
+  column (closing it would end it). The branch is read again when a command in this folder's terminal ends (a `git switch`
+  there; on Windows, whose console does not say, a moment after one is entered). A plain chat's header says "Chat" and nothing more. A project's row in the sidebar has its path from ~ as its
+  tooltip (the real home only: /Users/Shared stays whole). Its model
   picker ends with "Try on several models…" and the where-it-runs menu has "New conversation in a worktree" under the
   project: the palette's own actions where they are looked for (design review 14).
 - The model picker shows the conversation's model first ("Current"), even when it cannot run, with its reason; a row that
@@ -469,7 +509,7 @@ in it, lib/chrome.ts, only after the pointer really moves onto its element: a ro
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code
 block with its language and copy; code row (components/DiffView.tsx `CodeRow`: a diff's or a file's line, its gutter, sign,
-colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
+colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's tabs (`WorkPanel`, App.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
 (`UsageLine`, SettingsView.tsx; its states `usageState`, lib/health.ts), sparkline, stat tile and
 stat row (components/Stats.tsx: a sparkline is one 2 px line, its last point marked, a tip "call N · value" on hover or the
 arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse these before adding new ones; add new ones here when they are made.

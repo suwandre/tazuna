@@ -13,6 +13,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod pty;
+
 #[cfg(unix)]
 static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
@@ -297,6 +299,51 @@ fn open_in(path: Option<String>, app: Option<String>) -> Result<Vec<String>, Str
     // reaped off this thread: a terminal or an editor runs on
     std::thread::spawn(move || { let _ = child.wait(); });
     Ok(vec![])
+}
+
+/// The branch checked out in `path`'s repository (the header's chip, design review 14): read from the nearest .git above the
+/// folder's real path (a folder, or a worktree's or submodule's .git file naming its git folder), no git process but for a
+/// reftable repository, whose HEAD names no branch. None outside a repository and on a detached HEAD (the header stays
+/// quiet then).
+#[tauri::command]
+async fn git_branch(path: String) -> Option<String> {
+    // off the async runtime's threads: a file read, and for reftable a git process
+    tauri::async_runtime::spawn_blocking(move || branch_of(&path)).await.ok().flatten()
+}
+
+fn branch_of(path: &str) -> Option<String> {
+    if !std::path::Path::new(path).is_absolute() {
+        return None;
+    }
+    // a link into a repository's subfolder is in that repository (Windows' real path drops its \\?\ prefix, under which a
+    // relative gitdir's ".." would not resolve)
+    let start = std::fs::canonicalize(path).ok()?;
+    #[cfg(windows)]
+    let start = match start.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC\\") => std::path::PathBuf::from(rest),
+        _ => start,
+    };
+    let dot = start.ancestors().map(|d| d.join(".git")).find(|g| g.exists())?;
+    let git = if dot.is_file() {
+        let to = std::fs::read_to_string(&dot).ok()?.strip_prefix("gitdir:")?.trim().to_string();
+        dot.parent()?.join(to)
+    } else {
+        dot
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let branch = head.trim().strip_prefix("ref: refs/heads/")?;
+    if branch == ".invalid" {
+        // reftable (git 2.45+, --ref-format=reftable): HEAD holds a placeholder; git itself says the branch, started by name
+        // on a PATH of absolute entries, without a shell
+        let mut cmd = Command::new("git");
+        cmd.args(["symbolic-ref", "--short", "-q", "HEAD"]).current_dir(&start).stdin(Stdio::null()).stderr(Stdio::null());
+        if let Some(p) = absolute_path_var() {
+            cmd.env("PATH", p);
+        }
+        let out = cmd.output().ok()?;
+        return String::from_utf8(out.stdout).ok().map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+    }
+    Some(branch.to_string()).filter(|b| !b.is_empty())
 }
 
 /// A line from the page on stderr ("loaded", a script error): where the window stops shows in a terminal or a CI log.
@@ -1649,6 +1696,7 @@ async fn console_learned(app: AppHandle, provider: String) -> Result<Option<serd
 fn window_gone(w: &tauri::Window) {
     if w.label() == "main" {
         stop_all(&w.state::<Core>());
+        w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
         for (label, cw) in w.app_handle().webview_windows() {
             if label.starts_with("console-") || label.starts_with("popup-") {
                 let _ = cw.destroy();
@@ -1705,7 +1753,8 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         ])?,
         &Submenu::with_items(app, "File", true, &[
             &item("new-chat", "New Chat", "CmdOrCtrl+N")?, &item("open-folder", "Open Folder…", "CmdOrCtrl+O")?, &sep()?,
-            &P::close_window(app, None)?,
+            // ⌘W is the window's: in the terminal it closes the terminal's session, elsewhere the window (App.tsx)
+            &item("close", "Close Window", "CmdOrCtrl+W")?,
         ])?,
         &Submenu::with_items(app, "Edit", true, &[
             &P::undo(app, None)?, &P::redo(app, None)?, &sep()?,
@@ -1720,7 +1769,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_install, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_install, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -1763,6 +1812,16 @@ fn main() {
                 let handle = app.handle().clone();
                 app.set_menu(menu(&handle)?)?;
                 app.on_menu_event(|app, e| {
+                    // ⌘W is the focused window's: a console reader's or a sign-in popup closes itself, the main window's
+                    // page decides (its terminal's session, or the window)
+                    if e.id().0 == "close" {
+                        match app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
+                            Some(w) if w.label() != "main" => { let _ = w.close(); }
+                            Some(_) => { let _ = app.emit_to("main", "menu", "close"); }
+                            None => {}
+                        }
+                        return;
+                    }
                     let _ = app.emit("menu", e.id().0.clone());
                 });
             }
@@ -1771,14 +1830,28 @@ fn main() {
         })
         .manage(Core::default())
         .manage(Consoles::default())
+        .manage(std::sync::Arc::new(pty::Ptys::default()))
+        // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach
+        // none of the old page's terminals: they end
+        .on_page_load(|w, p| {
+            if w.label() == "main" && p.event() == tauri::webview::PageLoadEvent::Started {
+                w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+            }
+        })
         .invoke_handler(move |invoke| main_only(invoke, commands))
         .on_window_event(|w, e| {
             if let tauri::WindowEvent::Destroyed = e {
                 window_gone(w);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("tazuna desktop failed to start");
+        .build(tauri::generate_context!())
+        .expect("tazuna desktop failed to start")
+        // the terminal's shells end with the app, however it quits (⌘Q may not destroy the window first)
+        .run(|app, e| {
+            if let tauri::RunEvent::Exit = e {
+                app.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1831,6 +1904,53 @@ mod tests {
             let (program, _) = super::open_in_command(a).unwrap();
             assert!(std::path::Path::new(&program).is_absolute(), "{a}: {program}");
         }
+    }
+
+    /// The header's branch: from the nearest .git up the folders, a worktree's .git file followed, none when detached, none
+    /// outside a repository or for a relative path.
+    #[test]
+    fn the_branch_is_read_from_the_nearest_git_folder() {
+        let root = std::env::temp_dir().join(format!("tazuna-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(root.join("repo/src/deep")).unwrap();
+        std::fs::create_dir_all(root.join("wt")).unwrap();
+        std::fs::create_dir_all(root.join("gitdirs/wt")).unwrap();
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/fix/cart-total\n").unwrap();
+        std::fs::write(root.join("wt/.git"), format!("gitdir: {}\n", s(&root.join("gitdirs/wt")))).unwrap();
+        std::fs::write(root.join("gitdirs/wt/HEAD"), "ref: refs/heads/tazuna/one\n").unwrap();
+        assert_eq!(super::branch_of(&s(&root.join("repo"))).as_deref(), Some("fix/cart-total"));
+        assert_eq!(super::branch_of(&s(&root.join("repo/src/deep"))).as_deref(), Some("fix/cart-total"));
+        assert_eq!(super::branch_of(&s(&root.join("wt"))).as_deref(), Some("tazuna/one"));
+        std::fs::write(root.join("repo/.git/HEAD"), "3f1c2a9d0b7e6f5a4c3b2a1908f7e6d5c4b3a291\n").unwrap();
+        assert_eq!(super::branch_of(&s(&root.join("repo"))), None, "detached");
+        assert_eq!(super::branch_of("relative/repo"), None);
+        // a worktree whose .git names its git folder relatively, and a link into a repository's subfolder
+        std::fs::create_dir_all(root.join("repo/.git/worktrees/rel")).unwrap();
+        std::fs::create_dir_all(root.join("rel")).unwrap();
+        std::fs::write(root.join("rel/.git"), "gitdir: ../repo/.git/worktrees/rel\n").unwrap();
+        std::fs::write(root.join("repo/.git/worktrees/rel/HEAD"), "ref: refs/heads/feature/rel\n").unwrap();
+        assert_eq!(super::branch_of(&s(&root.join("rel"))).as_deref(), Some("feature/rel"));
+        std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("repo/src/deep"), root.join("link")).unwrap();
+            assert_eq!(super::branch_of(&s(&root.join("link"))).as_deref(), Some("main"));
+        }
+        // a reftable repository (where this machine's git makes one): its HEAD's placeholder is never the branch
+        let rt = root.join("reftable");
+        let made = std::process::Command::new("git").args(["init", "-q", "--ref-format=reftable", "-b", "trunk"]).arg(&rt).status().is_ok_and(|s| s.success());
+        if made {
+            assert_eq!(std::fs::read_to_string(rt.join(".git/HEAD")).unwrap().trim(), "ref: refs/heads/.invalid");
+            assert_eq!(super::branch_of(&s(&rt)).as_deref(), Some("trunk"));
+        }
+        // (a temp folder may sit inside a repository on some machines: only check where it does not)
+        if super::branch_of(&s(&root)).is_none() {
+            assert_eq!(super::branch_of(&s(&root.join("plain"))), None);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

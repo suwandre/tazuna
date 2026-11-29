@@ -719,3 +719,25 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     return emit(event, payload);
   };
 })();
+
+// the header's branch and the work panel's terminal (design review 14, mockups/v14.html): git_branch from the project's
+// folder; a shell's prompt and output on its channel, what runs in front of it (`pty-busy`), Ctrl-C back to the prompt.
+// window.__TERM__ writes to a session and says what runs, for the sweep
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T);
+  let n = 0; const chans = {};
+  const P = "\x1b[1;34mapi-gateway\x1b[0m \x1b[90mfix/retry-backoff\x1b[0m % ";
+  const out = (id, s) => { const c = chans[id]; if (!c) return; c.i = (c.i ?? -1) + 1; T.cbs[c.ch.id]?.({ message: new TextEncoder().encode(s.replace(/\r?\n/g, "\r\n")).buffer, index: c.i }); };
+  // `fail`: the next pty_open is refused with it (a folder deleted since); `refuse`: input refused (its program reads
+  // nothing); `exit(id)`: the shell ended by itself
+  window.__TERM__ = { out, P, fail: null, refuse: false, ids: () => Object.keys(chans).map(Number), busy: (id, name) => T.emit("pty-busy", { id, name }),
+    exit: (id) => { delete chans[id]; T.emit("pty-exit", id); } };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "git_branch") { window.__SENT__.push([cmd, args]); return args.path.endsWith("api-gateway") ? "fix/retry-backoff" : null; }
+    if (cmd === "pty_open") { window.__SENT__.push([cmd, { ...args, onData: undefined }]); const f = window.__TERM__.fail; if (f) { window.__TERM__.fail = null; throw f; }
+      const id = ++n; chans[id] = { ch: args.onData }; setTimeout(() => out(id, P), 30); return id; }
+    if (cmd === "pty_interrupt" || (cmd === "pty_write" && args.data === "\x03")) { window.__SENT__.push([cmd, args]); out(args.id, "^C\n" + P); T.emit("pty-busy", { id: args.id, name: "" }); return null; }
+    if (cmd === "pty_write" && window.__TERM__.refuse) throw "the program in this terminal is not reading its input";
+    if (cmd === "pty_write" || cmd === "pty_resize" || cmd === "pty_ack" || cmd === "pty_kill") { window.__SENT__.push([cmd, args]); if (cmd === "pty_kill") delete chans[args.id]; return null; }
+    return inv(cmd, args);
+  };
+})();

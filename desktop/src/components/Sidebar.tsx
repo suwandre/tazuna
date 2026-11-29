@@ -5,7 +5,7 @@ import type { Project, Thread } from "../lib/types";
 import { Mark } from "./Mark";
 import { Parts } from "./Sep";
 import { clock } from "../lib/health";
-import { filesApp, keysOf } from "../lib/types";
+import { filesApp, keysOf, tilde } from "../lib/types";
 import { toast } from "../lib/toast";
 import { MenuRule, PopMenu, menuItem } from "./Controls";
 
@@ -72,7 +72,7 @@ const menuAt = (e: React.MouseEvent | React.KeyboardEvent): At | null => {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   return { x: r.left + 12, y: r.bottom - 4 };
 };
-const copyPath = (path: string) => navigator.clipboard?.writeText(path).then(() => toast("Path copied", { kind: "ok" }), () => {});
+export const copyPath = (path: string) => navigator.clipboard?.writeText(path).then(() => toast("Path copied", { kind: "ok" }), () => {});
 /** A project's own items in a row's menu: its folder in the file manager, its path copied. */
 function FolderItems({ path, onReveal, close }: { path: string; onReveal?: (path: string) => void; close: () => void }) {
   return <>
@@ -185,6 +185,8 @@ export const macOverlay = "__TAURI_INTERNALS__" in window && navigator.userAgent
 
 type Props = {
   chats: Thread[]; projects: Project[]; active: string; planLeft: string;
+  /** the home folder, for a project's path from ~ on its row's tooltip */
+  home?: string | null;
   onNewChat?: () => void; onOpenFolder?: () => void; onOpenProject?: (p: Project) => void;
   /** a saved conversation: a chat (no project) or one of a project's */
   onOpenThread?: (t: Thread, p?: Project) => void;
@@ -209,7 +211,7 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -301,7 +303,7 @@ export function Sidebar({ chats, projects, active, planLeft, onNewChat, onOpenFo
                 <ChevronRight size={14} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
               </button>
             ) : <span className="w-[22px]" />}
-            <button disabled={!onOpenProject} onClick={() => onOpenProject?.(p)} title={onOpenProject ? p.path : "Available in the desktop app"}
+            <button disabled={!onOpenProject} onClick={() => onOpenProject?.(p)} title={onOpenProject ? tilde(p.path ?? p.name, home) : "Available in the desktop app"}
               className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-1 pr-[9px] text-left enabled:hover:bg-hover disabled:cursor-default disabled:text-muted">
               <span className="flex-1 truncate">{p.name}</span>
               {p.pending ? <span className="rounded-full bg-live px-1.5 text-[10.5px] font-semibold leading-[17px] text-on-accent">{p.pending}</span> : null}

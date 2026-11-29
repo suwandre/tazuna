@@ -1,7 +1,7 @@
 {
   "name": "tazuna-desktop",
   "private": true,
-  "version": "0.1.143",
+  "version": "0.1.144",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,8 @@
   "dependencies": {
     "@fontsource-variable/source-serif-4": "^5.2.0",
     "@tauri-apps/api": "^2.0.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "geist": "^1.4.0",
     "lucide-react": "^0.460.0",
     "react": "^19.0.0",

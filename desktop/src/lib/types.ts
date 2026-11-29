@@ -328,9 +328,15 @@ export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 export const keysOf = (k: string, mac = onMac) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/↵/g, "Enter"));
 /** The file manager as this system names it: "Finder", "Explorer", the file manager elsewhere ("Open in Finder"). */
 export const filesApp = typeof navigator === "undefined" ? "Finder" : onMac ? "Finder" : navigator.userAgent.includes("Windows") ? "Explorer" : "the file manager";
+/** A path from the home folder: "~/code/shop-web"; whole where the home is not known yet, or the path is not in it. */
+export const tilde = (path: string, home?: string | null) =>
+  home && (path === home || (path.startsWith(home) && /[\\/]/.test(path[home.length]))) ? `~${path.slice(home.length)}` : path;
 export function demoKeys() {
   const got = [keysOf("⌘⇧U", false), keysOf("⌘K", false), keysOf("⇧Tab", false), keysOf("⌘↵", false), keysOf("⌘\\", true)].join(" ");
   if (got !== "Ctrl+Shift+U Ctrl+K Shift+Tab Ctrl+Enter ⌘\\") throw new Error(`keys: ${got}`);
+  const homes = [["/Users/x/code/shop-web", "/Users/x"], ["/Users/x", "/Users/x"], ["C:\\Users\\x\\code", "C:\\Users\\x"], ["/Users/xavier/a", "/Users/x"],
+    ["/Users/Shared/build", "/Users/x"], ["/Users/x/a", null]].map(([p, h]) => tilde(p!, h)).join(" ");
+  if (homes !== "~/code/shop-web ~ ~\\code /Users/xavier/a /Users/Shared/build /Users/x/a") throw new Error(`tilde: ${homes}`);
   console.log("keys ok");
 }
 

@@ -7,32 +7,37 @@ import { createPortal } from "react-dom";
 // words, bordered and filled; dialogs with three shadows and two body fills).
 
 /** A switch between a few choices: a raised key on a field track. Lilac (`selected`) stays the selected row of a list.
- * A radio group for the keyboard too: Tab stops on the chosen key alone, the arrows (and Home, End) move and choose. */
-export function Segmented<T extends string>({ value, options, onChange, label, wrap }: {
-  value: T; options: (readonly [T, string])[]; onChange: (v: T) => void;
+ * A radio group for the keyboard too: Tab stops on the chosen key alone, the arrows (and Home, End) move and choose.
+ * `tabs`: the keys are tabs over panels of their own (the work panel's Work and Terminal): a tablist, each key
+ * `${tabs}-tab-${value}` controlling the panel `${tabs}-${value}`. */
+export function Segmented<T extends string>({ value, options, onChange, label, wrap, tabs }: {
+  /** `byKey`: chosen by the arrows (a tab's panel may take the keyboard on a click, not while the arrows move) */
+  value: T; options: (readonly [T, ReactNode])[]; onChange: (v: T, byKey?: boolean) => void;
   /** what is being chosen, for a screen reader */
   label: string;
   /** more keys than a narrow place holds: they go on to a second row */
   wrap?: boolean;
+  tabs?: string;
 }) {
   const at = options.findIndex(([v]) => v === value);
+  const role = (v: T) => (tabs ? { role: "tab", "aria-selected": v === value, id: `${tabs}-tab-${v}`, "aria-controls": `${tabs}-${v}` } : { role: "radio", "aria-checked": v === value });
   return (
-    <span role="radiogroup" aria-label={label} onKeyDown={(e) => radioKeys(e, options.map(([v]) => v), at, onChange)} className={`inline-flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] ${wrap ? "flex-wrap" : ""}`}>
+    <span role={tabs ? "tablist" : "radiogroup"} aria-label={label} onKeyDown={(e) => rovingKeys(e, options.map(([v]) => v), at, (v) => onChange(v, true))} className={`inline-flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] ${wrap ? "flex-wrap" : ""}`}>
       {options.map(([v, l], i) => (
-        <button key={v} role="radio" aria-checked={v === value} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)}
+        <button key={v} {...role(v)} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)}
           className={`whitespace-nowrap rounded-[5px] px-[11px] py-[3px] ${v === value ? "bg-card font-medium text-ink shadow-[0_0_0_1px_var(--line-strong)]" : "text-muted hover:text-ink"}`}>{l}</button>
       ))}
     </span>
   );
 }
 
-/** A radio group's keys: the arrows, Home and End choose, and the focus goes with the choice. */
-function radioKeys<T extends string>(e: React.KeyboardEvent<HTMLSpanElement>, options: readonly T[], at: number, onChange: (v: T) => void) {
+/** A radio group's or a tablist's keys: the arrows, Home and End choose, and the focus goes with the choice. */
+export function rovingKeys<T>(e: React.KeyboardEvent<HTMLElement>, options: readonly T[], at: number, onChange: (v: T) => void) {
   const n = options.length, to = e.key === "ArrowRight" || e.key === "ArrowDown" ? (at + 1) % n : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (at + n - 1) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
-  if (to < 0) return;
+  if (to < 0 || !n) return;
   e.preventDefault();
   onChange(options[to]);
-  e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[to]?.focus();
+  e.currentTarget.querySelectorAll<HTMLElement>("[role=radio], [role=tab]")[to]?.focus();
 }
 
 /** The accents to choose from (design review 13): round swatches, a radio group with Segmented's keys, each named by its
@@ -41,7 +46,7 @@ function radioKeys<T extends string>(e: React.KeyboardEvent<HTMLSpanElement>, op
 export function Swatches<T extends string>({ value, options, onChange, label }: { value: T; options: readonly T[]; onChange: (v: T) => void; label: string }) {
   const at = options.indexOf(value);
   return (
-    <span role="radiogroup" aria-label={label} onKeyDown={(e) => radioKeys(e, options, at, onChange)} className="inline-flex flex-none gap-[9px]">
+    <span role="radiogroup" aria-label={label} onKeyDown={(e) => rovingKeys(e, options, at, onChange)} className="inline-flex flex-none gap-[9px]">
       {options.map((v, i) => (
         <button key={v} role="radio" aria-checked={v === value} aria-label={v} title={v} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)} data-accent={v.toLowerCase()} style={{ background: "var(--accent)" }}
           className={`size-5 rounded-full focus-visible:outline-offset-[5px] ${v === value ? "shadow-[inset_0_0_0_1px_#0003,0_0_0_2px_var(--card),0_0_0_4px_var(--ink)]" : "shadow-[inset_0_0_0_1px_#0003]"}`} />

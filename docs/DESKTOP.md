@@ -833,6 +833,26 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.144 (with tazuna 0.1.237), design review 14's build (phases 1 and 2 of `mockups/v14.html`; the browser comes after):
+- The header says where a project conversation works: its folder and branch (read from the repository, again after each
+  reply, when the window comes back and when a command in its terminal ends), one menu with Open terminal here, the file
+  manager, Copy path and the other apps (the header's "Open in" folded into it). A project row's tooltip is its path from ~.
+- The work panel has tabs, Work and Terminal: a real terminal (xterm.js on a PTY, the login shell in the conversation's
+  folder; PowerShell on Windows where installed), sessions per folder with + and × (the arrows and Delete on the keyboard;
+  one running a command asks before it closes, every one on Windows), Stop while something runs (as a typed Ctrl-C: what was typed ahead is
+  dropped; ssh and editors get Ctrl-C as input), a dot on the tab while it does out of sight. Its code loads when the tab
+  first opens, and a shell starts only when asked for (the tab or Open terminal here pressed, +), never on a launch or a
+  switch of conversation. Output waits for the window past a megabyte not drawn, so a flood never freezes it, and input
+  never blocks it (past its queue it is refused and said). Keys are the shell's (F6 leaves the terminal; ⌘ shortcuts pass
+  it on a Mac; ⌘W there closes the session, and in a console reader's window that window). A session lives on across
+  conversations (another folder's empty terminal counts those open elsewhere), and a folder that vanished ends nothing; it
+  ends when closed, with a reload of the page and with the app.
+- An open work panel stays open over the conversation when the window narrows; the usage page with nothing to read says
+  that no readable provider balance is set up.
+- Footprint (macOS arm64, against the tree before it): app binary 6.77 MB to 6.99 MB; JS at launch 627 kB to 634 kB (202
+  to 204 kB gzipped), the terminal's 338 kB loaded with its tab; idle memory (the app and WebKit's processes) 268 MB to
+  272 MB over four runs each, near the noise; a terminal open about +14 MB in the window, its shell 7 MB of its own.
+
 ## Decided (2026-11-15)
 - macOS, Windows and Linux together, as for the CLI (Linux renders through WebKitGTK: test it from week one).
 - Tauri with a React frontend in this repo (`desktop/`); the Rust side links tazuna's core.

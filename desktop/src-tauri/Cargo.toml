@@ -1,6 +1,6 @@
 [package]
 name = "tazuna-desktop"
-version = "0.1.143"
+version = "0.1.144"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
 license = "MIT"
@@ -18,6 +18,11 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
+portable-pty = "0.9"
+
+# the terminal's process groups (pty.rs); already linked through portable-pty and tauri
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
