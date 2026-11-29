@@ -944,6 +944,10 @@ fn test_note(cmd: &str, out: &str, tree: impl FnOnce() -> Option<(u64, bool)>, g
 /// model re-planned at every step of the 2026-11-28 round at high, 837 output tokens a call against 480-590 for OpenCode,
 /// OMP and pi (all three send it back), and took 52 minutes over the three tasks against pi's 38.
 fn reasoning_back(url: &str, model: &str) -> bool {
+    // TAZUNA_NO_SEND_REASONING (2026-11-29): off on every route, to measure what sending it costs or buys
+    if std::env::var_os("TAZUNA_NO_SEND_REASONING").is_some() {
+        return false;
+    }
     let deepseek = model.to_lowercase().contains("deepseek");
     std::env::var_os("TAZUNA_SEND_REASONING").is_some() || url.starts_with("https://api.deepseek.com")
         || (url.starts_with("https://subrouter.ai") && deepseek) || (host(url) == "api.mistral.ai" && deepseek)

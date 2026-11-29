@@ -66,6 +66,15 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
             .collect();
         pkgs.sort();
         pkgs.dedup();
+        // TAZUNA_VERIFY_IMPORTERS (2026-11-29, an experiment until measured): also the module's packages that import a
+        // changed one, one level, with tests, at most 8. The bench's suites run them, and the own loop's check passed on
+        // a change whose own package passed while the package that uses it failed (prometheus: promql/parser passed,
+        // promql/promqltest failed; judged 3.5 where the other runs had 6.5-8)
+        if std::env::var_os("TAZUNA_VERIFY_IMPORTERS").is_some() && !pkgs.is_empty() {
+            pkgs.extend(go_importers(cwd, &pkgs));
+            pkgs.sort();
+            pkgs.dedup();
+        }
         return (!pkgs.is_empty()).then(|| format!("go test {}", pkgs.join(" ")));
     }
     if has(".rs") && cwd.join("Cargo.toml").exists() {
@@ -102,6 +111,35 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
         return (!pkgs.is_empty()).then(|| pkgs.iter().map(|d| format!("npm --prefix {d} test --silent")).collect::<Vec<_>>().join(" && "));
     }
     None
+}
+
+/// The module's packages with tests that import one of `pkgs` ("./dir/" as `detect` writes them), in their own code or
+/// their tests, as "./dir/", sorted, at most 8; none when `go list` fails or takes over two minutes.
+fn go_importers(cwd: &Path, pkgs: &[String]) -> Vec<String> {
+    const MAX: usize = 8;
+    let f = "{{.ImportPath}}|{{.Dir}}|{{len .TestGoFiles}}{{len .XTestGoFiles}}|{{join .Imports \",\"}},{{join .TestImports \",\"}},{{join .XTestImports \",\"}}";
+    let (code, out, _) = run_limited(cwd, &format!("go list -e -f '{f}' ./..."), Duration::from_secs(120));
+    if code != Some(0) {
+        return vec![];
+    }
+    let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let rel = |dir: &str| Path::new(dir).canonicalize().ok().and_then(|d| d.strip_prefix(&root).ok().map(|r| r.to_string_lossy().into_owned()))
+        .map(|r| if r.is_empty() { "./".to_string() } else { format!("./{r}/") });
+    let rows: Vec<(&str, Option<String>, bool, Vec<&str>)> = out.lines().filter_map(|l| {
+        let mut p = l.splitn(4, '|');
+        let (path, dir, tests, imports) = (p.next()?, p.next()?, p.next()?, p.next()?);
+        Some((path, rel(dir), tests != "00", imports.split(',').filter(|i| !i.is_empty()).collect()))
+    }).collect();
+    let changed: Vec<&str> = rows.iter().filter(|r| r.1.as_ref().is_some_and(|d| pkgs.contains(d))).map(|r| r.0).collect();
+    let mut found: Vec<String> = rows.iter()
+        .filter(|r| r.2 && r.3.iter().any(|i| changed.contains(i)))
+        .filter_map(|r| r.1.clone())
+        .filter(|d| !pkgs.contains(d) && !d.starts_with("./vendor/") && safe_path(d))
+        .collect();
+    found.sort();
+    found.dedup();
+    found.truncate(MAX);
+    found
 }
 
 /// A JavaScript workspace root: npm or yarn `workspaces`, pnpm-workspace.yaml, or lerna.json.
@@ -523,6 +561,29 @@ const FIX_CODE: &str = " A test that existed before your change and fails now pr
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn go_importers_are_the_modules_packages_with_tests_that_use_a_changed_one() {
+        if std::process::Command::new("go").arg("version").output().is_err() {
+            return; // no Go here
+        }
+        let dir = std::env::temp_dir().join(format!("tz-imp-{}", std::process::id()));
+        let w = |p: &str, s: &str| {
+            let f = dir.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("go.mod", "module example.com/m\n\ngo 1.21\n");
+        w("a/a.go", "package a\n\nfunc A() int { return 1 }\n");
+        w("b/b.go", "package b\n\nimport \"example.com/m/a\"\n\nfunc B() int { return a.A() }\n");
+        w("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { _ = B() }\n");
+        w("c/c.go", "package c\n\nimport \"example.com/m/a\"\n\nfunc C() int { return a.A() }\n");
+        w("d/d.go", "package d\n\nfunc D() int { return 2 }\n");
+        w("d/d_test.go", "package d\n\nimport (\n\t\"testing\"\n\t\"example.com/m/a\"\n)\n\nfunc TestD(t *testing.T) { _ = a.A() }\n");
+        assert_eq!(super::go_importers(&dir, &["./a/".to_string()]), vec!["./b/".to_string(), "./d/".to_string()],
+            "b imports a and has tests; c imports it without tests; d's test imports it");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]
