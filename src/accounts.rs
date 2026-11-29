@@ -463,11 +463,14 @@ fn openrouter(key: Option<&Value>, credits: Option<&Value>) -> Option<Reading> {
 }
 
 /// Mortera's /v1/credits, in rupiah (`available_idr`; `held_idr` set aside for calls under way): "Rp 48,000 left", and
-/// about how many dollars at the rate its prices are read at (engine.rs IDR_PER_USD, a fixed rate).
+/// about how many dollars at the rate its prices are read at (engine.rs IDR_PER_USD, a fixed rate). What is left is the
+/// balance with the held part in it, as Mortera's own page shows it: a reading taken while a call ran said "Rp 0 left"
+/// for a small balance the call's hold covered, and stayed so until the next reading (the user, 2026-11-29).
 fn mortera(v: &Value) -> Option<Reading> {
     let d = if v["data"].is_object() { &v["data"] } else { v };
-    let avail = num(&d["available_idr"]).or_else(|| num(&d["balance_idr"]))?;
-    let held = num(&d["held_idr"]).filter(|h| *h > 0.0).map_or(String::new(), |h| format!(", {} held", amount("IDR", h)));
+    let held_idr = num(&d["held_idr"]).filter(|h| *h > 0.0);
+    let avail = num(&d["available_idr"]).map(|a| a + held_idr.unwrap_or(0.0)).or_else(|| num(&d["balance_idr"]))?;
+    let held = held_idr.map_or(String::new(), |h| format!(", {} of it held for calls under way", amount("IDR", h)));
     let r = money("IDR", avail);
     Some(Reading { left: format!("{}{held} (about {})", r.left, amount("USD", avail / crate::engine::IDR_PER_USD)), ..r })
 }
@@ -1555,7 +1558,9 @@ mod tests {
         assert!(openrouter(None, None).is_none());
         // Mortera, in rupiah, its dollars at engine.rs's rate: low under $2
         assert_eq!(shown(mortera(&json!({"data": {"balance_idr": 796.943078, "held_idr": 0, "available_idr": 796.943078}}))), sh("Rp 797 left (about $0.05)", "Rp 797 left", "low", Some(0.05)));
-        assert_eq!(shown(mortera(&json!({"balance_idr": 50000, "held_idr": 2000, "available_idr": 48000}))), sh("Rp 48,000 left, Rp 2,000 held (about $2.94)", "Rp 48,000 left", "ok", Some(2.94)));
+        assert_eq!(shown(mortera(&json!({"balance_idr": 50000, "held_idr": 2000, "available_idr": 48000}))), sh("Rp 50,000 left, Rp 2,000 of it held for calls under way (about $3.07)", "Rp 50,000 left", "ok", Some(3.07)));
+        // a reading while a call holds all of a small balance: what is there, not "Rp 0 left"
+        assert_eq!(shown(mortera(&json!({"balance_idr": 490, "held_idr": 490, "available_idr": 0}))).1, "Rp 490 left");
         // Cheaper Inference: a key without account:read is told so, and needs you
         assert_eq!(shown(cheaper((200, json!({"object": "account.balance", "currency": "USD", "balance_usd": 12.5, "available_usd": 12.0, "reserved_usd": 0.5})))), sh("$12.00 left, $0.50 reserved", "$12.00 left", "ok", Some(12.0)));
         assert_eq!(shown(cheaper((403, json!({"error": {"code": "insufficient_scope", "message": "requires account:read"}})))), sh("turn on account:read for this key", "needs account:read", "needs_scope", None));
