@@ -1,0 +1,243 @@
+diff --git a/docs/content/en/content-management/front-matter.md b/docs/content/en/content-management/front-matter.md
+index 9210d75..97100b4 100644
+--- a/docs/content/en/content-management/front-matter.md
++++ b/docs/content/en/content-management/front-matter.md
+@@ -126,7 +126,7 @@ The most common front matter fields are `date`, `draft`, `title`, and `weight`,
+   <!-- markdownlint-enable MD049 -->
+ 
+ `slug`
+-: (`string`) Overrides the last segment of the URL path. Not applicable to `home`, `section`, `taxonomy`, or `term` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
++: (`string`) Overrides the last segment of the URL path. Not applicable to the home page. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
+ 
+ `summary`
+ : (`string`) Conceptually different than the page `description`, the summary either summarizes the content or serves as a teaser to encourage readers to visit the page. Access this value from a template using the [`Summary`][] method on a `Page` object.
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..c0154be 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to the home page. For section, taxonomy, and term pages, the slug also affects the URL of descendant pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..4d40589 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -140,6 +141,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		desc.BaseName = pageInfoPage.BaseNameNoIdentifier()
+ 	}
+ 
++	desc.PathWithSlug = pathWithSlugs(p, desc.BaseName)
++
+ 	addPrefix := func(filePath, link string) {
+ 		if filePath != "" {
+ 			if desc.PrefixFilePath != "" {
+@@ -207,3 +210,64 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// pathWithSlugs returns p's path with any slug set on its section, taxonomy
++// and term ancestors applied. It returns an empty string if no such slug is
++// set.
++func pathWithSlugs(p *pageState, baseName string) string {
++	if !kinds.IsBranch(p.Kind()) && p.Kind() != kinds.KindPage {
++		return ""
++	}
++
++	s := p.s
++	pathInfo := func(pp page.Page) *paths.Path {
++		pi := pp.PathInfo()
++		if s.Conf.DisablePathToLower() {
++			pi = pi.Unnormalized()
++		}
++		return pi
++	}
++
++	base := pathInfo(p).Base()
++	if base == "" || base == "/" {
++		return ""
++	}
++
++	currentSection := p.CurrentSection()
++	if currentSection == nil {
++		return ""
++	}
++
++	hasSlug := false
++	for section := currentSection; section != nil && !section.IsHome(); section = section.Parent() {
++		if section.Slug() != "" {
++			hasSlug = true
++			break
++		}
++	}
++	if !hasSlug {
++		return ""
++	}
++
++	slugs := make(map[string]string)
++	for section := currentSection; section != nil && !section.IsHome(); section = section.Parent() {
++		if section.Slug() != "" {
++			slugs[pathInfo(section).Base()] = section.Slug()
++		}
++	}
++
++	original := strings.Split(strings.TrimPrefix(base, "/"), "/")
++	parts := append([]string(nil), original...)
++	if !kinds.IsBranch(p.Kind()) {
++		parts[len(parts)-1] = baseName
++	}
++
++	for i := range original {
++		pth := "/" + strings.Join(original[:i+1], "/")
++		if slug, found := slugs[pth]; found {
++			parts[i] = slug
++		}
++	}
++
++	return "/" + strings.Join(parts, "/")
++}
+diff --git a/hugolib/page_permalink_test.go b/hugolib/page_permalink_test.go
+index d5ae693..6cdc047 100644
+--- a/hugolib/page_permalink_test.go
++++ b/hugolib/page_permalink_test.go
+@@ -201,3 +201,93 @@ path = '/books/**'
+ 
+ 	b.AssertFileContent("public/shelf/my-book/index.html", "RelPermalink: /shelf/my-book/")
+ }
++
++func TestSlugInSection(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/list.html --
++List|{{ .Kind }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++Single|{{ .Kind }}|{{ .RelPermalink }}|
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++-- content/help/child.en.md --
++---
++title: Child
++---
++-- content/help/child.es.md --
++---
++title: Hijo
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "List|section|/help/")
++	b.AssertFileContent("public/help/child/index.html", "Single|page|/help/child/")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "Single|page|/help/how-to-frob/")
++	b.AssertFileContent("public/es/ayuda/index.html", "List|section|/es/ayuda/")
++	b.AssertFileContent("public/es/ayuda/child/index.html", "Single|page|/es/ayuda/child/")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Single|page|/es/ayuda/como-frobear/")
++}
++
++func TestSlugInTaxonomyAndTerm(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disableKinds = ['home','rss','sitemap','section']
++-- layouts/list.html --
++List|{{ .Kind }}|{{ .Title }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++Single|{{ .Kind }}|{{ .Title }}|{{ .RelPermalink }}|
++-- content/categories/_index.md --
++---
++title: Categories
++slug: temas
++---
++-- content/categories/foo/_index.md --
++---
++title: Foo
++slug: bar
++---
++-- content/categories/baz/_index.md --
++---
++title: Baz
++---
++-- content/p1.md --
++---
++title: P1
++categories: [foo, baz]
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/temas/index.html", "List|taxonomy|Categories|/temas/")
++	b.AssertFileContent("public/temas/bar/index.html", "List|term|Foo|/temas/bar/")
++	b.AssertFileContent("public/temas/baz/index.html", "List|term|Baz|/temas/baz/")
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..ed7af0d 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -50,6 +50,10 @@ type TargetPathDescriptor struct {
+ 	// 2) the file base name (TranslationBaseName).
+ 	BaseName string
+ 
++	// PathWithSlug is the page's path with any slug set on ancestor section,
++	// taxonomy and term pages applied. Empty if no such slug is set.
++	PathWithSlug string
++
+ 	// PrefixFilePath contains zero or more content dimensions used as a file
+ 	// path prefix. Dimensions are ordered role/version/language for
+ 	// single-host and language/role/version for multihost.
+@@ -165,6 +169,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.PathWithSlug != "" {
++			pb.Add(d.PathWithSlug)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -205,6 +211,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if !kinds.IsBranch(d.Kind) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.PathWithSlug != "" {
++			pb.Add(d.PathWithSlug)
+ 		} else {
+ 			if dir := d.Path.ContainerDir(); dir != "" {
+ 				pb.Add(dir)

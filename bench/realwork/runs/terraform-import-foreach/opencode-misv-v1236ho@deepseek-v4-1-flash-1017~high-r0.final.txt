@@ -1,0 +1,21 @@
+Implemented a fix for the import-block deduplication bug.
+
+### What changed
+
+- `internal/refactoring/import_statement.go`
+  - `FindImportStatements` now returns a slice instead of a map keyed only by `ConfigResource`.
+  - Multiple import blocks in the same module are preserved, allowing distinct instances of the same `for_each`/`count` resource to be imported.
+  - Parent-module override behavior is retained: an ancestor module's import block(s) still override child-module imports for the same configuration object.
+
+- `internal/terraform/context_plan.go`
+  - Updated to consume the returned slice of import statements.
+
+- `internal/terraform/context_plan_import_test.go`
+  - Added `TestContext2Plan_importMultipleBlocksForEach`, reproducing the reported scenario and verifying both instances are imported with the correct IDs.
+
+### Validation
+
+```text
+go test ./internal/refactoring ./internal/terraform   # pass
+go test ./internal/configs                            # pass
+```

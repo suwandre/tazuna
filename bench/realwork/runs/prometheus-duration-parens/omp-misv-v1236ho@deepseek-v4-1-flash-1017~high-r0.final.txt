@@ -1,0 +1,13 @@
+Fixed. Parentheses around a plain duration literal now survive parsing and `Expr.String()`.
+
+**Changes**
+
+- `promql/parser/ast.go`: added `NumberLiteral.Wrapped`; widened duration-expression AST fields (`RangeExpr`, `OriginalOffsetExpr`, `StepExpr`) from `*DurationExpr` to `Expr` so a wrapped literal can be stored. Plain literals still collapse into `Range`/`OriginalOffset`.
+- `promql/parser/generated_parser.y` (+ regenerated `.y.go`): paren rule marks `*NumberLiteral` wrapped; offset/range/step/subquery rules preserve wrapped literals as expressions instead of discarding them.
+- `promql/parser/parse.go`: `wrapDurationExpr`, `durationExprValue`; unary `-(5)` now stays `-(5)` rather than becoming `(-5)`.
+- `promql/parser/printer.go`: `NumberLiteral.String()` honors `Wrapped`; vector offset printing handles the now-`Expr` field.
+- Tests: `TestExprString` cases for `foo offset (5)`, `+(5)`, `-(5)`, `(5m)`, `foo[(5s)]`, `foo[(5s) + 1s]`, `foo[(5m):(1m)]`; parse tests assert `Wrapped` AST nodes and offsets.
+
+`foo offset (5)` → `foo offset (5)`, `foo offset -(5)` → `foo offset -(5)`, `foo[(5s)]` → `foo[(5s)]`. Existing `foo offset (5m + 1m)` behavior is unchanged.
+
+**Verification** (after last edit): `go test ./promql/parser/ ./promql/ ./web/api/v1/` — all pass; `go build ./...` — pass.

@@ -1,0 +1,209 @@
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..fb3730a 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,9 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home` pages.
++
++For `section`, `taxonomy`, and `term` pages, the slug changes the path segment for that page and for all of its descendant pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..c6341c5 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -114,9 +115,9 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	d := s.Deps
+ 	pm := p.m
+ 	alwaysInSubDir := p.Kind() == kinds.KindSitemap
+-	pageInfoPage := p.PathInfo()
++	pageInfoPage := p.pathInfoWithBranchSlugs(p.PathInfo())
+ 
+-	pageInfoCurrentSection := p.CurrentSection().PathInfo()
++	pageInfoCurrentSection := p.pathInfoWithBranchSlugs(p.CurrentSection().PathInfo())
+ 	if p.s.Conf.DisablePathToLower() {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+@@ -207,3 +208,44 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// pathInfoWithBranchSlugs returns pi with the path segment for any ancestor
++// branch page (section, taxonomy, term) replaced by its slug, if set.
++//
++// Branch slugs only affect URLs, not the page's path, so pi is returned as is
++// if no ancestor has a slug set.
++func (p *pageState) pathInfoWithBranchSlugs(pi *paths.Path) *paths.Path {
++	dir := pi.Dir()
++	if dir == "/" {
++		return pi
++	}
++
++	// Use the unnormalized path to preserve the case of the parts not slugged.
++	// Any replacement is done from the deepest path segment and up, so the
++	// offsets of the shallower segments stay valid.
++	pth := pi.Unnormalized().Path()
++	changed := false
++	for key := dir; key != "" && key != "/"; key = paths.Dir(key) {
++		slug := p.branchSlug(key)
++		if slug == "" {
++			continue
++		}
++		low := len(key) - len(path.Base(key))
++		pth = pth[:low] + slug + pth[len(key):]
++		changed = true
++	}
++
++	if !changed {
++		return pi
++	}
++
++	return p.s.Conf.PathParser().Parse(pi.Component(), pth)
++}
++
++// branchSlug returns the slug of the branch page at key, if any.
++func (p *pageState) branchSlug(key string) string {
++	if n, ok := p.s.pageMap.treePages.Get(key).(*pageState); ok && n.IsBranch() {
++		return n.Slug()
++	}
++	return ""
++}
+diff --git a/hugolib/page_slug_test.go b/hugolib/page_slug_test.go
+new file mode 100644
+index 0000000..73b01f4
+--- /dev/null
++++ b/hugolib/page_slug_test.go
+@@ -0,0 +1,119 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import (
++	"testing"
++)
++
++func TestSlugInSections(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org'
++disableKinds = ['rss', 'sitemap', '404']
++defaultContentLanguage = 'en'
++[pagination]
++pagerSize = 1
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/page.html --
++Page: {{ .Title }}|{{ .RelPermalink }}|{{ .Path }}
++-- layouts/list.html --
++List: {{ .Title }}|{{ .RelPermalink }}|{{ .Path }}|Pages: {{ .Paginator.TotalPages }}
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++-- content/help/p1.en.md --
++---
++title: P1 en
++---
++-- content/help/p1.es.md --
++---
++title: P1 es
++---
++-- content/help/p2.en.md --
++---
++title: P2 en
++---
++-- content/help/p2.es.md --
++---
++title: P2 es
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "List: Help|/help/|/help")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "Page: How to frob|/help/how-to-frob/|/help/how-to-frob")
++	b.AssertFileContent("public/es/ayuda/index.html", "List: Ayuda|/es/ayuda/|/help")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Page: Cómo frobear|/es/ayuda/como-frobear/|/help/how-to-frob")
++	b.AssertFileContent("public/es/ayuda/p1/index.html", "Page: P1 es|/es/ayuda/p1/|/help/p1")
++	b.AssertFileExists("public/es/ayuda/page/2/index.html", true)
++	b.AssertFileExists("public/es/help", false)
++}
++
++func TestSlugInTaxonomyAndTerm(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org'
++disableKinds = ['rss', 'sitemap', '404', 'home', 'section']
++-- layouts/page.html --
++Page: {{ .Title }}|{{ .RelPermalink }}
++-- layouts/list.html --
++List: {{ .Title }}|{{ .RelPermalink }}|{{ range .Pages }}{{ .Title }}|{{ end }}
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: bar
++---
++-- content/p1.md --
++---
++title: P1
++tags: ['foo']
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/etiquetas/index.html", "List: Tags|/etiquetas/|")
++	b.AssertFileContent("public/etiquetas/bar/index.html", "List: Foo|/etiquetas/bar/|P1|")
++	b.AssertFileExists("public/tags", false)
++}

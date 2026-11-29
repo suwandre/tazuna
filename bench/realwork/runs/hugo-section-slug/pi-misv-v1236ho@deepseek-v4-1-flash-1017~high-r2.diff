@@ -1,0 +1,267 @@
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..d0cd015 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home` pages. For section, taxonomy, and term pages it also changes the URL of all descendant pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..03f41d2 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,8 +18,10 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/hugofs/files"
+ 	"github.com/gohugoio/hugo/output"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/resources/kinds"
+ 	"github.com/gohugoio/hugo/resources/page"
+ )
+@@ -122,6 +124,12 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	physicalSectionBase, logicalSectionBase := p.sectionPathWithSlugs()
++	if logicalSectionBase != "" && logicalSectionBase != physicalSectionBase {
++		pageInfoPage = p.pathInfoWithBase(pageInfoPage, physicalSectionBase, logicalSectionBase)
++		pageInfoCurrentSection = p.pathInfoWithBase(pageInfoCurrentSection, physicalSectionBase, logicalSectionBase)
++	}
++
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+ 		Kind:        p.Kind(),
+@@ -207,3 +215,56 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sectionPathWithSlugs returns the physical and slug-adjusted base paths for
++// the page's current section.
++func (p *pageState) sectionPathWithSlugs() (string, string) {
++	currentSection, ok := p.CurrentSection().(*pageState)
++	if !ok || currentSection.IsHome() {
++		return "", ""
++	}
++
++	pathInfo := func(ps *pageState) *paths.Path {
++		pi := ps.m.pathInfo
++		if p.s.Conf.DisablePathToLower() {
++			pi = pi.Unnormalized()
++		}
++		return pi
++	}
++
++	physicalBase := pathInfo(currentSection).Base()
++	sections := append(currentSection.Ancestors().Reverse(), currentSection)
++
++	logicalBase := ""
++	var parentBase string
++	for _, section := range sections {
++		ps := section.(*pageState)
++		base := pathInfo(ps).Base()
++		rel := strings.TrimPrefix(base, parentBase)
++		if ps.m.Slug() != "" {
++			if i := strings.LastIndex(rel, "/"); i >= 0 {
++				rel = rel[:i+1] + ps.m.Slug()
++			} else {
++				rel = ps.m.Slug()
++			}
++		}
++		logicalBase = path.Join(logicalBase, rel)
++		parentBase = base
++	}
++
++	return physicalBase, logicalBase
++}
++
++// pathInfoWithBase returns pathInfo with oldBase replaced by newBase.
++func (p *pageState) pathInfoWithBase(pathInfo *paths.Path, oldBase, newBase string) *paths.Path {
++	s := pathInfo.Path()
++	if !strings.HasPrefix(s, oldBase) {
++		return pathInfo
++	}
++	s = newBase + s[len(oldBase):]
++	pathInfo = p.s.Conf.PathParser().Parse(files.ComponentFolderContent, s)
++	if p.s.Conf.DisablePathToLower() {
++		pathInfo = pathInfo.Unnormalized()
++	}
++	return pathInfo
++}
+diff --git a/hugolib/page_slug_test.go b/hugolib/page_slug_test.go
+new file mode 100644
+index 0000000..bb51671
+--- /dev/null
++++ b/hugolib/page_slug_test.go
+@@ -0,0 +1,163 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import "testing"
++
++func TestSectionSlugMultilingual(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++defaultContentLanguage = 'en'
++disableKinds = ['rss', 'sitemap', 'taxonomy', 'term']
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/list.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .Kind }}|{{ .RelPermalink }}|Parent: {{ .Parent.RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobar
++slug: como-frobear
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "section|/help/|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "page|/help/how-to-frob/|Parent: /help/|Section: /help/|")
++	b.AssertFileContent("public/es/ayuda/index.html", "section|/es/ayuda/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "page|/es/ayuda/como-frobear/|Parent: /es/ayuda/|Section: /es/ayuda/|")
++	b.AssertFileExists("public/es/help", false)
++}
++
++func TestSectionSlugAffectsDescendants(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++disableKinds = ['rss', 'sitemap', 'taxonomy', 'term']
++-- layouts/list.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .Kind }}|{{ .RelPermalink }}|Parent: {{ .Parent.RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++---
++-- content/help/how-to-frob/_index.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/p1.md --
++---
++title: P1
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/ayuda/index.html", "section|/ayuda/|")
++	b.AssertFileContent("public/ayuda/how-to-frob/index.html", "section|/ayuda/how-to-frob/|")
++	b.AssertFileContent("public/ayuda/how-to-frob/p1/index.html", "page|/ayuda/how-to-frob/p1/|Parent: /ayuda/how-to-frob/|Section: /ayuda/how-to-frob/|")
++	b.AssertFileExists("public/help", false)
++}
++
++func TestTaxonomyAndTermSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++disableKinds = ['rss', 'sitemap']
++-- layouts/list.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: bar
++---
++-- content/p1.md --
++---
++title: P1
++tags: ['foo', 'baz']
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/etiquetas/index.html", "taxonomy|/etiquetas/|")
++	b.AssertFileContent("public/etiquetas/bar/index.html", "term|/etiquetas/bar/|")
++	b.AssertFileContent("public/etiquetas/baz/index.html", "term|/etiquetas/baz/|")
++	b.AssertFileContent("public/p1/index.html", "page|/p1/|")
++	b.AssertFileExists("public/tags", false)
++}
++
++func TestSectionSlugPreservesCustomURL(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++disableKinds = ['rss', 'sitemap', 'taxonomy', 'term']
++-- layouts/list.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .Kind }}|{{ .RelPermalink }}|
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++url: /custom-help/
++---
++-- content/help/p1.md --
++---
++title: P1
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/custom-help/index.html", "section|/custom-help/|")
++	b.AssertFileContent("public/ayuda/p1/index.html", "page|/ayuda/p1/|")
++	b.AssertFileExists("public/ayuda/index.html", false)
++}

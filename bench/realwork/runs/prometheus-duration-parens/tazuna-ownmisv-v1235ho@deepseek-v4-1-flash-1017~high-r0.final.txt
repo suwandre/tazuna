@@ -1,0 +1,18 @@
+Everything is in place. Summary of the change:
+
+## Problem
+In duration-expression positions (offset, range/step brackets), `(N)` around a plain literal was dropped on `Expr.String()` round-trip, because the AST fields are `*DurationExpr` and only `*DurationExpr` had a `Wrapped` field to remember the parentheses — literals were folded into bare `*NumberLiteral`s.
+
+## Fix
+- **`promql/parser/parse.go`**: added `wrapDurationExprInParens`, which sets `Wrapped` on a `*DurationExpr` and, for a `*NumberLiteral` (which has no such field), wraps it in a transparent `DurationExpr{Op: ADD}` carrying `Wrapped: true`. `applyUnaryOpToDurationExpr` now uses it for the parenthesised form, so `-(5)` keeps both the sign and the parentheses. Added `durationLiteral`, which looks through those transparent wrappers so parse-time validation still works.
+- **`promql/parser/generated_parser.y`** (+ regenerated `.y.go` with goyacc): `paren_duration_expr` delegates to the new helper, and `positive_duration_expr` uses `durationLiteral`, so `foo[(5s)]`, `foo[(-5m)]` and `foo[(0)]` are still validated at parse time exactly as before.
+- **`promql/parser/prettier.go`**: a nil-`LHS` `ADD` node (unary plus / transparent paren wrapper) prints only its operand, matching `String()`; previously it would have emitted a spurious `+`.
+- **`promql/parser/printer.go`**: comment clarification only (unary `+` was already omitted).
+
+Nested parens still collapse to one pair, as they already do for multi-term `DurationExpr`s.
+
+## Verification
+- `promql/parser`: added round-trip cases in `TestExprString` (`foo offset (5)`, `(5m)`, `+(5)`, `-(5)`, `foo[(5s)]`, `foo[(5s):(1s)]`, `foo[(5s + 1s)]`) and pretty-print cases in `TestDurationExprPretty`; updated the two existing `foo offset +(5)` / `-(5)` AST expectations and added `(5)`, `(5m)`, `foo[(5s)]` AST cases.
+- `promql`: added a `parenthesised literal` case to `TestCalculateDuration`.
+- `web/api/v1`: added translation cases for parenthesised range/step/offset literals.
+- Ran `go test ./promql/... ./web/api/v1`, `go build ./...`, `go test ./rules/... ./cmd/promtool/...`, `gofmt`, and `go vet` on the touched packages — all pass. I also spot-checked parse-time errors for negative/zero/out-of-range parenthesised literals to confirm validation is unchanged.

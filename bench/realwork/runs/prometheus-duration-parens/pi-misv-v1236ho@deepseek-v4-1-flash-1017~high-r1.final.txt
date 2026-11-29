@@ -1,0 +1,12 @@
+Implemented the fix.
+
+Summary:
+- Parenthesized plain duration literals are now represented by a wrapped unary `DurationExpr`, so parentheses survive `String()`/`Prettify()` round-trips for offsets and range selectors.
+- Updated unary duration handling so `foo offset -(5)` and similar cases preserve parentheses.
+- Aligned `DurationExpr.Pretty` with `String()` by omitting unary `+`.
+- Added printer coverage for the reported cases and updated parser expectations.
+- Kept the grammar source and generated parser in sync.
+
+Verified with:
+- `go test ./promql/...`
+- `go test ./web/api/v1 -run TestTranslateASTDurationExpressions`

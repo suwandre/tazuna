@@ -1,0 +1,20 @@
+Implemented the fix.
+
+### Changes
+- Added `Wrapped` to `NumberLiteral` so parenthesized plain duration literals retain that information.
+- Updated `NumberLiteral.String()` to print parentheses when `Wrapped` is set.
+- Updated duration-expression parsing so parenthesized literals remain represented as expressions in:
+  - `offset` modifiers
+  - range selectors
+  - subquery range/step expressions
+  - nested duration expressions
+- Preserved the unary sign outside parentheses, e.g. `foo offset -(5)` now stays `foo offset -(5)`.
+- Made subquery printing prefer `StepExpr` over the evaluated `Step`, preserving step parentheses.
+- Updated/added tests in `parse_test.go` and `printer_test.go`.
+
+### Verification
+```bash
+go test ./promql/parser ./promql ./web/api/v1 -count=1
+```
+
+All tests pass.

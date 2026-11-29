@@ -1,0 +1,12 @@
+Root cause: `refactoring.FindImportStatements` deduplicated import blocks in an `addrs.Map` keyed by `addrs.ConfigResource`. That key excludes instance keys, so all imports for `terraform_data.t["a"]` and `terraform_data.t["b"]` collapsed to one entry; the first block survived.
+
+Fix `internal/refactoring/import_statement.go`:
+- Return a flat `[]ImportStatement` instead of a map.
+- Keep parent-module-wins semantics by tracking the module that first claimed each `ConfigResource`; multiple blocks from the same module are all retained.
+- Updated `context_plan.go` caller.
+
+Added regression test `TestContext2Plan_importForEachMultipleBlocks` asserting both instances import with IDs `aaa` and `bbb` and plan as `NoOp`.
+
+Verification after final edit:
+- `go test ./internal/refactoring ./internal/terraform -run 'TestContext2Plan_importForEachMultipleBlocks$' -count=1` → pass
+- `go test ./internal/refactoring ./internal/terraform -run 'Import|import' -count=1` → pass

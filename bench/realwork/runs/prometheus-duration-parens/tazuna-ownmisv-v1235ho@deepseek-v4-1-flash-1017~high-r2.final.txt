@@ -1,0 +1,8 @@
+Done. Summary of the change:
+
+- **`promql/parser/parse.go`**: added `parenthesizeDurationExpr`, which sets `Wrapped` on `*DurationExpr` nodes and wraps a bare `*NumberLiteral` in a synthetic unary-`ADD` `*DurationExpr` with `Wrapped: true`. `applyUnaryOpToDurationExpr` now uses this for the parenthesised-literal path, so `-(5)` becomes `SUB(wrapped 5)` rather than losing the parentheses.
+- **`promql/parser/generated_parser.y` / `.go`**: the `paren_duration_expr` action now calls `parenthesizeDurationExpr`, so all parenthesised duration payloads (literals included) retain their parens in offset, range, and step positions.
+- **`promql/parser/prettier.go`**: unary `ADD` duration expressions print their operand without a `+`, matching `String()`.
+- **Tests**: `printer_test.go` gains round-trip cases for `foo offset (5)`, `+(5)`, `-(5)`, `(5m)`, `foo[(5s)]`, `foo[(5)]`, and `foo[((5s))]`; `parse_test.go` updates the offset AST expectations and adds a `foo[(5s)]` case; `durations_test.go` covers evaluation of wrapped literals.
+
+Verified with `go test ./promql/parser ./promql/...` (all pass) and `gofmt`.

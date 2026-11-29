@@ -1,0 +1,23 @@
+Implemented a fix for the import block regression.
+
+### What changed
+
+- Updated `refactoring.FindImportStatements` so it no longer deduplicates all import blocks by `ConfigResource`.
+  - Multiple import blocks in the same module targeting different instances of the same `for_each` resource are now all preserved.
+  - Parent-module imports still override child-module imports for the same configuration object.
+- Updated `Context.findImportTargets` to consume the resulting ordered list.
+- Added regression test coverage for two import blocks targeting separate instances of one `for_each` resource, verifying both are imported during plan and apply.
+
+### Files changed
+
+- `internal/refactoring/import_statement.go`
+- `internal/terraform/context_plan.go`
+- `internal/terraform/context_import_multiple_blocks_test.go` (new)
+
+### Tests run
+
+```bash
+go test ./internal/refactoring ./internal/configs ./internal/terraform -count=1
+```
+
+All passed.

@@ -1,0 +1,14 @@
+Implemented the duration-parenthesis round-trip fix.
+
+Summary:
+- Added a `Wrapped` flag to `NumberLiteral`.
+- Preserved wrapping for parenthesized duration literals in offset, range, step, and nested duration-expression positions.
+- Updated duration-expression AST fields to accept general `Expr` values.
+- Ensured unary signs remain outside parentheses, e.g. `foo offset -(5)` stays `foo offset -(5)`.
+- Updated printer/generated parser and added round-trip test cases.
+
+Tests run:
+- `go test ./promql/parser`
+- `go test ./promql/...`
+- `go test ./promql ./web/api/v1`
+- `go build ./...`

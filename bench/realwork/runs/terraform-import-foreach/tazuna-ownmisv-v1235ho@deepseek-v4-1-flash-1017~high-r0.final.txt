@@ -1,0 +1,12 @@
+Done. Summary of the change:
+
+**Root cause:** `refactoring.FindImportStatements` collected import blocks into a map keyed by `addrs.ConfigResource` — the *resource* address. Two `import` blocks targeting different instances of the same `for_each`/`count` resource therefore collided on the same key, and the later block silently overwrote the earlier one instead of being merged. Since both blocks matched the same resource node in `ConfigTransformer`, only the surviving statement's instance was imported and the other instance was planned for creation.
+
+**Fix (`internal/refactoring/import_statement.go`):**
+- `FindImportStatements` now keys statements by `addrs.AbsResourceInstance`, using the statically-known instance key from the block's `to` expression when it can be parsed (including literal `count`/`for_each` keys). Multiple blocks for distinct instances of one resource are now all retained.
+- Blocks whose `to` address depends on a dynamic expression (e.g. `to = test_object.a[each.key]`) fall back to the resource-level key, and a `claimedResources` set preserves the documented rule that an `import` block in a parent module overrides one in a child module for the same target.
+- Parent-overrides-child precedence is unchanged for static targets, because statements are still visited parent-first and duplicates are skipped. `ImportStatement`/`ImportTarget` fields are unchanged; only the map key type of the (internal) returned map changed, and its single caller uses `.Values()`.
+
+**Tests:** added `TestContext2Plan_importForEachMultipleBlocks` in `internal/terraform/context_plan_import_test.go`, covering two import blocks targeting two instances of a `for_each` resource, asserting both are imported with the right IDs, both are `NoOp`, and neither is planned for creation. It fails before the fix (`second` planned as `Create`) and passes after.
+
+**Verified:** `go build ./...`, `go test ./internal/refactoring/ ./internal/configs/`, and `go test ./internal/terraform/ -run 'TestContextApply_import|TestContext2Plan_import'` all pass; `gofmt` is clean. Also added a CHANGELOG entry under 1.17.0 bug fixes.

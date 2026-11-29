@@ -1,0 +1,11 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+Changes:
+- Added `sectionSlugBase` to build a section path with slugs applied through all ancestor sections.
+- Added `TargetPathDescriptor.SectionBase` so branch pages and regular descendant pages use the slugged section path.
+- Preserved `url` and configured permalink precedence.
+- Added `TestSectionAndTaxonomySlugsInPaths` covering multilingual section slugs, nested sections, regular pages, non-section subdirectories, bundle resources, taxonomy slugs, and term slugs.
+
+Verified with:
+- `go test ./resources/page/ ./hugolib/ -run 'TestPermalink|TestRelativeURLInFrontMatter|TestPermalinksSliceFromModule13869'`
+- `go test ./hugolib/ -run TestSectionAndTaxonomySlugsInPaths`

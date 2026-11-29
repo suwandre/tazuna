@@ -1,0 +1,13 @@
+Root cause fixed: import statements were stored in a map keyed only by `addrs.ConfigResource`, so multiple import blocks for different instances of the same resource collapsed to one.
+
+Changes:
+- `FindImportStatements` now returns all import statements in order.
+- Parent-module override behavior is preserved for imports targeting the same configuration object.
+- Multiple import blocks in the same module are all retained, including per-instance imports for `for_each` resources.
+- Updated `Context.findImportTargets` for the new return type.
+- Added `TestContext2Plan_importMultipleBlocksForEachResource`, reproducing the reported plan behavior and asserting both instances are imported.
+
+Verification:
+- Reproduction test failed before the change and passes after.
+- `go test ./internal/refactoring -count=1`
+- `go test ./internal/terraform -run 'Import|import' -count=1`

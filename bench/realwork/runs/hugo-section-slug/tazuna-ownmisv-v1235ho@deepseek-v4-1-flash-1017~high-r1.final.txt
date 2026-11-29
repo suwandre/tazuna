@@ -1,0 +1,15 @@
+Done. Summary of the change:
+
+**Implementation**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gained `PathWithSlugs`, the path used for URL construction only. `CreateTargetPaths` prefers it over `Section.Base()` for branch pages and over `Path.ContainerDir()` for regular pages.
+- `hugolib/page__paths.go`: new `pageState.pathWithSlugs()` walks the page's ancestor chain and replaces each branch page's last path segment with its `slug` (own slug applies only to branch kinds; regular pages keep their existing `BaseName` handling). `parent`/`content` paths (`.Path`, tree keys, lookups) are unchanged. Applies to `page`, `section`, `taxonomy` and `term`; home and fixed output pages (sitemap, robots.txt, 404) are untouched. Honors `disablePathToLower` like the rest of the descriptor code.
+
+**Tests** — new `hugolib/slug_test.go`, all end-to-end via `hugolib.Test`:
+- `TestSectionSlug`: the multilingual example from the request (en/es sections + nested section + child pages), asserting both `RelPermalink` and unchanged `.Path`.
+- `TestTaxonomyAndTermSlug`: taxonomy and term slugs, including a term without its own slug inheriting the taxonomy slug.
+- `TestSectionSlugNestedWithoutIndex`: ancestor slug applied to intermediate sections/pages that have no `_index` file.
+- `TestSectionSlugWithURL` / `TestSectionSlugPermalinks` / `TestSectionSlugWithSlash`: `url` still wins for the section itself while descendants use the slug, `:sectionslugs` permalinks, and multi-segment slugs.
+
+**Docs** — updated the `slug` front matter descriptions in `content-management/urls.md`, `front-matter.md` and `multilingual.md`, which previously said slug was not applicable to these page kinds.
+
+**Verification** — `go test ./resources/page/...` passes; `go test ./hugolib` passes except `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` module/network tests, which fail identically on the unmodified base commit. `go vet` and `gofmt` are clean; `./check.sh` could not run its staticcheck step (module proxy disabled offline).

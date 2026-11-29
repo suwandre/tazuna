@@ -1,0 +1,14 @@
+Fixed. Root cause and change:
+
+**Root cause** — `refactoring.FindImportStatements` collected imports in `addrs.Map[addrs.ConfigResource, ImportStatement]`. `ConfigResource` drops instance keys, so `terraform_data.t["a"]` and `terraform_data.t["b"]` mapped to one key. A tautological guard (`existingResource.AbsToResource.Equal(toAddr)` is always true) kept the first and silently dropped the rest. This was introduced alongside module-import support in 1.16.0.
+
+**Change** — `internal/refactoring/import_statement.go`
+- `FindImportStatements` now returns `[]ImportStatement`, preserving every import block in the same module.
+- Parent-over-child override remains: only targets claimed by an ancestor module suppress a child's block. Same-module blocks for different instances coexist.
+- `internal/terraform/context_plan.go` updated for the slice.
+
+**Regression test** — `TestContext2Plan_importForEachMultipleImportBlocks` in `internal/terraform/context_plan_import_test.go`: `for_each` resource with two import blocks targeting `["a"]` and `["b"]`; asserts both changes are imports with IDs `aaa`/`bbb` and `NoOp` actions. Verified it fails on the old code (`test_object.a["b"] planned as Create without an import`) and passes with the fix.
+
+**Checks run**
+- `go test ./internal/refactoring/ -count=1` — ok
+- `go test ./internal/terraform -run '...import tests...' -count=1` — ok, including existing `TestContextApply_import_duplication` (parent override) and module import tests.

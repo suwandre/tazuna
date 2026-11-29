@@ -1,0 +1,11 @@
+Root cause: `refactoring.FindImportStatements` returned a map keyed by `addrs.ConfigResource`, which drops the instance key. Multiple `import` blocks targeting different instances of the same `for_each`/`count` resource collided, so only one survived.
+
+Changes:
+- `FindImportStatements` now returns a slice of all import statements, preserving multiple blocks per resource in declaration order.
+- Parent-module override semantics are preserved via a claimed-resource set: a parent module's import still suppresses child-module imports for the same configuration object.
+- `findImportTargets` consumes the slice directly.
+- Added `TestContext2Plan_importMultipleBlocksSameResource` covering both `for_each` and `count`; it asserts every instance is imported with the correct ID and without a create action.
+
+Verification:
+- `go test ./internal/terraform -run 'import' -count=1` — pass
+- `go test ./internal/refactoring -count=1` — pass

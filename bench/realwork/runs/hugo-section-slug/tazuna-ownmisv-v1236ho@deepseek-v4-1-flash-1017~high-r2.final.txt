@@ -1,0 +1,11 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+Changes:
+- Collect section slugs from the page and its branch ancestors in `hugolib/page__paths.go`.
+- Pass them to the path builder via `TargetPathDescriptor.SectionSlugs`.
+- Rewrite section paths and descendant container directories with the slugs in `resources/page/page_paths.go`.
+- Added tests covering multilingual section slugs, nested sections, leaf bundles, `disablePathToLower`, taxonomy slugs, term slugs, and generated terms.
+
+Verified with:
+`go test ./hugolib/ -run 'TestSectionSlug|TestTaxonomyAndTermSlug' -count=1`
+plus the existing permalink/path tests.

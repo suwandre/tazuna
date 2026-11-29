@@ -1,0 +1,11 @@
+Implemented the fix so parentheses around plain duration literals survive `Expr.String()` round-trips.
+
+Summary of changes:
+- Added a `Wrapped` flag to `NumberLiteral` and updated its printer to emit parentheses.
+- Updated duration-expression parsing so parenthesised literals are marked wrapped and retained in offset/range/step AST fields.
+- Preserved unary minus outside parentheses, e.g. `foo offset -(5)` now stays `foo offset -(5)`.
+- Made subquery step printing prefer `StepExpr`, matching range expression behavior.
+- Added/updated round-trip and AST parse tests covering plain literals, unary `+`/`-`, units, ranges, subquery ranges/steps, and nested duration expressions.
+
+Verified with:
+- `go test ./promql/parser ./promql ./web/api/v1 -count=1`

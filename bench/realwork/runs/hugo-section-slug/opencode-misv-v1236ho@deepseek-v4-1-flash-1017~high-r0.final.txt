@@ -1,0 +1,19 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- Added a `SectionPath` override to `page.TargetPathDescriptor`.
+- Section URLs now compose ancestor branch slugs, affecting:
+  - The section/taxonomy/term itself
+  - Nested descendants
+  - Pages in plain directories below the section
+  - Page bundles and pagination paths
+- `.Path` remains the canonical content path; only the URL is affected.
+- Added tests in `hugolib/page_slug_test.go` covering multilingual nested sections, taxonomy/term slugs, and nested terms.
+
+### Tests
+```bash
+go test ./hugolib ./resources/page -run 'TestTaxonomies|TestPageBundler|TestPagePaths|TestSectionSlug|TestTaxonomyAndTermSlug' -count=1
+```
+Passes.
+
+A full `go test ./hugolib ./resources/page` also ran; only pre-existing network-dependent module/Git test failures occurred because GitHub access is unavailable in this environment.

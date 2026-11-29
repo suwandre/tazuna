@@ -1,0 +1,12 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+- `hugolib/page__paths.go`: builds a slug-aware path by walking the page’s section/taxonomy/term hierarchy and replacing each ancestor’s URL segment with its `slug`.
+- `resources/page/page_paths.go`: uses that path for branch pages and descendant regular pages; explicit `url` and permalink patterns still take precedence.
+- Descendant pages and sections inherit ancestor slugs.
+- Updated `urls.md` and `front-matter.md`.
+- Added integration tests for multilingual section slugs, regular descendant pages, and taxonomy/term slugs.
+
+Verification:
+- `go test ./resources/page` — **pass**
+- Targeted slug tests — **pass**
+- Full `go test ./hugolib -skip 'TestGitInfo|TestModulePrivateRepo'` — only `TestRebuildVariationsAssetsPostCSSImport` fails, because `npm install` cannot reach `registry.npmjs.org` in this environment. All other tests pass.

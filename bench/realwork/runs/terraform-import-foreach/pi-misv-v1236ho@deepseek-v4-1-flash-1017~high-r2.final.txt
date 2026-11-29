@@ -1,0 +1,16 @@
+Implemented the fix.
+
+### Root cause
+`refactoring.FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, which omits the instance key. Multiple `import` blocks targeting different instances of the same `for_each` resource were therefore collapsed into one.
+
+### Changes
+- Updated `FindImportStatements` to return all import statements, preserving declaration/module order.
+- Deduplication now only removes a child-module import when a parent import targets the exact same **static resource instance**.
+- Updated `findImportTargets` to consume the new slice result.
+- Added `TestContext2Plan_importMultipleBlocksForEach`, verifying both instances are imported with the correct IDs and planned as no-op imports.
+
+### Verification
+- `go test ./internal/refactoring ./internal/terraform -count=1`
+- `go build ./...`
+
+Both pass.

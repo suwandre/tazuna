@@ -1,0 +1,15 @@
+Both suites are green and the new plan-level test fails on the unfixed code, confirming it covers the reported bug.
+
+## Summary
+
+**Root cause:** `refactoring.FindImportStatements` collected import blocks into an `addrs.Map` keyed by the *config resource* (`addrs.ConfigResource`), so two import blocks targeting different instances of the same `for_each` (or `count`) resource collided on one key. The first block won silently and every later block was dropped — the "declared first" behaviour described in the report.
+
+**Fix:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns `[]ImportStatement` in declaration order instead of a map. A side map tracks the first statement per target resource so the existing override rule is preserved: a block in a parent module still supersedes blocks in child modules targeting the same config object. Blocks declared in the *same* module for the same resource are all kept, in declaration order (previously map iteration order was also nondeterministic).
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the returned slice directly. Everything downstream (`expandResourceImports`, validation, config generation) already looped over `n.importTargets`, so all matching blocks now get expanded into per-instance imports.
+
+**Tests added:**
+- `internal/refactoring/import_statement_test.go` + `testdata/import-statements/`: asserts two blocks for one `for_each` resource are both returned in order, that the child-module duplicate is still overridden by the parent, and that an unrelated child-module import is retained.
+- `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`: end-to-end repro of the report — two separate `import` blocks for `test_object.a["first"]`/`["second"]`, asserting both instances are imported with their respective IDs and plan as `NoOp`. Verified it fails (`Create` for the second instance, no import) before the fix.
+
+**Verified with:** `go test ./internal/refactoring/...`, `go test ./internal/terraform/` (full package), `go vet`, and `gofmt -l` (clean).

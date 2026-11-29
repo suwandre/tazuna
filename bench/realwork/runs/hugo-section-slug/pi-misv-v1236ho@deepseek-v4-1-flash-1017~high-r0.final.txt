@@ -1,0 +1,12 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+Changes:
+- `hugolib/page__paths.go`: computes slug-adjusted section paths, including ancestor slugs.
+- `resources/page/page_paths.go`: uses the adjusted section path for branch pages and as the directory prefix for descendant pages.
+- `hugolib/page_permalink_test.go`: added coverage for multilingual sections, nested sections, non-section subdirectories, taxonomies, and terms.
+- `docs/content/en/content-management/urls.md`: updated slug documentation.
+
+Verification:
+- New integration test passes.
+- `go test ./resources/page` passes.
+- `go test ./hugolib` passes except for the same four pre-existing Git/module-related failures.

@@ -1,0 +1,21 @@
+Implemented and verified.
+
+**What changed**
+- `promql/parser/generated_parser.y` (+ regenerated `.y.go`):
+  - `paren_duration_expr` now preserves parentheses around a plain `*NumberLiteral` by wrapping it in a `DurationExpr{Op: ADD, Wrapped: true}` identity node (previously the parens were silently dropped).
+  - `positive_duration_expr` uses a new `durationLiteralValue` helper so `foo[(0)]`, `foo[(-5s)]`, etc. still fail at parse time even when parenthesised.
+- `promql/parser/parse.go`:
+  - Added `durationLiteralValue`, which unwraps a literal through parenthesised/unary duration wrappers for validation.
+  - `applyUnaryOpToDurationExpr` now preserves parens for `+(5)` / `-(5)` instead of folding to a plain offset.
+- `promql/parser/printer.go` needed no change: `DurationExpr.writeTo` already prints its `Wrapped` flag and drops unary `+`.
+- `promql/parser/prettier.go`: an `ADD` with no LHS (the identity wrapper) pretty-prints without a spurious `+`.
+- `promql/parser/ast.go`: documented the identity-wrapper representation.
+
+**Tests**
+- Updated `foo offset +(5)` / `-(5)` AST expectations and added AST cases for `foo offset (5)`, `foo offset (5m)`, `foo[(5s)]` in `parse_test.go`.
+- Added round-trip cases to `printer_test.go`: `foo offset (5)`, `+(5)`, `-(5)`, `(5m)`, `foo[(5s)]`, parenthesised subquery range/step, plus unchanged normalization of `foo offset 5`.
+
+**Verification**
+- `go test ./promql/parser/` — pass.
+- `go test ./promql/ ./web/api/v1/` — pass.
+- Manual round-trip check confirmed all issue cases now preserve parentheses (`foo offset (5)`, `foo offset -(5)`, `foo[(5s)]`, etc.) while scalar paren contexts (`(5)`, `(5) + 1`) are unaffected.

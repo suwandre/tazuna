@@ -1,0 +1,20 @@
+Done.
+
+## What changed
+
+**`hugolib/page__paths.go`** — branch pages (`section`, `taxonomy`, `term`) can now use `slug` in front matter. Before building the target path descriptor, `createTargetPathDescriptor` passes the page's path and its current section's path through two new helpers:
+
+- `pathInfoWithBranchSlugs(pi)`: walks the path's ancestor keys from deepest to shallowest in the page tree, and for every ancestor that is a branch page with a `slug`, substitutes that path segment with the slug in the original (case-preserving) path string, then re-parses it with the content path parser. Replacing deepest-first keeps shallower offsets valid; when nothing is slugged it returns `pi` untouched, so the common case costs only a couple of tree lookups.
+- `branchSlug(key)`: returns the slug of the branch page stored at a tree key (using the site's shaped tree, so each language gets its own section slugs).
+
+Because the descriptor is the single source of truth for URLs, this covers the section/taxonomy/term page itself, all descendant pages, bundled resources, pagination and aliases — e.g. `/help/how-to-frob/` → `/es/ayuda/como-frobear/`.
+
+**Tests** — new `hugolib/page_slug_test.go`:
+- `TestSlugInSections`: the multilingual scenario from the request (en `help/help/how-to-frob` vs. es `es/ayuda/es/ayuda/como-frobear`), including descendant pages, pagination under the slugged section, and absence of `/es/help`.
+- `TestSlugInTaxonomyAndTerm`: slugged taxonomy (`/etiquetas/`) and slugged term (`/etiquetas/bar/`), with `.RelPermalink` and `.Pages` checks.
+
+**Docs** — `docs/content/en/content-management/urls.md` no longer claims `slug` is inapplicable to section/taxonomy/term pages.
+
+## Verification
+
+`go test ./hugolib/ -run 'TestSlug|TestPermalink|...'`, `go test ./resources/page/... ./common/paths/...`, `go vet`, `gofmt` all pass. Full `./hugolib` run fails only in the 4 pre-existing network-dependent module/GitInfo tests, which fail identically on the unmodified base (no network access here). I also verified manually (scratch tests, since removed) that rebuilds, `uglyURLs` and `disablePathToLower` behave correctly.

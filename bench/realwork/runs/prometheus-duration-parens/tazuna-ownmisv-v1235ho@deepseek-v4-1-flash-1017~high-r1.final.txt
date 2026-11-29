@@ -1,0 +1,19 @@
+Done. Summary of the change:
+
+## Root cause
+In duration-expression positions (`offset`, range bracket, subquery step), parentheses were only recorded via `DurationExpr.Wrapped`. When the parenthesized expression reduced to a single `*NumberLiteral`, the grammar/production dropped the parens entirely: `paren_duration_expr` returned the bare literal, and `applyUnaryOpToDurationExpr` folded `+(5)`/`-(5)` into a plain literal. Since the containers (`OriginalOffsetExpr`, `RangeExpr`, `StepExpr`) are `*DurationExpr`, a bare literal also can't carry paren information.
+
+## Fix
+- `promql/parser/generated_parser.y` (and regenerated `.y.go`): `paren_duration_expr` now wraps a plain `*NumberLiteral` payload into `&DurationExpr{Op: ADD, RHS: literal}` (the existing "unary positive" shape, already supported by both the printer and `evaluateDurationExpr`) and sets `Wrapped = true`. This makes parenthesized literals storable in `*DurationExpr` fields, so `foo[(5s)]` and `foo offset (5)` keep their parens.
+- `promql/parser/parse.go`: `applyUnaryOpToDurationExpr` records parens for literals the same way, so `foo offset -(5)` prints as `foo offset -(5)` (and `+(5)` as `(5)`, matching the existing `+(5*2)` → `(5 * 2)` behavior).
+- `promql/parser/prettier.go`: `DurationExpr.Pretty` no longer prints the unary `+`, matching `writeTo`, so pretty output stays consistent (`(5)`, not `(+5)`).
+
+All cases from the issue now round-trip stably and re-parse to the same string.
+
+## Tests
+- `printer_test.go`: added round-trip cases for `foo offset (5)`, `+(5)`, `-(5)`, `(5m)`, `-(5m)`, `foo[(5s)]`, `foo[5m:(5s)]`, `foo[5m:(5s+1s)]`.
+- `parse_test.go`: updated `foo offset +(5)` / `-(5)` AST expectations and added `foo offset (5)`.
+- `prettier_test.go`: added pretty cases for parenthesized literal range/step.
+- `durations_test.go`: new `TestDurationVisitorParenthesisedLiteral` verifying evaluation (`5s`, `-5s`) and preserved raw `(5s)` / `-(5s)` text.
+
+Verified with `go build ./...`, `go test ./promql/... ./web/api/v1`, a round-trip check of every case in the issue, and confirmed the generated parser is reproducible (regeneration produces no diff).

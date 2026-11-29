@@ -1,0 +1,254 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..f54ea14 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -116,17 +116,29 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	alwaysInSubDir := p.Kind() == kinds.KindSitemap
+ 	pageInfoPage := p.PathInfo()
+ 
+-	pageInfoCurrentSection := p.CurrentSection().PathInfo()
+-	if p.s.Conf.DisablePathToLower() {
++	currentSection := p.CurrentSection()
++	pageInfoCurrentSection := currentSection.PathInfo()
++	unnormalized := p.s.Conf.DisablePathToLower()
++	if unnormalized {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	sectionPath := pageInfoCurrentSection.Base()
++	pathDir := pageInfoPage.ContainerDir()
++	if kinds.IsBranch(p.Kind()) {
++		sectionPath = withSectionSlugs(currentSection, sectionPath, unnormalized)
++	} else {
++		pathDir = withSectionSlugs(currentSection, pathDir, unnormalized)
++	}
++
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+ 		Kind:        p.Kind(),
+ 		Path:        pageInfoPage,
+ 		Section:     pageInfoCurrentSection,
++		SectionPath: sectionPath,
++		PathDir:     pathDir,
+ 		UglyURLs:    s.h.Conf.IsUglyURLs(p.Section()),
+ 		ForcePrefix: s.h.Conf.IsMultihost() || alwaysInSubDir,
+ 		URL:         pm.pageConfig.URL,
+@@ -207,3 +219,31 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// withSectionSlugs replaces the last path element of each ancestor section
++// in s with that section's slug, if set.
++func withSectionSlugs(section page.Page, s string, unnormalized bool) string {
++	for ; section != nil && !section.IsHome(); section = section.Parent() {
++		slug := section.Slug()
++		if slug == "" {
++			continue
++		}
++
++		pi := section.PathInfo()
++		if unnormalized {
++			pi = pi.Unnormalized()
++		}
++		base := pi.Base()
++		if base == "" || base == "/" || (s != base && !strings.HasPrefix(s, base+"/")) {
++			continue
++		}
++
++		i := strings.LastIndexByte(base, '/')
++		if i == -1 {
++			continue
++		}
++		s = base[:i] + "/" + slug + s[len(base):]
++	}
++
++	return s
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..086ab4a
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,119 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import (
++	"testing"
++
++	qt "github.com/frankban/quicktest"
++)
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org"
++defaultContentLanguage = "en"
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/_index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/_index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++-- content/help/how-to-frob/p1.en.md --
++---
++title: P1
++tags: [foo]
++---
++-- content/help/how-to-frob/p1.es.md --
++---
++title: P1 ES
++slug: pagina-1
++tags: [foo]
++---
++-- content/help/how-to-frob/p2.en.md --
++---
++title: P2
++tags: [baz]
++---
++-- content/help/how-to-frob/p2.es.md --
++---
++title: P2 ES
++tags: [baz]
++---
++-- content/tags/_index.en.md --
++---
++title: Tags
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/foo/_index.en.md --
++---
++title: Foo
++---
++-- content/tags/foo/_index.es.md --
++---
++title: Foo ES
++slug: bar
++---
++`
++
++	b := Test(t, files, TestOptSkipRender())
++
++	assertPath := func(s *Site, ref, want string) {
++		t.Helper()
++		p, err := s.GetPage(ref)
++		b.Assert(err, qt.IsNil)
++		b.Assert(p.RelPermalink(), qt.Equals, want, qt.Commentf("ref %q", ref))
++	}
++
++	en, es := b.H.Sites[0], b.H.Sites[1]
++
++	assertPath(en, "help", "/help/")
++	assertPath(en, "help/how-to-frob", "/help/how-to-frob/")
++	assertPath(en, "help/how-to-frob/p1", "/help/how-to-frob/p1/")
++	assertPath(en, "help/how-to-frob/p2", "/help/how-to-frob/p2/")
++	assertPath(en, "tags", "/tags/")
++	assertPath(en, "tags/foo", "/tags/foo/")
++	assertPath(en, "tags/baz", "/tags/baz/")
++
++	assertPath(es, "help", "/es/ayuda/")
++	assertPath(es, "help/how-to-frob", "/es/ayuda/como-frobear/")
++	assertPath(es, "help/how-to-frob/p1", "/es/ayuda/como-frobear/pagina-1/")
++	assertPath(es, "help/how-to-frob/p2", "/es/ayuda/como-frobear/p2/")
++	assertPath(es, "tags", "/es/etiquetas/")
++	assertPath(es, "tags/foo", "/es/etiquetas/bar/")
++	assertPath(es, "tags/baz", "/es/etiquetas/baz/")
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..ea07151 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,14 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// SectionPath is the path to the current section with any section slugs
++	// applied.
++	SectionPath string
++
++	// PathDir is the directory part of Path with any ancestor section slugs
++	// applied.
++	PathDir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -141,6 +149,16 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	pb := getPagePathBuilder(d)
+ 	defer putPagePathBuilder(pb)
+ 
++	sectionPath := d.SectionPath
++	if sectionPath == "" && d.Section != nil {
++		sectionPath = d.Section.Base()
++	}
++
++	pathDir := d.PathDir
++	if pathDir == "" && d.Path != nil {
++		pathDir = d.Path.ContainerDir()
++	}
++
+ 	pb.fullSuffix = d.Type.MediaType.FirstSuffix.FullSuffix
+ 
+ 	// The top level index files, i.e. the home page etc., needs
+@@ -162,11 +180,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 
+ 	if d.Type == output.HTTPStatus404HTMLFormat || d.Type == output.SitemapFormat || d.Type == output.RobotsTxtFormat {
+ 		pb.noSubResources = true
+-	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
++	} else if d.Kind != kinds.KindPage && d.URL == "" && sectionPath != slash {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(sectionPath)
+ 		}
+ 		needsBase = false
+ 	}
+@@ -206,8 +224,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
+-				pb.Add(dir)
++			if pathDir != "" {
++				pb.Add(pathDir)
+ 			}
+ 			if d.BaseName != "" {
+ 				pb.Add(d.BaseName)

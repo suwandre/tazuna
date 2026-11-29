@@ -1,0 +1,27 @@
+Implemented the duration-expression parentheses fix.
+
+### Changes
+- Parenthesised duration literals are now retained by wrapping them in a transparent `DurationExpr` instead of collapsing back to a bare `NumberLiteral`.
+- Added `durationLiteral` so range/subquery validation still sees through unary and parenthesised literal wrappers.
+- Updated unary handling so forms like `foo offset -(5)` preserve both the sign and parentheses.
+- Updated the generated parser from the grammar changes.
+- Updated pretty-printing to match `String()` for transparent unary duration expressions.
+- Added coverage for offset, range, subquery, nested-parenthesis, evaluation, and pretty-print cases.
+
+### Verification
+Ran successfully:
+
+```text
+go test ./promql/parser ./promql ./web/api/v1
+go test ./rules/... ./cmd/promtool/...
+```
+
+The affected round-trips now produce:
+
+```text
+foo offset (5)   -> foo offset (5)
+foo offset +(5)  -> foo offset (5)
+foo offset -(5)  -> foo offset -(5)
+foo offset (5m)  -> foo offset (5m)
+foo[(5s)]        -> foo[(5s)]
+```

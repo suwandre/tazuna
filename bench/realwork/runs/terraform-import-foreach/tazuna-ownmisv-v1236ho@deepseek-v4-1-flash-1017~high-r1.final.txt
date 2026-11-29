@@ -1,0 +1,11 @@
+Fixed the root cause: import statements were deduplicated by their containing `ConfigResource`, so every import block after the first targeting the same `for_each` resource was silently dropped.
+
+Changes:
+- Added `refactoring.FindAllImportStatements`, which returns all import blocks and deduplicates by statically-known target instance instead of only by resource. Parent-module imports still override descendant-module imports for the same resource.
+- Kept `FindImportStatements` intact as a compatibility wrapper.
+- Updated `Context.findImportTargets` to use the new function.
+- Added `TestContext2Plan_importForEachMultipleBlocks`, covering two import blocks targeting different instances of the same `for_each` resource.
+
+Verified with:
+- `go test ./internal/terraform -run 'TestContext2Plan_importForEachMultipleBlocks|TestContextApply_import_duplication|TestContextApply_import_in_expanded_module|TestContext2Plan_importForEach$'`
+- `go test ./internal/refactoring ./internal/configs`

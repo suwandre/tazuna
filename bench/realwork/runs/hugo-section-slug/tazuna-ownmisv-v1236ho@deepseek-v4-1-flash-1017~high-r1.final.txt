@@ -1,0 +1,12 @@
+Implemented section, taxonomy, and term slug support.
+
+Changes:
+- `hugolib/page__paths.go`: computes URL paths with ancestor section slugs applied, preserving intermediate non-section directories.
+- `resources/page/page_paths.go`: uses the slug-aware section path and container directory in target path creation.
+- Added integration tests for multilingual nested sections, descendant pages, taxonomy, and term slugs.
+- Updated URL documentation to reflect that `slug` now applies to these page kinds.
+
+Verification:
+- `go test ./resources/page` passes.
+- Relevant `hugolib` tests pass.
+- Full `hugolib` run only fails in pre-existing network-dependent module/git tests (`CONNECT tunnel failed, response 403`).

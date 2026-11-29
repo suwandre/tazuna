@@ -1,0 +1,22 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- Added slug-aware section URL calculation in `hugolib/page__paths.go`.
+- Added `SectionBase` to `TargetPathDescriptor` so branch pages use the slugged section path.
+- Regular descendants inherit ancestor slugs while preserving non-section subdirectories.
+- `url` front matter and configured permalinks still take precedence.
+- Updated URL docs to reflect that `slug` now works beyond regular pages.
+- Added integration tests covering:
+  - Multilingual sections and nested sections
+  - Descendant pages and non-section subdirectories
+  - Taxonomy and term slugs
+  - `url` precedence for the page itself
+
+### Verification
+Passed:
+
+```text
+go test ./hugolib ./resources/page -run 'Slug|Permalink|Taxonom|Section|Sitemap|URL|Multiling|Bundle|Cascade' -count=1
+```
+
+`gofmt` and `go vet` are clean. The full `./hugolib` suite only fails in pre-existing network-dependent Git module tests.

@@ -1,0 +1,307 @@
+diff --git a/promql/durations_test.go b/promql/durations_test.go
+index 0f4f4df..2d593dc 100644
+--- a/promql/durations_test.go
++++ b/promql/durations_test.go
+@@ -191,6 +191,15 @@ func TestCalculateDuration(t *testing.T) {
+ 			expected:        -5 * time.Second,
+ 			allowedNegative: true,
+ 		},
++		{
++			name: "parenthesised literal",
++			expr: &parser.DurationExpr{
++				RHS:     &parser.NumberLiteral{Val: 5},
++				Op:      parser.ADD,
++				Wrapped: true,
++			},
++			expected: 5 * time.Second,
++		},
+ 		{
+ 			name: "step",
+ 			expr: &parser.DurationExpr{
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..f872a07 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -579,14 +579,12 @@ paren_expr      : LEFT_PAREN expr RIGHT_PAREN
+ 
+ positive_duration_expr : duration_expr
+                         {
+-                            if numLit, ok := $1.(*NumberLiteral); ok {
++                            if numLit, ok := durationLiteral($1.(Expr)); ok {
+                                 if numLit.Val <= 0 {
+                                     yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+                                     $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+                                     break
+                                 }
+-                                $$ = $1
+-                                break
+                             }
+                             $$ = $1
+                         }
+@@ -1397,12 +1395,7 @@ duration_expr   : number_duration_literal
+ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                         {
+                             yylex.(*parser).experimentalDurationExpr($2.(Expr))
+-                            if durationExpr, ok := $2.(*DurationExpr); ok {
+-                                durationExpr.Wrapped = true
+-                                $$ = durationExpr
+-                                break
+-                            }
+-                            $$ = $2
++                            $$ = wrapDurationExprInParens($2.(Expr), $1.Pos)
+                         }
+                 ;
+ 
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..3793620 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -1648,14 +1648,12 @@ yydefault:
+ 	case 85:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[1].node.(*NumberLiteral); ok {
++			if numLit, ok := durationLiteral(yyDollar[1].node.(Expr)); ok {
+ 				if numLit.Val <= 0 {
+ 					yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+ 					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+ 					break
+ 				}
+-				yyVAL.node = yyDollar[1].node
+-				break
+ 			}
+ 			yyVAL.node = yyDollar[1].node
+ 		}
+@@ -2541,12 +2539,7 @@ yydefault:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
+ 			yylex.(*parser).experimentalDurationExpr(yyDollar[2].node.(Expr))
+-			if durationExpr, ok := yyDollar[2].node.(*DurationExpr); ok {
+-				durationExpr.Wrapped = true
+-				yyVAL.node = durationExpr
+-				break
+-			}
+-			yyVAL.node = yyDollar[2].node
++			yyVAL.node = wrapDurationExprInParens(yyDollar[2].node.(Expr), yyDollar[1].item.Pos)
+ 		}
+ 	}
+ 	goto yystack /* stack new state and value */
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..11c15bb 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,9 +1214,54 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
++// wrapDurationExprInParens marks the given duration expression as being
++// wrapped in parentheses, starting at start. A *DurationExpr records this in
++// its Wrapped field, whereas a *NumberLiteral has no such field and is wrapped
++// in a transparent DurationExpr instead, so that the parentheses survive
++// printing the expression.
++func wrapDurationExprInParens(expr Expr, start posrange.Pos) Expr {
++	if de, ok := expr.(*DurationExpr); ok {
++		de.Wrapped = true
++		return de
++	}
++	return &DurationExpr{
++		Op:       ADD,
++		RHS:      expr,
++		Wrapped:  true,
++		StartPos: start,
++	}
++}
++
++// durationLiteral returns the number literal of a duration expression that
++// consists only of that literal, optionally signed and/or parenthesised, so
++// that callers can inspect its value at parse time.
++func durationLiteral(expr Expr) (*NumberLiteral, bool) {
++	switch e := expr.(type) {
++	case *NumberLiteral:
++		return e, true
++	case *DurationExpr:
++		if e.LHS != nil || e.RHS == nil {
++			return nil, false
++		}
++		lit, ok := durationLiteral(e.RHS)
++		if !ok {
++			return nil, false
++		}
++		switch e.Op {
++		case ADD:
++			// Transparent node, used for parenthesised literals.
++			return lit, true
++		case SUB:
++			return &NumberLiteral{Val: -lit.Val, PosRange: e.PositionRange()}, true
++		}
++	}
++	return nil, false
++}
++
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+-// (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
++// (parenthesised form), the parentheses are preserved; see
++// wrapDurationExprInParens.
+ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) Node {
+ 	switch e := expr.(type) {
+ 	case *DurationExpr:
+@@ -1232,13 +1277,24 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
+-		if op.Typ == SUB {
++		if !wrapped && op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+ 		if durationLiteralOutOfRange(e.Val) {
+ 			p.addParseErrf(op.PositionRange(), "duration out of range")
+ 			return &NumberLiteral{Val: 0}
+ 		}
++		if wrapped {
++			parenExpr := wrapDurationExprInParens(e, op.Pos)
++			if op.Typ == SUB {
++				return &DurationExpr{
++					Op:       SUB,
++					RHS:      parenExpr,
++					StartPos: op.Pos,
++				}
++			}
++			return parenExpr
++		}
+ 		e.PosRange.Start = op.Pos
+ 		return e
+ 	default:
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..ea555da 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,16 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				Wrapped:  true,
++				StartPos: 11,
++				RHS: &NumberLiteral{
++					Val:      5,
++					PosRange: posrange.PositionRange{Start: 13, End: 14},
++				},
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1735,20 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       SUB,
++				StartPos: 11,
++				RHS: &DurationExpr{
++					Op:       ADD,
++					Wrapped:  true,
++					StartPos: 11,
++					RHS: &NumberLiteral{
++						Val:      5,
++						PosRange: posrange.PositionRange{Start: 13, End: 14},
++					},
++				},
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/prettier.go b/promql/parser/prettier.go
+index 4b9ee17..0d494bf 100644
+--- a/promql/parser/prettier.go
++++ b/promql/parser/prettier.go
+@@ -81,10 +81,15 @@ func (e *BinaryExpr) Pretty(level int) string {
+ 
+ func (e *DurationExpr) Pretty(int) string {
+ 	var s string
+-	if e.LHS == nil {
++	switch {
++	case e.LHS == nil && e.Op == ADD:
++		// A unary plus is not printed, matching String(). It is also used to
++		// wrap parenthesised literals.
++		s = e.RHS.Pretty(0)
++	case e.LHS == nil:
+ 		// This is a unary duration expression.
+ 		s = fmt.Sprintf("%s%s", e.Op, e.RHS.Pretty(0))
+-	} else {
++	default:
+ 		s = fmt.Sprintf("%s %s %s", e.LHS.Pretty(0), e.Op, e.RHS.Pretty(0))
+ 	}
+ 	if e.Wrapped {
+diff --git a/promql/parser/prettier_test.go b/promql/parser/prettier_test.go
+index d00bc28..85c0d4e 100644
+--- a/promql/parser/prettier_test.go
++++ b/promql/parser/prettier_test.go
+@@ -693,6 +693,14 @@ func TestDurationExprPretty(t *testing.T) {
+   foo[-5m + 35m]
+ )`,
+ 		},
++		{
++			in:  `foo offset (5m)`,
++			out: `foo offset (5m)`,
++		},
++		{
++			in:  `foo offset -(5m)`,
++			out: `foo offset -(5m)`,
++		},
+ 	}
+ 	for _, test := range inputs {
+ 		t.Run(test.in, func(t *testing.T) {
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..a125f30 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -273,6 +273,41 @@ func TestExprString(t *testing.T) {
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",
+ 		},
++		{
++			// Parentheses around a single literal are preserved, even though a
++			// literal on its own does not need them.
++			in: "foo offset (5)",
++		},
++		{
++			in: "foo offset (5m)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
++		{
++			in: "foo[(5s) + 1s]",
++		},
++		{
++			in: "foo[(5s + 1s)]",
++		},
++		{
++			in: "foo[(5s):(1s)]",
++		},
++		{
++			// A unary plus has no effect and is not printed, but the
++			// parentheses are kept.
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo offset -(5)",
++		},
++		{
++			// Nested parentheses around a literal collapse into one pair, the
++			// same as for parenthesised multi-term duration expressions.
++			in:  "foo offset -((5))",
++			out: "foo offset -(5)",
++		},
+ 		{
+ 			in:  "foo offset +min_of(10s, 20s)",
+ 			out: "foo offset min_of(10s, 20s)",

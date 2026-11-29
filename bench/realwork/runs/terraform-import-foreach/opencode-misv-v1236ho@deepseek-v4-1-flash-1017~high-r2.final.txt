@@ -1,0 +1,28 @@
+Fixed the bug.
+
+## Root cause
+
+`refactoring.FindImportStatements` collected import blocks into a map keyed only by `addrs.ConfigResource` — the resource address with any instance key stripped. So all import blocks targeting different instances of the same `for_each`/`count` resource collided, and only the first one survived.
+
+## Changes
+
+- **`internal/refactoring/import_statement.go`**
+  - Now returns all import statements as a slice instead of deduplicating per resource.
+  - Same-module import blocks are all retained, since they can target different resource instances.
+  - The parent-module-overrides-child-module behavior is preserved by tracking which module first claimed each config resource.
+
+- **`internal/terraform/context_plan.go`**
+  - Updated the caller for the new slice return type.
+
+- **`internal/terraform/context_plan_import_test.go`**
+  - Added regression tests for multiple import blocks targeting a `for_each` resource:
+    - in the root module
+    - in a child module
+
+## Verification
+
+```text
+go test ./internal/terraform ./internal/refactoring ./internal/configs -count=1
+```
+
+All relevant package tests pass.

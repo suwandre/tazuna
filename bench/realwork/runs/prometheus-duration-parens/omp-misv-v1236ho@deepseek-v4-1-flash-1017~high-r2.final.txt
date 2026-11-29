@@ -1,0 +1,19 @@
+Implemented.
+
+**Fix**
+- Parenthesized bare duration literals now become an identity `*DurationExpr` (`Op: ADD`, `Wrapped: true`) instead of collapsing to `*NumberLiteral`. This keeps them stored as `RangeExpr`/`OriginalOffsetExpr`/`StepExpr`, so `Expr.String()` retains the parentheses.
+- Unary handling (`+(5)`, `-(5)`) preserves wrapping through `applyUnaryOpToDurationExpr`.
+- `positive_duration_expr` unwraps the identity node for validation, so `foo[(0)]` still fails at parse time.
+- `DurationExpr.Pretty` no longer prints a spurious unary `+` for the identity wrapper.
+- Regenerated `generated_parser.y.go`; parser tables unchanged, only action code differs.
+
+**Tests added/updated**
+- `promql/parser/parse_test.go`: AST expectations for `foo offset +(5)`, `foo offset -(5)`, `foo offset (5)`, `foo[(5s)]`.
+- `promql/parser/printer_test.go`: round-trip cases for offset/range/subquery parentheses.
+- `promql/durations_test.go`: evaluation of the wrapped literal node.
+
+**Checks**
+- `go test ./promql/parser` — pass
+- `go test ./promql -run 'TestCalculateDuration|TestDurationVisitor'` — pass
+- `go test ./web/api/v1 -run 'TestTranslate'` — pass
+- `gofmt -l` / `git diff --check` — clean

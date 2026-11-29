@@ -1,0 +1,16 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- `hugolib/page__paths.go`
+  - Applies slugs from the current section and all ancestor sections when building URLs.
+  - Section slugs now affect descendant pages, bundles, taxonomies, and terms.
+  - Logical paths (`Path`, `SectionsPath`, etc.) remain unchanged.
+- `hugolib/site_sections_test.go`
+  - Added multilingual section slug coverage, including nested sections, bundles, and descendant pages.
+  - Added taxonomy/term slug coverage.
+- Updated URL, multilingual, and front matter documentation.
+
+### Tests
+- `go test ./hugolib -run 'TestSectionSlug|TestTaxonomyAndTermSlug|TestPermalinks|...' -count=1` ✅
+- `go test ./resources/page -count=1` ✅
+- Full `hugolib` suite passes when excluding unrelated network-dependent module/gitinfo tests, which fail due unavailable GitHub access.

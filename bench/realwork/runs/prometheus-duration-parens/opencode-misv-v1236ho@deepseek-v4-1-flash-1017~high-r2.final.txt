@@ -1,0 +1,26 @@
+Implemented the fix.
+
+### What changed
+
+- Parenthesized `*NumberLiteral` duration expressions are now represented as a wrapped unary-plus `*DurationExpr`, so parentheses survive `Expr.String()`.
+- Unary `+`/`-` around a parenthesized duration literal now preserves the wrapping, producing forms like `foo offset -(5)` and `foo offset -(5m)`.
+- This applies consistently to offsets, matrix ranges, and subqueries.
+- Regenerated/updated the parser action and added regression cases to parser and printer tests.
+
+Examples now round-trip:
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+### Tests run
+
+```text
+go test ./promql/parser ./promql ./web/api/v1 -count=1
+```
+
+All passed.

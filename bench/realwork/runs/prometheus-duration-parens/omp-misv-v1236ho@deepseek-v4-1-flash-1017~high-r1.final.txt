@@ -1,0 +1,16 @@
+Implemented preservation of parentheses around plain duration literals.
+
+### Changes
+- `promql/parser/generated_parser.y` (+ regenerated `.go`): parenthesized `NumberLiteral` duration expressions are wrapped in a unary `DurationExpr` so `Wrapped` can be recorded.
+- `promql/parser/parse.go`: `applyUnaryOpToDurationExpr` now preserves the wrapped form for `+(N)` / `-(N)` instead of collapsing it into a bare `NumberLiteral`.
+- `promql/parser/prettier.go`: unary positive duration expressions no longer print a `+` (e.g. `(5s)`, not `(+5s)`).
+- Tests updated/added in `parse_test.go`, `printer_test.go`, and `prettier_test.go` for:
+  - `foo offset (5)`, `foo offset +(5)`, `foo offset -(5)`, `foo offset (5m)`
+  - `foo[(5s)]`, `foo[5m:(5s)]`, `foo[5m:(5s+1s)]`
+  - prettified parenthesized duration literals
+
+`foo offset -(5)` now round-trips as `foo offset -(5)`, and `foo[(5s)]` round-trips as `foo[(5s)]`.
+
+### Verification
+- `go test ./promql/parser ./promql ./web/api/v1 -count=1` — pass
+- Re-ran after final comment/gofmt edit: `go test ./promql/parser -count=1` — pass

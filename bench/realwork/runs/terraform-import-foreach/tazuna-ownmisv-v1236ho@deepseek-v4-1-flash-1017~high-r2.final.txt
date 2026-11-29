@@ -1,0 +1,14 @@
+Fixed the import-block deduplication bug.
+
+**Root cause:** `refactoring.FindImportStatements` stored imports in a map keyed only by `addrs.ConfigResource`, so multiple import blocks targeting different instances of the same `for_each`/`count` resource collapsed into one.
+
+**Changes:**
+- Added `refactoring.FindImportTargets`, which preserves all import statements and deduplicates on the full target instance address when statically resolvable. Parent-module overrides still take precedence.
+- Kept `FindImportStatements` with its existing signature for compatibility, now built on the new function.
+- Updated `Context.findImportTargets` to use `FindImportTargets`.
+- Added a regression test covering two import blocks for distinct instances of a `for_each` resource.
+
+**Verification:**
+- New regression test fails before the fix, passes after.
+- `go test ./internal/refactoring ./internal/configs`
+- `go test ./internal/terraform -run 'TestContext2Plan_import|TestContextApply_import'`

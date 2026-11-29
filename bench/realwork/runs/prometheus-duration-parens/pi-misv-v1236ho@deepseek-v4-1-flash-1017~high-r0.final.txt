@@ -1,0 +1,16 @@
+Implemented the fix.
+
+### Changes
+- Preserve parentheses around single duration literals in offset/range/subquery-step positions.
+- Wrap parenthesized `*NumberLiteral` values in a transparent unary-plus `*DurationExpr`, so existing `Wrapped` handling survives `String()` and `Prettify()`.
+- Added `NumberLiteral.Wrapped` support for direct literal printing.
+- Updated grammar and generated parser actions.
+- Updated duration literal detection so parenthesized/signed literals still enforce positive-duration checks.
+- Added/updated tests for offsets, ranges, subqueries, nested parentheses, prettified output, and duration evaluation.
+
+### Verification
+```bash
+go test ./promql/parser ./promql ./web/api/v1
+```
+
+All passed. Also verified the regenerated parser action code matches the edited grammar.

@@ -1,0 +1,13 @@
+Both packages pass, including the pre-existing `TestContextApply_import_duplication` (parent-module-overrides-child) case.
+
+## Summary
+
+**Root cause** — `refactoring.FindImportStatements` collected import blocks into an `addrs.Map` keyed by `addrs.ConfigResource`. The key deliberately drops instance keys (`parseConfigResourceFromExpression` strips `["a"]`/`["b"]`), so two import blocks targeting different instances of the same `for_each`/`count` resource collided: the first `Put` won and the second was silently discarded. `Context.findImportTargets` then only saw one target, so the other instance was planned for creation.
+
+**Fix** (`internal/refactoring/import_statement.go`) — `FindImportStatements` now returns `[]ImportStatement`, one per import block, so every block targeting a distinct instance is honored. The documented parent-overrides-child behavior is preserved by a new `overriddenByParent` helper: a statement is skipped only when an earlier statement for the same `ConfigResource` came from a strictly shallower (ancestor) containing module. Since all candidate containing modules are prefixes of the target's module path and modules are walked parents-first, the length comparison is exact. Blocks in the same module are now all kept (duplicate blocks for the *same* instance are still rejected at config-load time). Also switched `append(cfg.Path, ...)` to `append(slices.Clip(cfg.Path), ...)` so the now-multiple stored statements can't share a backing array that gets overwritten.
+
+`internal/terraform/context_plan.go` — `findImportTargets` iterates the returned slice instead of `addrs.Map.Values()`.
+
+**Tests** — added `TestContext2Plan_importMultipleBlocksForForEachInstances` in `internal/terraform/context_plan_import_test.go`, reproducing the report (a `for_each` resource with two import blocks for `["a"]` and `["b"]`), asserting exactly two changes, both with the correct import IDs and neither a create.
+
+**Verification** — `go build ./internal/...`, `go vet ./internal/refactoring/`, `go test ./internal/refactoring/ ./internal/configs/`, and `go test ./internal/terraform/ -run 'Import|import'` all pass.

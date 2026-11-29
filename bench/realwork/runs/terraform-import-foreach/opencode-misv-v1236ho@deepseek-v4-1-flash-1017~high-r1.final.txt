@@ -1,0 +1,43 @@
+Fixed. Here's a summary of the investigation and changes.
+
+## Root cause
+
+`refactoring.FindImportStatements` collected import blocks into an `addrs.Map` keyed by `addrs.ConfigResource`:
+
+```go
+func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement]
+```
+
+`ConfigResource` identifies a resource *type+name*, not an individual instance. So when several import blocks targeted different instances of the same `for_each`/`count` resource (e.g. `terraform_data.t["a"]` and `terraform_data.t["b"]`), they collided on the same map key. The first one inserted won, and every subsequent block was silently dropped. The graph/expansion code downstream already supports multiple import targets per resource, so the loss happened entirely in this collection step.
+
+## Changes
+
+- `internal/refactoring/import_statement.go`
+  - `FindImportStatements` now returns `[]ImportStatement` in declaration order instead of a `ConfigResource`-keyed map.
+  - Deduplication is now per target:
+    - statically-resolvable `to` addresses are deduplicated per `addrs.AbsResourceInstance`;
+    - dynamic addresses (e.g. `for_each`-expanded import blocks) fall back to per-`ConfigResource` deduplication.
+  - Parent-module-overrides-child-module semantics are preserved: a parent statement claims its exact instance (or the whole resource for dynamic targets), so a child statement for the same target is skipped.
+  - Added `absConfigResource`/`absImportInstanceAddr` helpers, taking care not to alias the shared module path slices.
+
+- `internal/terraform/context_plan.go`
+  - Updated `findImportTargets` to iterate the new slice.
+
+## Tests added
+
+- `TestContext2Plan_importMultipleBlocksForExpandedResource` (`internal/terraform/context_plan_import_test.go`)
+  - Subtests for `for_each` and `count`, verifying both instances are imported with the correct IDs and no instance is planned for creation.
+- `internal/refactoring/import_statement_test.go`
+  - Multiple instances of one resource are all retained.
+  - Parent import overrides a child import for the same instance.
+  - Parent and child imports for different instances are both retained.
+  - A dynamic parent import still overrides a child import for the same resource.
+
+## Verification
+
+```
+go test ./internal/refactoring ./internal/configs -count=1
+go test ./internal/terraform -count=1
+```
+
+All passing.

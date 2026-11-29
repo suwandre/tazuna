@@ -1,0 +1,28 @@
+Fixed the import-block deduplication bug.
+
+### Root cause
+
+`refactoring.FindImportStatements` stored imports in a map keyed only by `addrs.ConfigResource`. Multiple import blocks targeting different instances of the same `for_each` resource therefore collided, and all but the first were silently dropped.
+
+### Changes
+
+- `internal/refactoring/import_statement.go`
+  - Import statements are now grouped per configuration resource as `[]ImportStatement`.
+  - Multiple import blocks in the same module are retained.
+  - Parent-module imports still override child-module imports for the same resource.
+
+- `internal/terraform/context_plan.go`
+  - `findImportTargets` now expands every import statement in each resource group.
+
+- Tests added:
+  - `TestContext2Plan_importMultipleForEachInstances`
+  - `TestContext2Plan_importMultipleForEachBlocks`
+  - `TestFindImportStatements`
+
+### Verification
+
+```text
+go test ./internal/refactoring ./internal/terraform -count=1
+ok  	github.com/hashicorp/terraform/internal/refactoring
+ok  	github.com/hashicorp/terraform/internal/terraform
+```

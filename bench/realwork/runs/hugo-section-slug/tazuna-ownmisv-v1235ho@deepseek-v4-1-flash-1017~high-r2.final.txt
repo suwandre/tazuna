@@ -1,0 +1,15 @@
+Diff reviewed. Only failures in the full `./hugolib` run are the pre-existing network-dependent module/git tests (`CONNECT tunnel failed, response 403`); all slug/taxonomy/permalink tests pass.
+
+## Summary
+
+`slug` in front matter now applies to `section`, `taxonomy`, and `term` pages, translating the URL of that page and every page below it (the equivalent of renaming the directory).
+
+**Changes**
+- `hugolib/page__paths.go`: new `pathInfoWithSectionSlugs` builds the page's path with each ancestor branch page's slug substituted for its last path segment (including the page itself when it is a branch page), then re-parses it so the rest of the path logic works unchanged. `createTargetPathDescriptor` uses it for both `desc.Path` and `desc.Section`. Honours `disablePathToLower` (case preserved) and `uglyURLs`.
+- Docs: updated `content-management/urls.md` and `content-management/front-matter.md`, which previously stated slug didn't apply to these kinds, with an example.
+- Tests: `TestSectionSlug` (multilingual nested sections and descendant pages, including the issue's example) and `TestTaxonomyAndTermSlug` (taxonomy + term slugs, including a term without a slug beneath a translated taxonomy).
+
+**Verification**
+- `go test ./hugolib -run 'TestSectionSlug|TestTaxonomyAndTermSlug|TestCascade|TestTaxonomies|TestTerm|TestPermalinks|TestPagePaths'` — pass
+- `go test ./resources/page/...` — pass
+- `gofmt`/`go vet ./hugolib` — clean

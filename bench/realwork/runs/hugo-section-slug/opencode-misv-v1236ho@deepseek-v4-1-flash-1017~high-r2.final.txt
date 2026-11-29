@@ -1,0 +1,24 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+
+- Section slugs now affect the section URL and all descendant page/section URLs.
+- Taxonomy slugs apply to their term pages.
+- Term slugs override the term’s final URL segment.
+- Regular pages under a slugged section inherit the localized path prefix while keeping their own slug behavior.
+- `url` in front matter still takes precedence for the individual page.
+- Nested/missing intermediate section directories are preserved.
+- Updated documentation to remove the old limitation.
+- Added integration coverage for multilingual sections, nested sections, regular pages, taxonomies, and terms.
+
+### Tests
+
+Passed:
+
+```text
+go test ./resources/page -count=1
+go test ./hugolib -run 'TestSectionTaxonomyAndTermSlug|TestPermalinks|TestPageBundler|TestPublishMultilingualSectionCreation|TestCascade' -count=1
+go vet ./resources/page ./hugolib
+```
+
+The full `./hugolib` suite has unrelated failures in network-dependent Git module/GitInfo tests because outbound network access is blocked.

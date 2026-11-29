@@ -1,0 +1,12 @@
+Implemented round-trip preservation for parenthesized plain duration literals.
+
+- Added `Wrapped` to `NumberLiteral` and made its `String()` print parentheses.
+- Retained parenthesized literals in offset, range, and step positions via duration-expression wrappers, while keeping numeric offsets/ranges populated.
+- Preserved unary minus around wrapped literals, e.g. `foo offset -(5)` now round-trips as `foo offset -(5)`.
+- Updated printer preference so subquery `StepExpr` is printed instead of the equivalent numeric step.
+- Added printer test cases for all reported inputs and updated affected parse AST expectations.
+
+Verified with:
+- `go test ./promql/parser`
+- `go test ./promql`
+- `go test ./web/api/v1`

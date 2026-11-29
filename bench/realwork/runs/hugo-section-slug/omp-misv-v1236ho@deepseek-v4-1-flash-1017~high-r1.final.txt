@@ -1,0 +1,19 @@
+Implemented section/taxonomy/term slug support.
+
+**Changes**
+- `hugolib/page__paths.go`
+  - Added `withSectionSlugs`, which walks the current section ancestor chain and replaces each ancestor’s path element with its `slug` when set.
+  - Branch pages (`section`, `taxonomy`, `term`) now derive their target path from the slug-adjusted section path.
+  - Regular pages derive their target directory from the same slug-adjusted ancestor chain, so descendant URLs inherit ancestor section/taxonomy slugs.
+  - `url` front matter still overrides everything.
+- `resources/page/page_paths.go`
+  - Added `TargetPathDescriptor.SectionPath` and `PathDir`, used by `CreateTargetPaths`.
+  - Kept fallbacks to `Section`/`Path` for externally constructed descriptors.
+- `hugolib/section_slug_test.go`
+  - Covers multilingual sections, nested sections, descendant pages with and without their own slug, and taxonomy/term slugs.
+
+Example behavior now: Spanish section `help` with `slug: ayuda` and child `how-to-frob` with `slug: como-frobear` produces `/es/ayuda/como-frobear/`, including descendant page paths.
+
+**Verification**
+- `go test ./hugolib ./resources/page/... -run 'TestSectionSlug|TestPagePaths|TestPagePathDisablePathToLower|TestPermalink$|TestPermalinks|TestTaxonom|TestCascadeEditIssue12449|TestPageBundlerBasic|TestPageBundlerHome|TestBundleIndexInSubFolder' -count=1` — passed.
+- Full `hugolib` run passes except environment-dependent CI tests: `TestGitInfo*` / `TestModule*` (network/module downloads) and `TestRebuildVariationsAssetsPostCSSImport` (npm/PostCSS).
