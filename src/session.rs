@@ -1397,7 +1397,12 @@ impl Session {
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
             }
-            (Some("harness_interrupt"), _) => self.stopping = true,
+            (Some("harness_interrupt"), _) => {
+                self.stopping = true;
+                if e["tazuna_chat"] == true {
+                    self.chat_call = Flight::default();
+                }
+            }
             // a queued message the user's stop gave back to the box (live.rs stop): its line says so in its place, so the
             // blocks after it keep their places (design review 13)
             (Some("harness_unqueued"), _) => {
