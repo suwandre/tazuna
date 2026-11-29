@@ -364,6 +364,7 @@ pub fn serve(args: &[String]) -> Result<()> {
         mode,
         asked: 0,
         send_reasoning,
+        mistral: host(&url) == "api.mistral.ai",
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
         routes,
         plan,
@@ -504,6 +505,8 @@ struct Loop {
     /// Chat Completions: send each assistant turn's `reasoning_content` back. Off by default (some providers reject the
     /// field); switched on for the rest of the run when a provider refuses a call without it.
     send_reasoning: bool,
+    /// The route is Mistral's API: reasoning goes back as its thinking blocks (`mistral_blocks`).
+    mistral: bool,
     /// Responses API: send `prompt_cache_key` (the session id). On unless `TAZUNA_NO_CACHE_KEY` is set; switched off for
     /// the rest of the run when a provider refuses requests that carry it.
     cache_key: bool,
@@ -937,9 +940,29 @@ fn test_note(cmd: &str, out: &str, tree: impl FnOnce() -> Option<(u64, bool)>, g
 /// and znu), and over hugo, caddy and k6 (3 runs each, Fable judge) it ran -27% on hugo and about a quarter or more on the
 /// others, judge 2.33 vs 3.33 on hugo but level on caddy (8.00) and k6 (6.00); hidden tests 15/24 vs 13/24 on hugo, all
 /// passed on caddy and k6 either way (2026-11-11).
+/// On by default for DeepSeek on Mistral's API too (2026-11-29), as its thinking blocks (`mistral_blocks`): without it the
+/// model re-planned at every step of the 2026-11-28 round at high, 837 output tokens a call against 480-590 for OpenCode,
+/// OMP and pi (all three send it back), and took 52 minutes over the three tasks against pi's 38.
 fn reasoning_back(url: &str, model: &str) -> bool {
+    let deepseek = model.to_lowercase().contains("deepseek");
     std::env::var_os("TAZUNA_SEND_REASONING").is_some() || url.starts_with("https://api.deepseek.com")
-        || (url.starts_with("https://subrouter.ai") && model.to_lowercase().contains("deepseek"))
+        || (url.starts_with("https://subrouter.ai") && deepseek) || (host(url) == "api.mistral.ai" && deepseek)
+}
+
+/// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
+/// extra_forbidden) and takes the reasoning as a thinking block of the content, which reaches the model (2026-11-29: the
+/// prompt grew by its length, and a code word planted only there was recalled where the control never was).
+fn mistral_blocks(m: &Value) -> Value {
+    let mut m = m.clone();
+    let Some(r) = m.as_object_mut().and_then(|o| o.remove("reasoning_content")).filter(|r| r.as_str().is_some_and(|r| !r.is_empty())) else {
+        return m;
+    };
+    let mut blocks = vec![json!({"type": "thinking", "thinking": [{"type": "text", "text": r}]})];
+    if let Some(text) = m["content"].as_str().filter(|t| !t.is_empty()) {
+        blocks.push(json!({"type": "text", "text": text}));
+    }
+    m["content"] = json!(blocks);
+    m
 }
 
 /// The end of a long reasoning step, kept in the history as visible text (0.0.97). Providers drop a model's earlier
@@ -982,6 +1005,7 @@ impl Loop {
                     self.msgs.retain(|m| m["type"] != "reasoning");
                     self.cache_key = std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none();
                     self.send_reasoning = reasoning_back(&url, &self.model);
+                    self.mistral = host(&url) == "api.mistral.ai";
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
                     (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("now {url}: {why}"),
@@ -1001,6 +1025,9 @@ impl Loop {
         // every assistant turn carries the field then, empty where the model gave no reasoning: SubRouter's DeepSeek refused
         // a history where some turns lacked it ("Return reasoning_content from every previous assistant message when
         // using tools", 2026-11-13; every run of a round ended on it at about 25 turns)
+        if self.send_reasoning && self.mistral {
+            return json!(self.msgs.iter().map(mistral_blocks).collect::<Vec<_>>());
+        }
         if self.send_reasoning {
             return json!(self.msgs.iter().map(|m| if m["role"] == "assistant" && m.get("reasoning_content").is_none() {
                 let mut m = m.clone();
@@ -2005,6 +2032,7 @@ session: format!("explore-{}", std::process::id()),
         mode: "explore".into(),
         asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: crate::models::on_plan(&url, &key_env),
@@ -3309,6 +3337,7 @@ mod tests {
                 mode: "bypassPermissions".into(),
                 asked: 0,
                 send_reasoning: false,
+                mistral: false,
                 cache_key: true,
                 routes: VecDeque::new(),
                 plan: false,
@@ -3390,6 +3419,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::from([("https://b.example/v1".to_string(), "k".to_string())]),
             plan: false,
@@ -3445,6 +3475,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::new(),
             plan: false,
@@ -3497,6 +3528,7 @@ session: "s1".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::new(),
             plan: false,
@@ -3553,6 +3585,7 @@ session: "s1".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -3620,6 +3653,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -3641,6 +3675,21 @@ session: "s".into(),
                 "once sent, every assistant turn carries the field (empty where there was none)");
         std::fs::remove_dir_all(&dir).ok();
     }
+    #[test]
+    fn mistral_gets_deepseeks_reasoning_back_as_thinking_blocks() {
+        use super::{mistral_blocks, reasoning_back};
+        assert!(reasoning_back("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017") && !reasoning_back("https://api.mistral.ai/v1", "mistral-medium-3"));
+        let call = json!([{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]);
+        let m = mistral_blocks(&json!({"role": "assistant", "content": "", "reasoning_content": "plan: read a", "tool_calls": call}));
+        assert_eq!(m, json!({"role": "assistant", "content": [{"type": "thinking", "thinking": [{"type": "text", "text": "plan: read a"}]}], "tool_calls": call}),
+                   "no reasoning_content (Mistral answers 422), no empty text block");
+        let m = mistral_blocks(&json!({"role": "assistant", "content": "done", "reasoning_content": "checked"}));
+        assert_eq!(m["content"][1], json!({"type": "text", "text": "done"}));
+        let plain = json!({"role": "assistant", "content": "no reasoning", "reasoning_content": ""});
+        assert_eq!(mistral_blocks(&plain), json!({"role": "assistant", "content": "no reasoning"}), "an empty one is dropped, the text stays a string");
+        assert_eq!(mistral_blocks(&json!({"role": "tool", "content": "x"})), json!({"role": "tool", "content": "x"}));
+    }
+
     #[test]
     fn a_long_reasoning_step_leaves_its_end_as_a_note() {
         use super::kept_reasoning;
@@ -3698,6 +3747,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: true,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::new(),
             plan: false,
@@ -3806,6 +3856,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -3899,6 +3950,7 @@ session: "s".into(),
                 mode: "bypassPermissions".into(),
                 asked: 0,
                 send_reasoning: false,
+                mistral: false,
                 cache_key: true,
                 routes: VecDeque::new(),
                 plan: false,
@@ -4546,6 +4598,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -4605,6 +4658,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -4725,6 +4779,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -4779,6 +4834,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -4854,6 +4910,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::new(),
             plan: true,
@@ -4912,6 +4969,7 @@ session: "s".into(),
             mode: mode.into(),
             asked: 0,
         send_reasoning: false,
+        mistral: false,
         cache_key: true,
         routes: VecDeque::new(),
         plan: false,
@@ -5174,6 +5232,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            mistral: false,
             cache_key: true,
             routes: VecDeque::new(),
             plan: false,
