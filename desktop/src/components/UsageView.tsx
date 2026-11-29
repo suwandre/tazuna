@@ -264,7 +264,7 @@ function RightNow({ acc, limits, balance, claude }: { acc: Accounts | null | und
   const unread = credits.filter((c) => !c.left);
   // the true state of Claude: not installed, or not signed in (it said "not logged in to a subscription" with no claude at all)
   const why = claude?.claude === null ? "Claude Code isn't installed" : claude?.claude_login === false ? "Claude isn't signed in" : "no plan has reported its use yet";
-  if (!plan.length && !credits.length && !acc?.omniroute.length) return <div className="px-3.5 py-2.5 text-[12.5px] text-muted">Nothing to read yet: {why}, and no provider key is set.</div>;
+  if (!plan.length && !credits.length && !acc?.omniroute.length) return <div className="px-3.5 py-2.5 text-[12.5px] text-muted">Nothing to read yet: {why}, and no readable provider balance is set up.</div>;
   return <>
     {/* each account a group under its heading, as OmniRoute's (until desktop 0.1.82 "Claude plan" and "credit" under every row) */}
     {plan.length > 0 && <div className={groupHead}><span className="font-medium text-ink-2">Claude plan</span></div>}
