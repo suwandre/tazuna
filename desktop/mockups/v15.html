@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tazuna v15: subagents</title>
+<!-- v15 (2026-11-30), built from v14.html and the app as of desktop 0.1.144. A proposal for how the window shows Claude's
+     subagents (the Task / Agent tool, foreground and background); nothing here is built. Not the app.
+
+     Drawn as the base, no switch (the app as it is today): the window's top row, the sidebar, the sheet's header (the folder
+     and its branch chip, S1-a of v14), the transcript, the composer with its pills and numbers strip, the work panel with its
+     tabs (Work, Terminal), the status bar. A project conversation on Opus 5.5 (the Claude plan) that asked five subagents.
+
+     Every element comes from what the core already gets (system/task_started, task_progress, task_updated,
+     task_notification; a foreground subagent's own messages; its transcript on disk, subagents/agent-<id>.jsonl):
+       title = task_started.description; type = subagent_type; live step = the newest task_progress.description;
+       tokens = usage.total_tokens (its whole context, as the app says it today); tools = usage.tool_uses; time =
+       usage.duration_ms, then the notification's; result = task_notification.summary (and the Agent call's result);
+       status = completed / failed / stopped; the model and the cost = its transcript's assistant messages (model, usage),
+       priced at list prices like claude's own rows (the receipt says so); step times = when each task_progress came.
+
+     Decided, no switch:
+     A. The avatar carries the state everywhere it shows (pill, popover, tab, detail, transcript): it moves while the
+        subagent works; a badge when it ends (check: done, cross: failed, square: stopped by you).
+     B. History. A subagent never disappears: ended ones stay in the Subagents tab (running first, then ended, newest
+        first) and in the transcript where they were asked; the pill shows while any runs and stays, with what ended, until
+        the next message is sent. Its words: "2 running", the newest live step, "3 done", "1 failed" (bad), "1 stopped".
+     C. The Subagents tab beside Work and Terminal (one width for every tab, a live dot on it while one runs out of sight).
+        Each row: avatar, title, Stop (running) or its age; the live step or the result's first line; type, time, tokens,
+        tools. A click opens its detail in the same tab (Back returns to the list).
+     D. The detail: title, type and model; the prompt (two lines, a click shows it whole); while it runs the live trail of
+        steps (from task_progress, with times from its start) and Stop; once ended "Worked 3 min 2 s" folds the trail and
+        the result follows as markdown; its receipt line under it ($ so far while it runs, in muted as the Live stats are),
+        which unfolds to the slip; Open full transcript (today's subagent sheet beside the conversation, now complete from
+        its transcript on disk).
+     E. In the transcript: a foreground subagent is a row in its reply's steps (avatar, title, live step, time, Watch);
+        a background one is a row under the answer that started it, in a hairline card (it outlives the fold), which turns
+        into its done row (result's first line, time, Open). Its launch in the fold is a quiet "Started … in the
+        background" step, so the live row shows once. When background subagents end and claude goes on by itself, a quiet
+        divider says so ("2 subagents ended"). Today's "Subagent in the background" row over the box goes.
+
+     Switches (the panel at the bottom right):
+     S1, where the pill stands: a, centred above the composer (in the flow, nothing covered); b, at the right end of the
+        composer's numbers strip (the strip drops its own parts first, by its rule, then the live step).
+     S2, the avatar: a, Paper hand (the 手 mark's negative: ink strokes on a paper tile with a hairline; it writes its
+        strokes in stroke order, in `live`, while it works); b, Type glyph (a round tile with a Lucide glyph for its type:
+        Explore a telescope, general-purpose a wrench, a custom agent its own (reviewer: glasses), a live arc going round
+        while it works); c, Status ring (no avatar: a spinner, then a filled check, cross or square).
+     S3, the trail: a, every step (each task_progress, its time from the start); b, grouped by tool (consecutive steps of
+        one tool as one row: "Read 4 files" with their names under it; the order stays).
+     S4, a click on the pill: a, the popover (each subagent: avatar, title, time, live step or result's first line, Stop on
+        running ones; "All subagents" opens the tab); b, straight to the Subagents tab.
+
+     Where the data stops short (said in the report too): the model and the cost are not in the task events; both come from
+     its transcript on disk (read as the subagent sheet reads it today, every 1.5 s while it runs), and the cost is at list
+     prices, an estimate in muted while it runs. "Stopped by you" only where tazuna sent the stop (core.taskStopIn); a stop
+     from claude itself says "Stopped". A step's time is when its task_progress came, not when its tool started. The pill's
+     newest live step is the latest task_progress among the running ones.
+
+     A link opens a state: v15.html#theme=light&w=1440&moment=bg&tab=subs&open=e2e (shot=1: the window alone at its real size,
+     for screenshots; motion stands still at a frame that reads as working). -->
+<style>
+@font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Source Serif 4"; src: url("../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; }
+/* DESIGN.md's tokens (desktop/src/styles.css), accent Ai */
+:root {
+  --main:#fbfaf7; --card:#fffefb; --field:#efebe3; --hover:#e7e3db; --sidebar:#f3f0e9;
+  --ink:#23221e; --ink-2:#3f3c35; --muted:#5b574f; --faint:#69655d; --line:#e3ded3; --line-soft:#ece8df; --line-strong:#d8d2c5;
+  --accent:#1d5f86; --accent-ink:#174b6b; --accent-soft:#e7eced; --selected:#e0e7e9; --on-accent:#ffffff; --live:#1d5f86; --live-ink:#174b6b; --live-soft:#e7eced;
+  --ok:#347045; --bad:#aa4236; --warn:#8c5811; --desk:#efebe3; --search:var(--main); --scrim:#1d1b1640;
+  --sheet:0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d; --composer:0 1px 2px #2321190d, 0 4px 14px #23211908;
+  --pop:0 2px 6px #2321190f, 0 14px 36px #23211924; --pop-fill:var(--card);
+  /* new: the glyph on a result badge (a check on ok, a cross on bad) */
+  --on-badge:#ffffff;
+  --ui:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; --mono:"Geist Mono", ui-monospace, monospace; --prose:"Source Serif 4", Georgia, serif;
+}
+.dark {
+  --main:#211f1b; --card:#282622; --field:#302e29; --hover:#37342e; --sidebar:#151411;
+  --ink:#ece8df; --ink-2:#d2cdc2; --muted:#afaa9e; --faint:#a29d95; --line:#35322c; --line-soft:#2b2925; --line-strong:#423e37;
+  --accent:#7fb0d0; --accent-ink:#a3c8e0; --accent-soft:#2a2e2d; --selected:#303638; --on-accent:#0e1820; --live:#7fb0d0; --live-ink:#a3c8e0; --live-soft:#2a2e2d;
+  --ok:#7cc08f; --bad:#e08b7f; --warn:#e0b46a; --desk:#121110; --search:color-mix(in srgb, var(--field) 70%, var(--desk)); --scrim:#0000008c;
+  --sheet:0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066; --composer:none;
+  --pop:0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --pop-fill:#2e2c27;
+  --on-badge:#16140f;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { font: 13.5px/1.5 var(--ui); color: var(--ink); background: #0d0d0c; overflow: hidden; -webkit-font-smoothing: antialiased; }
+body.light { background: #d9d5cc; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: default; text-align: left; }
+.faint { color: var(--faint); } .muted { color: var(--muted); } .ok { color: var(--ok); } .bad { color: var(--bad); } .num { font-variant-numeric: tabular-nums; }
+.hair { display: inline-block; width: 1px; height: .85em; background: var(--line-strong); margin: 0 7px; flex: none; }
+kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; color: var(--faint); }
+.ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ico.s { width: 14px; height: 14px; } .ico.xs { width: 13px; height: 13px; } .ico.xxs { width: 12px; height: 12px; stroke-width: 1.75; }
+[data-act], [data-tab], [data-open] { cursor: pointer; }
+
+/* the stage: the window at its real size, scaled to the page beside the switch panel */
+.stage { position: fixed; inset: 0 352px 0 0; }
+body.pmin .stage, body.shot .stage { right: 0; }
+.frame { position: absolute; left: 50%; top: 50%; transform-origin: center; overflow: hidden; border-radius: 12px; box-shadow: 0 20px 60px #0007; background: var(--desk); }
+body.shot .frame { left: 0; top: 0; transform: none !important; border-radius: 0; box-shadow: none; }
+
+/* ---------- the window: paper on the desk ---------- */
+.win { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--desk); }
+.lights { position: absolute; left: 20.5px; top: 21.5px; z-index: 30; display: flex; gap: 10px; pointer-events: none; }
+.lights i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 .5px #0003; }
+.cols { flex: 1; min-height: 0; display: grid; }
+.side { padding: 0 10px; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.main { background: var(--main); display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; border-radius: 12px; box-shadow: var(--sheet); margin: 8px 8px 0 0; }
+.main > .clip { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.rail { padding: 14px 16px 16px 10px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; min-height: 0; --ring: var(--desk); }
+/* under 1372 px the panel opens over the conversation, on a sheet of its own (DESIGN.md, Layout) */
+.rail.over { position: absolute; right: 20px; top: 96px; bottom: 42px; z-index: 10; padding: 14px 16px; background: var(--pop-fill); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--pop); --ring: var(--pop-fill); }
+.rail.over .box { background: var(--main); }
+
+/* the mark: 手 in four strokes, paper on warm ink (components/Mark.tsx) */
+.mk { display: inline-grid; place-items: center; border-radius: 22%; background: linear-gradient(#2a2824, #1d1c19); color: #ece8df; flex: none; }
+.dark .mk { box-shadow: inset 0 0 0 1px #ffffff29; }
+.mk svg { display: block; }
+.mk .gd { opacity: .2; }
+.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+/* the stroke order (styles.css .tz-mark-write) */
+.write .st > path { animation: tz-mark-crown 2.8s ease-out infinite; }
+.write .st > path:nth-child(2) { animation-name: tz-mark-first; }
+.write .st > path:nth-child(3) { animation-name: tz-mark-second; }
+.write .st > path:nth-child(4) { animation-name: tz-mark-hook; }
+@keyframes tz-mark-crown { 0% { clip-path: inset(0 100% 0 0) fill-box; } 12%, 100% { clip-path: inset(0) fill-box; } }
+@keyframes tz-mark-first { 0%, 9% { clip-path: inset(0 100% 0 0) fill-box; } 21%, 100% { clip-path: inset(0) fill-box; } }
+@keyframes tz-mark-second { 0%, 18% { clip-path: inset(0 100% 0 0) fill-box; } 30%, 100% { clip-path: inset(0) fill-box; } }
+@keyframes tz-mark-hook { 0%, 27% { clip-path: inset(0 0 100% 0) fill-box; } 39%, 100% { clip-path: inset(0) fill-box; } }
+/* the shimmers: a running step's words (tz-live) and the reply's live status (tz-shimmer) */
+.tz-live { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s linear infinite; }
+@keyframes tz-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.tz-shimmer { background: linear-gradient(90deg, var(--muted) 40%, var(--live-ink) 50%, var(--muted) 60%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-shimmer 1.8s linear infinite; }
+@keyframes tz-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+/* reduced motion: the strokes stand written whole, the shimmers are plain words, a spinner turns slower (DESIGN.md, Motion) */
+@media (prefers-reduced-motion: reduce) { .write .st > path { animation: none; } .write .gd { display: none; } .tz-live, .tz-shimmer { animation: none; background: none; color: inherit; } .spin, .av.running::after { animation-duration: 2.4s; } }
+/* screenshots: motion stands still, at a frame that still reads as working (two strokes written, a shimmer at rest) */
+body.shot .spin, body.shot .av.running::after, body.shot .av.rg.running { animation: none; }
+body.shot .write .st > path { animation: none; }
+body.shot .write .st > path:nth-child(n+3) { opacity: 0; }
+body.shot .tz-live, body.shot .tz-shimmer { animation: none; background: none; color: var(--muted); -webkit-background-clip: border-box; background-clip: border-box; }
+body.shot .tz-shimmer { color: var(--live-ink); }
+
+/* sidebar */
+.brand { height: 48px; margin-bottom: 6px; padding: 8px 0 0 82px; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; letter-spacing: -.01em; flex: none; }
+.search { display: flex; align-items: center; gap: 8px; height: 37px; margin-bottom: 4px; border: 1px solid var(--line); background: var(--search); border-radius: 7px; padding: 0 9px; color: var(--muted); flex: none; }
+.search kbd { margin-left: auto; }
+.act { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 9px; border-radius: 7px; color: var(--ink); flex: none; }
+.list { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; padding-bottom: 18px; }
+.grp { display: flex; justify-content: space-between; padding: 14px 9px 4px; font-size: 11.5px; font-weight: 500; color: var(--faint); flex: none; }
+.srow { display: block; padding: 5px 9px; border-radius: 7px; color: var(--ink-2); flex: none; }
+.srow.on { background: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.srow .t { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow .s { display: flex; gap: 8px; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.srow .s .age { margin-left: auto; font-variant-numeric: tabular-nums; }
+.prow { position: relative; display: flex; align-items: center; border-radius: 7px; color: var(--ink-2); flex: none; }
+.prow .chev { padding: 4px; border-radius: 4px; color: var(--faint); display: grid; }
+.prow .chev.open .ico { transform: rotate(90deg); }
+.prow .pn { flex: 1; min-width: 0; padding: 6px 9px 6px 4px; border-radius: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { display: flex; align-items: center; gap: 8px; padding: 6px 9px 6px 28px; border-radius: 7px; color: var(--ink-2); white-space: nowrap; flex: none; }
+.sub i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+.sub span { overflow: hidden; text-overflow: ellipsis; }
+.settings { border-top: 1px solid var(--line); padding: 6px 0 14px; flex: none; } .settings .act { color: var(--muted); }
+
+/* the sheet's header */
+.head { flex: none; height: 41px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 28px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; min-width: 0; font-weight: 500; position: relative; }
+.ttl { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.fulltl { font-size: 12px; font-weight: 400; color: var(--faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 10 auto; }
+.place { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 5px 0 6px; margin-left: -6px; border-radius: 6px; color: var(--muted); flex: none; }
+.place > .ico.s { color: var(--faint); }
+.place .dn { color: var(--faint); margin-left: -1px; }
+.bchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: 400; color: var(--ink-2); flex: none; }
+.bchip .ico { color: var(--faint); }
+.hb { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.hb .i { min-width: 28px; height: 28px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; color: var(--muted); }
+.hb .i.on { background: var(--field); color: var(--ink); }
+.hb .i b { font-size: 12px; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* the transcript */
+.scrollw { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.scroll { flex: 1; overflow-y: auto; min-height: 0; scrollbar-width: none; }
+.scroll::-webkit-scrollbar { display: none; }
+.edge { position: absolute; left: 0; right: 0; pointer-events: none; z-index: 2; }
+.edge.t { top: 0; height: 26px; background: linear-gradient(var(--main), transparent); } .edge.b { bottom: 0; height: 34px; background: linear-gradient(transparent, var(--main)); }
+.doc { max-width: 756px; margin: 0 auto; padding: 28px 28px 36px; --ring: var(--main); }
+.you { display: inline-block; max-width: 85%; background: var(--field); border-radius: 10px; padding: 9px 14px; color: var(--ink); line-height: 22px; }
+.fold { margin: 22px 0 10px -6px; display: inline-flex; align-items: center; max-width: 100%; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.fold > .ico.xs { margin-right: 6px; flex: none; } .fold .open { transform: rotate(90deg); }
+.fold .mk { margin-right: 6px; }
+.fold .cnt, .dfold .cnt { white-space: nowrap; } .fold .cnt .hair, .dfold .cnt .hair { vertical-align: -1px; }
+.fold .cnt { color: var(--faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fold .tk { color: var(--faint); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.fsteps { margin: -4px 0 12px 5px; padding-left: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.step { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); min-height: 22px; white-space: nowrap; min-width: 0; }
+.step .tg { font: 11.5px var(--mono); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.step .tm { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+.said { font-size: 12.5px; line-height: 1.55; color: var(--muted); padding: 2px 0; }
+.prose { font: 15.5px/1.62 var(--prose); color: var(--ink); }
+.prose p { margin: 0 0 10px; }
+.prose code, .rprose code { font: 12.5px var(--mono); background: var(--field); padding: 1px 4px; border-radius: 4px; }
+.cc { border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 12px 0 9px; --ring: var(--card); }
+.cc .f { display: flex; align-items: center; gap: 8px; height: 41px; padding: 0 12px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.cc .f .ico { color: var(--faint); } .cc .f .p { font: 12.5px var(--mono); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cc .f .n { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; display: flex; gap: 6px; flex: none; }
+.cc .ft { display: flex; align-items: center; gap: 8px; height: 41px; padding: 0 12px; font-size: 12.5px; color: var(--muted); }
+.cc .ft .btn:first-of-type { margin-left: auto; }
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); border-radius: 7px; height: 26px; padding: 0 9px; font-size: 12.5px; color: var(--ink); background: var(--card); flex: none; white-space: nowrap; }
+.btn .ico { color: var(--muted); }
+.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
+.stopsq { width: 9px; height: 9px; border-radius: 1.5px; background: currentColor; flex: none; }
+.rline { display: inline-flex; align-items: center; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; padding: 1px 6px; margin-left: -6px; border-radius: 6px; white-space: nowrap; max-width: calc(100% + 6px); overflow: hidden; }
+.rline b { font-weight: 500; color: var(--muted); } .rline .ro, .rline .rt { display: inline-flex; align-items: center; } .rline > .ico.xs { margin-right: 6px; } .rline .q { margin-left: 4px; }
+.rline .open { transform: rotate(90deg); }
+.sbody .rline { margin-top: 4px; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 26px 0 4px; font-size: 12px; color: var(--faint); }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line-soft); }
+
+/* E: a subagent in the transcript: a row of its reply's steps (foreground) or under the answer (background, in a card) */
+.sa { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12.5px; color: var(--muted); white-space: nowrap; min-width: 0; }
+.sa .t { color: var(--ink); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.sa .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.sa .tm { margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+.sa .go { color: var(--accent-ink); font-size: 12px; padding: 1px 6px; border-radius: 5px; flex: none; }
+.fsteps .sa .tm { margin-left: 0; padding-left: 0; }
+.bgcard { border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 12px 0 9px; --ring: var(--card); }
+.bgcard .sa { height: 40px; padding: 0 8px 0 12px; }
+.bgcard .sa + .sa { border-top: 1px solid var(--line-soft); }
+.wp-path { font: 11.5px var(--mono); color: var(--ink-2); }
+.wp-path .fd { color: var(--faint); }
+
+/* the composer: pills with icons, no fill; the numbers strip as its footer (Stats.tsx ConvNumbers) */
+.foot { flex: none; padding: 10px 28px 22px; position: relative; }
+.composer { max-width: 700px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); padding: 12px 12px 8px 16px; box-shadow: var(--composer); white-space: nowrap; position: relative; --ring: var(--card); }
+.composer .ph { color: var(--faint); line-height: 22px; padding: 1px 0 13px; overflow: hidden; text-overflow: ellipsis; }
+.pills { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 25px; border: 1px solid transparent; border-radius: 999px; padding: 0 8px; font-size: 12px; color: var(--ink-2); white-space: nowrap; flex: none; }
+.pill:first-child { margin-left: -9px; }
+.pill .ico.s { color: var(--muted); } .pill .dn { width: 13px; height: 13px; color: var(--faint); margin-left: -1px; } .pill .lvl { color: var(--faint); display: inline-flex; align-items: center; }
+.clipb { width: 28px; height: 28px; display: grid; place-items: center; color: var(--faint); flex: none; }
+.send { margin-left: auto; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); background: var(--field); display: grid; place-items: center; color: var(--faint); flex: none; }
+.send.stop { background: var(--ink); border-color: var(--ink); color: var(--main); }
+.mrow { display: flex; align-items: center; height: 32px; padding: 0 5px 0 9px; font-size: 12.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; }
+.composer > .mrow.strip { margin: 8px -12px -8px -16px; border-top: 1px solid var(--line); border-radius: 0 0 11px 11px; background: color-mix(in srgb, var(--field) 40%, var(--card)); --ring: color-mix(in srgb, var(--field) 40%, var(--card)); }
+.mseg { display: flex; align-items: center; min-width: 0; flex: none; }
+.mseg + .mseg::before { content: ""; width: 1px; height: 14px; background: var(--line); margin: 0 3px; flex: none; }
+.mp { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border-radius: 6px; color: var(--muted); min-width: 0; }
+.mp .ico.s { color: var(--faint); }
+.mp .v { color: var(--ink); font-weight: 500; } .mp .w { margin-left: -2px; }
+.mbar { width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); overflow: hidden; flex: none; }
+.mbar i { display: block; height: 100%; background: var(--live); border-radius: 3px; }
+/* S1-b: the subagents at the strip's right end */
+.mseg.subs { margin-left: auto; flex: 0 1 auto; }
+.mseg.subs::before { display: none; }
+.mseg.subs .mp { gap: 7px; }
+.mseg.subs .mp.on, .mseg.subs .mp:hover { background: var(--hover); }
+.mseg.subs .lv { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* the status bar */
+.sbar { height: 28px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 14px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sbar .l { display: flex; align-items: center; gap: 6px; } .sbar .sp { flex: 1; }
+.sbar b { font-weight: 500; color: var(--ink); }
+.sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); display: inline-block; margin-right: 1px; }
+.smeter { width: 30px; height: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; display: inline-block; }
+.smeter i { display: block; height: 100%; }
+
+/* the work panel: sections apart by a rule, on the desk */
+.sec { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.sec:last-child { border-bottom: 0; }
+.sec h4 { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: var(--ink); min-height: 28px; margin-bottom: 4px; }
+.sec h4 .ico { color: var(--muted); }
+.sec h4 .n { margin-left: auto; font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; display: flex; gap: 5px; }
+.sec .fr { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; color: var(--ink); }
+.sec .fr .d { color: var(--faint); } .sec .fr .n { font-variant-numeric: tabular-nums; display: flex; gap: 5px; font-size: 12px; }
+.sec .note { font-size: 12.5px; color: var(--muted); padding: 2px 0; }
+.sec .cmd { font: 11.5px/1.45 var(--mono); color: var(--faint); margin-bottom: 4px; }
+.sec .brn { font: 12px var(--mono); color: var(--muted); margin-bottom: 4px; }
+.sec .btn { margin-top: 8px; }
+.seg { display: inline-flex; background: var(--field); border-radius: 7px; padding: 2px; font-weight: 400; flex: none; max-width: 100%; }
+.seg span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 5px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.seg span.on { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong); }
+.seg span .ico.s { color: inherit; }
+.sec h4 .seg { margin-left: auto; }
+.ldot { width: 6px; height: 6px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); flex: none; display: inline-block; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.box { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 9px 11px; }
+.box .l { font-size: 11.5px; color: var(--faint); } .box .v { font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.box .s { font-size: 11.5px; color: var(--muted); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 6px; border-radius: 3px; background: var(--field); overflow: hidden; margin-top: 7px; } .bar i { display: block; height: 100%; background: var(--live); border-radius: 3px; }
+.ptabs { display: flex; align-items: center; gap: 8px; min-height: 28px; flex: none; }
+.tempty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); font-size: 12.5px; }
+
+/* ---------- A: the avatar ---------- */
+.av { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--s); height: var(--s); }
+.av svg.hm { width: 100%; height: 100%; display: block; fill: currentColor; }
+/* S2-a, paper hand: the mark's negative, ink on paper; writes in live while it works */
+.av.a { border-radius: 24%; background: var(--card); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink-2); }
+.av.a.running { color: var(--live); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 45%, var(--line-strong)); }
+.av.a .gd { opacity: .22; }
+/* S2-b, type glyph: a round tile, a live arc going round while it works */
+.av.b { border-radius: 50%; background: var(--field); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.av.b > .ico { width: 58%; height: 58%; stroke-width: 1.6; }
+.av.b.running { color: var(--live-ink); }
+.av.b.running::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid transparent; border-top-color: var(--live); border-right-color: var(--live); animation: spin 1s linear infinite; }
+/* S2-c, status ring: no avatar, the state itself */
+.av.c { border-radius: 50%; }
+.av.c.running { box-shadow: inset 0 0 0 1.75px var(--line-strong); }
+.av.c.running::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.75px solid transparent; border-top-color: var(--live); animation: spin .9s linear infinite; }
+.av.c.done { background: var(--ok); color: var(--on-badge); } .av.c.failed { background: var(--bad); color: var(--on-badge); }
+.av.c.stopped { box-shadow: inset 0 0 0 1.5px var(--faint); color: var(--faint); }
+.av.c > .ico { width: 62%; height: 62%; stroke-width: 2.6; }
+.av.c > .sqi { width: 34%; height: 34%; border-radius: 1px; background: currentColor; }
+/* the badge when it ends: check, cross, square (stopped by you) */
+.bdg { position: absolute; right: -2.5px; bottom: -2.5px; width: max(9px, calc(var(--s) * .48)); height: max(9px, calc(var(--s) * .48)); border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--ring, var(--main)); color: var(--on-badge); }
+.bdg.done { background: var(--ok); } .bdg.failed { background: var(--bad); } .bdg.stopped { background: var(--faint); }
+.bdg .ico { width: 72%; height: 72%; stroke-width: 3.2; }
+.bdg .sqi { width: 36%; height: 36%; border-radius: 1px; background: currentColor; }
+/* stacked: the newest on top, each cut out of the one under it */
+.stack { display: inline-flex; flex: none; }
+.stack .av + .av { margin-left: -5px; }
+.stack .av { box-shadow: 0 0 0 2px var(--ring), inset 0 0 0 1px var(--line-strong); }
+.stack .av.b { box-shadow: 0 0 0 2px var(--ring), inset 0 0 0 1px var(--line-strong); }
+.stack .av.c.done, .stack .av.c.failed { box-shadow: 0 0 0 2px var(--ring); }
+.stack .av.c.running { box-shadow: 0 0 0 2px var(--ring), inset 0 0 0 1.75px var(--line-strong); background: var(--ring); }
+.stack .av.c.stopped { box-shadow: 0 0 0 2px var(--ring), inset 0 0 0 1.5px var(--faint); background: var(--ring); }
+.stack .av.a.running { box-shadow: 0 0 0 2px var(--ring), inset 0 0 0 1px color-mix(in srgb, var(--live) 45%, var(--line-strong)); }
+
+/* ---------- B/S1-a: the pill centred above the composer ---------- */
+.spill-row { max-width: 700px; margin: 0 auto 8px; display: flex; justify-content: center; position: relative; }
+.spill { display: inline-flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px 0 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); font-size: 12.5px; color: var(--muted); white-space: nowrap; max-width: 100%; min-width: 0; font-variant-numeric: tabular-nums; --ring: var(--card); }
+.spill.on { border-color: var(--faint); }
+.spill .n { color: var(--ink); font-weight: 500; flex: none; }
+.spill .lv { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.spill .hair { margin: 0; }
+.spill .chev { color: var(--faint); flex: none; margin-left: -2px; }
+
+/* the popover (S4-a) */
+.spop { position: absolute; z-index: 40; width: 420px; max-width: calc(100vw - 40px); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--pop-fill); box-shadow: var(--pop); white-space: normal; --ring: var(--pop-fill); overflow: hidden; }
+.spop.a { bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); }
+.spop.b { bottom: calc(100% + 8px); right: -1px; }
+.spop .ph2 { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; font-size: 11.5px; font-weight: 500; color: var(--faint); }
+.spop .rows { max-height: 330px; overflow-y: auto; padding: 0 4px 4px; scrollbar-width: none; }
+.porw { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; }
+.porw.hov { background: var(--hover); }
+.porw .tx { flex: 1; min-width: 0; }
+.porw .l1 { display: flex; align-items: baseline; gap: 8px; }
+.porw .t { color: var(--ink); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.porw .r { margin-left: auto; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.porw .l2 { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.porw > .go { color: var(--faint); flex: none; }
+.spop .pfoot { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--ink); }
+.spop .pfoot .faint { margin-left: auto; font-variant-numeric: tabular-nums; }
+.spop .pfoot .ico { color: var(--faint); }
+
+/* ---------- C: the Subagents tab ---------- */
+.sbody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px; }
+.sbody::-webkit-scrollbar { display: none; }
+.sgrp { display: flex; justify-content: space-between; padding: 2px 8px 6px; font-size: 11.5px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.sgrp + .trw { margin-top: 0; }
+.trw + .sgrp { margin-top: 14px; }
+.trw { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 8px; }
+.trw.hov { background: var(--hover); --ring: var(--hover); }
+.trw > .av { margin-top: 1px; }
+.trw .tx { flex: 1; min-width: 0; }
+.trw .l1 { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.trw .t { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.trw .r { margin-left: auto; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+.trw .l2 { font-size: 12.5px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 1px; }
+.trw .l2.one { -webkit-line-clamp: 1; }
+.trw .l3 { display: flex; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; margin: 0 0 0 -13px; }
+.trw .l3w { overflow: hidden; margin-top: 3px; }
+.trw .l3 > span { white-space: nowrap; }
+.trw .l3 > span::before { content: ""; display: inline-block; width: 1px; height: .85em; background: var(--line-strong); margin: 0 6px; vertical-align: -1px; }
+.trw .btn.sm { height: 22px; margin: -1px 0 -1px auto; }
+
+/* ---------- D: the detail ---------- */
+.dhead { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-bottom: 12px; }
+.dhead .back { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 4px; margin-left: -4px; border-radius: 6px; color: var(--muted); font-size: 12.5px; }
+.dhead .sp { flex: 1; }
+.dtitle { display: flex; gap: 12px; align-items: flex-start; }
+.dtitle .tx { min-width: 0; }
+.dtitle .t { font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.35; letter-spacing: -.005em; }
+.dtitle .m { font-size: 12px; color: var(--faint); display: flex; align-items: center; margin-top: 2px; }
+.dtitle .m .hair { margin: 0 6px; }
+.dstat { display: flex; align-items: center; gap: 7px; margin: 12px 0 14px; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.dstat .faint { white-space: nowrap; }
+.dsec { border-top: 1px solid var(--line); padding: 10px 0 12px; }
+.dlbl { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: var(--faint); margin-bottom: 6px; min-height: 20px; }
+.dlbl .r { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.dlbl .ico { transition: transform .15s; } .dlbl .open { transform: rotate(90deg); }
+.prm { background: var(--field); border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.prm.clamp > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dfold { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin-left: -6px; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.dfold .cnt { color: var(--faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; white-space: nowrap; }
+.dfold .open { transform: rotate(90deg); }
+.trail { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
+.dfold + .trail { margin: 6px 0 0 5px; padding-left: 12px; border-left: 1px solid var(--line); }
+.trow { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 2px 0; min-width: 0; }
+.trow > .ico { margin-top: 2.5px; color: var(--faint); }
+.trow .d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .d { display: flex; align-items: baseline; gap: 4px; }
+.trow .d > .wp-path { display: inline-flex; min-width: 0; }
+.trow .d .fd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; min-width: 0; }
+.trow .d .fd > span { direction: ltr; unicode-bidi: isolate; }
+.trow .d .nm { flex: none; }
+.trow .d > .tx2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.trow.grp .d { display: block; }
+.trow .names { display: block; font-size: 12px; color: var(--faint); white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.trow .names.files { font: 11.5px/1.55 var(--mono); }
+.trow.grp .d { white-space: normal; }
+.trow .tm { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; margin-top: 1px; }
+.trow.live > .ico { color: var(--live); }
+.rprose { font: 14.5px/1.6 var(--prose); color: var(--ink); }
+.rprose p { margin: 0 0 9px; } .rprose ul, .rprose ol { margin: 0 0 9px 20px; } .rprose li { margin: 2px 0; }
+.rprose code { font-size: 12px; }
+.errline { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--ink); line-height: 1.5; }
+.errline .ico { color: var(--bad); margin-top: 2px; }
+.dfoot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+/* the receipt: its line, and the slip it unfolds to (Receipt.tsx Slip, .tz-slip) */
+.slipw { margin-top: 8px; filter: drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 1px 1.5px #2321191f); }
+.slip { background: var(--card); padding: 12px 16px 21px; border-radius: 6px 6px 0 0; line-height: 1.5; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums;
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+.slip .sh { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--faint); margin-bottom: 6px; }
+.slip .sh > span:first-child { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--ink); min-width: 0; }
+.slip .sum { display: flex; justify-content: space-between; gap: 16px; padding: 1px 0; }
+.slip .sum.q { color: var(--faint); } .slip .sum b { font-weight: 600; color: var(--ink); }
+.slip .rule { margin: 9px 0 7px; border-top: 1px dashed var(--line-strong); }
+.slip .nt { font-size: 11.5px; color: var(--faint); padding-top: 1px; }
+.est { color: var(--muted) !important; }
+
+/* the switch panel */
+.proto { position: fixed; right: 14px; bottom: 14px; z-index: 50; width: 326px; max-height: calc(100vh - 28px); overflow: auto; background: #111; color: #eee; border-radius: 12px; padding: 12px; font: 12px/1.45 system-ui, sans-serif; box-shadow: 0 10px 30px #0008; }
+body.shot .proto { display: none; }
+.proto h3 { font-size: 12.5px; font-weight: 600; margin-bottom: 4px; color: #fff; padding-right: 20px; }
+.proto b { display: block; font-size: 10.5px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em; margin: 10px 0 4px; font-weight: 600; }
+.proto .opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.proto button { background: #2a2a2a; color: #ddd; border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+.proto button.on { background: #3f7fa8; color: #fff; }
+.proto .min { position: absolute; right: 12px; top: 9px; color: #888; cursor: pointer; }
+.proto.small > :not(.min):not(h3) { display: none; }
+.proto .note { color: #aaa; margin-top: 10px; font-size: 11.5px; }
+</style>
+</head>
+<body class="dark">
+<div class="stage"><div class="frame" id="frame"></div></div>
+<div class="proto" id="proto"></div>
+<script>
+// ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// moment: fg (a reply running with two foreground subagents), bg (the reply ended, two in the background), stopped (one of
+// them stopped by you), done (all ended; claude went on by itself). place: S1 a/b; av: S2 a/b/c; trail: S3 a/b; click: S4
+// pop/tab. tab: work, term, subs, shut; open: a subagent's detail in the tab ("" the list); pop: the popover open;
+// prompt, steps, slip: the detail's prompt whole, an ended one's trail unfolded, its receipt's slip; fold: the reply's steps.
+const S = { theme: "dark", w: "1440", moment: "bg", place: "a", av: "a", trail: "a", click: "pop", tab: "subs", open: "", pop: false,
+  prompt: false, steps: false, slip: false, fold: false, hov: false, pw: "440", shot: false };
+
+// ── icons (Lucide paths) ──────────────────────────────────────────────────────────────────────────────────────────────
+const IP = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', plus: '<path d="M5 12h14M12 5v14"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+  gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  msgs: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  down: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', left: '<path d="m15 18-6-6 6-6"/>', up2: '<path d="m18 15-6-6-6 6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  pr: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+  database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  terminal: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
+  // new
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  telescope: '<path d="m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44"/><path d="m13.56 11.747 4.332-.924"/><path d="m16 21-3.105-6.21"/><path d="M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z"/><path d="m6.158 8.633 1.114 4.456"/><path d="m8 21 3.105-6.21"/><circle cx="12" cy="13" r="2"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  glasses: '<circle cx="6" cy="15" r="4"/><circle cx="18" cy="15" r="4"/><path d="M14 15a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M2.5 13 5 7c.7-1.3 1.4-2 3-2"/><path d="M21.5 13 19 7c-.7-1.3-1.5-2-3-2"/>',
+  folderSearch: '<path d="M10.7 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v4.1"/><path d="m21 21-1.9-1.9"/><circle cx="17" cy="17" r="3"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  scroll: '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+  fwd: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+};
+const ic = (n, c = "", style = "") => `<svg class="ico ${c}" viewBox="0 0 24 24" style="${style}">${IP[n]}</svg>`;
+const STROKES = ["M5 5h3V4h3v1H8v1H5z", "M5 7h3v1H5z", "M4 9h4v1H4z", "M9 6h1v6H6v-1h3z"].map((d) => `<path d="${d}"/>`).join("");
+const markSvg = (write) => `<svg class="hm" viewBox="1.5 1.5 13 13" fill="currentColor"><g transform="translate(0.5 0)">${write ? `<g class="gd">${STROKES}</g>` : ""}<g class="st">${STROKES}</g></g></svg>`;
+const mark = (size, write = false) => `<span class="mk ${write ? "write" : ""}" style="width:${size}px;height:${size}px"><svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="currentColor"><g transform="translate(0.5 0)">${write ? `<g class="gd">${STROKES}</g>` : ""}<g class="st">${STROKES}</g></g></svg></span>`;
+const hair = '<span class="hair"></span>';
+const stopSq = '<span class="stopsq"></span>';
+// DESIGN.md's numbers: "41 s", "2 min 5 s" (Receipt.tsx dur); a step's time from the subagent's start as m:ss
+const dur = (s) => s < 60 ? `${s} s` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const base = (p) => p.split("/").pop();
+
+// ── the subagents: what task_started, task_progress and task_notification say, and the transcript on disk ────────────
+// a step: [seconds from its start, last_tool_name, task_progress.description]
+const SUB = {
+  routes: { title: "Find the upload tests", type: "Explore", model: "Haiku 4.5", bg: false,
+    prompt: "List every test that covers uploads, unit and e2e, with its path and what it checks. Do not change anything.",
+    steps: [[2, "Glob", "Listing tests"], [5, "Grep", "Searching for upload in tests"], [9, "Read", "Reading tests/e2e/upload.e2e.ts"], [14, "Read", "Reading tests/e2e/upload-resume.e2e.ts"], [19, "Read", "Reading src/upload/__tests__/retry.test.ts"], [25, "Read", "Reading src/upload/__tests__/chunks.test.ts"]],
+    first: "Four tests cover uploads: two unit tests and two e2e tests.",
+    result: `<p>Four tests cover uploads: two unit tests and two e2e tests.</p><ul><li><code>retry.test.ts</code>: retry counts and backoff.</li><li><code>chunks.test.ts</code>: chunk sizes.</li><li><code>upload.e2e.ts</code>: one file from the button to the success toast.</li><li><code>upload-resume.e2e.ts</code>: a paused upload resumed.</li></ul>` },
+  map: { title: "Map the upload flow", type: "Explore", model: "Haiku 4.5", bg: false,
+    prompt: "Map how a file upload travels from the upload button to storage: the components, hooks, API route and storage calls, and where retries happen. Give file paths and function names. Do not change anything.",
+    steps: [[2, "Grep", "Searching for upload in src"], [5, "Read", "Reading src/upload/UploadButton.tsx"], [9, "Read", "Reading src/upload/useUpload.ts"], [14, "Read", "Reading src/upload/chunks.ts"], [18, "Read", "Reading src/upload/retry.ts"],
+      [24, "Grep", "Searching for /api/upload in server"], [27, "Read", "Reading server/routes/upload.ts"], [33, "Read", "Reading server/storage/put.ts"], [38, "Read", "Reading server/storage/s3.ts"], [44, "Glob", "Listing tests/e2e"],
+      [47, "Read", "Reading tests/e2e/upload.e2e.ts"], [53, "Grep", "Searching for retryChunk in src"], [58, "Read", "Reading src/upload/__tests__/retry.test.ts"], [64, "Read", "Reading docs/uploads.md"]],
+    first: "Uploads go through useUpload, POST /api/upload and storage.put; only the first chunk is retried.",
+    result: `<p>Uploads go through <code>useUpload</code>, <code>POST /api/upload</code> and <code>storage.put</code>; only the first chunk is retried.</p><ol><li><code>UploadButton.tsx</code> calls <code>useUpload().start(file)</code>.</li><li><code>useUpload.ts</code> cuts the file into 5 MB chunks (<code>chunks.ts</code>) and posts each one.</li><li><code>retry.ts</code> wraps the post, but <code>start</code> passes only the first chunk through it (line 41).</li><li><code>server/routes/upload.ts</code> hands each chunk to <code>storage.put</code>, which answers 503 while the bucket is busy.</li></ol><p>A 503 on a later chunk fails the upload with no retry.</p>` },
+  wait: { title: "Find where the test waits", type: "Explore", model: "Haiku 4.5", bg: false,
+    prompt: "In tests/e2e/upload.e2e.ts, find what the test waits on before it checks the progress bar, and compare that with how long uploads take in the CI traces under test-results/. Do not change anything.",
+    steps: [[2, "Grep", "Searching for waitForTimeout in tests/e2e"], [7, "Read", "Reading tests/e2e/upload.e2e.ts"], [12, "Read", "Reading tests/e2e/helpers/upload.ts"], [17, "Grep", "Searching for progressbar in src"], [21, "Read", "Reading src/upload/ProgressBar.tsx"],
+      [26, "Glob", "Listing test-results"], [31, "Read", "Reading test-results/upload-ci-412/trace.txt"], [38, "Grep", "Searching for upload took in test-results"], [44, "Read", "Reading .github/workflows/e2e.yml"]],
+    first: "upload.e2e.ts waits a fixed 2 s for the progress bar; uploads on CI take 2.4 s on average.",
+    result: `<p><code>upload.e2e.ts</code> waits a fixed 2 s for the progress bar; uploads on CI take 2.4 s on average.</p><p>Line 27 has <code>await page.waitForTimeout(2000)</code>, then expects the bar at 100%. The last 20 CI traces took 1.6 to 3.1 s; the 4 slowest failed.</p>` },
+  ci: { title: "Check the CI runner limits", type: "general-purpose", model: "Opus 5.5", bg: false,
+    prompt: "Find the CPU and memory limits of the CI runner that runs the e2e job, and whether uploads are throttled there.",
+    steps: [[3, "Glob", "Listing .ci"], [8, "Grep", "Searching for runs-on in .github"], [15, "Read", "Reading .github/workflows/e2e.yml"]],
+    first: "Claude's API was overloaded; 3 tries failed.", result: "" },
+  e2e: { title: "Run the e2e suite", type: "general-purpose", model: "Opus 5.5", bg: true,
+    prompt: "Run tests/e2e/upload.e2e.ts five times in a row against a fresh dev server and report how many runs pass. If one fails, read its trace, say why, and rerun. Stop the dev server when done. Do not change any files.",
+    steps: [[3, "Read", "Reading package.json"], [6, "Read", "Reading playwright.config.ts"], [11, "Bash", "Running Start the dev server"], [19, "Bash", "Running Wait for the server on port 5173"], [24, "Bash", "Running Run the upload suite 5 times"],
+      [92, "Read", "Reading test-results/upload-run-3/trace.txt"], [101, "Grep", "Searching for EADDRINUSE in test-results"], [109, "Bash", "Running Locate debug log and loop lines"], [122, "Bash", "Running Rerun suite with debug dumps"],
+      [158, "Read", "Reading test-results/summary.json"], [166, "Bash", "Running Stop the dev server"], [171, "Bash", "Running Check that port 5173 is free"]],
+    first: "Passed 5 of 5 runs after one rerun.",
+    result: `<p><strong>Passed 5 of 5 runs</strong> after one rerun.</p><p>The first loop failed run 3: the dev server from an earlier step still held port 5173, so the test started its own server on 5174 and timed out. With that server stopped, all 5 runs passed, 2.3 s each on average.</p><p>No run waited on the progress bar. The logs are in <code>test-results/upload-loop/</code>.</p>` },
+  rev: { title: "Review the diff", type: "reviewer", model: "Opus 5.5", bg: true,
+    prompt: "Review the uncommitted diff in src/upload and tests/e2e for bugs and missed cases. Report only problems worth fixing, with file and line.",
+    steps: [[2, "Bash", "Running Show the diff"], [6, "Read", "Reading src/upload/retry.ts"], [12, "Read", "Reading src/upload/chunks.ts"], [19, "Grep", "Searching for retryChunk in src"], [27, "Read", "Reading src/upload/__tests__/retry.test.ts"], [35, "Read", "Reading tests/e2e/upload.e2e.ts"],
+      [46, "Grep", "Searching for waitForResponse in tests"], [53, "Read", "Reading tests/e2e/helpers/upload.ts"], [61, "Bash", "Running Run the retry unit tests"], [72, "Read", "Reading src/upload/useUpload.ts"], [79, "Read", "Reading docs/uploads.md"]],
+    first: "No changes needed; the backoff still caps at 8 s, as before.",
+    result: `<p>No changes needed; the backoff still caps at 8 s, as before.</p><ul><li><code>retry.ts</code>: every chunk now goes through <code>retryChunk</code>, 3 tries each.</li><li><code>upload.e2e.ts</code>: <code>waitForResponse</code> matches <code>/api/upload</code> with any query, which is fine for this test.</li></ul><p>Nothing blocks a merge.</p>` },
+};
+// where each one stands at each moment: status, seconds, steps reported, tokens (its context), age, receipt
+// receipt: [calls, in, cached share, out, cost] from its transcript at list prices
+const AT = {
+  fg: { routes: ["done", 31, 6, "14.2k", "1h", [7, "84.0k", "86.0%", "0.9k", "$0.019"]],
+        map: ["running", 16, 4, "11.8k", "now", [5, "61.2k", "84.0%", "0.6k", "$0.013"]],
+        wait: ["running", 13, 3, "9.4k", "now", [4, "46.8k", "82.1%", "0.4k", "$0.011"]] },
+  bg: { routes: ["done", 31, 6, "14.2k", "1h", [7, "84.0k", "86.0%", "0.9k", "$0.019"]],
+        map: ["done", 72, 14, "38.4k", "21m", [15, "362k", "91.4%", "2.1k", "$0.071"]],
+        wait: ["done", 48, 9, "21.7k", "21m", [10, "198k", "89.7%", "1.4k", "$0.041"]],
+        ci: ["failed", 22, 3, "9.6k", "20m", [4, "38.2k", "71.0%", "0.6k", "$0.084"]],
+        e2e: ["running", 151, 9, "52.1k", "now", [10, "418k", "88.2%", "3.4k", "$0.54"]],
+        rev: ["running", 41, 6, "18.3k", "now", [7, "121k", "84.1%", "1.1k", "$0.16"]] },
+};
+AT.stopped = { ...AT.bg, e2e: ["stopped", 160, 9, "55.0k", "now", [11, "471k", "88.6%", "3.6k", "$0.59"]] };
+AT.done = { ...AT.bg, map: [...AT.bg.map.slice(0, 4), "25m", AT.bg.map[5]], wait: [...AT.bg.wait.slice(0, 4), "25m", AT.bg.wait[5]], ci: [...AT.bg.ci.slice(0, 4), "24m", AT.bg.ci[5]],
+  e2e: ["done", 182, 12, "61.0k", "now", [13, "702k", "90.3%", "4.6k", "$0.79"]], rev: ["done", 86, 11, "33.8k", "now", [12, "318k", "88.8%", "2.9k", "$0.39"]] };
+// the order lists show them in: running first (the newest first), then ended (the newest first)
+const ORDER = { fg: ["map", "wait", "routes"], bg: ["e2e", "rev", "ci", "wait", "map", "routes"], stopped: ["rev", "e2e", "ci", "wait", "map", "routes"], done: ["rev", "e2e", "ci", "wait", "map", "routes"] };
+// the newest task_progress among the running ones (the pill's live step)
+const NEWEST = { fg: "map", bg: "rev", stopped: "rev", done: null };
+function sub(id) {
+  const s = SUB[id], [status, secs, n, tokens, age, r] = AT[S.moment][id];
+  const steps = s.steps.slice(0, n);
+  return { id, ...s, status, secs, tokens, age, r, steps, tools: n, live: status === "running" ? steps[steps.length - 1] : null };
+}
+const subs = () => ORDER[S.moment].map(sub);
+const running = (l) => l.filter((s) => s.status === "running");
+
+// a step's words: the verb in the past once done ("Reading x" → "Read x"); a command's description alone once done
+const PAST = { Reading: "Read", Searching: "Searched", Listing: "Listed", Editing: "Edited", Writing: "Wrote", Fetching: "Fetched" };
+const TOOL_ICON = { Read: "file", Grep: "search", Glob: "folderSearch", Bash: "terminal", Edit: "pencil", Write: "pencil" };
+function words(desc, live) {
+  const [verb, ...rest] = desc.split(" "), obj = rest.join(" ");
+  const pathy = /^[\w.@-]+(\/[\w.@-]+)+$|^[\w.-]+\.\w+$/.test(obj);
+  const what = pathy ? `<span class="wp-path">${obj.includes("/") ? `<span class="fd"><span>${obj.slice(0, obj.lastIndexOf("/") + 1)}</span></span>` : ""}<span class="nm">${base(obj)}</span></span>` : `<span class="tx2">${obj}</span>`;
+  if (live) return `<span class="tz-live" style="flex:none">${verb}</span>${what}`;
+  if (verb === "Running") return what;
+  return `<span style="flex:none">${PAST[verb] ?? verb}</span>${what}`;
+}
+// the pill's live step said short: a path to its file's name ("Reading upload.e2e.ts")
+const short = (desc) => desc.split(" ").map((w) => w.includes("/") && !w.startsWith("/") ? base(w) : w).join(" ");
+
+// ── A: the avatar (S2) ───────────────────────────────────────────────────────────────────────────────────────────────
+const GLYPH = { Explore: "telescope", "general-purpose": "wrench", reviewer: "glasses" };
+const SAID = { running: "Working", done: "Done", failed: "Failed", stopped: "Stopped by you" };
+function av(s, size = 20) {
+  const st = s.status, tip = `${s.title}: ${SAID[st].toLowerCase()}`;
+  const glyph = st === "done" ? ic("check") : st === "failed" ? ic("x") : st === "stopped" ? '<i class="sqi"></i>' : "";
+  const badge = st === "running" ? "" : `<i class="bdg ${st}">${glyph}</i>`;
+  if (S.av === "c") return `<span class="av c ${st}" style="--s:${size}px" title="${tip}">${glyph}</span>`;
+  if (S.av === "b") return `<span class="av b ${st}" style="--s:${size}px" title="${tip}">${ic(GLYPH[s.type] ?? "bot")}${badge}</span>`;
+  return `<span class="av a ${st} ${st === "running" ? "write" : ""}" style="--s:${size}px" title="${tip}">${markSvg(st === "running")}${badge}</span>`;
+}
+const stack = (l, size) => `<span class="stack">${l.slice(0, 3).map((s, i) => av(s, size).replace('style="', `style="z-index:${3 - i};`)).join("")}</span>`;
+
+// what one says in a line: its live step, the result's first line, or why it ended
+const lineOf = (s, shortPath = false) => s.status === "running" ? `<span class="tz-live">${short(s.live[2]).split(" ")[0]}</span> ${shortPath ? short(s.live[2]).split(" ").slice(1).join(" ") : s.live[2].split(" ").slice(1).join(" ")}`
+  : s.status === "failed" ? `<span class="bad">Failed:</span> ${s.first}` : s.status === "stopped" ? "Stopped by you" : s.first;
+
+// ── B: the pill (S1) and its popover (S4) ────────────────────────────────────────────────────────────────────────────
+function counts(l) {
+  const n = (st) => l.filter((s) => s.status === st).length, r = n("running");
+  const parts = [];
+  if (r) parts.push(`<span class="n">${r} running</span>`);
+  return { r, parts, done: n("done"), failed: n("failed"), stopped: n("stopped") };
+}
+function pillParts(l, strip) {
+  const c = counts(l), live = NEWEST[S.moment] ? sub(NEWEST[S.moment]) : null;
+  const p = [...c.parts];
+  if (live && live.status === "running") p.push(`<span class="lv ${strip ? "d0" : ""}">${short(live.live[2])}</span>`);
+  if (c.done) p.push(`<span class="${c.r ? "" : "n"}" style="flex:none">${c.done} done</span>`);
+  if (c.failed) p.push(`<span class="bad" style="flex:none">${c.failed} failed</span>`);
+  if (c.stopped) p.push(`<span style="flex:none">${c.stopped} stopped</span>`);
+  return { p, live };
+}
+function pill(l) {
+  const { p, live } = pillParts(l, false);
+  const tip = live && live.status === "running" ? `${live.title}: ${live.live[2]}` : "Subagents in this conversation";
+  return `<div class="spill-row"><button class="spill ${S.pop ? "on" : ""}" data-act="pill" title="${tip}">${stack(l, 20)}${p.join(hair)}${ic(S.click === "pop" ? "up2" : "right", "xs chev")}</button>${S.pop ? popover(l) : ""}</div>`;
+}
+function popover(l) {
+  const rows = l.map((s, i) => {
+    const r = s.status === "running" ? dur(s.secs) : s.status === "failed" ? `after ${dur(s.secs)}` : dur(s.secs);
+    const act = s.status === "running" ? `<span class="btn sm" data-act="stop-${s.id}" title="Stop this subagent: the conversation and the others go on">${stopSq}Stop</span>` : ic("right", "xs go");
+    return `<div class="porw ${S.hov && i === 2 ? "hov" : ""}" data-open="${s.id}">${av(s, 20)}<div class="tx"><div class="l1"><span class="t">${s.title}</span><span class="r">${r}</span></div><div class="l2">${lineOf(s)}</div></div>${act}</div>`;
+  }).join("");
+  return `<div class="spop ${S.place}" data-pop><div class="ph2">Subagents in this conversation</div><div class="rows">${rows}</div>
+    <div class="pfoot" data-act="alltab">${ic("bot", "s")}All subagents<span class="faint">${l.length}</span>${ic("right", "xs")}</div></div>`;
+}
+
+// ── the conversation ──────────────────────────────────────────────────────────────────────────────────────────────────
+const USER = "The upload e2e test fails about one run in five on CI. Find out why and fix it.";
+const TITLE = "The upload e2e test fails about one run in five on CI";
+// E: a subagent's row in the transcript
+function saRow(s) {
+  const t = s.status === "running" ? dur(s.secs) : s.status === "failed" ? `after ${dur(s.secs)}` : dur(s.secs);
+  const go = `<span class="go" data-open="${s.id}" title="${s.status === "running" ? "See what it is doing: its steps so far" : "See what it did and its result"}">${s.status === "running" ? "Watch" : "Open"}</span>`;
+  return `<div class="sa">${av(s, 16)}<span class="t" title="${s.title}">${s.title}</span>${hair}<span class="w">${lineOf(s, true)}</span><span class="tm">${t}</span>${go}</div>`;
+}
+const step = (verb, path, t, extra = "") => `<div class="step">${ic("check", "s", "color:var(--ok)")}<span>${verb}</span>${path ? `<span class="tg">${path}</span>` : ""}${extra}<span class="tm">${t}</span></div>`;
+function reply1() {
+  const live = S.moment === "fg";
+  if (live) {
+    // the reply still running: its fold open, two foreground subagents among its steps
+    return `<div><span class="fold">${ic("right", "xs open")}${mark(16, true)}<span class="tz-shimmer" style="font-weight:500">Working</span>&nbsp;<span class="num">48 s</span><span class="tk">↓ 2.1k tokens</span><span class="cnt">${hair}read 1 file, asked a subagent ×2</span></span></div>
+      <div class="fsteps">${step("Read", "tests/e2e/upload.e2e.ts", "0.1 s")}<div class="said">I'll map the upload flow and look for where the test waits, side by side.</div>${saRow(sub("map"))}${saRow(sub("wait"))}</div>`;
+  }
+  const bg = ["e2e", "rev"].map(sub);
+  const fsteps = S.fold ? `<div class="fsteps">${step("Read", "tests/e2e/upload.e2e.ts", "0.1 s")}<div class="said">I'll map the upload flow and look for where the test waits, side by side.</div>
+      ${saRow(sub("map"))}${saRow(sub("wait"))}${step("Read", "src/upload/retry.ts", "0.1 s")}${step("Read", "src/upload/useUpload.ts", "0.1 s")}${saRow(sub("ci"))}${step("Read", ".github/workflows/e2e.yml", "0.1 s")}
+      ${step("Edited", "src/upload/retry.ts", "1.2 s", '<span class="num"><span class="ok">+14</span> <span class="bad">−6</span></span>')}${step("Edited", "tests/e2e/upload.e2e.ts", "0.8 s", '<span class="num"><span class="ok">+3</span> <span class="bad">−2</span></span>')}
+      ${step("Ran", "npx tsc --noEmit", "4.1 s")}${bg.map((s) => step("Started", "", "<1 s", `<span style="color:var(--ink-2)">${s.title}</span><span>in the background</span>`)).join("")}</div>` : "";
+  return `<div><span class="fold" data-act="fold">${ic("right", `xs ${S.fold ? "open" : ""}`)}<span>Worked 2 min 48 s</span><span class="cnt">${hair}read 4 files, edited 2 files, ran 1 command, asked a subagent ×5</span><span class="cnt bad" style="color:var(--bad);flex:none">${hair}1 failed</span></span></div>${fsteps}
+    <div class="prose"><p>Two things made it flaky. The test waited a fixed 2 s for the progress bar, and uploads on CI often take longer. The client also retried only the first chunk, so a 503 on any later chunk failed the upload.</p><p>The test now waits for the upload's response, and every chunk is retried. I started the e2e suite five times in the background and a review of the diff; I'll report when they end.</p></div>
+    <div class="cc"><div class="f">${ic("file", "s")}<span class="p">src/upload/retry.ts</span><span class="n"><span class="ok">+14</span><span class="bad">−6</span></span><span class="btn">Diff</span></div><div class="f">${ic("file", "s")}<span class="p">tests/e2e/upload.e2e.ts</span><span class="n"><span class="ok">+3</span><span class="bad">−2</span></span><span class="btn">Diff</span></div>
+      <div class="ft">2 files changed in this turn<span class="btn">Review</span><span class="btn">Undo</span></div></div>
+    <div class="bgcard">${bg.map(saRow).join("")}</div>
+    <div><span class="rline">${ic("right", "xs")}<b>$0.84</b>${hair}612k in<span class="q">(90.1% cached)</span>${hair}6.2k out${hair}2 min 48 s</span></div>`;
+}
+function transcript() {
+  const done = S.moment === "done";
+  return `<div class="you">${USER}</div>${reply1()}
+    ${done ? `<div class="divider">2 subagents ended</div>
+      <div><span class="fold">${ic("right", "xs")}<span>Worked 9 s</span></span></div>
+      <div class="prose"><p>The suite passed 5 of 5 runs after one rerun: on the first try a dev server left from an earlier step held the port, which had nothing to do with the bug. The review found nothing to change. The fix is ready to commit.</p></div>
+      <div><span class="rline">${ic("right", "xs")}<b>$0.061</b>${hair}71.4k in<span class="q">(96.2% cached)</span>${hair}180 out${hair}9 s</span></div>` : ""}`;
+}
+function composer() {
+  const l = subs(), busy = S.moment === "fg";
+  const dn = `<svg class="ico dn" viewBox="0 0 24 24">${IP.down}</svg>`;
+  const seg = (inner, cls = "") => `<span class="mseg ${cls}"><span class="mp">${inner}</span></span>`;
+  const cost = busy ? "$0.38" : S.moment === "done" ? "$1.48" : "$1.42";
+  let subsSeg = "";
+  if (S.place === "b") {
+    const { p, live } = pillParts(l, true);
+    const tip = live && live.status === "running" ? `${live.title}: ${live.live[2]}` : "Subagents in this conversation";
+    subsSeg = `<span class="mseg subs"><span class="mp ${S.pop ? "on" : ""}" data-act="pill" title="${tip}">${stack(l, 16)}${p.join(hair)}</span></span>`;
+  }
+  const nums = `<div class="mrow strip">${seg(`${ic("gauge", "s")}<span class="v">${busy ? "38.9k" : "64.8k"}</span><span class="w d3">of 200k</span><span class="mbar"><i style="width:${busy ? 19 : 32}%"></i></span><span class="w">${busy ? 19 : 32}%</span>`)}
+    ${seg(`${ic("coins", "s")}<span class="v">${cost}</span><span class="w d2">at API prices, not billed</span>`)}${seg(`${ic("database", "s")}<span class="v">90.6%</span><span class="w">cached</span>`, "d1")}${seg(`${ic("clock", "s")}<span class="w" style="margin:0">warm 4m</span>`, "d4")}${subsSeg}</div>`;
+  const ph = busy ? "Type your next message: it goes after this reply. ⌘↵ sends it now" : "/ for commands, @ for files";
+  const pop = S.place === "b" && S.pop ? popover(l) : "";
+  return `<div class="foot">${S.place === "a" && l.length ? pill(l) : ""}<div class="composer">${pop}<div class="ph">${ph}</div>
+    <div class="pills"><span class="pill">${ic("shield", "s")}Auto${dn}</span><span class="pill">${ic("zap", "s")}Opus 5.5<span class="lvl">${hair}high</span>${dn}</span><span class="clipb">${ic("clip")}</span>
+    <span class="send ${busy ? "stop" : ""}">${busy ? stopSq : ic("up2", "s")}</span></div>${nums}</div></div>`;
+}
+
+// ── the work panel: Work (today's), Terminal (today's), Subagents (C, D) ────────────────────────────────────────────────
+function work() {
+  const tiles = [["In", "1.21M", "90.6% from cache", 91], ["Out", "11.8k", "71 t/s writing"], ["Cost", "$1.42", "at API prices, not billed"], ["Calls", "24", "6 min 12 s working"]]
+    .map(([l, v, s, bar]) => `<div class="box"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div>${bar ? `<div class="bar"><i style="width:${bar}%"></i></div>` : ""}</div>`).join("");
+  return `<div class="sbody"><div class="sec"><h4>Stats<span class="seg"><span>This turn</span><span class="on">Conversation</span></span></h4><div class="tiles">${tiles}</div></div>
+    <div class="sec" style="margin-top:14px"><h4>${ic("branch", "s")}Changes<span class="n"><span class="ok">+17</span><span class="bad">−8</span></span></h4><div class="brn">fix/upload-flake → main</div>
+      <div class="fr"><span>retry.ts <span class="d">src/upload/</span></span><span class="n"><span class="ok">+14</span><span class="bad">−6</span></span></div>
+      <div class="fr"><span>upload.e2e.ts <span class="d">tests/e2e/</span></span><span class="n"><span class="ok">+3</span><span class="bad">−2</span></span></div><span class="btn">Review</span></div>
+    <div class="sec" style="margin-top:14px"><h4>${ic("pr", "s")}Pull request</h4><div class="note">No pull request for this branch yet.</div><span class="btn">Ask tazuna to open one</span></div></div>`;
+}
+const terminal = () => `<div class="tempty">${ic("terminal")}<span>No terminal open</span><span class="btn">${ic("plus", "s")}New terminal</span></div>`;
+function tabRow(s, i) {
+  const r = s.status === "running" ? `<span class="btn sm" data-act="stop-${s.id}" title="Stop this subagent: the conversation and the others go on">${stopSq}Stop</span>` : `<span class="r">${s.age}</span>`;
+  const meta = [s.type, dur(s.secs), `${s.tokens} tokens`, `${s.tools} tool${s.tools === 1 ? "" : "s"}`];
+  return `<div class="trw ${S.hov && i === 0 ? "hov" : ""}" data-open="${s.id}">${av(s, 20)}<div class="tx"><div class="l1"><span class="t" title="${s.title}">${s.title}</span>${r}</div>
+    <div class="l2 ${s.status === "running" ? "one" : ""}">${lineOf(s)}</div><div class="l3w"><div class="l3">${meta.map((m) => `<span>${m}</span>`).join("")}</div></div></div></div>`;
+}
+function subsTab() {
+  if (S.open && ORDER[S.moment].includes(S.open)) return detail(sub(S.open));
+  const l = subs(), run = running(l), end = l.filter((s) => s.status !== "running");
+  return `<div class="sbody">${run.length ? `<div class="sgrp">Running<span>${run.length}</span></div>${run.map(tabRow).join("")}` : ""}
+    <div class="sgrp" ${run.length ? "" : 'style="margin-top:0"'}>Ended<span>${end.length}</span></div>${end.map((s, i) => tabRow(s, i + run.length)).join("")}</div>`;
+}
+// S3: the trail, every step or grouped by tool (consecutive steps of one tool; the order stays)
+function trail(s) {
+  const done = s.status === "running" ? s.steps.slice(0, -1) : s.steps;
+  const row = ([t, tool, desc]) => `<div class="trow">${ic(TOOL_ICON[tool] ?? "check", "s")}<span class="d" title="${desc}">${words(desc, false)}</span><span class="tm">${clock(t)}</span></div>`;
+  let rows;
+  if (S.trail === "b") {
+    const groups = [];
+    for (const st of done) { const g = groups[groups.length - 1]; if (g && g.tool === st[1]) g.items.push(st); else groups.push({ tool: st[1], items: [st] }); }
+    const NOUN = { Read: ["Read", "file", "files"], Grep: ["Searched", "time", "times"], Glob: ["Listed", "folder", "folders"], Bash: ["Ran", "command", "commands"] };
+    rows = groups.map((g) => {
+      if (g.items.length === 1) return row(g.items[0]);
+      const [v, , many] = NOUN[g.tool] ?? [g.tool, "", "steps"];
+      const names = g.items.map(([, tool, d]) => tool === "Read" ? base(d.split(" ").slice(1).join(" ")) : tool === "Bash" ? d.replace(/^Running /, "") : d.split(" ").slice(1).join(" ")).join(", ");
+      return `<div class="trow grp">${ic(TOOL_ICON[g.tool] ?? "check", "s")}<span class="d">${v} ${g.items.length} ${many}<span class="names ${g.tool === "Read" ? "files" : ""}">${names}</span></span><span class="tm">${clock(g.items[0][0])}</span></div>`;
+    });
+  } else rows = done.map(row);
+  if (s.live) rows.push(`<div class="trow live">${ic("loader", "s spin")}<span class="d" title="${s.live[2]}">${words(s.live[2], true)}</span><span class="tm">${clock(s.live[0])}</span></div>`);
+  return rows.join("");
+}
+// the receipt's line (D): $ so far while it runs, the estimates in muted; a click unfolds the slip
+function receipt(s) {
+  const [calls, inp, cached, out, cost] = s.r, run = s.status === "running";
+  const line = `<button class="rline" data-act="slip">${ic("right", `xs ${S.slip ? "open" : ""}`)}<b class="${run ? "est" : ""}">${cost}</b>${run ? "&nbsp;so far" : ""}${hair}${inp} in<span class="q">(${cached} cached)</span><span class="ro">${hair}${out} out</span><span class="rt">${hair}${dur(s.secs)}</span></button>`;
+  const slip = S.slip ? `<div class="slipw"><div class="slip"><div class="sh"><span>${mark(20)}${s.title}</span><span>${s.model}</span></div>
+      <div class="sum"><span>Calls</span><span class="${run ? "est" : ""}">${calls}</span></div><div class="sum"><span>In</span><span class="${run ? "est" : ""}">${inp} <span class="faint">${cached} cached</span></span></div>
+      <div class="sum"><span>Out</span><span class="${run ? "est" : ""}">${out}</span></div><div class="sum"><span>Tools</span><span>${s.tools}</span></div><div class="sum"><span>Time</span><span>${dur(s.secs)}</span></div>
+      <div class="rule"></div><div class="sum"><span>${run ? "So far at Claude's API prices" : "Total at Claude's API prices"}</span><b class="${run ? "est" : ""}">${cost}</b></div><div class="sum q"><span>On your Claude plan</span><span>not billed</span></div>
+      <div class="nt">From its transcript, at list prices.</div></div></div>` : "";
+  return line + slip;
+}
+function detail(s) {
+  const run = s.status === "running";
+  const head = `<div class="dhead"><span class="back" data-act="back">${ic("left", "s")}Subagents</span><span class="sp"></span>${run ? `<span class="btn sm" data-act="stop-${s.id}" title="Stop this subagent: the conversation and the others go on">${stopSq}Stop</span>` : ""}</div>`;
+  const title = `<div class="dtitle">${av(s, 32)}<div class="tx"><div class="t">${s.title}</div><div class="m">${s.type}${hair}${s.model}</div></div></div>`;
+  const stat = run ? `<span class="tz-shimmer" style="font-weight:500">Working</span><span class="num">${dur(s.secs)}</span><span class="faint">${s.tokens} tokens</span>`
+    : s.status === "done" ? `${ic("check", "s", "color:var(--ok)")}<span>Done in ${dur(s.secs)}</span><span class="faint">${s.age === "now" ? "just now" : `${s.age} ago`}</span>`
+    : s.status === "failed" ? `${ic("x", "s", "color:var(--bad)")}<span class="bad">Failed after ${dur(s.secs)}</span><span class="faint">${s.age} ago</span>`
+    : `<span class="stopsq" style="color:var(--faint);margin:0 2px"></span><span>Stopped by you after ${dur(s.secs)}</span>`;
+  const prompt = `<div class="dsec"><div class="dlbl" data-act="prompt">${ic("right", `xs ${S.prompt ? "open" : ""}`)}Prompt</div><div class="prm ${S.prompt ? "" : "clamp"}" data-act="prompt"><span>${s.prompt}</span></div></div>`;
+  const counts = {}; for (const [, t] of s.steps) counts[t] = (counts[t] ?? 0) + 1;
+  const sum = [counts.Read && `read ${counts.Read} file${counts.Read > 1 ? "s" : ""}`, counts.Bash && `ran ${counts.Bash} command${counts.Bash > 1 ? "s" : ""}`,
+    (counts.Grep || counts.Glob) && ((counts.Grep ?? 0) + (counts.Glob ?? 0) === 1 ? "searched" : `searched ${(counts.Grep ?? 0) + (counts.Glob ?? 0)} times`)].filter(Boolean).join(", ");
+  const steps = run ? `<div class="dsec"><div class="dlbl">Steps<span class="r">${s.tools} tools so far</span></div><div class="trail">${trail(s)}</div></div>`
+    : `<div class="dsec"><button class="dfold" data-act="steps">${ic("right", `xs ${S.steps ? "open" : ""}`)}<span>Worked ${dur(s.secs)}</span><span class="cnt">${hair}${sum}</span></button>${S.steps ? `<div class="trail">${trail(s)}</div>` : ""}</div>`;
+  const result = s.status === "done" ? `<div class="dsec"><div class="dlbl">Result</div><div class="rprose">${s.result}</div>`
+    : s.status === "failed" ? `<div class="dsec"><div class="dlbl">Result</div><div class="errline">${ic("x", "s")}<span>${s.first} It reported nothing; the agent that asked it went on without it.</span></div>`
+    : s.status === "stopped" ? `<div class="dsec"><div class="dlbl">Result</div><div class="errline" style="color:var(--muted)"><span>None: you stopped it before it reported.</span></div>` : `<div class="dsec">`;
+  const foot = `<div class="dfoot"><span class="btn" title="Its whole conversation beside this one: reasoning, every call and result">${ic("scroll", "s")}Open full transcript</span></div>`;
+  return `<div class="sbody">${head}${title}<div class="dstat">${stat}</div>${prompt}${steps}${result}${receipt(s)}${foot}</div></div>`;
+}
+
+// ── layout: the app's rules (lib/types.ts panelState) ────────────────────────────────────────────────────────────────
+const size = () => S.w === "1100" ? [1100, 750] : [1440, 900];
+function layout() {
+  const [W, H] = size();
+  const sheet = W - 256, over = sheet - 300 < 816;
+  const max = Math.max(260, Math.floor(Math.min(W * 0.45, over ? Infinity : sheet - 636)));
+  const pw = S.pw === "most" ? max : Math.min(max, +S.pw);
+  // a click on the pill shuts a panel that floats over the conversation (a click outside it), unless it opens it
+  const open = S.tab !== "shut" && !(over && S.pop);
+  return { W, H, over, pw, open };
+}
+function sidebar() {
+  const row = (t, place, age, on) => `<div class="srow ${on ? "on" : ""}"><div class="t">${t}</div><div class="s"><span>${place}</span><span class="age">${age}</span></div></div>`;
+  const prow = (name, open) => `<div class="prow"><span class="chev ${open ? "open" : ""}">${ic("right", "s")}</span><span class="pn" title="~/code/${name}">${name}</span></div>`;
+  return `<aside class="side"><div class="brand">${mark(20)}<span>tazuna</span></div>
+    <div class="search">${ic("search")}Search<kbd>⌘K</kbd></div><div class="act">${ic("plus")}New chat</div><div class="act">${ic("folderOpen")}Open folder</div>
+    <div class="list"><div class="grp">Today</div>${row(TITLE, "shop-web", "now", true)}${row("Add a loading state to the cart", "shop-web", "3h")}${row("Paginate the orders endpoint", "api-server", "5h")}
+      <div class="grp">Yesterday</div>${row("Names for a grey cat", "chat", "6:12pm")}${row("Will it rain in Berlin tomorrow?", "chat", "2:40pm")}
+      <div class="grp">Projects</div>${prow("shop-web", false)}${prow("api-server", true)}<div class="sub"><i></i><span>Paginate the orders endpoint</span></div>${prow("docs-site", false)}</div>
+    <div class="settings"><div class="act">${ic("gear")}Settings</div></div></aside>`;
+}
+function header(L) {
+  return `<div class="head"><span class="place" title="~/code/shop-web">${ic("folder", "s")}<span>shop-web</span><span class="bchip">${ic("branch", "xxs")}fix/upload-flake</span>${ic("down", "xs dn")}</span><span class="faint">/</span><span class="ttl">${TITLE}</span><span class="fulltl">— Find out why and fix it.</span>
+    <span class="hb"><span class="i" title="Side chat">${ic("msgs")}</span><span class="i ${L.open ? "on" : ""}" data-act="panel" title="The work panel (⌘\\)">${ic("panel")}<b>2</b></span></span></div>`;
+}
+function panelTabs(L) {
+  const busy = running(subs()).length && S.tab !== "subs" ? '<i class="ldot" title="A subagent is working"></i>' : "";
+  const list = [["work", "panel", "Work"], ["term", "terminal", "Terminal"], ["subs", "bot", `Subagents${busy}`]];
+  return `<div class="ptabs"><span class="seg">${list.map(([k, i, n]) => `<span class="${S.tab === k ? "on" : ""}" data-tab="${k}">${ic(i, "s")}${n}</span>`).join("")}</span></div>`;
+}
+function rail(L) {
+  const body = S.tab === "work" ? work() : S.tab === "term" ? terminal() : subsTab();
+  return `<aside class="rail ${L.over ? "over" : ""}" style="${L.over ? `width:${L.pw}px` : ""}">${panelTabs(L)}${body}</aside>`;
+}
+function statusBar() {
+  const m = (pct, c) => `<span class="smeter"><i style="width:${pct}%;background:var(--${c})"></i></span>`;
+  return `<div class="sbar"><span class="l"><span style="color:var(--ink-2)">Claude</span><span class="faint" style="margin-left:4px">5h</span>${m(41, "live")}<b>41%</b><span class="faint">2h 13m</span>${hair}<span class="faint">wk</span>${m(62, "live")}<b>62%</b><span class="faint">3d 1h</span><span class="faint" style="display:grid;margin-left:4px">${ic("refresh", "xxs")}</span></span><span class="sp"></span><span class="faint">tazuna 0.1.144</span></div>`;
+}
+function win() {
+  const L = layout();
+  const cols = `248px minmax(0, 1fr)${L.open && !L.over ? ` ${L.pw}px` : ""}`;
+  const main = `<main class="main"><div class="clip">${header(L)}
+      <div class="scrollw"><div class="scroll" id="scroll"><div class="doc">${transcript()}</div></div><div class="edge t"></div><div class="edge b"></div></div>
+      ${composer()}</div></main>`;
+  return `<div class="win"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    <div class="cols" style="grid-template-columns:${cols}">${sidebar()}${main}${L.open && !L.over ? rail(L) : ""}</div>${L.open && L.over ? rail(L) : ""}${statusBar()}</div>`;
+}
+
+// the strip short of room drops its parts in its own order (DESIGN.md: the cache's share, the cost's words, then the live
+// step, "of 200k", the warmth), and never wraps
+function fitStrip() {
+  document.querySelectorAll(".strip").forEach((st) => {
+    const order = [".d1", ".d2", ".d0", ".d3", ".d4"], lv = st.querySelector(".lv");
+    st.querySelectorAll(order.join(",")).forEach((e) => (e.hidden = false));
+    // tight: the row runs past its end, or the live step is cut; the step goes only when under 100 px are left of it
+    const over = () => st.scrollWidth > st.clientWidth + 1, cut = () => lv && !lv.hidden && lv.scrollWidth > lv.clientWidth + 1;
+    for (const sel of order) {
+      if (!over() && !cut()) break;
+      if (sel === ".d0" && !over() && lv.clientWidth >= 100) break;
+      st.querySelectorAll(sel).forEach((e) => (e.hidden = true));
+    }
+    document.querySelectorAll(".sbody .rline").forEach((r) => {
+    const parts = [".q", ".rt", ".ro"]; parts.forEach((q) => r.querySelector(q) && (r.querySelector(q).hidden = false));
+    for (const q of parts) { if (r.scrollWidth <= r.clientWidth + 1) break; r.querySelector(q).hidden = true; }
+  });
+  // a dropped part's hairline goes with it
+    st.querySelectorAll(".mp > .hair").forEach((h) => { h.hidden = !!h.nextElementSibling?.hidden; });
+  });
+}
+
+// ── render and the switch panel ───────────────────────────────────────────────────────────────────────────────────────
+function fit() {
+  const f = document.getElementById("frame"), st = f.parentElement, [w, h] = size();
+  f.style.width = w + "px"; f.style.height = h + "px";
+  if (S.shot) { f.style.transform = ""; return; }
+  f.style.transform = `translate(-50%, -50%) scale(${Math.min(1, (st.clientWidth - 32) / w, (st.clientHeight - 32) / h)})`;
+}
+function render() {
+  const pm = document.body.classList.contains("pmin");
+  document.body.className = [S.theme, pm ? "pmin" : "", S.shot ? "shot" : ""].join(" ");
+  document.getElementById("frame").innerHTML = win();
+  fit(); fitStrip(); panel();
+  const sc = document.getElementById("scroll"); if (sc) sc.scrollTop = S.fold ? sc.querySelector(".fsteps").offsetTop - 60 : sc.scrollHeight;
+  location.replace("#" + new URLSearchParams(Object.entries(S).filter(([k, v]) => k !== "shot" || v).map(([a, b]) => [a, typeof b === "boolean" ? (b ? "1" : "0") : b])).toString());
+}
+function panel() {
+  const b = (k, v, n) => `<button data-k="${k}" data-val="${v}" class="${String(S[k]) === String(v) ? "on" : ""}">${n}</button>`;
+  const row = (title, k, opts) => `<b>${title}</b><div class="opts">${opts.map(([v, n]) => b(k, v, n)).join("")}</div>`;
+  const ids = ORDER[S.moment];
+  document.getElementById("proto").innerHTML = `<span class="min" data-min>–</span><h3>v15: subagents</h3>
+    ${row("Moment", "moment", [["fg", "Reply running (foreground)"], ["bg", "2 in the background"], ["stopped", "One stopped"], ["done", "All ended"]])}
+    ${row("Theme", "theme", [["dark", "Dark"], ["light", "Light"]])}
+    ${row("Window", "w", [["1440", "1440 × 900"], ["1100", "1100 × 750"]])}
+    ${row("S1 Pill placement", "place", [["a", "a Centred above"], ["b", "b In the strip"]])}
+    ${row("S2 Avatar", "av", [["a", "a Paper hand"], ["b", "b Type glyph"], ["c", "c Status ring"]])}
+    ${row("S3 Trail", "trail", [["a", "a Every step"], ["b", "b Grouped by tool"]])}
+    ${row("S4 Pill click", "click", [["pop", "a Popover"], ["tab", "b Straight to the tab"]])}
+    ${row("The panel shows", "tab", [["work", "Work"], ["term", "Terminal"], ["subs", "Subagents"], ["shut", "Shut"]])}
+    ${row("Subagent open", "open", [["", "The list"], ...ids.map((id) => [id, SUB[id].title])])}
+    ${row("Popover", "pop", [[false, "Shut"], [true, "Open"]])}
+    ${row("Detail", "prompt", [[false, "Prompt 2 lines"], [true, "Prompt whole"]])}
+    <div class="opts" style="margin-top:4px">${b("steps", !S.steps, S.steps ? "Ended trail: fold" : "Ended trail: unfold")}${b("slip", !S.slip, S.slip ? "Slip: fold" : "Slip: unfold")}${b("fold", !S.fold, S.fold ? "Reply steps: fold" : "Reply steps: unfold")}${b("hov", !S.hov, S.hov ? "Hover: off" : "Hover: on")}</div>
+    ${row("Panel width (dragged)", "pw", [["300", "300"], ["440", "440"], ["most", "Most"]])}
+    <div class="note">Click the pill, a row (popover, tab, transcript's Watch or Open), Stop, Back, the prompt, "Worked …", the receipt line and the reply's fold.</div>`;
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-min]")) { document.getElementById("proto").classList.toggle("small"); document.body.classList.toggle("pmin"); fit(); return; }
+  const t = e.target.closest("[data-k]");
+  if (t) {
+    const k = t.dataset.k, x = t.dataset.val; S[k] = x === "true" ? true : x === "false" ? false : x;
+    if (k === "moment" && !ORDER[S.moment].includes(S.open)) S.open = "";
+    if (k === "open" && S.open) S.tab = "subs";
+    render(); return;
+  }
+  const tab = e.target.closest("[data-tab]"); if (tab) { S.tab = tab.dataset.tab; if (S.tab === "subs") S.open = ""; render(); return; }
+  const a = e.target.closest("[data-act], [data-open]");
+  if (!a) { if (S.pop && !e.target.closest("[data-pop]") && e.target.closest("#frame")) { S.pop = false; render(); } return; }
+  e.stopPropagation();
+  const act = a.dataset.act;
+  if (!act && a.dataset.open) { S.open = a.dataset.open; S.tab = "subs"; S.pop = false; S.steps = false; S.slip = false; render(); return; }
+  if (act === "pill") { if (S.click === "tab") { S.tab = "subs"; S.open = ""; } else S.pop = !S.pop; }
+  else if (act === "alltab") { S.pop = false; S.tab = "subs"; S.open = ""; }
+  else if (act === "back") S.open = "";
+  else if (act === "panel") S.tab = S.tab === "shut" ? "work" : "shut";
+  else if (act === "prompt") S.prompt = !S.prompt;
+  else if (act === "steps") S.steps = !S.steps;
+  else if (act === "slip") S.slip = !S.slip;
+  else if (act === "fold") S.fold = !S.fold;
+  else if (act.startsWith("stop-")) { const id = act.slice(5); if (id === "e2e" && S.moment === "bg") S.moment = "stopped"; }
+  render();
+});
+addEventListener("resize", fit);
+document.fonts.ready.then(fitStrip);
+// a link opens a state
+for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (k in S) S[k] = typeof S[k] === "boolean" ? v === "1" || v === "true" : v;
+render();
+</script>
+</body>
+</html>
