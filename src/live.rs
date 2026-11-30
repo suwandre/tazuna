@@ -147,14 +147,16 @@ pub const HANDOFF_ONCE: &str = "once only: the agent is answering a chat's quest
 /// The scope of a destructive command auto asks about (risky.rs): yes or no, never always (design review 13).
 pub const RISKY_ONCE: &str = "once only: auto asks before a destructive command";
 
-/// The chat profile's system prompt (both paths, and the router's chat answers): the one line, on the own loop the model's
-/// own name (asked "what model are you?", DeepSeek V4.1 Flash on Mortera answered Claude, then GPT, 2026-11-30: a chat had
-/// no name to go by and cannot look it up; the coding agent's prompt has had it since 2026-11-05, `identity`), the date,
-/// the hand-off line. `own`: the own loop's (model, url); None on the Claude path, whose CLI names the model itself.
+/// The chat profile's system prompt (both paths, and the router's chat answers): the one line, on the own loop the model
+/// and route tazuna sent it to (asked "what model are you?", DeepSeek V4.1 Flash on Mortera answered Claude, then GPT,
+/// 2026-11-30), said as what was requested and not as a fact: the user asks to catch a provider that serves another model,
+/// and a line naming the model as fact would make a substitute repeat it (0.1.241 did; the user, 2026-11-30). A model
+/// cannot verify itself; the tokenizer and the response's shape can (bench/fingerprint.py). Then the date and the hand-off
+/// line. `own`: the own loop's (model, url); None on the Claude path, whose CLI names the model itself.
 pub fn chat_prompt(today: &str, own: Option<(&str, &str)>) -> String {
     let name = own.filter(|_| std::env::var_os("TAZUNA_NO_IDENTITY").is_none()).map_or(String::new(), |(model, url)| {
         let host = url.split("//").nth(1).unwrap_or(url).split('/').next().unwrap_or_default();
-        format!(" You are {model}, run by tazuna through {host}.")
+        format!(" tazuna sends this conversation to the model {model} through {host}; you cannot check which model really answers. Asked what model you are, say that it was sent to {model} through {host} and that you cannot verify that yourself.")
     });
     let mut p = format!("{CHAT_PROMPT}{name} Today is {today}.");
     if std::env::var_os("TAZUNA_CHAT_HANDOFF").is_none_or(|v| v != "0") {
@@ -3422,7 +3424,8 @@ mod tests {
         with(None);
         // the own loop's chat knows its model and route (DeepSeek on Mortera called itself Claude, then GPT, 2026-11-30)
         let own = chat_prompt("2026-11-21", Some(("deepseek-v4.1-flash-1017-fast", "https://mortera.cloud/v1")));
-        assert!(own.starts_with("You are a helpful assistant. You are deepseek-v4.1-flash-1017-fast, run by tazuna through mortera.cloud. Today is 2026-11-21."), "{own}");
+        assert!(own.starts_with("You are a helpful assistant. tazuna sends this conversation to the model deepseek-v4.1-flash-1017-fast through mortera.cloud; you cannot check")
+            && own.contains("that you cannot verify that yourself. Today is 2026-11-21."), "requested, not claimed as fact: {own}");
     }
 
     #[test]

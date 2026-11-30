@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.242 (2026-11-30): a chat says which model it was sent to, not which it is
+
+- 0.1.241's line told the model its name as a fact, so a provider serving another model behind that name would have it
+  repeat the name, and asking a model what it is is how the user checks for that. The line now says what tazuna sent the
+  conversation to and that the model cannot verify it: asked, it answers "sent to deepseek-v4.1-flash-1017-fast through
+  mortera.cloud; I can't verify that myself". Checking what really serves a model needs evidence outside it (its
+  tokenizer's count of a fixed text, the response's shape); a check for that in tazuna is next.
+
 ## 0.1.241 (2026-11-30): a chat on the own loop knows its model's name
 
 - A chat on the own loop now tells the model its own name and route ("You are deepseek-v4.1-flash-1017-fast, run by
