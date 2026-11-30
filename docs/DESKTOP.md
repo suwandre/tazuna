@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.148 (with tazuna 0.1.241):
+- A chat on another provider's model names that model when asked, instead of guessing another vendor.
+
 0.1.147 (with tazuna 0.1.240):
 - The time to first token chart stays inside its card (a retried call's time came out negative).
 

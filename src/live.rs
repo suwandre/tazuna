@@ -147,9 +147,16 @@ pub const HANDOFF_ONCE: &str = "once only: the agent is answering a chat's quest
 /// The scope of a destructive command auto asks about (risky.rs): yes or no, never always (design review 13).
 pub const RISKY_ONCE: &str = "once only: auto asks before a destructive command";
 
-/// The chat profile's system prompt (both paths, and the router's chat answers): the one line, the date, the hand-off line.
-pub fn chat_prompt(today: &str) -> String {
-    let mut p = format!("{CHAT_PROMPT} Today is {today}.");
+/// The chat profile's system prompt (both paths, and the router's chat answers): the one line, on the own loop the model's
+/// own name (asked "what model are you?", DeepSeek V4.1 Flash on Mortera answered Claude, then GPT, 2026-11-30: a chat had
+/// no name to go by and cannot look it up; the coding agent's prompt has had it since 2026-11-05, `identity`), the date,
+/// the hand-off line. `own`: the own loop's (model, url); None on the Claude path, whose CLI names the model itself.
+pub fn chat_prompt(today: &str, own: Option<(&str, &str)>) -> String {
+    let name = own.filter(|_| std::env::var_os("TAZUNA_NO_IDENTITY").is_none()).map_or(String::new(), |(model, url)| {
+        let host = url.split("//").nth(1).unwrap_or(url).split('/').next().unwrap_or_default();
+        format!(" You are {model}, run by tazuna through {host}.")
+    });
+    let mut p = format!("{CHAT_PROMPT}{name} Today is {today}.");
     if std::env::var_os("TAZUNA_CHAT_HANDOFF").is_none_or(|v| v != "0") {
         p.push(' ');
         p.push_str(CHAT_HANDOFF);
@@ -2564,7 +2571,7 @@ impl Live {
             // with --search-tools the prompt must say the same as the tools (it said "grep in bash" through the whole
             // 2026-11-04 test of those tools)
             if self.profile == Profile::Chat {
-                let prompt = chat_prompt(&self.today());
+                let prompt = chat_prompt(&self.today(), Some((&self.model, &url)));
                 let mut cmd = Command::new(std::env::current_exe().context("locating the tazuna binary")?);
                 cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", &self.permission_mode])
                     .env("TAZUNA_SYSTEM_PROMPT", &prompt)
@@ -2794,7 +2801,7 @@ impl Live {
                 // the general set's "Opus alone": a one-line prompt, no tools, no settings, MCP or skills
                 cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--tools", &self.with_artifact("")])
                     .arg("--system-prompt")
-                    .arg(chat_prompt(&self.today()));
+                    .arg(chat_prompt(&self.today(), None));
             }
             Profile::Lean => {
                 let mut prompt = self.mid_prompt();
@@ -3405,7 +3412,7 @@ mod tests {
                     None => std::env::remove_var("TAZUNA_CHAT_HANDOFF"),
                 }
             }
-            chat_prompt("2026-11-21")
+            chat_prompt("2026-11-21", None)
         };
         for v in [None, Some("1"), Some("2"), Some("")] {
             let p = with(v);
@@ -3413,6 +3420,9 @@ mod tests {
         }
         assert_eq!(with(Some("0")), "You are a helpful assistant. Today is 2026-11-21.", "benchmarks of the plain model");
         with(None);
+        // the own loop's chat knows its model and route (DeepSeek on Mortera called itself Claude, then GPT, 2026-11-30)
+        let own = chat_prompt("2026-11-21", Some(("deepseek-v4.1-flash-1017-fast", "https://mortera.cloud/v1")));
+        assert!(own.starts_with("You are a helpful assistant. You are deepseek-v4.1-flash-1017-fast, run by tazuna through mortera.cloud. Today is 2026-11-21."), "{own}");
     }
 
     #[test]

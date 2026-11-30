@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.241 (2026-11-30): a chat on the own loop knows its model's name
+
+- A chat on the own loop now tells the model its own name and route ("You are deepseek-v4.1-flash-1017-fast, run by
+  tazuna through mortera.cloud"), as the coding agent's prompt has since 2026-11-05. Asked "what is your model name?",
+  DeepSeek V4.1 Flash 1017 Fast on Mortera answered "Claude, made by Anthropic", and another time "OpenAI, GPT": DeepSeek
+  models often name another vendor when nothing tells them. Its tokens counted as DeepSeek's (685 against 668 on
+  Mistral's DeepSeek for one text), so the model is what Mortera says it is. `TAZUNA_NO_IDENTITY` leaves the line out.
+
 ## 0.1.240 (2026-11-30): a retried call's time to first token
 
 - A call that streamed a little, failed and was tried again kept the failed try's first token, so its time to first

@@ -1224,7 +1224,7 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
         let id = worker.id;
         let done = || { let _ = tx.send(json!({"type": "tazuna_chat_end", "chat_id": id})); };
         let date = platform::shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let prompt = live::chat_prompt(&date);
+        let prompt = live::chat_prompt(&date, c.provider.as_ref().map(|(url, _)| (c.model.as_str(), url.as_str())));
         let mut cmd = match &c.provider {
             None => {
                 let mut k = std::process::Command::new("claude");
