@@ -44,9 +44,8 @@ impl Replay {
         Ok(r)
     }
 
-    /// Idle gaps over MAX_GAP_MS shortened to it, in place: a recording loaded with its raw timing (to read its times),
-    /// then replayed watchable, from one read of the file.
-    pub fn squash(&mut self) {
+    /// Shorten gaps for playback, not for restoring a conversation's timings.
+    fn squash(&mut self) {
         let (mut last, mut shift) = (0.0, 0.0);
         for e in &mut self.events {
             let t = e.0;
