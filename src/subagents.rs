@@ -366,7 +366,10 @@ mod tests {
         s.apply(&ended("a1", "completed", "**Four tests** cover uploads.\n\n- retry.test.ts", 31_000), 4.1);
         s.apply(&started("a2", "t2", true, 1_040_000), 5.0);
         s.apply(&json!({"type": "harness_task_stop", "task": "a2"}), 6.0);
-        s.apply(&ended("a2", "stopped", "", 9_000), 7.0);
+        // claude's task events carry the wall clock (live.rs stamps them), so the replay ends it where the live run did
+        let mut stopped = ended("a2", "stopped", "", 9_000);
+        stopped["tazuna_w"] = json!(1_049_000);
+        s.apply(&stopped, 7.0);
     }
 
     #[test]
