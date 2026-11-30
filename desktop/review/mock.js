@@ -50,7 +50,8 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
     if (cmd === "start") { cwdOf[args.tid] = args.cwd ?? HOME; this.view(args.tid, { ...base, cwd: args.cwd ?? HOME, profile: args.cwd ? "repo" : "chat" }); await new Promise((r) => setTimeout(r, 20)); return args.cwd ?? HOME; }
     if (cmd !== "op") return null;
     const op = args.msg.op;
-    if (op === "resume") { setTimeout(() => this.view(args.tid, views[args.msg.id] ?? { ...base, session_id: args.msg.id, activity: "Done", blocks: [{ kind: "prompt", text: "Names for a grey cat" }, { kind: "text", text: "Ash, Smoke, Pebble.", live: false }, { kind: "done", ok: true, secs: 3, turns: 1, cost: 0, usage: u(300, 0, 40), stopped: false }] }), 10); return null; }
+    if (op === "resume") { setTimeout(() => this.view(args.tid, views[args.msg.id] ?? { ...base, session_id: args.msg.id, activity: "Done", blocks: [{ kind: "prompt", text: "Names for a grey cat" }, { kind: "text", text: "Ash, Smoke, Pebble.", live: false }, { kind: "done", ok: true, secs: 3, turns: 1, cost: 0, usage: u(300, 0, 40), stopped: false }],
+      calls: [{ block: 1, fresh: 300, cached: 0, out: 40, cost: 0, first_ms: null, tps: null, total_ms: 800 }] }), 10); return null; }
     if (op === "sessions") { this.msg(args.tid, { type: "sessions", dirs: [
       { dir: HOME, list: [{ id: "c1", first: "Names for a grey cat", last_at: now - 3600, messages: 2, model: "agy/gemini-4-argon" }, { id: "c2", first: "Refund for a train ticket", last_at: now - 86400, messages: 6, model: "gpt-6.2-sol" }] },
       { dir: PROJ, list: [{ id: "p1", first: "Fix the flaky retry test", last_at: now - 20, messages: 4, model: "claude-opus-5-5" }, { id: "p2", first: "Bump the TLS library to the latest minor", last_at: now - 120, messages: 2, model: "deepseek-v4.1-flash" }, { id: "p3", first: "Speed up the CI build", last_at: now - 3 * 3600, messages: 9, model: "mistral-large-3" }] }] }); return null; }

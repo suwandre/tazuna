@@ -106,7 +106,12 @@ export function stats(v: View, scope: "turn" | "all") {
   const secs = turns.reduce((a, b) => a + b.secs, 0) + (scope === "all" || open ? after : []).reduce((a, c) => a + (c.total_ms ?? 0) / 1000, 0);
   // on a plan alone (every finished turn says so), and the plans' providers (none: the claude CLI's, "Claude plan")
   const planOnly = said && plan.length === turns.length, plans = [...new Set([...plan.map((b) => b.provider ?? null), ...(planNow ? running.map((c) => c.provider ?? null) : [])])];
-  return { busy, open, calls: calls.length, input, cached, hit: input ? (100 * cached) / input : null, out: sum((c) => c.out), tps: writing(calls), cost, about, how, secs, noMoney, planOnly, planNow, plans, done,
+  // a finished reply with output but no writing speed says why, never a blank (the user, 2026-11-30): the core times a call
+  // only from 20 tokens, 5 streamed pieces and half a second after its first token, and one handed over at once (claude's
+  // short replies) has no first token either
+  const out = sum((c) => c.out), tps = writing(calls);
+  const untimed = !busy && !open && calls.length > 0 && out > 0 && tps == null ? (calls.some((c) => c.first_ms != null) ? "too short to time" : "arrived at once") : undefined;
+  return { busy, open, calls: calls.length, input, cached, hit: input ? (100 * cached) / input : null, out, tps, untimed, cost, about, how, secs, noMoney, planOnly, planNow, plans, done,
     ttft: series((c) => (c.first_ms == null ? null : c.first_ms / 1000)), speed: series((c) => c.tps || null),
     hits: series((c) => (c.fresh + c.cached ? (100 * c.cached) / (c.fresh + c.cached) : null)) };
 }
@@ -467,6 +472,9 @@ export function demoView() {
   ];
   const off = cases.filter(([, s, w]) => said(s) !== JSON.stringify(w));
   if (off.length) throw new Error(`view: stats\n${off.map(([n, s, w]) => `${n}: ${said(s)}, wanted ${JSON.stringify(w)}`).join("\n")}`);
+  // a finished reply too short to time, or handed over at once, says so; a timed or a running one has no note
+  const short = stats(sv("Done", [sc(0, 700, 0, 43, 300, null, 800, 0.001)]), "turn").untimed, once = stats(sv("Done", [sc(0, 700, 0, 43, null, null, 800, 0.001)]), "turn").untimed;
+  if (short !== "too short to time" || once !== "arrived at once" || stats(sv("Done", two), "turn").untimed !== undefined || stats(sv("Tool", three), "turn").untimed !== undefined) throw new Error(`view: untimed ${short} ${once}`);
   if (median([3, 1, 2]) !== 2 || median([4, 1, 2, 3]) !== 2.5 || median([]) !== null || writing([{ out: 10, tps: null }]) !== null) throw new Error("view: median, writing");
   // the turn's card on its done edits alone (not failed, declined, stopped), and a piece a later step rewrote marked unsure
   const edit = (id: string, old_string: string, new_string: string, more = {}) => ({ kind: "tool", id, name: "Edit", input: { file_path: "/p/a.ts", old_string, new_string }, result: "ok", error: false, running: false, ...more });

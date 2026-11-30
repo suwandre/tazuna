@@ -231,7 +231,7 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
       ["In", undefined, tok(Math.round(t.input)), s.input],
       ["From the cache", undefined, share(t.hit), s.hit, lines && s.hits.length > 1 && <Line points={s.hits} max={100} />],
       ["Out", undefined, tok(Math.round(t.out)), s.out],
-      ["Writing speed", undefined, perSec(t.tps), s.tps, lines && s.speed.length > 1 && <Line points={s.speed} />],
+      ["Writing speed", undefined, s.tps == null && s.untimed ? s.untimed : perSec(t.tps), s.tps ?? (s.untimed ? 0 : null), lines && s.speed.length > 1 && <Line points={s.speed} />],
       ["Time to first token", "median", ttftMed == null ? "" : secs(ttftMed), ttftMed, lines && s.ttft.length > 1 && <Line points={s.ttft} />],
       ["Cost", s.how, <>{about}{usd(t.cost)}</>, s.cost],
       ["Calls", undefined, String(Math.round(t.calls)), s.calls],
@@ -254,7 +254,7 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
     <div className="pt-1">
       <div className="mb-2 grid grid-cols-2 gap-2">
         <Tile name="In" value={tok(Math.round(t.input))} zero={!s.input} est={f} sub={s.hit == null ? undefined : `${share(t.hit)} from cache`}>{s.hit != null && <Bar pct={s.hit} />}</Tile>
-        <Tile name="Out" value={tok(Math.round(t.out))} zero={!s.out} est={f} sub={s.tps == null ? undefined : `${perSec(t.tps)} writing`} />
+        <Tile name="Out" value={tok(Math.round(t.out))} zero={!s.out} est={f} sub={s.tps == null ? s.untimed : `${perSec(t.tps)} writing`} />
         <Tile name="Cost" value={s.cost == null ? "–" : <>{about}{usd(t.cost)}</>} zero={s.cost === 0} est={f} sub={s.how} />
         <Tile name="Calls" value={String(Math.round(t.calls))} zero={!s.calls} sub={s.secs ? `${dur(t.secs)} working` : undefined} />
       </div>

@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.153 (with tazuna 0.1.245):
+- A reply too short to time says so in Stats under Out ("too short to time", or "arrived at once" when it came in one
+  piece) instead of leaving the writing speed blank.
+
 0.1.152 (with tazuna 0.1.245):
 - The model picker lists Claude's models under every provider that offers them (Mortera, OpenRouter, SubRouter and
   more); they run on that provider's key and price, apart from the subscription's rows.
