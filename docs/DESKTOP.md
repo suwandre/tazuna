@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.150 (with tazuna 0.1.243):
+- A chat that closes its reply with a hand-off now goes to the agent; a reply in several parts keeps its paragraphs.
+
 0.1.149 (with tazuna 0.1.242):
 - Asked what model it is, a chat on another provider says which model tazuna sent it to and that it cannot verify that.
 

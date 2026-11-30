@@ -172,7 +172,9 @@ pub fn chat_prompt(today: &str, own: Option<(&str, &str)>) -> String {
 /// first 300 characters count, and only a refusal's wording: an answer about real-time systems stays an answer.
 pub fn hands_off(reply: &str) -> bool {
     let head: String = reply.trim_start().chars().take(300).collect::<String>().to_lowercase().replace('\u{2019}', "'");
-    if head.starts_with(HANDOFF) {
+    // or ending with it: GPT on Mortera narrated its plan first ("I'm going to review this…") and closed with the marker,
+    // which left the chat stopped on "[[agent]]" (2026-11-30)
+    if head.starts_with(HANDOFF) || reply.trim_end().ends_with(HANDOFF) {
         return true;
     }
     const NO: [&str; 9] = ["no ", "can't ", "cannot ", "can not ", "unable to ", "don't have ", "do not have ", "without ", "lack "];
@@ -3394,6 +3396,7 @@ mod tests {
     fn a_chat_reply_hands_off_only_when_it_starts_with_the_marker() {
         assert!(hands_off("[[agent]]") && hands_off("  \n[[agent]]\n ") && hands_off("[[agent]] It needs today's forecast."));
         assert!(!hands_off("Berlin is mild in May; for today's weather the [[agent]] can look."), "mentioned later: an answer");
+        assert!(hands_off("I'm going to review this as a product: first map the repo, then run the app.[[agent]]\n"), "closing with it: a hand-off");
         assert!(!hands_off("") && !hands_off("  ") && !hands_off("[[agen"));
         // a model that missed the line and says it cannot reach live data hands off all the same (2026-11-30)
         assert!(hands_off(" **As of 10:05 UTC on Monday, November 30, 2026, I can establish the session context, but this session has no live market feed.** I can\u{2019}t verify where BTC trades."));
