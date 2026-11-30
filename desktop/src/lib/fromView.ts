@@ -116,6 +116,18 @@ export function stats(v: View, scope: "turn" | "all") {
 export const went = (b: View["blocks"][number]): b is Extract<View["blocks"][number], { kind: "prompt" }> => b.kind === "prompt" && !b.queued;
 /** How many messages went in a view. */
 export const promptsIn = (v: View | null | undefined) => (v?.blocks ?? []).filter(went).length;
+/** The pill's subagents (mockups/v15.html, B): those started since your last message as the transcript shows it (a
+ * message sent during a reply begins when that reply ends; a refused one, its words back in the box, is none), and any
+ * still running, whenever it started: one from an earlier message had no sign once the next went (the user, 2026-11-20). */
+export const batchOf = (v: View | null | undefined, refused: ReadonlyMap<number, string> = new Map()) => {
+  const gone = orphans(v, refused);
+  let open = false, waiting = 0, last = -1;
+  for (const [k, b] of (v?.blocks ?? []).entries()) {
+    if (went(b) && !gone.has(k)) { if (open) waiting++; else { open = true; last = k; } }
+    else if (b.kind === "done" || (b.kind === "notice" && b.error && b.ended)) { if (waiting) { waiting--; last = k; } else open = false; }
+  }
+  return (v?.subagents ?? []).filter((s) => s.block > last || s.status === "running");
+};
 
 /** A running reply's clock: when it began and how long questions held it (the time a question waited for you is no work:
  * "Worked 14 s" for a 2 s turn after an approval, design review 14). Kept from every view of its conversation, on screen
@@ -166,8 +178,23 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
   const edits = new Map((v.edit_points ?? []).map((e) => [e.block, e]));
   let at = 0;
   const gone = orphans(v, refused);
-  const prompt = (text: string, block = at) => { out.push({ role: "user", text, edit: edits.get(block) }); agent = null; ask = text; open = true; lastError = ""; };
-  const current = () => (agent ??= (out.push({ role: "agent", prose: [], tools: [] }), out[out.length - 1] as Extract<Message, { role: "agent" }>));
+  // where the turn now drawn began (its message, or claude going on by itself): the "N subagents ended" divider's from
+  let turnAt = -1;
+  const prompt = (text: string, block = at) => { out.push({ role: "user", text, edit: edits.get(block) }); agent = null; ask = text; open = true; lastError = ""; turnAt = block; };
+  // the subagents by the calls that started them (core subagents.rs); claude going on by itself after background ones ended
+  // (no message of yours between): a quiet divider before it, "2 subagents ended" (mockups/v15.html, E)
+  // (those that ended since the turn before began, each counted once: one that ends during a later reply and wakes claude
+  // after it is counted there)
+  const subs = v.subagents ?? [], byCall = new Map(subs.flatMap((x) => x.calls.map((c) => [c, x] as const))), counted = new Set<string>();
+  const current = () => {
+    if (!agent && out[out.length - 1]?.role === "agent") {
+      const ended = subs.filter((x) => x.background && !counted.has(x.id) && x.ended_block != null && x.ended_block > turnAt && x.ended_block <= at);
+      ended.forEach((x) => counted.add(x.id));
+      if (ended.length) out.push({ role: "notice", text: `${ended.length} subagent${ended.length === 1 ? "" : "s"} ended` });
+      turnAt = at;
+    }
+    return (agent ??= (out.push({ role: "agent", prose: [], tools: [] }), out[out.length - 1] as Extract<Message, { role: "agent" }>));
+  };
   // a short word the model wrote before a later step is no answer: it goes into the fold, in its place among the steps, as a
   // quiet line ("I'll look at the folder first." showed under the finished fold as if said at the end, design review 12).
   // Longer prose (more than a paragraph of ~280 characters, or with a code block, table or list) stays in the answer: a
@@ -211,8 +238,10 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "tool") {
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name), target: target(b.input ?? {}, v.cwd), secs: b.secs ?? 0, ok: !b.error,
         running: b.running, stopped: b.stopped, declined: b.declined, input: b.input, result: b.declined ? undefined : b.result,
-        waiting: !!(b.running && v.asking), cwd: v.cwd };
+        waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id) };
       step(t);
+      // one in the background has a row under the answer too, in a card of its own (it outlives the fold)
+      if (t.sub?.background && t.sub.calls[0] === b.id) (current().subs ??= []).push(t.sub);
     }
     else if (b.kind === "thinking") {
       const tok = b.tokens >= 1000 ? `${(b.tokens / 1000).toFixed(1)}k` : `${b.tokens}`;
@@ -446,6 +475,35 @@ export function demoView() {
     changes: [{ turn: 0, at_block: 6, undone: false, can_undo: true, files: [{ path: "a.ts", added: 1, removed: 1, status: "M" }] }] } as View;
   const marked = messages(ev).flatMap((x) => (x.role === "agent" ? x.tools ?? [] : [])).map((t) => [t.id, !!t.change, t.unsure ?? null]);
   if (JSON.stringify(marked) !== JSON.stringify([["a", true, [true]], ["b", false, null], ["c", false, null], ["d", false, null], ["e", true, [false]]])) throw new Error(`view: edits' turn ${JSON.stringify(marked)}`);
+  // subagents (design review 15): a foreground one is its Agent step's row, a background one a card under the answer too; when
+  // background ones ended and claude went on by itself, a divider before it says how many; the pill's batch is since the
+  // last message
+  const sb = (id: string, call: string, background: boolean, block: number, ended: number | null) => ({ id, calls: [call], title: id, type: "Explore", background, status: ended == null ? "running" : "done",
+    by_you: false, started_at: 1, ended_at: ended == null ? null : 2, secs: 1, block, ended_block: ended, step: null, steps_n: 0, tokens: 0, tools: 0, first: "", model: null, usage: null }) as NonNullable<View["subagents"]>[number];
+  const agentCall = (id: string) => ({ kind: "tool", id, name: "Agent", input: {}, error: false, secs: 1, running: false, result: "ok" });
+  const subv = { ...v, calls: [], subagents: [sb("fg", "c1", false, 2, 3), sb("bg1", "c2", true, 4, 6), sb("bg2", "c3", true, 5, 6), sb("later", "c4", false, 9, null)],
+    blocks: [{ kind: "prompt", text: "go" }, { kind: "text", text: "Looking.", live: false }, agentCall("c1"), agentCall("c2"), agentCall("c3"), done,
+      { kind: "text", text: "Both passed.", live: false }, done, { kind: "prompt", text: "again" }, agentCall("c4")] } as View;
+  const sm = messages(subv);
+  const steps = sm[1].role === "agent" ? sm[1].tools ?? [] : [];
+  if (steps.filter((t) => t.sub).map((t) => t.sub!.id).join() !== "fg,bg1,bg2" || sm[1].role !== "agent" || sm[1].subs?.map((x) => x.id).join() !== "bg1,bg2") throw new Error(`subagents' rows: ${JSON.stringify(sm[1])}`);
+  if (sm[2].role !== "notice" || sm[2].text !== "2 subagents ended" || sm[3].role !== "agent") throw new Error(`the divider: ${JSON.stringify(sm.slice(2, 4))}`);
+  if (batchOf(subv).map((x) => x.id).join() !== "later") throw new Error(`the batch: ${batchOf(subv).map((x) => x.id)}`);
+  // the pill keeps one still running from an earlier message (it had no sign once the next went)
+  const still = { ...subv, subagents: [...subv.subagents!.slice(0, 3), { ...sb("old", "c9", true, 1, null) }, sb("later", "c4", false, 9, null)] } as View;
+  if (batchOf(still).map((x) => x.id).join() !== "old,later") throw new Error(`a running one from before: ${batchOf(still).map((x) => x.id)}`);
+  // a message sent during the reply begins when the reply ends (as the transcript shows it); a refused one is none
+  const queuedV = { ...v, calls: [], subagents: [sb("mid", "c1", false, 2, 3), sb("after", "c2", false, 5, 6)],
+    blocks: [{ kind: "prompt", text: "go" }, agentCall("c1"), { kind: "prompt", text: "also this" }, { kind: "text", text: "Done.", live: false }, done, agentCall("c2"), done] } as View;
+  if (batchOf(queuedV).map((x) => x.id).join() !== "after") throw new Error(`a message sent during the reply: ${batchOf(queuedV).map((x) => x.id)}`);
+  const refusedV = { ...v, calls: [], subagents: [sb("kept", "c1", false, 2, 3)],
+    blocks: [{ kind: "prompt", text: "go" }, agentCall("c1"), done, { kind: "prompt", text: "write it" }, { kind: "notice", text: "Claude Code isn't installed.", error: true, ended: true, rejected: true }] } as View;
+  if (batchOf(refusedV, new Map([[4, "write it"]])).map((x) => x.id).join() !== "kept") throw new Error(`a refused message: ${batchOf(refusedV, new Map([[4, "write it"]])).map((x) => x.id)}`);
+  // one that ends during the next reply and wakes claude after it is counted in the divider before claude goes on
+  const wakeV = { ...v, calls: [], subagents: [sb("late", "c1", true, 2, 5)],
+    blocks: [{ kind: "prompt", text: "go" }, agentCall("c1"), done, { kind: "prompt", text: "next" }, { kind: "text", text: "On it.", live: false }, done, { kind: "text", text: "It finished.", live: false }, done] } as View;
+  const wm = messages(wakeV).map((x) => (x.role === "notice" ? x.text : x.role));
+  if (wm.join("|") !== "user|agent|user|agent|1 subagent ended|agent") throw new Error(`the divider after a later reply: ${wm.join("|")}`);
   console.log("view ok");
 }
 

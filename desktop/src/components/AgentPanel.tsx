@@ -1,6 +1,6 @@
 import { Square, X } from "lucide-react";
 import { messages as viewMessages } from "../lib/fromView";
-import type { Task, View } from "../lib/tazuna";
+import type { Sub, Task, View } from "../lib/tazuna";
 import { Parts } from "./Sep";
 import { Transcript } from "./Transcript";
 import { quietButton } from "./Controls";
@@ -10,17 +10,20 @@ const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k tokens` : 
 /** A subagent's own conversation beside the one that started it (desktop 0.1.92; the terminal's ctrl-b, enter): what it
  * was asked, its reasoning, steps and answers so far, drawn as any conversation. Read only: it answers to the agent that
  * started it, not to you. While it runs it can be stopped here; the conversation and its other tasks go on. */
-export function AgentPanel({ view, task, title, running, onStop, onClose }: {
-  view: View | null; task?: Task; title: string; running: boolean; onStop?: () => void; onClose: () => void;
+export function AgentPanel({ view, task, sub, title, running, onStop, onClose }: {
+  /** `sub`: the core's subagent for it (design review 15), its type and how it ended in the window's words */
+  view: View | null; task?: Task; sub?: Sub; title: string; running: boolean; onStop?: () => void; onClose: () => void;
 }) {
+  const ended = sub ? (sub.status === "stopped" && sub.by_you ? "stopped by you" : sub.status) : task?.status ?? "ended";
+  const n = sub ?? task;
   const messages = view ? viewMessages(view) : [];
   return (
     <aside data-side aria-label="Subagent" className="tz-enter mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 w-[432px] flex-col overflow-hidden rounded-xl bg-main shadow-sheet">
       {/* one row, the conversation's header's height (design review 11), a drag region as it is */}
       <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2 border-b border-line-soft pl-4 pr-3">
         <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="max-w-[55%] flex-none truncate font-medium" title={title}>{title || "Subagent"}</span>
-          <Parts className="min-w-0 truncate text-[12px] text-faint" items={[task?.agent || "subagent", running ? "working" : task?.status ?? "ended",
-            task && tokens(task.tokens), task && task.tools > 0 && `${task.tools} step${task.tools === 1 ? "" : "s"}`]} /></span>
+          <Parts className="min-w-0 truncate text-[12px] text-faint" items={[sub?.type || task?.agent || "subagent", running ? "working" : ended,
+            n && tokens(n.tokens), n && n.tools > 0 && `${n.tools} step${n.tools === 1 ? "" : "s"}`]} /></span>
         {running && onStop && <button onClick={onStop} title="Stop this subagent: the conversation and its other tasks go on"
           className={`flex flex-none items-center gap-1.5 ${quietButton}`}><Square size={9} strokeWidth={2} fill="currentColor" />Stop</button>}
         <button onClick={onClose} title="Close" aria-label="Close" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>

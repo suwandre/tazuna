@@ -332,6 +332,10 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     usage: { input: 3000, cache_write: 0, cache_read: 14000, output: 700 },
     // a subagent still working after the reply ended (desktop 0.1.92): the row over the message box, and its own conversation
     tasks: [{ id: "t1", kind: "local_agent", agent: "general-purpose", description: "Review the chart script", status: "running", running: true, doing: "Reading tools/ci-chart.mjs", tokens: 48200, tools: 7, calls: ["ag1"], secs: null }],
+    // and as the core lists it since design review 15: its row in a card under the answer, its detail in the Subagents tab
+    subagents: [{ id: "t1", calls: ["ag1"], title: "Review the chart script", type: "general-purpose", background: true, status: "running", by_you: false, started_at: Date.now() - 95_000, ended_at: null, secs: 90,
+      block: 3, ended_block: null, step: [11, "Bash", "Running Check the SVG it writes"], steps_n: 2, tokens: 48200, tools: 7, first: "", model: "claude-opus-5-5",
+      usage: { calls: 6, in: 210000, cached: 188000, out: 2100, cost: 0.12 } }],
     blocks: [{ kind: "prompt", text: "Chart where the CI time goes and save it as a picture." },
       { kind: "tool", id: "g1", name: "Bash", input: { command: "node tools/ci-chart.mjs" }, result: "wrote out/ci-time.svg", error: false, secs: 1.4, running: false },
       { kind: "tool", id: "ag1", name: "Agent", input: { description: "Review the chart script", subagent_type: "general-purpose", run_in_background: true }, result: "Async agent launched successfully.", error: false, secs: 0.9, running: false },
@@ -739,5 +743,103 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     if (cmd === "pty_write" && window.__TERM__.refuse) throw "the program in this terminal is not reading its input";
     if (cmd === "pty_write" || cmd === "pty_resize" || cmd === "pty_ack" || cmd === "pty_kill") { window.__SENT__.push([cmd, args]); if (cmd === "pty_kill") delete chans[args.id]; return null; }
     return inv(cmd, args);
+  };
+})();
+
+// design review 15 (mockups/v15.html): claude's subagents in "The upload e2e test fails about one run in five on CI" (s15), a
+// project conversation on the Claude plan: an earlier turn's subagent, then a reply that asked five (three in front, one
+// failed, two in the background). window.__SUBS__.moment(name) shows it at a moment: "fg" (the reply running with two in
+// front), "bg" (the reply ended, two in the background), "stopped" (the e2e one stopped by you; Stop does this too), "done"
+// (both ended and claude went on by itself)
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
+  const P = "/Users/x/api-gateway", now = Date.now(), u = (i, c, o) => ({ input: i, cache_write: 0, cache_read: c, output: o });
+  const tool = (id, name, input, secs, o = {}) => ({ kind: "tool", id, name, input, result: "ok", error: false, secs, running: false, ...o });
+  const agent = (id, d, type, bg, o = {}) => tool(id, "Agent", { description: d, subagent_type: type, prompt: "…", ...(bg ? { run_in_background: true } : {}) }, bg ? 0.4 : 30, { result: bg ? "Async agent launched successfully." : "…", ...o });
+  // a step: [seconds from its start, tool, claude's words]
+  const S = {
+    routes: { title: "Find the upload tests", type: "Explore", model: "claude-haiku-5-5", calls: ["c-routes"], prompt: "List every test that covers uploads, unit and e2e, with its path and what it checks. Do not change anything.",
+      steps: [[2, "Glob", "Listing tests"], [5, "Grep", "Searching for upload in tests"], [9, "Read", "Reading tests/e2e/upload.e2e.ts"], [14, "Read", "Reading tests/e2e/upload-resume.e2e.ts"], [19, "Read", "Reading src/upload/__tests__/retry.test.ts"], [25, "Read", "Reading src/upload/__tests__/chunks.test.ts"]],
+      result: "Four tests cover uploads: two unit tests and two e2e tests.\n\n- `retry.test.ts`: retry counts and backoff.\n- `chunks.test.ts`: chunk sizes.\n- `upload.e2e.ts`: one file from the button to the success toast.\n- `upload-resume.e2e.ts`: a paused upload resumed." },
+    map: { title: "Map the upload flow", type: "Explore", model: "claude-haiku-5-5", calls: ["c-map"], prompt: "Map how a file upload travels from the upload button to storage: the components, hooks, API route and storage calls, and where retries happen. Give file paths and function names. Do not change anything.",
+      steps: [[2, "Grep", "Searching for upload in src"], [5, "Read", "Reading src/upload/UploadButton.tsx"], [9, "Read", "Reading src/upload/useUpload.ts"], [14, "Read", "Reading src/upload/chunks.ts"], [18, "Read", "Reading src/upload/retry.ts"],
+        [24, "Grep", "Searching for /api/upload in server"], [27, "Read", "Reading server/routes/upload.ts"], [33, "Read", "Reading server/storage/put.ts"], [38, "Read", "Reading server/storage/s3.ts"], [44, "Glob", "Listing tests/e2e"],
+        [47, "Read", "Reading tests/e2e/upload.e2e.ts"], [53, "Grep", "Searching for retryChunk in src"], [58, "Read", "Reading src/upload/__tests__/retry.test.ts"], [64, "Read", "Reading docs/uploads.md"]],
+      result: "Uploads go through `useUpload`, `POST /api/upload` and `storage.put`; only the first chunk is retried.\n\n1. `UploadButton.tsx` calls `useUpload().start(file)`.\n2. `useUpload.ts` cuts the file into 5 MB chunks (`chunks.ts`) and posts each one.\n3. `retry.ts` wraps the post, but `start` passes only the first chunk through it (line 41).\n4. `server/routes/upload.ts` hands each chunk to `storage.put`, which answers 503 while the bucket is busy.\n\nA 503 on a later chunk fails the upload with no retry." },
+    wait: { title: "Find where the test waits", type: "Explore", model: "claude-haiku-5-5", calls: ["c-wait"], prompt: "In tests/e2e/upload.e2e.ts, find what the test waits on before it checks the progress bar, and compare that with how long uploads take in the CI traces under test-results/. Do not change anything.",
+      steps: [[2, "Grep", "Searching for waitForTimeout in tests/e2e"], [7, "Read", "Reading tests/e2e/upload.e2e.ts"], [12, "Read", "Reading tests/e2e/helpers/upload.ts"], [17, "Grep", "Searching for progressbar in src"], [21, "Read", "Reading src/upload/ProgressBar.tsx"],
+        [26, "Glob", "Listing test-results"], [31, "Read", "Reading test-results/upload-ci-412/trace.txt"], [38, "Grep", "Searching for upload took in test-results"], [44, "Read", "Reading .github/workflows/e2e.yml"]],
+      result: "`upload.e2e.ts` waits a fixed 2 s for the progress bar; uploads on CI take 2.4 s on average.\n\nLine 27 has `await page.waitForTimeout(2000)`, then expects the bar at 100%. The last 20 CI traces took 1.6 to 3.1 s; the 4 slowest failed." },
+    ci: { title: "Check the CI runner limits", type: "general-purpose", model: "claude-opus-5-5", calls: ["c-ci"], prompt: "Find the CPU and memory limits of the CI runner that runs the e2e job, and whether uploads are throttled there.",
+      steps: [[3, "Glob", "Listing .ci"], [8, "Grep", "Searching for runs-on in .github"], [15, "Read", "Reading .github/workflows/e2e.yml"]], result: "Claude's API was overloaded; 3 tries failed." },
+    e2e: { title: "Run the e2e suite", type: "general-purpose", model: "claude-opus-5-5", calls: ["c-e2e"], background: true, prompt: "Run tests/e2e/upload.e2e.ts five times in a row against a fresh dev server and report how many runs pass. If one fails, read its trace, say why, and rerun. Stop the dev server when done. Do not change any files.",
+      steps: [[3, "Read", "Reading package.json"], [6, "Read", "Reading playwright.config.ts"], [11, "Bash", "Running Start the dev server"], [19, "Bash", "Running Wait for the server on port 5173"], [24, "Bash", "Running Run the upload suite 5 times"],
+        [92, "Read", "Reading test-results/upload-run-3/trace.txt"], [101, "Grep", "Searching for EADDRINUSE in test-results"], [109, "Bash", "Running Locate debug log and loop lines"], [122, "Bash", "Running Rerun suite with debug dumps"],
+        [158, "Read", "Reading test-results/summary.json"], [166, "Bash", "Running Stop the dev server"], [171, "Bash", "Running Check that port 5173 is free"]],
+      result: "**Passed 5 of 5 runs** after one rerun.\n\nThe first loop failed run 3: the dev server from an earlier step still held port 5173, so the test started its own server on 5174 and timed out. With that server stopped, all 5 runs passed, 2.3 s each on average.\n\nNo run waited on the progress bar. The logs are in `test-results/upload-loop/`." },
+    rev: { title: "Review the diff", type: "reviewer", model: "claude-opus-5-5", calls: ["c-rev"], background: true, prompt: "Review the uncommitted diff in src/upload and tests/e2e for bugs and missed cases. Report only problems worth fixing, with file and line.",
+      steps: [[2, "Bash", "Running Show the diff"], [6, "Read", "Reading src/upload/retry.ts"], [12, "Read", "Reading src/upload/chunks.ts"], [19, "Grep", "Searching for retryChunk in src"], [27, "Read", "Reading src/upload/__tests__/retry.test.ts"], [35, "Read", "Reading tests/e2e/upload.e2e.ts"],
+        [46, "Grep", "Searching for waitForResponse in tests"], [53, "Read", "Reading tests/e2e/helpers/upload.ts"], [61, "Bash", "Running Run the retry unit tests"], [72, "Read", "Reading src/upload/useUpload.ts"], [79, "Read", "Reading docs/uploads.md"]],
+      result: "No changes needed; the backoff still caps at 8 s, as before.\n\n- `retry.ts`: every chunk now goes through `retryChunk`, 3 tries each.\n- `upload.e2e.ts`: `waitForResponse` matches `/api/upload` with any query, which is fine for this test.\n\nNothing blocks a merge." },
+  };
+  // where each stands at a moment: status, seconds, steps reported, tokens (its context), ended (s ago), its transcript's [calls, in, cached, out, cost], blocks then
+  const AT = {
+    fg: { routes: ["done", 31, 6, 14200, 3600, [7, 84000, 72240, 900, 0.0042], 2, 2], map: ["running", 16, 4, 11800, null, [5, 61200, 51400, 600, 0.0031], 8, null], wait: ["running", 13, 3, 9400, null, [4, 46800, 38400, 400, 0.0024], 9, null] },
+    bg: { routes: ["done", 31, 6, 14200, 3600, [7, 84000, 72240, 900, 0.0042], 2, 2], map: ["done", 72, 14, 38400, 1260, [15, 362000, 330900, 2100, 0.0091], 8, 10], wait: ["done", 48, 9, 21700, 1260, [10, 198000, 177600, 1400, 0.0061], 9, 10],
+      ci: ["failed", 22, 3, 9600, 1200, [4, 38200, 27100, 600, 0.084], 11, 11], e2e: ["running", 151, 9, 52100, null, [10, 418000, 368700, 3400, 0.54], 15, null], rev: ["running", 41, 6, 18300, null, [7, 121000, 101800, 1100, 0.16], 16, null] },
+  };
+  AT.stopped = { ...AT.bg, e2e: ["stopped", 160, 9, 55000, 5, [11, 471000, 417300, 3600, 0.59], 15, 18] };
+  AT.done = { ...AT.bg, e2e: ["done", 182, 12, 61000, 20, [13, 702000, 633900, 4600, 0.79], 15, 18], rev: ["done", 86, 11, 33800, 10, [12, 318000, 282400, 2900, 0.39], 16, 18] };
+  const sub = (id, m) => { const s = S[id], [status, secs, n, tokens, ago, r, block, ended] = AT[m][id];
+    const ended_at = ago == null ? null : now - ago * 1000, started_at = (ended_at ?? now) - secs * 1000;
+    return { id, calls: s.calls, title: s.title, type: s.type, background: !!s.background, status, by_you: status === "stopped", started_at, ended_at, secs: status === "running" ? s.steps[n - 1][0] : secs,
+      block, ended_block: ended, steps: s.steps.slice(0, n), tokens, tools: n, prompt: s.prompt, result: status === "running" ? "" : status === "stopped" ? "" : s.result, model: s.model,
+      usage: { calls: r[0], in: r[1], cached: r[2], out: r[3], cost: r[4] } }; };
+  // as the view lists one (its newest step and their count, its result's first line), and whole for its detail ("sub")
+  const light = ({ steps, prompt, result, ...x }) => ({ ...x, step: steps[steps.length - 1] ?? null, steps_n: steps.length, first: result.split("\n").find((l) => l.trim()) ?? "" });
+  const doneB = (secs, cost, run, ru) => ({ kind: "done", ok: true, secs, turns: 9, cost, usage: u(9100, 1210000, 11800), stopped: false, run_cost: run, run_usage: ru, model: "claude-opus-5-5", plan: true, provider: null, price_m: null });
+  const first = [{ kind: "prompt", text: "Which tests cover uploads?" }, agent("c-routes", "Find the upload tests", "Explore", false),
+    { kind: "text", text: "Four tests cover uploads: two unit tests (`retry.test.ts`, `chunks.test.ts`) and two e2e tests (`upload.e2e.ts`, `upload-resume.e2e.ts`).", live: false },
+    doneB(34, 0.58, 0.58, u(800, 51000, 400))];
+  const ask = { kind: "prompt", text: "The upload e2e test fails about one run in five on CI. Find out why and fix it." };
+  const head = [...first, ask, tool("r1", "Read", { file_path: `${P}/tests/e2e/upload.e2e.ts` }, 0.1), { kind: "text", text: "I'll map the upload flow and look for where the test waits, side by side.", live: false }];
+  const rest = [agent("c-map", "Map the upload flow", "Explore", false), agent("c-wait", "Find where the test waits", "Explore", false),
+    tool("r2", "Read", { file_path: `${P}/src/upload/retry.ts` }, 0.1), agent("c-ci", "Check the CI runner limits", "general-purpose", false, { error: true, result: "Claude's API was overloaded; 3 tries failed." }),
+    tool("r3", "Read", { file_path: `${P}/.github/workflows/e2e.yml` }, 0.1),
+    tool("e1", "Edit", { file_path: `${P}/src/upload/retry.ts`, old_string: "return post(first)", new_string: "return Promise.all(chunks.map(retryChunk))" }, 1.2),
+    tool("e2", "Edit", { file_path: `${P}/tests/e2e/upload.e2e.ts`, old_string: "await page.waitForTimeout(2000)", new_string: "await page.waitForResponse(/\\/api\\/upload/)" }, 0.8),
+    agent("c-e2e", "Run the e2e suite", "general-purpose", true), agent("c-rev", "Review the diff", "reviewer", true),
+    { kind: "text", text: "Two things made it flaky. The test waited a fixed 2 s for the progress bar, and uploads on CI often take longer. The client also retried only the first chunk, so a 503 on any later chunk failed the upload.\n\nThe test now waits for the upload's response, and every chunk is retried. I started the e2e suite five times in the background and a review of the diff; I'll report when they end.", live: false },
+    doneB(168, 1.42, 0.84, u(8300, 1159000, 6200))];
+  const changes = [{ turn: 1, at_block: 17, undone: false, can_undo: true, files: [{ path: "src/upload/retry.ts", added: 14, removed: 6, status: "M" }, { path: "tests/e2e/upload.e2e.ts", added: 3, removed: 2, status: "M" }] }];
+  const view = (m) => {
+    const order = m === "fg" ? ["routes", "map", "wait"] : ["routes", "map", "wait", "ci", "e2e", "rev"];
+    const blocks = m === "fg" ? [...head, { ...rest[0], running: true, result: null, secs: 16 }, { ...rest[1], running: true, result: null, secs: 13 }]
+      : m === "done" ? [...head, ...rest, { kind: "text", text: "The suite passed 5 of 5 runs after one rerun: on the first try a dev server left from an earlier step held the port, which had nothing to do with the bug. The review found nothing to change. The fix is ready to commit.", live: false },
+        { ...doneB(9, 1.48, 0.061, u(2700, 68700, 180)), turns: 1 }] : [...head, ...rest];
+    return { type: "view", from: 0, model: "claude-opus-5-5", effort: "high", cwd: P, profile: "repo", mode: "auto", session_id: "s15", activity: m === "fg" ? "Tool" : "Done",
+      cost: m === "fg" ? 0.96 : m === "done" ? 1.48 : 1.42, usage: u(9100, 1210000, 11800), turns: 9, context: m === "fg" ? 38900 : 64800, context_window: 200000,
+      changes: m === "fg" ? [] : changes, edit_points: [], calls: [], blocks, subagents: order.map((id) => ({ ...light(sub(id, m)), stopping: m === "bg" && id === "e2e" && stopping })), tasks: [] };
+  };
+  let tid = null, at = "bg", stopping = false;
+  const show = (m) => { at = m; if (tid) T.view(tid, view(m)); };
+  // `slowStop`: Stop says "Stopping…" until `stopped()` (else claude answers in 30 ms)
+  window.__SUBS__ = { moment: show, view, slowStop: false, stopped: () => { stopping = false; show("stopped"); } };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "s15") { tid = args.tid; setTimeout(() => show(at), 10); return null; }
+    if (cmd === "op" && args.msg.op === "task_stop" && args.tid === tid) { window.__SENT__.push([cmd, args.msg]);
+      if (args.msg.task === "e2e") { stopping = true; show(at); if (!window.__SUBS__.slowStop) setTimeout(() => window.__SUBS__.stopped(), 30); } return null; }
+    if (cmd === "op" && args.msg.op === "sub" && args.tid === tid) { window.__SENT__.push([cmd, args.msg]);
+      const x = view(at).subagents.find((y) => y.id === args.msg.id), full = x && sub(x.id, at), from = Math.min(args.msg.from ?? 0, full?.steps.length ?? 0);
+      if (full) setTimeout(() => emit("tazuna-view", { tid, msg: { type: "sub", id: x.id, sub: { ...full, stopping: x.stopping, steps: full.steps.slice(from), steps_from: from } } }), 15); return null; }
+    if (cmd === "op" && args.msg.op === "agent" && args.tid === tid) { const s = Object.entries(S).find(([, x]) => x.calls.includes(args.msg.call));
+      if (s) { setTimeout(() => emit("tazuna-view", { tid, msg: { type: "agent", call: args.msg.call, view: { ...view(at), session_id: null, subagents: [], changes: [], activity: "Done", blocks: [
+        { kind: "prompt", text: s[1].prompt }, ...s[1].steps.slice(0, 3).map(([, t, d], i) => tool(`x${i}`, t, t === "Bash" ? { command: d.replace(/^Running /, "") } : { file_path: d.split(" ").pop() }, 0.1)),
+        { kind: "text", text: s[1].result, live: false }] } } }), 20); return null; } }
+    return inv(cmd, args);
+  };
+  T.emit = (event, payload) => {
+    const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
+    if (proj && !proj.list.some((e) => e.id === "s15")) proj.list.unshift({ id: "s15", first: "The upload e2e test fails about one run in five on CI. Find out why and fix it.", last_at: Math.floor(now / 1000) - 10, messages: 2, model: "claude-opus-5-5" });
+    return emit(event, payload);
   };
 })();

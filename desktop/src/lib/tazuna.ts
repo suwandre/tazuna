@@ -67,7 +67,7 @@ export type View = {
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
    * provider counts against it), else absent */
-  context_window_full?: number | null; tasks?: Task[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
+  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
   /** the conversation's session: claude's id, or the own loop's ("own-...") (null before the first reply, and right after a
@@ -200,6 +200,32 @@ export type Models = { choices: ModelChoice[]; rebuild: string | null;
 /** A background task of claude's (a subagent, a command), as the core's view lists them: `calls` are the calls that
  * started and continued it (a step's id), `secs` how long it took once ended. */
 export type Task = { id: string; kind: string; agent: string; description: string; status: string; running: boolean; doing: string; tokens: number; tools: number; calls: string[]; secs: number | null };
+/** One step a subagent reported: seconds from its start, the tool, claude's words ("Reading src/a.ts"). */
+export type SubStep = [number, string, string];
+/** One of claude's subagents in the conversation as the view lists it (core subagents.rs, desktop/mockups/v15.html): its
+ * calls (the Agent call, then each that continued it), its type, whether it runs in the background, its state (`by_you`:
+ * stopped by your Stop; `stopping`: your Stop went and no end came yet), when it started and ended (Unix ms), the seconds it
+ * worked, the blocks there were when it started and ended (its batch, and where claude went on), its newest step and their
+ * count, its whole context in tokens, its tool calls, its result's first line; from its transcript on disk its model and its
+ * model calls' tokens and cost at list prices (null: none read yet, or a model without a price in the core). */
+export type Sub = { id: string; calls: string[]; title: string; type: string; background: boolean; status: "running" | "done" | "failed" | "stopped"; by_you: boolean;
+  stopping?: boolean; started_at: number; ended_at: number | null; secs: number | null; block: number; ended_block: number | null; step: SubStep | null;
+  steps_n: number; tokens: number; tools: number; first: string; model: string | null;
+  usage: { calls: number; in: number; cached: number; out: number; cost: number | null } | null };
+/** A subagent whole, for its detail (the "sub" op's answer, kept by App): every step, its prompt and its result. */
+export type SubFull = Sub & { steps: SubStep[]; prompt: string; result: string };
+/** A "sub" answer into what the window has of it: the steps from `steps_from` on appended to those it has (the core sends
+ * only those), the rest as it says now; null where the steps do not join (ask again from 0). */
+export function mergeSub(had: SubFull | undefined, got: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string }): SubFull | null {
+  const { steps_from: from, ...rest } = got;
+  const old = had?.steps ?? [];
+  if (from > old.length) return null;
+  return { ...rest, steps: old.slice(0, from).concat(got.steps) };
+}
+/** An "agent" view (a subagent's sheet) into the one the window has: its blocks from `from` on are new (the core sends only
+ * those), a view without `from` is whole. */
+export const mergeAgent = (had: View | undefined, got: View & { from?: number }): View | null =>
+  got.from == null ? got : had && got.from <= had.blocks.length ? { ...got, blocks: had.blocks.slice(0, got.from).concat(got.blocks) } : null;
 
 /** A turn's diff of one file and the project's folder in the repository ("" at its root). */
 export type TurnFile = { text: string; prefix: string };
@@ -364,7 +390,11 @@ export const core = {
   onConsoleClosed: (cb: (provider: string) => void) => listen<string>("console-closed", (e) => cb(e.payload)),
   /** a subagent's own conversation, by the call that started it (the step's id): answered as an `agent` line */
   agentIn: (tid: string, call: string) => invoke("op", { tid, msg: { op: "agent", call } }),
-  onAgent: (cb: (a: { call: string; view: View }, tid: string) => void) => on<{ call: string; view: View }>("agent", cb),
+  onAgent: (cb: (a: { call: string; view: View & { from?: number } }, tid: string) => void) => on<{ call: string; view: View & { from?: number } }>("agent", cb),
+  /** a subagent the window shows whole (its detail): its transcript read on, its steps from `from` on */
+  subIn: (tid: string, id: string, from: number) => invoke("op", { tid, msg: { op: "sub", id, from } }),
+  onSub: (cb: (m: { id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }, tid: string) => void) =>
+    on<{ id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }>("sub", cb),
   /** stops one background task; the reply and the other tasks go on */
   taskStopIn: (tid: string, task: string) => invoke("op", { tid, msg: { op: "task_stop", task } }),
   onAccounts: (cb: (a: Accounts) => void) => on<Accounts>("accounts", cb),
@@ -404,17 +434,22 @@ export const core = {
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */
   onView: (cb: (v: View, tid: string) => void) => {
-    const blocks = new Map<string, ViewBlock[]>(), calls = new Map<string, NonNullable<View["calls"]>>();
-    return on<View & { from?: number; calls_from?: number }>("view", (p, tid) => {
+    const blocks = new Map<string, ViewBlock[]>(), calls = new Map<string, NonNullable<View["calls"]>>(), subs = new Map<string, Sub[]>();
+    return on<View & { from?: number; calls_from?: number; subagents_from?: number }>("view", (p, tid) => {
       const old = blocks.get(tid) ?? [], from = p.from ?? 0, oldCalls = calls.get(tid) ?? [], callsFrom = p.calls_from ?? 0;
-      if (from > old.length || callsFrom > oldCalls.length) { invoke("op", { tid, msg: { op: "full" } }); return; }
+      const mergedSubs = mergeList(subs.get(tid) ?? [], p.subagents ?? [], p.subagents_from ?? 0);
+      if (from > old.length || callsFrom > oldCalls.length || !mergedSubs) { invoke("op", { tid, msg: { op: "full" } }); return; }
       const merged = old.slice(0, from).concat(p.blocks), mergedCalls = oldCalls.slice(0, callsFrom).concat(p.calls ?? []);
       blocks.set(tid, merged);
       calls.set(tid, mergedCalls);
-      cb({ ...p, blocks: merged, calls: mergedCalls }, tid);
+      subs.set(tid, mergedSubs);
+      cb({ ...p, blocks: merged, calls: mergedCalls, subagents: mergedSubs }, tid);
     });
   },
 };
+
+/** A list the core sends as what changed: its items from `from` on after those kept; null where they do not join. */
+export const mergeList = <T,>(had: T[], got: T[], from: number): T[] | null => (from > had.length ? null : had.slice(0, from).concat(got));
 
 /** A path as the core reads it in a message: quoted when it has a space (src/live.rs words). */
 export const quotePath = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
@@ -434,5 +469,15 @@ export function demoSeq() {
   const seen = new Map<string, number>();
   const got = [newer(seen, "a", 2), newer(seen, "a", 2), newer(seen, "a", 1), newer(seen, "a", 3), newer(seen, "b", 1), newer(seen, "a", undefined)].join();
   if (got !== "true,true,false,true,true,true") throw new Error(`newer: ${got}`);
+  // the subagents' list (`subagents_from`), a subagent's steps (`steps_from`) and its sheet (`from`) go as what changed
+  const sub = (id: string, n: number) => ({ id, steps_n: n }) as unknown as Sub;
+  const list = mergeList([sub("a", 1), sub("b", 1)], [sub("b", 2), sub("c", 0)], 1);
+  if (list?.map((x) => `${x.id}${x.steps_n}`).join() !== "a1,b2,c0" || mergeList([sub("a", 1)], [], 3) !== null) throw new Error(`list: ${JSON.stringify(list)}`);
+  const full = (steps: SubStep[], from: number) => ({ ...sub("a", steps.length + from), steps, steps_from: from, prompt: "p", result: "" });
+  const one = mergeSub(undefined, full([[1, "Read", "Reading a"]], 0))!, two = mergeSub(one, full([[2, "Grep", "Searching"]], 1))!;
+  if (two.steps.length !== 2 || two.steps[1][1] !== "Grep" || mergeSub(one, full([], 5)) !== null) throw new Error(`steps: ${JSON.stringify(two)}`);
+  const view = (n: number) => ({ blocks: Array.from({ length: n }, (_, i) => ({ kind: "prompt", text: String(i) })) }) as unknown as View;
+  const sheet = mergeAgent(view(3), { ...view(1), from: 2 });
+  if (sheet?.blocks.length !== 3 || mergeAgent(view(1), { ...view(1), from: 4 }) !== null || mergeAgent(view(3), view(1))?.blocks.length !== 1) throw new Error("sheet");
   console.log("seq ok");
 }

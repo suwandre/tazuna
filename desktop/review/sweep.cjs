@@ -1040,7 +1040,7 @@ const log = [];
       await step(p, `${T}-panel-work`, async () => {
         await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
         const tabs = await ptab(p).allInnerTexts();
-        ok(tabs.join(",") === "Work,Terminal", `the panel's tabs: ${tabs}`);
+        ok(tabs.join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${tabs}`);
         ok(await p.locator(`#${await ptab(p, "Work").getAttribute("aria-controls")}[role=tabpanel]`).count() === 1, "the Work tab controls no panel");
         ok(!(await sent(p, "pty_open")).length, "a shell started before the Terminal tab opened");
         await audit(p, `${T}-panel-work`);
@@ -1245,6 +1245,199 @@ const log = [];
       await ctx.close();
     }
     if (process.env.ONLY === "v14") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
+  }
+  // design review 15 (mockups/v15.html: S1 a, S2 a, S3 b, S4 a): claude's subagents in "The upload e2e test fails about one
+  // run in five on CI" (review/mock.js s15): the pill over the box with the latest batch and its popover, the Subagents tab
+  // (beside Work and Terminal, its live dot) with its list and each state's detail (running with its grouped trail, done with
+  // its trail and slip unfolded, failed, stopped by you), the rows in the transcript (in front in the reply's steps, in the
+  // background in a card under the answer, "2 subagents ended" before claude goes on), the full transcript's sheet, the
+  // panel at 300 px and over the conversation; light and dark, 1440 and 1100. Nothing of it loads before a subagent shows.
+  // ONLY=v15: these alone
+  if (!process.env.ONLY || process.env.ONLY === "v15") {
+    const ok = (c, what) => { if (!c) throw new Error(what); };
+    const AUDIT = require("./audit.cjs");
+    const audit = async (p, name) => { const a = await p.evaluate(AUDIT);
+      const contrast = Object.fromEntries(Object.entries(a.contrast).filter(([k]) => !k.startsWith("rgba(0, 0, 0, 0)") && !/ on rgb\(0\.\d/.test(k)));
+      if (Object.keys(contrast).length || a.clipped.length || a.overflowX) log.push(`FAIL ${name} audit: ${JSON.stringify({ contrast, clipped: a.clipped, overflowX: a.overflowX })}`); };
+    const ptab = (p, n) => (n ? p.getByRole("tablist", { name: "The work panel shows" }).getByRole("tab", { name: n }) : p.getByRole("tablist", { name: "The work panel shows" }).getByRole("tab"));
+    const pill = (p) => p.locator("button[aria-haspopup=dialog][aria-expanded]").filter({ hasText: /running|done|failed|stopped/ });
+    const panel = (p) => p.locator("#tz-panel-subs");
+    const moment = (p, m) => p.evaluate((x) => window.__SUBS__.moment(x), m).then(() => p.waitForTimeout(400));
+    const noDots = async (p, where) => { const t = await where.innerText(); ok(!t.includes("·"), `a middle dot: ${t.slice(0, 200)}`); };
+    // the subagents' own checks (Subagents.tsx demo, fromView.ts demoView, tazuna.ts demoSeq: the lists' merges)
+    for (const [file, fn] of [["components/Subagents.tsx", "demo"], ["lib/fromView.ts", "demoView"], ["lib/tazuna.ts", "demoSeq"]]) {
+      try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/${file}").then((m) => m.${fn}())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push(`ok v15-check-${fn}`); }
+      catch (e) { log.push(`FAIL v15-check-${fn}: ${String(e.stderr || e).split("\n").find((l) => /Error/.test(l)) ?? e}`); }
+    }
+    for (const theme of ["light", "dark"]) for (const [w, h] of [[1440, 900], [1100, 750]]) {
+      const T = `v15-${theme}-${w}`, [ctx, p] = await ctxOf({ theme, w, h, mac: true, extra: `localStorage.setItem("tazuna.panel-width", "440");` });
+      const asked = []; p.on("request", (r) => { if (/Subagents/.test(r.url())) asked.push(r.url()); });
+      // footprint: another conversation, its panel's tabs, nothing of the subagents' code loads
+      await step(p, `${T}-none-loaded`, async () => {
+        await open(p, "Fix the flaky retry test");
+        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        ok((await ptab(p).allInnerTexts()).join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${await ptab(p).allInnerTexts()}`);
+        ok(!asked.length, `the subagents' code loaded with no subagent: ${asked}`);
+        if (w === 1100) await p.locator("main > header button[data-panel]").click(); else await p.locator("main > header button[data-panel]").click();
+        await p.waitForTimeout(300);
+      });
+      await step(p, `${T}-moment-bg`, async () => {
+        await open(p, "The upload e2e test fails"); await moment(p, "bg");
+        // a side chat holds the column: nothing offers the tab (closing the side chat would end it)
+        if (w === 1440) {
+          await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(500);
+          ok(!(await p.locator("main [data-msg] button").filter({ hasText: /^(Watch|Open)$/ }).count()), "Watch or Open with a side chat open");
+          await pill(p).click(); await p.waitForTimeout(250);
+          ok(!(await p.getByRole("button", { name: /All subagents/ }).count()), "All subagents with a side chat open");
+          await esc(p); await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(500);
+        }
+        ok(asked.length > 0, "the subagents' code did not load with them");
+        const t = await pill(p).innerText();
+        // the latest batch only: the earlier turn's "Find the upload tests" is not in it
+        ok(/2 running/.test(t) && /Reading upload\.e2e\.ts/.test(t) && /2 done/.test(t) && /1 failed/.test(t), `the pill: ${t}`);
+        ok(!(await p.getByText("Subagent in the background").count()), "the old background row is still there");
+        const card = p.locator("[data-msg] .rounded-lg.border.bg-card").filter({ hasText: "Run the e2e suite" });
+        ok(await card.count() === 1 && /Watch/.test(await card.innerText()), "the background card under the answer");
+        await audit(p, `${T}-moment-bg`);
+      });
+      await step(p, `${T}-pop`, async () => {
+        await pill(p).click(); await p.waitForTimeout(300);
+        const pop = p.getByRole("dialog", { name: "Subagents since your last message" });
+        const rows = await pop.getByRole("button", { name: /./ }).filter({ has: p.locator(".tz-av") }).count();
+        ok(rows === 5, `the popover's rows: ${rows}`);
+        ok(/All subagents\s*6/.test(await pop.innerText()), `its footer: ${await pop.innerText()}`);
+        await noDots(p, pop);
+        await audit(p, `${T}-pop`);
+      });
+      await step(p, `${T}-tab-list`, async () => {
+        await p.getByRole("button", { name: /All subagents/ }).click(); await p.waitForTimeout(500);
+        const t = await panel(p).innerText();
+        ok(/^Running\s*2/.test(t) && /Ended\s*4/.test(t), `the groups: ${t.slice(0, 80)}`);
+        ok(t.includes("Find the upload tests"), "the whole history is not in the tab");
+        await noDots(p, panel(p));
+        await audit(p, `${T}-tab-list`);
+      });
+      // Stop from the keyboard is Stop: the row's own button is beside it, so Enter on Stop never opens the detail
+      await step(p, `${T}-keyboard-stop`, async () => {
+        const stop = panel(p).getByRole("button", { name: "Stop" }).first();
+        await stop.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+        const sent = await p.evaluate(() => window.__SENT__.filter(([c, m]) => c === "op" && m.op === "task_stop").map(([, m]) => m.task));
+        ok(sent.join() === "rev", `the keyboard's Stop: ${sent}`);
+        ok(/^Running\s*2/.test(await panel(p).innerText()), "Enter on Stop opened the detail");
+        ok(!(await panel(p).locator("[role=button] button, button button").count()), "a button inside a button");
+      });
+      await step(p, `${T}-detail-running`, async () => {
+        await panel(p).getByRole("button").filter({ hasText: "Run the e2e suite" }).first().click(); await p.waitForTimeout(400);
+        const t = await panel(p).innerText();
+        // S3 b: steps of one tool in a row are one ("Read 2 files" with their names under it), the order kept, the live one last
+        ok(/Read 2 files\s*package\.json, playwright\.config\.ts\s*0:03/.test(t) && /Ran 3 commands/.test(t) && /Working/.test(t) && /9 tools so far/.test(t), `the trail: ${t.slice(0, 600)}`);
+        ok(await panel(p).getByRole("button", { name: "Stop" }).count() === 1, "no Stop while it runs");
+        await audit(p, `${T}-detail-running`);
+      });
+      await step(p, `${T}-detail-running-slip`, async () => {
+        await panel(p).locator("button[title^='Counted from its transcript']").click(); await p.waitForTimeout(300);
+        const t = await panel(p).innerText();
+        ok(/about \$0\.54/.test(t) && /so far/i.test(t) && /From its transcript, at list prices\./.test(t) && /On your Claude plan/.test(t), `the slip: ${t.slice(-400)}`);
+      });
+      await step(p, `${T}-detail-stopping`, async () => {
+        await p.evaluate(() => { window.__SUBS__.slowStop = true; });
+        await panel(p).getByRole("button", { name: "Stop", exact: true }).click(); await p.waitForTimeout(400);
+        const b = panel(p).getByRole("button", { name: /Stopping/ });
+        ok(await b.count() === 1 && await b.isDisabled(), "no disabled Stopping… while claude has not answered");
+      });
+      await step(p, `${T}-detail-stopped`, async () => {
+        await p.evaluate(() => { window.__SUBS__.slowStop = false; window.__SUBS__.stopped(); }); await p.waitForTimeout(500);
+        ok((await p.evaluate(() => window.__SENT__.filter(([c, m]) => c === "op" && m.op === "task_stop").map(([, m]) => m.task))).join() === "rev,e2e", "Stop did not stop the e2e subagent");
+        const t = await panel(p).innerText();
+        ok(/Stopped by you after 2 min 40 s/.test(t) && /None: you stopped it before it reported\./.test(t), `stopped: ${t.slice(0, 400)}`);
+        await audit(p, `${T}-detail-stopped`);
+      });
+      await step(p, `${T}-detail-done-slip`, async () => {
+        await moment(p, "done");
+        const t0 = await panel(p).innerText();
+        ok(/Done in 3 min 2 s/.test(t0), `done: ${t0.slice(0, 200)}`);
+        await panel(p).getByRole("button", { name: /^Worked 3 min 2 s/ }).click(); await p.waitForTimeout(250);
+        // (its slip still open from the running one's)
+        const line = panel(p).locator("button[title^='Counted from its transcript']");
+        if (await line.getAttribute("aria-expanded") !== "true") { await line.click(); await p.waitForTimeout(300); }
+        const t = await panel(p).innerText();
+        ok(/Passed 5 of 5 runs/.test(t) && /Total at API prices\s*about \$0\.79/.test(t) && /Open full transcript/.test(t), `the done detail: ${t.slice(-500)}`);
+        await noDots(p, panel(p));
+        await audit(p, `${T}-detail-done-slip`);
+      });
+      await step(p, `${T}-detail-failed`, async () => {
+        await panel(p).getByRole("button", { name: "Subagents" }).click(); await p.waitForTimeout(250);
+        await panel(p).getByRole("button").filter({ hasText: "Check the CI runner limits" }).first().click(); await p.waitForTimeout(300);
+        const t = await panel(p).innerText();
+        ok(/Failed after 22 s/.test(t) && /Claude's API was overloaded/.test(t), `failed: ${t.slice(0, 300)}`);
+        await audit(p, `${T}-detail-failed`);
+      });
+      await step(p, `${T}-sheet`, async () => {
+        await panel(p).getByRole("button", { name: "Open full transcript" }).click(); await p.waitForTimeout(600);
+        ok(await p.locator("aside[aria-label=Subagent]").count() === 1, "the full transcript's sheet did not open");
+        await p.screenshot({ path: `${OUT}/${T}-sheet-open.png` });
+        await p.locator("aside[aria-label=Subagent] button[aria-label=Close]").click(); await p.waitForTimeout(400);
+      });
+      await step(p, `${T}-moment-done`, async () => {
+        if (w === 1100) await esc(p);
+        const div = p.locator("[data-msg]").filter({ hasText: /^2 subagents ended$/ });
+        ok(await div.count() === 1, "no \"2 subagents ended\" divider");
+        const t = await pill(p).innerText();
+        ok(/4 done/.test(t) && /1 failed/.test(t) && !/running/.test(t), `the pill once all ended: ${t}`);
+        await p.locator("section.tz-scroller").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+        await audit(p, `${T}-moment-done`);
+      });
+      await step(p, `${T}-reply-steps`, async () => {
+        await p.getByRole("button", { name: /^Worked 2 min 48 s/ }).click(); await p.waitForTimeout(400);
+        const fold = p.locator("[data-msg]").filter({ hasText: "Worked 2 min 48 s" });
+        const t = await fold.innerText();
+        ok(/Started\s*Run the e2e suite\s*in the background/.test(t) && /Map the upload flow/.test(t) && /Failed:/.test(t), `the reply's steps: ${t.slice(0, 600).replace(/\n/g, " | ")}`);
+        await fold.evaluate((e) => e.scrollIntoView({ block: "start" }));
+        await audit(p, `${T}-reply-steps`);
+      });
+      await step(p, `${T}-moment-fg`, async () => {
+        await moment(p, "fg");
+        const t = await pill(p).innerText();
+        ok(/2 running/.test(t) && !/done/.test(t), `the pill while the reply runs: ${t}`);
+        const rows = p.locator("[data-msg]").filter({ hasText: "Map the upload flow" });
+        ok(/Watch/.test(await rows.last().innerText()), "the running row in the steps has no Watch");
+        await p.locator("section.tz-scroller").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+        await audit(p, `${T}-moment-fg`);
+      });
+      ok(!p.errs.length, `page errors: ${p.errs.join(" | ")}`);
+      await ctx.close();
+    }
+    // the panel at its least widths (300 px, the window's first; 260 px dragged): the tab strip fits, nothing runs past its edge
+    for (const theme of ["light", "dark"]) for (const pw of [300, 260]) {
+      const T = `v15-${theme}-1440-pw${pw}`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, mac: true, extra: `localStorage.setItem("tazuna.panel-width", "${pw}");` });
+      await step(p, `${T}-list`, async () => {
+        await open(p, "The upload e2e test fails"); await moment(p, "bg");
+        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await ptab(p, /^Subagents/).click(); await p.waitForTimeout(400);
+        const fit = await p.getByRole("tablist", { name: "The work panel shows" }).evaluate((e) => ({ right: e.getBoundingClientRect().right, w: innerWidth, sw: e.scrollWidth, cw: e.clientWidth }));
+        ok(fit.sw <= fit.cw + 1 && fit.right <= fit.w - 8, `the tabs do not fit at ${pw}: ${JSON.stringify(fit)}`);
+        await audit(p, `${T}-list`);
+      });
+      await step(p, `${T}-detail`, async () => {
+        await panel(p).getByRole("button").filter({ hasText: "Run the e2e suite" }).first().click(); await p.waitForTimeout(400);
+        await panel(p).locator("button[title^='Counted from its transcript']").click(); await p.waitForTimeout(300);
+        await audit(p, `${T}-detail`);
+      });
+      ok(!p.errs.length, `page errors: ${p.errs.join(" | ")}`);
+      await ctx.close();
+    }
+    // reduced motion: a running subagent's avatar stands drawn whole, its words plain
+    {
+      const [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, mac: true, motion: "reduce", extra: `localStorage.setItem("tazuna.panel-width", "440");` });
+      await step(p, "v15-reduced-motion", async () => {
+        await open(p, "The upload e2e test fails"); await moment(p, "bg");
+        const anim = await p.locator(".tz-av.running .tz-mark-strokes > path").first().evaluate((e) => getComputedStyle(e).animationName);
+        const guide = await p.locator(".tz-av.running .tz-mark-guide").first().evaluate((e) => getComputedStyle(e).display);
+        ok(anim === "none" && guide === "none", `a running avatar moves under reduced motion: ${anim}, guide ${guide}`);
+      });
+      await ctx.close();
+    }
+    if (process.env.ONLY === "v15") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
   if (!process.env.ONLY || process.env.ONLY === "r14") {
     const ok = (c, what) => { if (!c) throw new Error(what); };
@@ -2078,8 +2271,10 @@ const log = [];
     await step(p, `${T}-at`, async () => { await msg.fill("Why does @ret"); await p.waitForTimeout(300); });
     await step(p, `${T}-attach`, async () => { await msg.fill("What is wrong in this screenshot?"); await p.getByTitle(/Attach files/).click(); });
     await step(p, `${T}-image`, async () => { await open(p, "Speed up the CI build"); await p.mouse.move(640, 300); });
-    // a subagent working in the background: its row over the message box, then its own conversation beside this one (0.1.92)
-    await step(p, `${T}-subagent`, async () => { await p.getByRole("button", { name: /Subagent in the background/ }).click(); await p.waitForTimeout(600); });
+    // a subagent working in the background: its row in a card under the answer (design review 15), its detail in the Subagents
+    // tab, then its own conversation beside this one (0.1.92)
+    await step(p, `${T}-subagent`, async () => { await p.getByRole("button", { name: "Watch" }).first().click(); await p.waitForTimeout(600);
+      await p.getByRole("button", { name: "Open full transcript" }).click(); await p.waitForTimeout(600); });
     await p.getByRole("button", { name: "Close", exact: true }).click().catch(() => {});
     await open(p, "Why is the CI build");
     await step(p, `${T}-mode-menu-thread`, async () => { await p.getByTitle("Permission mode (shift-tab)").click(); }); await esc(p);
