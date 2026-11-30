@@ -82,7 +82,7 @@ class StubModel(BaseHTTPRequestHandler):
         pass
 
 
-def measure(binary, repo, env, dirs, sid, samples, url):
+def measure(binary, repo, env, dirs, sid, samples, url, newer=True):
     def start(args):
         return subprocess.Popen([binary, *args], cwd=repo, env=env, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -98,6 +98,8 @@ def measure(binary, repo, env, dirs, sid, samples, url):
         p.wait(timeout=5)
         p.stdout.close()
 
+    history = Path(env["HOME"]) / ".local/share/tazuna/own-sessions/own-bench.json"
+    whole = history.read_bytes()
     for _ in range(samples + 2):  # warm up page cache and freshly built binaries
         began = time.perf_counter_ns()
         p = start(["app-server", "--allow-non-git", "--profile", "lean"])
@@ -110,6 +112,11 @@ def measure(binary, repo, env, dirs, sid, samples, url):
         values["sidecar file completion"] = cmd(p, "complete", lambda d: bool(d["files"]), op="complete")
         values["sidecar reopen ~3000-event transcript"] = cmd(
             p, "view", lambda d: len(d.get("blocks", [])) > 1000, op="resume", id=sid)
+        if newer:
+            values["usage page, whole 6,001-run log"] = cmd(p, "usage", lambda d: d.get("since") == 0, op="usage", since=0)
+            values["usage page with signals (recordings read)"] = cmd(
+                p, "usage", lambda d: d.get("signals") is True, op="usage", since=0, signals=True)
+            values["usage sources"] = cmd(p, "usage_sources", op="usage_sources", req=1)
         stop(p)
 
         for args, label in [([], "own-loop init"), (["--resume", "own-bench"], "own-loop init + ~2 MB history")]:
@@ -122,7 +129,12 @@ def measure(binary, repo, env, dirs, sid, samples, url):
                 values["own-loop turn (instant localhost reply)"] = cmd(
                     p, "result", lambda d: d.get("result") == "ok", type="user",
                     message={"content": [{"type": "text", "text": "Say ok"}]})
+            elif newer:
+                values["own-loop /compact ~2 MB history (instant reply)"] = cmd(
+                    p, "system", lambda d: d.get("subtype") == "compact_boundary", type="user",
+                    message={"content": [{"type": "text", "text": "/compact"}]})
             stop(p)
+            history.write_bytes(whole)
         if _ >= 2:
             yield values
 
@@ -131,6 +143,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs="+", type=lambda s: Path(s).resolve())
     parser.add_argument("--samples", type=int, default=30)
+    parser.add_argument("--older", type=lambda s: Path(s).resolve(), action="append", default=[],
+                        help="a binary from before 0.1.235 (usage over any range, usage sources, own-loop compaction): those paths are skipped")
     args = parser.parse_args()
     repo = Path.cwd()
     with tempfile.TemporaryDirectory(prefix="tazuna-local-latency-") as root, ThreadingHTTPServer(
@@ -138,7 +152,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/v1"
         env, dirs, sid = fixture(Path(root), repo)
-        results = list(zip(*(measure(b, repo, env, dirs, sid, args.samples, url) for b in args.binaries)))
+        results = list(zip(*(measure(b, repo, env, dirs, sid, args.samples, url, b not in args.older)
+                                 for b in args.binaries)))
         for binary, data in zip(args.binaries, zip(*results)):
             print(f"{binary} ({args.samples} samples; median / p95 ms)")
             ranked = [(statistics.median(ms), sorted(ms)[math.ceil(0.95 * len(ms)) - 1], key)

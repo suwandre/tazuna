@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- The desktop's first view without claude on PATH no longer reads the run log after the model list: the start's pick
+  (0.1.228) reads it on a thread while the local servers are probed and the catalog is built, and parses only lines with
+  "live" in them. On an M4 Pro Mac VM with 6,001 synthetic run rows (`bench/local_latency.py`, 30 warm runs per build),
+  median/p95 first view 113.9/132.0 ms to 105.8/122.7 ms; with every row live, 128.3/134.6 to 119.8/126.1. With claude
+  installed the start never picks, and nothing changes (97 ms). One short-lived thread per start; release binary +16 B.
+  `bench/local_latency.py` also times the usage page, usage sources and own-loop /compact (`--older` skips them on a
+  binary before 0.1.235). (Devin)
+
 ## 0.1.237 (2026-11-29): the terminal pins a waiting question; zen shows the cache share; no middle dots
 
 From an outside UI review (its D10 and D11). No metric moves: render time 8 ms before and after, startup, CPU, memory and
