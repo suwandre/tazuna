@@ -5597,7 +5597,7 @@ mod tests {
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, rewritten: false };
         let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ok: true, secs, turns: 1,
-            cost: 0.0, usage: Default::default(), stopped: false, run_cost: cost, run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0, changes,
+            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
         let git = [Changed { path: "main.rs".into(), added: 2, removed: 1, diff: None }];
@@ -5618,7 +5618,7 @@ mod tests {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
         let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ok: true, secs: 60.0, turns: 1,
-            cost: 0.0, usage: Default::default(), stopped: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0,
+            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
         s.blocks.push(run(0.05, Some("Mistral Vibe"), Some((0.3, 0.007, 1.2))));

@@ -7735,6 +7735,9 @@ not json"#;
         let mut reopened = live::stub::in_dir(&dir, "reopened.jsonl");
         restart_session(&mut reopened, &mut s, Some(row)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Text { text, .. } if text == "MARIGOLD")));
+        let view = s.view();
+        let done = view["blocks"].as_array().unwrap().iter().find(|b| b["kind"] == "done").unwrap();
+        assert_eq!(done["routed_chat"], true);
         assert_eq!(reopened.session_id(), None);
         assert_eq!(reopened.earlier_sessions(), &[row.id.clone()]);
 
