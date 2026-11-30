@@ -16,6 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.246 (2026-11-30): a reply replayed after it was written has no first-token time or speed
+
+- A provider that lets the model write the whole reply and then replays it as a stream (Mortera's Claude: the wait
+  before the first piece grew with the reply, 2 s for 32 tokens to 67 s for 5,146, then all of it in 0.3-2.6 s at
+  400-5,300 tok/s) no longer shows that wait as a time to first token or the replay's pace as a writing speed: a call
+  faster than 250 tok/s after a wait three times as long as its pieces took, or 20 tokens and more in one piece, counts
+  as handed over at once. Reasoning a provider keeps back still keeps its wait; a fast provider is still timed. Over
+  every recorded call, only replay-like ones changed (one DeepSeek route's 243 tok/s became 192).
+
 ## 0.1.245 (2026-11-30): Claude's models under every provider that lists them
 
 - /model lists Claude's models under every provider that offers them (Mortera, OpenRouter, Cheaper Inference, SubRouter,

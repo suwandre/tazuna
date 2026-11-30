@@ -2072,8 +2072,17 @@ impl Session {
                     let first = self.first_token.take();
                     let after = first.map_or(0.0, |f| self.now_ms - f);
                     let out = t.output as f64;
-                    let burst = after > 0.0 && out / after > 1.0;
+                    // a reply written out first and replayed afterwards (Mortera's Claude, 2026-11-30: the wait before the
+                    // first piece grew with the reply, 2 s for 32 tokens to 67 s for 5,146, then all of it in 0.3-2.6 s at
+                    // 400-5,300 tok/s): faster than 250 tok/s after a wait three times as long as the pieces took, or 20
+                    // tokens and more in one piece. Its wait is not a first token's and its pace not a writing speed. A
+                    // fast provider (1,000 tok/s after 0.3 s) waits less than its pieces take, so it is still timed
+                    let wait = first.map(|f| f - self.retry_from.map_or(start, |r| r.max(start)));
+                    // (reasoning a provider keeps back is not replayed: its wait is the model thinking, the first token's)
                     let kept_back = !self.model.starts_with("claude-") && self.call_est < 0.5 * out;
+                    let replayed = !kept_back && (after > 0.0 && out / after > 0.25 && wait.is_some_and(|w| w >= 3.0 * after))
+                        || (first.is_some() && after <= 0.0 && t.output >= 20);
+                    let burst = after > 0.0 && out / after > 1.0 || replayed;
                     let measured = first.is_some() && t.output >= 20 && self.call_deltas >= 5 && after >= 500.0 && !burst && !kept_back
                         && self.call_est <= 2.0 * out + 50.0;
                     bill.timing = Some(self.calls.len());
@@ -2735,6 +2744,26 @@ mod tests {
         h.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "x".repeat(40)}})), 20_000.0);
         h.apply(&ev(json!({"type": "message_delta", "usage": {"output_tokens": 102}})), 20_053.0);
         assert_eq!(h.calls, [CallTime { ttft_ms: None, gen_ms: 0.0, out: 102, total_ms: 20_053.0 }]);
+        // a reply written out first and replayed (Mortera's Claude, 2026-11-30): 762 tokens 35 s in, paced over 1.9 s
+        // (407 tok/s, under the 1,000 of a burst): neither a first token's time nor a speed; a fast provider (800 tokens
+        // over 1 s after 0.3 s) is still timed, and so is one piece of a few tokens
+        let at = |model: &str, wait: f64, span: f64, out: u64, pieces: u32| {
+            let mut r = Session::new("", "high");
+            r.model = model.into();
+            r.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
+            r.apply(&ev(json!({"type": "message_start"})), 0.0);
+            r.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), wait);
+            for i in 0..pieces {
+                let x = if pieces > 1 { wait + span * i as f64 / (pieces - 1) as f64 } else { wait };
+                r.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "x".repeat((out * 4 / pieces as u64) as usize)}})), x);
+            }
+            r.apply(&ev(json!({"type": "message_delta", "usage": {"output_tokens": out}})), wait + span);
+            r.calls[0]
+        };
+        assert_eq!(at("claude-haiku-5-5", 35_440.0, 1_870.0, 762, 40), CallTime { ttft_ms: None, gen_ms: 0.0, out: 762, total_ms: 37_310.0 }, "replayed");
+        assert_eq!(at("claude-haiku-5-5", 2_160.0, 0.0, 32, 1), CallTime { ttft_ms: None, gen_ms: 0.0, out: 32, total_ms: 2_160.0 }, "32 tokens in one piece");
+        assert_eq!(at("glm-5.3-flash-ultrafast", 300.0, 1_000.0, 800, 40), CallTime { ttft_ms: Some(300.0), gen_ms: 1_000.0, out: 800, total_ms: 1_300.0 }, "fast, timed");
+        assert_eq!(at("claude-haiku-5-5", 900.0, 0.0, 3, 1).ttft_ms, Some(900.0), "a word in one piece keeps its first token");
         assert_eq!((speed(&h.calls).0, speed(&h.calls).1), (None, None));
         assert_eq!(speed(&h.calls).2.map(|r| r.round()), Some(5.0), "end to end it is known: 102 tokens over 20 s");
         // kept back without a burst (a few visible tokens over a while): no speed; the wait to the first one stands
