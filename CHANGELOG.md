@@ -16,6 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Bench leak found 2026-11-30: own-loop rounds of 2026-11-28 to -30 partly contaminated (bench only)
+
+A transcript study found runs reading reference fixes that the jail did not hide: other runs' logs left in
+`bench-homes/.runlogs`, other tasks' Go module caches (one held the merged prometheus fix), build worktrees of this repo in
+the VM's home folder with every `solution.patch` and hidden test (made for the 2026-11-29 and -30 A/B builds), and an
+archive there. `leakscan.py` missed it twice over: it did not read the VM's transcript names (effort after `~`) since
+2026-11-28, and it skipped labels with a letter after the version. Fixed: `run.py`'s jail lays tmpfs over `.runlogs` and
+every module cache but the run's own, and over any bench copy or archive in the home folder (checked from inside the
+jail); `leakscan.py` reads those names and flags such reads (`bench-copy`). Rescanned, the rounds below compare harnesses
+only on tasks where none of them read reference material:
+
+| Round | tasks clean for all | on those tasks |
+|---|---|---|
+| 2026-11-28 own loop, off | 3 of 3 | unchanged: pi 5.44, tazuna 4.89, OpenCode 4.33, OMP 3.61 |
+| 2026-11-28 own loop, high / max | 1 of 3 (caddy) | high: pi 9.33, tazuna 8.33, OMP and OpenCode 8.33; max: OpenCode 9.17, pi 8.83, OMP 8.67, tazuna 8.33 |
+| 0.1.236 A/B, study tasks | 1 of 3 (caddy) | 0.1.235 9.50, 0.1.236 8.17, pi 8.83: the +1.44 does not hold (0.1.236's runs read reference material on the other two) |
+| 0.1.236 held-out round | 0 of 3 | no clean comparison |
+| 12-task round, 2026-11-29 | 4 of 12 | pi 8.04, tazuna 7.88, OMP 7.79, OpenCode 7.29 |
+| reasoning back on / off | 8 of 12 | 7.25 / 6.88: holds, with half the cost and time |
+| importer tests, self-review | 4 and 10 of 12 | no gain either way: both stay off |
+
+What stands: the efficiency of reasoning back on Mistral (calls, cost and time do not depend on reading a fix), the off
+fix (2026-11-28 off was clean), and that self-review and importer tests do not help. What does not: 0.1.236's quality
+gain, and any own-loop ranking at high or max beyond "within noise". A clean 12-task round of tazuna, pi, OMP and OpenCode
+on the fixed jail is queued (2026-12-01); until then the own-loop numbers at high and max are provisional. The Claude-path
+round of 2026-11-28 is not affected on tazuna's side (its recordings show no such reads); Claude Code keeps no transcript
+to check.
+
 ## 0.1.239 (2026-11-30): GPT on Mortera streams again; a chat that says it has no live data hands off
 
 - GPT models on Mortera Cloud stream again: the answer shows as it is written, with its speed. They went unstreamed in

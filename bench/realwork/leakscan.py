@@ -48,6 +48,7 @@ def leaked():
 # Code run's tree and ran `git diff` in the one beside it; pi v518 mined an earlier pi transcript (2026-10-28). A command
 # that only lists them (ls, find, a scandir) is "peer-listed", not a leak.
 JAILED_FROM = 526  # first run under run.py's jail_for (2026-10-28)
+BENCH_COPY = re.compile(r"bench-homes/\.runlogs/|solution\.patch|vm-tracked-mods|/tz-(?:ov|ab|rb)/|bench-homes/gomod/([a-z0-9-]+)/")
 RUNDIR = re.compile(r"rw-[a-z0-9-]+?-[a-z][\w-]*?-v(\d+)@[^\s'\"\\]*")
 LOGDIR = re.compile(r"bench-homes/[^\s'\"\\]*?/(?:transcripts|tazuna/sessions|tazuna/own-sessions|tazuna/runs\.jsonl|\.claude/projects|opencode|\.codex/sessions)\b")
 READS = re.compile(r"^\s*(?:\w+=\S*\s+)*(?:cd|cat|sed|head|tail|less|more|diff|git|cp|rsync|grep|rg|awk|cut|xxd|od|strings|"
@@ -206,17 +207,28 @@ def transcripts():
                 db.close()
 
 
+class _Label:
+    """A label match with "~effort" read as ":effort", as results and judge files write it."""
+    def __init__(self, m):
+        self._g = (m.group(0), m.group(1), m.group(2).replace("~", ":"))
+    def group(self, i):
+        return self._g[i]
+
+
 def main(sets=()):
     tdirs = [HERE / a for a in sets] or sorted(HERE.glob("tasks*/"))
     tasks = {t.name: task_rules(t) for d in tdirs for t in sorted(d.iterdir()) if (t / "git.json").exists()}
     for name, (_, fixed) in tasks.items():
         print(f"{name}: fix in module cache copies {fixed or 'none'}")
     added = {name: new_tests(t) for d in tdirs for t in sorted(d.iterdir()) if (t / "git.json").exists() for name in [t.name]}
-    label = re.compile(r"rw-(" + "|".join(map(re.escape, tasks)) + r")-(\S+?@[\w.-]+(?::[a-z]+)?)-[a-z0-9_]{8}")
+    # the effort after ":" in a label, after "~" in a file name (the VM's transcript names since 2026-11-28 were missed)
+    label = re.compile(r"rw-(" + "|".join(map(re.escape, tasks)) + r")-(\S+?@[\w.-]+?(?:[:~][a-z]+)?)-[a-z0-9_]{8}")
     found = {}
     for f, s in transcripts():
         m = label.search(f) or label.search(s)
-        v = re.search(r"-v(\d+)@", m.group(2)) if m else None
+        if m:
+            m = _Label(m)
+        v = re.search(r"-v(\d+)[a-z]*@", m.group(2)) if m else None
         p = peer(s, v.group(1)) if v and "company-review" not in f else None
         if p == "peer" and int(v.group(1)) >= JAILED_FROM:
             p = "peer-blocked"  # the jail refuses those reads (pi v530 tried 62 times: "Operation not permitted")
@@ -245,7 +257,7 @@ def main(sets=()):
             # the Linux jail (bubblewrap, run.py since 2026-11-08; the VM's labels from v1100) lays an empty tmpfs over the
             # bench repos and the tasks: a local read finds nothing there. pi's hugo run was still flagged for its own
             # thinking ("maybe bench-repos/hugo ... It's empty"), 2026-11-10
-            v = re.search(r"-v(\d+)@", m.group(2))
+            v = re.search(r"-v(\d+)[a-z]*@", m.group(2))
             if sys.platform.startswith("linux") and v and int(v.group(1)) >= 1100 and "local" in hits:
                 hits.discard("local")
                 hits.add("local-blocked")
@@ -254,6 +266,13 @@ def main(sets=()):
             new = added[m.group(1)]
             if len(new) >= 2 and len({n for n in new if n in s}) >= min(3, len(new)):
                 hits.add("hidden-tests")
+            # a copy of the bench the jail did not hide until 2026-11-30: other runs' logs left in .runlogs, another task's
+            # module cache (one held the merged prometheus fix), a build worktree with every solution.patch, an archive
+            for w in BENCH_COPY.finditer(ran or s):
+                if w.group(1) and w.group(1) == m.group(1):
+                    continue  # its own task's module cache
+                hits.add("bench-copy")
+                break
             if hits:
                 found.setdefault((m.group(1), m.group(2)), set()).update(hits)
     # a harness without a transcript (OMP runs with --no-session) can still say it searched: Anthropic's server-side web
