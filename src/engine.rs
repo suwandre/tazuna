@@ -920,7 +920,9 @@ fn test_note(cmd: &str, out: &str, tree: impl FnOnce() -> Option<(u64, bool)>, g
     // a command that writes a test file, runs it and deletes it leaves the tree as it was: not a rerun (v341, 2026-10-25)
     let note = if *green == Some(now) && !(cmd.contains("_test.") && cmd.contains('>')) {
         Some(RERUN)
-    } else if !*told && tests {
+    } else if !*told && tests && std::env::var_os("TAZUNA_NO_GREEN").is_none() {
+        // TAZUNA_NO_GREEN (2026-11-30, an experiment until measured): no pass note. A transcript study had the note cut the
+        // checking short at high (fired in 70 of 72 runs; the model then skipped wider tests "as the note says")
         *told = true;
         Some(GREEN)
     } else {
