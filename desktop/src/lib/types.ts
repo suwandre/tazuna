@@ -1,3 +1,4 @@
+import type { Sub } from "./tazuna";
 // What the window shows. Today filled from demo data; next from tazuna's app server (the same events the CLI renders).
 export type Thread = { id: string; title: string; project?: string; running?: boolean;
   /** where it ran (a project's name, or "chat") and when it last did (seconds since 1970): the row's second line */
@@ -27,6 +28,8 @@ export type ToolStep = {
   change?: Change;
   /** an edit's pieces that get no numbers: replace_all's, or rewritten later in the turn (lib/steps.ts `rewritten`) */
   unsure?: boolean[];
+  /** the subagent an Agent call started (core subagents.rs): its row in the fold, or "Started … in the background" */
+  sub?: Sub;
 };
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string };
 /** What one turn changed (the core's git snapshots before and after it). */
@@ -97,7 +100,9 @@ export type Message =
        * own loop's auto-compaction gone off for the conversation */
       info?: string[];
       /** its turn went on under a "Context compacted" divider: this part is done, its steps go on in the block below */
-      cut?: boolean }
+      cut?: boolean;
+      /** the subagents it started in the background: a card under the answer, which outlives the fold (mockups/v15.html, E) */
+      subs?: Sub[] }
   /** what the core says between turns: a model switch that went on in a new session ("continued on X"), a quiet divider */
   | { role: "notice"; text: string };
 /** `text` is the error's message alone ("[404]: … not found."), `raw` the notice as the core wrote it; both empty for a

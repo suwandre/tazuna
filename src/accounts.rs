@@ -1241,7 +1241,7 @@ fn bar(used: f64, width: usize) -> String {
 
 /// Seconds since 1970 of an ISO time in UTC ("2026-11-25T11:03:10.000Z"; days from the civil date, as in Howard
 /// Hinnant's algorithm).
-fn iso_secs(iso: &str) -> Option<i64> {
+pub(crate) fn iso_secs(iso: &str) -> Option<i64> {
     let n = |a: usize, b: usize| iso.get(a..b)?.parse::<i64>().ok();
     let (y, m, d, hh, mm, ss) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
     Some(days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss)

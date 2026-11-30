@@ -7,11 +7,14 @@ import { StatsSection } from "./components/Stats";
 import { NewChatButton, OpenFolderButton, SettingsRow } from "./components/Sidebar";
 import { Step } from "./components/Step";
 import { MessageChange, MessageFailure, MessageImages, MessageMeta, UserMessage } from "./components/Transcript";
+import { Suspense } from "react";
 import { Markdown } from "./lib/markdown";
 import { slots } from "./lib/slots";
-import type { ToolStep } from "./lib/types";
+import { SubPart } from "./lib/subs";
+import type { Message, ToolStep } from "./lib/types";
 
 const own = "tazuna";
+
 
 // the numbers first, above Changes (the user, 2026-11-25, mockups/v11.html)
 slots.register({ id: "rail.stats", slot: "rail", order: 5, source: own, render: StatsSection });
@@ -35,5 +38,8 @@ slots.register({ id: "message.text.markdown", slot: "message.text", order: 10, s
 slots.register({ id: "message.failure", slot: "message.after", order: 5, source: own, render: MessageFailure });
 slots.register({ id: "message.images", slot: "message.after", order: 8, source: own, render: MessageImages });
 slots.register({ id: "message.change", slot: "message.after", order: 10, source: own, render: MessageChange });
+slots.register({ id: "message.subagents", slot: "message.after", order: 15, source: own,
+  render: ({ message }: { message: Message }) => (message.role === "agent" && message.subs?.length ? <Suspense fallback={null}><SubPart part="SubCard" message={message} /></Suspense> : null) });
 slots.register({ id: "message.meta", slot: "message.after", order: 20, source: own, render: MessageMeta });
-slots.register({ id: "tool.view.default", slot: "tool.view", order: 10, source: own, render: ({ step }: { step: ToolStep }) => <Step t={step} /> });
+slots.register({ id: "tool.view.default", slot: "tool.view", order: 10, source: own,
+  render: ({ step }: { step: ToolStep }) => (step.sub ? <Suspense fallback={<Step t={step} />}><SubPart part="SubStep" t={step} /></Suspense> : <Step t={step} />) });

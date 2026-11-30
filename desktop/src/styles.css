@@ -30,6 +30,8 @@
   /* the work panel's terminal (design review 14, mockups/v14.html): on paper in light, a step under the sheet in dark; its
      ANSI colours are the palette's (components/Terminal.tsx), cyan its own (5.9:1 on paper, 8.9:1 on the dark ground) */
   --term: var(--card); --term-cyan: #1f6e73;
+  /* the glyph on a subagent's badge (a check on ok, a cross on bad) */
+  --on-badge: #ffffff;
   color-scheme: light;
 }
 .dark {
@@ -52,6 +54,7 @@
   --scrim: #0000008c;
   --desk: #121110; --shadow-sheet: 0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
   --term: #1a1916; --term-cyan: #7cc4c7;
+  --on-badge: #16140f;
   color-scheme: dark;
 }
 /* the user's accent (design review 13, D2 of mockups/v10.html), each drawn for both themes: on the root (lib/chrome.ts sets
@@ -289,6 +292,23 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
   0%, 27% { clip-path: inset(0 0 100% 0) fill-box; }
   39%, 100% { clip-path: inset(0) fill-box; }
 }
+/* a subagent's avatar (design review 15, S2 a of mockups/v15.html; Subagents.tsx Avatar): the mark's negative, ink strokes on
+   a paper tile with a hairline (`--s` its size); it writes its strokes in `live` while it works (the stroke order above; drawn
+   whole under reduced motion), and has a badge once it ended: a check on ok, a cross on bad, a square on faint, cut out of what
+   it sits on (`--ring`, set by its row: the sheet, a card, the desk, a hovered row). Stacked, each is cut out of the next */
+.tz-av { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--s); height: var(--s); border-radius: 24%; background: var(--card); color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tz-av > svg { display: block; width: 100%; height: 100%; }
+.tz-av.running { color: var(--live); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 45%, var(--line-strong)); }
+.tz-av-badge { position: absolute; right: -2.5px; bottom: -2.5px; display: grid; place-items: center; width: max(9px, calc(var(--s) * .48)); height: max(9px, calc(var(--s) * .48));
+  border-radius: 50%; color: var(--on-badge); box-shadow: 0 0 0 1.5px var(--ring, var(--main)); }
+.tz-av-badge.done { background: var(--ok); } .tz-av-badge.failed { background: var(--bad); } .tz-av-badge.stopped { background: var(--faint); }
+.tz-av-badge > svg { width: 72%; height: 72%; }
+.tz-av-sq { width: 36%; height: 36%; border-radius: 1px; background: currentColor; }
+.tz-stack { display: inline-flex; flex: none; }
+.tz-stack > .tz-av + .tz-av { margin-left: -5px; }
+.tz-stack > .tz-av { box-shadow: 0 0 0 2px var(--ring, var(--main)), inset 0 0 0 1px var(--line-strong); }
+.tz-stack > .tz-av.running { box-shadow: 0 0 0 2px var(--ring, var(--main)), inset 0 0 0 1px color-mix(in srgb, var(--live) 45%, var(--line-strong)); }
 @keyframes tz-mark-pulse {
   0%, 100% { opacity: .67; }
   50% { opacity: 1; }

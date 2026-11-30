@@ -657,7 +657,7 @@ fn reply_text(r: &Value, api: Api) -> String {
         .filter_map(|b| b["text"].as_str().map(String::from)).collect::<Vec<_>>().join("\n");
     match api {
         Api::Responses => r["output"].as_array().into_iter().flatten().filter(|i| i["type"] == "message")
-            .map(|i| blocks(&i["content"], &["output_text", "text"])).collect::<Vec<_>>().join("\n"),
+            .map(|i| blocks(&i["content"], &["output_text", "text"])).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n"),
         Api::Messages => blocks(&r["content"], &["text"]),
         Api::Chat | Api::Gemini => chat_content(&r["choices"][0]["message"]["content"]).0,
     }
@@ -2312,6 +2312,7 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
         let delta = if kind == "text" { json!({"type": "text_delta", "text": piece}) } else { json!({"type": "thinking_delta", "thinking": piece}) };
         out(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": delta}}));
     };
+    let (mut texted, mut part_break) = (false, false);
     for line in std::io::BufReader::new(reader).lines() {
         let line = line?;
         all.push_str(&line);
@@ -2342,8 +2343,21 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
                 let r = d["reasoning_content"].as_str().filter(|r| !r.is_empty()).or(d["reasoning"].as_str()).unwrap_or_default();
                 (Some(text), Some(thinking + r))
             }
+            // a reply in several message parts (GPT on Mortera narrates, then answers): a paragraph break between parts, or
+            // "…the experiences.I'm locating…" ran together on screen (2026-11-30)
             Api::Responses => match d["type"].as_str() {
-                Some("response.output_text.delta") => (d["delta"].as_str().map(String::from), None),
+                Some("response.output_text.delta") => {
+                    let piece = d["delta"].as_str().unwrap_or_default();
+                    let lead = if part_break && texted && !piece.is_empty() { "\n\n" } else { "" };
+                    if !piece.is_empty() {
+                        (texted, part_break) = (true, false);
+                    }
+                    (Some(format!("{lead}{piece}")), None)
+                }
+                Some("response.output_text.done" | "response.content_part.done") => {
+                    part_break = true;
+                    (None, None)
+                }
                 Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => (None, d["delta"].as_str().map(String::from)),
                 _ => (None, None),
             },
@@ -3706,6 +3720,18 @@ session: "s".into(),
         let long = format!("{}PLAN: add Token.IsBlockOpen and use it in parse.go", "é".repeat(5000));
         let note = kept_reasoning(&long).unwrap();
         assert!(note.contains("PLAN: add Token.IsBlockOpen") && note.chars().count() < 2700, "the end, bounded, cut on a char boundary");
+    }
+
+    #[test]
+    fn message_parts_of_one_reply_stream_apart() {
+        // GPT on Mortera narrates in one part and answers in the next: a paragraph break between them, never glued
+        let sse = ["response.output_text.delta\",\"delta\":\"I will look.", "response.output_text.done", "response.output_text.delta\",\"delta\":\"Found it."]
+            .iter().map(|t| format!("data: {{\"type\":\"{t}\"}}\n\n")).collect::<String>();
+        let mut text = String::new();
+        super::read_streaming(sse.as_bytes(), super::Api::Responses, std::time::Duration::from_secs(60), &mut |e: &Value| {
+            if let Some(t) = e["event"]["delta"]["text"].as_str() { text.push_str(t); }
+        }).unwrap();
+        assert_eq!(text, "I will look.\n\nFound it.");
     }
 
     #[test]

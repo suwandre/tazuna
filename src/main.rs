@@ -109,6 +109,7 @@ mod runlog;
 mod sandbox;
 mod select;
 mod session;
+mod subagents;
 mod trust;
 mod turns;
 mod ui;
@@ -810,10 +811,14 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
         // ponytail: the whole recording's last call, not the session's own (`-c` replays all of it); pass the session's
         // ids here if a recording with several conversations reads warm after `-c`
         let last = last_call_in(&r, &p, None);
+        s.replaying = true;
         for (t, e) in r.events() {
             s.apply(e, *t);
             live.heard_before(e); // a chat's answers from the agent that its next message carries
         }
+        // its subagents went with its process
+        s.apply(&json!({"type": "harness_tasks_end"}), 0.0);
+        s.replaying = false;
         // a notice also closes the old process's cost: the resumed process reports from $0
         s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
         s.queued.clear(); // held in a process that is gone: never sent
@@ -1726,9 +1731,9 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 55] = ["send", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
+        const OPS: [&str; 56] = ["send", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact",
-            "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
+            "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             if v.get("type").is_some() || !v["op"].as_str().is_some_and(|o| OPS.contains(&o)) {
@@ -1745,22 +1750,23 @@ fn app_server(a: &Args) -> Result<()> {
     // the rest). A three-day session is ~1,900 blocks and 2 MB, which went out whole up to 20 times a second while a
     // reply streamed (2026-11-16).
     // the model calls likewise (`calls_from`): a long session has hundreds, and only the one in flight changes
-    let sent = std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new()));
+    // and the subagents (`subagents_from`): an ended one's steps and result stay as they were
+    let sent = std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new()));
+    // the subagent sheet open (the "agent" op, asked every 1.5 s while it runs) where its transcript is on disk: read on from
+    // where the last read stopped, off this thread (a transcript reaches 30 MB), into a session of its own; only its changed
+    // blocks go to the window
+    let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
         let mut v = s.view();
         if let Some(r) = restore {
             v["model_restore"] = json!({"model": r.request["model"], "waiting": r.waiting_for.is_some()});
         }
         let mut prev = sent.borrow_mut();
-        let (old_blocks, old_calls) = &mut *prev;
-        for (key, from_key, old) in [("blocks", "from", old_blocks), ("calls", "calls_from", old_calls)] {
+        let (old_blocks, old_calls, old_subs) = &mut *prev;
+        for (key, from_key, old) in [("blocks", "from", old_blocks), ("calls", "calls_from", old_calls), ("subagents", "subagents_from", old_subs)] {
             let items = v[key].take();
-            let items = items.as_array().map(Vec::as_slice).unwrap_or_default();
-            let strs: Vec<String> = items.iter().map(|b| b.to_string()).collect();
-            let from = old.iter().zip(&strs).take_while(|(a, b)| a == b).count();
-            v[from_key] = json!(from);
-            v[key] = json!(items[from..]);
-            *old = strs;
+            let (from, rest) = changed_from(old, items.as_array().map(Vec::as_slice).unwrap_or_default());
+            (v[from_key], v[key]) = (json!(from), json!(rest));
         }
         drop(prev);
         let last_undoable = s.changes.iter().rposition(|t| !t.undone);
@@ -2138,9 +2144,46 @@ fn app_server(a: &Args) -> Result<()> {
                                     tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
                                 _ => None,
                             }));
-                            if let Some(t) = task {
+                            feeds.retain(|c, _| c == call);
+                            match task.as_ref().map(|t| (t, sub_file(&s, t))) {
+                                Some((_, Some(path))) => {
+                                    let f = feeds.entry(call.to_string()).or_insert_with(|| AgentFeed::new(path));
+                                    if !f.reading {
+                                        f.reading = true;
+                                        let (tx, path, offset, call) = (tx.clone(), f.path.clone(), f.offset, call.to_string());
+                                        std::thread::spawn(move || {
+                                            let (to, lines) = agent_lines(&path, offset);
+                                            let _ = tx.send(json!({"type": "tazuna_agent_lines", "call": call, "to": to, "lines": lines}));
+                                        });
+                                    }
+                                }
+                                // no transcript (a skill's run, another machine's): what claude passed on of it, small
+                                Some((t, None)) => {
+                                    let mut o = out.lock();
+                                    let _ = writeln!(o, "{}", json!({"type": "agent", "call": call, "view": agent_session(&s, t, false).view()}));
+                                    let _ = o.flush();
+                                }
+                                None => {}
+                            }
+                        }
+                        Some("tazuna_agent_lines") => {
+                            let call = cmd["call"].as_str().unwrap_or_default();
+                            if let Some(f) = feeds.get_mut(call) {
+                                let ended = s.subs.iter().find(|x| x.calls.iter().any(|c| c == call)).map(|x| x.status).filter(|st| *st != "running");
+                                if let Some(v) = f.take(&cmd, ended) {
+                                    let mut o = out.lock();
+                                    let _ = writeln!(o, "{}", json!({"type": "agent", "call": call, "view": v["view"], "from": v["from"]}));
+                                    let _ = o.flush();
+                                }
+                            }
+                        }
+                        // a subagent the window shows in its tab: its transcript read on (a reopened conversation read none) and
+                        // its detail, its steps from those the window has
+                        Some("sub") => {
+                            let id = cmd["id"].as_str().unwrap_or_default();
+                            if let Some(d) = s.read_sub(id, cmd["from"].as_u64().unwrap_or(0) as usize) {
                                 let mut o = out.lock();
-                                let _ = writeln!(o, "{}", json!({"type": "agent", "call": call, "view": agent_session(&s, &t, false).view()}));
+                                let _ = writeln!(o, "{}", json!({"type": "sub", "id": id, "sub": d}));
                                 let _ = o.flush();
                             }
                         }
@@ -2787,8 +2830,9 @@ fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) ->
     Ok(())
 }
 
-/// A background agent's conversation as a session of its own (ctrl-b, enter): the prompt it was given, then its messages as
-/// claude passed them on (`Session::sub_events`), drawn like the main transcript.
+/// A background agent's conversation as a session of its own (ctrl-b, enter): the prompt it was given, then its messages,
+/// from its transcript on disk where claude wrote one (a background subagent's are not passed on), else as claude passed
+/// them on (`Session::sub_events`), drawn like the main transcript.
 /// `terminal`: with the line that says how to leave it (the window has its own heading and close button).
 fn agent_session(s: &Session, t: &live::BgTask, terminal: bool) -> Session {
     let mut a = Session::new("", "");
@@ -2796,8 +2840,15 @@ fn agent_session(s: &Session, t: &live::BgTask, terminal: bool) -> Session {
     if terminal {
         a.apply(&json!({"type": "harness_info", "text": format!("{what} · {} · esc back to the list", t.description)}), 0.0);
     }
-    let mut last = 0.0;
-    for (call, prompt) in &t.calls {
+    let (mut last, mut start) = (0.0, None);
+    let file = sub_file(s, t);
+    if let Some(path) = &file {
+        for e in agent_lines(path, 0).1 {
+            agent_line(&mut a, e, &mut start, &mut last);
+        }
+    }
+    // else what claude passed on of it
+    for (call, prompt) in t.calls.iter().filter(|_| file.is_none()) {
         let events = s.sub_events.get(call).map(Vec::as_slice).unwrap_or_default();
         a.apply(&json!({"type": "harness_user", "text": prompt}), events.first().map_or(last, |e| e.0));
         for (at, e) in events {
@@ -2814,6 +2865,90 @@ fn agent_session(s: &Session, t: &live::BgTask, terminal: bool) -> Session {
         a.apply(&json!({"type": "harness_notice", "text": format!("── {} ──", t.status), "error": false}), last);
     }
     a
+}
+
+/// A subagent's transcript, where it is on disk.
+fn sub_file(s: &Session, t: &live::BgTask) -> Option<PathBuf> {
+    s.subs.iter().find(|x| x.calls.iter().any(|c| t.calls.iter().any(|(id, _)| id == c))).and_then(|x| x.path.clone()).filter(|p| p.is_file())
+}
+
+/// A transcript's messages from byte `offset` on (claude's user and assistant lines; the file holds each request whole too),
+/// and where the read stopped: a line still being written waits for the next read.
+fn agent_lines(path: &Path, offset: u64) -> (u64, Vec<serde_json::Value>) {
+    let Some((to, text)) = subagents::read_from(path, offset) else { return (offset, vec![]) };
+    let lines = text.lines().filter(|l| l.contains("\"type\":\"user\"") || l.contains("\"type\":\"assistant\""))
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|e| matches!(e["type"].as_str(), Some("user" | "assistant"))).collect();
+    (to, lines)
+}
+
+/// One message of a transcript into its sheet's session: a prompt (a user line whose content is text) as a message, the rest
+/// as claude's events; at its own time from the first timed line's (`start`), a line without one at the last line's (`last`).
+fn agent_line(a: &mut Session, mut e: serde_json::Value, start: &mut Option<f64>, last: &mut f64) {
+    let at = e["timestamp"].as_str().and_then(subagents::iso_ms).map_or(*last, |w| w - *start.get_or_insert(w));
+    if let Some(prompt) = e["message"]["content"].as_str().filter(|_| e["type"] == "user") {
+        a.apply(&json!({"type": "harness_user", "text": prompt}), at);
+    } else {
+        e["parent_tool_use_id"] = serde_json::Value::Null;
+        if a.model.is_empty() && let Some(m) = e["message"]["model"].as_str().filter(|m| !m.starts_with('<')) {
+            a.model = m.to_string();
+        }
+        a.apply(&e, at);
+    }
+    *last = at;
+}
+
+/// A subagent's sheet built from its transcript on disk while the window asks for it: where the file was read to, whether a
+/// read is out, its lines' clock, the session so far, the blocks last sent, whether its end was said and a view went.
+struct AgentFeed {
+    path: PathBuf,
+    offset: u64,
+    reading: bool,
+    start: Option<f64>,
+    last: f64,
+    session: Session,
+    sent: Vec<String>,
+    ended: bool,
+    shown: bool,
+}
+
+impl AgentFeed {
+    fn new(path: PathBuf) -> Self {
+        AgentFeed { path, offset: 0, reading: false, start: None, last: 0.0, session: Session::new("", ""), sent: vec![], ended: false, shown: false }
+    }
+
+    /// A read's lines (`tazuna_agent_lines`: `to`, `lines`) into the sheet, and its end once the subagent ended (`ended`, the
+    /// window's word for it); the view to send, its blocks from the first that changed (`from`), or None when nothing did.
+    fn take(&mut self, read: &serde_json::Value, ended: Option<&str>) -> Option<serde_json::Value> {
+        self.reading = false;
+        self.offset = read["to"].as_u64().unwrap_or(self.offset);
+        let lines = read["lines"].as_array().cloned().unwrap_or_default();
+        let news = !lines.is_empty();
+        for e in lines {
+            agent_line(&mut self.session, e, &mut self.start, &mut self.last);
+        }
+        let end = ended.filter(|_| !self.ended);
+        if let Some(st) = end {
+            self.ended = true;
+            self.session.apply(&json!({"type": "harness_notice", "text": format!("── {st} ──"), "error": false}), self.last);
+        }
+        if self.shown && !news && end.is_none() {
+            return None;
+        }
+        self.shown = true;
+        let mut v = self.session.view();
+        let blocks = v["blocks"].take();
+        let (from, rest) = changed_from(&mut self.sent, blocks.as_array().map(Vec::as_slice).unwrap_or_default());
+        v["blocks"] = json!(rest);
+        Some(json!({"view": v, "from": from}))
+    }
+}
+
+/// A list to send as only what changed: from the first item that is not as last sent (`old`, kept as the new list) on.
+fn changed_from(old: &mut Vec<String>, items: &[serde_json::Value]) -> (usize, Vec<serde_json::Value>) {
+    let strs: Vec<String> = items.iter().map(|b| b.to_string()).collect();
+    let from = old.iter().zip(&strs).take_while(|(a, b)| a == b).count();
+    *old = strs;
+    (from, items[from..].to_vec())
 }
 
 /// A permission question ignores keys for this long after it appears.
@@ -3776,6 +3911,7 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
     if let Some(e) = earlier {
         // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
         let mut last: Option<f64> = None;
+        s.replaying = true;
         for p in &e.recordings {
             if let Ok(r) = Replay::load(p, true) {
                 last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
@@ -3789,6 +3925,7 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
                 }
             }
         }
+        s.replaying = false;
         s.queued.clear(); // held in a process that is gone: never sent
         // the replay's calls began "now" on its clock: the cache counts from when its last call began instead (an old
         // conversation read as warm for 5 minutes), the run log's last run where its recordings do not say; none where a
@@ -4851,8 +4988,11 @@ fn run_live(
                 KeyCode::Down => task_sel = (task_sel + 1).min(live.bg.len().saturating_sub(1)),
                 KeyCode::Char('x') => {
                     let id = live.bg.get(task_sel).filter(|t| t.ended.is_none()).map(|t| t.id.clone());
+                    let what = live.bg.get(task_sel).map(|t| t.description.clone()).unwrap_or_default();
                     if let Some((t, e)) = id.and_then(|id| live.stop_task(&id)) {
                         s.apply(&e, t);
+                        // said here, not recorded: the window's Stop says "Stopping…" on its own row
+                        s.apply(&note(format!("stopping {}", if what.is_empty() { "the background task".into() } else { what }), false), t);
                     }
                 }
                 KeyCode::Esc => tasks_open = false,
@@ -7399,6 +7539,86 @@ not json"#;
         assert!(a.blocks.iter().any(|b| matches!(b, session::Block::Tool(t) if t.name == "Read" && t.result.is_some())), "its steps, finished");
         assert!(a.blocks.iter().any(|b| matches!(b, session::Block::Text { text, .. } if text == "a.rs has one function")), "its answer");
         assert!(!s.blocks.iter().any(|b| matches!(b, session::Block::Text { .. })), "none of it in the main transcript");
+    }
+
+    /// A subagent's transcript on disk (a background one's: claude streams none of its messages) is its sheet: its prompt,
+    /// steps and answer, at its own times.
+    #[test]
+    fn a_subagent_opens_from_its_transcript_on_disk() {
+        let dir = std::env::temp_dir().join(format!("tazuna-agent-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent-a9.jsonl");
+        let lines = [json!({"type": "user", "timestamp": "2026-11-30T10:00:00.000Z", "message": {"role": "user", "content": "What is in src/a.rs?"}}),
+            json!({"type": "assistant", "timestamp": "2026-11-30T10:00:02.000Z", "message": {"id": "m1", "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "src/a.rs"}}]}}),
+            json!({"type": "api-request", "params": {"model": "claude-haiku-5-5"}}),
+            json!({"type": "user", "timestamp": "2026-11-30T10:00:03.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "fn a() {}"}]}}),
+            json!({"type": "assistant", "timestamp": "2026-11-30T10:00:05.000Z", "message": {"id": "m2", "model": "claude-haiku-5-5", "content": [{"type": "text", "text": "a.rs has one function"}]}})];
+        std::fs::write(&path, lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+        let mut s = Session::new("", "");
+        s.apply(&json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "call9", "description": "look at a.rs", "task_type": "local_agent", "is_backgrounded": true}), 1.0);
+        s.apply(&json!({"type": "system", "subtype": "task_notification", "task_id": "a9", "status": "completed", "summary": "a.rs has one function", "output_file": path.to_string_lossy()}), 2.0);
+        let t = live::BgTask { id: "a9".into(), kind: "local_agent".into(), description: "look at a.rs".into(), status: "completed".into(), started: Instant::now(),
+            ended: Some(Instant::now()), output: String::new(), agent: "Explore".into(), tokens: 0, tools: 0, doing: String::new(), calls: vec![("call9".into(), "What is in src/a.rs?".into())] };
+        let a = agent_session(&s, &t, false);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(a.model, "claude-haiku-5-5");
+        assert!(matches!(&a.blocks[0], session::Block::Prompt(p) if p == "What is in src/a.rs?"), "its prompt");
+        assert!(a.blocks.iter().any(|b| matches!(b, session::Block::Tool(t) if t.name == "Read" && t.result.is_some() && t.secs() == Some(1.5))), "its step, at its own times");
+        assert!(a.blocks.iter().any(|b| matches!(b, session::Block::Text { text, .. } if text == "a.rs has one function")), "its answer");
+    }
+
+    /// The window's lists go as what changed: from the first item not as last sent.
+    #[test]
+    fn a_list_goes_from_its_first_change() {
+        let items = |xs: &[u32]| xs.iter().map(|x| json!({"n": x})).collect::<Vec<_>>();
+        let mut old = vec![];
+        assert_eq!(changed_from(&mut old, &items(&[1, 2, 3])), (0, items(&[1, 2, 3])));
+        assert_eq!(changed_from(&mut old, &items(&[1, 2, 4, 5])), (2, items(&[4, 5])));
+        assert_eq!(changed_from(&mut old, &items(&[1, 2, 4, 5])), (4, vec![]));
+        assert_eq!(changed_from(&mut old, &items(&[9])), (0, items(&[9])), "a shorter list from its first item");
+    }
+
+    /// The open sheet of a subagent with a transcript reads on from where it stopped: a half-written line waits, only the
+    /// blocks that changed go, nothing goes when nothing changed, its end once; one whose transcript is missing is built from
+    /// what claude passed on.
+    #[test]
+    fn a_subagent_sheet_reads_on_and_falls_back() {
+        let dir = std::env::temp_dir().join(format!("tazuna-agent-feed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent-a8.jsonl");
+        let user = json!({"type": "user", "timestamp": "2026-11-30T10:00:00.000Z", "message": {"role": "user", "content": "Run the suite."}}).to_string();
+        let said = |id: &str, text: &str, ts: &str| json!({"type": "assistant", "timestamp": ts, "message": {"id": id, "model": "claude-opus-5-5", "content": [{"type": "text", "text": text}]}}).to_string();
+        let half = said("m2", "Five of five passed.", "2026-11-30T10:00:09.000Z");
+        std::fs::write(&path, format!("{user}\n{}\n{}", said("m1", "Starting the server.", "2026-11-30T10:00:02.000Z"), &half[..20])).unwrap();
+        let mut f = AgentFeed::new(path.clone());
+        let read = |f: &AgentFeed| { let (to, lines) = agent_lines(&f.path, f.offset); json!({"to": to, "lines": lines}) };
+        let v = f.take(&read(&f), None).unwrap();
+        let texts = |v: &serde_json::Value| v["view"]["blocks"].as_array().unwrap().iter().filter_map(|b| b["text"].as_str().map(String::from)).collect::<Vec<_>>();
+        assert_eq!((v["from"].as_u64(), texts(&v)), (Some(0), vec!["Run the suite.".to_string(), "Starting the server.".to_string()]));
+        assert!(f.take(&read(&f), None).is_none(), "nothing new: nothing sent (the half line waits)");
+        std::fs::write(&path, format!("{user}\n{}\n{half}\n", said("m1", "Starting the server.", "2026-11-30T10:00:02.000Z"))).unwrap();
+        let v = f.take(&read(&f), None).unwrap();
+        assert!(v["from"].as_u64().unwrap() >= 1 && texts(&v).contains(&"Five of five passed.".to_string()) && !texts(&v).contains(&"Run the suite.".to_string()), "{v}");
+        let v = f.take(&read(&f), Some("done")).unwrap();
+        assert!(texts(&v).iter().any(|t| t == "── done ──"), "{v}");
+        assert!(f.take(&read(&f), Some("done")).is_none(), "its end said once");
+        // a line with no time of its own stands at the last one's, not before the first
+        let mut a = Session::new("", "");
+        let (mut start, mut last) = (None, 0.0);
+        agent_line(&mut a, serde_json::from_str(&user).unwrap(), &mut start, &mut last);
+        agent_line(&mut a, json!({"type": "assistant", "message": {"id": "m9", "content": [{"type": "text", "text": "x"}]}}), &mut start, &mut last);
+        assert_eq!(last, 0.0);
+        std::fs::remove_dir_all(&dir).ok();
+        // its transcript missing (another machine's, removed): what claude passed on
+        let mut s = Session::new("", "");
+        s.cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        s.apply(&json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "call9", "description": "look", "task_type": "local_agent", "session_id": "no-such-session"}), 1.0);
+        s.apply(&json!({"type": "assistant", "parent_tool_use_id": "call9", "message": {"content": [{"type": "text", "text": "from the stream"}]}}), 2.0);
+        let t = live::BgTask { id: "a9".into(), kind: "local_agent".into(), description: "look".into(), status: "running".into(), started: Instant::now(),
+            ended: None, output: String::new(), agent: String::new(), tokens: 0, tools: 0, doing: String::new(), calls: vec![("call9".into(), "Look around.".into())] };
+        assert!(sub_file(&s, &t).is_none());
+        let a = agent_session(&s, &t, false);
+        assert!(a.blocks.iter().any(|b| matches!(b, session::Block::Text { text, .. } if text == "from the stream")));
     }
 
     #[test]

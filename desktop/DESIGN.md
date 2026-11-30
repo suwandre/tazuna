@@ -219,6 +219,24 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   in the app's tokens: on paper (`term` = card) in light, a step under the sheet in dark; the app's mono at 12 px; its ANSI
   colours the palette's, each 4.5:1 on its ground (black in dark aside). No exit code or Run again under a command: the
   shell does not say it without hooks in the user's startup files.
+- Claude's subagents (design review 15, S1 a, S2 a, S3 b, S4 a of `mockups/v15.html`; components/Subagents.tsx, loaded
+  the first time a conversation has one; the core's `subagents`, src/subagents.rs). Each has an avatar: the mark's negative
+  (ink strokes on a paper tile with a hairline) writing its strokes in `live` while it works, drawn whole under reduced
+  motion, a badge once it ended (a check on `ok`, a cross on `bad`, a square on `faint`: stopped). A pill centred over the box
+  counts the subagents started since your last message (it stays until the next one goes): their stacked avatars, "2
+  running", the newest live step, "3 done", "1 failed" in `bad`, "1 stopped"; a click opens its popover (each one with its
+  time, live step or result's first line, Stop while it runs; "All subagents" opens the tab). The work panel's third tab,
+  Subagents (a `live` dot on it while one works out of sight; under 300 px the tabs drop their icons), holds the whole
+  conversation's: running first, then ended, the newest first, each row its title, Stop or its age, its live step or
+  result's first line, its type, time, tokens and tools; a click opens its detail in the tab (Back): title, type and model,
+  the prompt (two lines, a click shows it whole), its trail grouped by tool (a run of one tool's steps is one row, "Read 4
+  files" with the names under it, each with its time from the start) live with Stop while it runs, folded under "Worked …"
+  once ended, then its result as markdown, its receipt line (its transcript at list prices: "about", in `muted`; a narrow
+  panel drops the cache's share, then the time, then the output) unfolding to a slip, and Open full transcript (its sheet
+  beside the conversation, from its transcript on disk). In the transcript a subagent in front is a row of its reply's
+  steps (avatar, title, live step or result, time, Watch or Open); one in the background is "Started … in the background"
+  there and a row in a hairline card under the answer, which outlives the fold; when ended ones bring claude back by
+  itself, a quiet divider says so ("2 subagents ended"). Ended subagents never disappear.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;
@@ -509,7 +527,8 @@ in it, lib/chrome.ts, only after the pointer really moves onto its element: a ro
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code
 block with its language and copy; code row (components/DiffView.tsx `CodeRow`: a diff's or a file's line, its gutter, sign,
-colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's tabs (`WorkPanel`, App.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
+colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's tabs (`WorkPanel`, App.tsx), a subagent's avatar,
+the subagents' pill and popover, the Subagents tab and its detail, a subagent's transcript row (components/Subagents.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
 (`UsageLine`, SettingsView.tsx; its states `usageState`, lib/health.ts), sparkline, stat tile and
 stat row (components/Stats.tsx: a sparkline is one 2 px line, its last point marked, a tip "call N · value" on hover or the
 arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse these before adding new ones; add new ones here when they are made.

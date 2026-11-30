@@ -26,7 +26,10 @@ fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
 /// gc drops them in time) and nothing else.
 pub fn snapshot(cwd: &Path) -> Option<String> {
     let real = git(cwd, &["rev-parse", "--path-format=absolute", "--git-path", "index"], None).ok()?;
-    let index = std::env::temp_dir().join(format!("tazuna-index-{}", std::process::id()));
+    // one index file per call: two snapshots at once in one process (tests run in threads) shared it and broke each other
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let index = std::env::temp_dir().join(format!("tazuna-index-{}-{n}", std::process::id()));
     // seeded from the repo's index, `add -A` hashes only the files whose stat changed
     if std::fs::copy(real.trim(), &index).is_err() {
         let _ = std::fs::remove_file(&index);

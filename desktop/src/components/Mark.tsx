@@ -1,4 +1,5 @@
-const strokes = [
+/** The four strokes of 手 (Stroke Order), on its 16-cell grid: the mark's, and a subagent's avatar's (Subagents.tsx). */
+export const strokes = [
   "M5 5h3V4h3v1H8v1H5z",
   "M5 7h3v1H5z",
   "M4 9h4v1H4z",

@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Copy, Folder, FolderOpen, GitBranch, LoaderCircle, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal } from "lucide-react";
+import { Bot, ChevronDown, Copy, Folder, FolderOpen, GitBranch, LoaderCircle, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, type Completions } from "./components/Composer";
@@ -25,6 +25,7 @@ import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Slot, slots } from "./lib/slots";
+import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
 import { Sidebar, copyPath, macOverlay } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
@@ -33,7 +34,7 @@ import { ConvNumbers } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { asked, askedInput, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
+import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
@@ -50,7 +51,7 @@ const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open";
 const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("tazuna.route-line") === "on";
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, useLook } from "./lib/chrome";
-import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type UsageSource, type View } from "./lib/tazuna";
+import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type UsageSource, type View } from "./lib/tazuna";
 import { listen } from "@tauri-apps/api/event";
 import { MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
@@ -655,6 +656,14 @@ export default function App() {
     setAgent(null);
     if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
   };
+  /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut, and a subagent's
+   * sheet gives the column back; the keyboard goes to the detail's Back (a click asked for it, `focus`). Not while a side
+   * chat holds the column (closing it would end it): nothing offers it then. */
+  const openSubs = (id: string | null) => {
+    setSubOpen({ tid: active, id, focus: true });
+    setAgent(null);
+    if (panelOpen) setPanelTab("subs"); else togglePanel(undefined, "subs");
+  };
   const toggleNow = useRef(togglePanel);
   toggleNow.current = togglePanel;
   const dismissNow = useRef(dismissSheet);
@@ -794,14 +803,40 @@ export default function App() {
   // ponytail: the whole of it each time; only what is new once a long agent's makes the window slow
   const [agent, setAgent] = useState<{ tid: string; call: string } | null>(null);
   const [agentViews, setAgentViews] = useState<Record<string, View>>({});
-  useEffect(() => { if (!inTauri) return; const off = core.onAgent((a) => setAgentViews((m) => ({ ...m, [a.call]: a.view }))); return () => { off.then((f) => f()); }; }, []);
+  // (a sheet read from its transcript comes as its blocks from the first that changed: `from`)
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onAgent((a, tid) => setAgentViews((m) => {
+      const v = mergeAgent(m[a.call], a.view);
+      if (!v) { core.agentIn(tid, a.call).catch(() => {}); return m; }
+      return { ...m, [a.call]: v };
+    }));
+    return () => { off.then((f) => f()); };
+  }, []);
   useEffect(() => {
     const open = (e: Event) => setAgent({ tid: active, call: String((e as CustomEvent).detail) });
     window.addEventListener("tazuna-agent", open);
     return () => window.removeEventListener("tazuna-agent", open);
   }, [active]);
-  const tasks = view?.tasks ?? [];
+  const tasks = view?.tasks ?? [], subs = view?.subagents ?? [];
   const agentHere = agent?.tid === active ? agent : null, agentTask = agentHere ? tasks.find((t) => t.calls.includes(agentHere.call)) : undefined;
+  const agentSub = agentHere ? subs.find((s) => s.calls.includes(agentHere.call)) : undefined;
+  // a subagent's detail in the Subagents tab (design review 15: in the tab, with Back), per conversation: opened from the
+  // pill's popover, a row of the tab, or its Watch or Open in the transcript (Transcript's `onSub`); `focus` until shown
+  const [subOpen, setSubOpen] = useState<{ tid: string; id: string | null; focus?: boolean }>({ tid: "", id: null });
+  const subHere = subOpen.tid === active ? subOpen.id : null;
+  useEffect(() => { if (subOpen.focus) setSubOpen((o) => ({ ...o, focus: false })); }, [subOpen.focus]);
+  // each subagent whole as its detail asked the core for it (the view lists them short), by conversation and id
+  const [subFull, setSubFull] = useState<Record<string, Record<string, SubFull>>>({});
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onSub((m, tid) => setSubFull((all) => {
+      const merged = mergeSub(all[tid]?.[m.id], m.sub);
+      if (!merged) { core.subIn(tid, m.id, 0).catch(() => {}); return all; }
+      return { ...all, [tid]: { ...all[tid], [m.id]: merged } };
+    }));
+    return () => { off.then((f) => f()); };
+  }, []);
   // where the column beside the sheet would leave too little text, the panel floats over the conversation (`col.over`):
   // Esc (after any menu open over it: `escFor`), a click outside it, the tab, its button or ⌘\ shut it. Focus goes into it
   // and back to what had it. Both listeners in the capture phase: Tauri's drag regions stop a press at the document.
@@ -832,7 +867,7 @@ export default function App() {
   paneOwns.current = !!side || !!agentHere;
   // a subagent with no task of its own (one that ran inside the reply) runs as long as its step does
   const agentStep = agentHere && (view?.blocks.find((b) => b.kind === "tool" && b.id === agentHere.call) as { running?: boolean; input?: Record<string, unknown> | null } | undefined);
-  const agentRunning = agentTask ? agentTask.running : !!agentStep?.running;
+  const agentRunning = agentSub ? agentSub.status === "running" : agentTask ? agentTask.running : !!agentStep?.running;
   useEffect(() => {
     if (!agentHere) return;
     const ask = () => { core.agentIn(agentHere.tid, agentHere.call).catch(() => {}); };
@@ -1020,6 +1055,14 @@ export default function App() {
   // time one was opened (the user, 2026-11-20: "quickly flashes the main new chat page")
   // (a message the core refused, gone from the conversation, does not count)
   const fresh = inTauri && !!view && !busy && !view.asking && !editing && !resuming && !messages.some((m) => m.role === "user");
+  // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
+  const batch = batchOf(view, refused);
+  // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
+  const paidBy = [...(view?.blocks ?? [])].reverse().find((b) => b.kind === "done" && b.plan != null);
+  const planned = paidBy?.kind === "done" && paidBy.plan === true;
+  const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
+    onOpen={(id: string | null) => setSubOpen({ tid: active, id, focus: !!id })} onRead={(id, from) => { core.subIn(active, id, from).catch(() => {}); }}
+    onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense> };
   const freshError = fresh ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
   // a send that started nothing (a message claude could not take): its error beside the box, the message back in it (the
   // core's send_rejected), on the start page and in a conversation alike (design review 13); the start page shows any
@@ -1193,14 +1236,14 @@ export default function App() {
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? (text) => sendHeldNow(active, text) : undefined}
+        : <SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? (text) => sendHeldNow(active, text) : undefined}
           onEdit={inTauri ? (e, text) => {
             const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.map((f) => f.path))).size;
             setEditing({ ...e, files, keep: files > 0 }); setDraft({ text, n: Date.now() });
           } : undefined} busy={busy} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking} since={since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri ? () => { core.retry().catch(() => {}); } : undefined}
           onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined}
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined} onUndo={inTauri ? (turn) => core.undo(turn) : undefined}
-          onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} />}
+          onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} /></SubOpen.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
@@ -1263,40 +1306,39 @@ export default function App() {
           {codeView && <DiffView diff={{ turn: 0, path: `${codeView.title} / plugin.js`, text: codeView.text }} plain onClose={() => setCodeView(null)} />}
           {/* claude's work that goes on after the reply: a subagent or a command in the background. The conversation looked
               idle while one ran and spent the plan (the user, 2026-11-20); the terminal says "1 working in background" */}
-          {tasks.some((t) => t.running) && (
+          {/* a subagent's state is the pill's (design review 15): the commands alone keep their row */}
+          {tasks.some((t) => t.running && t.kind !== "local_agent") && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] flex-col gap-1 px-7">
-              {tasks.filter((t) => t.running).map((t) => {
-                const isAgent = t.kind === "local_agent" && t.calls.length > 0;
-                return (
-                  <button key={t.id} disabled={!isAgent} onClick={() => setAgent({ tid: active, call: t.calls[0] })} title={isAgent ? "See what it is doing: its reasoning, steps and answers" : undefined}
-                    className="flex w-full items-center gap-2 rounded-lg border border-line bg-card px-3 py-1.5 text-left text-[12.5px] text-ink-2 disabled:cursor-default">
-                    <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" aria-hidden="true" />
-                    <span className="flex-none text-ink">{isAgent ? "Subagent" : "Command"} in the background</span>
-                    <span className="min-w-0 flex-1 truncate text-muted">{t.doing || t.description}</span>
-                    {t.tokens > 0 && <span className="flex-none tabular-nums text-faint">{(t.tokens / 1000).toFixed(1)}k tokens</span>}
-                    {isAgent && <span className="flex-none text-accent-ink">Watch</span>}
-                  </button>
-                );
-              })}
+              {tasks.filter((t) => t.running && t.kind !== "local_agent").map((t) => (
+                <div key={t.id} className="flex w-full items-center gap-2 rounded-lg border border-line bg-card px-3 py-1.5 text-left text-[12.5px] text-ink-2">
+                  <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" aria-hidden="true" />
+                  <span className="flex-none text-ink">Command in the background</span>
+                  <span className="min-w-0 flex-1 truncate text-muted">{t.doing || t.description}</span>
+                </div>
+              ))}
             </div>
           )}
+          {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
+              until the next message goes */}
+          {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
+            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
           {view?.asking && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />}
           {!fresh && !failed && composer}
         </div>
       </main>
-      {agentHere ? <div className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} running={agentRunning}
-          title={agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
-          onStop={agentTask ? () => { core.taskStopIn(agentHere.tid, agentTask.id).catch(() => {}); } : undefined} /></div>
+      {agentHere ? <div className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+          title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
         : side ? <SideChat key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />
-        : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder}>
+        : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider></WorkPanel>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300}><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
       {overlay === "palette" && <Palette actions={actions()} query={paletteQ} onClose={() => setOverlay(null)} />}
@@ -1440,24 +1482,30 @@ function FolderPlace({ path, branch, apps, home, title, onTerminal }: { path: st
   </>;
 }
 
-type PanelTab = "work" | "term";
-/** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections) and
- * Terminal, a dot on Terminal while a command runs there out of sight; one width for every tab. A new tab is one more
+type PanelTab = "work" | "term" | "subs";
+/** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections),
+ * Terminal and Subagents (design review 15), a dot on Terminal while a command runs there out of sight and on Subagents
+ * while one works out of sight; one width for every tab (under 300 px the tabs drop their icons). A new tab is one more
  * option and one more body here. */
-function WorkPanel({ tab, onTab, folder, over, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; children: ReactNode }) {
+function WorkPanel({ tab, onTab, folder, over, subs, narrow, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; narrow?: boolean;
+  /** the Subagents tab's body, and whether one works */
+  subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running);
   const pad = over ? "px-4" : "pl-2.5 pr-4";
+  const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
+  const dot = (title: string) => <span role="img" aria-label={title} title={title} className="size-1.5 flex-none rounded-full bg-live shadow-[0_0_0_3px_var(--live-soft)]" />;
   return (
-    <div className={`flex min-h-0 flex-col ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
+    <div className={`flex min-h-0 flex-col ${narrow ? "tz-narrow" : ""} ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
       <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
-          ["work", <span className="flex items-center gap-1.5"><PanelRight size={14} strokeWidth={1.5} />Work</span>],
-          ["term", <span className="flex items-center gap-1.5"><SquareTerminal size={14} strokeWidth={1.5} />Terminal
-            {busy && tab !== "term" && <span title="A command is running" className="size-1.5 rounded-full bg-live shadow-[0_0_0_3px_var(--live-soft)]" />}</span>],
+          ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
+          ["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>],
+          ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
-        {tab === "work" ? children : inTauri ? <Suspense fallback={null}><TerminalPane folder={folder} /></Suspense> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+        {tab === "work" ? children : tab === "subs" ? <div className={`@container min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
+          : inTauri ? <Suspense fallback={null}><TerminalPane folder={folder} /></Suspense> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );
 }

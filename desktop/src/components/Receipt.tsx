@@ -126,8 +126,8 @@ export function Slip({ title, right, float, wide, children }: { title: string; r
   );
 }
 
-const Rule = () => <div className="mb-[7px] mt-[9px] border-t border-dashed border-line-strong" />;
-const Sum = ({ what, children, quiet, strong }: { what: string; children: ReactNode; quiet?: boolean; strong?: boolean }) => (
+export const Rule = () => <div className="mb-[7px] mt-[9px] border-t border-dashed border-line-strong" />;
+export const Sum = ({ what, children, quiet, strong }: { what: string; children: ReactNode; quiet?: boolean; strong?: boolean }) => (
   <div className={`flex justify-between gap-4 py-px ${quiet ? "text-faint" : ""}`}><span>{what}</span><span className={strong ? "font-semibold text-ink" : ""}>{children}</span></div>
 );
 

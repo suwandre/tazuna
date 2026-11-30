@@ -16,6 +16,24 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.244 (2026-11-30): subagents for the desktop app's subagent view
+
+- The view sends a conversation's subagents (claude's Agent tool): each one's name, type, model, status, start and end
+  on the wall clock, its newest step and step count, tokens, and an estimated cost. Its full steps, prompt and result come
+  with the new `sub` op, read from claude's transcript only when a detail asks.
+- A kill (no answer to a stop) or a crash ends the subagents still running, as stopped. A Stop claude refuses is said
+  with its task ("Couldn't stop X: ..."); the terminal prints "stopping X" again.
+- An edit, retry or hand-off moves the subagents' places with the reply they belong to.
+
+## 0.1.243 (2026-11-30): a chat that closes with [[agent]] hands off; reply parts no longer run together
+
+- A chat reply that ends with `[[agent]]` hands the question to the agent, as one that starts with it does. GPT-6.2 Sol
+  on Mortera narrated its plan first ("I'm going to review this as a product…") and closed with the marker, and the chat
+  stopped there. A mention inside a sentence is still an answer.
+- A reply that comes in several message parts (the Responses API; GPT on Mortera narrates, then answers) gets a
+  paragraph break between them, live and in the history: "…the experiences.I'm locating…" and "…snapshot.# Crypto
+  market outlook" ran together.
+
 ## 0.1.242 (2026-11-30): a chat says which model it was sent to, not which it is
 
 - 0.1.241's line told the model its name as a fact, so a provider serving another model behind that name would have it
