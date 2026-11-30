@@ -439,6 +439,11 @@ pub struct Session {
     retry: Option<usize>,
     /// Each subagent's own messages, by the call that started it: ctrl-b opens one as a conversation of its own.
     pub sub_events: std::collections::HashMap<String, Vec<(f64, Value)>>,
+    /// Claude's subagents in this conversation, running and ended, from its task events (subagents.rs).
+    pub subs: Vec<crate::subagents::Sub>,
+    /// A conversation is being read back from its recordings (main.rs restart_session): its subagents' transcripts are read
+    /// when the window shows one (`read_sub`), not all of them before the first view.
+    pub replaying: bool,
     call_est: f64,
     /// The call in flight's input as its message_start says it (Claude's does; the own loop's says nothing): its live numbers.
     call_in: Option<Usage>,
@@ -605,6 +610,8 @@ impl Session {
             call_start: None,
             first_token: None,
             sub_events: Default::default(),
+            subs: vec![],
+            replaying: false,
             waiting_note: None,
             compacting: false,
             retry: None,
@@ -882,7 +889,8 @@ impl Session {
             "calls": self.calls_view(), "live": self.live_view(), "cache": cache,
             // /compact taken here: the own loop's always (its init lists it), claude's where its init lists it (none under
             // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs
-            "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting})
+            "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting,
+            "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>()})
     }
 
     /// The call in flight, for the window's live numbers (desktop/DESIGN.md, Motion): the agent's, else a router chat
@@ -1204,6 +1212,12 @@ impl Session {
     /// Blocks went (`gone`, by index): the refusal marks stay on the blocks they were on.
     fn unmark(&mut self, gone: impl Fn(usize) -> bool) {
         self.rejected = self.rejected.iter().filter(|&&i| !gone(i)).map(|&i| i - (0..i).filter(|&j| gone(j)).count()).collect();
+        // a subagent's place (the blocks before its start and its end) loses the blocks that went before it: an edited
+        // message's cut part, a retried reply, a chat's hand-off line
+        let moved = |b: usize| b - (0..b).filter(|&j| gone(j)).count();
+        for x in &mut self.subs {
+            (x.block, x.ended_block) = (moved(x.block), x.ended_block.map(moved));
+        }
     }
 
     /// The transcript back to its first `n` blocks (/rewind, the window's edit from a message), and the model calls made
@@ -1290,6 +1304,21 @@ impl Session {
             self.cold_since = Some(at_ms);
         }
         match (e["type"].as_str(), e["subtype"].as_str()) {
+            // claude's tasks: a subagent's start, steps and end (its commands' too, which subagents.rs leaves out), and the
+            // user's stop of one
+            (Some("system"), Some(t)) if t.starts_with("task_") => self.task_event(e, at_ms),
+            (Some("harness_task_stop"), _) => self.task_event(e, at_ms),
+            // claude refused a Stop (live.rs): the subagent goes on, and the user is told why
+            (Some("harness_task_stop_failed"), _) => {
+                self.task_event(e, at_ms);
+                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| x.title.clone());
+                self.push_aside(Block::Notice { text: format!("Couldn't stop {title}: {}", s(&e["error"])), error: true, ended: false });
+            }
+            // claude's process went (a kill, a crash): its subagents went with it
+            (Some("harness_tasks_end"), _) => {
+                let n = self.blocks.len();
+                crate::subagents::process_end(&mut self.subs, n, e["tazuna_w"].as_f64());
+            }
             (Some("system"), Some("init")) => {
                 self.model = s(&e["model"]);
                 self.price_m = price_of(e);
@@ -1663,6 +1692,8 @@ impl Session {
             // a replayed recording's process ended there (`/resume` replays several, without their notices); a run it was
             // in ends with it, as after a hard stop
             (Some("harness_process_end"), _) => {
+                let n = self.blocks.len();
+                crate::subagents::process_end(&mut self.subs, n, e["tazuna_w"].as_f64());
                 let cut = self.cut_call();
                 let secs = self.clock_off(at_ms, 0.0);
                 self.close_run(secs, false, cut);
@@ -2055,6 +2086,27 @@ impl Session {
             }
             _ => {}
         }
+    }
+
+    /// A task event or the user's stop of one into the subagents (`subs`), on the wall clock where the event has no stamp.
+    #[inline(never)]
+    fn task_event(&mut self, e: &Value, at_ms: f64) {
+        let w = self.wall_at(at_ms);
+        crate::subagents::apply(&mut self.subs, e, self.blocks.len(), w, &self.cwd, !self.replaying);
+    }
+
+    /// A subagent the window shows: its transcript read on (a replay read none; lines claude wrote after its end come too),
+    /// and its detail with its steps from `from` on. None for one not here.
+    #[inline(never)]
+    pub fn read_sub(&mut self, id: &str, from: usize) -> Option<Value> {
+        let x = self.subs.iter_mut().find(|x| x.id == id)?;
+        x.read();
+        Some(x.detail(from))
+    }
+
+    /// The wall clock (Unix ms) at `at_ms` into the session: from its epoch where a call set it, else now.
+    fn wall_at(&self, at_ms: f64) -> f64 {
+        if self.epoch_ms > 0.0 { self.epoch_ms + at_ms } else { wall_ms() }
     }
 
     fn subagent(&mut self, parent: &str, e: &Value) {

@@ -529,6 +529,11 @@ fn new_uuid() -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
+/// The wall clock in Unix ms, for the events whose time must outlive the Mac's sleep and a replay (a subagent's start and end).
+fn wall_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// A background task claude runs (a shell command, a Monitor, a subagent), for the ctrl-b view.
 #[derive(Clone)]
 pub struct BgTask {
@@ -951,7 +956,7 @@ impl Live {
         let (profile, id, last) = self.handoff.take()?;
         self.respawn(self.model.clone(), self.effort.clone());
         (self.profile, self.session_id, self.last_assistant) = (profile, id, last);
-        Some(self.record(json!({"type": "harness_process_end"})))
+        Some(self.record(json!({"type": "harness_process_end", "tazuna_w": wall_now()})))
     }
 
     /// Keeps a chat's exchanges (`said`, `told`) by a recorded event: a chat's result or a handed-over turn's (`tazuna_q`, its
@@ -1767,9 +1772,11 @@ impl Live {
     pub fn stop_task(&mut self, id: &str) -> Option<(f64, Value)> {
         let stdin = self.stdin.as_mut()?;
         self.requests_sent += 1;
-        let req = json!({"type": "control_request", "request_id": format!("stop-{}", self.requests_sent), "request": {"subtype": "stop_task", "task_id": id}});
+        // the task's id in the request's, for claude's answer (a refusal is said: `poll`)
+        let req = json!({"type": "control_request", "request_id": format!("stop-{}-{id}", self.requests_sent), "request": {"subtype": "stop_task", "task_id": id}});
         writeln!(stdin, "{req}").and_then(|_| stdin.flush()).ok()?;
-        Some(self.record(json!({"type": "harness_info", "text": format!("stopping background task {id}")})))
+        // the subagent says "stopped by you" once claude reports it stopped (subagents.rs)
+        Some(self.record(json!({"type": "harness_task_stop", "task": id})))
     }
 
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
@@ -1877,6 +1884,9 @@ impl Live {
         self.tasks.clear();
         self.tasks_done = None;
         self.end_runs();
+        // its subagents went too (the Session's list says so, `poll` sends it on)
+        let end = self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()}));
+        self.outbox.push(end);
         self.record(json!({"type": "harness_notice", "text": format!("{why} · send a message to continue"), "error": false}))
     }
 
@@ -2007,6 +2017,14 @@ impl Live {
                             out.append(&mut self.outbox);
                             continue;
                         }
+                        // claude's answer to a Stop of one task: a refusal (it ended already, an unknown id) is said
+                        if let Some(task) = rid.strip_prefix("stop-").and_then(|r| r.split_once('-')).map(|(_, id)| id.to_string()) {
+                            if e["response"]["subtype"] == "error" {
+                                let why = e["response"]["error"].as_str().unwrap_or("claude refused it").to_string();
+                                out.push(self.record(json!({"type": "harness_task_stop_failed", "task": task, "error": why})));
+                            }
+                            continue;
+                        }
                         if rid.starts_with("rewind-dry-") {
                             let files: Vec<String> = r["filesChanged"].as_array().into_iter().flatten()
                                 .filter_map(|f| f.as_str()).map(|f| f.rsplit('/').next().unwrap_or(f).to_string()).collect();
@@ -2035,6 +2053,11 @@ impl Live {
                             t.output = e["response"]["response"]["output"].as_str().unwrap_or_default().to_string();
                             continue;
                         }
+                    }
+                    // a task's events carry the wall clock (the Session's subagents: when one started and ended, its age);
+                    // the recording's own times stand still while the Mac sleeps
+                    if e["type"] == "system" && e["subtype"].as_str().is_some_and(|t| t.starts_with("task_")) {
+                        e["tazuna_w"] = json!(wall_now());
                     }
                     match (e["type"].as_str(), e["subtype"].as_str(), e["task_id"].as_str()) {
                         (Some("system"), Some("task_started"), Some(id)) => {
@@ -2159,6 +2182,7 @@ impl Live {
                     let code = self.child.take().and_then(|mut c| c.wait().ok()).and_then(|st| st.code());
                     self.stdin = None;
                     self.end_runs();
+                    out.push(self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()})));
                     let tail: Vec<&str> = stderr.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
                     // tazuna's own loop says why it stopped in one line ("Error: 127.0.0.1:8768 lists mock-model without a
                     // price. …"): that line alone, not "claude exited (code 1): Error: …"
@@ -2181,6 +2205,7 @@ impl Live {
             out.append(&mut self.outbox);
             let who = if self.provider.is_some() { "the model" } else { "claude" };
             out.push(self.kill(&format!("stopped ({who} did not respond, process restarted)")));
+            out.append(&mut self.outbox);
         }
         // a hand-off that waited for the agent's background commands to end (`send_held`)
         if self.runs.is_empty() && !self.verifying && !self.held.is_empty() {
@@ -3154,6 +3179,39 @@ mod tests {
         commit();
         assert!(has_history(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// claude killed (no answer to a stop) or gone by itself: its running subagents end with it, at the wall clock then, and
+    /// claude's refusal of a Stop is said with the task it was for.
+    #[cfg(unix)]
+    #[test]
+    fn a_kill_or_a_crash_ends_the_subagents_and_a_refused_stop_is_said() {
+        let run = |end: &dyn Fn(&mut Live) -> Vec<(f64, Value)>| {
+            let (mut live, dir) = stub::live("subs-end");
+            stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "t1", "task_type": "local_agent", "is_backgrounded": true, "description": "e2e"}));
+            let mut s = crate::session::Session::new("", "");
+            for (t, e) in live.poll() {
+                s.apply(&e, t);
+            }
+            assert_eq!(s.view()["subagents"][0]["status"], "running");
+            for (t, e) in end(&mut live) {
+                s.apply(&e, t);
+            }
+            std::fs::remove_dir_all(&dir).ok();
+            s.view()["subagents"][0].clone()
+        };
+        let killed = run(&|live: &mut Live| { let n = live.kill("stopped"); let mut out = live.poll(); out.push(n); out });
+        assert_eq!((killed["status"].as_str(), killed["by_you"].as_bool()), (Some("stopped"), Some(false)));
+        assert!(killed["ended_at"].as_u64().is_some_and(|w| w > 1_700_000_000_000), "{killed}");
+        let gone = run(&|live: &mut Live| { live.tx.send((live.generation, Msg::Exited(String::new()))).unwrap(); live.poll() });
+        assert_eq!(gone["status"], "stopped");
+        let (mut live, dir) = stub::live("subs-refused");
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "error", "request_id": "stop-3-a1", "error": "No task found with ID: a1"}}));
+        let out = live.poll();
+        assert!(out.iter().any(|(_, e)| e["type"] == "harness_task_stop_failed" && e["task"] == "a1" && e["error"] == "No task found with ID: a1"), "{out:?}");
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "stop-4-a1"}}));
+        assert!(live.poll().is_empty(), "claude's yes to a stop is no event");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -4298,7 +4356,8 @@ mod tests {
         // stopped: the chat again too
         let _ = live.kill("stopped");
         assert!(live.profile == Profile::Chat && !live.handing_off() && live.session_id.as_deref() == Some("chat-1"));
-        assert_eq!(kinds(&live.poll()), ["harness_process_end"]);
+        // (and its subagents ended with the killed process)
+        assert_eq!(kinds(&live.poll()), ["harness_process_end", "harness_tasks_end"]);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
