@@ -302,6 +302,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-11-30: subagents get their own view (desktop/mockups/v15.html, the user took my picks: S1 a pill centred above the
+  composer, S2 a the paper 手 hand writing its strokes while working, S3 b the trail grouped by tool, S4 a a popover; the
+  pill counts the latest batch and stays until the next message, the Subagents tab keeps the conversation's history, the
+  detail opens in the tab, cost shows muted as an estimate). Today's row vanished when a subagent ended and showed no
+  trail, though claude's task_progress events carry each step.
 - 2026-11-29: the desktop gets the chat's folder in the header (name + branch chip, one menu that also takes the old
   "Open in"), an integrated terminal (xterm.js on a Rust PTY, tabs Work / Terminal in the work panel, paper background in
   the light theme) and later a browser tab for local servers with an element picker (panel width, a 50/50 split on
