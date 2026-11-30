@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use crate::models::tokenrouter;
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     collections::VecDeque,
     io::{BufRead, Write},
     sync::{
@@ -526,7 +527,7 @@ struct Loop {
 }
 
 /// The own loop's compaction state (2026-11-27; out/review-14/compaction-design.md).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Compaction {
     /// The input size from which the next call compacts first (`compact_at`); None: no auto-compaction.
     at: Option<u64>,
@@ -1404,6 +1405,8 @@ impl Loop {
             rx
         });
         let mut baseline_told = false;
+        let turn_start = Cell::new(None::<(usize, u64)>);
+        let before_compact = std::cell::RefCell::new(None::<(Vec<Value>, Vec<(String, usize)>, Compaction)>);
         let end = |s: &mut Self, subtype: &str, text: String, turns: usize, usage: [u64; 3]| {
             // a stop that ended a model call or a wait: its message is still queued; taken out here, it cannot stop the
             // next run
@@ -1420,6 +1423,17 @@ impl Loop {
             } else {
                 (subtype, text)
             };
+            if subtype == "error_during_execution" && text == "[interrupted]" && let Some((at, input)) = turn_start.get() {
+                if s.msgs.len() > at + 1 || before_compact.borrow().is_some() {
+                    s.server.forget_reads();
+                }
+                if let Some((msgs, marks, comp)) = before_compact.take() {
+                    (s.msgs, s.marks, s.comp) = (msgs, marks, comp);
+                } else {
+                    s.msgs.truncate(at);
+                }
+                s.comp.last_input = input;
+            }
             let mut r = json!({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text,
                 "num_turns": turns, "total_cost_usd": s.cost, "session_id": s.session, "duration_ms": began.elapsed().as_millis() as u64,
                 "usage": {"input_tokens": usage[0], "cache_creation_input_tokens": 0, "cache_read_input_tokens": usage[1], "output_tokens": usage[2]}});
@@ -1451,11 +1465,46 @@ impl Loop {
                 self.marks.push((u, at));
             }
         }
+        turn_start.set(Some((self.msgs.len(), self.comp.last_input)));
         self.msgs.push(json!({"role": "user", "content": typed.clone()}));
         // the run's own message: kept as it was after a summary inside the run (a benchmark spec's acceptance criteria);
         // found by its words, since a route switch takes reasoning items out from before it
         let go_on = format!("\n\n{SUMMARY_GO_ON}");
         let own = |s: &Self| s.msgs.iter().rposition(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.strip_suffix(go_on.as_str()).unwrap_or(c) == typed));
+        let compact = |s: &mut Self, go_on, usage: &mut [u64; 3]| {
+            let (at, input) = turn_start.get().expect("the turn has started");
+            let before = before_compact.borrow().is_none().then(|| (s.msgs[..at].to_vec(), s.marks.clone(), s.comp.clone()));
+            let ok = s.auto_compact(own(s), go_on, usage);
+            if ok {
+                if let Some(before) = before {
+                    before_compact.replace(Some(before));
+                }
+                turn_start.set(Some((s.msgs.len(), input)));
+            }
+            ok
+        };
+        let drop_route_history = |at, thinking| {
+            let (_, input) = turn_start.get().expect("the turn has started");
+            turn_start.set(Some((at, input)));
+            if let Some((msgs, _, _)) = before_compact.borrow_mut().as_mut() {
+                if thinking {
+                    drop_thinking(msgs);
+                }
+                msgs.retain(|m| m["type"] != "reasoning");
+            }
+        };
+        let without_reasoning = |s: &Self| s.msgs[..turn_start.get().expect("the turn has started").0].iter().filter(|m| m["type"] != "reasoning").count();
+        let switch = |s: &mut Self, why: &str| {
+            if s.routes.is_empty() {
+                return false;
+            }
+            let at = without_reasoning(s);
+            if !s.switch_route(why) {
+                return false;
+            }
+            drop_route_history(at, true);
+            true
+        };
         TAZUNA_WROTE.set(followup || NEXT_IS_TAZUNAS.replace(false));
         // the call in hand was compacted for already (once: a second refusal for its length ends the run)
         let mut compacted = false;
@@ -1485,11 +1534,11 @@ impl Loop {
             }
             // a route that has slowed down or stopped caching is left before the next call (0.0.79)
             if let Some(why) = (!self.routes.is_empty()).then(|| route_trouble(&self.route_calls)).flatten() {
-                self.switch_route(&why);
+                switch(self, &why);
             }
             // auto-compaction inside the run, before its next call (out/review-14/compaction-design.md); the cap again
             // after it
-            if turns > 0 && !compacted && self.due() && self.auto_compact(own(self), true, &mut usage) {
+            if turns > 0 && !compacted && self.due() && compact(self, true, &mut usage) {
                 compacted = true;
                 if spent(self) {
                     return end(self, "error_max_budget_usd", format!("[stopped: ${cap:.2} spent]"), turns, usage);
@@ -1507,14 +1556,14 @@ impl Loop {
                 // longer than the model's window: compacted once and the same turn sent again, the run's own message as it
                 // was after the summary (before the arms below: a Messages 400 would drop the thinking). Not compacted: the
                 // next route, if one waits; refused again after compacting: the provider's error, as before compaction
-                Err(e) if !compacted && !stop_pending() && too_long(&format!("{e:#}")) && self.auto_compact(own(self), turns > 0, &mut usage) => {
+                Err(e) if !compacted && !stop_pending() && too_long(&format!("{e:#}")) && compact(self, turns > 0, &mut usage) => {
                     compacted = true;
                     if spent(self) {
                         return end(self, "error_max_budget_usd", format!("[stopped: ${cap:.2} spent]"), turns, usage);
                     }
                     continue;
                 }
-                Err(e) if too_long(&format!("{e:#}")) && !compacted && !stop_pending() && self.switch_route(&format!("{e:#}").chars().take(120).collect::<String>()) => continue,
+                Err(e) if too_long(&format!("{e:#}")) && !compacted && !stop_pending() && switch(self, &format!("{e:#}").chars().take(120).collect::<String>()) => continue,
                 Err(e) if too_long(&format!("{e:#}")) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
                 // a thinking block's signature holds only on the upstream account that wrote it: a gateway that moves the
                 // conversation to another account mid-run (Mortera Cloud's failover) answers 400 "invalid" (Haiku 5.5
@@ -1531,6 +1580,9 @@ impl Loop {
                     }
                 }
                 Err(e) if self.api == Api::Messages && format!("{e:#}").contains("400") && drop_thinking(&mut self.msgs) => {
+                    if let Some((msgs, _, _)) = before_compact.borrow_mut().as_mut() {
+                        drop_thinking(msgs);
+                    }
                     (self.out)(&json!({"type": "system", "subtype": "thinking_dropped", "message": format!("{e:#}")}));
                     body["messages"] = json!(self.msgs);
                     match (self.call)(&body) {
@@ -1543,6 +1595,7 @@ impl Loop {
                 // 2026-10-28). Without that reasoning and under a new cache key it goes on in another pool of the key, the
                 // first call there uncached
                 Err(e) if self.api == Api::Responses && pinned_away(&format!("{e:#}")) => {
+                    drop_route_history(without_reasoning(self), false);
                     self.msgs.retain(|m| m["type"] != "reasoning");
                     self.session.push_str("-moved");
                     (self.out)(&json!({"type": "system", "subtype": "conversation_moved", "message": format!("{e:#}")}));
@@ -1585,7 +1638,7 @@ impl Loop {
                     }
                 }
                 // the route failed for good (a refusal, or 3 failed tries while another route waits): the same turn on the next
-                Err(e) if !stop_pending() && self.switch_route(&format!("{e:#}").chars().take(120).collect::<String>()) => continue,
+                Err(e) if !stop_pending() && switch(self, &format!("{e:#}").chars().take(120).collect::<String>()) => continue,
                 Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
             };
             // an empty reply (no text, no call) is a provider hiccup, not an answer: the same request again, up to 3
@@ -1601,7 +1654,7 @@ impl Loop {
                     Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
                 };
             }
-            if empty_reply(&reply, self.api) && self.switch_route("empty replies") {
+            if empty_reply(&reply, self.api) && switch(self, "empty replies") {
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
                 continue;
             }
@@ -5756,6 +5809,52 @@ session: "s".into(),
         assert_eq!(events.iter().filter(|e| e["event"]["type"] == "message_start").count(), 1);
         assert_eq!((events.last().unwrap()["result"].as_str(), failures(&events).len()), (Some("[interrupted]"), 0));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_next_request_skips_the_interrupted_turn() {
+        for (case, compacted) in [("in-flight", false), ("compacted", true)] {
+            let dir = std::env::temp_dir().join(format!("tazuna-stop-history-{case}-{}", std::process::id()));
+            let api = Api::Chat;
+            let (mut l, sent, events) = compact_loop(api, vec![], &dir);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let s = sent.clone();
+            l.call = Box::new(move |b: &Value| {
+                s.borrow_mut().push(b.clone());
+                match (compacted, s.borrow().len()) {
+                    (_, 1) => Ok(say_reply(api, "earlier answer", 20)),
+                    (_, 2) => Ok(read_reply(api, 1000)),
+                    (true, 3) => Ok(say_reply(api, "summary with the stopped prompt", 100)),
+                    (false, 3) | (true, 4) => {
+                        tx.send(json!({"type": "control_request", "request": {"subtype": "interrupt"}})).unwrap();
+                        TEST_STOP.set(true);
+                        anyhow::bail!("stopped")
+                    }
+                    _ => Ok(say_reply(api, "new answer", 30)),
+                }
+            });
+            l.run(&json!("earlier prompt"), false, &rx);
+            let prior = l.msgs.clone();
+            l.marks.push(("stopped".into(), prior.len() - l.skip()));
+            l.saved = Some(dir.join("history.json"));
+            if compacted {
+                l.comp.at = Some(500);
+            }
+            l.run(&json!("stopped prompt"), false, &rx);
+            TEST_STOP.set(false);
+            assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
+            assert_eq!(!boundaries(&events.borrow()).is_empty(), compacted);
+            l.save();
+            let mut saved = History::read(&serde_json::from_str(&std::fs::read_to_string(l.saved.as_ref().unwrap()).unwrap()).unwrap());
+            assert_eq!(saved.msgs, prior[1..]);
+            assert!(saved.cut_before("stopped"));
+            assert_eq!(saved.msgs, prior[1..]);
+            l.run(&json!("new prompt"), false, &rx);
+            let mut expected = prior;
+            expected.push(json!({"role": "user", "content": "new prompt"}));
+            assert_eq!(history(sent.borrow().last().unwrap()), expected, "{case}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     /// The dollar cap again right after a compaction (its call counts), and no compaction between runs on a spent cap.
