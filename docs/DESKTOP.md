@@ -833,6 +833,11 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.154 (with tazuna 0.1.245):
+- The note under Out goes by the reply's biggest call: a provider that sends a whole reply in one burst (Mortera's
+  Claude: 4-6 s of nothing, then 400-800 tokens in 0.2 s) reads "arrived at once" with the rate over the whole time,
+  the wait included ("54 t/s overall"), not "too short to time" because of a tiny hand-off call.
+
 0.1.153 (with tazuna 0.1.245):
 - A reply too short to time says so in Stats under Out ("too short to time", or "arrived at once" when it came in one
   piece) instead of leaving the writing speed blank.
