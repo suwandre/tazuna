@@ -16,8 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.238 (2026-11-30): a mode change after the reply no longer leaves the conversation "working"
 
+- Switching the mode (Full, Auto, ...) after a reply finished made the conversation look busy: claude reports the change
+  as a status with nothing in it, and tazuna took that for a new turn. The next message was queued behind nothing and Stop
+  showed until the next reply. A status now counts as work only while a turn runs or when it says something (requesting,
+  compacting). No metric moves.
+- `TAZUNA_VERIFY_IMPORTERS` and `TAZUNA_NO_SEND_REASONING`, two switches for benchmarks, off by default. Measured on 12
+  tasks x 3 runs (2026-11-30): testing the packages that use a changed one gave no gain (judge 6.91 vs 7.03, +73% time);
+  without reasoning back on Mistral, judge 6.74 vs 7.06, all hidden tests 24 vs 28 of 36, +71% cost, twice the time.
+  Both stay off; reasoning back stays on.
 - The desktop's first view without claude on PATH no longer reads the run log after the model list: the start's pick
   (0.1.228) reads it on a thread while the local servers are probed and the catalog is built, and parses only lines with
   "live" in them. On an M4 Pro Mac VM with 6,001 synthetic run rows (`bench/local_latency.py`, 30 warm runs per build),

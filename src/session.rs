@@ -1321,7 +1321,12 @@ impl Session {
                 if let Some(m) = e["permissionMode"].as_str() && !(matches!(self.mode.as_str(), "review" | "auto") && m == "acceptEdits") {
                     self.mode = mode_name(m).to_string();
                 }
-                self.activity = Activity::Waiting;
+                // a status with nothing in it after the turn ended (claude reports a mode change that way) is no new turn:
+                // it left a finished session "working", so the next message was queued behind nothing and Stop showed
+                // (2026-11-30, a switch to Full after the reply)
+                if e["status"].is_string() || !matches!(self.activity, Activity::Ready | Activity::Done) {
+                    self.activity = Activity::Waiting;
+                }
             }
             // the own loop's compaction did not take: said where the turn is, in its words; auto-compaction going off for the
             // conversation is no error (`compact_note`)
@@ -2208,6 +2213,22 @@ pub fn exit_line(output: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mode change after the reply: claude reports it as a status with nothing in it, which left the finished session
+    /// "working" (the next message queued behind nothing, Stop on screen; 2026-11-30). A status with something in it
+    /// (requesting, compacting) still means a turn.
+    #[test]
+    fn an_empty_status_after_the_turn_is_no_new_turn() {
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 1}), 10.0);
+        assert!(matches!(s.activity, Activity::Done));
+        s.apply(&json!({"type": "harness_mode", "mode": "bypassPermissions"}), 20.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "bypassPermissions"}), 21.0);
+        assert!(matches!(s.activity, Activity::Done), "still done: {:?}", s.activity);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": "compacting"}), 30.0);
+        assert!(matches!(s.activity, Activity::Waiting), "a /compact is work");
+    }
 
     /// The window's edit from a message cuts the transcript and the model calls made after it: the calls' receipts and
     /// token counts kept the cut part's, and the next run's receipt carried the cut run's spend (design review 13).
