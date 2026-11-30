@@ -75,6 +75,14 @@ impl Run {
     }
 
     pub fn new(prompt: &str, at_ms: f64, cwd: &Path) -> Self {
+        Self::with_git(prompt, at_ms, git_snapshot(cwd))
+    }
+
+    pub fn chat(prompt: &str, at_ms: f64) -> Self {
+        Self::with_git(prompt, at_ms, None)
+    }
+
+    fn with_git(prompt: &str, at_ms: f64, git_before: Option<BTreeMap<String, String>>) -> Self {
         Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
@@ -82,7 +90,7 @@ impl Run {
             tools: BTreeMap::new(),
             ids: BTreeMap::new(),
             interrupted: false,
-            git_before: git_snapshot(cwd),
+            git_before,
             cost: 0.0,
             verify_cmd: None,
             verify_none: None,

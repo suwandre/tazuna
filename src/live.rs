@@ -867,7 +867,15 @@ impl Live {
 
     /// Continue an earlier claude session (`--continue`, `--resume`): the first message resumes it instead of starting fresh.
     pub fn resume(&mut self, session_id: &str) {
-        self.session_id = Some(session_id.to_string());
+        if Self::is_chat_session(session_id) {
+            self.continue_from(session_id.to_string());
+        } else {
+            self.session_id = Some(session_id.to_string());
+        }
+    }
+
+    pub fn is_chat_session(id: &str) -> bool {
+        id.starts_with("chat-index-")
     }
 
     /// Sends a message, starting (or resuming) the claude process if needed. Returns the event to show. Image paths in
@@ -1434,7 +1442,7 @@ impl Live {
         }
         // a conversation goes on where it ran: claude's on claude, the own loop's ("own-...") on the own loop
         match (&resume, &self.provider) {
-            (Some(id), Some(_)) if !id.starts_with("own-") => bail!("this conversation ran on Claude: /model to a Claude model first"),
+            (Some(id), Some(_)) if !Self::is_chat_session(id) && !id.starts_with("own-") => bail!("this conversation ran on Claude: /model to a Claude model first"),
             (Some(id), None) if id.starts_with("own-") => bail!("this conversation ran on the own loop: /model to the model it used first"),
             _ => {}
         }
@@ -1446,7 +1454,10 @@ impl Live {
             Some(id) => format!("── resumed session {} ──", id.chars().take(8).collect::<String>()),
             None => "── new conversation ──".to_string(),
         };
-        self.session_id = resume;
+        self.session_id = None;
+        if let Some(id) = resume {
+            self.resume(&id);
+        }
         // a notice also closes the old process's cost: the next one reports from $0
         Ok(self.record(json!({"type": "harness_notice", "text": text, "error": false})))
     }
@@ -2494,11 +2505,34 @@ impl Live {
         self.last_run = line["id"].as_str().map(String::from);
         self.last_log = Some(line.clone());
         self.logs.push(line.clone());
+        self.append_log(&line);
+    }
+
+    fn append_log(&self, line: &Value) {
         // one write per line: parallel tazuna runs append to the same log without interleaving
         let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
         if let Err(e) = appended {
             eprintln!("run log: {e}");
         }
+    }
+
+    pub fn note_chat_answer(&mut self, prompt: &str, mut e: Value) -> (f64, Value) {
+        let parent = self.session_id().or_else(|| self.continues.as_deref().filter(|id| Self::is_chat_session(id)));
+        let fresh = parent.is_none();
+        let id = parent.map(String::from).unwrap_or_else(|| format!("chat-index-{}", new_uuid()));
+        e["tazuna_session_id"] = json!(id);
+        let (t, e) = self.record(e);
+        let mut meta = self.meta();
+        meta["session_id"] = json!(id);
+        meta["mode"] = json!("routed_chat");
+        meta["verify"] = json!("off");
+        let began = t - e["duration_ms"].as_f64().unwrap_or_default();
+        let run = Run::chat(prompt, began);
+        self.append_log(&run.finish(Some(&e), t, &meta, &self.cwd));
+        if fresh {
+            self.continue_from(id);
+        }
+        (t, e)
     }
 
     /// Records an event from outside claude's stream (a plan reading by /usage or at the start), so the next session opens

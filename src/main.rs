@@ -1308,7 +1308,12 @@ fn chat_event(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, c
     if e["type"] == "result" {
         rec["tazuna_prompt"] = cmd["q"].clone(); // the message it answers (live.rs track)
     }
-    let (t, ev) = live.note(rec);
+    let (t, ev) = if let Some(q) = cmd["q"].as_str().filter(|_| e["type"] == "result" && e["subtype"] == "success"
+        && e["is_error"] != true && e["result"].as_str().is_some_and(|r| !r.trim().is_empty() && !live::hands_off(r))) {
+        live.note_chat_answer(q, rec)
+    } else {
+        live.note(rec)
+    };
     s.apply(&ev, t);
     let Some(r) = e["result"].as_str().filter(|_| e["type"] == "result") else { return };
     let q = cmd["q"].as_str().unwrap_or_default().to_string();
@@ -3534,8 +3539,8 @@ fn undos_missing(kept: &[String], changes: &[session::Change]) -> Vec<String> {
 
 /// The parts of a recording that are conversation `id`: a recording holds several when `/new` or `/resume` started another
 /// in the same run, or an edit from an earlier message went on in a fork. Parts are split at their notices; a part is
-/// `id`'s when the init in it names that session. Each part ran on a process of its own, whose reported cost started at
-/// $0. A fork's part starts at its rewind notice: the messages it kept from before show in the original's.
+/// `id`'s when its init or a routed chat result names that session. Each part ran on a process of its own, whose reported
+/// cost started at $0. A fork's part starts at its rewind notice: the messages it kept from before show in the original's.
 fn conversation<'a>(events: &'a [(f64, serde_json::Value)], ids: &[String]) -> Vec<Vec<&'a (f64, serde_json::Value)>> {
     let mut parts: Vec<Vec<&(f64, serde_json::Value)>> = vec![vec![]];
     for e in events {
@@ -3549,7 +3554,10 @@ fn conversation<'a>(events: &'a [(f64, serde_json::Value)], ids: &[String]) -> V
         }
         parts.last_mut().expect("one at least").push(e);
     }
-    parts.into_iter().filter(|p| p.iter().any(|e| e.1["type"] == "system" && e.1["session_id"].as_str().is_some_and(|s| ids.iter().any(|i| i == s)))).collect()
+    parts.into_iter().filter(|p| p.iter().any(|(_, e)| {
+        let id = if e["type"] == "system" { &e["session_id"] } else { &e["tazuna_session_id"] };
+        id.as_str().is_some_and(|s| ids.iter().any(|i| i == s))
+    })).collect()
 }
 
 /// `/new` (None) or `/resume`: the next message starts a fresh conversation or continues `earlier` on claude. The screen
@@ -3593,7 +3601,8 @@ fn usage_reply(since: u64, signals: bool) {
 /// probe, a wake-up, a command or a start that never reached a model), with its signals (realuse.rs) from the
 /// recordings when `recordings` is set.
 fn usage_rows(log: &str, since: u64, labels: &str, recordings: bool) -> Vec<serde_json::Value> {
-    let runs: Vec<serde_json::Value> = log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|r| r["ts"].as_u64().is_some_and(|t| t >= since)).collect();
+    let runs: Vec<serde_json::Value> = log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).collect();
     let paths: std::collections::HashSet<String> = if recordings { runs.iter().filter_map(|r| r["meta"]["recording"].as_str().map(String::from)).collect() } else { Default::default() };
     let mut msgs = realuse::messages(&paths);
     let verdicts: std::collections::HashMap<String, String> = labels.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -3721,6 +3730,9 @@ fn creation_finish(s: &mut Session, at: f64, made: &mut Option<PathBuf>, enable:
 /// The model an earlier conversation goes on with, when the one in use will not do: the own loop's on the model it ran on
 /// (its saved history is that provider's API), claude's on Claude. None: keep the one in use (or none fits).
 fn resume_choice(live: &live::Live, e: &Earlier) -> Option<models::Choice> {
+    if live::Live::is_chat_session(&e.id) {
+        return None;
+    }
     let own = e.id.starts_with("own-");
     if if own { live.provider.is_some() && live.model == e.model } else { live.provider.is_none() } {
         return None;
@@ -3766,7 +3778,8 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
     // a conversation whose model cannot run here now (its key gone, the model gone) is shown, not continued: before 0.1.189
     // it opened empty, under "this conversation ran on the own loop: /model to the model it used first" (design review 9;
     // most of the user's own-loop conversations)
-    let shown_only = earlier.filter(|e| if e.id.starts_with("own-") { live.provider.is_none() || live.model != e.model } else { live.provider.is_some() });
+    let shown_only = earlier.filter(|e| !live::Live::is_chat_session(&e.id) &&
+        if e.id.starts_with("own-") { live.provider.is_none() || live.model != e.model } else { live.provider.is_some() });
     let (t, mut notice) = live.restart(earlier.filter(|_| shown_only.is_none()).map(|e| e.id.clone()))?;
     if let Some(e) = shown_only {
         notice = json!({"type": "harness_notice", "error": false, "text": format!(
@@ -3807,7 +3820,8 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
         }
         // the sessions before the one it goes on in (`earlier_sessions`)
         if shown_only.is_none() {
-            live.set_earlier(&e.ids[..e.ids.len().saturating_sub(1)]);
+            let n = e.ids.len().saturating_sub(usize::from(!live::Live::is_chat_session(&e.id)));
+            live.set_earlier(&e.ids[..n]);
         }
         s.model = live.model.clone();
         s.mode = if live.reviewer { "review" } else { session::mode_name(&live.permission_mode) }.into();
@@ -7439,6 +7453,45 @@ not json"#;
         assert_eq!(texts(&rec, "s1"), vec!["a", "b"]);
         assert_eq!(texts(&rec, "f1"), vec!["── rewound conversation to before: b ──", "c"]);
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_routed_chat_is_saved_before_any_agent_runs() {
+        let (mut live, dir) = live::stub::live("router-chat-save");
+        let mut s = Session::new("", "high");
+        let (mut chat_last, mut last_reply) = (None, String::new());
+        let q = "Reply with exactly one word: MARIGOLD.";
+        live.note(json!({"type": "harness_user", "text": q}));
+        chat_event(&mut live, &mut s, &json!({"q": q, "e": {
+            "type": "assistant", "message": {"content": [{"type": "text", "text": "MARIGOLD"}]}, "tazuna_chat": true
+        }}), &mut chat_last, &mut last_reply);
+        chat_event(&mut live, &mut s, &json!({"q": q, "e": {
+            "type": "result", "subtype": "success", "result": "MARIGOLD", "tazuna_chat": true, "session_id": "chat-child"
+        }}), &mut chat_last, &mut last_reply);
+        assert_eq!(live.session_id(), None);
+        drop(live);
+
+        let rows = sessions_of(&dir, &dir);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert!(live::Live::is_chat_session(&row.id));
+        assert_eq!((&*row.first, row.messages), (q, 1));
+        let mut reopened = live::stub::in_dir(&dir, "reopened.jsonl");
+        restart_session(&mut reopened, &mut s, Some(row)).unwrap();
+        assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Text { text, .. } if text == "MARIGOLD")));
+        assert_eq!(reopened.session_id(), None);
+        assert_eq!(reopened.earlier_sessions(), &[row.id.clone()]);
+
+        reopened.send("Agent follow-up").unwrap();
+        live::stub::feed(&reopened, json!({"type": "system", "subtype": "init", "session_id": "agent-parent"}));
+        live::stub::feed(&reopened, json!({"type": "result", "subtype": "success", "result": "Done."}));
+        reopened.poll();
+        let rows = sessions_of(&dir, &dir);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((&*rows[0].id, &*rows[0].first, rows[0].messages), ("agent-parent", q, 2));
+        drop(reopened);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The router's chat answers: two that overlap keep their own questions; one that says [[agent]] hands its question to
