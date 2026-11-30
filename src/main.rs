@@ -807,13 +807,12 @@ impl LateAnswer {
 /// `-c` and `--resume`: a continued session shows what came before (claude has it; the screen should too), then the notice
 /// that the exit's recap counts this sitting from.
 fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::path::PathBuf>) {
-    if let Some((p, mut r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) {
+    if let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) {
         // ponytail: the whole recording's last call, not the session's own (`-c` replays all of it); pass the session's
         // ids here if a recording with several conversations reads warm after `-c`
         let last = last_call_in(&r, &p, None);
-        r.squash();
         s.replaying = true;
-        for (t, e) in r.take(usize::MAX) {
+        for (t, e) in r.events() {
             s.apply(e, *t);
             live.heard_before(e); // a chat's answers from the agent that its next message carries
         }
@@ -3910,14 +3909,13 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
     }
     *s = s.fresh();
     if let Some(e) = earlier {
-        // each recording read once (they reach 68 MB): its raw times say when its last call began, then it replays squashed
+        // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
         let mut last: Option<f64> = None;
         s.replaying = true;
         for p in &e.recordings {
-            if let Ok(mut r) = Replay::load(p, true) {
+            if let Ok(r) = Replay::load(p, true) {
                 last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
-                r.squash();
-                for part in conversation(r.take(usize::MAX), &e.ids) {
+                for part in conversation(r.events(), &e.ids) {
                     for (t, ev) in &part {
                         s.apply(ev, *t);
                         live.heard_before(ev);
@@ -6768,6 +6766,41 @@ mod tests {
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
             let got = s.view()["cache"]["warm_until"].as_f64();
             assert!(got.is_some_and(|g| (g - warm_until).abs() < 2.0), "{id}: {got:?}, wanted {warm_until}");
+        }
+        std::fs::remove_file(&live.rec_path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reopened_conversation_keeps_its_retry_timing() {
+        let dir = std::env::temp_dir().join(format!("tazuna-retry-timing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = dir.join("1000-proj-1.jsonl");
+        let stream = |e| json!({"type": "stream_event", "event": e});
+        let text = || stream(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "answer"}}));
+        let events = [
+            (0, json!({"type": "system", "subtype": "init", "session_id": "retry", "model": "claude-opus-5-5"})),
+            (100, json!({"type": "harness_user", "text": "answer"})),
+            (200, stream(json!({"type": "message_start", "tazuna_request_start": true}))),
+            (450, text()),
+            (800, json!({"type": "system", "subtype": "call_retry", "message": "stream cut · trying again in 2s"})),
+            (4_100, text()),
+            (5_100, stream(json!({"type": "message_delta", "usage": {"input_tokens": 1000, "output_tokens": 20}}))),
+            (5_101, json!({"type": "result", "subtype": "success"})),
+        ];
+        let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
+        std::fs::write(&rec, lines.join("\n")).unwrap();
+        let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
+            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false };
+        let mut live = live::Live::new("", "").unwrap();
+        let mut reopened = Session::new("", "medium");
+        super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
+        let mut continued = Session::new("", "medium");
+        super::continue_from(&mut continued, &mut live, Some(rec));
+        for s in [reopened, continued] {
+            let call = &s.view()["calls"][0];
+            assert_eq!(call["first_ms"], json!(1300.0), "{call}");
+            assert_eq!(call["total_ms"], json!(4900.0), "{call}");
         }
         std::fs::remove_file(&live.rec_path).ok();
         let _ = std::fs::remove_dir_all(&dir);

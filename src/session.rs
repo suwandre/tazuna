@@ -734,8 +734,8 @@ impl Session {
         cut.is_some()
     }
 
-    /// A conversation read back from its recordings (main.rs restart_session) at `now_ms`: their times are not the wall
-    /// clock's (gaps squashed, each call's start taken as "now"), so the cache counts from `last_wall` (Unix ms: when its
+    /// A conversation read back from its recordings (main.rs restart_session) at `now_ms`: their times are relative to
+    /// the recorded process, so the cache counts from `last_wall` (Unix ms: when its
     /// last call began, main.rs last_call_wall; None: not known).
     pub fn replayed(&mut self, now_ms: f64, last_wall: Option<f64>) {
         self.epoch_ms = wall_ms() - now_ms;
