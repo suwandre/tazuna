@@ -121,7 +121,8 @@ function Spark({ points, fmt, name, max, live, follow }: { points: Point[]; fmt:
   const shown = useTween(n, live), hi = useTween(max ?? (Math.max(0, ...points.map((p) => p[1])) * 1.1 || 1), live, follow);
   // the newest point's way in: those past `e` (a fractional index) sit at the line's head, between the two last
   const e = Math.max(0, Math.min(n - 1, shown - 1)), k = Math.floor(e), fr = e - k;
-  const y = (v: number) => 100 - Math.min(100, (100 * v) / hi);
+  // inside the chart both ways: a value under 0 (a time measured wrong) drew the line far below its card (2026-11-30)
+  const y = (v: number) => 100 - Math.max(0, Math.min(100, (100 * v) / hi));
   const xy = (i: number): [number, number] => [e ? (100 * i) / e : 50, y(points[i][1])];
   const line = n ? [...points.slice(0, k + 1).map((_, i) => xy(i)), ...(fr > 0 && k + 1 < n ? [[100, y(points[k][1] + (points[k + 1][1] - points[k][1]) * fr)] as [number, number]] : [])] : [];
   const tip = at == null || at >= n ? null : points[at], head = line[line.length - 1];

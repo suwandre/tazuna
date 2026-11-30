@@ -1351,9 +1351,11 @@ impl Session {
                 let (why, raw, next_ms) = (retry_words(raw), shown(raw, 4000), Some(at_ms + secs * 1000.0));
                 self.set_epoch(at_ms);
                 // the call's next try: its time to first token counts from there
+                // and what the failed try streamed is not this try's: its first token stayed and the time to first token
+                // came out negative (the window's chart drew a line far below its card, 2026-11-30)
                 match (e["tazuna_chat"] == true, self.call_start.is_some()) {
-                    (true, _) => self.chat_call.retry_from = next_ms,
-                    (false, true) => self.retry_from = next_ms,
+                    (true, _) => (self.chat_call.retry_from, self.chat_call.first, self.chat_call.deltas, self.chat_call.est) = (next_ms, None, 0, 0.0),
+                    (false, true) => (self.retry_from, self.first_token, self.call_deltas, self.call_est) = (next_ms, None, 0, 0.0),
                     _ => {}
                 }
                 match self.retry.and_then(|i| self.blocks.get_mut(i)) {
@@ -2044,7 +2046,7 @@ impl Session {
                     let measured = first.is_some() && t.output >= 20 && self.call_deltas >= 5 && after >= 500.0 && !burst && !kept_back
                         && self.call_est <= 2.0 * out + 50.0;
                     bill.timing = Some(self.calls.len());
-                    self.calls.push(CallTime { ttft_ms: first.filter(|_| !burst).map(|f| f - self.retry_from.map_or(start, |r| r.max(start))), gen_ms: if measured { after } else { 0.0 }, out: t.output,
+                    self.calls.push(CallTime { ttft_ms: first.filter(|_| !burst).map(|f| f - self.retry_from.map_or(start, |r| r.max(start))).filter(|t| *t >= 0.0), gen_ms: if measured { after } else { 0.0 }, out: t.output,
                         total_ms: self.now_ms - start });
                 }
                 if let Some(last) = self.turn_usage.get_mut(row) {
@@ -2213,6 +2215,20 @@ pub fn exit_line(output: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call that streamed a little, failed and was tried again: its time to first token counts from the new try's
+    /// first token, never from the failed try's (that came out negative and drew the chart far below its card).
+    #[test]
+    fn a_retried_call_times_its_first_token_from_the_new_try() {
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        s.apply(&json!({"type": "stream_event", "event": {"type": "message_start", "tazuna_request_start": true}}), 1000.0);
+        s.apply(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "par"}}}), 1500.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "stream cut · trying again in 8s"}), 2000.0);
+        assert!(s.first_token.is_none(), "the failed try's first token is gone");
+        s.apply(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}}}), 13000.0);
+        assert_eq!(s.first_token, Some(13000.0));
+    }
 
     /// A mode change after the reply: claude reports it as a status with nothing in it, which left the finished session
     /// "working" (the next message queued behind nothing, Stop on screen; 2026-11-30). A status with something in it

@@ -348,6 +348,14 @@ def bwrap_jail(cwd, env, cmd):
     import uuid
     args = ["bwrap", "--die-with-parent", "--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev",
             "--proc", "/proc", "--tmpfs", "/tmp"]
+    # deny by default in the home folder (2026-11-30, a security review of that day's leak fix): only the tool installs and
+    # the bench homes come back, read-only (the run's own folders are bound writable below), so a repo copy, an archive, a
+    # key file or the default module cache (~/go/pkg/mod) left anywhere else in it stays out of sight. The harnesses run with
+    # HOME in their bench home, so the real home's dot-folders are not theirs.
+    args += ["--tmpfs", str(_H)]
+    for rel in (".local", ".cargo", ".rustup", ".npm", ".npmrc", "go/bin", BENCH_HOMES.name):
+        if (_H / rel).exists():
+            args += ["--ro-bind", str(_H / rel), str(_H / rel)]
     for p in JAIL_DENY:
         if os.path.isdir(p):
             args += ["--tmpfs", os.path.realpath(p)]
@@ -367,25 +375,11 @@ def bwrap_jail(cwd, env, cmd):
         if d.is_dir():
             args += ["--tmpfs", str(d)]
     # 2026-11-30 (a transcript study found runs reading these, which leakscan missed): other runs' logs left in .runlogs
-    # (this run's own folders are bound back below), every task's module cache (this run's own GOMODCACHE is bound back
-    # below; another task's cache held the merged prometheus fix), and any other copy of the bench in the home folder (a
-    # build worktree held every solution.patch and hidden test) or archive there
+    # (this run's own folders are bound back below) and every task's module cache (this run's own GOMODCACHE is bound back
+    # below; another task's cache held the merged prometheus fix)
     for d in (BENCH_HOMES / ".runlogs", BENCH_HOMES / "gomod"):
         if d.is_dir():
             args += ["--tmpfs", str(d)]
-    for root, dirs, files in os.walk(_H):
-        depth = root.count(os.sep) - str(_H).count(os.sep)
-        if depth > 3 or root.startswith(str(BENCH_HOMES)) or os.path.basename(root).startswith("."):
-            dirs[:] = []
-            continue
-        if os.path.basename(root) == "realwork" and os.path.basename(os.path.dirname(root)) == "bench":
-            args += ["--tmpfs", root]
-            dirs[:] = []
-            continue
-        if depth == 0:
-            for f in files:
-                if f.endswith((".tgz", ".tar.gz", ".tar", ".zip", ".patch")):
-                    args += ["--ro-bind", "/dev/null", os.path.join(root, f)]
     own = [h for h in {env.get("HOME"), env.get("CLAUDE_CONFIG_DIR"), env.get("BENCH_JAIL_ALSO")} if h]
     for h in [*BENCH_HOMES.glob("*"), _H]:  # every harness's logs are hidden (and this machine's own tazuna sessions)
         for rel in LOG_DIRS:

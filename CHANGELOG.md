@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.240 (2026-11-30): a retried call's time to first token
+
+- A call that streamed a little, failed and was tried again kept the failed try's first token, so its time to first
+  token came out negative and the window's chart drew its line far below the card. The new try times from its own first
+  token, a negative time is dropped, and the chart keeps every point inside its box.
+- Bench: the jail now hides the whole home folder but the tool installs and the bench homes (deny by default, after a
+  security review of the leak fix); checked with a run of each harness.
+
 ## Bench leak found 2026-11-30: own-loop rounds of 2026-11-28 to -30 partly contaminated (bench only)
 
 A transcript study found runs reading reference fixes that the jail did not hide: other runs' logs left in
