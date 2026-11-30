@@ -70,7 +70,8 @@ def fetch():
 
 def chat(model, key, system, user, effort):
     body = {"model": model, "reasoning_effort": effort, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    req = urllib.request.Request("https://subrouter.ai/v1/chat/completions", data=json.dumps(body).encode(),
+    # CANARY_JUDGE_URL: the judge on another provider (Qwen Cloud's plan, 2026-11-30); SubRouter by default
+    req = urllib.request.Request(os.environ.get("CANARY_JUDGE_URL", "https://subrouter.ai/v1") + "/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "curl/8"})
     for attempt in range(3):
         try:
@@ -100,12 +101,16 @@ def run(model, key_env, effort, n=400):
             text, usage = f"[error: {e}]", {}
         verdict = None
         if text.strip() and not text.startswith("[error"):
-            j = chat(JUDGE_MODEL, jkey, "", JUDGE.format(question=q["question"], response=text[-6000:], correct_answer=q["answer"]), "medium")
+            j = chat(os.environ.get("CANARY_JUDGE_MODEL", JUDGE_MODEL), jkey, "", JUDGE.format(question=q["question"], response=text[-6000:], correct_answer=q["answer"]),
+                     os.environ.get("CANARY_JUDGE_EFFORT", "medium"))
             m = re.search(r"correct:\s*\**\s*(yes|no)", (j or "").lower())
             verdict = ("CORRECT" if m.group(1) == "yes" else "INCORRECT") if m else None
         row = dict(date=day, model=model, route=key_env, effort=effort, id=q["id"], ok=verdict == "CORRECT", verdict=verdict,
                    secs=round(time.time() - t, 1), out_tokens=usage.get("completion_tokens"),
-                   error=text[:300] if text.startswith("[error") else None)
+                   error=text[:300] if text.startswith("[error") else None,
+                   # the answer the judge read, for grading again with another judge (rejudge_hle.py; 2026-11-30: a judge change
+                   # stood between two runs that had to be compared); .model-check stays outside git, as HLE asks
+                   answer=text[-6000:], judge=os.environ.get("CANARY_JUDGE_MODEL", JUDGE_MODEL))
         with lock, OUT.open("a") as f:
             f.write(json.dumps(row) + "\n")
         return row
