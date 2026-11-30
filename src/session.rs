@@ -167,6 +167,7 @@ pub struct Summary {
     pub usage: Usage,
     /// The user stopped this run.
     pub stopped: bool,
+    pub routed_chat: bool,
     /// This run's own cost and tokens: the totals less the previous run's. Under each answer these are what it took; the
     /// totals were shown there until 0.1.183 ("$12.13, 4.8M tokens" under a 31 s reply, design review 6). `run_cost` None:
     /// no amount can be told (a stopped turn on a Claude model without list prices in the core), and none is in the totals.
@@ -829,6 +830,9 @@ impl Session {
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
+                if d.routed_chat {
+                    v["routed_chat"] = json!(true);
+                }
                 // how the run was paid, where it is known: absent otherwise, and the window then says only its total
                 if let Some(b) = &d.bill {
                     (v["model"], v["plan"], v["provider"], v["price_m"]) = (json!(b.model), json!(b.plan), json!(b.provider), json!(b.price_m.map(|(i, c, o)| [i, c, o])));
@@ -1088,7 +1092,7 @@ impl Session {
     /// calls and tries not in the total (its calls', and `lost`: those of a call that never answered); the calls from here
     /// on are the next run's.
     #[inline(never)]
-    fn end_run(&mut self, ok: bool, secs: f64, turns: u64, stopped: bool, marked: bool, priced: bool, estimate: bool, lost: u32) {
+    fn end_run(&mut self, ok: bool, secs: f64, turns: u64, stopped: bool, marked: bool, priced: bool, estimate: bool, lost: u32, routed_chat: bool) {
         let (cost, usage) = (self.cost(), self.usage);
         // after a cut, from where it was cut (the Done left is older than that)
         let (run_cost, run_usage) = run_share(&self.blocks, cost, usage, self.cut_at.take());
@@ -1101,7 +1105,7 @@ impl Session {
         let sub_calls = subs.saturating_sub(std::mem::replace(&mut self.subs_counted, subs));
         self.billed = self.call_bill.len();
         let changes = self.run_changes();
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1156,7 +1160,7 @@ impl Session {
         self.usage_at_result = self.usage;
         self.estimated |= estimate;
         let turns = (self.call_bill.len() - self.billed) as u64;
-        self.end_run(false, secs, turns, stopped, false, spent.is_some(), estimate || spent.is_none(), 0);
+        self.end_run(false, secs, turns, stopped, false, spent.is_some(), estimate || spent.is_none(), 0, false);
     }
 
     /// How the run that just ended was paid. Paid as its cost was split (`on_plan`).
@@ -1913,7 +1917,8 @@ impl Session {
                         }
                     }
                 }
-                self.end_run(ok, secs, turns, stopped, e["tazuna_paid"] == true, priced, estimate, e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32);
+                let routed_chat = e["tazuna_chat"] == true && e["tazuna_session_id"].is_string();
+                self.end_run(ok, secs, turns, stopped, e["tazuna_paid"] == true, priced, estimate, e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32, routed_chat);
                 self.activity = Activity::Done;
                 self.results += 1;
             }

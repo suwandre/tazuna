@@ -41,6 +41,7 @@ export type ViewBlock =
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
+      routed_chat?: boolean;
       /** this reply's own share of the totals (core 0.1.183; before, only the totals); null: no amount can be told (a stopped
        * turn on a model without list prices in the core), and none is in the totals */
       run_cost?: number | null; run_usage?: Usage;

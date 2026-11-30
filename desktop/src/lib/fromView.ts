@@ -282,6 +282,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         // an answer that only repeats its error is said once, in the error card ("Not logged in · Please run /login" twice)
         current().prose = current().prose.filter((p) => !(f.text && [f.text, f.raw].some((e) => e.trim() === p.trim())));
       }
+      else if (b.routed_chat && current().handedOff == null) Object.assign(current(), { routedChat: true, ask });
       // a plain chat's own answer can go to the agent too
       else if (v.profile === "chat" && current().handedOff == null) Object.assign(current(), { chat: true, ask });
       // a reply that answered and then took one more step (a last to-do list) has its last words as its answer, not none
@@ -370,6 +371,11 @@ export function demoView() {
     { kind: "text", text: "Yes.", live: false }, done, { kind: "prompt", text: "a sci-fi novel?" }, { kind: "text", text: "Dune.", live: false }, done] } as View)
     .flatMap((x) => (x.role === "agent" ? [[x.handedOff, x.chat, x.ask]] : []));
   if (JSON.stringify(chat) !== JSON.stringify([["needs live data or this computer", undefined, undefined], [undefined, true, "a sci-fi novel?"]])) throw new Error(`chat: ${JSON.stringify(chat)}`);
+  const routed = messages({ ...v, profile: "repo", calls: [], blocks: [{ kind: "prompt", text: "a sci-fi novel?" },
+    { kind: "text", text: "Dune.", live: false }, { ...done, routed_chat: true },
+    { kind: "prompt", text: "Agent follow-up" }, { kind: "text", text: "Done.", live: false }, done] } as View)
+    .flatMap((x) => (x.role === "agent" ? [[x.routedChat, x.ask]] : []));
+  if (JSON.stringify(routed) !== JSON.stringify([[true, "a sci-fi novel?"], [undefined, undefined]])) throw new Error(`routed chat: ${JSON.stringify(routed)}`);
   // design review 12: prose before a later step is in the fold, in order; an answer that repeats its error once; a switch's divider
   const bash = { kind: "tool", id: "1", name: "bash", input: { command: "ls" }, result: "", error: false, secs: 1, running: false } as const;
   const shaped = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "text", text: "I'll look first.", live: false }, bash, { kind: "text", text: "Done.", live: false }, done,
