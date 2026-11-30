@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.146 (with tazuna 0.1.239):
+- GPT on Mortera shows its answer as it comes, with speed and cache; a chat that says it has no live data hands the
+  question to the agent.
+
 0.1.145 (with tazuna 0.1.238):
 - Switching the mode after a reply no longer leaves the conversation busy (the next message was queued behind nothing,
   with Stop on screen, until the next reply).

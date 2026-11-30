@@ -16,6 +16,17 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.239 (2026-11-30): GPT on Mortera streams again; a chat that says it has no live data hands off
+
+- GPT models on Mortera Cloud stream again: the answer shows as it is written, with its speed. They went unstreamed in
+  0.0.70 because Mortera's streamed Responses carried no usage (the cost cap saw nothing, everything looked uncached);
+  they carry it now (`response.completed`, cached tokens too; checked 2026-11-30).
+- A chat whose reply opens by saying it cannot reach live data or the web ("this session has no live market feed", "I
+  can't browse the web") hands the question to the agent, as a reply of `[[agent]]` does. GPT-6.2 Sol on Mortera at xhigh
+  answered a crypto-market question that way instead of handing off (the hand-off line works 266 of 268 times in
+  bench/handoff.py; four tries of the same question handed off). Only the first 300 characters and a refusal's wording
+  count: an answer about real-time systems stays an answer.
+
 ## 0.1.238 (2026-11-30): a mode change after the reply no longer leaves the conversation "working"
 
 - Switching the mode (Full, Auto, ...) after a reply finished made the conversation look busy: claude reports the change

@@ -157,9 +157,19 @@ pub fn chat_prompt(today: &str) -> String {
     p
 }
 
-/// A chat's reply that hands its message to the agent.
+/// A chat's reply that hands its message to the agent: `[[agent]]`, or an opening that says it cannot reach live data or
+/// the web, which a model missing the hand-off line writes instead (2026-11-30: GPT-6.2 Sol on Mortera at xhigh opened a
+/// crypto-market answer with "this session has no live market feed"; bench/handoff.py had 2 such misses in 268). Only the
+/// first 300 characters count, and only a refusal's wording: an answer about real-time systems stays an answer.
 pub fn hands_off(reply: &str) -> bool {
-    reply.trim_start().starts_with(HANDOFF)
+    let head: String = reply.trim_start().chars().take(300).collect::<String>().to_lowercase().replace('\u{2019}', "'");
+    if head.starts_with(HANDOFF) {
+        return true;
+    }
+    const NO: [&str; 9] = ["no ", "can't ", "cannot ", "can not ", "unable to ", "don't have ", "do not have ", "without ", "lack "];
+    const LIVE: [&str; 12] = ["live market", "live data", "live feed", "live prices", "real-time data", "real-time access", "real-time prices",
+        "realtime data", "browse the web", "browse the internet", "internet access", "access to the internet"];
+    head.split(['.', '!', '?', ';', '\n']).any(|sentence| NO.iter().any(|n| sentence.contains(n)) && LIVE.iter().any(|l| sentence.contains(l)))
 }
 
 /// A chat message with the exchanges before it that its conversation does not hold (question, answer): a router chat
@@ -3376,6 +3386,13 @@ mod tests {
         assert!(hands_off("[[agent]]") && hands_off("  \n[[agent]]\n ") && hands_off("[[agent]] It needs today's forecast."));
         assert!(!hands_off("Berlin is mild in May; for today's weather the [[agent]] can look."), "mentioned later: an answer");
         assert!(!hands_off("") && !hands_off("  ") && !hands_off("[[agen"));
+        // a model that missed the line and says it cannot reach live data hands off all the same (2026-11-30)
+        assert!(hands_off(" **As of 10:05 UTC on Monday, November 30, 2026, I can establish the session context, but this session has no live market feed.** I can\u{2019}t verify where BTC trades."));
+        assert!(hands_off("I don't have real-time data, but historically Bitcoin halvings preceded rallies."));
+        assert!(hands_off("I can't browse the web, so I can't check today's score."));
+        assert!(!hands_off("Real-time data pipelines move events as they happen: Kafka, Flink and a live feed into a dashboard."), "about real-time systems: an answer");
+        assert!(!hands_off("Bitcoin's 2024 halving cut the block reward to 3.125 BTC."));
+        assert!(!hands_off(&format!("{} Some exchanges show no live prices during maintenance.", "Halvings cut issuance. ".repeat(20))), "past the opening: an answer");
     }
 
     #[test]

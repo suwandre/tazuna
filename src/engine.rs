@@ -2386,8 +2386,11 @@ fn chat(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value) -> Res
 /// gateway cuts an unstreamed reply at ~125 s with a 524, so every long reasoning call waited two minutes for nothing,
 /// and the providers that cached only unstreamed calls (a6aa) took 2-3x LingAI's time a call and failed under four
 /// conversations at once; LingAI caches the same either way (2026-10-27).
-fn streams_by_default(url: &str, api: Api) -> bool {
-    !url.contains("unorouter.com") && !(url.contains("mortera.cloud") && matches!(api, Api::Responses))
+/// Mortera's GPT streams again (2026-11-30): its streamed Responses now carry usage in `response.completed` (cached
+/// tokens too), which they lacked in October (0.0.70: no usage, the cost cap saw nothing), so the window shows the answer
+/// as it comes and its speed.
+fn streams_by_default(url: &str, _api: Api) -> bool {
+    !url.contains("unorouter.com")
 }
 
 /// A refusal that no wait mends on a sign-in (ChatGPT's plan usage: a limit, an account or a request it does not take;
@@ -3709,7 +3712,7 @@ session: "s".into(),
         assert!(streams_by_default("https://subrouter.ai/v1", Api::Chat));
         assert!(!streams_by_default("https://api.unorouter.com/v1", Api::Chat));
         assert!(streams_by_default("https://api.cheaperinference.com/v1", Api::Chat));
-        assert!(!streams_by_default("https://mortera.cloud/v1", Api::Responses) && streams_by_default("https://mortera.cloud/v1", Api::Chat));
+        assert!(streams_by_default("https://mortera.cloud/v1", Api::Responses) && streams_by_default("https://mortera.cloud/v1", Api::Chat));
     }
 
     #[test]
@@ -4551,21 +4554,23 @@ session: "s".into(),
     }
 
     #[test]
-    fn mortera_gets_its_cache_key_xhigh_for_max_no_top_level_breakpoint_and_gpt_unstreamed() {
+    fn mortera_gets_its_cache_key_xhigh_for_max_no_top_level_breakpoint_and_gpt_streamed() {
         use std::io::Write;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/mortera.cloud", server.local_addr().unwrap());
         let got = std::thread::spawn(move || {
             let (mut c, _) = server.accept().unwrap();
             let req = read_request(&mut c);
-            let reply = "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}";
-            write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            let done = "{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":1,\"input_tokens_details\":{\"cached_tokens\":6}}}}";
+            let reply = format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}}\n\ndata: {done}\n\n");
+            write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
             req.split_once("\r\n\r\n").unwrap().1.to_string()
         });
         let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-        chat(&http, &url, "k", Api::Responses, &json!({"model": "gpt-6-luna", "input": [], "cache_control": {"type": "ephemeral"}, "reasoning": {"effort": "max"}})).unwrap();
+        let r = chat(&http, &url, "k", Api::Responses, &json!({"model": "gpt-6-luna", "input": [], "cache_control": {"type": "ephemeral"}, "reasoning": {"effort": "max"}})).unwrap();
         let body = got.join().unwrap();
-        assert!(!body.contains("cache_control") && !body.contains("\"stream\"") && body.contains("\"cache_affinity_key\":\"tz-") && body.contains("\"effort\":\"xhigh\""), "{body}");
+        assert!(!body.contains("cache_control") && body.contains("\"stream\":true") && body.contains("\"cache_affinity_key\":\"tz-") && body.contains("\"effort\":\"xhigh\""), "{body}");
+        assert!(r.to_string().contains("ok") && r.to_string().contains("cached_tokens"), "the streamed reply's text and usage: {r}");
     }
 
     #[test]
