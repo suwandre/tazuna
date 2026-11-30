@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.245 (2026-11-30): Claude's models under every provider that lists them
+
+- /model lists Claude's models under every provider that offers them (Mortera, OpenRouter, Cheaper Inference, SubRouter,
+  the models.dev gateways, and a new Anthropic provider for an API key). They run on tazuna's own loop with that
+  provider's key and price; the Claude subscription's rows still run through the claude CLI.
+
 ## 0.1.244 (2026-11-30): subagents for the desktop app's subagent view
 
 - The view sends a conversation's subagents (claude's Agent tool): each one's name, type, model, status, start and end

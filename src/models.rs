@@ -21,6 +21,13 @@ pub fn claude_levels(model: &str) -> (&'static [&'static str], &'static str) {
     let default = if m.starts_with("opus") || m.starts_with("haiku") { "medium" } else { "high" };
     (&LEVELS, default)
 }
+/// A Claude model's levels on a provider whose list names none (as TokenRouter's): Claude's own from adaptive thinking on
+/// (4.6), none before (the engine sends those no effort: `shape_for`). None: not a Claude model. Providers list Claude for
+/// the own loop on their key since 2026-11-30 (the user); the subscription stays on the claude CLI.
+fn claude_efforts(id: &str) -> Option<Vec<String>> {
+    let short = id.rsplit('/').next().unwrap_or(id);
+    short.starts_with("claude-").then(|| if tokenrouter::adaptive(id) { claude_levels(short).0.iter().map(|e| e.to_string()).collect() } else { vec![] })
+}
 /// Whether the picker lists this Claude model (a newer one runs too, but without its effort levels).
 pub fn known_claude(model: &str) -> bool {
     CLAUDE.iter().any(|(id, _)| model.starts_with(id))
@@ -132,8 +139,9 @@ fn per_m(x: f64) -> String {
 const SHIPPED: &str = include_str!("routes.json");
 
 /// SubRouter's public price list (/api/pricing) as the catalog routes.json carries: per model its cheapest provider's
-/// input and output price, the provider count, and "chat" for a model that answers chat requests (by the endpoint
-/// types it lists: no image, video, speech or embedding endpoint). None for an empty or unreadable list.
+/// input and output price, the provider count, "chat" for a model that answers chat requests (by the endpoint types it
+/// lists: no image, video, speech or embedding endpoint), and whether it takes Anthropic's Messages (the wire a `claude-`
+/// id goes on). None for an empty or unreadable list.
 fn subrouter_catalog(list: &Value) -> Option<Value> {
     const NOT_CHAT: [&str; 6] = ["openai-video", "image-generation", "image-edit", "audio-speech", "embeddings", "gemini-embedding"];
     let mut out = serde_json::Map::new();
@@ -146,7 +154,7 @@ fn subrouter_catalog(list: &Value) -> Option<Value> {
         let types: Vec<&str> = m["supported_endpoint_types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
         let chat = types.iter().any(|t| ["openai", "anthropic"].contains(t)) && !types.iter().any(|t| NOT_CHAT.contains(t));
         out.insert(name.to_string(), serde_json::json!({"price": [low("input_price"), low("output_price")], "providers": ps.len(),
-                                                       "category": if chat { "chat" } else { "other" }}));
+                                                       "category": if chat { "chat" } else { "other" }, "messages": types.contains(&"anthropic")}));
     }
     (!out.is_empty()).then_some(Value::Object(out))
 }
@@ -478,12 +486,14 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
         out.extend(omniroute_choices(&serde_json::from_str(&list).unwrap_or_default(), &file, &trusted));
     }
     // every other SubRouter model with a public score (the list also holds image and video models), best first. One model
-    // once: SubRouter lists some under two spellings ("claude-opus-5.5" beside the subscription's "claude-opus-5-5",
-    // "DeepSeek-V4-Flash-0731" beside "deepseek-v4-flash-0731"), and a pick of the copy ran Opus through SubRouter instead
-    // of the plan (a 403 on a key without it, 2026-11-08); the lower-case spelling stays
-    // a model on another provider (Mortera, Mistral) does not hide SubRouter's own row for it
+    // once: SubRouter lists some under two or three spellings ("claude-opus-5.5" and "anthropic/claude-opus-5.5" beside
+    // "claude-opus-5-5", "DeepSeek-V4-Flash-0731" beside "deepseek-v4-flash-0731"); the lower-case, unprefixed spelling stays.
+    // A model on another provider (Mortera, Mistral) or on the subscription does not hide SubRouter's own row for it: its
+    // Claude is a SubRouter row since 2026-11-30 (the user), placed as SubRouter's (until then a pick of the copy could be
+    // taken for the plan's, and ran Opus through SubRouter: a 403 on a key without it, 2026-11-08)
+    let one = |m: &str| slug(m.strip_prefix("anthropic/").unwrap_or(m));
     let mut seen: std::collections::HashSet<String> =
-        out.iter().filter(|c| c.route.as_ref().is_none_or(|r| host_of(&r.0) == "subrouter.ai")).map(|c| slug(&c.model)).collect();
+        out.iter().filter(|c| c.route.as_ref().is_some_and(|r| host_of(&r.0) == "subrouter.ai")).map(|c| one(&c.model)).collect();
     // every chat model, by SubRouter's own category (image, video, audio and embedding models stay out), those with a
     // public score first; a list from before categories (no "category") keeps only the scored ones. Until 0.1.117 only the
     // scored ones were listed: about 20 of SubRouter's 311 chat models (2026-11-12)
@@ -492,10 +502,10 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             let aa = file["aa"][slug(m)].as_f64();
             (c["category"] == "chat" || aa.is_some()).then_some((aa.unwrap_or(f64::NEG_INFINITY), m, c))
         }).collect();
-    rest.sort_by(|a, b| b.0.total_cmp(&a.0).then((*a.1 != a.1.to_lowercase()).cmp(&(*b.1 != b.1.to_lowercase()))).then(a.1.cmp(b.1)));
-    // Claude runs on the subscription, never through SubRouter (with Fable 5.2 in the list, SubRouter's Fable 5.1 would
-    // have come in as a row of its own, 2026-11-10)
-    rest.retain(|(_, m, _)| !m.to_lowercase().starts_with("claude-") && seen.insert(slug(m)));
+    rest.sort_by(|a, b| b.0.total_cmp(&a.0).then((*a.1 != a.1.to_lowercase()).cmp(&(*b.1 != b.1.to_lowercase())))
+        .then(a.1.starts_with("anthropic/").cmp(&b.1.starts_with("anthropic/"))).then(a.1.cmp(b.1)));
+    // a `claude-` id goes on Messages (engine.rs): not one SubRouter serves only on Chat Completions
+    rest.retain(|(_, m, c)| !(m.starts_with("claude-") && c["messages"] == false) && seen.insert(one(m)));
     let key = "SUBROUTER_API_KEY";
     for (_, model, c) in rest {
         let (input, output) = (c["price"][0].as_f64().unwrap_or(0.0), c["price"][1].as_f64().unwrap_or(0.0));
@@ -504,7 +514,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             label: model.clone(),
             route: Some(("https://subrouter.ai/v1".into(), key.into(), route_price(input, output, None))),
             place: format!("SubRouter · {} providers", c["providers"].as_u64().unwrap_or(0)),
-            efforts: LEVELS.iter().map(|e| e.to_string()).collect(),
+            efforts: claude_efforts(model).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
             price: format!("{} / {}", per_m(input), per_m(output)),
             note: "unchecked: SubRouter picks the provider (the price is the cheapest one's)".into(),
             stale: false,
@@ -565,14 +575,14 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     out
 }
 
-/// Mortera's models as picker rows: those with text output, minus embeddings, image makers and Claude (Claude runs on the
-/// subscription; Mortera left its prompts uncached). Prices from its list, in rupiah; none of them checked by us yet.
+/// Mortera's models as picker rows: those with text output, minus embeddings and image makers; Claude too, on Mortera's
+/// Messages API with its key. Prices from its list, in rupiah; none of them checked by us yet.
 fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let out = m["architecture"]["output_modalities"].as_array();
         let text = out.is_none_or(|o| o.iter().any(|x| x == "text"));
-        if !text || id.contains("embedding") || id.contains("image") || id.contains("banana") || id.starts_with("claude-") {
+        if !text || id.contains("embedding") || id.contains("image") || id.contains("banana") {
             return None;
         }
         let rp = crate::engine::mortera_idr(m);
@@ -583,7 +593,7 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             label: id.to_string(),
             route: Some(("https://mortera.cloud/v1".into(), "MORTERA_API_KEY".into(), route_price(input, output, usd("cache")))),
             place: "Mortera".into(),
-            efforts: LEVELS.iter().map(|e| e.to_string()).collect(),
+            efforts: claude_efforts(id).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
             price: format!("{} / {}", per_m(input), per_m(output)),
             note: "not checked yet: prices from Mortera's list; effort levels, cache and quality not measured".into(),
             stale: false,
@@ -603,21 +613,21 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
     rows
 }
 
-/// OpenRouter's models as picker rows: those that take tools (an agent needs them), without Claude (it runs on the
-/// subscription) and without the `:batch` copies. Newest free models first, then the newest paid ones (the user's order,
+/// OpenRouter's models as picker rows: those that take tools (an agent needs them), Claude's (`anthropic/…`, on its Chat
+/// Completions) among them, without the `:batch` copies. Newest free models first, then the newest paid ones (the user's order,
 /// 2026-11-11). Free ones are rate-limited by OpenRouter and their providers may keep or train on prompts: their note
 /// says so. Prices from the list, per token in USD.
 fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let mut rows: Vec<(bool, i64, Choice)> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let params: Vec<&str> = m["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if id.starts_with("anthropic/") || id.ends_with(":batch") || !params.contains(&"tools") {
+        if id.ends_with(":batch") || !params.contains(&"tools") {
             return None;
         }
         let per_m_usd = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).map(|p| p * 1e6);
         let (input, output) = (per_m_usd("prompt")?, per_m_usd("completion")?);
         let free = input == 0.0 && output == 0.0;
-        let efforts = if params.iter().any(|p| *p == "reasoning" || *p == "reasoning_effort") { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] };
+        let efforts = claude_efforts(id).unwrap_or_else(|| if params.iter().any(|p| *p == "reasoning" || *p == "reasoning_effort") { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] });
         Some((free, m["created"].as_i64().unwrap_or(0), Choice {
             model: id.to_string(),
             label: id.to_string(),
@@ -867,13 +877,13 @@ fn omniroute_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool
 }
 
 /// CheaperInference's text models that take tools, as picker rows (a gateway: 266 of its 573 models on 2026-11-16), by
-/// name, without Claude (it runs on the subscription). Prices from its list, USD per million (strings); each model with
-/// reasoning gets the effort levels. Free ones say so.
+/// name, Claude's among them (it serves them on /v1/messages). Prices from its list, USD per million (strings); each model
+/// with reasoning gets the effort levels. Free ones say so.
 fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let tools = m["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "tool-use"));
-        if m["type"] != "text" || !tools || id.starts_with("claude-") {
+        if m["type"] != "text" || !tools {
             return None;
         }
         let p = &m["pricing"];
@@ -885,7 +895,7 @@ fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             label: id.to_string(),
             route: Some(("https://api.cheaperinference.com/v1".into(), "CHEAPER_INFERENCE_API_KEY".into(), route_price(input, output, usd("cache_read_input_per_million")))),
             place: format!("Cheaper Inference · {}", m["provider"].as_str().unwrap_or("")).trim_end_matches(" · ").to_string(),
-            efforts: if m["capabilities"]["reasoning"] == true { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] },
+            efforts: claude_efforts(id).unwrap_or_else(|| if m["capabilities"]["reasoning"] == true { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] }),
             price: if free { "free".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
             note: "not checked yet: prices from Cheaper Inference's list; effort levels, cache and quality not measured".into(),
             stale: false,
@@ -992,11 +1002,13 @@ fn list_file(l: &Login) -> String {
 }
 
 /// models.dev's catalog (MIT), trimmed: `trim_modelsdev`'s lines for the providers in LOGINS. The built-in copy is the data
-/// folder's modelsdev2.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev2.tsv > src/modelsdev.tsv.gz`);
+/// folder's modelsdev3.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev3.tsv > src/modelsdev.tsv.gz`);
 /// the data folder's is renewed at most once a day (`refresh_modelsdev`). modelsdev2: the window column (2026-11-27), in a
 /// file of its own, since a tazuna before it reads only lines of five columns and would have lost every models.dev row.
+/// modelsdev3: Claude's models too (2026-11-30), so a copy trimmed without them (an unchanged catalog keeps its copy) is
+/// not read as current.
 const MODELSDEV_URL: &str = "https://models.dev/api.json";
-const MODELSDEV: &str = "modelsdev2.tsv";
+const MODELSDEV: &str = "modelsdev3.tsv";
 const MODELSDEV_BUILTIN: &[u8] = include_bytes!("modelsdev.tsv.gz");
 
 /// A gzip file's deflate data (RFC 1952: the header and its optional fields skipped).
@@ -1100,16 +1112,16 @@ fn modelsdev_providers(r: &mut dyn std::io::Read) -> Option<std::collections::Ha
     serde_json::from_reader::<_, Listed>(std::io::BufReader::new(r)).ok().map(|l| l.0)
 }
 
-/// A provider's models as `trim_modelsdev` lines: each chat model that calls tools (Claude left out: it runs through the
-/// claude CLI), with its input, output and cached-input price per M (empty where none is listed, or below 0 or above
-/// $1,000: not a price), its effort levels ("*": it reasons, levels not named) and its window in tokens: `limit.input` with
-/// an "i" after it where listed (input alone; the output has its own budget), else `limit.context` (input and output
-/// together); empty where neither is.
+/// A provider's models as `trim_modelsdev` lines: each chat model that calls tools (Claude's too since modelsdev3, for the
+/// own loop on that provider's key), with its input, output and cached-input price per M (empty where none is listed, or
+/// below 0 or above $1,000: not a price), its effort levels ("*": it reasons, levels not named) and its window in tokens:
+/// `limit.input` with an "i" after it where listed (input alone; the output has its own budget), else `limit.context`
+/// (input and output together); empty where neither is.
 fn model_lines(ms: &std::collections::BTreeMap<String, MdModel>) -> String {
     let mut out = String::new();
     for (m, v) in ms {
         let text = v.modalities["output"].as_array().is_none_or(|o| o.iter().any(|x| x == "text"));
-        if v.tool_call != true || !text || m.to_lowercase().contains("claude") || m.contains(char::is_whitespace) {
+        if v.tool_call != true || !text || m.contains(char::is_whitespace) {
             continue;
         }
         let n = |k: &str| v.cost[k].as_f64().filter(|x| price_ok(*x)).map(|x| x.to_string()).unwrap_or_default();
@@ -1213,8 +1225,10 @@ fn refresh_modelsdev_at(url: &str, dir: &Path) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let tmp = dir.join(format!("{MODELSDEV}.tmp"));
             if std::fs::write(&tmp, format!("#etag {tag}\n#at {now}\n{t}")).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-                // the five-column copy before modelsdev2 (an older tazuna fetches its own again if it still runs)
-                let _ = std::fs::remove_file(dir.join("modelsdev.tsv"));
+                // the copies before modelsdev3 (an older tazuna fetches its own again if it still runs)
+                for old in ["modelsdev.tsv", "modelsdev2.tsv"] {
+                    let _ = std::fs::remove_file(dir.join(old));
+                }
             }
         }
         _ => {}
@@ -1367,7 +1381,7 @@ fn modelsdev_choices(tsv: &str, file: &Value, trusted: &impl Fn(&str) -> bool) -
         }
         let price = n(input).zip(n(output)).filter(|_| !zero || free).map(|(i, o)| (i, o, n(cached)));
         let efforts: Vec<String> = match levels {
-            "*" => LEVELS.iter().map(|e| e.to_string()).collect(),
+            "*" => claude_efforts(id).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
             l => l.split_whitespace().map(String::from).collect(),
         };
         out.extend(at.iter().map(|l| login_row(l, id, price, efforts.clone(), file, trusted)));
@@ -1393,7 +1407,7 @@ fn list_choices(l: &Login, list: &Value, md: &str, file: &Value, trusted: &impl 
     };
     list["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str())
         // chat models only: a plan's list also holds image, video and voice models (Qwen Cloud's: wan3.0-video, qwen-audio-…)
-        .filter(|id| { let id = id.to_lowercase(); !["claude", "embed", "image", "video", "audio", "tts", "asr", "realtime", "rerank", "t2v", "i2v", "r2v"].iter().any(|w| id.contains(w)) })
+        .filter(|id| { let id = id.to_lowercase(); !["embed", "image", "video", "audio", "tts", "asr", "realtime", "rerank", "t2v", "i2v", "r2v"].iter().any(|w| id.contains(w)) })
         .map(|id| login_row(l, id, l.price, levels(id), file, trusted)).collect()
 }
 
@@ -1873,7 +1887,10 @@ pub const LOGINS: &[Login] = &[
     // a gateway on this machine (2026-11-17): the accounts and keys connected there behind one endpoint
     Login { name: "OmniRoute", vars: &["OMNIROUTE_API_KEY"], url: OMNIROUTE, page: "http://localhost:20128",
             place: "your OmniRoute dashboard (Endpoints)", ..OWN },
-    // the model makers' own APIs
+    // the model makers' own APIs. Anthropic's on an API key, billed per token (2026-11-30); the subscription stays on the
+    // claude CLI
+    Login { name: "Anthropic", vars: &["ANTHROPIC_API_KEY"], url: "https://api.anthropic.com/v1", page: "https://console.anthropic.com/settings/keys",
+            place: "the Claude Console (API keys)", example: "sk-ant-...", api: "messages", source: Md("anthropic"), ..P },
     Login { name: "DeepSeek", vars: &["DEEPSEEK_API_KEY"], url: "https://api.deepseek.com", page: "https://platform.deepseek.com/api_keys",
             place: "DeepSeek's platform (API keys)", example: "sk-...", source: Md("deepseek"), ..P },
     Login { name: "Moonshot", vars: &["MOONSHOT_API_KEY"], url: "https://api.moonshot.ai/v1", page: "https://platform.moonshot.ai/console/api-keys",
@@ -2048,7 +2065,7 @@ pub const LOGINS: &[Login] = &[
     Login { name: "Antigravity", vars: &["TAZUNA_SIGNIN_ANTIGRAVITY"], url: "https://daily-cloudcode-pa.googleapis.com", page: "https://myaccount.google.com/connections",
             place: "your Google account (connections)", api: "gemini", plan: true, source: Source::SignIn("antigravity"),
             note: "Google's terms forbid signing in to Antigravity from other tools, and Google has suspended accounts that did. tazuna signs in as Antigravity: you do this at your own risk.", ..P },
-    // gateways: many makers' models behind one key (Claude among them stays out: it runs through the claude CLI)
+    // gateways: many makers' models behind one key (Claude's among them, on the gateway's key)
     Login { name: "Vercel AI Gateway", vars: &["AI_GATEWAY_API_KEY"], url: "https://ai-gateway.vercel.sh/v1", page: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
             place: "Vercel's dashboard (AI Gateway, API keys)", example: "vck_...", source: Md("vercel"), ..P },
     Login { name: "NanoGPT", vars: &["NANO_GPT_API_KEY"], url: "https://nano-gpt.com/api/v1", page: "https://nano-gpt.com/api",
@@ -2346,6 +2363,9 @@ pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> us
         current_effort
     } else if c.route.is_none() || on_omniroute(c) {
         "medium"
+    } else if claude_efforts(&c.model).is_some() {
+        // a provider's Claude: Anthropic's default for it
+        claude_levels(c.model.rsplit('/').next().unwrap_or(&c.model)).1
     } else if c.efforts.iter().any(|e| e == "default") {
         "default"
     } else {
@@ -2381,8 +2401,10 @@ mod tests {
             "absurd": {"tool_call": true, "cost": {"input": 5000, "output": 2}},
             "no-price": {"tool_call": true},
             "no-tools": {"tool_call": false, "cost": {"input": 1, "output": 1}},
-            "painter": {"tool_call": true, "modalities": {"output": ["image"]}, "cost": {"input": 1, "output": 1}},
-            "anthropic/claude-fable-5-2": {"tool_call": true, "cost": {"input": 5, "output": 25}}});
+            "painter": {"tool_call": true, "modalities": {"output": ["image"]}, "cost": {"input": 1, "output": 1}}});
+        // Claude on a gateway's key (2026-11-30): its rows, the gateway's price, Claude's levels from adaptive thinking on
+        all["vercel"]["models"]["anthropic/claude-fable-5-2"] = serde_json::json!({"tool_call": true, "reasoning": true, "cost": {"input": 5, "output": 25}});
+        all["vercel"]["models"]["anthropic/claude-sonnet-4-5"] = serde_json::json!({"tool_call": true, "reasoning": true, "cost": {"input": 3, "output": 15}});
         // OpenCode Zen's free models are OpenCode's own: left out, its paid one stays
         all["opencode"]["models"]["big-pickle"] = serde_json::json!({"tool_call": true, "cost": {"input": 0, "output": 0}});
         all["opencode"]["models"]["glm-5-free"] = serde_json::json!({"tool_call": true, "cost": {"input": 0, "output": 0}});
@@ -2405,7 +2427,7 @@ mod tests {
         assert_eq!(listed_window(&serde_json::json!({"id": "x", "context_length": 131072, "top_provider": {"context_length": 32768}})), Some((131_072, false)));
         assert_eq!(listed_window(&serde_json::json!({"max_input_tokens": 272000, "context_length": 400000})), Some((272_000, true)), "an input cap first, as input alone");
         assert_eq!((listed_window(&serde_json::json!({"max_context_length": 128000})), listed_window(&serde_json::json!({"context_length": null}))), (Some((128_000, false)), None));
-        assert!(!tsv.contains("claude") && !tsv.contains("painter") && !tsv.contains("no-tools") && !tsv.contains("not-listed"));
+        assert!(!tsv.contains("painter") && !tsv.contains("no-tools") && !tsv.contains("not-listed"));
         assert!(trim_modelsdev(&mut r#"{"deepseek": {"models": {}}}"#.as_bytes()).is_none(), "a file with too few providers is not models.dev's");
         let rows = modelsdev_choices(&format!("#etag W/\"x\"\n{tsv}"), &serde_json::json!({}), &|h: &str| h == "api.deepseek.com");
         let ds: Vec<&Choice> = rows.iter().filter(|c| c.place == "DeepSeek").collect();
@@ -2422,6 +2444,11 @@ mod tests {
         // a copy written before these checks reads the same: a negative or absurd price is none at parse time too
         let old = modelsdev_choices("=deepseek\nneg\t-1\t-2\t\t\nhuge\t1\t2000\t\t\n", &serde_json::json!({}), &|_: &str| true);
         assert!(old.len() == 2 && old.iter().all(|c| c.price.is_empty() && c.route.as_ref().unwrap().2.is_empty()), "{old:?}");
+        let vercel: Vec<&Choice> = rows.iter().filter(|c| c.place == "Vercel AI Gateway").collect();
+        let fable = vercel.iter().find(|c| c.model == "anthropic/claude-fable-5-2").expect("Claude on a gateway");
+        assert_eq!((fable.price.as_str(), fable.route.as_ref().unwrap().2.as_str(), fable.efforts.len(), provider_of(fable).as_str()), ("5 / 25", "5,0.5,25", 5, "Vercel AI Gateway"));
+        assert_eq!(fable.efforts[start_effort(fable, "", "")], "high", "Anthropic's default for Fable");
+        assert!(vercel.iter().find(|c| c.model == "anthropic/claude-sonnet-4-5").unwrap().efforts.is_empty(), "no effort before adaptive thinking (4.6)");
         let zen: Vec<&str> = rows.iter().filter(|c| c.place == "OpenCode Zen").map(|c| c.model.as_str()).collect();
         assert_eq!(zen, ["plain"]);
         assert_eq!((provider_of(f).as_str(), f.state), ("DeepSeek", if key("DEEPSEEK_API_KEY").is_some() { State::Ready } else { State::NoKey }));
@@ -2445,7 +2472,10 @@ mod tests {
         let tsv = String::from_utf8(gunzip(MODELSDEV_BUILTIN).unwrap()).unwrap();
         let rows = modelsdev_choices(&tsv, &serde_json::json!({}), &|_: &str| true);
         assert!(rows.len() > 1000 && tsv.lines().filter(|l| l.starts_with('=')).count() >= 50, "{} rows", rows.len());
-        assert!(rows.iter().all(|c| !c.model.to_lowercase().contains("claude")), "Claude runs through the claude CLI");
+        // Claude on providers' keys since modelsdev3 (2026-11-30): Anthropic's own API among them, on Messages
+        let anthropic: Vec<&Choice> = rows.iter().filter(|c| c.place == "Anthropic").collect();
+        assert!(anthropic.iter().any(|c| c.model == "claude-opus-5-5" && !c.price.is_empty() && c.efforts.len() == 5), "{anthropic:?}");
+        assert_eq!(api_of("https://api.anthropic.com/v1"), Some("messages"));
         let mut named = vec![0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 3];
         named.extend(b"modelsdev.tsv\0");
         named.extend(&MODELSDEV_BUILTIN[10..]);
@@ -2525,8 +2555,9 @@ mod tests {
         });
         let dir = std::env::temp_dir().join(format!("tazuna-mdrefresh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // the five-column copy from before modelsdev2: gone once the new one is written
+        // the copies from before modelsdev3 (five columns; no Claude): gone once the new one is written
         std::fs::write(dir.join("modelsdev.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\n").unwrap();
+        std::fs::write(dir.join("modelsdev2.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\t\n").unwrap();
         let file = dir.join(MODELSDEV);
         let stale = || std::fs::File::options().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400)).unwrap();
         let read = || std::fs::read_to_string(&file).unwrap();
@@ -2537,7 +2568,7 @@ mod tests {
         let first = read();
         assert!(first.starts_with("#etag W/\"1\"\n#at ") && first.contains("\n=deepseek\nm\t1\t2\t\t\t\n") && !first.contains("unlisted"), "{first}");
         assert!(fetched_at(&first) + 60 > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
-        assert!(!dir.join("modelsdev.tsv").exists(), "the old copy left");
+        assert!(!dir.join("modelsdev.tsv").exists() && !dir.join("modelsdev2.tsv").exists(), "the old copies left");
         // fresh (under a day): no request at all
         refresh_modelsdev_at(&url, &dir);
         // a day on: asked with its ETag; 304 keeps the copy and makes it fresh again
@@ -2886,10 +2917,14 @@ mod tests {
         assert!(mistral.iter().all(|c| !c.stale && !c.note.contains("tazuna subrouter") && (c.price == "plan") == (c.route.as_ref().unwrap().1 == "MISTRAL_VIBE_API_KEY")));
         assert!(cs.iter().filter(|c| c.place.starts_with("SubRouter")).count() > 10, "SubRouter's catalog ships");
         assert!(cs.iter().all(|c| c.route.as_ref().is_none_or(|r| !host_of(&r.0).starts_with(|ch: char| ch.is_ascii_digit()) && host_of(&r.0) != "localhost")));
-        // SubRouter's other models once each, and none a copy of a subscription model (the list has "claude-opus-5.5")
-        let claude: Vec<String> = CLAUDE.iter().map(|(m, _)| slug(m)).collect();
-        let mut more: Vec<String> = cs.iter().filter(|c| c.note.starts_with("unchecked")).map(|c| slug(&c.model)).collect();
-        assert!(more.iter().all(|m| !claude.contains(m)), "{more:?}");
+        // the subscription's rows as they were: Claude's models on the claude CLI, nothing else without a route
+        let sub: Vec<&Choice> = cs.iter().filter(|c| c.route.is_none()).collect();
+        assert!(sub.iter().map(|c| c.model.as_str()).eq(CLAUDE.iter().map(|(m, _)| *m)) && sub.iter().all(|c| c.place == "Claude · subscription" && c.price == "plan"));
+        // SubRouter's other models once each (one spelling: the list has "claude-opus-5.5" beside "claude-opus-5-5"), its
+        // Claude among them as SubRouter's rows (2026-11-30)
+        let rest: Vec<&Choice> = cs.iter().filter(|c| c.note.starts_with("unchecked")).collect();
+        assert!(rest.iter().all(|c| c.place.starts_with("SubRouter") && c.route.as_ref().is_some_and(|r| r.1 == "SUBROUTER_API_KEY")));
+        let mut more: Vec<String> = rest.iter().map(|c| slug(c.model.strip_prefix("anthropic/").unwrap_or(&c.model))).collect();
         let n = more.len();
         more.sort();
         more.dedup();
@@ -2902,13 +2937,21 @@ mod tests {
         // PATH stands in for a key variable that is set
         std::fs::write(&f, r#"{"routes": {"gpt-x": {"url": "https://subrouter.ai/v1", "key_env": "PATH", "price": [1, 2], "vetted_at": 0}},
             "catalog": {"claude-opus-5.5": {"price": [5, 25], "providers": 3}, "DeepSeek-V4-Flash-0731": {"price": [0.1, 0.4], "providers": 2},
-                        "deepseek-v4-flash-0731": {"price": [0.1, 0.4], "providers": 4}, "glm-5.3": {"price": [0.2, 0.8], "providers": 5}},
+                        "deepseek-v4-flash-0731": {"price": [0.1, 0.4], "providers": 4}, "glm-5.3": {"price": [0.2, 0.8], "providers": 5},
+                        "anthropic/claude-opus-5.5": {"price": [5, 25], "providers": 1, "category": "chat"},
+                        "anthropic/claude-haiku-5.5": {"price": [1, 5], "providers": 1, "category": "chat", "messages": false},
+                        "claude-haiku-5.5": {"price": [1, 5], "providers": 2, "category": "chat", "messages": true},
+                        "claude-sonnet-4-5": {"price": [3, 15], "providers": 1, "category": "chat", "messages": false}},
             "aa": {"claude-opus-5-5": 70, "deepseek-v4-flash-0731": 50, "glm-5-3": 45}}"#).unwrap();
         let none = KeyModels::new();
         let own = |c: &Choice| login_of(c).is_none_or(|l| l.source == Source::Own);
         let cs: Vec<Choice> = catalog(&f, |_| true, &none, 0).into_iter().filter(|c| c.route.is_some() && c.place != "Mortera" && own(c)).collect();
-        assert_eq!(cs.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["gpt-x", "deepseek-v4-flash-0731", "glm-5.3"],
-                   "the subscription's Opus not again through SubRouter (a pick ran it there, 2026-11-08); the lower-case spelling once");
+        // SubRouter's Claude as SubRouter's rows (2026-11-30), one row a model (the lower-case, unprefixed spelling), not one
+        // a `claude-` id would reach only on Chat Completions (it goes on Messages)
+        assert_eq!(cs.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["gpt-x", "claude-opus-5.5", "deepseek-v4-flash-0731", "glm-5.3", "claude-haiku-5.5"]);
+        let opus = &cs[1];
+        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter · 3 providers", "5 / 25", 5, "SubRouter"));
+        assert_eq!(opus.efforts[start_effort(opus, "claude-opus-5-5", "high")], "medium", "the subscription's Opus is another row");
         assert_eq!(cs[0].state, State::Ready, "a key not looked up is not held against a model");
         let keys = |ms: &[&str]| KeyModels::from([("PATH".to_string(), ms.iter().map(|m| m.to_string()).collect())]);
         let route = |k: &KeyModels| catalog(&f, |_| true, k, 0).into_iter().find(|c| c.model == "gpt-x").unwrap();
@@ -2917,7 +2960,7 @@ mod tests {
         assert!(why_not(&off).unwrap().contains("does not let PATH use gpt-x"), "{:?}", why_not(&off));
         assert_eq!(route(&keys(&["gpt-x"])).state, State::Ready);
         // the reasons name what to do
-        let mut c = cs[2].clone();
+        let mut c = cs[3].clone();
         c.state = State::NoKey;
         let why = why_not(&c).unwrap();
         assert!(why.contains("tazuna subrouter --manage") && why.contains("/login, or set SUBROUTER_API_KEY"), "both ways: {why}");
@@ -2975,10 +3018,13 @@ mod tests {
         let row = &all[1];
         assert_eq!((provider_of(row).as_str(), row.route.as_ref().unwrap().0.as_str()), ("OmniRoute", "http://localhost:20128/v1"));
         let rows = cheaper_choices(&list, &serde_json::json!({}), &|h: &str| h == "api.cheaperinference.com");
-        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["deepseek-v4.1-flash", "glyph-cluster"], "text models with tools, no Claude");
-        let r = &rows[0];
+        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["claude-opus-5-5", "deepseek-v4.1-flash", "glyph-cluster"], "text models with tools, Claude's too");
+        let r = &rows[1];
         assert_eq!((r.route.as_ref().unwrap().0.as_str(), r.route.as_ref().unwrap().2.as_str()), ("https://api.cheaperinference.com/v1", "0.15,0.003,0.6"));
-        assert_eq!((r.place.as_str(), r.efforts.len(), rows[1].price.as_str(), rows[1].efforts.len()), ("Cheaper Inference · DeepSeek", 5, "free", 0));
+        assert_eq!((r.place.as_str(), r.efforts.len(), rows[2].price.as_str(), rows[2].efforts.len()), ("Cheaper Inference · DeepSeek", 5, "free", 0));
+        // Claude on its key: its price, Claude's levels where the list names none, its place
+        let c = &rows[0];
+        assert_eq!((c.route.as_ref().unwrap().2.as_str(), c.price.as_str(), c.efforts.len(), provider_of(c).as_str()), ("5,0.5,25", "5 / 25", 5, "Cheaper Inference"));
     }
 
     #[test]
@@ -3004,12 +3050,14 @@ mod tests {
             m("old/paid", 100, "0.000001", &["tools"]), m("new/paid", 300, "0.000002", &["tools", "reasoning"]),
             m("old/free:free", 50, "0", &["tools"]), m("new/free:free", 200, "0", &["tools"]),
             m("anthropic/claude-fable-5.2", 400, "0.000008", &["tools"]), m("new/paid:batch", 300, "0.000001", &["tools"]),
-            m("chat/only", 500, "0.000001", &["temperature"])]});
+            m("chat/only", 500, "0.000001", &["temperature"]), m("anthropic/claude-fable-5.2:batch", 400, "0.000004", &["tools"])]});
         let rows = openrouter_choices(&list, &serde_json::json!({}), &|h: &str| h == "openrouter.ai");
-        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["new/free:free", "old/free:free", "new/paid", "old/paid"],
-                   "free first, newest first within each; no Claude, no batch copies, no model without tools");
-        assert_eq!((rows[2].price.as_str(), rows[2].efforts.len(), rows[3].efforts.len()), ("2 / 2", 5, 0));
-        assert!(rows[0].note.contains("rate-limited") && rows[2].note.starts_with("not checked yet"));
+        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["new/free:free", "old/free:free", "anthropic/claude-fable-5.2", "new/paid", "old/paid"],
+                   "free first, newest first within each; Claude too, no batch copies, no model without tools");
+        assert_eq!((rows[3].price.as_str(), rows[3].efforts.len(), rows[4].efforts.len()), ("2 / 2", 5, 0));
+        assert!(rows[0].note.contains("rate-limited") && rows[3].note.starts_with("not checked yet"));
+        // Claude on OpenRouter's key: its price, Claude's levels (the list names none here), placed as OpenRouter's
+        assert_eq!((rows[2].price.as_str(), rows[2].efforts.len(), rows[2].place.as_str()), ("8 / 8", 5, "OpenRouter"));
         assert_eq!(provider_of(&rows[0]), "OpenRouter");
     }
 
@@ -3021,7 +3069,7 @@ mod tests {
             {"model_name": "seadance-3", "supported_endpoint_types": ["openai", "openai-video"], "provider_prices": [{"input_price": 1, "output_price": 1}]},
             {"model_name": "no-provider", "supported_endpoint_types": ["openai"], "provider_prices": []}]});
         let c = super::subrouter_catalog(&list).unwrap();
-        assert_eq!(c["kimi-k4"], serde_json::json!({"price": [0.3, 2.0], "providers": 2, "category": "chat"}), "each price at its cheapest provider");
+        assert_eq!(c["kimi-k4"], serde_json::json!({"price": [0.3, 2.0], "providers": 2, "category": "chat", "messages": false}), "each price at its cheapest provider");
         assert_eq!(c["seadance-3"]["category"], "other", "a video model is not listed as chat");
         assert!(c.get("no-provider").is_none(), "a model nobody serves is left out");
         assert!(super::subrouter_catalog(&serde_json::json!({"data": []})).is_none());
@@ -3051,14 +3099,16 @@ mod tests {
             {"id": "text-embedding-3-large", "pricing": {"payg_per_1m_idr": {"in": 1, "out": 1}}},
             {"id": "no-price"}]});
         let rows = mortera_choices(&list, &serde_json::json!({}), &|h: &str| h == "mortera.cloud");
-        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["deepseek-v4.1-flash-1017-uncensored", "muse-spark-1.3"]);
+        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["claude-opus-5-5", "deepseek-v4.1-flash-1017-uncensored", "muse-spark-1.3"]);
+        // Claude on Mortera's key is Mortera's row (2026-11-30), after the subscription's in /model's providers
         let order: Vec<String> = providers(&[rows[0].clone(), catalog_claude_row()]).into_iter().map(|(n, _)| n).collect();
         assert_eq!(order, ["Claude", "Mortera"], "Claude first in /model's providers");
-        let r = rows[1].route.as_ref().unwrap();
+        assert_eq!((rows[0].place.as_str(), rows[0].price.as_str(), rows[0].efforts.len()), ("Mortera", "0.0000613 / 0.0000613", 5));
+        let r = rows[2].route.as_ref().unwrap();
         assert_eq!((r.0.as_str(), r.1.as_str(), r.2.as_str()), ("https://mortera.cloud/v1", "MORTERA_API_KEY", "0.1,0.01,0.2"), "rupiah at 16,300 to the dollar");
-        assert!(rows[0].note.starts_with("not checked yet"));
+        assert!(rows[1].note.starts_with("not checked yet"));
         // both names of the price field (renamed 2026-11-21: every model had left /model)
-        assert!(rows[1].price.contains('/'), "a row priced from `price_per_1m_idr`");
+        assert!(rows[2].price.contains('/'), "a row priced from `price_per_1m_idr`");
     }
 
     #[test]

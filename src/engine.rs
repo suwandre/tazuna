@@ -2456,6 +2456,8 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     }
     let model = body["model"].as_str().unwrap_or_default().to_string();
     shape_for(url, api, &model, &mut body);
+    // OpenCode serves Claude's Messages beside its OpenAI-style path (models.dev: …/inference/anthropic/v1)
+    let url = &if api == Api::Messages && url.contains("opencode.ai/inference/") { url.replace("/openai/v1", "/anthropic/v1") } else { url.to_string() };
     if let Some((_, e)) = EFFORT_TAKEN.lock().unwrap().iter().find(|(m, _)| *m == model) {
         put_effort(&mut body, e.as_deref());
     }
@@ -3053,9 +3055,11 @@ fn tokenrouter_price(found: Option<(tokenrouter::Wire, Option<tokenrouter::Rates
     Ok((price, tokenrouter_api(wire)))
 }
 
-/// TokenRouter's Messages models: thinking and effort only where the model takes them (tokenrouter::shape_messages).
+/// TokenRouter's Messages models and every provider's `claude-` ones (Claude on Mortera, CheaperInference, SubRouter, ...
+/// since 2026-11-30): thinking and effort only where the model takes them (tokenrouter::shape_messages); an older Claude
+/// refuses adaptive thinking.
 fn shape_for(url: &str, api: Api, model: &str, body: &mut Value) {
-    if url.trim_end_matches('/') == tokenrouter::URL && api == Api::Messages {
+    if api == Api::Messages && (url.trim_end_matches('/') == tokenrouter::URL || model.starts_with("claude-")) {
         tokenrouter::shape_messages(model, body);
     }
 }
@@ -4905,7 +4909,7 @@ session: "s".into(),
     }
 
     #[test]
-    fn only_tokenrouters_messages_calls_are_shaped() {
+    fn tokenrouters_and_claude_messages_calls_are_shaped() {
         let request = json!({"model": "anthropic/claude-haiku-4.5", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}});
         let shaped = |url: &str, api: Api| {
             let mut b = request.clone();
@@ -4914,6 +4918,13 @@ session: "s".into(),
         };
         assert_eq!(shaped(&format!("{}/", crate::models::tokenrouter::URL), Api::Messages), json!({"model": "anthropic/claude-haiku-4.5"}));
         assert_eq!((shaped(crate::models::tokenrouter::URL, Api::Chat), shaped("https://openrouter.ai/api/v1", Api::Messages)), (request.clone(), request.clone()));
+        // a provider's `claude-` model on Messages (2026-11-30): an older one without adaptive thinking and effort, a newer one as sent
+        let claude = |model: &str| {
+            let mut b = json!({"model": model, "thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}});
+            shape_for("https://mortera.cloud/v1", Api::Messages, model, &mut b);
+            b.get("thinking").is_some()
+        };
+        assert_eq!((claude("claude-sonnet-4-5-20250929"), claude("claude-haiku-5-5"), claude("claude-fable-5-1")), (false, true, true));
     }
 
     #[test]

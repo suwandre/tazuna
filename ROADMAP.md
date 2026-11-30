@@ -302,6 +302,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-11-30: provider rows include Claude's models on the own loop, at the user's request: Mortera, OpenRouter, Cheaper
+  Inference, SubRouter, the models.dev gateways and Anthropic's API on a key, each on that provider's API with its key and
+  price, under its provider's name. The subscription stays on the claude CLI. This reverses 2026-11-08's drop of
+  SubRouter's Claude copies; each row's place keeps it apart from the plan's.
 - 2026-11-30: subagents get their own view (desktop/mockups/v15.html, the user took my picks: S1 a pill centred above the
   composer, S2 a the paper 手 hand writing its strokes while working, S3 b the trail grouped by tool, S4 a a popover; the
   pill counts the latest batch and stays until the next message, the Subagents tab keeps the conversation's history, the

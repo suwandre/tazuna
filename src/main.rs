@@ -6317,7 +6317,9 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     let key = live.provider.as_ref().map(|p| p.1.as_str());
     let prov: Vec<usize> = cs.iter().map(|c| c.pins.iter().position(|p| Some(p.key_env.as_str()) == key).map_or(0, |i| i + 1)).collect();
     // it opens on the providers, the current one selected and its models beside it, the current model marked
-    let current = cs.iter().position(|c| models::same_model(c, &live.model)).map(|i| models::provider_of(&cs[i]));
+    // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
+    let here = |c: &models::Choice| models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
+    let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| models::provider_of(&cs[i]));
     let psel = models::providers(&cs).iter().position(|(n, _)| Some(n) == current.as_ref()).map_or(0, |i| i + 1);
     let mut p = Picker { cs, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
     p.sel = shown(&p.cs, "", p.group().as_deref()).iter().position(|&i| p.cs[i].model == live.model).unwrap_or(0);
@@ -6649,7 +6651,7 @@ mod tests {
         assert_eq!(super::login_shown("").len(), crate::models::LOGINS.len() + 1, "nothing typed: every provider");
         assert_eq!(names("qwen"), ["Qwen Cloud Token Plan"], "Qwen's own plan by its name");
         assert!(names("coding plan china").iter().all(|n| n.contains("China")) && !names("coding plan china").is_empty(), "words in any order: {:?}", names("plan china coding"));
-        assert_eq!(names("CLAUDE"), ["Claude"]);
+        assert_eq!(names("CLAUDE"), ["Claude", "Anthropic"], "the subscription first, then Anthropic's API key (its keys are in the Claude Console)");
         assert!(names("zzzz nothing").is_empty());
     }
 

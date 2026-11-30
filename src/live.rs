@@ -1919,7 +1919,10 @@ impl Live {
                                 save_claude_commands(&d.join(CLAUDE_COMMANDS), &self.cwd.to_string_lossy(), &cmds);
                             }
                             let state = crate::labels::dir().map(|d| d.join("claude-version")).unwrap_or_default();
-                            for text in crate::versions::notices(self.claude_version.as_deref(), e["model"].as_str(), &state, self.opened) {
+                            // "not in tazuna's model list" is for the subscription's Claude: a provider's Claude (Mortera's
+                            // claude-fable-5-1) runs on the own loop, its levels from that provider's row
+                            let model = e["model"].as_str().filter(|_| self.provider.is_none());
+                            for text in crate::versions::notices(self.claude_version.as_deref(), model, &state, self.opened) {
                                 out.push(self.record(json!({"type": "harness_info", "text": text})));
                             }
                         }
