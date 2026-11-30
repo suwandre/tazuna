@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.155 (with tazuna 0.1.246):
+- A reply a provider replays after writing it (Mortera's Claude) shows no time to first token or speed in its receipt;
+  Stats says "arrived at once" with the overall rate.
+
 0.1.154 (with tazuna 0.1.245):
 - The note under Out goes by the reply's biggest call: a provider that sends a whole reply in one burst (Mortera's
   Claude: 4-6 s of nothing, then 400-800 tokens in 0.2 s) reads "arrived at once" with the rate over the whole time,
