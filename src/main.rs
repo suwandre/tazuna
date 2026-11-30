@@ -5986,8 +5986,7 @@ fn runnable_start(a: &Args, base: &Path) -> Option<(models::Choice, String)> {
     if !may_pick_start(a) || (accounts::claude_installed() && accounts::claude_logged_in() != Some(false)) {
         return None;
     }
-    models::refresh_local(); // the local servers' list as it is now (a first start has none yet; a refused port answers at once)
-    start_choice(base)
+    start_choice(base, true)
 }
 
 /// What the status says in place of "ready" on Claude when Claude cannot run: "pick a model" where the start looked for
@@ -6006,11 +6005,19 @@ fn may_pick_start(a: &Args) -> bool {
     a.model.is_none() && a.provider.is_none() && a.resume.is_none()
 }
 
-/// `start_pick` over the model list as it is, with /model's effort for it.
-fn start_choice(base: &Path) -> Option<(models::Choice, String)> {
+/// `start_pick` over the model list as it is, with /model's effort for it; with `probe`, the local servers' list read again
+/// first (a first start has none yet; a refused port answers at once). The run log is read meanwhile, on a thread: on the
+/// window's first view without claude, the two took ~7 ms each, one after the other.
+fn start_choice(base: &Path, probe: bool) -> Option<(models::Choice, String)> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let cs = app_catalog().ok()?;
-    let c = start_pick(&cs, &labels::runs(base), now)?.clone();
+    let (cs, runs) = std::thread::scope(|t| {
+        let runs = t.spawn(|| live_runs(base));
+        if probe {
+            models::refresh_local();
+        }
+        (app_catalog(), runs.join().unwrap_or_default())
+    });
+    let c = start_pick(&cs.ok()?, &runs, now)?.clone();
     let effort = c.efforts.get(models::start_effort(&c, "", "")).cloned().unwrap_or_default();
     Some((c, effort))
 }
@@ -6022,8 +6029,14 @@ fn signed_out_start(live: &mut live::Live, s: &Session, a: &Args) -> Option<(f64
     if !may_pick_start(a) || live.provider.is_some() || !s.queued.is_empty() || s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(_))) {
         return None;
     }
-    let (c, effort) = start_choice(&labels::dir().ok()?)?;
+    let (c, effort) = start_choice(&labels::dir().ok()?, false)?;
     apply_choice(live, &c, Some(effort)).ok().flatten()
+}
+
+/// The run log's live runs, the only ones `start_pick` counts: a line without "live" in it is never parsed.
+fn live_runs(base: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter(|l| l.contains("\"live\""))
+        .filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
 /// Of the rows that can be picked now (a sign-in's never: tazuna does not put a plan login forward on its own): the own-loop
