@@ -323,6 +323,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   test (the user). Clean rounds after the bench leak: level with OpenCode and cheapest on DeepSeek V4.1 Flash 1017
   (judge 6.83 against 6.83), last on GLM-5.3 Flash (4.89 against OpenCode's 6.57, 136 calls a run against 87-104, six
   one-hour timeouts). Model-independence comes first now; a claim needs a consistent sign across models.
+  GLM again after 0.1.250 (reasoning sent back on Mistral) and 0.1.252, round gl3 (12 tasks x 3, Vibe credit): tazuna
+  first by mean on both judges (Sol 5.81 vs OpenCode 5.36, pi 5.32, OMP 5.29; Opus 5.71 vs 5.12, 5.07, 5.00), all-pass
+  18/36 (OMP 19/35, OpenCode 18/36, pi 15/34), cost $3.12 (OMP $2.99, pi $3.21, OpenCode $4.61), median 804 s (OMP 755,
+  pi 1060, OpenCode 1143), 83 calls a run (fewest). Per task not consistent: against pi 6 better, 6 worse (Sol); against
+  OpenCode 7-5; against OMP 9-2 (p 0.07). Last to first on GLM, but no claim yet.
 - 2026-11-30: provider rows include Claude's models on the own loop, at the user's request: Mortera, OpenRouter, Cheaper
   Inference, SubRouter, the models.dev gateways and Anthropic's API on a key, each on that provider's API with its key and
   price, under its provider's name. The subscription stays on the claude CLI. This reverses 2026-11-08's drop of
