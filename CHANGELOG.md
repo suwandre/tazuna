@@ -16,6 +16,27 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.250 (2026-12-01): every model on Mistral gets its reasoning back
+
+- The own loop sends each model's earlier reasoning back to Mistral (as thinking blocks) for every model, not only
+  DeepSeek. Without it GLM-5.3 Flash stopped thinking as a run went on (97% of first calls thought, 23% of calls 30-99,
+  6% after call 100; pi, which sends it back, kept about half) and fell into trial-and-error loops: in the clean GLM round
+  of 2026-12-01 tazuna was last of four harnesses (judge 4.89 against OpenCode's 6.57) with six one-hour timeouts.
+  A model without reasoning sends nothing extra.
+
+A/B on the six GLM tasks that went worst (hugo-section-slug, hugo-template-return, prometheus-duration-parens,
+rclone-archive-symlinks, lazygit-mnemonic-prefix, caddy-unix-socket-close), 2 runs each, zai-glm-5-3-flash at high on
+Mistral, 45-minute limit, two blind judges (2 passes each, one pool per task):
+
+| Arm | Sol judge | Opus judge | All hidden tests pass | Timeouts | Calls a run | Minutes a run | Cost |
+|---|---|---|---|---|---|---|---|
+| 0.1.239 (Mistral: DeepSeek only) | 5.04 | 4.58 | 4/10 | 2 | 140 | 25.5 | $1.93 |
+| 0.1.239 + reasoning back | **6.04** | **5.92** | **6/12** | **0** | **94** | **18.6** | **$1.81** |
+
+Both judges beyond the ±0.75 noise threshold; per task (Sol) better on four of six (prometheus +4.25, hugo-template +1.5,
+lazygit +1.25, rclone +0.5), worse on hugo-section (-0.5) and caddy-unix (-1.0). Cost: the sum over tasks of the mean
+per finished run at Mistral's list price. The GLM comparison with the other harnesses is to be run again on this version.
+
 ## 0.1.249 (2026-12-01): another repository from one conversation
 
 - When Claude keeps a session in a worktree and refuses git or edits outside it, the agent offers to leave the isolation

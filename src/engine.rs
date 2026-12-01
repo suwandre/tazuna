@@ -953,7 +953,12 @@ fn reasoning_back(url: &str, model: &str) -> bool {
     }
     let deepseek = model.to_lowercase().contains("deepseek");
     std::env::var_os("TAZUNA_SEND_REASONING").is_some() || url.starts_with("https://api.deepseek.com")
-        || (url.starts_with("https://subrouter.ai") && deepseek) || (host(url) == "api.mistral.ai" && deepseek)
+        || (url.starts_with("https://subrouter.ai") && deepseek)
+        // every model on Mistral (2026-12-01): GLM-5.3 Flash without its reasoning back stopped thinking (97% of first
+        // calls thought, 6% after call 100; pi sends it back and its GLM kept thinking on half its calls); sent back, a
+        // six-task A/B judged +1.00 (Sol) and +1.34 (Opus), all tests passing 6/12 against 4/10, no timeouts against 2,
+        // 94 calls a run against 140, 6% cheaper. A model without reasoning sends nothing extra (mistral_blocks)
+        || host(url) == "api.mistral.ai"
 }
 
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
@@ -3840,9 +3845,12 @@ session: "s".into(),
         std::fs::remove_dir_all(&dir).ok();
     }
     #[test]
-    fn mistral_gets_deepseeks_reasoning_back_as_thinking_blocks() {
+    fn mistral_gets_every_models_reasoning_back_as_thinking_blocks() {
         use super::{mistral_blocks, reasoning_back};
-        assert!(reasoning_back("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017") && !reasoning_back("https://api.mistral.ai/v1", "mistral-medium-3"));
+        assert!(reasoning_back("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017") && reasoning_back("https://api.mistral.ai/v1", "zai-glm-5-3-flash"));
+        // a model without reasoning: the flag is on, but nothing extra goes out
+        let plain = json!({"role": "assistant", "content": "done"});
+        assert_eq!(mistral_blocks(&plain), plain);
         let call = json!([{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]);
         let m = mistral_blocks(&json!({"role": "assistant", "content": "", "reasoning_content": "plan: read a", "tool_calls": call}));
         assert_eq!(m, json!({"role": "assistant", "content": [{"type": "thinking", "thinking": [{"type": "text", "text": "plan: read a"}]}], "tool_calls": call}),
