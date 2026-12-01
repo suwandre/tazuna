@@ -1883,7 +1883,11 @@ impl Session {
                         // claude's worktree isolation: entered, something outside it refused, or left
                         let wt = match t.name.as_str() {
                             "ExitWorktree" if !error => Some(None),
-                            "EnterWorktree" if !error => isolated_in(&text).or_else(|| t.input["path"].as_str().map(String::from)).map(Some),
+                            "EnterWorktree" if !error => e["tool_use_result"]["worktreePath"].as_str().filter(|p| !p.is_empty()).map(String::from)
+                                .or_else(|| text.strip_prefix("Created worktree at “")?.split_once('”').map(|(p, _)| p.to_string()))
+                                .or_else(|| isolated_in(&text))
+                                .or_else(|| t.input["path"].as_str().map(String::from))
+                                .map(Some),
                             // refusals only: a file read that quotes the words is no refusal
                             _ if error => isolated_in(&text).map(Some),
                             _ => None,
@@ -3908,6 +3912,24 @@ mod tests {
         assert_eq!(text(&s), [""]);
         reply(&mut s, "and this one?", Some(crate::live::HANDOFF_SENT), "[[agent]] is a marker; here is the answer.");
         assert_eq!(text(&s), ["", "[[agent]] is a marker; here is the answer."]);
+    }
+
+    #[test]
+    fn claude_created_worktree_shows_on_successful_entry() {
+        let path = "/w/app/.claude/worktrees/qa-wt";
+        let message = format!("Created worktree at “{path}” on branch “worktree-qa-wt”. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.");
+        let structured = json!({ "worktreePath": path, "worktreeBranch": "worktree-qa-wt", "message": message });
+        for (text, result) in [(message.as_str(), structured.clone()), (message.as_str(), Value::Null), ("Worktree created.", structured)] {
+            let mut s = Session::new("", "high");
+            s.apply(&json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "toolu_qa_EnterWorktree", "name": "EnterWorktree", "input": {"name": "qa-wt"}}
+            ]}}), 1.0);
+            assert!(s.view()["worktree_isolated"].is_null());
+            s.apply(&json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_qa_EnterWorktree", "content": text}
+            ]}, "tool_use_result": result}), 2.0);
+            assert_eq!(s.view()["worktree_isolated"]["path"], path);
+        }
     }
 
     #[test]
