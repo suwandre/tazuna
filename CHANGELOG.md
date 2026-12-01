@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.256 (2026-12-02): opt-in subagents for the own loop
 
 - Subagents for the own loop, opt-in (`--subagents` or TAZUNA_SUBAGENTS=1; off by default until a benchmark says whether
   they cut wall time, as Claude Code's do on the claude path): an `agent` tool (description, a self-contained prompt,
