@@ -1899,7 +1899,10 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("interrupt") => chats.interrupt(&mut live, &mut s),
                         // the folder menu's Add folder… and its folders' removal (the terminal's /add-dir)
                         Some("add_dir") => match live.add_dir(cmd["path"].as_str().unwrap_or_default(), cmd["remove"] == true) {
-                            Ok((t, e)) => s.apply(&e, t),
+                            Ok((t, e)) => {
+                                keep_dirs(&live);
+                                s.apply(&e, t)
+                            }
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
                         // the error card's Retry: the last message again, not a second copy of it (C11)
@@ -3677,6 +3680,19 @@ fn undos_missing(kept: &[String], changes: &[session::Change]) -> Vec<String> {
     }).map(|(_, a)| a.clone()).collect()
 }
 
+/// The conversation's added folders as they are now, kept with it (conversations.json, "dirs"): a window that only added or
+/// removed one sends nothing, so its recording is not among the conversation's when it opens again.
+fn keep_dirs(live: &live::Live) {
+    if let (Ok(b), Some(id)) = (labels::dir(), live.conversation_id()) {
+        let _ = name_conversation(&b, id, "dirs", json!(live.add_dirs));
+    }
+}
+
+/// The folders kept with a conversation (keep_dirs), its newest session's that has them; None: kept by none.
+fn dirs_kept(names: &serde_json::Value, ids: &[String]) -> Option<Vec<String>> {
+    ids.iter().rev().find_map(|id| names[id.as_str()]["dirs"].as_array()).map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect())
+}
+
 /// The parts of a recording that are conversation `id`: a recording holds several when `/new` or `/resume` started another
 /// in the same run, or an edit from an earlier message went on in a fork. Parts are split at their notices; a part is
 /// `id`'s when its init or a routed chat result names that session. Each part ran on a process of its own, whose reported
@@ -3958,6 +3974,11 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
             .filter_map(|a| a.as_str().map(String::from)).collect();
         for after in undos_missing(&kept, &s.changes) {
             s.apply(&json!({"type": "harness_undone", "after": after}), 0.0);
+        }
+        // the folders as they were last changed (keep_dirs), also in a window that sent nothing after
+        if let Some(dirs) = dirs_kept(&names, &e.ids) {
+            live.add_dirs = dirs.iter().map(std::path::PathBuf::from).collect();
+            s.add_dirs = dirs;
         }
         // the sessions before the one it goes on in (`earlier_sessions`)
         if shown_only.is_none() {
@@ -5501,6 +5522,7 @@ fn run_live(
                     };
                     match r {
                         Ok((t, e)) => {
+                            keep_dirs(&live);
                             s.apply(&e, t);
                             if let Some(r) = rebuild_text(&s).filter(|_| live.provider.is_none()) {
                                 s.apply(&json!({"type": "harness_info", "text": format!("Claude restarts with it, so {r}")}), live.elapsed_ms());
@@ -7734,6 +7756,11 @@ not json"#;
         let kept = ["t1".to_string(), "t1".to_string(), "t2".to_string()];
         assert_eq!(super::undos_missing(&kept, &[card("t1", true), card("t1", false), card("t2", false)]), ["t1", "t2"]);
         assert!(super::undos_missing(&kept[..1], &[card("t1", true), card("t1", false)]).is_empty());
+        // the folders kept with it: the newest session's, a removal's empty list too
+        let ids = ["a-1".to_string(), "own-2".to_string()];
+        assert_eq!(super::dirs_kept(&json!({"a-1": {"dirs": ["/x"]}, "own-2": {"dirs": []}}), &ids), Some(vec![]));
+        assert_eq!(super::dirs_kept(&json!({"a-1": {"dirs": ["/x"]}, "own-2": {"title": "t"}}), &ids), Some(vec!["/x".to_string()]));
+        assert_eq!(super::dirs_kept(&json!({}), &ids), None);
         // a recording with two conversations (a /new between them): only the one asked for is replayed
         let ev = |v: serde_json::Value| (0.0, v);
         let rec = vec![ev(json!({"type": "harness_user", "text": "one"})), ev(json!({"type": "system", "subtype": "init", "session_id": "s1"})),
