@@ -75,7 +75,7 @@ localStorage.setItem("tazuna.projects", JSON.stringify([PROJ]));
       // Qwen's CLI signed in, its usage without the plan (core 0.1.233): a quiet row, nothing claimed
       { provider: "Qwen Cloud Token Plan", left: null, short: null, state: "unknown", cli_plan: false, page: "https://home.qwencloud.com" },
       // Devin's plan from GetUserStatus, as the user's Max plan read on 2026-12-01: the week, extra usage spent past zero
-      { provider: "Devin", left: "weekly 80% used, extra usage $0.10 below zero (experimental)", short: "80% used", page: "https://app.devin.ai", usd_left: null, max_used_pct: 80, state: "low",
+      { provider: "Devin", left: "weekly 80% used, extra usage $0.10 below zero (experimental)", short: "80% used", page: "https://app.devin.ai", usd_left: null, max_used_pct: 80, state: "low", extra_usage: true,
         windows: [{ group: "", window: "weekly", used: 80, resets: new Date(Date.now() + 106 * 3600_000).toISOString(), unlimited: false }] }],
     omniroute: [{ provider: "agy", name: "someone@example.com", plan: "Ultra", status: "valid", windows: [{ group: "Gemini Models", window: "weekly", used: 12, resets: "2026-11-25T11:03:10.000Z", unlimited: false }] }] };
   const day = (i) => Math.floor(Date.now() / 1000) - i * 86400;

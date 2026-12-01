@@ -71,7 +71,7 @@ const byPct = (p: number): Level => (p >= 90 ? "out" : p >= 75 ? "low" : "ok");
  * windows, and the numbers and state the core decided, which the levels go by, not the words: parsing "$… left" read
  * rupiah, yuan, a plan's windows and a key without its scope as no balance at all (review of the balances, 2026-11-26). */
 export type Credit = Accounts["credits"][number] & { short?: string | null; usd_left?: number | null; max_used_pct?: number | null; key_limit?: boolean;
-  free_requests?: boolean; state?: "ok" | "low" | "out" | "over" | "needs_scope" | "unknown"; windows?: Accounts["omniroute"][number]["windows"] };
+  free_requests?: boolean; extra_usage?: boolean; state?: "ok" | "low" | "out" | "over" | "needs_scope" | "unknown"; windows?: Accounts["omniroute"][number]["windows"] };
 
 /** Dollars the way the status bar says them: "$12.40 left", "$0.17 below zero". */
 const said = (d: number) => (d < 0 ? `${usd(-d)} below zero` : `${usd(d)} left`);
@@ -132,10 +132,11 @@ export function items(acc: Accounts | null, fallback: { plan5h: number | null; p
     const top = c.windows?.filter((w) => w.used != null).sort((a, b) => b.used! - a.used!)[0], at = top?.resets ? Date.parse(top.resets) : NaN;
     const resetsAt = Number.isNaN(at) ? undefined : at;
     out.push({ key: `credit:${p}`, provider: p, name: p, group: "Credit with each provider", label: p, note: !c.left ? "no balance from its API" : c.left !== value ? c.left : undefined,
-      value, level, page: c.page, pct, resetsAt, stopped: pct != null ? pct >= 100 : st === "over" || st === "out",
+      value, level, page: c.page, pct, resetsAt, stopped: pct != null ? pct >= 100 && !c.extra_usage : st === "over" || st === "out",
       advice: !value ? undefined
         : st === "needs_scope" ? `${p} can't tell this key's balance: ${c.left}.`
-        : pct != null ? `${p} is at ${Math.round(pct)}% of its plan${top?.window ? ` (${top.window})` : ""}. Runs on it stop once it is full.${until(resetsAt)}`
+        // (Devin bills extra usage past its plan: its runs go on)
+        : pct != null ? `${p} is at ${Math.round(pct)}% of its plan${top?.window ? ` (${top.window})` : ""}. ${c.extra_usage ? `Once it is full ${p} bills extra usage.` : "Runs on it stop once it is full."}${until(resetsAt)}`
         : c.free_requests ? (level === "out" ? `Your ${p} free requests for today are used up. They come back tomorrow; credit lifts the limit.` : `${p}: ${c.left}.`)
         : c.key_limit ? (level === "out" ? `Your ${p} key has used up its own limit. Raise the key's limit on ${p}, or runs on it will fail.`
           : `Your ${p} key limit has ${usd(dollars ?? 0)} left. Raise it soon, or runs on ${p} will stop.`)

@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.163 (with tazuna 0.1.254):
+- Devin's plan usage shows like the other plans' (status bar, its card, the usage page): the week's quota and its reset,
+  and the extra usage balance. A full week says Devin bills extra usage, not that its runs stop.
+
 0.1.162:
 - The model picker no longer shrinks to a strip without rows when a long draft leaves no room above or below the message
   box: it then opens from its button, over the box's text, at full height.
