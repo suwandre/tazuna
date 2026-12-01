@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.157 (with tazuna 0.1.248):
+- Devin in Settings › Providers: an opt-in sign-in behind its warning (it signs in as the Devin CLI; Cognition may
+  suspend the account and its terms forbid using Devin to build competing products); its models in the picker.
+
 0.1.156 (with tazuna 0.1.247):
 - A compaction shows while it runs ("compacting the conversation" with its time, "Compacting…" in the composer strip),
   also when Claude compacts by itself; a conversation that once compacted mid-reply no longer hides later replies'
