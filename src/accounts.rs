@@ -1265,7 +1265,7 @@ fn until(iso: &str, now: i64) -> Option<String> {
 
 /// This machine's offset from UTC in seconds at `now`: the C library's local time on unix; elsewhere none, and /usage
 /// keeps claude's own words for its resets.
-fn local_offset(now: i64) -> Option<i64> {
+pub(crate) fn local_offset(now: i64) -> Option<i64> {
     #[cfg(unix)]
     {
         // SAFETY: localtime_r writes only into `tm`, which lives here
@@ -1299,7 +1299,7 @@ fn civil(days: i64) -> (i64, i64, i64) {
 
 /// When a window resets, as the desktop app says it (lib/health.ts whenReset): "in 2 h 14 min" within a day, "Sat 3am"
 /// within the week, "Nov 26" later; `at` and `now` in seconds since 1970, `off` the local offset (design review 7).
-fn when(at: i64, now: i64, off: i64) -> String {
+pub(crate) fn when(at: i64, now: i64, off: i64) -> String {
     let mins = (at - now + 30) / 60;
     if mins <= 0 {
         return "now".into();

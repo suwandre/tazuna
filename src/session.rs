@@ -3717,6 +3717,20 @@ mod tests {
         r.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 0.0483, "tazuna_paid": true}), 4.0);
         r.truncate(0);
         assert_eq!((r.plans.clone(), crate::ui::cost_str(&r)), (vec![("Mistral Vibe".to_string(), false)], "$0.05 on Mistral Vibe plan".to_string()));
+        // Devin (engine.rs: its calls at its catalog's price): a priced model is plan money at that price; a free one (a
+        // promotion) is no plan money, its receipt "$0" (it read the plan without a price)
+        let devin = |price: Value, plan: bool, charged: f64| {
+            let mut s = Session::new("", "high");
+            s.apply(&json!({"type": "system", "subtype": "init", "model": "swe-2-1", "price_per_m": price, "provider": "Devin", "plan": plan}), 0.0);
+            s.apply(&json!({"type": "harness_user", "text": "fix it"}), 1.0);
+            paid_call(&mut s, 2.0, 10_000, 90_000, 1_000, charged);
+            s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": charged, "tazuna_paid": true}), 4.0);
+            let d = dones(&s.view())[0].1.clone();
+            (d["run_cost"].clone(), d["estimate"].clone(), d["plan"].clone(), crate::ui::cost_str(&s))
+        };
+        assert_eq!(devin(json!([4.0, 0.2, 20.0]), true, 0.078), (json!(0.078), Value::Null, json!(true), "$0.08 on Devin plan".to_string()));
+        // (the header's "≈$0": a $0 total after tokens reads as a stopped turn, as for every free model)
+        assert_eq!(devin(json!([0, 0, 0]), false, 0.0), (json!(0.0), Value::Null, json!(false), "≈$0".to_string()));
         // an unpriced plan before its first result: the plan, not "≈$0"
         let mut k = Session::new("", "high");
         k.apply(&json!({"type": "system", "subtype": "init", "model": "kimi-k3", "price_per_m": [0, 0, 0], "provider": "Kimi Code", "plan": true}), 0.0);

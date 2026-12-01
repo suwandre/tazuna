@@ -335,8 +335,10 @@ pub fn serve(args: &[String]) -> Result<()> {
     let names: Vec<Value> = fns.iter().map(|t| t["function"]["name"].clone()).collect();
     // the model's prices, so the screen's running cost is this model's and not Claude's list prices (a Luna turn read
     // ~$3 while it ran and $0.007 at its end, 2026-11-06); `plan`: those prices are a reference, the plan pays (the user,
-    // 2026-11-25)
+    // 2026-11-25); a model the plan's own list gives free now (Devin's promotions) costs it nothing: its receipt says $0, not
+    // the plan without a price
     // `compact`: tazuna's own /compact (`compact_command`), listed as claude lists its commands
+    let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
     emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"],
                  "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, &key_env),
                  "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
@@ -1888,8 +1890,10 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
     let (base, wire) = crate::oauth::route(l, model);
     // tests and a local stand-in name their own address; a real route goes where the sign-in's record says
     let base = if url.trim_end_matches('/') == l.url { base } else { url.trim_end_matches('/').to_string() };
+    // Devin's list prices its models (what the plan's quota is metered at): its calls at those, the picker's (0 while free)
     if l.api == "devin" {
-        return Ok((connect_devin(l, base, model), Api::Chat, (0.0, 0.0, 0.0)));
+        let p = crate::models::signed_listed(l.vars[0], model).unwrap_or_default();
+        return Ok((connect_devin(l, base, model), Api::Chat, (p.0 / 1e6, p.1 / 1e6, p.2 / 1e6)));
     }
     let api = match wire {
         "responses" => Api::Responses,

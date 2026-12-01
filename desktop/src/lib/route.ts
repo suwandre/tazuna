@@ -10,7 +10,8 @@ import { modelLabel, usd } from "./types";
  * model on a paid route; Claude on its CLI says nothing unless its plan runs low. */
 export type RouteLine = { text: string; paid: boolean; plan?: boolean; low?: string; offer?: ModelChoice; est?: number };
 
-export const isFree = (c: ModelChoice) => c.price === "free" || /^0(\.0+)? \/ 0(\.0+)?$/.test(c.price.trim());
+/** "free", "free until Dec 9" (a plan's promotion, core models priced_by_list), "0 / 0". */
+export const isFree = (c: ModelChoice) => c.price === "free" || c.price.startsWith("free ") || /^0(\.0+)? \/ 0(\.0+)?$/.test(c.price.trim());
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : undefined; };
 
@@ -40,8 +41,9 @@ export function routeLine(c: ModelChoice | undefined, v: View | null, rows: Row[
     return line;
   }
   if (isFree(c)) return { text: `${modelLabel(c.model)} on ${c.provider}, free`, paid: false };
-  // a subscription's model (a plan key, a sign-in such as ChatGPT's): its plan pays, not per token
-  if (c.price === "plan") return { text: `${modelLabel(c.model)} on your ${c.provider} plan`, paid: false, plan: true };
+  // a subscription's model (a plan key, a sign-in such as ChatGPT's): its plan pays, not per token; a sign-in whose list
+  // prices its models (Devin's quota is metered at them) too
+  if (c.price === "plan" || c.key_env?.startsWith("TAZUNA_SIGNIN_")) return { text: `${modelLabel(c.model)} on your ${c.provider} plan`, paid: false, plan: true };
   const est = estimate(c, v, rows);
   return { text: `${modelLabel(c.model)} on ${c.provider}, paid, ${est != null ? `about ${usd(est)} a message` : `$${c.price} per million tokens`}`, paid: true, est };
 }

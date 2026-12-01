@@ -1462,7 +1462,8 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
             .flat_map(|(t, c)| t.split(" · ").flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
     } else {
         p.rows.get(p.selected).map(|r| {
-            let price = match r.price.as_str() { "plan" => "on the plan".to_string(), "free" => "free".to_string(), p => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")) };
+            // "free", "free until Dec 9", "via OmniRoute" as they are; only a price pair in dollars
+            let price = match r.price.as_str() { "plan" => "on the plan".to_string(), p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
             let scores = [(!r.bench.is_empty()).then(|| format!("bench {}", r.bench)), (!r.aa.is_empty()).then(|| format!("AA {}", r.aa))];
             let why = match r.state {
                 1 | 2 | 4 if !r.why.is_empty() => r.why.clone(),
@@ -1470,7 +1471,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
                 _ => r.note.clone(),
             };
             let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, _ if r.stale => th.warn, _ => th.dim };
-            let head: Vec<String> = [Some(commas(&r.label)), Some(price)].into_iter().chain(scores).flatten().collect();
+            let head: Vec<String> = [Some(commas(&r.label)), Some(price).filter(|p| !p.is_empty())].into_iter().chain(scores).flatten().collect();
             [(head.join(", "), th.text), (r.place.clone(), th.dim), (why, color)].into_iter()
                 .filter(|(text, _)| !text.is_empty())
                 .flat_map(|(text, c)| wrap_words(&commas(&text), iw.saturating_sub(1)).into_iter().map(move |l| Line::from(Span::styled(format!(" {l}"), st(c)))))
@@ -1490,7 +1491,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let cols = |mark: &str, name: &str, provider: &str, pr: &str, b: &str, a: &str, base: Style, on: bool| -> Line<'static> {
         let prov = if provider.is_empty() { String::new() } else { format!(" {provider}") };
         let pad = " ".repeat(lw.saturating_sub(name.width() + prov.width()));
-        let price = if on { base } else { match pr { "free" => st(th.ok), "plan" => st(th.faint), _ => base } };
+        let price = if on { base } else { match pr { "plan" => st(th.faint), p if p.starts_with("free") => st(th.ok), _ => base } };
         let mut sp = vec![Span::styled(format!("{mark} {name}"), base), Span::styled(prov, if on { base } else { st(th.faint) }), Span::styled(format!("{pad} "), base),
             Span::styled(format!("{pr:<pw$}"), price)];
         if scores {
@@ -3501,9 +3502,24 @@ fn undot(t: &str) -> String {
 }
 
 /// The same for text wrapped by words: its joins as commas, as the window's unDot (a wrap keeps one space between words,
-/// so the spacing ran two parts together).
-fn commas(t: &str) -> String {
-    t.replace(" · ", ", ")
+/// so the spacing ran two parts together). A part that ends a sentence starts the next one ("…at your own risk., on your
+/// Devin subscription" in /model, the user, 2026-12-01).
+pub(crate) fn commas(t: &str) -> String {
+    let mut out = String::new();
+    for (i, part) in t.split(" · ").enumerate() {
+        if i == 0 {
+            out.push_str(part);
+        } else if out.ends_with(['.', '!', '?']) {
+            let mut c = part.chars();
+            out.push(' ');
+            out.extend(c.next().map(|f| f.to_uppercase().collect::<String>()));
+            out.push_str(c.as_str());
+        } else {
+            out.push_str(", ");
+            out.push_str(part);
+        }
+    }
+    out
 }
 
 const REPLAY_KEYS: &str = "tab design · space pause · ←/→ speed · ↑/↓ scroll · e expand · q quit";
@@ -5874,6 +5890,18 @@ mod tests {
         let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
         assert!(text.contains("deepseek-v4.1-flash-1017, fast, $0.0387 / $0.194 per M tokens (in / out), bench 6.8 (308), AA 32") && text.contains("SubRouter, kriora")
             && text.contains("cached 81%, checked today") && !text.contains('·'), "{text}");
+        // a warning that ends a sentence starts the next part ("…own risk., on your Devin subscription", the user,
+        // 2026-12-01); a promotion's price said as it is, not in dollars
+        let devin = ModelRow { label: "SWE-2.1".into(), provider: String::new(), place: "Devin".into(), price: "free until Dec 9".into(),
+            note: "Cognition may suspend the account. Use at your own risk. · on your Devin subscription · not checked yet: effort levels, cache and quality not measured".into(),
+            bench: String::new(), aa: String::new(), state: 0, current: false, stale: false, why: String::new() };
+        let mut d = ModelsPanel { rows: vec![devin], selected: 0, filter: String::new(), groups: p.groups.clone(), group: 1, in_models: true, effort: None };
+        let text = screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n");
+        assert!(text.contains("SWE-2.1, free until Dec 9\n") || text.contains("SWE-2.1, free until Dec 9 "), "{text}");
+        assert!(text.contains("Use at your own risk. On your Devin subscription, not checked yet: effort levels") && !text.contains(".,"), "{text}");
+        d.rows[0].price = "5 / 25".into();
+        assert!(screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n").contains("SWE-2.1, $5 / $25 per M tokens (in / out)"));
+        assert_eq!(commas("a! · b · c? · d. · e"), "a! B, c? D. E");
         p.effort = Some(("deepseek-v4.1-flash-1017 · fast".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort · enter use · esc models", String::new()));
         let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
         assert!(text.contains("deepseek-v4.1-flash-1017, fast   effort") && !text.contains('·'), "{text}");

@@ -71,8 +71,9 @@ export const pct = (part: number, whole: number) => (part >= whole ? 100 : Math.
 export const pct1 = (part: number, whole: number) => (part >= whole ? 100 : Math.min(99.9, Math.round((1000 * part) / whole) / 10));
 /** A share as written: always one decimal ("86.0", beside "85.3" a bare "86" read as never changed), only none and all whole ("0", "100"). */
 /** A text from the core or claude with its " · " joins as commas ("Claude · subscription" is "Claude, subscription"): the
- * terminal's way, not the window's (the user, 2026-11-27: middle dots read as AI slop). */
-export const unDot = (s: string) => s.replace(/\s+·\s+/g, ", ");
+ * terminal's way, not the window's (the user, 2026-11-27: middle dots read as AI slop). A part that ends a sentence starts
+ * the next one: "risk. On your plan", never "risk., on your plan" (core ui commas, the user, 2026-12-01). */
+export const unDot = (s: string) => s.replace(/([.!?]?)\s+·\s+(.?)/g, (_, end: string, next: string) => (end ? `${end} ${next.toUpperCase()}` : `, ${next}`));
 export const pctText = (n: number) => (n <= 0 ? "0" : n >= 100 ? "100" : n.toFixed(1));
 /** The middle value (of two, their mean); null for none. */
 export const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };

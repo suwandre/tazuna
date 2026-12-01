@@ -457,7 +457,9 @@ fn cancelled(l: &Login) -> bool {
 /// core starts this, and a token renewed on the way is kept).
 pub fn refresh_models() {
     for l in crate::models::LOGINS.iter().filter(|l| !l.sign_in().is_empty() && signed_in(l) && !plan_declined(l)) {
-        if load(l)["models_at"].as_u64().is_some_and(|t| t + 86_400 > now()) {
+        // a Devin list from before its prices were kept (2026-12-01: each row has "credits") is asked again at once
+        let old = l.api == "devin" && models(l).iter().any(|m| m.get("credits").is_none());
+        if load(l)["models_at"].as_u64().is_some_and(|t| t + 86_400 > now()) && !old {
             continue;
         }
         if let Ok(t) = access_token(l, None) {
@@ -2032,7 +2034,7 @@ pub(crate) mod tests {
         // the key without its "g", in the record only; the account's models with the CLI's catalog identity
         let rec = load(l);
         assert_eq!((rec["access_token"].as_str(), rec["email"].as_str()), (Some("sk-ws-test"), Some("someone@example.com")));
-        assert_eq!(models(l), vec![json!({"id": "swe-1-6", "name": "SWE-1.6", "api": "devin", "window": 200_000, "max_out": 64_000})]);
+        assert_eq!(models(l), vec![json!({"id": "swe-1-6", "name": "SWE-1.6", "api": "devin", "window": 200_000, "max_out": 64_000, "credits": 0.0})]);
         let list = seen.lock().unwrap().iter().find(|r| r.contains("GetCliModelConfigs")).cloned().unwrap();
         assert!(list.contains("sk-ws-test") && list.contains("chisel") && list.contains("0.0.0-dev") && list.to_lowercase().contains("connect-protocol-version: 1"), "{list}");
         assert_eq!(crate::models::context_window(l.url, "swe-1-6"), Some((200_000, false)), "the list's window");

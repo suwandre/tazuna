@@ -562,11 +562,14 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
                 state: State::NoKey, ..login_row(l, "", None, vec![], &file, &trusted) });
             continue;
         }
+        let now = crate::mcpc::now();
         for m in crate::oauth::models(l) {
             let Some(id) = m["id"].as_str() else { continue };
             // OpenAI's Responses take an effort; Copilot's Chat Completions do not (omp: no reasoning fields there)
             let efforts = if m["api"] == "responses" { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] };
-            out.push(Choice { label: m["name"].as_str().unwrap_or(id).to_string(), ..login_row(l, id, None, efforts, &file, &trusted) });
+            let listed = listed_price(&m, now);
+            let c = Choice { label: m["name"].as_str().unwrap_or(id).to_string(), ..login_row(l, id, listed.map(|(i, c, o)| (i, o, Some(c))), efforts, &file, &trusted) };
+            out.push(priced_by_list(c, &m, listed, now, crate::accounts::local_offset(now as i64).unwrap_or(0)));
         }
     }
     if let Some(list) = dir.and_then(|d| std::fs::read_to_string(d.join(LOCAL_FILE)).ok()) {
@@ -1322,6 +1325,41 @@ fn local_choices(list: &Value, file: &Value) -> Vec<Choice> {
         }
     }
     out
+}
+
+/// A sign-in's model priced by its own list (Devin's, devin.rs `catalog`): USD per million (input, cached, output); all 0
+/// while the list says it is free and its promotion has not ended (the record is up to a day old); None where it lists no
+/// price. The picker and the engine's receipt read this alone.
+pub fn listed_price(m: &Value, now: u64) -> Option<(f64, f64, f64)> {
+    if m["free"] == true && m["free_until"].as_u64().is_none_or(|t| t > now) {
+        return Some((0.0, 0.0, 0.0));
+    }
+    let p = m["price"].as_array()?;
+    Some((p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?))
+}
+
+/// `listed_price` for the model of the sign-in whose variable is `var`, from its record; None for a key's route.
+pub fn signed_listed(var: &str, model: &str) -> Option<(f64, f64, f64)> {
+    crate::oauth::models(sign_in_of(var)?).iter().find(|m| m["id"] == model).and_then(|m| listed_price(m, crate::mcpc::now()))
+}
+
+/// A sign-in's row with what its list says it costs in the price column: "4 / 20", "free", "free until Dec 9" ("free until
+/// Sat 3am" within the week, "free for 5 h" within the day: `accounts::when`, the window's way); where the list gives no
+/// price the row stays "plan", with a credits plan's multiplier in its name ("SWE-2.1 (6x credits)", as Windsurf's picker
+/// shows it). A priced row leaves the multiplier out: on Devin's quota the tokens at those prices are what is billed, and
+/// effort levels at one price differ only in it (Opus 5.5 Low 35x, Max 150x, both $4 / $20).
+fn priced_by_list(mut c: Choice, m: &Value, listed: Option<(f64, f64, f64)>, now: u64, off: i64) -> Choice {
+    match listed {
+        Some((i, _, o)) if i > 0.0 || o > 0.0 => c.price = format!("{} / {}", per_m(i), per_m(o)),
+        Some(_) => c.price = m["free_until"].as_i64().map_or_else(|| "free".into(), |end| {
+            let w = crate::accounts::when(end, now as i64, off);
+            w.strip_prefix("in ").map_or_else(|| format!("free until {w}"), |left| format!("free for {left}"))
+        }),
+        None => if let Some(x) = m["credits"].as_f64().filter(|x| *x > 0.0 && *x != 1.0 && c.price == "plan") {
+            c.label = format!("{} ({x}x credits)", c.label);
+        },
+    }
+    c
 }
 
 /// A row of a provider in LOGINS: the first of its key variables that holds a key, its price ("plan" on a subscription,
@@ -2711,6 +2749,40 @@ mod tests {
                     api_of("https://opencode.ai/inference/openai/v1"), api_of("http://127.0.0.1:11434/v1"), api_of("https://subrouter.ai/v1")],
                    [Some("responses"), Some("responses"), Some("messages"), Some("chat"), None, Some("chat"), None],
                    "OpenCode, Command Code and tazuna's own providers: by the model's name, as before");
+    }
+
+    #[test]
+    fn devins_rows_show_its_lists_prices_free_until_its_promotions_end_and_credits_only_without_a_price() {
+        let devin = LOGINS.iter().find(|l| l.name == "Devin").unwrap();
+        // Devin's catalog rows (devin.rs `catalog`); now 2026-12-01 12:00 UTC, in UTC
+        let (now, end) = (1_796_126_400, 1_796_803_199);
+        let rows = [serde_json::json!({"id": "swe-2-1", "name": "SWE-2.1", "free": true, "free_until": end, "credits": 6.0}),
+                    serde_json::json!({"id": "swe-2-1-low-lightning", "name": "SWE-2.1 Ultrafast Low", "price": [5.0, 0.5, 25.0], "credits": 60.0}),
+                    serde_json::json!({"id": "free-1", "name": "Always", "free": true, "credits": 1.0}),
+                    serde_json::json!({"id": "old", "name": "Credits only", "credits": 6.0}),
+                    serde_json::json!({"id": "one", "name": "One", "credits": 1.0})];
+        let row = |m: &Value, now: u64| {
+            let listed = listed_price(m, now);
+            let c = Choice { label: m["name"].as_str().unwrap().to_string(),
+                             ..login_row(devin, m["id"].as_str().unwrap(), listed.map(|(i, c, o)| (i, o, Some(c))), vec![], &serde_json::json!({}), &|_: &str| true) };
+            let c = priced_by_list(c, m, listed, now, 0);
+            (c.label, c.price, c.route.unwrap().2)
+        };
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(rows.iter().map(|m| row(m, now)).collect::<Vec<_>>(), [
+            s("SWE-2.1", "free until Dec 9", "0,0,0"),
+            s("SWE-2.1 Ultrafast Low", "5 / 25", "5,0.5,25"),
+            s("Always", "free", "0,0,0"),
+            s("Credits only (6x credits)", "plan", "0,0,0"),
+            s("One", "plan", "0,0,0")]);
+        // near its end the time and day ("free until Wed 7:59am", "free for 3 h 20 min"); after it, no price: plan with credits
+        assert_eq!(row(&rows[0], end as u64 - 3 * 86_400).1, "free until Wed 7:59am");
+        assert_eq!(row(&rows[0], end as u64 - 12_000).1, "free for 3 h 20 min");
+        assert_eq!(row(&rows[0], end as u64 + 1), s("SWE-2.1 (6x credits)", "plan", "0,0,0"));
+        assert_eq!(listed_price(&rows[0], end as u64 + 1), None);
+        // ended, but priced: its price again
+        assert_eq!(listed_price(&serde_json::json!({"free": true, "free_until": 5, "price": [1.0, 0.1, 2.0]}), 10), Some((1.0, 0.1, 2.0)));
+        assert_eq!(listed_price(&serde_json::json!({"price": [1.0, 0.1]}), 10), None, "a cut price is none");
     }
 
     #[test]

@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Devin's models show their price in /model and the desktop's picker: `$/M in / out` from Devin's own catalog
+  (GetCliModelConfigs' `model_dimensions`: Input, Cached input, Output in USD per 1M tokens, what a Devin plan's quota and
+  its overage are metered at; the account read on 2026-12-01 bills by quota), "free" for a model its cost tier marks free,
+  with the promotion's end where it has one ("free until Dec 9": SWE-2.1's ends 2026-12-08 23:59 Pacific, SWE-2 Flash's
+  2026-12-04 18:00 UTC; "free until Wed 7:59am" within the week, "free for 3 h" within the day), and "plan" only where the
+  catalog lists no price. The credit multiplier left the names of priced models (Opus 5.5 Low 35x and Max 150x share one
+  price; on the quota the tokens are what is billed) and stays only beside "plan" ("(6x credits)"). Live, 5 of 791 rows:
+  SWE-2.1 free until Dec 9, SWE-2.1 Ultrafast Max 5 / 25, SWE-2 Flash Medium free until Dec 4, Claude Opus 5.5 Medium
+  4 / 20, GPT-6 Sol Medium 2 / 10. A Devin call is priced from the same row: a priced model's receipt shows its cost as
+  plan money ("$0.12 on Devin plan"), a free one "$0" (its run is not plan money), and a model whose promotion has ended
+  takes its price again even from a list kept before the end. A Devin list kept by an earlier build is fetched again at
+  the next start.
+- /model's detail line and the desktop no longer glue a sentence to the next part: "…Use at your own risk. On your Devin
+  subscription, not checked yet: …", not "risk., on your Devin subscription" (any part ending in ".", "!" or "?").
+
 ## 0.1.252 (2026-12-01): calls on a Vibe key go back to the Vibe allowance
 
 - Every call tazuna makes to Mistral's API — the own loop's, and the router's and the reviewer's short side calls — carries

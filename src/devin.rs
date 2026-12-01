@@ -357,8 +357,11 @@ pub fn models(base: &str, key: &str) -> Vec<Value> {
 /// GetCliModelConfigsResponse's configs as rows: `{"id", "name", "api": "devin", "window", "max_out"}`, and "router" (asked
 /// through AssignModel first), "parallel" (takes parallel tool calls) where they apply. Left out as omp leaves them out:
 /// disabled ones, quick-review ones, a fusion model's sidekick half; and those without tool calls, which the own loop needs.
-/// Each config is a model of its own (its effort fixed in it, its label says which), so there are no levels to pick. A
-/// plan's credits pay: a multiplier other than 1 goes in the name, as Windsurf's picker shows it.
+/// Each config is a model of its own (its effort fixed in it, its label says which), so there are no levels to pick.
+/// Its price (ClientModelConfig, 2026-12-01): `model_dimensions` (32) "Input", "Cached input", "Output" in USD per "1M
+/// tokens", what a Devin plan's quota (BillingStrategy QUOTA) and its overage are metered at, as "price" [in, cached,
+/// out]; `model_cost_tier` (24) FREE as "free", with `promo_status` (19)'s end while it is active as "free_until" (seconds;
+/// SWE-2.1's promotion lists no dimensions); `credit_multiplier` (3), what a message costs on a credits plan, as "credits".
 fn catalog(b: &[u8]) -> Result<Vec<Value>> {
     let (mut out, mut seen) = (vec![], std::collections::HashSet::new());
     for c in read(b)?.all(1) {
@@ -369,11 +372,23 @@ fn catalog(b: &[u8]) -> Result<Vec<Value>> {
         if c.n(4) != 0 || n(22) == 4 || id.is_empty() || sidekick || features.as_ref().is_some_and(|f| f.n(12) == 0) || !seen.insert(id.to_string()) {
             continue;
         }
-        let label = Some(c.s(1).trim()).filter(|l| !l.is_empty()).unwrap_or(id);
-        let credits = c.f32(3);
-        let name = if credits > 0.0 && credits != 1.0 { format!("{label} ({credits}x credits)") } else { label.to_string() };
+        let name = Some(c.s(1).trim()).filter(|l| !l.is_empty()).unwrap_or(id);
+        // float32 on the wire: 0.1 reads 0.10000000149
+        let even = |x: f32| (f64::from(x) * 1e6).round() / 1e6;
         let window = [c.n(18), n(4)].into_iter().find(|w| *w > 0 && *w < 1 << 31).unwrap_or(200_000);
-        let mut row = json!({"id": id, "name": name, "api": "devin", "window": window, "max_out": Some(n(13)).filter(|m| *m > 0 && *m < 1 << 31).unwrap_or(64_000)});
+        let mut row = json!({"id": id, "name": name, "api": "devin", "window": window, "max_out": Some(n(13)).filter(|m| *m > 0 && *m < 1 << 31).unwrap_or(64_000),
+                             "credits": even(c.f32(3))});
+        let dims = c.all(32);
+        let usd = |label: &str| dims.iter().find(|d| d.s(1) == label && d.n(6) == 1 && d.s(3) == "1M tokens").map(|d| even(d.f32(2)));
+        if let (Some(i), Some(o)) = (usd("Input"), usd("Output")) {
+            row["price"] = json!([i, usd("Cached input").unwrap_or(i), o]);
+        }
+        if c.n(24) == 4 {
+            row["free"] = json!(true);
+            if let Some(end) = c.m(19).filter(|p| p.n(1) != 0).and_then(|p| p.m(2)).map(|t| t.n(1)).filter(|t| *t > 0) {
+                row["free_until"] = json!(end);
+            }
+        }
         // a router with harnesses of its own is called as a model (omp)
         if (n(22) == 3 || n(25) != 0) && info.as_ref().is_none_or(|i| i.count(20) == 0) {
             row["router"] = json!(true);
@@ -729,7 +744,13 @@ mod tests {
         let jwt = unary(&c.server, JWT, Pb::default().msg(1, metadata(&c.key, "", false))).is_ok_and(|b| read(&b).is_ok_and(|f| !f.s(1).is_empty()));
         println!("{}: {} models ({} configs listed), a user JWT: {jwt}: {}", c.server, rows.len(), read(&b).unwrap().all(1).len(),
             rows.iter().filter_map(|r| r["id"].as_str()).collect::<Vec<_>>().join(", "));
-        assert!(!rows.is_empty() && jwt);
+        // a few models' prices as the picker reads them (USD per M in / cached / out, free and until when, credits)
+        for id in ["swe-2-1", "swe-2-1-max-lightning", "swe-2-flash-medium", "claude-opus-5-5-medium", "gpt-6-sol-medium"] {
+            let Some(r) = rows.iter().find(|r| r["id"] == id) else { println!("{id}: not listed"); continue };
+            println!("{}: price {} free {} until {} credits {} -> {:?}", r["name"], r["price"], r["free"], r["free_until"], r["credits"],
+                crate::models::listed_price(r, crate::mcpc::now()));
+        }
+        assert!(!rows.is_empty() && jwt && rows.iter().any(|r| r["price"].is_array()));
     }
 
     #[test]
@@ -816,12 +837,53 @@ mod tests {
             .msg(3, Pb::default().str(3, "swe-1-6"));
         let rows = catalog(&list.0).unwrap();
         assert_eq!(rows, vec![
-            json!({"id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5 (2x credits)", "api": "devin", "window": 200_000, "max_out": 32_000, "parallel": true}),
-            json!({"id": "router-1", "name": "Adaptive", "api": "devin", "window": 128_000, "max_out": 32_000, "router": true, "parallel": true}),
-            json!({"id": "router-2", "name": "Harnessed", "api": "devin", "window": 128_000, "max_out": 32_000, "parallel": true}),
-            json!({"id": "swe-1-6", "name": "swe-1-6", "api": "devin", "window": 200_000, "max_out": 64_000}),
+            json!({"id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "api": "devin", "window": 200_000, "max_out": 32_000, "credits": 2.0, "parallel": true}),
+            json!({"id": "router-1", "name": "Adaptive", "api": "devin", "window": 128_000, "max_out": 32_000, "credits": 0.0, "router": true, "parallel": true}),
+            json!({"id": "router-2", "name": "Harnessed", "api": "devin", "window": 128_000, "max_out": 32_000, "credits": 0.0, "parallel": true}),
+            json!({"id": "swe-1-6", "name": "swe-1-6", "api": "devin", "window": 200_000, "max_out": 64_000, "credits": 1.0}),
         ]);
         assert!(catalog(b"\x0a\x05ab").is_err());
+    }
+
+    #[test]
+    fn the_catalog_keeps_each_models_price_and_whether_it_is_free_until_when() {
+        // GetCliModelConfigs' configs as they came on 2026-12-01 (labels, numbers and layout from the live answer): a
+        // ModelDimension {1 label, 2 value, 3 denominator, 4 min_range, 5 max_range, 6 kind (1 cost), 7 info, 8 text, 9 ?}
+        let dim = |label: &str, usd: f32| float(float(float(Pb::default().str(1, label), 2, usd).str(3, "1M tokens"), 4, 0.05), 5, 20.0)
+            .uint(6, 1).str(7, "Higher effort consumes more tokens");
+        let priced = |p: Pb, i: f32, c: f32, o: f32| p.msg(32, dim("Input", i)).msg(32, dim("Cached input", c)).msg(32, dim("Output", o));
+        let tools = || Pb::default().uint(4, 262_144).uint(13, 65_536).msg(6, Pb::default().uint(12, 1).uint(21, 1));
+        // a promotion {1 is_active, 2 end_date (Timestamp {1 seconds, 2 nanos}), 3 label}
+        let promo = |active: u64, end: u64, label: &str| Pb::default().uint(1, active).msg(2, Pb::default().uint(1, end).uint(2, 999_999_999)).str(3, label);
+        let config = |label: &str, uid: &str, credits: f32, tier: u64| float(Pb::default().str(1, label), 3, credits).uint(13, 1).uint(18, 262_144)
+            .str(22, uid).msg(23, tools()).uint(24, tier);
+        let list = Pb::default()
+            // SWE-2.1: free (cost tier FREE) until its promotion's end, no dimensions
+            .msg(1, config("SWE-2.1", "swe-2-1", 6.0, 4).msg(19, promo(1, 1_796_803_199, "")))
+            // its Ultrafast: priced, 60x credits
+            .msg(1, priced(config("SWE-2.1 Ultrafast Low", "swe-2-1-low-lightning", 60.0, 3), 5.0, 0.5, 25.0))
+            // a discount ("83% off") is its listed price, not free
+            .msg(1, priced(config("SWE-2 High", "swe-2-high", 9.0, 3), 0.5, 0.05, 2.5).msg(19, promo(1, 1_798_790_399, "83% off")))
+            // a fusion's sidekick lines are not its price; float32 noise rounded away
+            .msg(1, priced(config("Fusion", "fusion-x", 45.0, 3), 4.0, 0.2, 20.0).msg(32, dim("Sidekick input", 1.0))
+                .msg(32, Pb::default().str(1, "Sidekick").uint(6, 4).str(8, "Free").uint(9, 1)))
+            .msg(1, priced(config("GPT Luna", "gpt-luna", 4.0, 1), 0.1, 0.01, 0.5))
+            // free with no promotion, or one no longer active: free with no end; no cached line: input's price
+            .msg(1, config("Always", "free-1", 1.0, 4))
+            .msg(1, config("Ended", "free-2", 1.0, 4).msg(19, promo(0, 1_796_000_000, "")))
+            .msg(1, config("Plain", "plain", 2.0, 2).msg(32, dim("Input", 1.0)).msg(32, dim("Output", 3.0)));
+        let rows = catalog(&list.0).unwrap();
+        let got: Vec<(&str, &Value, &Value, &Value, &Value)> = rows.iter().map(|r| (r["id"].as_str().unwrap(), &r["price"], &r["free"], &r["free_until"], &r["credits"])).collect();
+        let n = Value::Null;
+        assert_eq!(got, [("swe-2-1", &n, &json!(true), &json!(1_796_803_199), &json!(6.0)),
+                         ("swe-2-1-low-lightning", &json!([5.0, 0.5, 25.0]), &n, &n, &json!(60.0)),
+                         ("swe-2-high", &json!([0.5, 0.05, 2.5]), &n, &n, &json!(9.0)),
+                         ("fusion-x", &json!([4.0, 0.2, 20.0]), &n, &n, &json!(45.0)),
+                         ("gpt-luna", &json!([0.1, 0.01, 0.5]), &n, &n, &json!(4.0)),
+                         ("free-1", &n, &json!(true), &n, &json!(1.0)),
+                         ("free-2", &n, &json!(true), &n, &json!(1.0)),
+                         ("plain", &json!([1.0, 1.0, 3.0]), &n, &n, &json!(2.0))]);
+        assert_eq!(rows[0]["name"], "SWE-2.1", "no multiplier in the name");
     }
 
     #[test]
