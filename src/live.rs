@@ -218,6 +218,11 @@ const ANSWER_REVIEW: &str = "Before you finish, check your answer against the co
 
 const COVER_ALL_RULE: &str = "Make your change, and its tests, cover every command, flag or API the task names, and each one's error cases, not only the main path: read the code behind each one before you change it.";
 
+/// Live sessions in the repo profile (2026-12-01): claude refused git and edits outside a worktree it had entered, and the
+/// agent told the user to open a session in the other repository and paste a prompt there. ExitWorktree (keep) leaves the
+/// isolation and keeps the worktree. About 40 tokens a request, cached.
+const WORKTREE_RULE: &str = "If worktree isolation refuses work the task needs outside the worktree, offer to leave it with ExitWorktree (action \"keep\") and do so once the user agrees, instead of suggesting another session.";
+
 const WRITE_TESTS_RULE: &str = "Add or update tests for the behavior you change, including its edge cases: tazuna's check only runs the tests, it does not write them.";
 
 const TEST_SCOPE_RULE: &str = "While working, run only the tests that cover your change (in Go: `go test -run 'TestA|TestB' ./pkg/`), not whole packages or the whole repository: when you finish, tazuna runs the changed packages' tests and sends you any failure.";
@@ -756,6 +761,10 @@ pub struct Live {
     /// Model and effort for fix rounds after failed verification, and whether the session already switched.
     escalate: Option<(String, String)>,
     escalated: bool,
+    /// Folders the conversation may work in besides `cwd` (`/add-dir`, the desktop's Add folder…; `add_dir`): claude's
+    /// `--add-dir`, the own loop's TAZUNA_ADD_DIRS (its permission checks count them as the project), the review sandbox's
+    /// writable roots. Recorded (`harness_dirs`), so a resumed conversation keeps them (`heard_before`).
+    pub add_dirs: Vec<PathBuf>,
 }
 
 impl Live {
@@ -867,6 +876,7 @@ impl Live {
             last_run: None,
             escalate: None,
             escalated: false,
+            add_dirs: Vec::new(),
         })
     }
 
@@ -999,6 +1009,10 @@ impl Live {
     /// conversation does not hold yet go with its next message, as they would have before.
     #[inline(never)]
     pub fn heard_before(&mut self, e: &Value) {
+        // the folders it had added, as they were last
+        if e["type"] == "harness_dirs" {
+            self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
+        }
         if self.profile == Profile::Chat {
             self.heard(e);
         } else {
@@ -1450,6 +1464,34 @@ impl Live {
         Ok(self.record(json!({"type": "harness_info", "text": text, "cold": self.provider.is_none()})))
     }
 
+    /// `/add-dir PATH` (`remove`: `/add-dir remove PATH`) and the desktop's folder menu: another folder for the rest of the
+    /// conversation, or one taken off. claude starts again with its `--add-dir`s and resumes the conversation; the own
+    /// loop's engine with TAZUNA_ADD_DIRS, resuming its history.
+    pub fn add_dir(&mut self, path: &str, remove: bool) -> Result<(f64, Value)> {
+        if !self.idle() {
+            bail!("wait until the run has finished (or stop it with esc)");
+        }
+        let home = crate::platform::home();
+        let shown = |p: &Path| home.as_ref().and_then(|h| p.strip_prefix(h).ok()).map_or(p.display().to_string(), |r| format!("~/{}", r.display()));
+        let text = if remove {
+            let p = expand_dir(path, &self.cwd)?;
+            let real = p.canonicalize().unwrap_or_else(|_| p.clone());
+            let Some(i) = self.add_dirs.iter().position(|d| *d == p || *d == real) else { bail!("{} is not an added folder", shown(&p)) };
+            format!("folder removed: {}", shown(&self.add_dirs.remove(i)))
+        } else {
+            let p = checked_dir(path, &self.cwd)?;
+            if self.add_dirs.contains(&p) {
+                bail!("{} is added already", shown(&p));
+            }
+            let t = format!("folder added: {}", shown(&p));
+            self.add_dirs.push(p);
+            t
+        };
+        self.respawn(self.model.clone(), self.effort.clone());
+        // claude's prompt names its folders: its cache written anew
+        Ok(self.record(json!({"type": "harness_dirs", "dirs": self.add_dirs, "text": format!("{text} (the conversation goes on)"), "cold": self.provider.is_none()})))
+    }
+
     /// `/new` (no id) and `/resume ID`: the next message starts a fresh conversation, or continues an earlier claude one,
     /// on the same model, effort and route. The conversation left behind stays resumable.
     pub fn restart(&mut self, resume: Option<String>) -> Result<(f64, Value)> {
@@ -1464,6 +1506,8 @@ impl Live {
         }
         self.respawn(self.model.clone(), self.effort.clone());
         self.checkpoints.clear();
+        // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
+        self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
@@ -1555,7 +1599,7 @@ impl Live {
             return (None, self.shell_dir.clone());
         }
         let start = if tool == "mcp__lean__bash" { self.shell_dir.clone() } else { Some(self.cwd.clone()) };
-        crate::risky::scan(r["input"]["command"].as_str().unwrap_or_default(), &self.cwd, start.as_deref())
+        crate::risky::scan(r["input"]["command"].as_str().unwrap_or_default(), &self.cwd, &self.add_dirs, start.as_deref())
     }
 
     /// tazuna answers claude's question itself: in full anything, in auto anything but a destructive command (`safe`: not
@@ -1920,6 +1964,13 @@ impl Live {
                             e["tazuna_env"] = json!(set);
                         }
                         self.session_id = e["session_id"].as_str().map(String::from);
+                        // the worktree claude keeps this session in, as its ~/.claude.json says (read only; nothing where
+                        // it cannot be read): the window's "Worktree only" (session.rs)
+                        if self.provider.is_none() && self.mode != "headless"
+                            && let Some(w) = self.session_id.as_deref().zip(claude_config()).and_then(|(id, f)| claude_worktree(&f, id))
+                        {
+                            e["tazuna_worktree"] = json!(w);
+                        }
                         self.claude_version = e["claude_code_version"].as_str().map(String::from);
                         self.cancel_queued = e["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "interrupt_cancel_queued_v1"));
                         if self.mode != "headless" {
@@ -2722,6 +2773,10 @@ impl Live {
             if self.connectors {
                 cmd.env("TAZUNA_MCP", "1");
             }
+            // the added folders count as the project in its permission checks (engine.rs `added_dirs`)
+            if !self.add_dirs.is_empty() && let Ok(dirs) = std::env::join_paths(&self.add_dirs) {
+                cmd.env("TAZUNA_ADD_DIRS", dirs);
+            }
             // the route's other checked providers as fallbacks, unless a bench run sets its own
             if std::env::var_os("TAZUNA_ROUTES").is_none() {
                 let fb = crate::labels::dir().map(|d| crate::models::fallbacks(&d.join("routes.json"), &key_env)).unwrap_or_default();
@@ -2766,6 +2821,9 @@ impl Live {
             // claude asks tazuna (stdio) instead of a terminal it does not have; "full" never asks
             .args(["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--permission-mode", self.turn_mode().0])
             .args(["--setting-sources", self.setting_sources()]);
+        for d in &self.add_dirs {
+            cmd.arg("--add-dir").arg(d);
+        }
         let allowed = self.turn_mode().1;
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", allowed]);
@@ -2832,7 +2890,9 @@ impl Live {
                 let direct = std::env::var_os("TAZUNA_DIRECT_ANSWERS").is_some().then_some(DIRECT_RULE);
                 let narrow = (!scoped && std::env::var_os("TAZUNA_WIDE_CHECKS").is_none()).then_some(NARROW_CHECKS_RULE);
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), scoped.then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE)]
+                // live only (a bench task stays in its repository), where claude has its worktree tools
+                let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), scoped.then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -3036,6 +3096,66 @@ fn data_dir() -> Result<PathBuf> {
     let d = crate::platform::home().context("HOME not set")?.join(".local/share/tazuna");
     std::fs::create_dir_all(&d)?;
     Ok(d)
+}
+
+/// claude's own state file (~/.claude.json, or in CLAUDE_CONFIG_DIR where that is set).
+fn claude_config() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(|d| PathBuf::from(d).join(".claude.json")).or_else(|| crate::platform::home().map(|h| h.join(".claude.json")))
+}
+
+/// The worktree claude keeps session `id` in: the `worktreePath` of the `activeWorktreeSession` with that `sessionId` under
+/// any project in claude's state `file`, read only. Some(None) where the file lists none for it; None where it cannot be
+/// read (missing, unreadable, not JSON).
+pub fn claude_worktree(file: &Path, id: &str) -> Option<Option<String>> {
+    let text = std::fs::read_to_string(file).ok().filter(|_| !id.is_empty())?;
+    // most turns: the session is not in it at all, and the file (a few hundred KB) needs no parse
+    if !text.contains(id) {
+        return Some(None);
+    }
+    let v: Value = serde_json::from_str(&text).ok()?;
+    Some(v["projects"].as_object().into_iter().flat_map(|p| p.values()).map(|p| &p["activeWorktreeSession"])
+        .find(|a| a["sessionId"] == id).and_then(|a| a["worktreePath"].as_str().map(String::from)))
+}
+
+/// A folder as `/add-dir` names it: `~` for the home folder, else from the project's folder (not resolved).
+fn expand_dir(path: &str, cwd: &Path) -> Result<PathBuf> {
+    let path = path.trim().trim_matches(['"', '\'']);
+    if path.is_empty() {
+        bail!("which folder? /add-dir PATH");
+    }
+    Ok(match path.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with(['/', '\\'])) {
+        Some(r) => crate::platform::home().context("no home folder")?.join(r.trim_start_matches(['/', '\\'])),
+        None => cwd.join(path),
+    })
+}
+
+/// Folders that are too wide to add, with all below them: the system's own and what holds keys (the home folder's, below).
+const SYSTEM_DIRS: [&str; 26] = ["/system", "/usr", "/bin", "/sbin", "/etc", "/dev", "/proc", "/sys", "/boot", "/lib", "/lib64", "/library",
+    "/applications", "/opt", "/snap", "/root", "/private/etc", "/private/var/db", "/private/var/log", "/var/db", "/var/lib", "/var/log",
+    "c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata"];
+/// Folders too wide to add themselves (the ones in them may be fine: a project on another disk, a temporary folder).
+const WIDE_DIRS: [&str; 10] = ["/private", "/var", "/private/var", "/tmp", "/private/tmp", "/volumes", "/users", "/home", "/mnt", "/media"];
+
+/// A folder `/add-dir` may add, resolved: an existing folder outside the project, and not one that opens the machine or
+/// the user's keys to the agent: /, a drive, the home folder or one that holds it, a system folder, a key store.
+pub fn checked_dir(path: &str, cwd: &Path) -> Result<PathBuf> {
+    let p = expand_dir(path, cwd)?;
+    let p = p.canonicalize().map_err(|_| anyhow::anyhow!("no such folder: {}", p.display()))?;
+    if !p.is_dir() {
+        bail!("not a folder: {}", p.display());
+    }
+    if p.starts_with(cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
+        bail!("{} is in the project already", p.display());
+    }
+    // compared case-blind (macOS and Windows disks), on forward slashes, without Windows' \\?\ prefix
+    let s = p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase();
+    let under = |d: &str| s == d || s.starts_with(&format!("{d}/"));
+    let home = crate::platform::home().and_then(|h| h.canonicalize().ok());
+    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))));
+    if p.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(&p)) || SYSTEM_DIRS.iter().any(|d| under(d)) || WIDE_DIRS.contains(&s.as_str()) || keys {
+        bail!("can't add {}: the home folder, /, system folders and key stores stay out of the agent's reach", p.display());
+    }
+    Ok(p)
 }
 
 /// More than this much instruction text is cut (it is re-sent, cached, on every turn).
@@ -4133,6 +4253,93 @@ mod tests {
         assert_eq!(live.session_id(), Some("proj-1"));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// /add-dir: claude starts again with each added folder as `--add-dir` and resumes the conversation; a resumed one gets
+    /// them back from its recording; a live repo-profile session's prompt has the worktree line, a headless one's not.
+    #[cfg(unix)]
+    #[test]
+    fn added_folders_reach_claude_and_come_back_on_a_resume() {
+        let (mut live, dir) = stub::live("add-dir");
+        live.profile = Profile::Repo;
+        live.resume("proj-1");
+        let base = std::env::temp_dir().join(format!("tazuna-add-dir-out-{}", std::process::id()));
+        let infra = base.join("infra");
+        std::fs::create_dir_all(&infra).unwrap();
+        let real = infra.canonicalize().unwrap();
+        let (_, e) = live.add_dir(&format!("{}/", infra.display()), false).unwrap();
+        assert_eq!((e["type"].as_str(), e["dirs"].clone(), e["cold"].clone()), (Some("harness_dirs"), json!([real]), json!(true)));
+        assert!(live.add_dir(infra.to_str().unwrap(), false).is_err(), "added already");
+        live.send_typed("check the infrastructure repo too").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((stub::flag(&a, "--add-dir"), stub::flag(&a, "--resume").as_deref()), (Some(real.display().to_string()), Some("proj-1")));
+        // (the stand-in writes an argument a line: the prompt's last line is the rule)
+        assert!(a.iter().any(|x| x == WORKTREE_RULE) && a.contains(&"--append-system-prompt".to_string()), "{a:?}");
+        // a resume: restarted (nothing carried), then its recording replayed
+        let mut again = stub::in_dir(&dir, "rec2.jsonl");
+        again.restart(Some("proj-1".into())).unwrap();
+        assert!(again.add_dirs.is_empty());
+        again.heard_before(&e);
+        assert_eq!(again.add_dirs, [real.clone()]);
+        // not while a reply runs; once it ended, taken off by the path as given
+        assert!(live.add_dir(infra.to_str().unwrap(), true).unwrap_err().to_string().starts_with("wait until"));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.0}));
+        live.poll();
+        let (_, e) = live.add_dir(infra.to_str().unwrap(), true).unwrap();
+        assert_eq!(e["dirs"], json!([]));
+        assert!(live.add_dir(infra.to_str().unwrap(), true).is_err(), "not added any more");
+        live.mode = "headless";
+        live.send_typed("again").unwrap();
+        let a = stub::started(&dir);
+        assert!(!a.iter().any(|x| x == "--add-dir" || x.contains("ExitWorktree")), "{a:?}");
+        drop((live, again));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_folder_too_wide_or_inside_the_project_is_not_added() {
+        let cwd = std::env::temp_dir().join(format!("tazuna-add-dir-proj-{}", std::process::id()));
+        std::fs::create_dir_all(cwd.join("sub")).unwrap();
+        let home = crate::platform::home().unwrap();
+        let mut wide = vec!["/".to_string(), "~".into(), "~/".into(), home.display().to_string(), "/usr/bin".into(), "/etc".into()];
+        if cfg!(target_os = "macos") {
+            wide.extend(["/Users".into(), "/System/Library".into(), "/Library".into(), "~/Library".into(), "/private/var".into()]);
+        }
+        if home.join(".ssh").is_dir() {
+            wide.push("~/.ssh".into());
+        }
+        for p in &wide {
+            let e = super::checked_dir(p, &cwd).unwrap_err().to_string();
+            assert!(e.starts_with("can't add ") && e.contains("stay out of the agent's reach"), "{p}: {e}");
+        }
+        assert!(super::checked_dir("sub", &cwd).unwrap_err().to_string().contains("in the project already"));
+        assert!(super::checked_dir(".", &cwd).is_err());
+        assert!(super::checked_dir("no-such-folder", &cwd).unwrap_err().to_string().starts_with("no such folder"));
+        assert!(super::checked_dir("", &cwd).is_err());
+        // a folder beside the project is fine, by a path from it
+        let side = cwd.with_file_name(format!("tazuna-add-dir-side-{}", std::process::id()));
+        std::fs::create_dir_all(&side).unwrap();
+        assert_eq!(super::checked_dir(&format!("../{}", side.file_name().unwrap().to_string_lossy()), &cwd).unwrap(), side.canonicalize().unwrap());
+        std::fs::remove_dir_all(&cwd).ok();
+        std::fs::remove_dir_all(&side).ok();
+    }
+
+    /// claude's state file (a fixture, never the user's): the worktree of the session's `activeWorktreeSession`, under any
+    /// project; none where it lists none for the session; nothing where the file cannot be read.
+    #[test]
+    fn claudes_state_file_says_which_worktree_keeps_a_session() {
+        let f = std::env::temp_dir().join(format!("tazuna-claude-json-{}.json", std::process::id()));
+        std::fs::write(&f, r#"{"numStartups": 3, "projects": {"/w/app": {"allowedTools": [], "activeWorktreeSession": {"originalCwd": "/w/app",
+            "preEnterOriginalCwd": "/w/app", "worktreePath": "/w/app wt", "worktreeName": "fix", "sessionId": "s-1", "enteredExisting": true}},
+            "/w/other": {"allowedTools": []}}}"#).unwrap();
+        assert_eq!(super::claude_worktree(&f, "s-1"), Some(Some("/w/app wt".into())));
+        assert_eq!(super::claude_worktree(&f, "s-2"), Some(None));
+        assert_eq!(super::claude_worktree(&f, ""), None);
+        std::fs::write(&f, "{not json s-1").unwrap();
+        assert_eq!(super::claude_worktree(&f, "s-1"), None);
+        std::fs::remove_file(&f).ok();
+        assert_eq!(super::claude_worktree(&f, "s-1"), None, "no file");
     }
 
     /// A message sent while a handed-over turn runs waits, and goes to the session's own conversation after it.

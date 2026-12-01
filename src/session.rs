@@ -499,6 +499,12 @@ pub struct Session {
     /// of the transcript only once they are sent (`harness_held_start`). They were drawn as sent, amid the reply's retries
     /// (design review 14).
     pub queued: std::collections::VecDeque<String>,
+    /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
+    /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
+    /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
+    pub worktree: Option<String>,
+    /// The folders added to the conversation (`/add-dir`, the desktop's Add folder…), as live.rs keeps them.
+    pub add_dirs: Vec<String>,
     /// The wall clock (Unix ms) at the session's 0 ms, as of the last call's start or retry: the window's countdown to the
     /// next try, and the times of the call in flight (`live_view`).
     epoch_ms: f64,
@@ -570,7 +576,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 30] = ["agent", "good", "bad", "boss", "changelog", "chat", "create", "data", "diff", "effort", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 31] = ["add-dir", "agent", "good", "bad", "boss", "changelog", "chat", "create", "data", "diff", "effort", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -645,6 +651,8 @@ impl Session {
             asking_since: None,
             asked_ms: 0.0,
             queued: Default::default(),
+            worktree: None,
+            add_dirs: Vec::new(),
             epoch_ms: 0.0,
             verify_cancelled: false,
             new_blocks: 1,
@@ -653,7 +661,7 @@ impl Session {
             profile: String::new(),
             lane: Value::Null,
             mode: "auto".into(),
-            commands: vec!["agent".into(), "bad".into(), "boss".into(), "changelog".into(), "chat".into(), "create".into(), "data".into(), "diff".into(), "effort".into(), "explorer".into(), "good".into(), "hook".into(), "jira".into(), "keys".into(), "login".into(), "loop".into(), "mcp".into(), "model".into(), "new".into(), "preset".into(), "profile".into(), "resume".into(), "review".into(), "route".into(), "rewind".into(), "update".into(), "usage".into(), "verify".into(), "vim".into()],
+            commands: vec!["add-dir".into(), "agent".into(), "bad".into(), "boss".into(), "changelog".into(), "chat".into(), "create".into(), "data".into(), "diff".into(), "effort".into(), "explorer".into(), "good".into(), "hook".into(), "jira".into(), "keys".into(), "login".into(), "loop".into(), "mcp".into(), "model".into(), "new".into(), "preset".into(), "profile".into(), "resume".into(), "review".into(), "route".into(), "rewind".into(), "update".into(), "usage".into(), "verify".into(), "vim".into()],
             todos: Vec::new(),
             changes: Vec::new(),
             rejected: Vec::new(),
@@ -906,7 +914,8 @@ impl Session {
             // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs, since when (Unix ms)
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
             "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
-            "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>()})
+            "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>(),
+            "worktree_isolated": self.worktree.as_ref().map(|p| json!({"path": p})), "add_dirs": self.add_dirs})
     }
 
     /// The call in flight, for the window's live numbers (desktop/DESIGN.md, Motion): the agent's, else a router chat
@@ -1347,7 +1356,16 @@ impl Session {
                 self.claude_billed = self.model.starts_with("claude-") && self.price_m.is_none() && !plan;
                 self.plan_route = e["plan"] == true;
                 self.provider = e["provider"].as_str().map(String::from).or_else(|| payer.filter(|_| self.claude_billed).map(String::from));
-                self.cwd = s(&e["cwd"]);
+                // claude reports another folder than the worktree it was in: it left it
+                let cwd = s(&e["cwd"]);
+                if !self.cwd.is_empty() && cwd != self.cwd && self.worktree.as_ref().is_some_and(|w| !std::path::Path::new(&cwd).starts_with(w)) {
+                    self.worktree = None;
+                }
+                self.cwd = cwd;
+                // what ~/.claude.json says (live.rs): a path, or null where it lists no worktree for this session
+                if let Some(w) = e.get("tazuna_worktree") {
+                    self.worktree = w.as_str().map(String::from);
+                }
                 let mut cmds: Vec<String> = e["slash_commands"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
                 cmds.extend(OWN_COMMANDS.map(String::from));
                 cmds.sort();
@@ -1649,6 +1667,11 @@ impl Session {
             }
             // tazuna's own line (a hook that failed, a setting saved): beside the run, which goes on. `ended`: a message on
             // screen that could not start, so nothing runs for it
+            // the conversation's added folders as they are now (live.rs add_dir), with its line
+            (Some("harness_dirs"), _) => {
+                self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
+                self.push_aside(Block::Notice { text: s(&e["text"]), error: false, ended: false });
+            }
             (Some("harness_info"), _) => {
                 self.push_aside(Block::Notice { text: s(&e["text"]), error: e["error"] == true, ended: e["ended"] == true });
                 if e["ended"] == true {
@@ -1857,9 +1880,20 @@ impl Session {
                         // text alone ("[exit 1]", which every provider's model reads the same), and the step was ticked
                         // green (design review, 2026-11-19)
                         t.error = error || (t.name.to_lowercase().ends_with("bash") && exit_line(&text).is_some());
+                        // claude's worktree isolation: entered, something outside it refused, or left
+                        let wt = match t.name.as_str() {
+                            "ExitWorktree" if !error => Some(None),
+                            "EnterWorktree" if !error => isolated_in(&text).or_else(|| t.input["path"].as_str().map(String::from)).map(Some),
+                            // refusals only: a file read that quotes the words is no refusal
+                            _ if error => isolated_in(&text).map(Some),
+                            _ => None,
+                        };
                         t.result = Some(text);
                         t.done_ms = Some(at_ms);
                         self.finished_tools += 1;
+                        if let Some(w) = wt {
+                            self.worktree = w;
+                        }
                     }
                 }
                 self.activity = Activity::Waiting;
@@ -2300,6 +2334,16 @@ pub fn failure_reason(result: &str) -> String {
 }
 
 /// What a refused model call that is tried again says: the usual refusals in words, else the provider's own.
+/// The worktree claude keeps the session in, from a refusal ("This session is isolated in the worktree <path>, but this
+/// command …", "… <path>. Edit the worktree copy …") or EnterWorktree's result ("Entered worktree at “<path>” on …").
+fn isolated_in(text: &str) -> Option<String> {
+    if let Some((_, rest)) = text.split_once("is isolated in the worktree ") {
+        let end = [", but ", ". "].iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+        return Some(rest[..end].trim().trim_end_matches('.').to_string()).filter(|p| !p.is_empty());
+    }
+    text.strip_prefix("Entered worktree at “")?.split_once('”').map(|(p, _)| p.to_string())
+}
+
 fn retry_words(why: &str) -> String {
     let status = why.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
     match status {
@@ -3850,5 +3894,44 @@ mod tests {
         assert_eq!(text(&s), [""]);
         reply(&mut s, "and this one?", Some(crate::live::HANDOFF_SENT), "[[agent]] is a marker; here is the answer.");
         assert_eq!(text(&s), ["", "[[agent]] is a marker; here is the answer."]);
+    }
+
+    #[test]
+    fn claude_keeping_the_session_in_a_worktree_shows_until_it_leaves() {
+        let mut s = Session::new("", "high");
+        let call = |s: &mut Session, id: &str, name: &str, input: Value, result: &str, error: bool| {
+            s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}), 1.0);
+            s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": result, "is_error": error}]}}), 2.0);
+        };
+        let wt = |s: &Session| s.view()["worktree_isolated"]["path"].as_str().map(String::from);
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "session_id": "a", "cwd": "/w/app"}), 0.0);
+        assert_eq!(wt(&s), None);
+        // a file that quotes the words is no refusal
+        call(&mut s, "r", "Read", json!({"file_path": "x.rs"}), "This session is isolated in the worktree /nowhere, but…", false);
+        assert_eq!(wt(&s), None);
+        call(&mut s, "b", "Bash", json!({"command": "git -C ../infra status"}), "This session is isolated in the worktree /w/my wt, but this command names git in a form too complex to verify that it stays inside the worktree. Refusing to run it.", true);
+        assert_eq!(wt(&s).as_deref(), Some("/w/my wt"), "the path with its space");
+        call(&mut s, "e", "Edit", json!({}), "<tool_use_error>This session is isolated in the worktree /w/other. Edit the worktree copy of this file instead of the shared-checkout path.</tool_use_error>", true);
+        assert_eq!(wt(&s).as_deref(), Some("/w/other"));
+        call(&mut s, "x", "ExitWorktree", json!({"action": "keep"}), "Exited the worktree; back in /w/app.", false);
+        assert_eq!(wt(&s), None, "ExitWorktree left it");
+        call(&mut s, "n", "EnterWorktree", json!({"path": "/w/wt"}), "Entered worktree at “/w/wt” on branch “fix”. The session is now working in the worktree.", false);
+        assert_eq!(wt(&s).as_deref(), Some("/w/wt"));
+        // the next turn's init in the worktree keeps it; one back in another folder has left it
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "session_id": "a", "cwd": "/w/wt"}), 3.0);
+        assert_eq!(wt(&s).as_deref(), Some("/w/wt"));
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "session_id": "a", "cwd": "/w/app"}), 4.0);
+        assert_eq!(wt(&s), None);
+        // ~/.claude.json as live.rs read it: a path sets it, null clears it, nothing read leaves it as it was
+        s.apply(&json!({"type": "system", "subtype": "init", "session_id": "a", "cwd": "/w/app", "tazuna_worktree": "/w/wt2"}), 5.0);
+        assert_eq!(wt(&s).as_deref(), Some("/w/wt2"));
+        s.apply(&json!({"type": "system", "subtype": "init", "session_id": "a", "cwd": "/w/app"}), 6.0);
+        assert_eq!(wt(&s).as_deref(), Some("/w/wt2"));
+        s.apply(&json!({"type": "system", "subtype": "init", "session_id": "a", "cwd": "/w/app", "tazuna_worktree": null}), 7.0);
+        assert_eq!(wt(&s), None);
+        // the added folders, as the core keeps them, with the line
+        s.apply(&json!({"type": "harness_dirs", "dirs": ["/w/infra"], "text": "folder added: /w/infra"}), 8.0);
+        assert_eq!(s.view()["add_dirs"], json!(["/w/infra"]));
+        assert!(matches!(s.blocks.last(), Some(Block::Notice { text, .. }) if text == "folder added: /w/infra"));
     }
 }

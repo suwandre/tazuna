@@ -9,7 +9,7 @@
 //! first (security reviews, 2026-11-17). macOS only (sandbox-exec, a Seatbelt profile); elsewhere the user answers as
 //! before (a Linux sandbox was dropped untested, with known gaps: bubblewrap cannot cover a path that does not exist).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A shell word: single-quoted.
 fn q(s: &str) -> String {
@@ -17,7 +17,7 @@ fn q(s: &str) -> String {
 }
 
 /// Under the home folder: what holds keys and logins.
-const CREDENTIALS: [&str; 16] = [".ssh", ".aws", ".gnupg", ".config/tazuna", ".netrc", ".config/gh", ".kube", ".docker", ".npmrc",
+pub(crate) const CREDENTIALS: [&str; 16] = [".ssh", ".aws", ".gnupg", ".config/tazuna", ".netrc", ".config/gh", ".kube", ".docker", ".npmrc",
     ".git-credentials", ".pypirc", ".cargo/credentials.toml", ".config/gcloud", ".azure", ".claude.json", "Library/Keychains"];
 
 /// In the project, at any depth: what git, claude, tazuna, the shell, mise and asdf or an editor later run outside the
@@ -49,30 +49,36 @@ fn lit(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The macOS profile for a project in `cwd` (resolved: /tmp is /private/tmp to the kernel).
-fn profile(cwd: &Path, home: &Path) -> String {
+/// The macOS profile for a project in `roots[0]` and the folders added to its conversation after it (resolved: /tmp is
+/// /private/tmp to the kernel): each writable, RUN_LATER denied in each.
+fn profile(roots: &[PathBuf], home: &Path) -> String {
     let h = |p: &str| lit(&home.join(p).to_string_lossy());
     let names: Vec<String> = RUN_LATER.iter().map(|n| re(n)).chain([MISE_TOML.to_string()]).collect();
-    let later = format!("(regex #\"^{}/(.*/)?({})(/|$)\")", re(&cwd.to_string_lossy()), names.join("|"));
+    // a regex of its own for each: one for two roots outgrew what sandbox-exec reads ("Error reading string")
+    let later: Vec<String> = roots.iter().map(|r| format!("(regex #\"^{}/(.*/)?({})(/|$)\")", re(&r.to_string_lossy()), names.join("|"))).collect();
+    let later = later.join(" ");
     let secret: Vec<String> = CREDENTIALS.iter().map(|p| format!("(subpath {})", h(p))).collect();
+    let writable: Vec<String> = roots.iter().map(|r| format!("(subpath {})", lit(&r.to_string_lossy()))).collect();
     format!(
         "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n\
-         (allow file-write* (subpath {}) (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/dev\") (subpath {}) (subpath {}))\n\
+         (allow file-write* {} (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/dev\") (subpath {}) (subpath {}))\n\
          (deny file-write* {})\n(deny file-read* {})\n\
          (deny mach-lookup)\n(allow mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\"))\n\
          (deny process-exec (literal \"/usr/bin/security\") (literal \"/bin/launchctl\") (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\"))\n",
-        lit(&cwd.to_string_lossy()), h("Library/Caches"), h(".cache"), later, secret.join(" ")
+        writable.join(" "), h("Library/Caches"), h(".cache"), later, secret.join(" ")
     )
 }
 
-/// `command` as a shell command line that runs it in the sandbox for the project in `cwd`; None where there is no
-/// sandbox (anywhere but macOS).
-pub fn wrap(command: &str, cwd: &Path) -> Option<String> {
-    // a quote cannot go into the profile's regex literal: no sandbox for such a folder
-    let cwd = cwd.canonicalize().ok().filter(|c| !c.to_string_lossy().contains('"'))?;
+/// `command` as a shell command line that runs it in the sandbox for the project in `cwd` and the conversation's added
+/// folders (`added`, live.rs add_dir); None where there is no sandbox (anywhere but macOS).
+pub fn wrap(command: &str, cwd: &Path, added: &[PathBuf]) -> Option<String> {
+    // a quote cannot go into the profile's regex literal: no sandbox for such a project, and such an added folder stays
+    // unwritable
+    let ok = |p: &Path| p.canonicalize().ok().filter(|c| !c.to_string_lossy().contains('"'));
+    let roots: Vec<PathBuf> = std::iter::once(ok(cwd)?).chain(added.iter().filter_map(|a| ok(a))).collect();
     let home = crate::platform::home()?;
     if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
-        return Some(format!("/usr/bin/sandbox-exec -p {} /bin/bash -c {}", q(&profile(&cwd, &home)), q(&scrubbed(command))));
+        return Some(format!("/usr/bin/sandbox-exec -p {} /bin/bash -c {}", q(&profile(&roots, &home)), q(&scrubbed(command))));
     }
     None
 }
@@ -82,13 +88,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_profile_opens_each_added_folder_with_its_run_later_names_closed() {
+        let p = profile(&[PathBuf::from("/w/app"), PathBuf::from("/w/infra")], Path::new("/h"));
+        assert!(p.contains("(allow file-write* (subpath \"/w/app\") (subpath \"/w/infra\") "), "{p}");
+        assert!(p.contains(&format!("(regex #\"^{}/(.*/)?(", re("/w/app"))) && p.contains(&format!(") (regex #\"^{}/(.*/)?(", re("/w/infra"))), "{p}");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_added_folder_is_writable_in_the_sandbox_but_not_what_runs_later_in_it() {
+        let (home, pid) = (crate::platform::home().unwrap(), std::process::id());
+        let dir = std::env::temp_dir().join(format!("tazuna-sbx-proj-{pid}"));
+        // under home, where nothing else is writable (the temporary folders are, everywhere)
+        let (added, other) = (home.join(format!(".tazuna-sbx-added-{pid}")), home.join(format!(".tazuna-sbx-other-{pid}")));
+        for d in [&dir, &added.join(".git/hooks"), &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let run = |cmd: &str| std::process::Command::new("/bin/sh").arg("-c").arg(wrap(cmd, &dir, std::slice::from_ref(&added)).unwrap()).current_dir(&dir).output().unwrap();
+        let o = run(&format!("echo x > '{}/a.txt'", added.display()));
+        assert!(o.status.success() && added.join("a.txt").exists(), "the added folder is writable: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(!run(&format!("echo x > '{}/a.txt'", other.display())).status.success() && !other.join("a.txt").exists(), "another one is not");
+        assert!(!run(&format!("echo x > '{}/.git/hooks/pre-commit'", added.display())).status.success() && !added.join(".git/hooks/pre-commit").exists(), "no git hook there");
+        assert!(!run(&format!("mkdir -p '{}/sub/.vscode'", added.display())).status.success(), "nor editor tasks at any depth");
+        for d in [&dir, &added, &other] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     fn a_sandboxed_command_writes_in_the_project_only_and_reaches_no_network() {
         let dir = std::env::temp_dir().join(format!("tazuna-sbx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let home = crate::platform::home().unwrap();
         let outside = home.join(format!(".tazuna-sbx-test-{}", std::process::id()));
-        let run = |cmd: &str| std::process::Command::new("/bin/sh").arg("-c").arg(wrap(cmd, &dir).unwrap()).current_dir(&dir).output().unwrap();
+        let run = |cmd: &str| std::process::Command::new("/bin/sh").arg("-c").arg(wrap(cmd, &dir, &[]).unwrap()).current_dir(&dir).output().unwrap();
         assert!(run(r#"echo "it's here" > inside.txt"#).status.success() && dir.join("inside.txt").exists(), "a quote in the command survives");
         assert!(!run(&format!("echo no > {}", outside.display())).status.success() && !outside.exists(), "nothing written outside");
         assert!(!run("curl -sS -m 5 https://example.com -o /dev/null").status.success(), "no network");
@@ -114,7 +148,7 @@ mod tests {
         assert!(run("git status --short").status.success(), "reading the repository works");
         assert!(!run("echo a > a.txt && git add a.txt").status.success(), "writing it does not: the user answers git add and commit");
         // no secrets in the environment, no keychain, no unix sockets
-        let env = std::process::Command::new("/bin/sh").arg("-c").arg(wrap("printenv MY_TOKEN; printenv github_token; printenv PATH >/dev/null && echo path-kept", &dir).unwrap())
+        let env = std::process::Command::new("/bin/sh").arg("-c").arg(wrap("printenv MY_TOKEN; printenv github_token; printenv PATH >/dev/null && echo path-kept", &dir, &[]).unwrap())
             .env("MY_TOKEN", "s3cret").env("github_token", "s3cret").current_dir(&dir).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&env.stdout).trim(), "path-kept", "secret-looking variables unset, others kept");
         assert!(!run("ls ~/Library/Keychains").status.success(), "no keychain files");

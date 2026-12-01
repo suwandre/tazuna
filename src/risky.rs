@@ -18,8 +18,8 @@ use std::path::{Component, Path, PathBuf};
 /// Why `command`, run in `project` by a shell that is in `start` (None: somewhere unknown), asks first in auto ("rm
 /// outside the project: ~/x"; None: it runs without a question), and where the line leaves that shell: the lean bash
 /// keeps its folder from one call to the next (mcp.rs), so `cd ..` and then `rm -rf sibling` is two calls.
-pub fn scan(command: &str, project: &Path, start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
-    let mut cx = Cx { project, dir: start.map(Path::to_path_buf), vars: HashMap::new() };
+pub fn scan(command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
+    let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new() };
     let why = cx.line(command);
     (why, cx.dir)
 }
@@ -179,6 +179,8 @@ const RM: [&str; 3] = ["rm", "rmdir", "unlink"];
 /// tell).
 struct Cx<'a> {
     project: &'a Path,
+    /// the folders added to the conversation (live.rs add_dir): inside, as the project is
+    added: &'a [PathBuf],
     dir: Option<PathBuf>,
     vars: HashMap<String, Option<PathBuf>>,
 }
@@ -186,7 +188,7 @@ struct Cx<'a> {
 impl Cx<'_> {
     /// A subshell (`sh -c`, `$(...)`): it starts here, and its `cd` and variables stay its own.
     fn sub(&self) -> Cx<'_> {
-        Cx { project: self.project, dir: self.dir.clone(), vars: self.vars.clone() }
+        Cx { project: self.project, added: self.added, dir: self.dir.clone(), vars: self.vars.clone() }
     }
 
     fn line(&mut self, line: &str) -> Option<String> {
@@ -369,11 +371,13 @@ impl Cx<'_> {
         Some(out)
     }
 
-    /// Under the project or a temporary folder. The folder itself counts as outside for a removal (`rm -rf .` from above
-    /// is the whole project) and for a temporary folder; `chmod -R u+w .` in the project is inside.
+    /// Under the project, a folder added to the conversation or a temporary folder. The folder itself counts as outside
+    /// for a removal (`rm -rf .` from above is the whole project) and for a temporary folder; `chmod -R u+w .` in the
+    /// project is inside.
     fn inside(&self, p: Option<&Path>, removal: bool) -> bool {
         let Some(p) = p else { return false };
-        let project = [self.project.to_path_buf(), self.project.canonicalize().unwrap_or_default()];
+        let project: Vec<PathBuf> = std::iter::once(self.project).chain(self.added.iter().map(PathBuf::as_path))
+            .flat_map(|r| [r.to_path_buf(), r.canonicalize().unwrap_or_default()]).collect();
         let tmp = std::env::temp_dir();
         let temps = [tmp.canonicalize().unwrap_or_default(), tmp, "/tmp".into(), "/private/tmp".into(), "/var/folders".into(), "/private/var/folders".into()];
         let under = |r: &PathBuf, itself: bool| !r.as_os_str().is_empty() && p.starts_with(r) && (itself || p != r);
@@ -387,7 +391,7 @@ mod tests {
     use std::path::Path;
 
     fn risky(command: &str, project: &Path) -> Option<String> {
-        scan(command, project, Some(project)).0
+        scan(command, project, &[], Some(project)).0
     }
 
     #[test]
@@ -493,8 +497,8 @@ mod tests {
     fn odd_lines_do_not_panic() {
         for c in ["$(", "`", "<<", "cat <<", "a\\", "'", "\"$(", "${", "$", "rm $", "rm ${X", "for", "for x in", "cd", "git", "git -C",
             "sh -c", "find", "x=", "|", "| xargs rm", "((", "))", "<<EOF\n", "echo \"\\", "$(echo `", "rm \u{e9}$\u{e9}", "{ }", "if"] {
-            let _ = scan(c, Path::new("/p"), None);
-            let _ = scan(c, Path::new("/p"), Some(Path::new("/p")));
+            let _ = scan(c, Path::new("/p"), &[], None);
+            let _ = scan(c, Path::new("/p"), &[], Some(Path::new("/p")));
         }
     }
 
@@ -502,11 +506,21 @@ mod tests {
     #[test]
     fn a_cd_carries_to_the_next_call() {
         let cwd = Path::new("/work/proj");
-        let (why, at) = scan("cd .. && ls", cwd, Some(cwd));
+        let (why, at) = scan("cd .. && ls", cwd, &[], Some(cwd));
         assert_eq!((why, at.as_deref()), (None, Some(Path::new("/work"))));
-        assert!(scan("rm -rf proj-backup", cwd, at.as_deref()).0.is_some(), "the shell is in /work now");
-        assert!(scan("rm -rf build", cwd, None).0.is_some(), "a shell somewhere unknown: a relative path asks");
-        let (_, back) = scan("cd /work/proj/sub", cwd, None);
-        assert!(scan("rm -rf build", cwd, back.as_deref()).0.is_none());
+        assert!(scan("rm -rf proj-backup", cwd, &[], at.as_deref()).0.is_some(), "the shell is in /work now");
+        assert!(scan("rm -rf build", cwd, &[], None).0.is_some(), "a shell somewhere unknown: a relative path asks");
+        let (_, back) = scan("cd /work/proj/sub", cwd, &[], None);
+        assert!(scan("rm -rf build", cwd, &[], back.as_deref()).0.is_none());
+    }
+
+    /// A folder added to the conversation (/add-dir) is inside, as the project is: its own removal still asks.
+    #[test]
+    fn an_added_folder_counts_as_the_project() {
+        let (cwd, added) = (Path::new("/work/proj"), [std::path::PathBuf::from("/work/infra")]);
+        assert!(scan("rm -rf /work/infra/build", cwd, &[], Some(cwd)).0.is_some());
+        assert_eq!(scan("rm -rf /work/infra/build && cd ../infra && rm -rf dist", cwd, &added, Some(cwd)).0, None);
+        assert!(scan("rm -rf /work/infra", cwd, &added, Some(cwd)).0.is_some(), "the folder itself");
+        assert!(scan("rm -rf /work/other", cwd, &added, Some(cwd)).0.is_some());
     }
 }

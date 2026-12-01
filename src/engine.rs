@@ -2039,6 +2039,11 @@ fn explore_tools() -> Vec<Value> {
     ]
 }
 
+/// The folders added to the conversation (live.rs add_dir sets TAZUNA_ADD_DIRS): inside the project for `permit`.
+fn added_dirs() -> Vec<std::path::PathBuf> {
+    std::env::var_os("TAZUNA_ADD_DIRS").map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect()).unwrap_or_default()
+}
+
 /// A path the explorer may look at: inside the working directory (no `..` out of it, no absolute path elsewhere).
 fn inside(cwd: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
     let root = cwd.canonicalize().ok()?;
@@ -2050,9 +2055,11 @@ fn inside(cwd: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
 /// the project `root`, symlinks and `..` resolved, and away from what runs commands later: a repository's .git (its hooks
 /// and config) and the hidden files of the user's home (shell profiles, ~/.config/tazuna/hooks.json). A write there would
 /// be a command nobody approved, and a page or file the agent read can ask for one (security review, 2026-11-23).
-fn edits_freely(root: &std::path::Path, cwd: &std::path::Path, path: &str) -> bool {
-    let (Ok(root), Some(p)) = (root.canonicalize(), (!path.is_empty()).then(|| canonical_target(&cwd.join(path))).flatten()) else { return false };
-    let Ok(rel) = p.strip_prefix(&root) else { return false };
+/// The folders added to the conversation (`added`, live.rs add_dir) count as the project, with the same protections.
+fn edits_freely(root: &std::path::Path, added: &[std::path::PathBuf], cwd: &std::path::Path, path: &str) -> bool {
+    let Some(p) = (!path.is_empty()).then(|| canonical_target(&cwd.join(path))).flatten() else { return false };
+    let roots: Vec<std::path::PathBuf> = std::iter::once(root).chain(added.iter().map(|a| a.as_path())).filter_map(|r| r.canonicalize().ok()).collect();
+    let Some(rel) = roots.iter().find_map(|r| p.strip_prefix(r).ok()) else { return false };
     // Windows drops trailing dots and spaces from a name: `.git.` is .git there
     let named = |c: std::path::Component, n: &str| c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case(n);
     if rel.components().any(|c| named(c, ".git")) {
@@ -2279,11 +2286,12 @@ impl Loop {
         // auto asks before the destructive commands alone (risky.rs), read from where bash is now (a `cd` sticks), and
         // runs everything else as full does
         // edits mode writes without a question inside the project only (`edits_freely`); elsewhere it asks, once
+        let added = added_dirs();
         let outside = self.mode == "acceptEdits" && matches!(tool, "write" | "edit")
-            && !edits_freely(self.server.root(), self.server.cwd(), input["path"].as_str().unwrap_or_default());
+            && !edits_freely(self.server.root(), &added, self.server.cwd(), input["path"].as_str().unwrap_or_default());
         let ask = from_text || outside || asks(&self.mode, tool)
             || (self.mode == "auto" && tool == "bash" && crate::risky::scan(input["command"].as_str().unwrap_or_default(),
-                &std::env::current_dir().unwrap_or_default(), Some(self.server.cwd())).0.is_some())
+                &std::env::current_dir().unwrap_or_default(), &added, Some(self.server.cwd())).0.is_some())
             || (matches!(self.mode.as_str(), "default" | "acceptEdits" | "plan") && tool == "mcp" && self.hub.as_ref().is_some_and(|h| !h.reads_only(input)));
         // an MCP tool can write (a comment, a ticket moved) where the service allows it: it asks where commands ask,
         // except for reading a tool's description
@@ -5311,8 +5319,12 @@ session: "s".into(),
         // a `cd` moves where relative paths land, not the project
         let mut l = asking_loop("acceptEdits", &dir, Rc::new(RefCell::new(vec![])), None);
         l.server.call(&json!({"name": "bash", "arguments": {"command": "cd .."}})).unwrap();
-        assert!(!super::edits_freely(l.server.root(), l.server.cwd(), "away/x"));
-        assert!(super::edits_freely(l.server.root(), l.server.cwd(), "proj/ok.txt"));
+        assert!(!super::edits_freely(l.server.root(), &[], l.server.cwd(), "away/x"));
+        assert!(super::edits_freely(l.server.root(), &[], l.server.cwd(), "proj/ok.txt"));
+        // a folder added to the conversation (/add-dir) is the project too, with its .git still asking
+        assert!(super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.cwd(), "away/x"));
+        std::fs::create_dir_all(away.join(".git")).unwrap();
+        assert!(!super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.cwd(), "away/.git/config"));
         // the other modes: unchanged
         assert!(super::asks("default", "write") && !super::asks("bypassPermissions", "write"));
         std::fs::remove_dir_all(&base).unwrap();

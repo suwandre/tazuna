@@ -302,6 +302,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-01: work across repositories from one conversation (the user: the agent, on Claude, told them to open a session
+  in the infrastructure repo and paste a prompt there; claude itself had isolated the session in a worktree). Three
+  pieces, approved: a prompt line on the Claude path (live repo profile, ~42 tokens) to offer ExitWorktree (keep) instead;
+  the isolation shown, with Leave isolation as a message to the agent; folders added per conversation (`/add-dir`, Add
+  folder…: claude's --add-dir, inside the project for the own loop's checks and the review sandbox, kept on resume).
+  Claude Code's host worktree variables are left alone.
 - 2026-12-01: Devin joins the identity logins (the user), opt-in behind a warning like Copilot, Gemini CLI, Antigravity
   and SuperGrok; 2026-11-22 had skipped it for its own wire protocol, now built (devin.rs: Connect and protobuf on
   Codeium's server as the Devin CLI, layouts from omp, MIT). The sign-in is Windsurf's own in the browser for a key tazuna

@@ -534,6 +534,7 @@ pub const CLAUDE_COMMON: [&str; 10] = ["agents", "clear", "compact", "config", "
 /// commands or skills from the repo or the user.
 pub fn describe(cmd: &str) -> &'static str {
     match cmd {
+        "add-dir" => "Another folder the agent may work in (remove, or none to list)",
         "agent" => "Send to the coding agent, past the chat router",
         "good" | "bad" => "Rate the last run (kept on this machine)",
         "boss" => "A lead model directs Haiku workers (on, off, or a model)",

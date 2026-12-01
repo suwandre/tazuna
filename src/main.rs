@@ -1079,7 +1079,7 @@ fn review_pending(live: &live::Live, s: &mut Session, reviewing: &mut Option<Str
     let command = req["request"]["input"]["command"].as_str().unwrap_or_default().to_string();
     let cwd = std::env::current_dir().unwrap_or_default();
     let is_command = matches!(tool, "Bash" | "bash" | "mcp__lean__bash") && req["request"]["from_text"] != true && !command.trim().is_empty();
-    let Some(wrapped) = is_command.then(|| sandbox::wrap(&command, &cwd)).flatten() else {
+    let Some(wrapped) = is_command.then(|| sandbox::wrap(&command, &cwd, &live.add_dirs)).flatten() else {
         let why = if is_command { "no sandbox on this system" } else { "it reviews commands only" };
         s.apply(&json!({"type": "harness_info", "text": format!("review: this one is yours to answer ({why})")}), live.elapsed_ms());
         return;
@@ -1737,7 +1737,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 56] = ["send", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
+        const OPS: [&str; 57] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -1897,6 +1897,11 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                         }
                         Some("interrupt") => chats.interrupt(&mut live, &mut s),
+                        // the folder menu's Add folder… and its folders' removal (the terminal's /add-dir)
+                        Some("add_dir") => match live.add_dir(cmd["path"].as_str().unwrap_or_default(), cmd["remove"] == true) {
+                            Ok((t, e)) => s.apply(&e, t),
+                            Err(e) => info(&mut s, format!("{e:#}")),
+                        },
                         // the error card's Retry: the last message again, not a second copy of it (C11)
                         Some("retry") => app_retry(&mut live, &mut s, &mut turn, &cwd, chat_last.clone(), &tx, &mut chats),
                         Some("new") => {
@@ -4297,7 +4302,13 @@ fn run_live(
         let dt = last.elapsed();
         last = Instant::now();
         for (t, e) in live.poll() {
+            let isolated = s.worktree.is_some();
             s.apply(&e, t);
+            // claude keeps the session in a worktree (session.rs): said once, with the way out (the window has a badge)
+            if !isolated && let Some(w) = s.worktree.clone() {
+                let text = format!("claude keeps this session in the worktree {w}: git and edits outside it are refused. Say \"leave the worktree\" to work elsewhere (the worktree stays).");
+                s.apply(&json!({"type": "harness_info", "text": text}), t);
+            }
             // a queued message the stop gave back (live.rs stop): into the box, after what is typed there
             if e["type"] == "harness_unqueued" && let Some(text) = e["draft"].as_str().or(e["text"].as_str()) {
                 ed.set(if ed.text.is_empty() { text.to_string() } else { format!("{}\n{text}", ed.text) });
@@ -5470,6 +5481,32 @@ fn run_live(
                             s.apply(&e, t);
                         }
                         Err(err) => s.apply(&json!({"type": "harness_info", "text": format!("{err:#}")}), at),
+                    }
+                    continue;
+                }
+                // /add-dir PATH: another folder for the rest of the conversation (claude's --add-dir; the own loop counts it as
+                // the project); /add-dir alone lists them, /add-dir remove PATH takes one off
+                if text == "/add-dir" || text.starts_with("/add-dir ") {
+                    let arg = text["/add-dir".len()..].trim();
+                    let r = match arg.strip_prefix("remove ") {
+                        Some(p) => live.add_dir(p, true),
+                        None if !arg.is_empty() => live.add_dir(arg, false),
+                        None => {
+                            let dirs: Vec<String> = live.add_dirs.iter().map(|d| d.display().to_string()).collect();
+                            let text = if dirs.is_empty() { "no folders added: /add-dir PATH adds one".to_string() }
+                                else { format!("added folders: {}. /add-dir remove PATH takes one off", dirs.join(", ")) };
+                            s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
+                            continue;
+                        }
+                    };
+                    match r {
+                        Ok((t, e)) => {
+                            s.apply(&e, t);
+                            if let Some(r) = rebuild_text(&s).filter(|_| live.provider.is_none()) {
+                                s.apply(&json!({"type": "harness_info", "text": format!("Claude restarts with it, so {r}")}), live.elapsed_ms());
+                            }
+                        }
+                        Err(err) => s.apply(&json!({"type": "harness_info", "text": format!("{err:#}")}), live.elapsed_ms()),
                     }
                     continue;
                 }

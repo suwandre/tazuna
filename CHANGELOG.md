@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- When Claude keeps a session in a worktree and refuses git or edits outside it, the agent offers to leave the isolation
+  (ExitWorktree, keep) instead of asking you to open another session and paste a prompt there. Prompt: one line appended
+  to claude's prompt in live repo-profile sessions, about +42 input tokens a request (194 characters, estimated; cached);
+  headless and benchmark runs, the lean profiles and the own loop unchanged.
+- The isolation shows: the desktop's header says "Worktree only" by the folder, its menu names the worktree and has Leave
+  isolation (a message asking Claude to leave it; the worktree stays); the terminal says it once. Read from claude's
+  refusals, EnterWorktree and ExitWorktree, and the session's entry in ~/.claude.json (read only).
+- Folders added to a conversation: /add-dir PATH in the terminal (/add-dir lists them, /add-dir remove PATH takes one off)
+  and Add folder… in the desktop's folder menu, which lists them, each with its ×. Claude starts again with --add-dir for
+  each and the conversation goes on (its cache is written once more); a resumed conversation keeps them; the own loop
+  counts them as the project in auto's and edits' checks; the review sandbox may write in them, with .git and the other
+  files that run later still closed. The home folder, /, system folders and key stores are refused.
+
 ## 0.1.248 (2026-12-01): Devin as a sign-in for the own loop, opt-in behind its warning
 
 - Devin as a sign-in for the own loop, opt-in behind its warning (it signs in as the Devin CLI; Cognition may suspend the
