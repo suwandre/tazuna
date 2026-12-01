@@ -833,6 +833,12 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.160 (with tazuna 0.1.252):
+- Devin signs in with the official Devin CLI (its stored key, read each time; `devin auth login` if there is none); the
+  Windsurf browser sign-in is a separate row for Windsurf (Enterprise) accounts.
+- Calls on a Mistral Vibe key are billed to the Vibe allowance again (since 2026-12-01 Mistral billed third-party calls to
+  the free API allowance); Mistral Vibe's sign-in row says so.
+
 0.1.159 (with tazuna 0.1.250):
 - Models on Mistral keep thinking through a long run (their reasoning goes back with the history); GLM-5.3 Flash scored a
   judge point higher with a third fewer calls.
