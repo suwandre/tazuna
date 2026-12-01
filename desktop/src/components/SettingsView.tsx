@@ -231,6 +231,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           <button disabled={busy(p)} onClick={() => { setSigning((all) => ({ ...all, [p.name]: { provider: p.name, text: "Signing out…" } })); core.signOut(p.name).catch(() => {}); }}
             data-sign-in={p.name} className={button}>Sign out</button>
         </>
+        // Devin's `devin auth login` under way: it can be stopped
+        : busy(p) && p.sign_in === "devin" ? <button onClick={() => core.signInCancel(p.name).catch(() => {})} className={quietButton}>Cancel</button>
         // OpenAI's wording for its sign-in button; a warning to confirm first where the sign-in sends another app's identity
         : <button disabled={busy(p)} onClick={() => (p.warn && !p.confirmed ? setConfirming(p.name) : signIn(p))} data-sign-in={p.name}
           className={button}>{p.sign_in === "chatgpt" ? "Continue with ChatGPT" : "Sign in"}</button>}

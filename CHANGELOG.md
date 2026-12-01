@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Devin signs in with the official Devin CLI (the user's call): the `windsurf_api_key` that `devin auth login` stored in
+  the CLI's credentials.toml, read at each use and never copied, so a login or logout in the CLI is followed; with none,
+  tazuna runs `devin auth login` (its lines shown, 5 minutes, Cancel on the row or c on its /login page), and without the
+  CLI it says how to install it. Only Codeium's two servers get the key; requests send the installed CLI's version
+  (`devin --version`, the pinned 3000.12.57 without one). Signing out leaves the CLI signed in. Windsurf's browser
+  sign-in, which refused Devin accounts with "Invalid redirect URI", moves to a Windsurf row for Windsurf (Enterprise)
+  accounts (one made in 0.1.248 signs in again there). Live check with the user's Devin CLI key: 314 models listed, and a user JWT.
+
 ## 0.1.251 (2026-12-01): the Windows build again
 
 - 0.1.249's added-folder test checked two Unix system folders that Windows does not have, so the Windows release builds of

@@ -1,7 +1,8 @@
 //! Sign-in logins for the own loop (2026-11-22): subscription plans reached through an OAuth sign-in instead of an API
 //! key. ChatGPT through OpenAI's own "Sign in with ChatGPT" for open-source apps (developers.openai.com/siwc); GitHub
-//! Copilot, SuperGrok, Gemini CLI, Antigravity and Devin send another app's identity (its OAuth client, its headers), so
-//! they stay opt-in behind the warning on their row (`models::Login::note`), confirmed once; Devin's wire is devin.rs.
+//! Copilot, SuperGrok, Gemini CLI, Antigravity, Devin and Windsurf send another app's identity (its OAuth client, its
+//! headers), so they stay opt-in behind the warning on their row (`models::Login::note`), confirmed once; Devin's wire is
+//! devin.rs. Devin's sign-in is the official Devin CLI's own: its stored key, read at each use and never copied here.
 //! Their endpoints, client ids, headers and Google's Code Assist project setup as omp (oh-my-pi, MIT, github.com/can1357/oh-my-pi) has them,
 //! reimplemented here. Claude's own login is never one: Claude Code runs on the claude CLI's login only (Claude models a
 //! plan serves, Copilot's or Antigravity's, are that plan's service).
@@ -119,10 +120,14 @@ fn save(l: &Login, rec: &Value) -> Result<()> {
     write_private(&path(l)?, rec)
 }
 
-/// Signed in: a token is stored.
+/// Signed in: a token is stored (Devin's: signed in with the Devin CLI's key, which stays in the CLI's file).
 #[inline(never)]
 pub fn signed_in(l: &Login) -> bool {
-    load(l)["access_token"].is_string()
+    holds(l, &load(l))
+}
+
+fn holds(l: &Login, rec: &Value) -> bool {
+    if l.sign_in() == "devin" { rec["cli"] == true } else { rec["access_token"].is_string() }
 }
 
 /// Signed in to ChatGPT with plan usage declined at the consent page: the identity alone, no model to offer. Kept through
@@ -134,7 +139,7 @@ pub fn plan_declined(l: &Login) -> bool {
 /// Why a sign-in's models cannot be picked now, for /model and the window (None: they can).
 pub fn why_not(l: &Login) -> Option<String> {
     let rec = load(l);
-    if !rec["access_token"].is_string() {
+    if !holds(l, &rec) {
         Some(format!("not signed in: /login signs in to {}", l.name))
     } else if rec["plan_declined"] == true {
         Some("ChatGPT plan use was not allowed at sign-in: /login, enter, and allow it".into())
@@ -175,7 +180,8 @@ pub fn models(l: &Login) -> Vec<Value> {
 #[inline(never)]
 pub fn stored() -> Vec<String> {
     crate::models::LOGINS.iter().filter(|l| !l.sign_in().is_empty() && signed_in(l))
-        .filter_map(|l| Some(format!("{} (tokens in {}, readable by you only)", l.name, path(l).ok()?.display()))).collect()
+        .filter_map(|l| Some(format!("{} ({} in {}, readable by you only)", l.name, if l.sign_in() == "devin" { "no token, the Devin CLI keeps it; models" } else { "tokens" },
+            path(l).ok()?.display()))).collect()
 }
 
 /// A form POST answered with JSON, any status (OAuth endpoints answer errors as 400 with a JSON body).
@@ -249,6 +255,17 @@ fn locked<T>(l: &Login, f: impl FnOnce() -> Result<T>) -> Result<T> {
 pub fn access_token(l: &Login, stale: Option<&str>) -> Result<String> {
     let fresh = |r: &Value| r["access_token"].as_str().filter(|t| Some(*t) != stale && r["expires_at"].as_u64().is_none_or(|e| e > now() + 300)).map(String::from);
     let rec = load(l);
+    // Devin's: the Devin CLI's key as its file has it now; the same key refused again is the CLI's sign-in to mend
+    if l.sign_in() == "devin" {
+        if !holds(l, &rec) {
+            bail!("not signed in to {}: sign in in Settings › Providers or /login", l.name);
+        }
+        let key = crate::devin::cli_credentials()?.with_context(|| format!("Devin: {}", crate::devin::CLI_SIGNED_OUT))?.key;
+        if stale == Some(key.as_str()) {
+            bail!("Devin refused the Devin CLI's key: run `devin auth login`, then retry");
+        }
+        return Ok(key);
+    }
     if !rec["access_token"].is_string() {
         bail!("not signed in to {}: sign in in Settings › Providers or /login", l.name);
     }
@@ -312,7 +329,7 @@ fn renew(l: &Login, rec: &mut Value) -> Result<()> {
 
 fn forget_tokens(rec: &mut Value) {
     if let Some(o) = rec.as_object_mut() {
-        for k in ["access_token", "refresh_token", "id_token", "expires_at", "scopes", "saved_at", "models_at", "project"] {
+        for k in ["access_token", "refresh_token", "id_token", "expires_at", "scopes", "saved_at", "models_at", "project", "cli"] {
             o.remove(k);
         }
     }
@@ -344,8 +361,10 @@ fn revoke(l: &Login, rec: &Value) -> String {
         // call, 2026-11-22), so only tazuna's tokens go
         "gemini" | "antigravity" => return format!("; the grant stays at Google until you remove it at https://myaccount.google.com/connections \
             (removing it there also signs {} itself out of this account)", l.name),
+        // the key is the Devin CLI's: it stays signed in
+        "devin" => return "; the Devin CLI stays signed in: sign out in the Devin CLI with `devin auth logout`".into(),
         // Windsurf's API has no revocation of an issued key that tazuna knows of
-        "devin" => return "; Windsurf keeps the key it issued to this sign-in (tazuna cannot revoke it)".into(),
+        "windsurf" => return "; Windsurf keeps the key it issued to this sign-in (tazuna cannot revoke it)".into(),
         // GitHub ends an app's token only with the app's secret, which tazuna does not have
         _ => return "; the grant stays at GitHub until you revoke it at https://github.com/settings/applications".into(),
     };
@@ -394,31 +413,44 @@ pub fn sign_in(l: &'static Login, say: &dyn Fn(String), window: bool) -> Result<
         "copilot" => copilot(l, say, &open, window).map(|t| (t, false)),
         "xai" => xai(l, say, &open, window).map(|t| (t, false)),
         "gemini" | "antigravity" => google(l, say, &open, window).map(|t| (t, false)),
-        "devin" => devin(l, say, &open, window).map(|t| (t, false)),
+        "devin" => devin(l, say, window).map(|t| (t, false)),
+        "windsurf" => windsurf(l, say, &open, window).map(|t| (t, false)),
         other => bail!("no sign-in {other}"),
     }
 }
 
-/// The sign-ins under way in this process: a second one of the same login waits for the first to end.
-static BUSY: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+/// The sign-ins under way in this process, each with whether it was cancelled: a second one of the same login waits for
+/// the first to end.
+static BUSY: std::sync::Mutex<Vec<(&'static str, bool)>> = std::sync::Mutex::new(Vec::new());
 
 struct Busy(&'static str);
 
 impl Busy {
     fn take(l: &'static Login) -> Result<Busy> {
         let mut b = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        if b.contains(&l.sign_in()) {
+        if b.iter().any(|x| x.0 == l.sign_in()) {
             bail!("a sign-in to {} is already waiting (5 minutes at most)", l.name);
         }
-        b.push(l.sign_in());
+        b.push((l.sign_in(), false));
         Ok(Busy(l.sign_in()))
     }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != self.0);
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.0 != self.0);
     }
+}
+
+/// Cancels the login's sign-in under way, where it waits on a program of its own (Devin's `devin auth login`); whether
+/// one was under way.
+#[inline(never)]
+pub fn cancel(l: &Login) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|x| x.0 == l.sign_in()).map(|x| x.1 = true).is_some()
+}
+
+fn cancelled(l: &Login) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|x| x.0 == l.sign_in() && x.1)
 }
 
 /// The models list once more, in the background at start, at most once a day (a plan's models change; every window's
@@ -803,10 +835,86 @@ fn google(l: &Login, say: &dyn Fn(String), open: &dyn Fn(&str) -> bool, window: 
     rest().map_err(|e| anyhow!("{e:#}{grant}"))
 }
 
-/// Devin: Windsurf's sign-in in the browser, as omp's devin-windsurf.ts signs in (PKCE and state, back to tazuna on
-/// 127.0.0.1), its code exchanged for an API key of tazuna's own (it does not run out; a refusal means a new sign-in), then
-/// the account's models (devin.rs).
-fn devin(l: &Login, say: &dyn Fn(String), open: &dyn Fn(&str) -> bool, window: bool) -> Result<String> {
+/// Devin: the official Devin CLI's own sign-in, as omp's devin-cli login takes it: the key `devin auth login` stored in
+/// its credentials.toml (devin.rs `cli_credentials`), read at each use and never copied, so a login or logout in the CLI
+/// is followed. Without one, `devin auth login` runs first. The record keeps only that tazuna is signed in, and the models.
+fn devin(l: &Login, say: &dyn Fn(String), window: bool) -> Result<String> {
+    let c = match crate::devin::cli_credentials()? {
+        Some(c) => c,
+        None => {
+            devin_login(l, say, window)?;
+            crate::devin::cli_credentials()?.context("Devin: `devin auth login` ended, but the Devin CLI kept no key")?
+        }
+    };
+    devin_keep(l, &c.key, &at(&c.server), window)
+}
+
+/// `devin auth login` to its end (it opens the browser itself), from the home folder with no input, each line it prints
+/// said as it comes (its link, where no browser opens). Stopped with all it started after 5 minutes or a cancel.
+fn devin_login(l: &Login, say: &dyn Fn(String), window: bool) -> Result<()> {
+    use std::io::BufRead;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut cmd = std::process::Command::new(crate::devin::cli_program());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    if let Some(h) = crate::platform::home() {
+        cmd.current_dir(h);
+    }
+    let mut child = match cmd.args(["auth", "login"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("{}: the Devin CLI is not installed: install it ({}), then sign in again", l.name, crate::devin::CLI_INSTALL),
+        r => r?,
+    };
+    say(format!("{}: `devin auth login` opens your browser to sign in (5 minutes)", l.name));
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let pipes: [Option<Box<dyn std::io::Read + Send>>; 2] = [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+    for p in pipes.into_iter().flatten() {
+        let tx = tx.clone();
+        std::thread::spawn(move || std::io::BufReader::new(p).lines().map_while(Result::ok).for_each(|line| { let _ = tx.send(line); }));
+    }
+    drop(tx);
+    let show = |line: String| {
+        let t = crate::strip_ansi(&line);
+        if !t.trim().is_empty() {
+            say(format!("Devin CLI: {}", t.trim()));
+        }
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(300);
+    let status = loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => show(line),
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(100)),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        let late = std::time::Instant::now() > end;
+        if late || cancelled(l) {
+            // SAFETY: kill only sends a signal; the group is the child's own (process_group(0) above), not tazuna's
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("{}: {}: {} to try again", l.name, if late { "no sign-in within 5 minutes" } else { "the sign-in was cancelled" }, again(window));
+        }
+    };
+    // what it printed last (a background process it started may keep the pipes open: not waited for)
+    while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+        show(line);
+    }
+    if !status.success() {
+        bail!("{}: `devin auth login` ended without signing in ({status})", l.name);
+    }
+    Ok(())
+}
+
+/// Windsurf (Enterprise accounts): Windsurf's sign-in in the browser, as omp's devin-windsurf.ts signs in (PKCE and state,
+/// back to tazuna on 127.0.0.1), its code exchanged for an API key of tazuna's own (it does not run out; a refusal means a
+/// new sign-in), then the account's models (devin.rs).
+fn windsurf(l: &Login, say: &dyn Fn(String), open: &dyn Fn(&str) -> bool, window: bool) -> Result<String> {
     // the port omp's Windsurf login uses, else any
     let listener = TcpListener::bind("127.0.0.1:59654").or_else(|_| TcpListener::bind("127.0.0.1:0"))?;
     let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
@@ -814,23 +922,44 @@ fn devin(l: &Login, say: &dyn Fn(String), open: &dyn Fn(&str) -> bool, window: b
     let q = [("response_type", "code".to_string()), ("redirect_uri", redirect), ("state", state.clone()), ("code_challenge", b64url(&sha256(verifier.as_bytes()))),
         ("code_challenge_method", "S256".into()), ("prompt", "login".into()), ("redirect_parameters_type", "query".into())];
     let link = format!("{}?{}", at(crate::devin::SIGN_IN), q.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&"));
-    send_to_browser(l.name, &link, open, say, "sign in to your Devin or Windsurf account");
+    send_to_browser(l.name, &link, open, say, "sign in to your Windsurf account");
     let back = wait_callback(&listener, &state, l.name, again(window))?;
     let code = back.iter().find(|(k, _)| k == "code" || k == "authCode").map(|(_, v)| v.clone()).context("no code")?;
-    let base = at(crate::devin::API).trim_end_matches('/').to_string();
-    let key = crate::devin::exchange(&base, &code, &verifier).with_context(|| format!("{}: the sign-in was refused", l.name))?;
-    let email = crate::devin::email(&base, &key);
+    let base = at(crate::devin::API);
+    let key = crate::devin::exchange(base.trim_end_matches('/'), &code, &verifier).with_context(|| format!("{}: the sign-in was refused", l.name))?;
+    devin_keep(l, &key, &base, window)
+}
+
+/// Where a Devin or Windsurf sign-in's calls go: the server the Devin CLI's sign-in names (Devin's), else Codeium's.
+fn devin_base(l: &Login) -> String {
+    let server = if l.sign_in() == "devin" { crate::devin::cli_credentials().ok().flatten().map(|c| c.server) } else { None };
+    at(&server.unwrap_or_else(|| crate::devin::API.into())).trim_end_matches('/').to_string()
+}
+
+/// A Devin or Windsurf sign-in's end with `key` on `base`: the account's email and models, the record saved (the key in it
+/// for Windsurf's only; Devin's stays in the Devin CLI's file), what to say.
+fn devin_keep(l: &Login, key: &str, base: &str, window: bool) -> Result<String> {
+    let email = crate::devin::email(base.trim_end_matches('/'), key);
     let mut rec = load(l);
     forget_tokens(&mut rec);
-    (rec["access_token"], rec["email"], rec["saved_at"]) = (json!(key), json!(email), json!(now()));
-    let ms = fetch_models(l, &key, &rec);
+    if l.sign_in() == "devin" {
+        rec["cli"] = json!(true);
+    } else {
+        rec["access_token"] = json!(key);
+    }
+    (rec["email"], rec["saved_at"]) = (json!(email), json!(now()));
+    let ms = fetch_models(l, key, &rec);
+    // neither the account nor its models answered: the Devin CLI's stored sign-in has likely ended
+    if l.sign_in() == "devin" && email.is_none() && ms.is_empty() {
+        bail!("Devin did not take the Devin CLI's key: run `devin auth login`, then sign in again");
+    }
     rec["models"] = json!(ms);
     if !ms.is_empty() {
         rec["models_at"] = json!(now());
     }
     locked(l, || save(l, &rec))?;
     // an empty list from a server that took the key: the Devin CLI identity tazuna sends may be out of date (omp's reading)
-    let what = if ms.is_empty() { "Devin listed no models for this account (the Devin CLI identity tazuna sends may be out of date)".into() }
+    let what = if ms.is_empty() { format!("{} listed no models for this account (the Devin CLI identity tazuna sends may be out of date)", l.name) }
         else { format!("{}; they use your Devin plan's credits", in_picker(ms.len(), window)) };
     Ok(match (email, window) {
         (Some(e), true) => format!("{e}: {what}"),
@@ -1206,7 +1335,7 @@ fn fetch_models(l: &Login, token: &str, rec: &Value) -> Vec<Value> {
             out
         }).unwrap_or_default(),
         // Devin's: the account's model configs, as the Devin CLI lists them (devin.rs)
-        "devin" => crate::devin::models(at(crate::devin::API).trim_end_matches('/'), token),
+        "devin" | "windsurf" => crate::devin::models(&devin_base(l), token),
         _ => get_json(&at("https://api.x.ai/v1/models"), &bearer, &[]).map(|v| {
             v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).filter(|id| ok(id)).map(|id| row(id, id, "responses")).collect()
         }).unwrap_or_default(),
@@ -1231,8 +1360,9 @@ pub fn route(l: &Login, model: &str) -> (String, &'static str) {
             "gemini" => "gemini",
             _ => "chat",
         });
-    let base = rec["api_url"].as_str().unwrap_or(l.url);
-    (if api == "messages" { format!("{base}/v1") } else { base.to_string() }, api)
+    // Devin's: the server its Devin CLI sign-in names
+    let base = if l.sign_in() == "devin" { devin_base(l) } else { rec["api_url"].as_str().unwrap_or(l.url).to_string() };
+    (if api == "messages" { format!("{base}/v1") } else { base }, api)
 }
 
 /// Extra headers for one call (Copilot's, a Google app's); none for the others. `by_tazuna`: the last user-role message
@@ -1795,7 +1925,78 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn devin_signs_in_on_windsurfs_page_for_a_key_of_its_own_and_lists_the_accounts_models() {
+    fn devin_signs_in_with_the_devin_clis_stored_key_read_at_each_use_and_never_copied() {
+        use crate::devin::Pb;
+        let (base, _) = stand_in_bytes(move |line, _, body| match line {
+            _ if !String::from_utf8_lossy(body).contains("sk-cli") => (401, br#"{"code":"unauthenticated","message":"invalid api key"}"#.to_vec()),
+            "POST /exa.seat_management_pb.SeatManagementService/GetUserStatus" => (200, Pb::default().msg(1, Pb::default().str(7, "someone@example.com")).0),
+            "POST /exa.api_server_pb.ApiServerService/GetCliModelConfigs" => (200, Pb::default().msg(1, Pb::default().str(1, "SWE-1.6").str(22, "swe-1-6")).0),
+            _ => (404, b"{}".to_vec()),
+        });
+        let dir = temp("devin-cli-sign-in");
+        STAND_IN.set(Some((base, dir.clone())));
+        let cli = dir.join("cli");
+        std::fs::create_dir_all(cli.join("devin")).unwrap();
+        crate::devin::CLI_DIR.set(Some(cli.clone()));
+        let (l, creds) = (login("devin"), cli.join("devin/credentials.toml"));
+        assert!(l.warns() && l.note.contains("reuses the Devin CLI's stored key"));
+        confirm(l).unwrap();
+        // no Devin CLI and no credentials: how to get it, in one line; nothing stored
+        let e = format!("{:#}", devin(l, &|_| {}, false).unwrap_err());
+        assert!(e.contains("the Devin CLI is not installed") && e.contains(crate::devin::CLI_INSTALL) && !signed_in(l), "{e}");
+        // credentials there: used as they are, no `devin auth login`; the record holds no key
+        std::fs::write(&creds, "windsurf_api_key = \"sk-cli\"\napi_server_url = \"https://server.codeium.com\"\n").unwrap();
+        assert_eq!(devin(l, &|_| {}, false).unwrap(), "signed in to Devin as someone@example.com: 1 models in /model; they use your Devin plan's credits");
+        assert!(signed_in(l) && load(l)["cli"] == true && !std::fs::read_to_string(path(l).unwrap()).unwrap().contains("sk-cli"));
+        assert_eq!(models(l)[0]["id"], "swe-1-6");
+        // read at each use: a new `devin auth login` is followed; the same key refused again is the CLI's to mend
+        std::fs::write(&creds, "windsurf_api_key = 'sk-cli-2'\n").unwrap();
+        assert_eq!(access_token(l, None).unwrap(), "sk-cli-2");
+        assert!(format!("{:#}", access_token(l, Some("sk-cli-2")).unwrap_err()).contains("run `devin auth login`"));
+        // a server other than Codeium's two: refused, the key goes nowhere
+        std::fs::write(&creds, "windsurf_api_key = \"sk-cli\"\napi_server_url = \"https://evil.example.com\"\n").unwrap();
+        assert!(format!("{:#}", access_token(l, None).unwrap_err()).contains("sends no key to"));
+        // `devin auth logout` there: tazuna stays signed in and says how to sign in again
+        std::fs::remove_file(&creds).unwrap();
+        assert!(format!("{:#}", access_token(l, None).unwrap_err()).contains("not signed in on this machine") && signed_in(l));
+        // sign-out forgets tazuna's own state only: the CLI's file stays
+        std::fs::write(&creds, "windsurf_api_key = \"sk-old\"\n").unwrap();
+        assert!(sign_out(l).unwrap().contains("sign out in the Devin CLI with `devin auth logout`") && !signed_in(l) && confirmed(l) && creds.exists());
+        // a key the server does not take: said, nothing stored
+        assert!(format!("{:#}", devin(l, &|_| {}, false).unwrap_err()).contains("did not take the Devin CLI's key") && !signed_in(l));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::remove_file(&creds).unwrap();
+            let program = |script: &str| {
+                std::fs::write(cli.join("devin-cli"), format!("#!/bin/sh\n[ \"$1 $2\" = \"auth login\" ] || exit 2\n{script}")).unwrap();
+                std::fs::set_permissions(cli.join("devin-cli"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            // none stored: `devin auth login` runs, its lines said as they come (colours off), then its file is read
+            program("printf '\\033[1mOpen https://app.devin.ai/auth/cli/continue?x=1\\033[0m\\n'\nprintf 'windsurf_api_key = \"sk-cli\"\\n' > \"$(dirname \"$0\")/devin/credentials.toml\"\n");
+            let said = std::cell::RefCell::new(vec![]);
+            assert!(devin(l, &|t| said.borrow_mut().push(t), true).unwrap().starts_with("someone@example.com: 1 models"));
+            assert!(said.borrow().contains(&"Devin CLI: Open https://app.devin.ai/auth/cli/continue?x=1".to_string()), "{:?}", said.borrow());
+            // a login that fails, and one cancelled while it waits
+            sign_out(l).unwrap();
+            std::fs::remove_file(&creds).unwrap();
+            program("echo 'no browser' >&2\nexit 1\n");
+            let e = format!("{:#}", devin(l, &|t| said.borrow_mut().push(t), false).unwrap_err());
+            assert!(e.contains("`devin auth login` ended without signing in") && said.borrow().contains(&"Devin CLI: no browser".to_string()), "{e}");
+            program("sleep 30\n");
+            let stop = std::thread::spawn(move || while !cancel(login("devin")) { std::thread::sleep(Duration::from_millis(20)) });
+            let t = std::time::Instant::now();
+            let e = format!("{:#}", sign_in(l, &|_| {}, false).unwrap_err());
+            stop.join().unwrap();
+            assert!(e.contains("the sign-in was cancelled: /login to try again") && t.elapsed() < Duration::from_secs(10) && !signed_in(l), "{e}");
+        }
+        crate::devin::CLI_DIR.set(None);
+        STAND_IN.set(None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn windsurf_signs_in_on_its_page_for_a_key_of_its_own_and_lists_the_accounts_models() {
         use crate::devin::Pb;
         let (base, seen) = stand_in_bytes(move |line, _, body| match line {
             "POST /exa.seat_management_pb.SeatManagementService/ExchangePKCEAuthorizationCode" if body.starts_with(&[0x0a, 2, b'w', b'1', 0x12]) =>
@@ -1805,9 +2006,9 @@ pub(crate) mod tests {
             "POST /exa.api_server_pb.ApiServerService/GetCliModelConfigs" => (200, Pb::default().msg(1, Pb::default().str(1, "SWE-1.6").str(22, "swe-1-6")).0),
             _ => (404, b"{}".to_vec()),
         });
-        let dir = temp("devin-sign-in");
+        let dir = temp("windsurf-sign-in");
         STAND_IN.set(Some((base, dir.clone())));
-        let l = login("devin");
+        let l = login("windsurf");
         assert!(l.warns(), "the Devin CLI's identity: a warning to confirm");
         assert!(format!("{:#}", sign_in(l, &|_| {}, false).unwrap_err()).contains("confirm its warning first"));
         confirm(l).unwrap();
@@ -1821,8 +2022,8 @@ pub(crate) mod tests {
             std::thread::spawn(move || { let _ = ureq::get(&cb).call(); });
             true
         };
-        let said = devin(l, &|_| {}, &open, false).unwrap();
-        assert_eq!(said, "signed in to Devin as someone@example.com: 1 models in /model; they use your Devin plan's credits");
+        let said = windsurf(l, &|_| {}, &open, false).unwrap();
+        assert_eq!(said, "signed in to Windsurf as someone@example.com: 1 models in /model; they use your Devin plan's credits");
         let u = link.lock().unwrap().clone();
         for want in ["/editor/signin?response_type=code", "redirect_uri=http%3A%2F%2F127.0.0.1%3A", "%2Fcallback&state=", "code_challenge_method=S256", "prompt=login",
                      "redirect_parameters_type=query"] {
@@ -1841,9 +2042,9 @@ pub(crate) mod tests {
         assert!(!signed_in(l) && confirmed(l));
         // a code Windsurf does not take: said, nothing stored
         *code.lock().unwrap() = "w2";
-        assert!(format!("{:#}", devin(l, &|_| {}, &open, false).unwrap_err()).contains("bad code") && !signed_in(l));
+        assert!(format!("{:#}", windsurf(l, &|_| {}, &open, false).unwrap_err()).contains("bad code") && !signed_in(l));
         *code.lock().unwrap() = "w1";
-        devin(l, &|_| {}, &open, true).unwrap();
+        windsurf(l, &|_| {}, &open, true).unwrap();
         assert!(sign_out(l).unwrap().contains("cannot revoke") && !signed_in(l));
         STAND_IN.set(None);
         std::fs::remove_dir_all(&dir).ok();

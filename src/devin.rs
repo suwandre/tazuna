@@ -1,7 +1,9 @@
 //! Devin for the own loop (2026-12-01, the user's call): the account's models on Codeium's server (Windsurf's, which Devin
-//! runs on), through its Connect protocol and protobuf messages, as the Devin CLI calls them. The sign-in (oauth.rs
-//! `devin`) is Windsurf's own in the browser, its code exchanged for an API key tazuna keeps in its own record; requests
-//! carry the Devin CLI's client identity, so the login is opt-in behind its row's warning like the other identity logins.
+//! runs on), through its Connect protocol and protobuf messages, as the Devin CLI calls them. Two sign-ins (oauth.rs):
+//! Devin's reuses the official Devin CLI's stored key (`cli_credentials`, read at each use, never copied; 2026-12-01, the
+//! user's call), and Windsurf's own in the browser (Windsurf Enterprise accounts) exchanges its code for an API key tazuna
+//! keeps in its own record. Requests carry the Devin CLI's client identity (the installed CLI's version where there is
+//! one), so both are opt-in behind their row's warning like the other identity logins.
 //! Message layouts (field numbers and names), the client identity and the request flow as omp (oh-my-pi 19.2.1, MIT,
 //! github.com/can1357/oh-my-pi: packages/catalog/src/wire/devin*.ts, packages/ai/src/providers/devin.ts) has them,
 //! reimplemented here.
@@ -12,7 +14,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{io::Read, sync::atomic::{AtomicBool, Ordering}, time::Duration};
+use std::{io::Read, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
 pub const API: &str = "https://server.codeium.com";
 pub const SIGN_IN: &str = "https://windsurf.com/editor/signin";
@@ -22,8 +24,13 @@ const MODELS: &str = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs";
 const JWT: &str = "/exa.auth_pb.AuthService/GetUserJwt";
 const STATUS: &str = "/exa.seat_management_pb.SeatManagementService/GetUserStatus";
 const EXCHANGE: &str = "/exa.seat_management_pb.SeatManagementService/ExchangePKCEAuthorizationCode";
-/// The Devin CLI's version omp pins (an empty model list from the server says it went stale).
+/// The Devin CLI's version omp pins, sent where no Devin CLI is installed (an empty model list says it went stale).
 const VERSION: &str = "3000.12.57";
+/// The servers the Devin CLI's stored sign-in may name (omp's list): the key goes to no other.
+const CLI_SERVERS: [&str; 2] = ["server.codeium.com", "server.enterprise.windsurf.com"];
+/// How to get the Devin CLI, as the CLI's own installer hint has it.
+pub const CLI_INSTALL: &str = if cfg!(windows) { "irm https://cli.devin.ai/install.ps1 | iex" } else { "curl -fsSL https://cli.devin.ai/install.sh | bash" };
+pub const CLI_SIGNED_OUT: &str = "the Devin CLI is not signed in on this machine: run `devin auth login`, then retry";
 const SESSION: &str = "devin-session-token$";
 /// A Connect frame's largest payload, as omp caps it.
 const FRAME_CAP: usize = 16 << 20;
@@ -199,11 +206,107 @@ fn uuid(b: &[u8]) -> String {
 fn metadata(key: &str, jwt: &str, catalog: bool) -> Pb {
     let key = key.trim();
     let key = if key.split('.').count() == 3 && !key.starts_with(SESSION) { format!("{SESSION}{key}") } else { key.to_string() };
-    let (ide, version) = if catalog { ("chisel", "0.0.0-dev") } else { ("devin-cli", VERSION) };
+    let (ide, version) = if catalog { ("chisel", "0.0.0-dev") } else { ("devin-cli", version()) };
     // ponytail: "darwin" on every system, as omp sends it (known to work); the real OS if the server starts to check it
     let m = Pb::default().str(1, ide).str(2, version).str(3, &key).str(4, "en").str(5, "darwin").str(7, version).str(12, "chisel").str(21, jwt);
     // MODEL_ROUTER and QUICK_REVIEW, the displays the CLI shows
     if catalog { m.packed(30, &[3, 4]) } else { m.str(28, "chisel") }
+}
+
+/// The Devin CLI's version for its identity: the installed CLI's (`devin --version`, read once per process), else the
+/// pinned one. Tests never start the user's devin.
+fn version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let out = if cfg!(test) { None } else {
+            std::process::Command::new(cli_program()).arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
+        };
+        version_in(out.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).as_deref())
+    })
+}
+
+/// "devin 3000.15.14 (cfa79668e1a5)" as "3000.15.14"; anything else (no CLI, another answer) as the pinned version.
+fn version_in(out: Option<&str>) -> String {
+    out.and_then(|o| o.trim().strip_prefix("devin ")?.split_whitespace().next())
+        .filter(|v| v.contains('.') && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+        .map_or_else(|| VERSION.to_string(), String::from)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: a folder standing in for the Devin CLI's (its devin/credentials.toml, a stand-in program `devin-cli`); none
+    /// by default, so no test reads the machine's credentials or starts its devin.
+    pub(crate) static CLI_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The Devin CLI's program: `devin` on PATH.
+pub(crate) fn cli_program() -> PathBuf {
+    #[cfg(test)]
+    return CLI_DIR.with_borrow(|d| d.as_ref().map(|d| d.join("devin-cli"))).unwrap_or_else(|| "tazuna-test-no-devin".into());
+    #[cfg(not(test))]
+    "devin".into()
+}
+
+/// The Devin CLI's sign-in as its credentials.toml keeps it: the API key and the server it belongs to.
+pub struct Cli {
+    pub key: String,
+    /// "https://" and one of `CLI_SERVERS`.
+    pub server: String,
+}
+
+/// Where the Devin CLI keeps credentials.toml, in omp's order: %APPDATA% (Windows), $XDG_DATA_HOME, ~/.local/share,
+/// ~/Library/Application Support (not Windows); each once.
+fn cli_paths(windows: bool, env: impl Fn(&str) -> Option<String>, home: &Path) -> Vec<PathBuf> {
+    let dirs = [if windows { env("APPDATA") } else { None }, env("XDG_DATA_HOME")].into_iter().flatten().filter(|d| !d.is_empty()).map(PathBuf::from)
+        .chain([home.join(".local").join("share")]).chain((!windows).then(|| home.join("Library").join("Application Support")));
+    let mut out: Vec<PathBuf> = vec![];
+    for p in dirs.map(|d| d.join("devin").join("credentials.toml")) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The Devin CLI's sign-in, read now (never kept, so a `devin auth login` or `logout` there is followed). None: no
+/// credentials.toml, or one without a key (`devin auth login` mends both); an error for one tazuna cannot read or use.
+pub fn cli_credentials() -> Result<Option<Cli>> {
+    #[cfg(test)]
+    let paths: Vec<PathBuf> = CLI_DIR.with_borrow(|d| d.iter().map(|d| d.join("devin").join("credentials.toml")).collect());
+    #[cfg(not(test))]
+    let paths = crate::platform::home().map(|h| cli_paths(cfg!(windows), |k| std::env::var(k).ok(), &h)).unwrap_or_default();
+    for p in &paths {
+        match std::fs::read_to_string(p) {
+            Ok(t) => return parse_cli(&t).with_context(|| format!("Devin: the Devin CLI's credentials at {}", p.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("Devin: cannot read the Devin CLI's credentials at {}", p.display())),
+        }
+    }
+    Ok(None)
+}
+
+/// credentials.toml's top-level strings (`key = "value"`, all the CLI writes; tables and other values are passed by). No
+/// key: None. A server other than Codeium's two: refused, the key never goes there.
+fn parse_cli(text: &str) -> Result<Option<Cli>> {
+    let get = |name: &str| text.lines().map(str::trim).take_while(|l| !l.starts_with('[')).find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        if k.trim().trim_matches(['"', '\'']) == name { toml_str(v.trim()) } else { None }
+    });
+    let Some(key) = get("windsurf_api_key").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else { return Ok(None) };
+    let server = match get("api_server_url").map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()) {
+        None => API.to_string(),
+        Some(url) if CLI_SERVERS.iter().any(|h| url == format!("https://{h}")) => url,
+        Some(url) => bail!("they name the API server \"{url}\", which tazuna sends no key to (only https://{})", CLI_SERVERS.join(", https://")),
+    };
+    Ok(Some(Cli { key, server }))
+}
+
+/// A TOML string: basic ("...", JSON's escapes) or literal ('...'); a comment after it is passed by.
+fn toml_str(v: &str) -> Option<String> {
+    match v.strip_prefix('\'') {
+        Some(rest) => rest.split_once('\'').map(|x| x.0.to_string()),
+        None => serde_json::Deserializer::from_str(v).into_iter::<String>().next()?.ok(),
+    }
 }
 
 /// A Connect error in a few words, never a key: a unary call's body (`{"code", "message"}`) or another body's start.
@@ -556,6 +659,77 @@ mod tests {
         p.key(no, 5);
         p.0.extend(v.to_le_bytes());
         p
+    }
+
+    #[test]
+    fn the_devin_clis_credentials_are_found_where_each_system_keeps_them_and_read_with_their_server() {
+        let home = Path::new("/home/u");
+        let at = |d: &Path| d.join("devin").join("credentials.toml");
+        let env = |xdg: &'static str| move |k: &str| match k {
+            "APPDATA" => Some("/appdata".to_string()),
+            "XDG_DATA_HOME" => Some(xdg.to_string()),
+            _ => None,
+        };
+        let (share, library) = (home.join(".local").join("share"), home.join("Library").join("Application Support"));
+        assert_eq!(cli_paths(false, env("/xdg"), home), [at(Path::new("/xdg")), at(&share), at(&library)], "macOS and Linux: no %APPDATA%");
+        assert_eq!(cli_paths(true, env("/xdg"), home), [at(Path::new("/appdata")), at(Path::new("/xdg")), at(&share)], "Windows: no Library");
+        assert_eq!(cli_paths(false, env(""), home), [at(&share), at(&library)], "an empty XDG_DATA_HOME passed by");
+        assert_eq!(cli_paths(false, env("/home/u/.local/share"), home), [at(&share), at(&library)], "each once");
+        // the CLI's file: its key trimmed, its server where it is one of Codeium's two, a table's keys passed by
+        let c = parse_cli("windsurf_api_key = \" sk-1 \" # the key\napi_server_url = \"https://server.enterprise.windsurf.com/\"\ndevin_webapp_host = \"app.devin.ai\"\n").unwrap().unwrap();
+        assert_eq!((c.key.as_str(), c.server.as_str()), ("sk-1", "https://server.enterprise.windsurf.com"));
+        let c = parse_cli("'windsurf_api_key' = 'sk-\\2'\n").unwrap().unwrap();
+        assert_eq!((c.key.as_str(), c.server.as_str()), ("sk-\\2", API), "a literal string; no server named: Codeium's");
+        assert_eq!(parse_cli("windsurf_api_key = \"a\\\"b\"").unwrap().unwrap().key, "a\"b");
+        for none in ["", "api_server_url = \"https://server.codeium.com\"", "windsurf_api_key = \"  \"", "[auth]\nwindsurf_api_key = \"sk-1\"", "windsurf_api_key = 12"] {
+            assert!(parse_cli(none).unwrap().is_none(), "no key: {none}");
+        }
+        for bad in ["https://evil.example.com", "http://server.codeium.com", "https://server.codeium.com.evil.example.com", "https://server.codeium.com/x", "https://u@server.codeium.com"] {
+            let e = format!("{:#}", parse_cli(&format!("windsurf_api_key = \"sk-1\"\napi_server_url = \"{bad}\"")).err().unwrap());
+            assert!(e.contains(bad) && e.contains("sends no key to") && !e.contains("sk-1"), "{e}");
+        }
+        // read now from the stand-in's folder: none, a file, one that cannot be read
+        let dir = std::env::temp_dir().join(format!("tazuna-devin-cli-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("devin")).unwrap();
+        CLI_DIR.set(Some(dir.clone()));
+        assert!(cli_credentials().unwrap().is_none());
+        std::fs::write(at(&dir), "windsurf_api_key = \"sk-1\"\n").unwrap();
+        assert_eq!(cli_credentials().unwrap().unwrap().key, "sk-1");
+        std::fs::remove_file(at(&dir)).unwrap();
+        std::fs::create_dir(at(&dir)).unwrap();
+        assert!(format!("{:#}", cli_credentials().err().unwrap()).contains("cannot read the Devin CLI's credentials"));
+        CLI_DIR.set(None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_identity_takes_the_installed_devin_clis_version_else_the_pinned_one() {
+        assert_eq!(version_in(Some("devin 3000.15.14 (cfa79668e1a5)\n")), "3000.15.14");
+        for other in [None, Some(""), Some("zsh: command not found: devin"), Some("devin"), Some("devin x.y (z)"), Some("devin 3000 (z)")] {
+            assert_eq!(version_in(other), VERSION, "{other:?}");
+        }
+        // tests never start the user's devin: the pinned version, in the requests' identity
+        assert_eq!(version(), VERSION);
+        let m = metadata("sk-1", "", false).0;
+        let m = read(&m).unwrap();
+        assert_eq!((m.s(1), m.s(2), m.s(7)), ("devin-cli", VERSION, VERSION));
+    }
+
+    /// The account's catalog with the Devin CLI's stored key on this machine, once: how many models it lists (never the key).
+    /// `cargo test --release devin_cli_catalog_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn devin_cli_catalog_live() {
+        let paths = cli_paths(cfg!(windows), |k| std::env::var(k).ok(), &crate::platform::home().unwrap());
+        let text = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()).expect("no Devin CLI credentials on this machine");
+        let c = parse_cli(&text).unwrap().expect("no windsurf_api_key");
+        let b = unary(&c.server, MODELS, Pb::default().msg(1, metadata(&c.key, "", true))).map_err(|e| anyhow::anyhow!(format!("{e:#}").replace(&c.key, "<key>"))).unwrap();
+        let rows = catalog(&b).unwrap();
+        // the key taken for a user JWT too (no model call), as each chat call asks for one
+        let jwt = unary(&c.server, JWT, Pb::default().msg(1, metadata(&c.key, "", false))).is_ok_and(|b| read(&b).is_ok_and(|f| !f.s(1).is_empty()));
+        println!("{}: {} models ({} configs listed), a user JWT: {jwt}: {}", c.server, rows.len(), read(&b).unwrap().all(1).len(),
+            rows.iter().filter_map(|r| r["id"].as_str()).collect::<Vec<_>>().join(", "));
+        assert!(!rows.is_empty() && jwt);
     }
 
     #[test]

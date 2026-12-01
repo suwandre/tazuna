@@ -1831,7 +1831,7 @@ pub enum Source {
     ModelsDev(&'static str),
     /// The provider's /models with the key, read at start: ids without prices (the engine reads one from it if it has one).
     List,
-    /// A sign-in instead of a key (oauth.rs: "chatgpt", "copilot", "xai", "gemini", "antigravity", "devin"): its models from its record. Its one variable only
+    /// A sign-in instead of a key (oauth.rs: "chatgpt", "copilot", "xai", "gemini", "antigravity", "devin", "windsurf"): its models from its record. Its one variable only
     /// names the route and never holds a token. One whose note warns needs that warning confirmed once before its first
     /// sign-in.
     SignIn(&'static str),
@@ -2068,12 +2068,16 @@ pub const LOGINS: &[Login] = &[
     Login { name: "Antigravity", vars: &["TAZUNA_SIGNIN_ANTIGRAVITY"], url: "https://daily-cloudcode-pa.googleapis.com", page: "https://myaccount.google.com/connections",
             place: "your Google account (connections)", api: "gemini", plan: true, source: Source::SignIn("antigravity"),
             note: "Google's terms forbid signing in to Antigravity from other tools, and Google has suspended accounts that did. tazuna signs in as Antigravity: you do this at your own risk.", ..P },
-    // Devin (Cognition): Windsurf's browser sign-in for an API key of tazuna's own, then Codeium's server as the Devin CLI
-    // calls it (Connect and protobuf, devin.rs). Its terms bar using Devin to build competing products, which tazuna is; the
-    // user chose it opt-in behind the warning (2026-12-01)
-    Login { name: "Devin", vars: &["TAZUNA_SIGNIN_DEVIN"], url: crate::devin::API, page: "https://windsurf.com/subscription/usage",
-            place: "your Windsurf account (usage)", api: "devin", plan: true, source: Source::SignIn("devin"),
-            note: "tazuna signs in as the Devin CLI. Cognition may suspend the account for it, and its terms forbid using Devin to build competing products. Use at your own risk.", ..P },
+    // Devin (Cognition): Codeium's server as the Devin CLI calls it (Connect and protobuf, devin.rs), with the official
+    // Devin CLI's stored key (`devin auth login`; read at each use, never copied), or for a Windsurf (Enterprise) account
+    // Windsurf's browser sign-in for a key of tazuna's own. Its terms bar using Devin to build competing products, which
+    // tazuna is; the user chose both opt-in behind the warning (2026-12-01)
+    Login { name: "Devin", vars: &["TAZUNA_SIGNIN_DEVIN"], url: crate::devin::API, page: "https://app.devin.ai",
+            place: "your Devin account", api: "devin", plan: true, source: Source::SignIn("devin"),
+            note: "tazuna reuses the Devin CLI's stored key and signs in as the Devin CLI. Cognition may suspend the account; its terms forbid using Devin to build competing products. Use at your own risk.", ..P },
+    Login { name: "Windsurf", vars: &["TAZUNA_SIGNIN_WINDSURF"], url: crate::devin::API, page: "https://windsurf.com/subscription/usage",
+            place: "your Windsurf account (usage)", api: "devin", plan: true, source: Source::SignIn("windsurf"),
+            note: "For Windsurf (Enterprise) accounts. tazuna signs in as the Devin CLI. Cognition may suspend the account, and its terms forbid using Devin to build competing products. Use at your own risk.", ..P },
     // gateways: many makers' models behind one key (Claude's among them, on the gateway's key)
     Login { name: "Vercel AI Gateway", vars: &["AI_GATEWAY_API_KEY"], url: "https://ai-gateway.vercel.sh/v1", page: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
             place: "Vercel's dashboard (AI Gateway, API keys)", example: "vck_...", source: Md("vercel"), ..P },

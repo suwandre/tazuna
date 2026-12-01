@@ -1888,7 +1888,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
     let (base, wire) = crate::oauth::route(l, model);
     // tests and a local stand-in name their own address; a real route goes where the sign-in's record says
     let base = if url.trim_end_matches('/') == l.url { base } else { url.trim_end_matches('/').to_string() };
-    if l.sign_in() == "devin" {
+    if l.api == "devin" {
         return Ok((connect_devin(l, base, model), Api::Chat, (0.0, 0.0, 0.0)));
     }
     let api = match wire {
@@ -1938,7 +1938,8 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
 /// A Devin sign-in's model (devin.rs): the conversation as Devin's protobuf request, streamed over Connect on a thread of
 /// its own so a stop is heard while it runs, its text and thinking on the screen as they come. Passing failures are tried
 /// again as `chat_in` tries them; a refusal of the user JWT gets a new one once, then the key is looked at again (another
-/// process may have signed in anew), and a key refused for good signs the login out (`oauth::access_token`) and says so.
+/// process or the Devin CLI may have signed in anew), and a key refused for good signs a Windsurf login out
+/// (`oauth::access_token`) or says to sign in again in the Devin CLI.
 fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) -> Box<dyn FnMut(&Value) -> Result<Value>> {
     let mut wire = crate::devin::Wire::new(model, crate::oauth::models(l).into_iter().find(|m| m["id"] == model).unwrap_or_default());
     let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
@@ -4248,7 +4249,7 @@ session: "s".into(),
         });
         let dir = temp("engine-devin");
         crate::oauth::STAND_IN.set(Some((base.clone(), dir.clone())));
-        let l = login("devin");
+        let l = login("windsurf");
         let rec = |key: &str| json!({"access_token": key, "models": [{"id": "swe-1-6", "name": "SWE-1.6", "api": "devin", "window": 128000, "max_out": 32000}]});
         put(l, rec("sk-test"));
         let (mut call, api, price) = connect_sign_in(l, &base, "swe-1-6").unwrap();
@@ -4268,6 +4269,20 @@ session: "s".into(),
         let (mut call, _, _) = connect_sign_in(l, &base, "swe-1-6").unwrap();
         let e = format!("{:#}", call(&body).unwrap_err());
         assert!(e.contains("sign in again") && !crate::oauth::signed_in(l), "{e}");
+        // Devin's sign-in: the Devin CLI's key, read from its file at each call; refused for good, the CLI's to mend
+        let (d, cli) = (login("devin"), dir.join("cli"));
+        std::fs::create_dir_all(cli.join("devin")).unwrap();
+        crate::devin::CLI_DIR.set(Some(cli.clone()));
+        let creds = |key: &str| std::fs::write(cli.join("devin/credentials.toml"), format!("windsurf_api_key = \"{key}\"\napi_server_url = \"https://server.codeium.com\"\n")).unwrap();
+        put(d, json!({"cli": true, "models": rec("")["models"]}));
+        creds("sk-cli");
+        let (mut call, _, _) = connect_sign_in(d, &base, "swe-1-6").unwrap();
+        assert_eq!(call(&body).unwrap()["choices"][0]["message"]["content"], "ok");
+        assert!(seen.lock().unwrap().iter().any(|r| r.contains("GetUserJwt") && r.contains("sk-cli")));
+        creds("sk-gone");
+        let e = format!("{:#}", call(&body).unwrap_err());
+        assert!(e.contains("devin auth login") && crate::oauth::signed_in(d), "{e}");
+        crate::devin::CLI_DIR.set(None);
         crate::oauth::STAND_IN.set(None);
         std::fs::remove_dir_all(&dir).ok();
     }

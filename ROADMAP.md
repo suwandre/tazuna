@@ -308,6 +308,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   the isolation shown, with Leave isolation as a message to the agent; folders added per conversation (`/add-dir`, Add
   folder…: claude's --add-dir, inside the project for the own loop's checks and the review sandbox, kept on resume).
   Claude Code's host worktree variables are left alone.
+- 2026-12-01: the CLI sign-in reuses the Devin CLI's key at the user's request (they accepted the risk), reversing the
+  entry below: Windsurf's browser sign-in refused the user's Devin account ("Invalid redirect URI" on app.devin.ai), being
+  meant for Windsurf (Enterprise) accounts, so it stays as a Windsurf row. Devin's row reads `windsurf_api_key` from the
+  Devin CLI's credentials.toml at each use (never copied; only Codeium's two servers get it), runs `devin auth login`
+  when there is none, and sends the installed CLI's version, as omp's devin-cli login does.
 - 2026-12-01: Devin joins the identity logins (the user), opt-in behind a warning like Copilot, Gemini CLI, Antigravity
   and SuperGrok; 2026-11-22 had skipped it for its own wire protocol, now built (devin.rs: Connect and protobuf on
   Codeium's server as the Devin CLI, layouts from omp, MIT). The sign-in is Windsurf's own in the browser for a key tazuna

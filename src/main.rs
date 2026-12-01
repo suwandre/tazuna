@@ -1431,6 +1431,11 @@ fn app_sign_in(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_json:
             let _ = tx.send(json!({"type": "tazuna_lists"}));
         }
     };
+    // Devin's `devin auth login` under way, cancelled from its row: the sign-in says so when it ends
+    if cmd["cancel"] == true {
+        oauth::cancel(l);
+        return;
+    }
     // a Gemini CLI account's Google Cloud project, from its row (the window has no GOOGLE_CLOUD_PROJECT)
     if let Some(p) = cmd["project"].as_str() && let Err(e) = oauth::set_project(l, p) {
         return say(Some(false), format!("{e:#}"), false);
@@ -6476,6 +6481,8 @@ fn sign_in_key(l: &'static models::Login, code: KeyCode, tx: &std::sync::mpsc::S
             });
             Some(format!("signing out of {}…", l.name))
         }
+        // Devin's `devin auth login` under way: stopped
+        KeyCode::Char('c') if l.sign_in() == "devin" && oauth::cancel(l) => Some("cancelling the Devin sign-in…".into()),
         _ => None,
     }
 }
@@ -6528,7 +6535,9 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                 "chatgpt" => "Enter opens ChatGPT in your browser: sign in there and allow tazuna to use your ChatGPT plan.".into(),
                 "gemini" | "antigravity" => format!("Enter opens Google's sign-in in your browser: sign in there with the Google account to use; \
                     tazuna then finds or sets up its Code Assist project, as {} does.", l.name),
-                "devin" => "Enter opens Windsurf's sign-in in your browser: sign in there with your Devin or Windsurf account.".into(),
+                "devin" => "Enter signs in with the Devin CLI's stored key, read each time and never copied; without one it runs `devin auth login`, \
+                    which opens your browser (c here cancels it).".into(),
+                "windsurf" => "Enter opens Windsurf's sign-in in your browser: sign in there with your Windsurf (Enterprise) account.".into(),
                 _ => format!("Enter shows a code to type on {}'s page, which opens in your browser.", l.name),
             };
             Some(ui::LoginForm { name: l.name.into(), page: l.page.into(), opened: lp.opened, place: l.place.into(),
@@ -7268,7 +7277,7 @@ mod tests {
         assert!(super::sign_in_gate(of("copilot"), false).is_ok());
         assert!(super::sign_in_gate(of("xai"), false).is_err(), "each login its own answer");
         assert!(super::sign_in_gate(of("gemini"), false).is_err() && super::sign_in_gate(of("antigravity"), false).is_err(), "Google's two, behind their warnings");
-        assert!(super::sign_in_gate(of("devin"), false).is_err(), "Devin as the Devin CLI, behind its warning");
+        assert!(super::sign_in_gate(of("devin"), false).is_err() && super::sign_in_gate(of("windsurf"), false).is_err(), "Devin and Windsurf as the Devin CLI, behind their warnings");
         assert!(super::sign_in_gate(of("chatgpt"), false).is_ok(), "OpenAI's own flow: no warning");
         crate::oauth::STAND_IN.set(None);
         std::fs::remove_dir_all(&dir).ok();
