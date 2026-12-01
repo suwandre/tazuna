@@ -4302,7 +4302,12 @@ mod tests {
         let cwd = std::env::temp_dir().join(format!("tazuna-add-dir-proj-{}", std::process::id()));
         std::fs::create_dir_all(cwd.join("sub")).unwrap();
         let home = crate::platform::home().unwrap();
-        let mut wide = vec!["/".to_string(), "~".into(), "~/".into(), home.display().to_string(), "/usr/bin".into(), "/etc".into()];
+        let mut wide = vec!["/".to_string(), "~".into(), "~/".into(), home.display().to_string()];
+        if cfg!(windows) {
+            wide.extend(["C:/Windows".into(), "C:/Program Files".into()]);
+        } else {
+            wide.extend(["/usr/bin".into(), "/etc".into()]);
+        }
         if cfg!(target_os = "macos") {
             wide.extend(["/Users".into(), "/System/Library".into(), "/Library".into(), "~/Library".into(), "/private/var".into()]);
         }
