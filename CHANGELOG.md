@@ -16,6 +16,11 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.251 (2026-12-01): the Windows build again
+
+- 0.1.249's added-folder test checked two Unix system folders that Windows does not have, so the Windows release builds of
+  0.1.249 and 0.1.250 stopped; this release carries 0.1.250 to Windows as well.
+
 ## 0.1.250 (2026-12-01): every model on Mistral gets its reasoning back
 
 - The own loop sends each model's earlier reasoning back to Mistral (as thinking blocks) for every model, not only
