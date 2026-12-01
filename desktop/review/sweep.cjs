@@ -1439,6 +1439,76 @@ const log = [];
     }
     if (process.env.ONLY === "v15") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
+  // a compaction (2026-12-01; ONLY=compact: these alone), in "Move the session store to Postgres" (mock.js k1, a
+  // conversation that compacted by itself mid-turn before): while a /compact runs, the Working row says "compacting the
+  // conversation" with its time and the strip says "Compacting…" (the user saw nothing but Stop: the part above the earlier
+  // divider was taken for the running reply's fold); its turn's receipt says what it paid for, its slip too; claude
+  // compacting by itself mid-turn says so in the reply's fold; a failed one is said in words
+  if (!process.env.ONLY || process.env.ONLY === "compact") {
+    const ok = (c, what) => { if (!c) throw new Error(what); };
+    const AUDIT = require("./audit.cjs");
+    const audit = async (p, name) => { const a = await p.evaluate(AUDIT);
+      const contrast = Object.fromEntries(Object.entries(a.contrast).filter(([k]) => !k.startsWith("rgba(0, 0, 0, 0)") && !/ on rgb\(0\.\d/.test(k)));
+      if (Object.keys(contrast).length || a.clipped.length || a.overflowX) log.push(`FAIL ${name} audit: ${JSON.stringify({ contrast, clipped: a.clipped, overflowX: a.overflowX })}`); };
+    const moment = (p, m) => p.evaluate((x) => window.__COMPACT__.moment(x), m).then(() => p.waitForTimeout(500));
+    const receipt = (p) => p.locator("button[title^='The receipt']").last();
+    try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/lib/fromView.ts").then((m) => m.demoView())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push("ok compact-check-demoView"); }
+    catch (e) { log.push(`FAIL compact-check-demoView: ${String(e.stderr || e).split("\n").find((l) => /Error/.test(l)) ?? e}`); }
+    for (const theme of ["dark", "light"]) for (const [w, h] of [[1440, 900], [1100, 750]]) {
+      const T = `compact-${theme}-${w}`, [ctx, p] = await ctxOf({ theme, w, h, mac: true });
+      await open(p, "Move the session store");
+      await step(p, `${T}-running`, async () => {
+        await moment(p, "running");
+        const row = p.locator("div[role=status]").filter({ hasText: "compacting the conversation" });
+        ok(await row.count() === 1, "no Working row while compacting");
+        const said = (await row.innerText()).replace(/\s+/g, " ");
+        ok(/^compacting the conversation \.*\s*1[4-9] s$/.test(said), `the Working row: "${said}"`);
+        const strip = (await p.locator(".tz-nums").innerText()).replace(/\s+/g, " ");
+        ok(strip.includes("Compacting…") && !strip.includes("·"), `the strip: "${strip}"`);
+        await audit(p, `${T}-running`);
+      });
+      await step(p, `${T}-auto`, async () => {
+        await moment(p, "auto");
+        const fold = p.locator("button[aria-expanded]").filter({ hasText: "Compacting the conversation" });
+        ok(await fold.count() === 1, "the reply's fold does not say it compacts");
+        ok(/Compacting the conversation\s*(9|10) s/.test(await fold.innerText()), `the fold: "${await fold.innerText()}"`);
+        ok(await p.locator("div[role=status]").filter({ hasText: "compacting the conversation" }).count() === 0, "the fold says it: no Working row too");
+        ok((await p.locator(".tz-nums").innerText()).includes("Compacting…"), "the strip does not say it compacts");
+      });
+      await step(p, `${T}-done`, async () => {
+        await moment(p, "done");
+        const line = (await receipt(p).innerText()).replace(/\s+/g, " ").trim();
+        ok(line === "Compacting the conversation $0.344 1 min 2 s", `the receipt line: "${line}"`);
+        const before = (await p.locator("button[title^='The receipt']").first().innerText()).replace(/\s+/g, " ");
+        ok(/includes compacting$/.test(before.trim()), `the turn that compacted by itself: "${before}"`);
+        ok(await p.getByText("Context compacted", { exact: true }).count() === 2, "the dividers");
+        ok(!(await p.locator(".tz-nums").innerText()).includes("Compact"), "Compact after the compaction");
+        await receipt(p).click(); await p.waitForTimeout(400);
+        const slip = (await p.locator(".tz-slip").last().innerText()).replace(/\s+/g, " ");
+        ok(slip.startsWith("Compacting the conversation") && slip.includes("Total at Claude's API prices $0.344") && slip.includes("On your Claude plan not billed"), `the slip: "${slip}"`);
+        await audit(p, `${T}-done`);
+      });
+      await step(p, `${T}-earlier-slip`, async () => {
+        await receipt(p).click(); await p.waitForTimeout(300);
+        await p.locator("button[title^='The receipt']").first().click(); await p.waitForTimeout(400);
+        const slip = (await p.locator(".tz-slip").first().innerText()).replace(/\s+/g, " ");
+        ok(slip.startsWith("Receipt") && slip.includes("Compacting the conversation is in the total, not in the rows."), `the earlier turn's slip: "${slip}"`);
+        await p.locator(".tz-slip").first().scrollIntoViewIfNeeded();
+      });
+      await step(p, `${T}-failed`, async () => {
+        // the earlier slip shut, the end in sight
+        await p.locator("button[title^='The receipt']").first().click(); await p.waitForTimeout(300);
+        await moment(p, "failed");
+        await p.locator("section.tz-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; }); await p.waitForTimeout(200);
+        const note = p.getByText("Compaction failed: Conversation too long.", { exact: false });
+        ok(await note.count() === 1, "the failure is not said");
+        const line = (await receipt(p).innerText()).replace(/\s+/g, " ").trim();
+        ok(line === "Compacting the conversation $0.12 31 s", `the failed one's receipt: "${line}"`);
+      });
+      await ctx.close();
+    }
+    if (process.env.ONLY === "compact") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
+  }
   if (!process.env.ONLY || process.env.ONLY === "r14") {
     const ok = (c, what) => { if (!c) throw new Error(what); };
     const L14 = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T), inv = T.invoke.bind(T);

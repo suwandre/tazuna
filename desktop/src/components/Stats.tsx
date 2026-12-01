@@ -314,8 +314,10 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
     <Gauge size={14} strokeWidth={1.5} className="text-faint" /><Num hold={settle} est={est} className={`font-medium ${est ? "" : "text-ink"}`}>{tok(ctx)}</Num>
     {u.contextMax && <><span className="tz-n3 -ml-0.5">of {u.contextMax}</span><span className="h-[5px] w-10 flex-none overflow-hidden rounded-[3px] bg-line-strong">
       <i className={`block h-full rounded-[3px] ${full ? "bg-warn" : "bg-live"}`} style={{ width: `${u.contextPct}%` }} /></span><Num hold={settle} className={full ? "text-warn" : ""}>{u.contextPct}%</Num></>}</>, `${tok(ctx)}${u.contextPct}`]);
-  // compaction (Claude's own, or the own loop's), between replies (CompactButton draws it)
-  if (ctx > 0 && onCompact && compactable(core.compact, u, busy)) parts.push(["compact", "", null, compacting ? "Compacting…" : "Compact"]);
+  // compaction (Claude's own, or the own loop's), between replies (CompactButton draws it); "Compacting…" while one runs,
+  // whatever started it: the box is in sight wherever the transcript is scrolled
+  const running = !!core.compacting;
+  if (ctx > 0 && (running || onCompact && compactable(core.compact, u, busy))) parts.push(["compact", "", null, compacting || running ? "Compacting…" : "Compact"]);
   if (paid) parts.push(["cost", paid[2] + live, <><Coins size={14} strokeWidth={1.5} className="text-faint" /><Num hold={settle} est={est} className={`font-medium ${est ? "" : "text-ink"}`}>{paid[0]}</Num>
     {paid[1] && <span className="tz-n2 -ml-0.5">{paid[1]}</span>}</>, paid.join()]);
   if (u.cachedPct > 0) parts.push(["cache", "Input read from the provider's cache in this conversation", <>
@@ -340,7 +342,7 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
       {parts.map(([k, title, inner], i) => (
         <span key={k} className={`flex flex-none items-center ${k === "cache" ? "tz-n1" : k === "warm" ? "tz-n4" : ""}`}>
           {i > 0 && k !== "compact" && <i aria-hidden="true" className="mx-[3px] h-3.5 w-px bg-line" />}
-          {k === "compact" ? <CompactButton pending={compacting} onClick={compact} className="ml-0.5 mr-1 h-[22px] px-2 text-[12px]" />
+          {k === "compact" ? <CompactButton pending={compacting || running} onClick={running ? () => {} : compact} className="ml-0.5 mr-1 h-[22px] px-2 text-[12px]" />
             : k === "cost" && turns.length ? <ChatCost cost={view.cost} turns={turns} busy={busy} className={part} title={`${title}. Opens its receipt`} left>{inner}</ChatCost>
             // the warmth's tooltip is its sentence alone; a click is Stats, as the rest
             : <button tabIndex={0} data-panel onClick={(e) => openStats(k === "speed" ? "turn" : "all", e.currentTarget)} title={k === "warm" ? title : `${title}. Opens Stats`} className={part}>{inner}</button>}

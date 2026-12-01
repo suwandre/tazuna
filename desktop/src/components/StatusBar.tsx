@@ -21,16 +21,17 @@ export function useCompact(blocks: number, busy: boolean, send?: () => Promise<u
 }
 
 /** The status bar's Compact, its pending state its own conversation's (keyed by the thread where it is drawn: the bar is
- * not, and a press in one showed "Compacting…" in the next). */
-function BarCompact({ blocks, busy, send }: { blocks: number; busy: boolean; send: () => Promise<unknown> }) {
+ * not, and a press in one showed "Compacting…" in the next); "Compacting…" too while a compaction runs (`running`). */
+function BarCompact({ blocks, busy, send, running }: { blocks: number; busy: boolean; send?: () => Promise<unknown>; running?: boolean }) {
   const [pending, press] = useCompact(blocks, busy, send);
-  return <span className="-ml-2 flex max-[900px]:hidden"><CompactButton pending={pending} onClick={press} className="h-5 px-1.5 text-[11.5px]" /></span>;
+  return <span className="-ml-2 flex max-[900px]:hidden"><CompactButton pending={pending || !!running} onClick={running ? () => {} : press} className="h-5 px-1.5 text-[11.5px]" /></span>;
 }
 
-/** The Compact button: small and quiet, "Compacting…" with a spinner while pending (it goes once the turn runs). */
+/** The Compact button: small and quiet, "Compacting…" with a spinner while pending and then while the compaction runs,
+ * whatever started it (/compact typed, Claude by itself): beside the box, so it shows wherever the transcript is scrolled. */
 export function CompactButton({ pending, onClick, className }: { pending: boolean; onClick: () => void; className: string }) {
   // tabIndex: WebKit's Tab skips buttons
-  return <button tabIndex={0} aria-busy={pending || undefined} title="Summarise the conversation to free context (/compact)" onClick={onClick}
+  return <button tabIndex={0} aria-busy={pending || undefined} title={pending ? "Compacting the conversation: a summary takes the place of the earlier turns" : "Summarise the conversation to free context (/compact)"} onClick={onClick}
     className={`flex flex-none items-center gap-1.5 rounded-md border border-line-strong bg-card text-ink-2 hover:bg-hover hover:text-ink ${className}`}>
     {pending && <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-hidden="true" />}{pending ? "Compacting…" : "Compact"}</button>;
 }
@@ -169,11 +170,13 @@ function Version({ version }: { version: string }) {
 /** "just now", "4 min ago", "2 h ago". */
 const ago = (at: number) => { const m = Math.floor((Date.now() - at) / 60_000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`; };
 
-export function StatusBar({ usage: u, version, idle, numbers = true, accounts = [], here = [], onRefresh, refreshing, readAt, turns = [], busy, cache, canCompact, blocks = 0, onCompact, thread }: { usage: Usage; version: string;
+export function StatusBar({ usage: u, version, idle, numbers = true, accounts = [], here = [], onRefresh, refreshing, readAt, turns = [], busy, cache, canCompact, compacting, blocks = 0, onCompact, thread }: { usage: Usage; version: string;
   /** Claude's cache (the view's `cache`): how long it stays warm, after the cache's share; and Compact (sends /compact) where
    * the session takes it (the view's `compact`) by the context, as in the strip, with the conversation's block count for
    * its pending state and its thread */
   cache?: View["cache"]; canCompact?: boolean; blocks?: number; onCompact?: () => Promise<unknown>; thread?: string;
+  /** a compaction runs (the view's `compacting`): "Compacting…" in Compact's place */
+  compacting?: boolean;
   /** the conversation's context, cache and cost here (Settings › Appearance › Conversation numbers: In the status bar); else
    * they are the composer's, or nowhere: each number once */
   numbers?: boolean;
@@ -238,7 +241,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
       {/* a zero says nothing yet (a conversation before its first reply, a provider that reports no cache): not shown */}
       {numbers && !idle && u.contextPct > 0 && <span className={`${item} max-[900px]:hidden`} title={u.contextFull ? `This conversation's context, of ${windowSaid(u)}` : "This conversation's context"}>context <span className={u.contextPct >= CONTEXT_WARN ? "font-medium text-warn" : b}>{u.contextPct}%</span> of {u.contextMax}</span>}
       {/* compaction by the context it frees, gone with it on a narrow bar */}
-      {numbers && !idle && onCompact && compactable(canCompact, u, !!busy) && <BarCompact key={thread} blocks={blocks} busy={!!busy} send={onCompact} />}
+      {numbers && !idle && (compacting || onCompact && compactable(canCompact, u, !!busy)) && <BarCompact key={thread} blocks={blocks} busy={!!busy} send={onCompact} running={compacting} />}
       {numbers && !idle && u.cachedPct > 0 && <span className={`${item} max-[1100px]:hidden`} title="Input read from the cache in this conversation">cache <span className={b}>{pctText(u.cachedPct)}%</span></span>}
       {/* Claude's cache: under a minute and cold in the warning colour (the next message re-reads the whole context); on a
           narrow bar it goes last, after the context */}

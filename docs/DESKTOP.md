@@ -833,6 +833,11 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.156 (with tazuna 0.1.247):
+- A compaction shows while it runs ("compacting the conversation" with its time, "Compacting…" in the composer strip),
+  also when Claude compacts by itself; a conversation that once compacted mid-reply no longer hides later replies'
+  working row. The receipt says what the cost went into ("Compacting the conversation").
+
 0.1.155 (with tazuna 0.1.246):
 - A reply a provider replays after writing it (Mortera's Claude) shows no time to first token or speed in its receipt;
   Stats says "arrived at once" with the overall rate.

@@ -60,7 +60,10 @@ export function demoBilling() {
  * can be told; `estimate`: it is tazuna's at list prices (nobody reported one); `uncounted`: tries the provider may have
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
 export type Meta = { cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
-  estimate?: boolean; uncounted?: number; unknownCalls?: number };
+  estimate?: boolean; uncounted?: number; unknownCalls?: number;
+  /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
+   * the own loop's own compaction mid-turn). Its receipt says what the cost went into */
+  compaction?: "only" | "also" };
 /** A share as a whole percent that never rounds up to all of it: 99.6% of the input cached is "99%", only all of it "100%". */
 export const pct = (part: number, whole: number) => (part >= whole ? 100 : Math.min(99, Math.round((100 * part) / whole)));
 /** The cache's share to a tenth of a percent (the user, 2026-11-26: the receipt, the usage bar and the sidebar said "99%"

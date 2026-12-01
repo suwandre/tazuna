@@ -844,3 +844,51 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     return emit(event, payload);
   };
 })();
+
+// a compaction (2026-12-01): "Move the session store to Postgres" (k1), a project conversation on the Claude plan near the
+// end of Opus's window, which compacted by itself mid-turn once before (the part above that divider is done: it hid the
+// Working row of every later reply). window.__COMPACT__.moment(name) shows it at a moment: "running" (a /compact, 14 s in:
+// the Working row and the strip's "Compacting…"), "done" (its turn's receipt says what it paid for), "auto" (claude
+// compacting by itself mid-turn: the reply's fold says so), "failed" (claude's compaction did not take)
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
+  const P = "/Users/x/api-gateway", u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
+  const tool = (id, name, input, secs, result = "ok") => ({ kind: "tool", id, name, input, result, error: false, secs, running: false });
+  const compacted = { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false };
+  const plan = { model: "claude-opus-5-5", plan: true, provider: null, price_m: [5, 0.5, 25] };
+  const done = (cost, run, secs, more = {}) => ({ kind: "done", ok: true, secs, turns: 0, cost, usage: u(98, 911_112, 34_219_267, 33_280), stopped: false, run_cost: run, run_usage: u(26, 18_129, 9_906_038, 7421), compaction: true, ...plan, ...more });
+  const head = [{ kind: "prompt", text: "Move the session store from Redis to Postgres, keep the same interface." },
+    tool("k1", "Read", { file_path: `${P}/src/session/store.ts` }, 0.1), tool("k2", "Read", { file_path: `${P}/src/session/redis.ts` }, 0.1),
+    tool("k3", "Bash", { command: "npm test -- session" }, 8.4, "12 passed"), compacted,
+    tool("k4", "Edit", { file_path: `${P}/src/session/store.ts`, old_string: "import { redis } from \"./redis\";", new_string: "import { pg } from \"./postgres\";" }, 0.2),
+    tool("k5", "Bash", { command: "npm test -- session" }, 9.1, "14 passed"),
+    { kind: "text", text: "The store now keeps sessions in a `sessions` table with the same `get`, `set` and `touch` calls; expiry is a column with an index, swept every minute. The session tests pass, two new ones for the sweep included.", live: false },
+    { ...done(2.27, 2.27, 259), turns: 16 }];
+  const calls = [{ block: 1, fresh: 18_129, cached: 880_000, out: 3200, cost: 0.61, first_ms: 2100, tps: 74, total_ms: 48_000, model: "claude-opus-5-5", estimate: true, plan: true },
+    { block: 5, fresh: 9000, cached: 905_000, out: 4221, cost: 0.66, first_ms: 2600, tps: 81, total_ms: 56_000, model: "claude-opus-5-5", estimate: true, plan: true }];
+  const base = { type: "view", from: 0, model: "claude-opus-5-5", effort: "high", cwd: P, profile: "repo", mode: "auto", session_id: "k1", usage: u(98, 911_112, 34_219_267, 33_280), turns: 16,
+    context_window: 1_000_000, changes: [], edit_points: [], calls, subagents: [], tasks: [], compact: true };
+  const view = (m) => {
+    const ask = { kind: "prompt", text: "/compact" }, since = Date.now() - (m === "auto" ? 9000 : 14_000);
+    if (m === "running") return { ...base, activity: "Waiting", cost: 2.27, context: 912_336, compacting: true, compacting_since: since, blocks: [...head, ask] };
+    // a /compact's result reports no tokens (claude streams none of its summary call): its cost alone
+    const none = { run_usage: u(0, 0, 0, 0) };
+    if (m === "done") return { ...base, activity: "Done", cost: 2.614, context: 17_729, blocks: [...head, ask, compacted, done(2.614, 0.344, 62.1, none)] };
+    if (m === "failed") return { ...base, activity: "Done", cost: 2.39, context: 912_336, blocks: [...head, ask,
+      { kind: "notice", text: "Compaction failed: Conversation too long. Press esc twice to go up a few messages and try again.", error: true }, done(2.39, 0.12, 31.4, none)] };
+    return { ...base, activity: "Waiting", cost: 2.27, context: 948_000, compacting: true, compacting_since: since, blocks: [...head,
+      { kind: "prompt", text: "Now drop the Redis client from package.json and the docker compose file." }, tool("k6", "Read", { file_path: `${P}/package.json` }, 0.1),
+      tool("k7", "Edit", { file_path: `${P}/package.json`, old_string: "    \"ioredis\": \"^5.4.1\",\n", new_string: "" }, 0.2), tool("k8", "Read", { file_path: `${P}/docker-compose.yml` }, 0.1)] };
+  };
+  let tid = null, at = "running";
+  const show = (m) => { at = m; if (tid) T.view(tid, view(m)); };
+  window.__COMPACT__ = { moment: show, view };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "k1") { tid = args.tid; setTimeout(() => show(at), 10); return null; }
+    return inv(cmd, args);
+  };
+  T.emit = (event, payload) => {
+    const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
+    if (proj && !proj.list.some((e) => e.id === "k1")) proj.list.push({ id: "k1", first: "Move the session store from Redis to Postgres, keep the same interface.", last_at: Math.floor(Date.now() / 1000) - 10 * 3600, messages: 3, model: "claude-opus-5-5" });
+    return emit(event, payload);
+  };
+})();

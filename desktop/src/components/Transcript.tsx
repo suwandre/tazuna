@@ -2,7 +2,7 @@ import { ArrowDown, CircleAlert, Check, ChevronRight, Copy, FileText, Info, Mess
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
-import { readableError } from "../lib/fromView";
+import { foldWorks, readableError } from "../lib/fromView";
 import { attachments, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
@@ -16,8 +16,9 @@ function inlineCode(text: string) {
 }
 
 // one "thinking" from send to the first output (no "starting", then "waiting", then "thinking")
-// "Compacting": the view's `compacting` (App passes it as the activity): a summary call, Claude's or the own loop's
-const doing: Record<string, string> = { Starting: "thinking", Waiting: "thinking", Thinking: "thinking", Writing: "writing", Tool: "working", Verifying: "running the checks", Compacting: "compacting" };
+// "Compacting": the view's `compacting` (App passes it as the activity, and its start as `since`): a summary call, Claude's
+// or the own loop's, by /compact or by itself; no output streams while it runs (a minute on a 900k context)
+const doing: Record<string, string> = { Starting: "thinking", Waiting: "thinking", Thinking: "thinking", Writing: "writing", Tool: "working", Verifying: "running the checks", Compacting: "compacting the conversation" };
 
 type Props = {
   messages: Message[]; busy?: boolean; activity?: string;
@@ -100,7 +101,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   const rest = { ...props, lastReply: messages.reduce((n, m, i) => (m.role === "agent" ? i : n), -1),
     lastChatReceipt: messages.reduce((n, m, i) => (m.role === "agent" && m.chat && hasReceipt(m) ? i : n), -1) };
   // a reply with steps says it is working in its fold; the line under the transcript only until the first step
-  const folded = !!busy && messages.some((m) => m.role === "agent" && !m.meta && (m.tools?.length ?? 0) > 0);
+  const folded = foldWorks(messages, !!busy);
   // a call being tried again: the live status says so, with the time to the next try (design review 14)
   const last = busy ? [...messages].reverse().find((m) => m.role === "agent") : undefined, retry = last?.role === "agent" && last.retrying ? last : undefined;
   // the live status under its reply, above the messages queued behind it (it sat under them, as if one of them were being
@@ -298,7 +299,7 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
         {live && !asking && <span className="mr-1.5 flex flex-none"><Mark size={MARK_AT_WORK} motion="write" /></span>}
         <span className={`flex-none ${live && asking ? "font-medium text-warn" : ""}`}>{live ? (asking ? "Waiting for you"
           : retry != null ? <><span className="tz-shimmer font-medium">Waiting to retry</span>{retry > 0 && <> <span className="tabular-nums"><Countdown at={retry} /></span></>}</>
-          : <><span className="tz-shimmer font-medium">{compacting ? "Compacting" : "Working"}</span>{since && <> <Ticking since={since} /></>}</>) : `Worked${took}`}</span>
+          : <><span className="tz-shimmer font-medium">{compacting ? "Compacting the conversation" : "Working"}</span>{since && <> <Ticking since={since} /></>}</>) : `Worked${took}`}</span>
         {live && !asking && <span className="flex flex-none items-center text-faint"><Tokens out={out} live={liveCall} /></span>}
         {what && <span className="flex min-w-0 items-center truncate text-faint"><Sep />{what}</span>}
         {failed > 0 && <span className="flex flex-none items-center text-bad"><Sep />{failed} failed</span>}
@@ -540,10 +541,14 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
         <button onClick={toggle} aria-expanded={open} title={`The receipt: every model call of this reply and what it cost${a.cost != null && usd(a.cost) !== usdExact(a.cost) ? ` (${usdExact(a.cost)})` : ""}`}
           className="-ml-1.5 inline-flex min-w-0 items-center rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink-2">
           <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`mr-1.5 flex-none transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+          {/* what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01) */}
+          {a.compaction === "only" && <><span className="text-muted">Compacting the conversation</span><Sep /></>}
           {/* a plan without a reference price: no "$0" (the user, 2026-11-25) */}
           <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, a.estimate)}</span>
           {a.in ? <><Sep />{tok(a.in)} in{a.cachedPct != null && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}<Sep />{tok(a.out ?? 0)} out</> : null}
           <Sep />{dur(a.secs)}
+          {/* compacted by itself mid-turn: part of the cost went there */}
+          {a.compaction === "also" && <><Sep />includes compacting</>}
         </button>
         <span className="flex-1" />
         {text && <span className="inline-flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">

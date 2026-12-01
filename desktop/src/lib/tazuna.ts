@@ -54,7 +54,10 @@ export type ViewBlock =
        * these and on turns saved before them; absent or null is not known, never false. `providers`: the turn's calls went
        * to more than one (the own loop changed route inside it), in order; `provider` and `price_m` are then null.
        * `sub_calls`: its subagents' model calls, which are in its cost and not among `calls`. */
-      model?: string; plan?: boolean; provider?: string | null; price_m?: [number, number, number] | null; providers?: string[]; sub_calls?: number }
+      model?: string; plan?: boolean; provider?: string | null; price_m?: [number, number, number] | null; providers?: string[]; sub_calls?: number;
+      /** it compacted the conversation (claude's /compact or its own mid-turn, the own loop's): some or all of its cost went
+       * there (newer cores) */
+      compaction?: boolean }
   /** `rejected`: the error of a send the core refused, its text sent back to the box (send_rejected; newer cores) */
   | { kind: "notice"; text: string; error: boolean; ended?: boolean; rejected?: boolean;
       /** a retry notice while the retry is on: the next try (epoch ms) and the tries so far (newer cores) */
@@ -110,8 +113,9 @@ export type View = {
   /** the session takes /compact: the own loop always (its engine compacts, 2026-11-27), Claude where its claude lists it
    * (none in a plain chat or the Lean profile) */
   compact?: boolean;
-  /** a compaction runs (claude's or the own loop's summary call): the Working row says "compacting" */
-  compacting?: boolean;
+  /** a compaction runs (claude's or the own loop's summary call, by /compact or by itself): the Working row says so, and
+   * since when (`compacting_since`, epoch ms; newer cores) for its time */
+  compacting?: boolean; compacting_since?: number | null;
 };
 /** `key`: where its key comes from ("logged in", "key in the environment", …), empty: no key */
 export type Provider = { name: string; host: string; page: string; place: string; example: string; key: string; trusted: boolean;

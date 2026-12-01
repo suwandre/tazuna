@@ -195,8 +195,12 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
   const sum = (f: (c: (typeof calls)[number]) => number | null) => { const xs = calls.map(f).filter((x): x is number => x != null); return xs.length ? xs.reduce((a, b) => a + b, 0) : null; };
   const input = sum((c) => c.fresh + c.cached) ?? 0, cached = sum((c) => c.cached) ?? 0, med = median(calls.flatMap((c) => (c.firstMs == null ? [] : [c.firstMs]))), tps = writing(calls);
   const time = sum((c) => c.totalMs), price = sum((c) => c.cost);
+  // a compaction's turn says what it paid for: its title when that was all it did (a /compact), else a line under the rows
+  // where the summary call has no row of its own (claude streams none of it; the own loop's is its "Compaction" row)
+  const compacted = meta.compaction === "also" && !calls.some((c) => c.role === "Compaction") ? "Compacting the conversation is in the total, not in the rows." : undefined;
+  const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true) : undefined, compacted].filter(Boolean).join(" ") || undefined;
   return (
-    <Slip wide title="Receipt" right={calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : undefined}>
+    <Slip wide title={meta.compaction === "only" ? "Compacting the conversation" : "Receipt"} right={calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : undefined}>
       {calls.length > 0 ? (
         <table className="mt-2 w-full border-collapse">
           <thead><tr><th scope="col" className={`${th} w-full text-left`}>Call</th>
@@ -235,7 +239,7 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
         </table>
       // a reply without its calls (an older saved one) still knows how long its tools took
       ) : ran.length > 0 && <div className="mt-2 flex justify-between gap-4" title="The time the tools themselves took"><span className="min-w-0 truncate">Tools <span className="text-faint">{toolsSaid}</span></span><span>{took(toolMs)}</span></div>}
-      <Sums meta={meta} note={off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true) : undefined} rows={priced && !off && price != null && calls.length + (ran.length ? 1 : 0) > 1} />
+      <Sums meta={meta} note={why} rows={priced && !off && price != null && calls.length + (ran.length ? 1 : 0) > 1} />
     </Slip>
   );
 }

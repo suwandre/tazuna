@@ -122,6 +122,12 @@ export function stats(v: View, scope: "turn" | "all") {
     hits: series((c) => (c.fresh + c.cached ? (100 * c.cached) / (c.fresh + c.cached) : null)) };
 }
 
+/** The running reply has steps, so its fold says it is working and the line under the transcript does not: a reply with
+ * no done yet and steps, never the part of a turn above a "Context compacted" divider (`cut`: done, its fold not live).
+ * Counting that part hid the Working row of every later reply in a conversation that once compacted mid-turn: a /compact
+ * there showed nothing but Stop for a minute (the user, 2026-12-01). */
+export const foldWorks = (messages: Message[], busy: boolean) => busy && messages.some((m) => m.role === "agent" && !m.meta && !m.cut && (m.tools?.length ?? 0) > 0);
+
 /** A message that went: a prompt the core has started, not one it still holds (`queued`, core 0.1.228: held while a reply
  * or its checks run, at the end of the view until it starts). Only these open a turn, name a conversation or count. */
 export const went = (b: View["blocks"][number]): b is Extract<View["blocks"][number], { kind: "prompt" }> => b.kind === "prompt" && !b.queued;
@@ -268,12 +274,14 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       let n = 0;
       while (n < pending.length && pending[n].block <= k) n++;
       const mine = pending.splice(0, n).map(({ block: _, ...c }) => c), unknown = mine.filter((c) => c.cost == null).length;
+      // a turn that compacted the conversation: all it did (a /compact: no words, no steps), or beside its work
+      const worked = current().prose.length > 0 || (current().tools ?? []).some((t) => t.kind !== "thinking");
       current().meta = { cost: b.run_cost === undefined ? b.cost : b.run_cost, tokens: total, in: read, cached: u.cache_read, out: u.output, cachedPct: read ? pct1(u.cache_read, read) : undefined, secs: b.secs,
         calls: mine.length ? mine : undefined,
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false
         billing: b.model === undefined ? undefined : { plan: b.plan ?? undefined, provider: b.provider ?? undefined, perM: b.price_m ?? undefined, providers: b.providers },
-        subCalls: b.sub_calls, estimate: b.estimate, uncounted: b.uncounted, unknownCalls: unknown || undefined };
+        subCalls: b.sub_calls, estimate: b.estimate, uncounted: b.uncounted, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
@@ -391,6 +399,16 @@ export function demoView() {
     { ...bash, id: "2" }, { kind: "notice", text: "Compaction failed: boom", error: true }, { kind: "text", text: "Done.", live: false }, done] } as View)
     .map((x) => (x.role === "agent" ? `agent:${x.tools!.length}|${(x.notes ?? []).join()}|${x.prose.join()}|${x.cut ? "cut" : ""}` : `${x.role}:${x.text}`));
   if (midRun.join(" / ") !== "user:a / agent:1|||cut / notice:Context compacted / agent:1|Compaction failed: boom|Done.|") throw new Error(`mid-run: ${midRun.join(" / ")}`);
+  // a compaction's turn (the core's `compaction`): all it did, a /compact's, or beside its work; a turn without none. A later
+  // reply in that conversation still has the Working row before its first step: the cut part above the divider is done
+  const kdone = { ...done, compaction: true }, compactTurn = (blocks: unknown[]) => messages({ ...v, calls: [], blocks } as View).flatMap((x) => (x.role === "agent" && x.meta ? [x.meta.compaction ?? "none"] : []));
+  const turnsSaid = [compactTurn([{ kind: "prompt", text: "/compact" }, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false }, kdone]),
+    compactTurn([{ kind: "prompt", text: "a" }, bash, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false }, { kind: "text", text: "Done.", live: false }, kdone, { kind: "prompt", text: "b" }, done]),
+    compactTurn([{ kind: "prompt", text: "/compact" }, { kind: "notice", text: "Compaction failed: Conversation too long", error: true }, kdone])].map((x) => x.join("+")).join(" / ");
+  if (turnsSaid !== "only / also+none / only") throw new Error(`compaction turns: ${turnsSaid}`);
+  const later = messages({ ...v, activity: "Waiting", calls: [], blocks: [{ kind: "prompt", text: "a" }, bash, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false },
+    { kind: "text", text: "Done.", live: false }, kdone, { kind: "prompt", text: "/compact" }] } as View);
+  if (foldWorks(later, true) || !foldWorks(messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, bash] } as View), true)) throw new Error("a reply's fold: the cut part counted as the running reply's");
   // a step's title drops a cd into the project or a folder in it, and keeps one elsewhere (review of review 14)
   const cmd = (id: string, command: string) => ({ ...bash, id, input: { command } });
   const titles = messages({ ...v, cwd: "/p", calls: [], blocks: [{ kind: "prompt", text: "a" }, cmd("1", 'cd "/p" && ls'), cmd("2", "cd /p/src && make"), cmd("3", "cd /tmp && rm -rf build"), done] } as View)

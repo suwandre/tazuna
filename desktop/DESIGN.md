@@ -278,9 +278,16 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   box's edit or its draft ("Compacting…" until the turn runs, then gone); none while an earlier message is being edited,
   nor where claude takes no commands (a plain chat, the Lean profile), nor where the model's window is not known. A
   compaction (Claude's or the own loop's) is a quiet divider in the conversation, "Context compacted", where it happened;
-  while it runs the working row and the turn's fold say "Compacting"; the own loop's summary call is a row of its own on
-  the receipt, "Compaction"; one that failed is said under the turn in words ("Compaction failed: ..."); a turn that goes
-  on after the divider does so below it. Where a request may fill only part of the model's window (the own loop on
+  while it runs, whatever started it (/compact, Compact, Claude or the own loop by itself mid-reply), the working row or
+  the reply's fold says "compacting the conversation" with the compaction's own time (the core's `compacting_since`), and
+  Compact's place in the strip (and the status bar) says "Compacting…" with its spinner, in sight wherever the transcript is
+  scrolled; the part of a turn above a divider is done, never the running reply's fold (counting it hid the working row
+  of every later reply: a /compact showed nothing but Stop for a minute, the user, 2026-12-01). The turn's receipt says
+  what it paid for (the core's `compaction` on its end): a turn that only compacted leads its line with "Compacting the
+  conversation" and its slip is titled so; one that compacted beside its work ends its line "includes compacting" and its
+  slip says "Compacting the conversation is in the total, not in the rows" where the summary call has no row (Claude
+  streams none of it; the own loop's is a row of its own, "Compaction"). One that failed is said under the turn in words
+  ("Compaction failed: ...", Claude's `compact_error` too); a turn that goes on after the divider does so below it. Where a request may fill only part of the model's window (the own loop on
   Anthropic's API asks 64k out of 200k) the share is of that part: "of 136k", the hovers and Stats "136k usable of the
   model's 200k window".
   They start at the box's text edge; a short row drops the cache's share, then the cost's words, then "of 128k", then
