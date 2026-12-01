@@ -302,6 +302,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-01: the README's comparison with other harnesses comes out until the own loop holds up on every model we can
+  test (the user). Clean rounds after the bench leak: level with OpenCode and cheapest on DeepSeek V4.1 Flash 1017
+  (judge 6.83 against 6.83), last on GLM-5.3 Flash (4.89 against OpenCode's 6.57, 136 calls a run against 87-104, six
+  one-hour timeouts). Model-independence comes first now; a claim needs a consistent sign across models.
 - 2026-11-30: provider rows include Claude's models on the own loop, at the user's request: Mortera, OpenRouter, Cheaper
   Inference, SubRouter, the models.dev gateways and Anthropic's API on a key, each on that provider's API with its key and
   price, under its provider's name. The subscription stays on the claude CLI. This reverses 2026-11-08's drop of
