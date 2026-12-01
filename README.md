@@ -115,7 +115,8 @@ login is never used outside the claude CLI.
   sets them on your own key.
 - **Mistral** and **Mistral Vibe**: the same models on Mistral's API, billed per token on an API key, or against the Vibe
   plan on the Vibe API key (chat.mistral.ai/code/extensions, under "Advanced >"; shown "on your plan"). A key saved for
-  both before 0.1.198 is used by neither until you say which it is on its row.
+  both before 0.1.198 is used by neither until you say which it is on its row. Every call carries the `metadata` Mistral's
+  API bills a call against (without it a call goes to the free API allowance even on a Vibe key, measured 2026-12-01).
 - **Mortera** (Gemini, GPT, Kimi, Grok, Qwen, GLM, DeepSeek ... at reseller prices): once its key is in, `/model` lists
   every text model on its list, as not checked yet.
 - **OpenRouter**: every model on its list that takes tools (about 300), newest free ones first, then the newest paid

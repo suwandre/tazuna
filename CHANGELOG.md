@@ -16,7 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.252 (2026-12-01): calls on a Vibe key go back to the Vibe allowance
+
+- Every call tazuna makes to Mistral's API — the own loop's, and the router's and the reviewer's short side calls — carries
+  a `metadata` object, which is what the API bills a call against: since 2026-12-01 a call without it is charged to the
+  account's free API allowance even when the key is a Vibe key, so a Vibe plan's own allowance sat unused. Measured on a
+  Vibe key with `/v1/billing/budget` as the reader: 17 calls without `metadata` moved `api_budget` only, 17 with it moved
+  `vibe_budget` only; the key, the Vibe User-Agent, the model and every other field changed nothing, and a Vibe CLI request
+  replayed byte for byte went to the Vibe allowance. The values are Vibe's own shape with tazuna's name and version, the
+  same set with other values classifying the same. A body that already carries `metadata` keeps it, other providers' bodies
+  are untouched, and `TAZUNA_NO_METADATA` turns it off. End to end on this build: one own-loop run moved the Vibe allowance
+  by $0.000267 and the API allowance by nothing; with `TAZUNA_NO_METADATA=1`, $0.000125 on the API allowance and nothing on
+  the Vibe one.
 
 - Devin signs in with the official Devin CLI (the user's call): the `windsurf_api_key` that `devin auth login` stored in
   the CLI's credentials.toml, read at each use and never copied, so a login or logout in the CLI is followed; with none,

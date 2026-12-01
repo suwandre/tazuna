@@ -2579,7 +2579,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     // and the cost cap saw nothing), so GPT goes unstreamed there
     let mortera = url.contains("mortera.cloud");
     let mut stream = sign_in.is_some() || std::env::var("TAZUNA_STREAM").map_or(streams_by_default(url, api), |v| v != "0");
-    let mut body = body.clone();
+    let mut body = attributed(url, body.clone());
     if mortera {
         body.as_object_mut().map(|o| o.remove("cache_control"));
         // one key per conversation keeps it on one upstream source for up to an hour (Mortera's cache_affinity_key, removed
@@ -3207,6 +3207,58 @@ fn shape_for(url: &str, api: Api, model: &str, body: &mut Value) {
     }
 }
 
+/// The body with Mistral's `metadata` on it, for Mistral's API alone: it is what the API bills a call against, and a call
+/// without it is charged per token to the API allowance whatever key it brings (2026-12-01, measured on a Vibe key: the API's
+/// `/v1/billing/budget` moved its `api_budget` for every call without `metadata` and its `vibe_budget` for every call with
+/// it — the key, the Vibe User-Agent (`mistral-client-python/Mistral-Vibe/3.1.0`), the model and every other field made no
+/// difference, and a Vibe CLI request replayed byte for byte went to the Vibe allowance). The values are Vibe's shape
+/// (`TelemetryRequestMetadata`, sent as the request's `metadata`), with tazuna's own name and version; the same set with
+/// other values classifies the same. A body that already carries `metadata` keeps it, and TAZUNA_NO_METADATA leaves it off.
+pub(crate) fn attributed(url: &str, body: Value) -> Value {
+    if host(url) != "api.mistral.ai" || body["metadata"].is_object() || std::env::var_os("TAZUNA_NO_METADATA").is_some() {
+        return body;
+    }
+    let mut body = body;
+    if let Some(o) = body.as_object_mut() {
+        o.insert("metadata".into(), json!({
+            "call_type": "main_call",
+            "call_source": "vibe_code",
+            "host_kind": "local",
+            "agent_entrypoint": if headless() { "programmatic" } else { "interactive" },
+            "agent_version": env!("CARGO_PKG_VERSION"),
+            "client_name": "tazuna",
+            "client_version": env!("CARGO_PKG_VERSION"),
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "os_version": os_version(),
+            "session_id": session_id(),
+        }));
+    }
+    body
+}
+
+/// The OS release, as Vibe sends it ("25.6.0"), read once: empty where there is no `uname` (Windows).
+fn os_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::process::Command::new("uname").arg("-r").output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default())
+}
+
+/// An id for this run's calls, in a UUID's shape (Vibe's session id), made without a crate: the time and the process,
+/// mixed so two runs in the same nanosecond still differ.
+fn session_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        use std::hash::BuildHasher;
+        let begun = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let h = std::collections::hash_map::RandomState::new().hash_one((begun, std::process::id()));
+        let (a, b) = (h, begun as u64 ^ 0x9e37_79b9_7f4a_7c15);
+        let hex: String = [a, b].iter().flat_map(|n| n.to_be_bytes()).map(|x| format!("{x:02x}")).collect();
+        format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+    })
+}
+
 fn tokenrouter_api(wire: tokenrouter::Wire) -> Api {
     match wire {
         tokenrouter::Wire::Chat => Api::Chat,
@@ -3419,6 +3471,32 @@ mod tests {
         assert_eq!(super::chat_content(&Value::Null), (String::new(), String::new()));
         let reply = json!({"choices": [{"message": {"content": c}}]});
         assert!(!super::empty_reply(&reply, Api::Chat), "an answer in blocks is not empty");
+    }
+
+    #[test]
+    fn a_mistral_call_rides_metadata_so_it_is_billed_to_the_vibe_allowance() {
+        let body = json!({"model": "devstral-3", "messages": [{"role": "user", "content": "hi"}]});
+        let sent = super::attributed("https://api.mistral.ai/v1", body.clone());
+        let m = &sent["metadata"];
+        assert!(m.is_object() && sent["model"] == "devstral-3", "{sent}");
+        assert!((m["call_type"] == "main_call") & (m["call_source"] == "vibe_code") & (m["host_kind"] == "local"), "{m}");
+        assert_eq!(m["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(m["client_name"], "tazuna");
+        assert_eq!(m["os"], std::env::consts::OS);
+        let id = m["session_id"].as_str().unwrap();
+        let groups: Vec<usize> = id.split('-').map(str::len).collect();
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && groups == [8, 4, 4, 4, 12], "a UUID's shape: {id}");
+        assert_eq!(m["session_id"], super::session_id(), "one id for the run");
+        // another provider, another shape: left alone
+        assert!(super::attributed("https://subrouter.ai/v1", body.clone())["metadata"].is_null());
+        assert!(super::attributed("https://api.mistral.ai.evil.test/v1", body.clone())["metadata"].is_null());
+        // a body that carries its own metadata keeps it
+        let own = json!({"model": "devstral-3", "metadata": {"call_type": "secondary_call"}});
+        assert_eq!(super::attributed("https://api.mistral.ai/v1", own)["metadata"], json!({"call_type": "secondary_call"}));
+        // and TAZUNA_NO_METADATA leaves it off, as the escape hatch for a Mistral API that stops taking it
+        unsafe { std::env::set_var("TAZUNA_NO_METADATA", "1") };
+        assert!(super::attributed("https://api.mistral.ai/v1", body)["metadata"].is_null());
+        unsafe { std::env::remove_var("TAZUNA_NO_METADATA") };
     }
 
     #[test]

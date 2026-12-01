@@ -1017,10 +1017,8 @@ fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<Stri
                 let v: serde_json::Value = serde_json::from_str(&text.ok()?).ok()?;
                 v["choices"][0]["message"]["content"].as_str().map(String::from)
             };
-            let msgs = json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
-            // a model that refuses "none" answers with its own default thinking (and more room for it)
-            ask(json!({"model": c.model, "reasoning_effort": "none", "max_tokens": max, "messages": msgs}))
-                .or_else(|| ask(json!({"model": c.model, "max_tokens": 4000, "messages": msgs})))
+            let [first, second] = quick_bodies(url, &c.model, system, user, max);
+            ask(first).or_else(|| ask(second))
         }
         None => std::process::Command::new("claude")
             .args(["-p", user, "--model", "claude-haiku-5-5", "--system-prompt", system, "--tools", "", "--setting-sources", "",
@@ -1293,6 +1291,16 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
 #[inline(never)]
 fn chat_shows(e: &serde_json::Value) -> bool {
     e["type"] != "system" || matches!(e["subtype"].as_str(), Some("call_retry" | "call_waiting"))
+}
+
+/// The router's and the reviewer's two bodies: the answer without reasoning, and with the model's own thinking where it
+/// refuses that. Mistral bills a call to the API allowance whatever key it brings unless its body carries `metadata`
+/// (2026-12-01), so these side calls carry it as the loop's do (engine::attributed); other providers' bodies are as they were.
+fn quick_bodies(url: &str, model: &str, system: &str, user: &str, max: u32) -> [serde_json::Value; 2] {
+    let msgs = json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
+    [json!({"model": model, "reasoning_effort": "none", "max_tokens": max, "messages": msgs}),
+     json!({"model": model, "max_tokens": 4000, "messages": msgs})]
+        .map(|b| engine::attributed(url, b))
 }
 
 /// A message the router answers as a chat (`why`: the line that says so): a one-off chat answer beside the agent. Shown and
@@ -6704,6 +6712,24 @@ mod tests {
         // all read again without SubRouter (untracked): only what came stays, and its balance goes
         super::take_credits(&mut s, &serde_json::json!([{"provider": "OpenRouter", "left": "$1.25 used this month", "short": "$1.25 this month", "state": "unknown"}]), None);
         assert_eq!((s.credits.len(), s.balance), (1, None));
+    }
+
+    #[test]
+    fn the_routers_side_calls_ride_mistral_metadata_too() {
+        let [plain, thinking] = super::quick_bodies("https://api.mistral.ai/v1", "devstral-3", "sys", "hi", 5);
+        assert_eq!((plain["reasoning_effort"].as_str(), plain["max_tokens"].as_i64()), (Some("none"), Some(5)));
+        assert_eq!(plain["metadata"]["call_type"], "main_call", "the router's call is billed to the Vibe allowance: {plain}");
+        assert_eq!(thinking["metadata"], plain["metadata"], "and its retry without `none`");
+        assert_eq!((thinking["max_tokens"].as_i64(), thinking.get("reasoning_effort")), (Some(4000), None));
+        assert_eq!((plain["model"].as_str(), plain["messages"][1]["content"].as_str()), (Some("devstral-3"), Some("hi")));
+        // another provider's side call keeps the shape it had
+        let [plain, _] = super::quick_bodies("https://openrouter.ai/api/v1", "m", "sys", "hi", 5);
+        assert!(plain.get("metadata").is_none(), "{plain}");
+        // and the escape hatch reaches them
+        unsafe { std::env::set_var("TAZUNA_NO_METADATA", "1") };
+        let [plain, _] = super::quick_bodies("https://api.mistral.ai/v1", "devstral-3", "sys", "hi", 5);
+        assert!(plain.get("metadata").is_none(), "{plain}");
+        unsafe { std::env::remove_var("TAZUNA_NO_METADATA") };
     }
 
     #[test]
