@@ -1509,6 +1509,71 @@ const log = [];
     }
     if (process.env.ONLY === "compact") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
+  // another repository from one conversation (2026-12-01; ONLY=multirepo: these alone), in "Point the gateway at the new
+  // queue" (mock.js w1): claude keeps the session in a worktree, so the header says "Worktree only" by the folder, its menu
+  // says where and offers Leave isolation (a message to the agent); the folder's menu lists the added folders, each with its
+  // ×, and Add folder… (the native picker); after ExitWorktree the chip goes
+  if (!process.env.ONLY || process.env.ONLY === "multirepo") {
+    const ok = (c, what) => { if (!c) throw new Error(what); };
+    const AUDIT = require("./audit.cjs");
+    const audit = async (p, name) => { const a = await p.evaluate(AUDIT);
+      const contrast = Object.fromEntries(Object.entries(a.contrast).filter(([k]) => !k.startsWith("rgba(0, 0, 0, 0)") && !/ on rgb\(0\.\d/.test(k)));
+      if (Object.keys(contrast).length || a.clipped.length || a.overflowX) log.push(`FAIL ${name} audit: ${JSON.stringify({ contrast, clipped: a.clipped, overflowX: a.overflowX })}`); };
+    const moment = (p, m) => p.evaluate((x) => window.__MULTI__.moment(x), m).then(() => p.waitForTimeout(400));
+    const sent = (p, op) => p.evaluate((o) => window.__SENT__.filter(([c, a]) => (o === "send" ? c === "send" : a?.msg?.op === o)).map(([, a]) => a), op);
+    const chip = (p) => p.locator("main > header button").filter({ hasText: "Worktree only" });
+    const folder = (p) => p.locator("main > header button[aria-haspopup=menu]").first();
+    const menu = (p) => p.locator("div[role=menu]");
+    for (const theme of ["dark", "light"]) for (const [w, h] of [[1440, 900], [1100, 750]]) {
+      const T = `multirepo-${theme}-${w}`, [ctx, p] = await ctxOf({ theme, w, h, mac: true });
+      await open(p, "Point the gateway");
+      await step(p, `${T}-isolated`, async () => {
+        ok(await chip(p).count() === 1, "no Worktree only chip");
+        const head = (await p.locator("main > header").innerText()).replace(/\s+/g, " ");
+        ok(!head.includes("·"), `the header: "${head}"`);
+        await audit(p, `${T}-isolated`);
+      });
+      await step(p, `${T}-chip-menu`, async () => {
+        await chip(p).click(); await p.waitForTimeout(300);
+        const said = (await menu(p).innerText()).replace(/\s+/g, " ");
+        ok(said.includes("Claude refuses git and edits outside this worktree.") && said.includes("~/api-gateway/.claude/worktrees/queue-switch") && said.includes("Leave isolation"), `the chip's menu: "${said}"`);
+        await audit(p, `${T}-chip-menu`);
+      });
+      await step(p, `${T}-leave`, async () => {
+        await menu(p).getByRole("menuitem", { name: /Leave isolation/ }).click(); await p.waitForTimeout(300);
+        const s = await sent(p, "send");
+        ok(s.some((a) => /ExitWorktree with action "keep"/.test(a.text)), `what Leave isolation sent: ${JSON.stringify(s.slice(-1))}`);
+        ok(await menu(p).count() === 0, "the menu stayed open");
+      });
+      await step(p, `${T}-folder-menu`, async () => {
+        await folder(p).click(); await p.waitForTimeout(300);
+        const said = (await menu(p).innerText()).replace(/\s+/g, " ");
+        ok(said.includes("Added folders") && said.includes("~/infrastructure") && said.includes("~/shared-config") && said.includes("Add folder…"), `the folder's menu: "${said}"`);
+        ok(await menu(p).getByRole("menuitem", { name: "Remove ~/shared-config" }).count() === 1, "no × for a folder");
+        await audit(p, `${T}-folder-menu`);
+      });
+      await step(p, `${T}-removed`, async () => {
+        await menu(p).getByRole("menuitem", { name: "Remove ~/shared-config" }).click(); await p.waitForTimeout(400);
+        ok((await sent(p, "add_dir")).some((a) => a.msg.path === "/Users/x/shared-config" && a.msg.remove === true), "the removal did not go to the core");
+        await folder(p).click(); await p.waitForTimeout(300);
+        const said = (await menu(p).innerText()).replace(/\s+/g, " ");
+        ok(said.includes("~/infrastructure") && !said.includes("shared-config"), `after the removal: "${said}"`);
+      });
+      await step(p, `${T}-added`, async () => {
+        await menu(p).getByRole("menuitem", { name: "Add folder…" }).click(); await p.waitForTimeout(400);
+        ok((await sent(p, "add_dir")).some((a) => a.msg.path === "/Users/x/terraform-modules" && !a.msg.remove), "Add folder… did not go to the core");
+        await folder(p).click(); await p.waitForTimeout(300);
+        ok((await menu(p).innerText()).includes("~/terraform-modules"), "the added folder is not listed");
+      });
+      await step(p, `${T}-left`, async () => {
+        await esc(p);
+        await moment(p, "left");
+        ok(await chip(p).count() === 0, "the chip stayed after ExitWorktree");
+      });
+      await ctx.close();
+    }
+    if (process.env.ONLY === "multirepo") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
+  }
   if (!process.env.ONLY || process.env.ONLY === "r14") {
     const ok = (c, what) => { if (!c) throw new Error(what); };
     const L14 = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T), inv = T.invoke.bind(T);

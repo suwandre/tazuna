@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronDown, Copy, Folder, FolderOpen, GitBranch, LoaderCircle, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal } from "lucide-react";
+import { Bot, ChevronDown, Copy, Folder, FolderOpen, FolderPlus, GitBranch, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, type Completions } from "./components/Composer";
@@ -709,6 +709,9 @@ export default function App() {
   const chooseModel = () => window.dispatchEvent(new Event(PICK_MODEL));
   // the palette's actions that have a place of their own too (the model picker, the where-it-runs menu: design review 14)
   const worktreeNew = () => { core.worktreeNew(null).catch(() => {}); };
+  // the folder menu's Add folder… (the native picker, as Open folder's) and its folders' ×; the core refuses what is too wide
+  const addFolder = () => { core.pickFolder().then((p) => p && core.addDir(p)).catch(() => {}); };
+  const removeFolder = (p: string) => { core.addDir(p, true).catch(() => {}); };
   const tryModels = () => { core.models().catch(() => {}); setBestOf(true); };
   const work: Work = {
     files: changedFiles(view),
@@ -1213,8 +1216,10 @@ export default function App() {
         <header data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pr-4 ${narrow && macOverlay ? "pl-[calc(92*var(--tz-pt)-8px)]" : "pl-7"}`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {narrow && <button onClick={(e) => { e.currentTarget.focus(); setNavOpen(true); }} aria-label="Conversations" aria-haspopup="dialog" aria-controls="conversation-drawer" title="Conversations" className={`${macOverlay ? "" : "-ml-3"} grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} /></button>}
-            {inTauri && folder ? <FolderPlace path={folder} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal} />
-              : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] shrink-[0.3]" : ""} min-w-0`}>{title}</h1>
+            {inTauri && folder ? <FolderPlace path={folder} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
+              dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
+              : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
+            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] shrink-[0.3]" : ""} min-w-0`}>{title}</h1>
             {view && more && <span className="min-w-0 truncate text-[12px] font-normal text-faint" aria-hidden="true">— {more}</span>}</div>
           <div className="flex flex-none items-center gap-1.5">
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
@@ -1448,7 +1453,9 @@ const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F
  * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
  * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
  * or the title cut under 120 px. */
-function FolderPlace({ path, branch, apps, home, title, onTerminal }: { path: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void }) {
+function FolderPlace({ path, branch, apps, home, title, onTerminal, dirs = [], onAddDir, onRemoveDir }: { path: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+  /** the folders added to the conversation (the core's `add_dirs`), Add folder… and a folder's × */
+  dirs?: string[]; onAddDir?: () => void; onRemoveDir?: (path: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
@@ -1478,8 +1485,36 @@ function FolderPlace({ path, branch, apps, home, title, onTerminal }: { path: st
       {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
       {apps.includes("files") && item(<FolderOpen {...ico} />, `Open in ${filesApp}`, () => { core.openIn(path, "files").catch((e) => console.error(e)); })}
       {item(<Copy {...ico} />, "Copy path", () => copyPath(path))}
+      {(onAddDir || dirs.length > 0) && <MenuRule />}
+      {dirs.length > 0 && <div className="px-3 pb-0.5 pt-1 text-[11.5px] font-medium text-faint">Added folders</div>}
+      {dirs.map((d) => <div key={d} title={d} className="flex items-center gap-2 py-[2px] pl-3 pr-1.5">
+        <Folder {...ico} /><span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-2">{tilde(d, home)}</span>
+        {onRemoveDir && <button role="menuitem" aria-label={`Remove ${tilde(d, home)}`} title="Remove from this conversation" onClick={() => { setAt(null); onRemoveDir(d); }}
+          className="grid size-6 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>}
+      </div>)}
+      {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
       {others.length > 0 && <MenuRule />}
       {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { core.openIn(path, a).catch((e) => console.error(e)); }))}
+    </PopMenu>}
+  </>;
+}
+
+/** What "Leave isolation" sends: a message of the user's, in the conversation like any other. */
+const LEAVE_WORKTREE = "Leave the worktree isolation: use ExitWorktree with action \"keep\" (the worktree stays), then go on from the original folder.";
+/** Claude keeps this session in a worktree (the core's `worktree_isolated`): it refuses git and edits outside it. A chip
+ * by the folder; its menu says where and offers to leave it (`onLeave`: a message to the agent, LEAVE_WORKTREE). */
+function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | null; onLeave?: () => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
+  return <>
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at}
+      className={`flex h-[22px] flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal ${at ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover"}`}>
+      <Lock size={12} strokeWidth={1.75} className="flex-none text-faint" />Worktree only</button>
+    {at && <PopMenu at={at} label="Worktree isolation" anchor={button.current} onClose={() => setAt(null)}>
+      <div className="px-3 pt-1 text-[12px] text-muted">Claude refuses git and edits outside this worktree.</div>
+      <div className="truncate px-3 pb-1.5 pt-0.5 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
+      {onLeave && <><MenuRule />
+        <button role="menuitem" onClick={() => { setAt(null); onLeave(); }} className={`${menuItem} items-start`}>
+          <LogOut size={14} strokeWidth={1.5} className="mt-[3px] flex-none text-muted" /><span>Leave isolation<span className="block text-[11.5px] text-faint">Asks Claude. The worktree stays.</span></span></button></>}
     </PopMenu>}
   </>;
 }

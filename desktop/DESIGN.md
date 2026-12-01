@@ -427,12 +427,17 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   another folder, after each reply and when the window comes back; none outside a repository or on a detached HEAD), and a
   chevron (App.tsx `FolderPlace`). A short header drops the branch first: when the name would be cut, or the title cut under
   120 px. Its menu: the path from ~ (mono, faint), Open terminal here (the work panel on its Terminal tab), the file
-  manager, Copy path, then under a rule the other apps it opens in, the editors installed (VS Code, Cursor, Zed, Windsurf)
+  manager, Copy path, under a rule the folders added to the conversation ("Added folders", each from ~ in mono with its ×)
+  and Add folder… (the native picker; the core refuses the home folder, / and system folders; 2026-12-01), then under a
+  rule the other apps it opens in, the editors installed (VS Code, Cursor, Zed, Windsurf)
   and the system's terminal (the header's own "Open in" until then: one place; the shell's `open_in` command: an existing
   folder, never a macOS package, and an app of its list only, each by its absolute path with a PATH of absolute entries,
   never a shell; only the terminal starts in the folder); Open terminal here is not offered while a side chat holds the
   column (closing it would end it). The branch is read again when a command in this folder's terminal ends (a `git switch`
-  there; on Windows, whose console does not say, a moment after one is entered). A plain chat's header says "Chat" and nothing more. A project's row in the sidebar has its path from ~ as its
+  there; on Windows, whose console does not say, a moment after one is entered). Where Claude keeps the session in a
+  worktree (the core's `worktree_isolated`) a chip follows the folder, "Worktree only" with a lock, the branch chip's look;
+  its menu says what it means in one line, the worktree's path, and Leave isolation (a message to the agent, "Asks Claude.
+  The worktree stays." under it; `WorktreeOnly`, App.tsx). A plain chat's header says "Chat" and nothing more. A project's row in the sidebar has its path from ~ as its
   tooltip (the real home only: /Users/Shared stays whole). Its model
   picker ends with "Try on several models…" and the where-it-runs menu has "New conversation in a worktree" under the
   project: the palette's own actions where they are looked for (design review 14).

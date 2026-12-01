@@ -892,3 +892,35 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     return emit(event, payload);
   };
 })();
+
+// worktree isolation and added folders (2026-12-01): "Point the gateway at the new queue" (w1), a project conversation in
+// which claude keeps the session in a worktree and refused git in the infrastructure repository beside it, that repository
+// and a shared config folder added to the conversation. window.__MULTI__.moment(name): "isolated" (the header's "Worktree
+// only" by the folder), "left" (after ExitWorktree: no chip), "plain" (isolated, no folders added yet)
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
+  const P = "/Users/x/api-gateway", WT = "/Users/x/api-gateway/.claude/worktrees/queue-switch", u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
+  const tool = (id, name, input, secs, result = "ok", error = false) => ({ kind: "tool", id, name, input, result, error, secs, running: false });
+  const blocks = [{ kind: "prompt", text: "Point the gateway at the new queue, and update the queue's URL in the infrastructure repo too." },
+    tool("m1", "EnterWorktree", { path: WT }, 0.4, `Entered worktree at “${WT}” on branch “queue-switch”. The session is now working in the worktree.`),
+    tool("m2", "Edit", { file_path: `${WT}/src/queue.ts`, old_string: "const QUEUE_URL = process.env.OLD_QUEUE_URL;", new_string: "const QUEUE_URL = process.env.QUEUE_URL;" }, 0.2),
+    tool("m3", "Bash", { command: "git -C ../infrastructure status" }, 0.1, `This session is isolated in the worktree ${WT}, but this command names git in a form too complex to verify that it stays inside the worktree. Refusing to run it.`, true),
+    { kind: "text", text: "The gateway now reads `QUEUE_URL`. The infrastructure repository is outside this worktree, and Claude Code refuses git there while the session is isolated. I can leave the isolation with ExitWorktree (the worktree stays) and update the URL there. Shall I?", live: false },
+    { kind: "done", ok: true, secs: 48, turns: 4, cost: 0.31, usage: u(40, 12_000, 180_000, 2100), stopped: false, run_cost: 0.31, run_usage: u(40, 12_000, 180_000, 2100), model: "claude-opus-5-5", plan: true, provider: null, price_m: [5, 0.5, 25] }];
+  let dirs = ["/Users/x/infrastructure", "/Users/x/shared-config"], at = "isolated", tid = null;
+  const view = () => ({ type: "view", from: 0, model: "claude-opus-5-5", effort: "high", cwd: WT, profile: "repo", mode: "auto", session_id: "w1", activity: "Done", cost: 0.31,
+    usage: u(40, 12_000, 180_000, 2100), turns: 4, context: 194_000, context_window: 1_000_000, changes: [], edit_points: [], calls: [], subagents: [], tasks: [], blocks,
+    worktree_isolated: at === "left" ? null : { path: WT }, add_dirs: at === "plain" ? [] : dirs });
+  const show = (m) => { at = m ?? at; if (tid) T.view(tid, view()); };
+  window.__MULTI__ = { moment: show, view };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "w1") { tid = args.tid; setTimeout(() => show(), 10); return null; }
+    if (cmd === "op" && args.msg.op === "add_dir" && args.tid === tid) { window.__SENT__.push([cmd, args]); dirs = args.msg.remove ? dirs.filter((d) => d !== args.msg.path) : [...dirs, args.msg.path]; setTimeout(() => show(), 10); return null; }
+    if (cmd === "pick_folder") return "/Users/x/terraform-modules";
+    return inv(cmd, args);
+  };
+  T.emit = (event, payload) => {
+    const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
+    if (proj && !proj.list.some((e) => e.id === "w1")) proj.list.push({ id: "w1", first: "Point the gateway at the new queue, and update the queue's URL in the infrastructure repo too.", last_at: Math.floor(Date.now() / 1000) - 2 * 3600, messages: 1, model: "claude-opus-5-5" });
+    return emit(event, payload);
+  };
+})();

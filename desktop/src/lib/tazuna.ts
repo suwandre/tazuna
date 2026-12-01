@@ -116,6 +116,11 @@ export type View = {
   /** a compaction runs (claude's or the own loop's summary call, by /compact or by itself): the Working row says so, and
    * since when (`compacting_since`, epoch ms; newer cores) for its time */
   compacting?: boolean; compacting_since?: number | null;
+  /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits
+   * outside it are refused until it leaves (ExitWorktree, keep) */
+  worktree_isolated?: { path: string } | null;
+  /** the folders added to this conversation (`/add-dir`, Add folder…; newer cores) */
+  add_dirs?: string[];
 };
 /** `key`: where its key comes from ("logged in", "key in the environment", …), empty: no key */
 export type Provider = { name: string; host: string; page: string; place: string; example: string; key: string; trusted: boolean;
@@ -304,6 +309,9 @@ export const core = {
   onSignIn: (cb: (s: SignIn) => void) => on<SignIn>("signin", cb),
   setData: (policy: "trusted" | "any", confirm = false) => to("op", { msg: { op: "data", policy, confirm } }),
   setRoute: (on: boolean) => to("op", { msg: { op: "route", on } }),
+  /** another folder for this conversation (claude's --add-dir; the core refuses the home folder, / and system folders), or
+   * one taken off (`remove`) */
+  addDir: (path: string, remove = false) => to("op", { msg: { op: "add_dir", path, remove } }),
   /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask) */
   worktreeNew: (runSetup: boolean | null, id?: string) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id } }),
   /** one of tazuna's worktrees removed (its branch stays); force: with uncommitted changes */
