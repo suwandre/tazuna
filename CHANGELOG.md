@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.249 (2026-12-01): another repository from one conversation
 
 - When Claude keeps a session in a worktree and refuses git or edits outside it, the agent offers to leave the isolation
   (ExitWorktree, keep) instead of asking you to open another session and paste a prompt there. Prompt: one line appended
