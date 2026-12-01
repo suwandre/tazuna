@@ -114,9 +114,9 @@ export function stats(v: View, scope: "turn" | "all") {
   // in 0.2 s each after 4-6 s of nothing: "arrived at once", 2026-11-30); a burst also gets the rate over the calls' whole
   // time, the wait included, said as such
   const main = calls.reduce<(typeof calls)[number] | undefined>((a, c) => (!a || c.out > a.out ? c : a), undefined);
-  const ms = sum((c) => c.total_ms ?? 0), overall = ms > 0 ? Math.round((out * 1000) / ms) : null;
+  const ms = sum((c) => c.total_ms ?? 0), overall = ms > 0 ? (out * 1000) / ms : null;
   const untimed = !busy && !open && main && out > 0 && tps == null
-    ? (main.first_ms != null ? "too short to time" : overall ? `arrived at once, ${overall}\u00a0t/s\u00a0overall` : "arrived at once") : undefined;
+    ? (main.first_ms != null ? "too short to time" : overall != null ? `arrived at once, ${overall < 1 ? "<1" : Math.round(overall)}\u00a0t/s\u00a0overall` : "arrived at once") : undefined;
   return { busy, open, calls: calls.length, input, cached, hit: input ? (100 * cached) / input : null, out, tps, untimed, cost, about, how, secs, noMoney, planOnly, planNow, plans, done,
     ttft: series((c) => (c.first_ms == null ? null : c.first_ms / 1000)), speed: series((c) => c.tps || null),
     hits: series((c) => (c.fresh + c.cached ? (100 * c.cached) / (c.fresh + c.cached) : null)) };
@@ -507,6 +507,8 @@ export function demoView() {
   const mixed = stats(sv("Done", [sc(0, 300, 0, 2, 2000, null, 2100, 0), sc(0, 300, 0, 418, null, null, 4200, 0.001)]), "turn").untimed;
   if (mixed !== "arrived at once, 67\u00a0t/s\u00a0overall") throw new Error(`view: untimed by the biggest call ${mixed}`);
   if (short !== "too short to time" || once !== "arrived at once, 54\u00a0t/s\u00a0overall" || stats(sv("Done", two), "turn").untimed !== undefined || stats(sv("Tool", three), "turn").untimed !== undefined) throw new Error(`view: untimed ${short} ${once}`);
+  const slow = stats(sv("Done", [sc(0, 700, 0, 33, null, null, 296_000, 0.001)]), "turn").untimed;
+  if (slow !== "arrived at once, <1\u00a0t/s\u00a0overall") throw new Error(`view: slow burst ${slow}`);
   if (median([3, 1, 2]) !== 2 || median([4, 1, 2, 3]) !== 2.5 || median([]) !== null || writing([{ out: 10, tps: null }]) !== null) throw new Error("view: median, writing");
   // the turn's card on its done edits alone (not failed, declined, stopped), and a piece a later step rewrote marked unsure
   const edit = (id: string, old_string: string, new_string: string, more = {}) => ({ kind: "tool", id, name: "Edit", input: { file_path: "/p/a.ts", old_string, new_string }, result: "ok", error: false, running: false, ...more });
