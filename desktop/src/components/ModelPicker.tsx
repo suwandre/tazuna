@@ -7,7 +7,8 @@ import { Sep } from "./Sep";
 
 // The model picker over the composer: the terminal's /model catalog, grouped by provider. With nothing typed it lists the
 // models usable now; typing searches all of them, and a row that needs a key or trust says what to do.
-/** Where a popover on the composer opens: above the whole message box where it fits, else below it, as tall as the page
+/** Where a popover on the composer opens: above the whole message box where it fits, else below it, else (neither side
+ * has room) from its button over the box, as tall as the page
  * around it has room for. Every menu there uses it: the start page's box sits high, and the model picker (desktop 0.1.73)
  * and then the permission menu were cut off at the top; above a conversation's box a menu covered its text. */
 export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?: number): { style: CSSProperties; side: string } {
@@ -22,14 +23,20 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?:
     const measure = () => {
       const a = anchor.getBoundingClientRect(), b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
       const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
-      const down = above < need && below > above;
+      let down = above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
+      // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
+      // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
+      if (room < Math.min(need, 320)) {
+        const up = a.top - v.top - 12, dn = v.bottom - a.bottom - 12;
+        down = up < need && dn > up; lift = 0; room = down ? dn : up;
+      }
       let horizontal: CSSProperties | undefined;
       if (width != null) {
         const left = Math.max(v.left, 0) + 12, right = Math.min(v.right, window.innerWidth) - 12;
         const fit = Math.min(width, Math.max(0, right - left));
         horizontal = { width: fit, marginLeft: Math.max(left, Math.min(a.left, right - fit)) - a.left };
       }
-      setP({ down, lift: Math.max(0, down ? b.bottom - a.bottom : a.top - b.top), max: Math.max(120, Math.min(want, down ? below : above)), horizontal });
+      setP({ down, lift: Math.max(0, lift), max: Math.max(120, Math.min(want, room)), horizontal });
     };
     measure();
     const resized = width == null ? undefined : new ResizeObserver(measure);
