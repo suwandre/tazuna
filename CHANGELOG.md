@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.253 (2026-12-01): Devin's models with their prices and free promotions
 
 - Devin's models show their price in /model and the desktop's picker: `$/M in / out` from Devin's own catalog
   (GetCliModelConfigs' `model_dimensions`: Input, Cached input, Output in USD per 1M tokens, what a Devin plan's quota and
