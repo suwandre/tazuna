@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Devin's plan usage is read like the other plans' (the user, 2026-12-01: it could only be counted by hand): GetUserStatus
+  with the Devin CLI's key (no user JWT), the fields omp reads and Devin's app shows (PlanStatus' weekly and daily quota
+  remaining percent and reset, the overage balance; a credits plan's prompt, flow and flex credits against its limits).
+  Shown as a plan's windows, so the terminal's cost box ("Devin 80% used"), /usage (a weekly meter, "resets Sun 9am"), the
+  status bar and the usage page need nothing of their own: "weekly 80% used, extra usage $0.10 below zero
+  (experimental)", extra usage being the Devin CLI's name for the overage balance. Read while signed in, at most once a
+  minute like the other API readings (Settings › Providers › Devin › Usage: API); the Devin CLI signed out or its key
+  refused says "sign in again", another failure keeps the last reading. Live, 2026-12-01: the Max plan's week 80% used,
+  resetting Sun Dec 6 9:00 (Berlin), the daily quota hidden by the plan, $0.10 of extra usage below zero.
+
 ## 0.1.253 (2026-12-01): Devin's models with their prices and free promotions
 
 - Devin's models show their price in /model and the desktop's picker: `$/M in / out` from Devin's own catalog

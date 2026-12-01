@@ -933,7 +933,7 @@ fn windsurf(l: &Login, say: &dyn Fn(String), open: &dyn Fn(&str) -> bool, window
 }
 
 /// Where a Devin or Windsurf sign-in's calls go: the server the Devin CLI's sign-in names (Devin's), else Codeium's.
-fn devin_base(l: &Login) -> String {
+pub(crate) fn devin_base(l: &Login) -> String {
     let server = if l.sign_in() == "devin" { crate::devin::cli_credentials().ok().flatten().map(|c| c.server) } else { None };
     at(&server.unwrap_or_else(|| crate::devin::API.into())).trim_end_matches('/').to_string()
 }

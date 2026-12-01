@@ -73,7 +73,10 @@ localStorage.setItem("tazuna.projects", JSON.stringify([PROJ]));
       "Last 7d · 5894 requests · 60 sessions", "  98%  Check which models your subagents use · share covers whole sessions, not only subagents", "  91%  Review sessions active over many hours · whole sessions with requests in 8 or more separate hours", "  88%  Start fresh when you switch tasks · run /clear", "  11%  Compact before you step away · run /compact", "  Top skills: /code-review 3%, /ticket 1%, /find-docs 1%", "  Top subagents: general-purpose 2%, explorer 1%", "  Top MCP servers: playwright 1%, docs 1%"],
     credits: [{ provider: "SubRouter", left: "$12.40 left", page: "https://subrouter.ai" }, { provider: "Mortera", left: null, page: "https://mortera.cloud" },
       // Qwen's CLI signed in, its usage without the plan (core 0.1.233): a quiet row, nothing claimed
-      { provider: "Qwen Cloud Token Plan", left: null, short: null, state: "unknown", cli_plan: false, page: "https://home.qwencloud.com" }],
+      { provider: "Qwen Cloud Token Plan", left: null, short: null, state: "unknown", cli_plan: false, page: "https://home.qwencloud.com" },
+      // Devin's plan from GetUserStatus, as the user's Max plan read on 2026-12-01: the week, extra usage spent past zero
+      { provider: "Devin", left: "weekly 80% used, extra usage $0.10 below zero (experimental)", short: "80% used", page: "https://app.devin.ai", usd_left: null, max_used_pct: 80, state: "low",
+        windows: [{ group: "", window: "weekly", used: 80, resets: new Date(Date.now() + 106 * 3600_000).toISOString(), unlimited: false }] }],
     omniroute: [{ provider: "agy", name: "someone@example.com", plan: "Ultra", status: "valid", windows: [{ group: "Gemini Models", window: "weekly", used: 12, resets: "2026-11-25T11:03:10.000Z", unlimited: false }] }] };
   const day = (i) => Math.floor(Date.now() / 1000) - i * 86400;
   window.__ROWS__ = Array.from({ length: 60 }, (_, i) => [day(i % 20) , i % 4 ? "claude-opus-5-5" : "deepseek-v4.1-flash", 0.02 + (i % 7) * 0.01, i % 4 !== 0]);

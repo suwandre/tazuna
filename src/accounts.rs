@@ -399,8 +399,29 @@ fn reading(l: &crate::models::Login, key: &str) -> Option<Reading> {
         }
         "Kimi Code" | "Kimi Code China" => kimi(&get(&format!("{}/usages", l.url))?),
         "Qwen Cloud Token Plan" => qwencloud_usage().and_then(|(account, usage)| qwencloud(&usage, account.as_deref())),
+        "Devin" => devin(crate::oauth::access_token(l, None).map(|k| crate::devin::usage(&crate::oauth::devin_base(l), &k))),
         _ => None,
     }
+}
+
+/// Devin's plan (devin.rs `usage`, with the Devin CLI's key as the sign-in takes it; not documented, as the Devin CLI
+/// reads it): its windows as meters ("weekly 80% used"), and the extra usage balance where there is one, as the Devin CLI
+/// names it ("extra usage $0.10 below zero").
+/// The Devin CLI signed out or its key refused: "sign in again", the user's step; another failure, or no window: none (the
+/// last good reading stays).
+fn devin(r: anyhow::Result<anyhow::Result<crate::devin::Usage>>) -> Option<Reading> {
+    let u = match r {
+        Ok(Ok(u)) => u,
+        Ok(Err(e)) if !crate::devin::unauthenticated(&format!("{e:#}")) => return None,
+        _ => return Some(Reading { left: "sign in again with devin auth login".into(), short: "sign in again".into(), ..Default::default() }),
+    };
+    let r = plan(u.windows.iter().map(|(name, used, at)| window(name, *used, (*at > 0).then(|| iso_ms(*at as f64 * 1000.0)))).collect())?;
+    let extra = match u.extra {
+        x if x.abs() < 0.005 => String::new(),
+        x if x < 0.0 => format!(", extra usage {} below zero", amount("USD", x)),
+        x => format!(", extra usage {} left", amount("USD", x)),
+    };
+    Some(Reading { left: format!("{}{extra}{EXPERIMENTAL}", r.left), ..r })
 }
 
 /// A number given as a number or as a string ("110.00"); not NaN or infinite.
@@ -730,9 +751,9 @@ pub fn all_then(early: impl FnOnce(&Value)) -> Value {
 // Usage sources (2026-11-26): which providers' usage is read, and how; the user chooses on the settings page
 // (out/review-14/usage-sources-spec.md).
 
-/// The providers whose documented endpoint `reading` reads with their key alone.
-const API: [&str; 16] = ["SubRouter", "TokenRouter", "OpenRouter", "Mortera", "DeepSeek", "Moonshot", "SiliconFlow", "SiliconFlow China", "Ollama Cloud",
-    "Synthetic", "Venice", "MiniMax Plan", "Z.ai Coding Plan", "Zhipu Coding Plan", "Kimi Code", "Kimi Code China"];
+/// The providers whose endpoint `reading` reads with their key (or sign-in) alone.
+const API: [&str; 17] = ["SubRouter", "TokenRouter", "OpenRouter", "Mortera", "DeepSeek", "Moonshot", "SiliconFlow", "SiliconFlow China", "Ollama Cloud",
+    "Synthetic", "Venice", "MiniMax Plan", "Z.ai Coding Plan", "Zhipu Coding Plan", "Kimi Code", "Kimi Code China", "Devin"];
 
 /// Where Qwen's CLI is documented.
 const QWENCLOUD_CLI: &str = "https://github.com/QwenCloud/qwencloud-cli";
@@ -764,6 +785,7 @@ pub fn methods(name: &str) -> Vec<&'static str> {
 fn steps(l: &crate::models::Login, method: &str) -> (String, &'static str) {
     let n = l.name;
     match method {
+        "api" if !l.sign_in().is_empty() => (format!("tazuna reads it from {n}'s API with your sign-in, at most once a minute. Nothing to do while signed in."), l.page),
         "api" => (format!("tazuna reads it from {n}'s API with your key, at most once a minute. Nothing to do once the key is saved."), l.page),
         "api_scope" => (format!("tazuna reads it from {n}'s API once the key may read the account: turn on account:read for this key on its dashboard, then check again."), l.page),
         "admin_key" => (format!("{n}'s API tells only this month's spend, and only to an Admin key; tazuna does not read it. Count it here instead, or look on its console."), l.page),
@@ -926,7 +948,7 @@ fn track_by_name_in(name: &str, file: Option<&std::path::Path>, base: Option<&st
 fn why_not(l: &crate::models::Login, method: &str, key: Option<&str>, conf: &Value, base: Option<&std::path::Path>, cli: &Result<Option<String>, &'static str>) -> Option<String> {
     let last = || kept_row(&kept(base.map(|b| b.join("credits")).as_deref(), l, key.unwrap_or_default()), crate::session::unix_now());
     match method {
-        "api" | "api_scope" if key.is_none() => Some("No key saved".into()),
+        "api" | "api_scope" if key.is_none() => Some(if l.sign_in().is_empty() { "No key saved" } else { "Not signed in" }.into()),
         // the last reading said the key may not read the account
         "api_scope" => last().is_some_and(|r| r["state"] == "needs_scope").then(|| "Needs account:read".into()),
         "api" => None,
@@ -1689,6 +1711,40 @@ mod tests {
 
     fn login(name: &str) -> &'static crate::models::Login {
         crate::models::LOGINS.iter().find(|l| l.name == name).unwrap()
+    }
+
+    #[test]
+    fn devins_plan_reads_as_its_windows_and_a_refused_key_asks_to_sign_in_again() {
+        use crate::devin::Usage;
+        // the user's Max plan on 2026-12-01: the week at 80%, resetting Dec 6 at 08:00 UTC, $0.098686 of extra usage spent
+        let r = devin(Ok(Ok(Usage { windows: vec![("weekly", 80.0, 1_796_544_000)], extra: -0.098_686 }))).unwrap();
+        assert_eq!((r.left.as_str(), r.short.as_str()), ("weekly 80% used, extra usage $0.10 below zero (experimental)", "80% used"));
+        assert_eq!((r.windows[0]["window"].as_str(), r.windows[0]["resets"].as_str()), (Some("weekly"), Some("2026-12-06T08:00:00Z")));
+        let v = row(login("Devin"), Some(r));
+        assert_eq!((v["max_used_pct"].as_f64(), v["state"].as_str(), v["usd_left"].as_f64()), (Some(80.0), Some("low"), None), "amber by the window, as its meter");
+        // the terminal's panel: the meter under the name, the rest of the line beside it
+        let panel = lines(&json!({"credits": [v]}));
+        assert!(panel.iter().any(|l| l.0.trim_start().starts_with("Devin") && l.0.ends_with("extra usage $0.10 below zero (experimental)")), "{panel:?}");
+        assert!(panel.iter().any(|l| l.0.trim_start().starts_with("weekly") && l.0.contains("80%") && l.0.contains("resets")), "{panel:?}");
+        // extra usage left, none to speak of, a credits plan's window with no reset
+        let line = |extra: f64| devin(Ok(Ok(Usage { windows: vec![("daily", 10.0, 0), ("weekly", 34.0, 0)], extra }))).unwrap().left;
+        assert_eq!(line(5.0), "daily 10%, weekly 34% used, extra usage $5.00 left (experimental)");
+        assert_eq!(line(0.001), "daily 10%, weekly 34% used (experimental)");
+        assert_eq!(devin(Ok(Ok(Usage { windows: vec![("prompt credits", 25.0, 0)], extra: 0.0 }))).unwrap().windows[0]["resets"], Value::Null);
+        // the Devin CLI signed out, or its key refused: the user's step, quietly (no numbers, no warning)
+        for refused in [Err(anyhow::anyhow!("Devin: {}", crate::devin::CLI_SIGNED_OUT)), Ok(Err(anyhow::anyhow!("HTTP 401: unauthenticated: invalid api key")))] {
+            let v = row(login("Devin"), devin(refused));
+            assert_eq!((v["left"].as_str(), v["short"].as_str(), v["state"].as_str()), (Some("sign in again with devin auth login"), Some("sign in again"), Some("unknown")));
+        }
+        // another failure, or a plan with no window: no reading (the last good one stays)
+        assert!(devin(Ok(Err(anyhow::anyhow!("HTTP 503: unavailable: busy")))).is_none());
+        assert!(devin(Ok(Ok(Usage { windows: vec![], extra: 1.0 }))).is_none());
+        // read by its API while signed in, with words for a sign-in
+        assert_eq!((methods("Devin"), track(login("Devin"), &json!({}), true)), (vec!["api", "local"], (true, "api")));
+        assert!(steps(login("Devin"), "api").0.contains("with your sign-in"));
+        let cli = Err(CLI_MISSING);
+        assert_eq!(why_not(login("Devin"), "api", None, &json!({}), None, &cli).as_deref(), Some("Not signed in"));
+        assert_eq!(why_not(login("SubRouter"), "api", None, &json!({}), None, &cli).as_deref(), Some("No key saved"));
     }
 
     #[test]

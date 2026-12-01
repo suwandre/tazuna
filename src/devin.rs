@@ -349,6 +349,43 @@ pub fn email(base: &str, key: &str) -> Option<String> {
     Some(read(&b).ok()?.m(1)?.s(7).trim().to_string()).filter(|e| !e.is_empty())
 }
 
+/// The plan's use as GetUserStatus tells it, the numbers Devin's own app shows (2026-12-01; the fields as omp's
+/// usage/devin.ts reads them). `windows`: the quota's "daily" and "weekly", and a credits plan's "prompt credits", "flow
+/// credits", "flex credits", each % used and when it resets (seconds since 1970, 0 when not told); `extra`: the balance
+/// (USD) use past the quota is billed from ("Extra usage balance" in the Devin CLI), below zero once spent past it.
+#[derive(Debug, PartialEq)]
+pub struct Usage {
+    pub windows: Vec<(&'static str, f64, i64)>,
+    pub extra: f64,
+}
+
+/// The plan's use (GetUserStatus with the key alone: no user JWT); a refusal as `unary` says it.
+pub fn usage(base: &str, key: &str) -> Result<Usage> {
+    parse_usage(&unary(base, STATUS, Pb::default().msg(1, metadata(key, "", false)))?)
+}
+
+/// GetUserStatusResponse: `user_status` (1) { `plan_status` (13) }, `plan_info` (2), else the plan status's own (1).
+/// PlanStatus: `plan_end` (3, a Timestamp), credits used, prompt (6), flow (5), flex (7); `daily_quota_remaining_percent`
+/// (14), `weekly_quota_remaining_percent` (15), `overage_balance_micros` (16), `daily_quota_reset_at_unix` (17),
+/// `weekly_quota_reset_at_unix` (18). PlanInfo: monthly prompt (12), flow (13) and flex (14) credits (-1 unlimited),
+/// `billing_strategy` (35; 2 QUOTA), `hide_daily_quota` (36), `hide_weekly_quota` (37). A quota window shows where the plan
+/// does not hide it and it has a reset or the plan bills by quota (omp's rule); credits where they have a limit, until the
+/// plan's period ends.
+fn parse_usage(b: &[u8]) -> Result<Usage> {
+    let r = read(b)?;
+    let s = r.m(1).and_then(|u| u.m(13)).context("Devin's user status has no plan status")?;
+    let info = r.m(2).or_else(|| s.m(1));
+    let info_n = |no| info.as_ref().map_or(0, |i| i.n(no) as i32 as i64);
+    let int = |no| s.n(no) as i32 as i64;
+    let end = s.m(3).map_or(0, |t| t.n(1) as i64);
+    let quota = [("daily", 14, 17, 36), ("weekly", 15, 18, 37)].into_iter()
+        .filter(|w| info_n(w.3) == 0 && (s.n(w.2) as i64 > 0 || info_n(35) == 2))
+        .map(|(name, left, reset, _)| (name, 100.0 - int(left).clamp(0, 100) as f64, s.n(reset) as i64));
+    let credits = [("prompt credits", 6, 12), ("flow credits", 5, 13), ("flex credits", 7, 14)].into_iter()
+        .filter(|c| info_n(c.2) > 0).map(|(name, used, limit)| (name, int(used).max(0) as f64 / info_n(limit) as f64 * 100.0, end));
+    Ok(Usage { windows: quota.chain(credits).collect(), extra: s.n(16) as i64 as f64 / 1e6 })
+}
+
 /// The account's models (GetCliModelConfigs) as a sign-in's record keeps them; none when the list does not answer.
 pub fn models(base: &str, key: &str) -> Vec<Value> {
     unary(base, MODELS, Pb::default().msg(1, metadata(key, "", true))).ok().and_then(|b| catalog(&b).ok()).unwrap_or_default()
@@ -751,6 +788,54 @@ mod tests {
                 crate::models::listed_price(r, crate::mcpc::now()));
         }
         assert!(!rows.is_empty() && jwt && rows.iter().any(|r| r["price"].is_array()));
+    }
+
+    /// The plan's use with the Devin CLI's stored key on this machine, once: the decoded numbers (never the key, nor the
+    /// account's email). `cargo test --release devin_usage_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn devin_usage_live() {
+        let paths = cli_paths(cfg!(windows), |k| std::env::var(k).ok(), &crate::platform::home().unwrap());
+        let text = paths.iter().find_map(|p| std::fs::read_to_string(p).ok()).expect("no Devin CLI credentials on this machine");
+        let c = parse_cli(&text).unwrap().expect("no windsurf_api_key");
+        let b = unary(&c.server, STATUS, Pb::default().msg(1, metadata(&c.key, "", false))).map_err(|e| anyhow::anyhow!(format!("{e:#}").replace(&c.key, "<key>"))).unwrap();
+        // every number the plan status and plan info hold, by field (strings left out but the plan's name)
+        let r = read(&b).unwrap();
+        let nums = |f: &Fields| f.0.iter().filter_map(|(no, v)| if let Val::N(n) = v { Some(format!("{no}={}", *n as i64)) } else { None }).collect::<Vec<_>>().join(" ");
+        let s = r.m(1).and_then(|u| u.m(13)).unwrap();
+        println!("plan status: {}", nums(&s));
+        if let Some(i) = r.m(2).or_else(|| s.m(1)) {
+            println!("plan info: {} (plan name {:?})", nums(&i), i.s(2));
+        }
+        let u = parse_usage(&b).unwrap();
+        let now = crate::mcpc::now() as i64;
+        for (name, used, reset) in &u.windows {
+            println!("{name}: {used}% used, resets at {reset} ({})", crate::accounts::when(*reset, now, crate::accounts::local_offset(now).unwrap_or(0)));
+        }
+        println!("extra usage balance: ${:.6}", u.extra);
+        assert!(!u.windows.is_empty());
+    }
+
+    #[test]
+    fn the_plans_use_reads_from_its_user_status() {
+        // a Max plan as Devin answered on 2026-12-01 (the numbers its plan status and plan info held; the email a stand-in):
+        // unlimited prompt credits (-1), the daily quota hidden, 20% of the week left, $0.098686 of extra usage spent
+        let neg = |v: i64| v as u64;
+        let status = Pb::default().uint(8, neg(-1)).uint(14, 100).uint(15, 20).uint(16, neg(-98_686)).uint(17, 1_796_198_400).uint(18, 1_796_544_000);
+        let info = Pb::default().uint(1, 17).str(2, "Max").uint(12, neg(-1)).uint(34, 1).uint(35, 2).uint(36, 1);
+        let max = Pb::default().msg(1, Pb::default().str(3, "someone").str(7, "someone@example.com").msg(13, status)).msg(2, info);
+        assert_eq!(parse_usage(&max.0).unwrap(), Usage { windows: vec![("weekly", 80.0, 1_796_544_000)], extra: -0.098_686 });
+        // a credits plan: its plan info inside the plan status, 125 of 500 prompt credits used until the period's end; no
+        // quota windows (credits billing, no resets), unlimited flow credits left out
+        let info = Pb::default().uint(12, 50_000).uint(13, neg(-1)).uint(35, 1);
+        let status = Pb::default().msg(1, info).msg(3, Pb::default().uint(1, 1_798_000_000)).uint(6, 12_500).uint(5, 40).uint(15, 30);
+        let credits = Pb::default().msg(1, Pb::default().msg(13, status));
+        assert_eq!(parse_usage(&credits.0).unwrap(), Usage { windows: vec![("prompt credits", 25.0, 1_798_000_000)], extra: 0.0 });
+        // a quota plan's window with nothing left: proto3 leaves the 0 out, so it reads as full; over 100% left as 100%
+        let full = Pb::default().msg(1, Pb::default().msg(13, Pb::default().uint(14, 250))).msg(2, Pb::default().uint(35, 2));
+        assert_eq!(parse_usage(&full.0).unwrap().windows, [("daily", 0.0, 0), ("weekly", 100.0, 0)]);
+        assert!(parse_usage(&Pb::default().msg(1, Pb::default().str(7, "x")).0).is_err(), "no plan status");
+        assert!(parse_usage(&[0x0a, 5]).is_err(), "cut");
     }
 
     #[test]
