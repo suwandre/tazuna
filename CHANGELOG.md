@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Subagents for the own loop, opt-in (`--subagents` or TAZUNA_SUBAGENTS=1; off by default until a benchmark says whether
+  they cut wall time, as Claude Code's do on the claude path): an `agent` tool (description, a self-contained prompt,
+  `read_only`, default true). The turn's `agent` calls run side by side, at most 4 at once (more wait for a slot), before
+  its other calls, which keep their order. Each is a fresh conversation on the session's model, effort and route, with what
+  is left of the task's budget and time and at most 100 calls: read-only with the explorer's tools and rules (read, search,
+  list), or with the session's tools but `agent` (no nesting) and `mcp`, in its permission mode, its questions going to the
+  user under its call's id. Its final answer (up to 20,000 characters) is the call's result; a failure is an error result,
+  the lead goes on. Its calls count in the run: each a receipt row of its own marked "Subagent" (no timing: it comes whole
+  once the call has ended), in the result's cost, tokens and calls, so the run log, the session and the benchmark's totals
+  include them, and its spend counts against the dollar cap. The tool's definition costs 159 input tokens a call (ERNIE 5.5
+  Flash on Mortera: first call 1,104 tokens with it, 945 without). Live, free ERNIE 5.5 Flash, two questions on a
+  four-file repo: the lead sent two read-only subagents at once, their 7 calls interleaved (9.5 s for both), 12 calls in
+  all, $0, 26 s against 21 s without subagents, where the lead read the four files in one turn; one run each, no benchmark.
+
 ## 0.1.255 (2026-12-01): a full Devin week with no extra usage left stops its runs
 
 - Devin's extra usage is a prepaid balance (the user: $10 of credit, overshot by one call to $0.10 below zero), so a full

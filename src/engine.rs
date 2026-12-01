@@ -156,6 +156,32 @@ thread_local! {
     /// The next message `run` takes is tazuna's though it is not a follow-up: a hand-off's turn (live.rs `tazuna_agent`), an
     /// explorer's question (the agent asks it).
     static NEXT_IS_TAZUNAS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// This thread runs a subagent (`Loop::agents`): its streamed text and retries stay off the screen, and its turns are
+    /// capped at SUBAGENT_TURNS.
+    static SUBAGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Opens another connection to the session's route, for a subagent's thread (a `Loop`'s call is not Send).
+type Spawn = Arc<dyn Fn() -> Result<Box<dyn FnMut(&Value) -> Result<Value>>> + Send + Sync>;
+
+/// Subagents running at once; more wait for a free slot.
+const SUBAGENTS_AT_ONCE: usize = 4;
+/// A subagent's model calls: a backstop for one piece of a task, as MAX_TURNS is for the whole.
+const SUBAGENT_TURNS: usize = 100;
+/// A subagent's answer as its tool result, in characters (an explorer's runs to a few thousand).
+const SUBAGENT_ANSWER: usize = 20_000;
+/// After the session's prompt for a subagent that may write (`read_only: false`).
+const SUBAGENT_RULE: &str = "\n\nYou are a subagent: another agent gave you one piece of its task. Do only that piece, change only the files it is about, and end with a short report of what you changed and found.";
+
+/// The `agent` tool (`--subagents`, TAZUNA_SUBAGENTS): opt-in, since its definition goes out with every call.
+fn agent_tool() -> Value {
+    json!({"type": "function", "function": {"name": "agent",
+        "description": "Run a subagent on an independent piece of the task in a fresh context; returns its final answer. Calls in one response run in parallel. For separate investigations, or edits to separate files (each writer its own files); not for a small change.",
+        "parameters": {"type": "object", "properties": {
+            "description": {"type": "string", "description": "3-5 words"},
+            "prompt": {"type": "string", "description": "the whole task; the subagent sees nothing else"},
+            "read_only": {"type": "boolean", "description": "default true; false: may edit and run commands"}},
+            "required": ["description", "prompt"]}}})
 }
 
 /// USD per token: input, cached input, output.
@@ -235,7 +261,27 @@ fn tool_list(mode: &str) -> Vec<Value> {
     if mode == "handoff" && std::env::var_os("TAZUNA_NO_SEARCH").is_none() {
         fns.push(crate::mcpc::search_tool());
     }
+    if std::env::var_os("TAZUNA_SUBAGENTS").is_some() && mode != "handoff" {
+        fns.push(agent_tool());
+    }
     fns
+}
+
+/// A new connection per subagent (`Spawn`) to the route the session started on, the key kept in memory as the session's
+/// own call keeps it. None without a key or sign-in.
+/// ponytail: the first route only; a session moved to a fallback route (TAZUNA_ROUTES) gives its subagents the first, which
+/// fail into error results the lead reads
+fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api) -> Option<Spawn> {
+    let (url, model) = (url.to_string(), model.to_string());
+    if let Some(l) = crate::models::sign_in_of(key_env) {
+        return Some(Arc::new(move || connect_sign_in(l, &url, &model).map(|c| c.0)));
+    }
+    let key = key?;
+    Some(Arc::new(move || {
+        let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+        let (url, key) = (url.clone(), key.clone());
+        Ok(Box::new(move |body: &Value| chat(&http, &url, &key, api, body)) as Box<dyn FnMut(&Value) -> Result<Value>>)
+    }))
 }
 
 pub fn serve(args: &[String]) -> Result<()> {
@@ -281,6 +327,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         crate::models::strip_too(k);
     }
     FALLBACK.store(!routes.is_empty(), Ordering::Relaxed);
+    // subagents open connections of their own (`spawner`): the key is read before `connect` takes it from the environment
+    let sub_key = std::env::var_os("TAZUNA_SUBAGENTS").and_then(|_| std::env::var(&key_env).ok());
     let (call, api, price) = connect(&url, &key_env, &model)?;
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -332,6 +380,10 @@ pub fn serve(args: &[String]) -> Result<()> {
     if std::env::var_os("TAZUNA_NO_TOOLS").is_some() {
         fns.clear();
     }
+    let spawn = fns.iter().any(|t| t["function"]["name"] == "agent").then(|| spawner(&url, &key_env, sub_key, &model, api)).flatten();
+    if spawn.is_none() {
+        fns.retain(|t| t["function"]["name"] != "agent");
+    }
     let names: Vec<Value> = fns.iter().map(|t| t["function"]["name"].clone()).collect();
     // the model's prices, so the screen's running cost is this model's and not Claude's list prices (a Luna turn read
     // ~$3 while it ran and $0.007 at its end, 2026-11-06); `plan`: those prices are a reference, the plan pays (the user,
@@ -373,6 +425,7 @@ pub fn serve(args: &[String]) -> Result<()> {
         plan,
         route_calls: vec![],
         connector: connect_key,
+        spawn,
         comp: Compaction { at: compact_at, window, before, ..Default::default() },
         out: Box::new(|e: &Value| emit(e)),
     };
@@ -522,6 +575,8 @@ struct Loop {
     route_calls: Vec<(f64, u64, u64)>,
     /// How a route is reached: `connect_key`; a stand-in in tests
     connector: fn(&str, &str, &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)>,
+    /// Subagents' connections (`agent_tool`); None: no subagents, as in a subagent itself (no nesting).
+    spawn: Option<Spawn>,
     /// Permission questions asked so far (their request ids).
     asked: u32,
     out: Box<dyn FnMut(&Value)>,
@@ -1527,8 +1582,9 @@ impl Loop {
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
             }
-            if turns >= MAX_TURNS {
-                return end(self, "error_max_turns", format!("[stopped: {MAX_TURNS} turns]"), turns, usage);
+            let max_turns = if SUBAGENT.get() { SUBAGENT_TURNS } else { MAX_TURNS };
+            if turns >= max_turns {
+                return end(self, "error_max_turns", format!("[stopped: {max_turns} turns]"), turns, usage);
             }
             // `--max-minutes`, opt-in: no time limit by default, since a cheap model's extra hour costs cents
             if let Some(m) = std::env::var("TAZUNA_MAX_MINUTES").ok().and_then(|v| v.parse::<u64>().ok()) {
@@ -1776,9 +1832,30 @@ impl Loop {
                 return end(self, "success", text, turns, usage);
             }
             let (mut results, mut note, notes) = (vec![], None, pass_notes(self.effort.as_deref()));
+            // the turn's `agent` calls first, side by side (`agents`); the other calls after them, in order as before
+            let mut by_agents = std::collections::HashMap::new();
+            if let Some(spawn) = self.spawn.clone().filter(|_| self.tools.iter().any(|t| t["function"]["name"] == "agent")) {
+                let mut jobs = vec![];
+                for (id, _, input) in parsed.iter().filter(|c| c.1 == "agent") {
+                    match input.as_ref().map(|input| self.permit("agent", input, rx, from_text)) {
+                        Some(Permit::Allow(input)) => jobs.push((id.clone(), input)),
+                        Some(Permit::Deny(why)) => {
+                            by_agents.insert(id.clone(), (why, true));
+                        }
+                        Some(Permit::Stop) => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
+                        None => {}
+                    }
+                }
+                if !jobs.is_empty() {
+                    match self.agents(&spawn, jobs, rx, &mut usage, &mut turns) {
+                        Some(done) => by_agents.extend(done),
+                        None => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
+                    }
+                }
+            }
             for (id, name, input) in parsed {
                 let cmd = (name == "bash").then(|| input.as_ref().and_then(|i| i["command"].as_str()).map(String::from)).flatten();
-                let (text, is_error) = match input {
+                let (text, is_error) = if let Some(done) = by_agents.remove(&id) { done } else { match input {
                     None => ("the arguments were not valid JSON; call the tool again with a JSON object".to_string(), true),
                     Some(input) => match self.permit(&name, &input, rx, from_text) {
                         Permit::Allow(input) if self.mode == "explore" && (name == "search" || name == "list") => {
@@ -1802,7 +1879,7 @@ impl Loop {
                         Permit::Deny(why) => (why, true),
                         Permit::Stop => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
                     },
-                };
+                } };
                 let base = (!baseline_told && cmd.as_deref().is_some_and(|c| c.contains("go test")))
                     .then(|| baseline.as_ref().and_then(|r| r.try_recv().ok())).flatten();
                 baseline_told |= base.is_some();
@@ -1956,7 +2033,7 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
             }
             let key = crate::oauth::access_token(l, stale.as_deref())?;
             let r = wire.request(&base, &key, body).and_then(|(url, payload, history)| {
-                let (to_ui, hide, cancel) = (STREAM_TO_UI.load(Ordering::Relaxed), HIDE_TEXT.load(Ordering::Relaxed), Arc::new(AtomicBool::new(false)));
+                let (to_ui, hide, cancel) = (to_ui(), HIDE_TEXT.load(Ordering::Relaxed), Arc::new(AtomicBool::new(false)));
                 let (done, reply) = std::sync::mpsc::channel();
                 let (c, http) = (cancel.clone(), http.clone());
                 std::thread::spawn(move || {
@@ -2138,6 +2215,16 @@ fn explore_tool(name: &str, input: &Value, cwd: &std::path::Path) -> (String, bo
     (if text.is_empty() { "(nothing found)".into() } else { text }, false)
 }
 
+/// The explorer's tools, a read-only subagent's too: read, search and list.
+fn read_only_tools() -> Vec<Value> {
+    let mut tools: Vec<Value> = crate::mcp::tools().as_array().into_iter().flatten()
+        .filter(|t| t["name"] == "read")
+        .map(|t| json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}))
+        .collect();
+    tools.extend(explore_tools());
+    tools
+}
+
 /// The explorer's instructions: it answers another agent's question about the code, briefly, and never edits.
 const EXPLORE_PROMPT: &str = "You explore a codebase for another agent that will change it. Answer its question with file paths, line numbers and short quotes of the lines that matter: complete, but brief. Use search (grep) and list (find) to locate code, and read to read the parts you need (read takes an offset and limit). You cannot edit anything or run commands.";
 
@@ -2152,11 +2239,7 @@ pub fn explore_serve(args: &[String]) -> Result<()> {
     let effort = flag("--effort").or(Some("max".into()));
     let (call, api, price) = connect(&url, &key_env, &model)?;
     let cwd = std::env::current_dir()?;
-    let mut tools: Vec<Value> = crate::mcp::tools().as_array().into_iter().flatten()
-        .filter(|t| t["name"] == "read")
-        .map(|t| json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}))
-        .collect();
-    tools.extend(explore_tools());
+    let tools = read_only_tools();
     let answer = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let sink = answer.clone();
     let mut l = Loop {
@@ -2186,6 +2269,7 @@ session: format!("explore-{}", std::process::id()),
         plan: crate::models::on_plan(&url, &key_env),
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
         out: Box::new(move |e: &Value| {
             if e["type"] == "result" {
@@ -2232,6 +2316,159 @@ session: format!("explore-{}", std::process::id()),
     Ok(())
 }
 
+impl Loop {
+    /// The turn's `agent` calls (`agent_tool`), each on a thread of its own, at most SUBAGENTS_AT_ONCE at once (more wait
+    /// for a free slot). Each is a fresh conversation on the session's model, effort and route: read-only by default (the
+    /// explorer's tools and rules), else the session's tools but `agent` and `mcp`, in its permission mode. Its calls count
+    /// in the run: each a row of its own when it ends (message_start and message_delta, role "subagent": the session, the
+    /// run log and receipts count them), its cost, tokens and calls in `cost`, `usage` and `turns` (the result's totals, the
+    /// dollar cap); its budget and time limit are what is left of the task's. Its permission questions go out under its
+    /// call's id and their answers back to it. Answers by call id; a subagent that fails answers with an error. None: the
+    /// user stopped the run (the stop is taken here, once every subagent has ended on it).
+    fn agents(&mut self, spawn: &Spawn, calls: Vec<(String, Value)>, rx: &Receiver<Value>, usage: &mut [u64; 3], turns: &mut usize) -> Option<std::collections::HashMap<String, (String, bool)>> {
+        let (tx, events) = std::sync::mpsc::channel::<(usize, Value)>();
+        let mut done = std::collections::HashMap::new();
+        let mut waiting: VecDeque<usize> = (0..calls.len()).collect();
+        // per subagent: where the answers to its questions go, and the session's cost when it began
+        let mut answers: Vec<Option<std::sync::mpsc::Sender<Value>>> = vec![None; calls.len()];
+        let mut base = vec![0.0; calls.len()];
+        let (mut running, mut stop_seen) = (0, false);
+        while done.len() < calls.len() {
+            // a stop: none starts any more, one waiting for an answer gets none; the others' calls hear it (`stop_pending`)
+            if stop_seen || stop_pending() {
+                answers.iter_mut().for_each(|a| *a = None);
+                for i in waiting.drain(..) {
+                    done.insert(calls[i].0.clone(), ("[stopped before it began]".to_string(), true));
+                }
+            }
+            while running < SUBAGENTS_AT_ONCE && let Some(i) = waiting.pop_front() {
+                let (answer_tx, answer_rx) = std::sync::mpsc::channel();
+                (answers[i], base[i], running) = (Some(answer_tx), self.cost, running + 1);
+                self.subagent(i, &calls[i], spawn.clone(), tx.clone(), answer_rx);
+            }
+            while let Ok(m) = rx.try_recv() {
+                if is_stop(&m) {
+                    stop_seen = true;
+                } else if m["type"] == "control_response" {
+                    let rid = m["response"]["request_id"].as_str().unwrap_or_default().to_string();
+                    if let Some(i) = calls.iter().position(|c| rid.starts_with(&format!("{}/", c.0))) {
+                        let mut m = m;
+                        m["response"]["request_id"] = json!(rid[calls[i].0.len() + 1..]);
+                        if let Some(a) = &answers[i] {
+                            let _ = a.send(m);
+                        }
+                    }
+                } else if m["type"] == "user" {
+                    self.queued.push_back(m);
+                } else {
+                    self.set_mode(&m);
+                }
+            }
+            let Ok((i, mut e)) = events.recv_timeout(Duration::from_millis(50)) else { continue };
+            match e["type"].as_str() {
+                Some("result") => {
+                    running -= 1;
+                    answers[i] = None;
+                    self.cost += (e["total_cost_usd"].as_f64().unwrap_or(base[i]) - base[i]).max(0.0);
+                    for (sum, k) in usage.iter_mut().zip(["input_tokens", "cache_read_input_tokens", "output_tokens"]) {
+                        *sum += e["usage"][k].as_u64().unwrap_or(0);
+                    }
+                    *turns += e["num_turns"].as_u64().unwrap_or(0) as usize;
+                    UNCOUNTED.set(UNCOUNTED.get() + e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32);
+                    let all = e["result"].as_str().unwrap_or_default();
+                    let mut text: String = all.chars().take(SUBAGENT_ANSWER).collect();
+                    if text.len() < all.len() {
+                        text.push_str("\n[the rest of the answer was cut]");
+                    }
+                    let failed = e["is_error"] == true;
+                    done.insert(calls[i].0.clone(), (if failed { format!("The subagent failed: {text}") } else { text }, failed));
+                }
+                Some("control_request") => {
+                    e["request_id"] = json!(format!("{}/{}", calls[i].0, e["request_id"].as_str().unwrap_or_default()));
+                    (self.out)(&e);
+                }
+                // a call's row, whole, once it has ended: the rows of calls in flight side by side would cross in the session
+                _ => {
+                    (self.out)(&json!({"type": "stream_event", "event": {"type": "message_start", "tazuna_request_start": true, "tazuna_role": "subagent"}}));
+                    (self.out)(&e);
+                }
+            }
+        }
+        if stop_seen {
+            STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(done)
+    }
+
+    /// Starts subagent `i` for the `agent` call `(id, input)` (`agents`): its call rows, questions and result go to `tx`, the
+    /// answers to its questions come from `answers`.
+    fn subagent(&self, i: usize, (id, input): &(String, Value), spawn: Spawn, tx: std::sync::mpsc::Sender<(usize, Value)>, answers: Receiver<Value>) {
+        let prompt = input["prompt"].as_str().unwrap_or_default().to_string();
+        let (system, tools, mode) = if input["read_only"].as_bool().unwrap_or(true) {
+            (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
+        } else {
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp"))).cloned().collect();
+            (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
+        };
+        let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
+        let (cost, task, plan, connector, root) = (self.cost, self.task, self.plan, self.connector, self.server.root().to_path_buf());
+        let (send_reasoning, mistral, cache_key) = (self.send_reasoning, self.mistral, self.cache_key);
+        std::thread::spawn(move || {
+            SUBAGENT.set(true);
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
+                let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+                let (keep, events) = (result.clone(), tx.clone());
+                let mut l = Loop {
+                    call: spawn()?,
+                    api,
+                    msgs: if api == Api::Chat { vec![json!({"role": "system", "content": system})] } else { vec![] },
+                    system,
+                    model,
+                    effort,
+                    price,
+                    tools,
+                    marks: vec![],
+                    max_out,
+                    saved: None,
+                    server: crate::mcp::Server::new(root).with_read_dedupe(),
+                    hub: None,
+                    session,
+                    cost,
+                    task,
+                    queued: VecDeque::new(),
+                    mode,
+                    asked: 0,
+                    send_reasoning,
+                    mistral,
+                    cache_key,
+                    routes: VecDeque::new(),
+                    plan,
+                    route_calls: vec![],
+                    connector,
+                    spawn: None,
+                    comp: Compaction::default(),
+                    out: Box::new(move |e: &Value| {
+                        if e["type"] == "result" {
+                            *keep.borrow_mut() = Some(e.clone());
+                        } else if e["type"] == "control_request" || e["event"]["type"] == "message_delta" {
+                            let _ = events.send((i, e.clone()));
+                        }
+                    }),
+                };
+                // as a follow-up: no nudge after an answer without a change, and its calls are the agent's (Copilot)
+                l.run(&json!(prompt), true, &answers);
+                result.take().context("it ended without a result")
+            }));
+            let end = match ended {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => json!({"type": "result", "is_error": true, "result": format!("{e:#}")}),
+                Err(_) => json!({"type": "result", "is_error": true, "result": "it crashed"}),
+            };
+            let _ = tx.send((i, end));
+        });
+    }
+}
 
 /// The user's answer to a permission question.
 enum Permit {
@@ -2419,6 +2656,11 @@ impl<R: std::io::Read> std::io::Read for Stoppable<R> {
 
 /// Set by the session's engine: a streamed reply's text and reasoning go out as they arrive (`read_streaming`).
 static STREAM_TO_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The calling thread's replies and retries reach the screen: the session's engine, not one of its subagents.
+fn to_ui() -> bool {
+    STREAM_TO_UI.load(Ordering::Relaxed) && !SUBAGENT.get()
+}
 
 /// Reads a streamed reply line by line, as it arrives, and passes its text and reasoning on as Claude's stream events
 /// (content_block_start, _delta, _stop), so the screen shows them while the model writes. Before 0.1.98 the whole reply
@@ -2655,7 +2897,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         }
         // on a thread of its own, so a stop is heard while the provider has not answered; the call given up stops reading
         // at its next chunk and shows nothing more
-        let (payload, to_ui, cancel) = (body.to_string(), stream && STREAM_TO_UI.load(Ordering::Relaxed), Arc::new(AtomicBool::new(false)));
+        let (payload, to_ui, cancel) = (body.to_string(), stream && to_ui(), Arc::new(AtomicBool::new(false)));
         // a summary call's text stays off the screen; its waits and the stall limit stay
         let hide = HIDE_TEXT.load(Ordering::Relaxed);
         let (done, reply) = std::sync::mpsc::channel();
@@ -2821,7 +3063,7 @@ fn http_error(status: u16, text: &str) -> String {
 /// provider that refused every call looked like a model slow to its first token.
 fn retry(why: &str, secs: u64) {
     eprintln!("model call failed ({why}); retrying in {secs}s");
-    if STREAM_TO_UI.load(Ordering::Relaxed) {
+    if to_ui() {
         let why: String = why.chars().take(200).collect();
         emit(&json!({"type": "system", "subtype": "call_retry", "message": format!("{why} · trying again in {secs}s")}));
     }
@@ -3595,6 +3837,7 @@ mod tests {
                 plan: false,
                 route_calls: vec![],
                 connector: none,
+                spawn: None,
                 comp: Compaction::default(),
                 out: Box::new(|_: &Value| {}),
             };
@@ -3677,6 +3920,7 @@ session: "s".into(),
             plan: false,
             route_calls: vec![],
             connector: next,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -3733,6 +3977,7 @@ session: "s".into(),
             plan: false,
             route_calls: vec![],
             connector: none,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -3786,6 +4031,7 @@ session: "s1".into(),
             plan: false,
             route_calls: vec![],
             connector: connect_key,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -3843,6 +4089,7 @@ session: "s1".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -3911,6 +4158,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -4020,6 +4268,7 @@ session: "s".into(),
             plan: false,
             route_calls: vec![],
             connector: connect_key,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -4129,6 +4378,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -4223,6 +4473,7 @@ session: "s".into(),
                 plan: false,
                 route_calls: vec![],
                 connector: none,
+                spawn: None,
                 comp: Compaction::default(),
                 out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
             };
@@ -4929,6 +5180,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -4989,6 +5241,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -5110,6 +5363,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -5165,6 +5419,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(|_: &Value| {}),
         };
@@ -5248,6 +5503,7 @@ session: "s".into(),
             plan: true,
             route_calls: vec![],
             connector: connect_key,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -5307,6 +5563,7 @@ session: "s".into(),
         plan: false,
         route_calls: vec![],
         connector: connect_key,
+        spawn: None,
         comp: Compaction::default(),
             out: Box::new(move |e: &Value| {
                 if e["type"] == "control_request" {
@@ -5574,6 +5831,7 @@ session: "s".into(),
             plan: false,
             route_calls: vec![],
             connector: connect_key,
+            spawn: None,
             comp: Compaction::default(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
@@ -6374,6 +6632,205 @@ session: "s".into(),
         let mut g = crate::session::Session::new("", "");
         g.apply(&json!({"type": "system", "subtype": "init", "model": "m", "context_window": 128_000, "context_window_full": 128_000}), 0.0);
         assert!(g.view()["context_window_full"].is_null(), "the same figure is said once");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A lead (Chat API, mode `mode`) whose first reply makes `calls` (tool name, arguments) and whose second says "done",
+    /// with the agent tool where `offered` and subagents from `spawn`; its events go to `events`, and a permission question
+    /// is answered "allow" through `answer`.
+    fn lead(dir: &std::path::Path, mode: &str, calls: &[(&str, Value)], offered: bool, spawn: Spawn, events: Rc<RefCell<Vec<Value>>>, answer: std::sync::mpsc::Sender<Value>) -> Loop {
+        let tool_calls: Vec<Value> = calls.iter().enumerate()
+            .map(|(i, (n, a))| json!({"id": format!("a{i}"), "type": "function", "function": {"name": n, "arguments": a.to_string()}})).collect();
+        let replies = RefCell::new(VecDeque::from([
+            json!({"choices": [{"message": {"content": null, "tool_calls": tool_calls}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}),
+            json!({"choices": [{"message": {"content": "done"}}], "usage": {"prompt_tokens": 2000, "completion_tokens": 10, "prompt_tokens_details": {"cached_tokens": 1000}}}),
+        ]));
+        let mut tools = tool_list(mode);
+        if offered {
+            tools.push(agent_tool());
+        }
+        Loop {
+            call: Box::new(move |_: &Value| Ok(replies.borrow_mut().pop_front().expect("two lead calls"))),
+            api: Api::Chat,
+            system: "sys".into(),
+            model: "m".into(),
+            effort: Some("xhigh".into()),
+            price: (1e-6, 1e-7, 4e-6),
+            tools,
+            msgs: vec![json!({"role": "system", "content": "sys"})],
+            marks: vec![],
+            max_out: None,
+            saved: None,
+            server: crate::mcp::Server::new(dir.to_path_buf()),
+            hub: None,
+            session: "s".into(),
+            cost: 0.0,
+            task: (std::time::Instant::now(), 0.0),
+            queued: VecDeque::new(),
+            mode: mode.into(),
+            asked: 0,
+            send_reasoning: false,
+            mistral: false,
+            cache_key: true,
+            routes: VecDeque::new(),
+            plan: false,
+            route_calls: vec![],
+            connector: connect_key,
+            spawn: Some(spawn),
+            comp: Compaction::default(),
+            out: Box::new(move |e: &Value| {
+                if e["type"] == "control_request" {
+                    answer.send(json!({"type": "control_response", "response": {"request_id": e["request_id"], "response": {"behavior": "allow"}}})).unwrap();
+                }
+                events.borrow_mut().push(e.clone());
+            }),
+        }
+    }
+
+    /// Subagents whose calls each take `wait`, then answer "answer to <their prompt>" (600 new and 400 cached tokens in, 50
+    /// out), or fail where the prompt says "fail"; each request goes to `seen`, and `most` keeps how many were in a call at
+    /// once.
+    fn subs(wait: Duration, seen: Arc<Mutex<Vec<Value>>>, most: Arc<AtomicUsize>) -> Spawn {
+        let now = Arc::new(AtomicUsize::new(0));
+        Arc::new(move || {
+            let (seen, most, now) = (seen.clone(), most.clone(), now.clone());
+            Ok(Box::new(move |b: &Value| {
+                seen.lock().unwrap().push(b.clone());
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(wait);
+                now.fetch_sub(1, Ordering::SeqCst);
+                let prompt = b["messages"].as_array().unwrap().iter().rfind(|m| m["role"] == "user").unwrap()["content"].as_str().unwrap().to_string();
+                if prompt.contains("fail") {
+                    anyhow::bail!("HTTP 500: boom");
+                }
+                Ok(json!({"choices": [{"message": {"content": format!("answer to {prompt}")}}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 400}}}))
+            }) as Box<dyn FnMut(&Value) -> Result<Value>>)
+        })
+    }
+
+    /// The tool results the lead's events carry, as (call id, text, is_error).
+    fn results_of(events: &[Value]) -> Vec<(String, String, bool)> {
+        events.iter().filter(|e| e["type"] == "user").flat_map(|e| e["message"]["content"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["type"] == "tool_result")
+            .map(|c| (c["tool_use_id"].as_str().unwrap().to_string(), c["content"].as_str().unwrap().to_string(), c["is_error"] == true)).collect()
+    }
+
+    #[test]
+    fn agent_calls_in_one_turn_run_side_by_side_and_count_in_the_run() {
+        let dir = std::env::temp_dir().join(format!("tazuna-agents-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (seen, most, events) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicUsize::new(0)), Rc::new(RefCell::new(vec![])));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let calls = [("agent", json!({"description": "look at a", "prompt": "look at a"})),
+            ("agent", json!({"description": "change b", "prompt": "change b", "read_only": false}))];
+        let mut l = lead(&dir, "bypassPermissions", &calls, true, subs(Duration::from_millis(300), seen.clone(), most.clone()), events.clone(), tx);
+        l.run(&json!("task"), false, &rx);
+        assert_eq!(most.load(Ordering::SeqCst), 2, "both subagents were in a call at once");
+        let ev = events.borrow();
+        assert_eq!(results_of(&ev), [("a0".into(), "answer to look at a".into(), false), ("a1".into(), "answer to change b".into(), false)]);
+        // the session's model and effort, a fresh conversation each; read-only (the default): the explorer's tools, else the
+        // session's without `agent` (no nesting)
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|b| b["model"] == "m" && b["reasoning_effort"] == "xhigh" && b["messages"].as_array().unwrap().len() == 2), "{seen:?}");
+        let tools = |prompt: &str| -> Vec<String> {
+            let b = seen.iter().find(|b| b.to_string().contains(prompt)).unwrap();
+            b["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(tools("look at a"), ["read", "search", "list"], "no edit, write or bash");
+        let writer = tools("change b");
+        assert!(["bash", "edit", "write"].iter().all(|t| writer.contains(&t.to_string())) && !writer.contains(&"agent".to_string()), "{writer:?}");
+        // its calls in the run's totals: the lead's two and the subagents' two, each subagent call a row of its own
+        let result = ev.last().unwrap();
+        let (lead_cost, sub_cost) = (1000e-6 + 100.0 * 4e-6 + 1000e-6 + 1000e-7 + 10.0 * 4e-6, 600e-6 + 400e-7 + 50.0 * 4e-6);
+        assert!((result["total_cost_usd"].as_f64().unwrap() - (lead_cost + 2.0 * sub_cost)).abs() < 1e-12, "{result}");
+        assert_eq!((&result["subtype"], &result["num_turns"]), (&json!("success"), &json!(4)));
+        assert_eq!(result["usage"], json!({"input_tokens": 1000 + 1000 + 2 * 600, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1000 + 2 * 400, "output_tokens": 110 + 2 * 50}));
+        // the session counts them: a row per call, the subagents' marked, the rows adding up to the run's cost
+        let mut s = crate::session::Session::new("", "");
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "m", "price_per_m": [1, 0.1, 4]}), 0.0);
+        for (t, e) in ev.iter().enumerate() {
+            s.apply(e, 1.0 + t as f64);
+        }
+        let v = s.view();
+        let rows = v["calls"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|c| c["role"].as_str().unwrap_or("-")).collect::<Vec<_>>(), ["-", "Subagent", "Subagent", "-"], "{rows:?}");
+        let sum: f64 = rows.iter().map(|c| c["cost"].as_f64().unwrap()).sum();
+        assert!((sum - result["total_cost_usd"].as_f64().unwrap()).abs() < 1e-12, "{sum}");
+        assert!(rows[1]["total_ms"].is_null(), "no timing for a row that comes whole: {}", rows[1]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn at_most_four_subagents_run_at_once_and_a_failing_one_answers_with_an_error() {
+        let dir = std::env::temp_dir().join(format!("tazuna-agents4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (seen, most, events) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicUsize::new(0)), Rc::new(RefCell::new(vec![])));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let calls: Vec<(&str, Value)> = (0..6).map(|i| ("agent", json!({"description": "x", "prompt": if i == 2 { "please fail".to_string() } else { format!("look {i}") }}))).collect();
+        let mut l = lead(&dir, "bypassPermissions", &calls, true, subs(Duration::from_millis(200), seen.clone(), most.clone()), events.clone(), tx);
+        l.run(&json!("task"), false, &rx);
+        assert_eq!((most.load(Ordering::SeqCst), seen.lock().unwrap().len()), (4, 6), "four at once, the other two after");
+        let ev = events.borrow();
+        let results = results_of(&ev);
+        assert_eq!(results.len(), 6);
+        assert!(results[2].2 && results[2].1.starts_with("The subagent failed") && results[2].1.contains("boom"), "{:?}", results[2]);
+        assert!(results.iter().enumerate().all(|(i, r)| i == 2 || (!r.2 && r.1 == format!("answer to look {i}"))), "{results:?}");
+        assert_eq!(ev.last().unwrap()["subtype"], "success", "the lead went on");
+        // a subagent whose connection fails answers with an error too
+        let events = Rc::new(RefCell::new(vec![]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = lead(&dir, "bypassPermissions", &calls[..1], true, Arc::new(|| anyhow::bail!("no route")), events.clone(), tx);
+        l.run(&json!("task"), false, &rx);
+        assert_eq!(results_of(&events.borrow()), [("a0".into(), "The subagent failed: no route".into(), true)]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_agent_tool_is_off_unless_turned_on() {
+        assert!(!tool_list("bypassPermissions").iter().any(|t| t["function"]["name"] == "agent"), "TAZUNA_SUBAGENTS unset: no agent tool");
+        // not offered: a call to it reaches no subagent
+        let dir = std::env::temp_dir().join(format!("tazuna-agents-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (seen, events) = (Arc::new(Mutex::new(vec![])), Rc::new(RefCell::new(vec![])));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = lead(&dir, "bypassPermissions", &[("agent", json!({"description": "x", "prompt": "look"}))], false,
+            subs(Duration::ZERO, seen.clone(), Arc::new(AtomicUsize::new(0))), events.clone(), tx);
+        l.run(&json!("task"), false, &rx);
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(results_of(&events.borrow())[0].2, "an error for a tool that is not there");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_writing_subagents_question_goes_to_the_user_and_its_answer_back() {
+        // permission mode "default" asks before bash: the subagent's question goes out under its call's id
+        let dir = std::env::temp_dir().join(format!("tazuna-agents-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let s = seen.clone();
+        let spawn: Spawn = Arc::new(move || {
+            let (s, mut n) = (s.clone(), 0);
+            Ok(Box::new(move |b: &Value| {
+                s.lock().unwrap().push(b.clone());
+                n += 1;
+                Ok(if n == 1 {
+                    json!({"choices": [{"message": {"content": null, "tool_calls": [{"id": "s1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\":\"echo hi\"}"}}]}}], "usage": {}})
+                } else {
+                    json!({"choices": [{"message": {"content": "ran it"}}], "usage": {}})
+                })
+            }) as Box<dyn FnMut(&Value) -> Result<Value>>)
+        });
+        let events = Rc::new(RefCell::new(vec![]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = lead(&dir, "default", &[("agent", json!({"description": "x", "prompt": "run it", "read_only": false}))], true, spawn, events.clone(), tx);
+        l.run(&json!("task"), false, &rx);
+        let ev = events.borrow();
+        let asked: Vec<&Value> = ev.iter().filter(|e| e["type"] == "control_request").collect();
+        assert_eq!((asked.len(), &asked[0]["request_id"], &asked[0]["request"]["tool_name"]), (1, &json!("a0/perm-1"), &json!("bash")));
+        let ran = seen.lock().unwrap()[1]["messages"].as_array().unwrap().last().unwrap().clone();
+        assert!(ran["role"] == "tool" && ran["content"].as_str().unwrap().starts_with("hi"), "the command ran after the answer: {ran}");
+        assert_eq!(results_of(&ev), [("a0".into(), "ran it".into(), false)]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

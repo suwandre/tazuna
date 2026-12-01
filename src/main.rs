@@ -46,6 +46,7 @@
 //!          [--batch-calls]   # repo profile: claude told to make independent tool calls in one turn
 //!          [--search-tools]   # own loop: grep and glob tools (not through bash)
 //!          [--batch-own]   # own loop: independent tool calls in one response
+//!          [--subagents]   # own loop: an `agent` tool, subagents side by side (TAZUNA_SUBAGENTS=1 does the same)
 //!          [--history]   # claude reads the git history of files before changing them (where there is history)
 //!          [--lessons]   # the repo's review lessons (`tazuna lessons`, kept in ~/.local/share/tazuna/lessons) into the instructions
 //!          [--no-test-scope]   # claude may run whole test suites while working (default: only the tests covering its
@@ -431,6 +432,8 @@ fn parse(argv: Vec<String>) -> Result<Args> {
             "--search-tools" => unsafe { std::env::set_var("TAZUNA_SEARCH_TOOLS", "1") },
             // own loop: the few-turns rule (independent calls in one response)
             "--batch-own" => unsafe { std::env::set_var("TAZUNA_BATCH", "1") },
+            // own loop: the `agent` tool (engine.rs agent_tool); opt-in until measured
+            "--subagents" => unsafe { std::env::set_var("TAZUNA_SUBAGENTS", "1") },
             "--no-boss" => a.no_boss = true,
             "--pick" => a.pick = true,
             "--escalate" => {

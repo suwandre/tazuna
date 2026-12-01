@@ -2030,7 +2030,11 @@ impl Session {
                 self.call_row = self.turn_usage.len() - 1;
                 self.call_blocks.push(self.blocks.len());
                 self.call_bill.push(CallBill { model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false),
-                    role: (ev["tazuna_role"] == "compaction").then_some("Compaction") });
+                    role: match ev["tazuna_role"].as_str() {
+                        Some("compaction") => Some("Compaction"),
+                        Some("subagent") => Some("Subagent"),
+                        _ => None,
+                    } });
                 // a call with nothing running (a queued message's, after the run before it ended): work begins here
                 self.clock_on(self.now_ms);
             }
@@ -2111,6 +2115,7 @@ impl Session {
                 self.usage.output += t.output;
                 // a router chat answer's call (`in_chat`) is its own process's: the conversation's context and cache stay;
                 // so do they through a compaction's summary call (its input is the old conversation, the boundary says the new)
+                // and an own-loop subagent's call (a conversation of its own)
                 let summary = self.call_bill.get(self.call_row).is_some_and(|b| b.role.is_some());
                 if !self.in_chat && !summary {
                     self.context = t.total_in();
@@ -2136,7 +2141,9 @@ impl Session {
                         }
                     }
                 }
-                if let (Some(start), Some(bill)) = (self.call_start.take(), self.call_bill.get_mut(row)) {
+                // an own-loop subagent's row comes whole after its call (engine.rs `agents`): no timing of its own
+                let start = self.call_start.take().filter(|_| self.call_bill.get(row).is_none_or(|b| b.role != Some("Subagent")));
+                if let (Some(start), Some(bill)) = (start, self.call_bill.get_mut(row)) {
                     // the speed is the output over the time after the first token, only where the stream shows the model
                     // writing (all recorded calls of every model, 2026-11-16); otherwise the call has none (gen_ms 0)
                     // rather than a figure that takes the wait in:
