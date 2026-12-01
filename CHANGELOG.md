@@ -16,6 +16,11 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.255 (2026-12-01): a full Devin week with no extra usage left stops its runs
+
+- Devin's extra usage is a prepaid balance (the user: $10 of credit, overshot by one call to $0.10 below zero), so a full
+  week says its runs go on only while some balance is left.
+
 ## 0.1.254 (2026-12-01): Devin's plan usage
 
 - Devin's plan usage is read like the other plans' (the user, 2026-12-01: it could only be counted by hand): GetUserStatus

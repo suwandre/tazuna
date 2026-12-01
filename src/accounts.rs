@@ -324,7 +324,8 @@ struct Reading {
     free_requests: bool,
     /// Qwen's CLI says its account has no Token Plan (CLI_NO_PLAN): a row with nothing in it
     cli_no_plan: bool,
-    /// past its plan it bills extra usage (Devin's overage, pay as you go): a full window does not stop its runs
+    /// past its plan it bills extra usage while that balance lasts (Devin's prepaid extra usage): a full window does not
+    /// stop its runs
     extra_usage: bool,
 }
 
@@ -426,7 +427,7 @@ fn devin(r: anyhow::Result<anyhow::Result<crate::devin::Usage>>) -> Option<Readi
         x if x < 0.0 => format!(", extra usage {} below zero", amount("USD", x)),
         x => format!(", extra usage {} left", amount("USD", x)),
     };
-    Some(Reading { left: format!("{}{extra}{EXPERIMENTAL}", r.left), extra_usage: true, ..r })
+    Some(Reading { left: format!("{}{extra}{EXPERIMENTAL}", r.left), extra_usage: u.extra >= 0.005, ..r })
 }
 
 /// A number given as a number or as a string ("110.00"); not NaN or infinite.
@@ -1727,7 +1728,10 @@ mod tests {
         assert_eq!((r.windows[0]["window"].as_str(), r.windows[0]["resets"].as_str()), (Some("weekly"), Some("2026-12-06T08:00:00Z")));
         let v = row(login("Devin"), Some(r));
         assert_eq!((v["max_used_pct"].as_f64(), v["state"].as_str(), v["usd_left"].as_f64()), (Some(80.0), Some("low"), None), "amber by the window, as its meter");
-        assert_eq!(v["extra_usage"], json!(true), "a full week bills extra usage, runs go on");
+        // its prepaid extra usage overshot by a call (the user, 2026-12-01: $10 of credit, now $0.10 below zero): a full
+        // week stops its runs; with a balance left they go on
+        assert!(v.get("extra_usage").is_none(), "nothing left to bill past the week");
+        assert_eq!(row(login("Devin"), devin(Ok(Ok(Usage { windows: vec![("weekly", 100.0, 0)], extra: 4.0 }))))["extra_usage"], json!(true));
         // the terminal's panel: the meter under the name, the rest of the line beside it
         let panel = lines(&json!({"credits": [v]}));
         assert!(panel.iter().any(|l| l.0.trim_start().starts_with("Devin") && l.0.ends_with("extra usage $0.10 below zero (experimental)")), "{panel:?}");
