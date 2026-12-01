@@ -833,6 +833,12 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.158 (with tazuna 0.1.249):
+- A session Claude keeps in a worktree says so ("Worktree only" by the folder) and its menu has Leave isolation; the
+  agent offers that instead of sending you to another session.
+- Add folder… in the header's folder menu: a conversation can work in more folders (another repository), listed there
+  with an × each; Claude gets them with --add-dir, tazuna's sandbox and the own loop treat them as part of the project.
+
 0.1.157 (with tazuna 0.1.248):
 - Devin in Settings › Providers: an opt-in sign-in behind its warning (it signs in as the Devin CLI; Cognition may
   suspend the account and its terms forbid using Devin to build competing products); its models in the picker.
