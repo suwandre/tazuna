@@ -10,7 +10,7 @@ Go caches shared so builds stay warm. Claude Code variants also get an empty CLA
 """
 from datetime import datetime
 import urllib.request
-import argparse, json, os, re, shutil, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, functools, json, os, re, shutil, socket, statistics, subprocess, sys, tempfile, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -794,6 +794,22 @@ def sub_target(h):
     return "https://subrouter.ai", os.environ[os.environ.get("SUBROUTER_X_KEYENV", "SUBROUTER_MODELS_KEY")], "subrouter"
 
 
+@functools.lru_cache(None)
+def vibe_metadata(h):
+    """The relay's `force` for a -misv rival: Mistral bills a call without `metadata` to the account's API allowance whatever
+    key it brings, and one with Vibe's TelemetryRequestMetadata shape to the Vibe allowance (2026-12-01; tazuna 0.1.252 sends
+    the same set with its own name, src/engine.rs `attributed`). Each harness under its own name and version, one session
+    id per label and run.py. None (relay unchanged) off Mistral."""
+    b = base_name(h)
+    if not b.endswith("-misv"):
+        return None
+    cli = b.removesuffix("-misv")
+    v = re.search(r"\d+\.\d+\.\d+", subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=60).stdout).group()
+    return {"metadata": {"call_type": "main_call", "call_source": "vibe_code", "host_kind": "local", "agent_entrypoint": "programmatic",
+                         "agent_version": v, "client_name": cli, "client_version": v, "version": v, "os": sys.platform,
+                         "arch": os.uname().machine, "os_version": os.uname().release, "session_id": str(uuid.uuid4())}}
+
+
 def pi_entry(model):
     """pi's settings for the model (API, thinking levels, compat, limits, cost) with SubRouter's model id."""
     f, mid = PI_CATALOG[model]
@@ -840,7 +856,7 @@ def run_pi_sub(h, w, prompt, then=None):
     base, key, pid = sub_target(h)
     # the Anthropic and Mistral clients add their /v1/... themselves (pi talks to MiniMax the first way); the OpenAI ones
     # take the /v1 base
-    url = relay(base, key) + ("" if entry["api"] in ("anthropic-messages", "mistral-conversations") else "/v1")
+    url = relay(base, key, force=vibe_metadata(h)) + ("" if entry["api"] in ("anthropic-messages", "mistral-conversations") else "/v1")
     (agent / "models.json").write_text(json.dumps({"providers": {pid: {"baseUrl": url, "apiKey": "relay",
                                                                          "models": [entry]}}}))
     # the one change from stock: tazuna's patience with provider errors (~16 min) instead of pi's 3 retries in ~14 s, which
@@ -1283,7 +1299,7 @@ def run_opencode_sub(h, w, prompt, then=None):
     base, key, pid = sub_target(h)
     if pid == "mistral":  # OpenCode's own Mistral provider (its catalog has the model), only the URL and key changed
         # its reasoningEffort goes out as written: thinking off is the API's "none" ("off" got a 422, 2026-11-28)
-        cfg = {"provider": {"mistral": {"options": {"baseURL": relay(base, key) + "/v1", "apiKey": "relay"},
+        cfg = {"provider": {"mistral": {"options": {"baseURL": relay(base, key, force=vibe_metadata(h)) + "/v1", "apiKey": "relay"},
                                         "models": {model: {"options": {"reasoningEffort": {"off": "none"}.get(effort, effort)}}}}}}
     else:
         url = relay("https://subrouter.ai/v1", key)
@@ -1359,7 +1375,7 @@ def run_omp_sub(h, w, prompt, then=None):
         # thinking off as "none", OMP's own setting for APIs that take it: by default (thinkingFormat "openai") its
         # --thinking off sends the lowest level instead, "low", and the model thought (2026-11-28)
         entry["compat"]["reasoningDisableMode"] = "none-effort"
-    url = relay(base, key) + "/v1"
+    url = relay(base, key, force=vibe_metadata(h)) + "/v1"
     (agent / "models.yml").write_text(json.dumps({"providers": {pid: {"baseUrl": url, "apiKey": "relay", "api": "openai-completions", "models": [entry]}}}))
     env = only_keys(env_for(base_name(h), PI_CODING_AGENT_DIR=str(agent), BENCH_JAIL_ALSO=str(agent)))
     # like OMP on its own login: no proxy (its built-in web search would take it), only the relay (2026-11-14)
