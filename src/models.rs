@@ -1878,12 +1878,15 @@ pub const LOGINS: &[Login] = &[
     Login { name: "TokenRouter", vars: &[tokenrouter::KEY], url: tokenrouter::URL, page: "https://www.tokenrouter.com/console/token",
             place: "TokenRouter's console (API Keys)", example: "sk-...", api: "", ..P },
     // one API, two ways to pay (2026-11-22): an API key bills per token, a key made under Code › Vibe CLI bills the Vibe
-    // plan's usage (Mistral's docs: the plan's usage is shared across Studio, the API and Vibe Code, no model limit named),
-    // so the picker says which; a user's routes read the Vibe key from MISTRAL_VIBE_API_KEY (2026-11-10)
+    // plan's usage, so the picker says which; a user's routes read the Vibe key from MISTRAL_VIBE_API_KEY (2026-11-10).
+    // Mistral's docs read the two allowances as one until its mail of 2026-12-01: from then a non-Mistral client's calls are
+    // meant for the account's free API allowance, and tazuna's metadata (0.1.252) is an undocumented way back, so the Vibe
+    // row warns (2026-12-01)
     Login { name: "Mistral", vars: &["MISTRAL_API_KEY"], url: "https://api.mistral.ai/v1", page: "https://console.mistral.ai/api-keys",
             place: "Mistral's console (API keys)", ..OWN },
     Login { name: "Mistral Vibe", vars: &["MISTRAL_VIBE_API_KEY"], url: "https://api.mistral.ai/v1", page: "https://chat.mistral.ai/code/extensions",
-            place: "Le Chat's Code › Extensions page (click Advanced > to show the Vibe API key)", plan: true, ..OWN },
+            place: "Le Chat's Code › Extensions page (click Advanced > to show the Vibe API key)", plan: true,
+            note: "Since 2026-12-01 Mistral counts other clients' calls as API use: tazuna may break its terms, and the plan may be at risk", ..OWN },
     // the own loop's first provider (2026-10-09); its list needs the key, so its models show once one is saved (2026-11-16)
     Login { name: "Cheaper Inference", vars: &["CHEAPER_INFERENCE_API_KEY"], url: "https://api.cheaperinference.com/v1",
             page: "https://platform.cheaperinference.com/dashboard", place: "your Cheaper Inference dashboard (API keys)", ..OWN },
@@ -2747,7 +2750,7 @@ mod tests {
         for n in ["Alibaba Coding Plan China", "Alibaba Token Plan", "Qwen Cloud Token Plan", "Zhipu Coding Plan", "Kimi Code", "Xiaomi Token Plan", "Fire Pass", "Chutes", "OpenCode Go", "OpenCode Zen"] {
             assert!(!note(n).is_empty(), "{n}");
         }
-        for n in ["DeepSeek", "Z.ai", "MiniMax", "Groq", "OpenAI", "SubRouter", "Umans Coding Plan", "ClinePass"] {
+        for n in ["DeepSeek", "Z.ai", "MiniMax", "Groq", "OpenAI", "SubRouter", "Umans Coding Plan", "ClinePass", "Mistral"] {
             assert!(note(n).is_empty(), "{n}: no note where none is needed");
         }
         // a sign-in's is the warning confirmed before it: up to two short sentences and "Use at your own risk."
@@ -2756,8 +2759,12 @@ mod tests {
         assert!(note("Kimi Code").contains("may refuse tazuna") && note("Kimi Code").contains("before buying"));
         // the warn colour only where the account may be at risk or the provider may refuse tazuna (review 11, UI-1)
         let warns = |n: &str| LOGINS.iter().find(|l| l.name == n).unwrap().warns();
-        assert!(["Z.ai Coding Plan", "Zhipu Coding Plan", "Alibaba Coding Plan", "Kimi Code", "Alibaba Token Plan", "Qwen Cloud Token Plan", "Xiaomi Token Plan", "Fire Pass"].iter().all(|n| warns(n)));
+        assert!(["Z.ai Coding Plan", "Zhipu Coding Plan", "Alibaba Coding Plan", "Kimi Code", "Alibaba Token Plan", "Qwen Cloud Token Plan", "Xiaomi Token Plan", "Fire Pass", "Mistral Vibe"].iter().all(|n| warns(n)));
         assert!(!["Chutes", "OpenCode Go", "OpenCode Zen", "DeepSeek"].iter().any(|n| warns(n)));
+        // Mistral's mail of 2026-12-01 sends other clients' use of a Vibe key to the account's free API allowance and keeps
+        // the Vibe allowance for its own tools; tazuna's metadata is the undocumented way back, so the Vibe row says so and
+        // the per token row beside it, the same API and host, does not
+        assert!(note("Mistral Vibe").contains("2026-12-01") && note("Mistral Vibe").contains("its terms") && note("Mistral Vibe").contains("at risk"));
         // the provider's row in /model and the desktop picker read it through login_of
         let row = Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/coding/paas/v4".into(), "ZAI_API_KEY".into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: "plan".into(), note: String::new(), stale: false, state: State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };

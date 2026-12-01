@@ -4380,6 +4380,18 @@ mod tests {
                 assert!(page.replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ").contains(want), "{w}: {want}\n{page}");
             }
         }
+        // Vibe's warning as it is written, on the page of the row it is on, at 80x24 where the page is tightest: whole
+        let vibe = crate::models::LOGINS.iter().find(|l| l.name == "Mistral Vibe").unwrap();
+        p.form = Some(LoginForm { name: vibe.name.into(), page: vibe.page.into(), opened: true, place: vibe.place.into(), example: vibe.example.into(),
+            typed: 5, host: vibe.host().into(), var: vibe.vars.join(" / "), has: String::new(), note: vibe.note.into(), sign_in: String::new(), confirm: false, other: false });
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| draw_login(f, &p, Design::Cockpit.theme(), f.area())).unwrap();
+        let b = term.backend().buffer().clone();
+        let page = (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+            .replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        for want in ["Since 2026-12-01", "other clients' calls as API use", "may break its terms", "Paste your Mistral Vibe API key", "esc cancels"] {
+            assert!(page.contains(want), "{want}\n{page}");
+        }
     }
 
     #[test]

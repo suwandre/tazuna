@@ -8031,6 +8031,19 @@ not json"#;
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A provider whose note warns says so on its /login page; both Mistral rows are found, and only the Vibe one warns.
+    #[test]
+    fn the_vibe_login_warns_about_mistrals_terms() {
+        let sel = |n: &str| crate::models::LOGINS.iter().position(|l| l.name == n).unwrap() + 1;
+        let page = |n: &str| super::login_panel(&super::LoginPick { filter: String::new(), sel: sel(n), form: Some(String::new()), opened: false, shown: None }).form.unwrap();
+        let vibe = page("Mistral Vibe");
+        assert!(vibe.note.contains("may break its terms") && vibe.note.contains("API use"), "{}", vibe.note);
+        assert!(crate::models::LOGINS[sel("Mistral Vibe") - 1].warns() && !crate::models::LOGINS[sel("Mistral") - 1].warns());
+        // an API key page takes no warning to confirm (there is nothing to sign in to); it is shown above the key field
+        assert!(page("Mistral").note.is_empty());
+        assert!(!vibe.sign_in.is_empty() || vibe.note.len() < 130, "one line the row carries whole");
+    }
+
     /// No claude on PATH (the test seam): its rows say so in the terminal and the window, and /login's Claude row too.
     #[test]
     fn without_claude_its_rows_say_it_is_not_installed() {

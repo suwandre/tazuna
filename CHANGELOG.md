@@ -29,6 +29,13 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
   by $0.000267 and the API allowance by nothing; with `TAZUNA_NO_METADATA=1`, $0.000125 on the API allowance and nothing on
   the Vibe one.
 
+- The `/login` row for Mistral Vibe carries a warning, in the warn colour like the plans whose terms put the account at risk
+  (on its page above the key field, under its row, and in the desktop's Settings and picker): "Since 2026-12-01 Mistral
+  counts other clients' calls as API use: tazuna may break its terms, and the plan may be at risk". Mistral's mail of that
+  date keeps the Vibe allowance for its own products and sends other clients' use of the same key to the account's
+  free API allowance; tazuna's `metadata` is an undocumented way back, so the per-token Mistral row beside it, on those
+  hosts, keeps no note.
+
 - Devin signs in with the official Devin CLI (the user's call): the `windsurf_api_key` that `devin auth login` stored in
   the CLI's credentials.toml, read at each use and never copied, so a login or logout in the CLI is followed; with none,
   tazuna runs `devin auth login` (its lines shown, 5 minutes, Cancel on the row or c on its /login page), and without the
