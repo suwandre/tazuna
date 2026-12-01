@@ -891,6 +891,11 @@ impl Live {
         self.handoff.as_ref().map_or(self.session_id.as_deref(), |h| h.1.as_deref())
     }
 
+    /// The conversation this is, before its first message too: the session it resumed (a routed chat's `continues`).
+    pub fn conversation_id(&self) -> Option<&str> {
+        self.session_id().or(self.continues.as_deref())
+    }
+
     /// Continue an earlier claude session (`--continue`, `--resume`): the first message resumes it instead of starting fresh.
     pub fn resume(&mut self, session_id: &str) {
         if Self::is_chat_session(session_id) {
