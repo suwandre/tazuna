@@ -2005,7 +2005,9 @@ impl Session {
     /// Turns that read back less than half of what the turn before them had cached: a prompt cache miss (same rule as
     /// the run log). Each one re-sends the context at full price.
     pub fn cache_misses(&self) -> usize {
-        self.turn_usage
+        // an own-loop subagent's calls are a conversation of their own: neither a miss nor the call before one
+        let own: Vec<&Usage> = self.turn_usage.iter().enumerate().filter(|(i, _)| self.call_bill.get(*i).is_none_or(|b| b.role != Some("Subagent"))).map(|u| u.1).collect();
+        own
             .windows(2)
             .filter(|w| {
                 let cached = w[0].cache_write + w[0].cache_read;

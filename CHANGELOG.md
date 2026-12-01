@@ -20,14 +20,16 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
 - Subagents for the own loop, opt-in (`--subagents` or TAZUNA_SUBAGENTS=1; off by default until a benchmark says whether
   they cut wall time, as Claude Code's do on the claude path): an `agent` tool (description, a self-contained prompt,
-  `read_only`, default true). The turn's `agent` calls run side by side, at most 4 at once (more wait for a slot), before
-  its other calls, which keep their order. Each is a fresh conversation on the session's model, effort and route, with what
-  is left of the task's budget and time and at most 100 calls: read-only with the explorer's tools and rules (read, search,
-  list), or with the session's tools but `agent` (no nesting) and `mcp`, in its permission mode, its questions going to the
-  user under its call's id. Its final answer (up to 20,000 characters) is the call's result; a failure is an error result,
-  the lead goes on. Its calls count in the run: each a receipt row of its own marked "Subagent" (no timing: it comes whole
-  once the call has ended), in the result's cost, tokens and calls, so the run log, the session and the benchmark's totals
-  include them, and its spend counts against the dollar cap. The tool's definition costs 159 input tokens a call (ERNIE 5.5
+  `read_only`, default true). `agent` calls in a row run side by side, at most 4 at once (more wait for a slot), where the
+  first of them stands: every call keeps its place, so a write before an agent call is done when it starts. Each is a fresh
+  conversation on the session's model, effort and route (the next route too after a fallback), at most 100 calls, the
+  task's dollar cap and time limit shared by the batch: read-only with the explorer's tools and rules (read, search, list),
+  or with the session's tools but `agent` (no nesting) and `mcp`, in its permission mode (a change of it reaches running
+  writers), its questions going to the user under its call's id. Its final answer (up to 20,000 characters) is the call's
+  result; a failure (a crash too) is an error result, the lead goes on. Its calls count in the run as each ends: a receipt
+  row of its own marked "Subagent" (no timing: it comes whole; no cache miss either), in the result's cost, tokens and
+  calls, so the run log, the session and the benchmark's totals include them; a writer's edits count as the run's changed
+  files. Its calls leave the UnoRouter group rule alone. The tool's definition costs 159 input tokens a call (ERNIE 5.5
   Flash on Mortera: first call 1,104 tokens with it, 945 without). Live, free ERNIE 5.5 Flash, two questions on a
   four-file repo: the lead sent two read-only subagents at once, their 7 calls interleaved (9.5 s for both), 12 calls in
   all, $0, 26 s against 21 s without subagents, where the lead read the four files in one turn; one run each, no benchmark.

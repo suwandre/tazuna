@@ -13,6 +13,8 @@ pub struct Run {
     started_ms: f64,
     pub prompt: String,
     turns: Vec<Turn>,
+    /// The turns that are an own-loop subagent's calls (engine.rs `agents`).
+    sub_turns: Vec<usize>,
     /// tool name -> (calls, failures)
     tools: BTreeMap<String, (u32, u32)>,
     /// tool_use id -> tool name, to attribute failures
@@ -87,6 +89,7 @@ impl Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
             turns: Vec::new(),
+            sub_turns: Vec::new(),
             tools: BTreeMap::new(),
             ids: BTreeMap::new(),
             interrupted: false,
@@ -163,6 +166,9 @@ impl Run {
             Some("stream_event") if e["event"]["type"] == "message_delta" => {
                 let u = &e["event"]["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                if e["event"]["tazuna_role"] == "subagent" {
+                    self.sub_turns.push(self.turns.len());
+                }
                 self.turns.push([n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens")]);
             }
             Some("assistant") => {
@@ -186,16 +192,16 @@ impl Run {
     }
 
     /// Turns that re-read less than half of what the previous turn had in cache (models with a minimum cacheable length
-    /// cache nothing on short prompts; that is not a miss).
+    /// cache nothing on short prompts; that is not a miss). An own-loop subagent's turns are a conversation of their own:
+    /// left out of the comparison.
     fn cache_misses(&self) -> Vec<usize> {
-        self.turns
-            .windows(2)
-            .enumerate()
-            .filter(|(_, w)| {
-                let cached = w[0][1] + w[0][2];
-                cached > 0 && w[1][2] * 2 < cached
+        let own: Vec<(usize, &Turn)> = self.turns.iter().enumerate().filter(|(i, _)| !self.sub_turns.contains(i)).collect();
+        own.windows(2)
+            .filter(|w| {
+                let cached = w[0].1[1] + w[0].1[2];
+                cached > 0 && w[1].1[2] * 2 < cached
             })
-            .map(|(i, _)| i + 1)
+            .map(|w| w[1].0)
             .collect()
     }
 
