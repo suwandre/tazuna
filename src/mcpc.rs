@@ -645,7 +645,8 @@ pub(crate) fn wait_callback(l: &TcpListener, state: &str, name: &str, again: &st
         let req = String::from_utf8_lossy(&buf[..n]);
         let q = query(req.split_whitespace().nth(1).unwrap_or_default());
         let got = |k: &str| q.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
-        let (page, out) = match (got("code"), got("state"), got("error")) {
+        // Windsurf's sign-in may name it authCode (omp takes either)
+        let (page, out) = match (got("code").or(got("authCode")), got("state"), got("error")) {
             (Some(_), Some(st), None) if st == state => ("Logged in. Close this tab and go back to tazuna.", Ok(q.clone())),
             (_, Some(st), Some(e)) if st == state => ("The login did not go through; tazuna says why.", Err(anyhow!("{name}: the login was refused: {e} {}", got("error_description").unwrap_or_default()))),
             _ => {

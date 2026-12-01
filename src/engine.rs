@@ -1883,6 +1883,9 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
     let (base, wire) = crate::oauth::route(l, model);
     // tests and a local stand-in name their own address; a real route goes where the sign-in's record says
     let base = if url.trim_end_matches('/') == l.url { base } else { url.trim_end_matches('/').to_string() };
+    if l.sign_in() == "devin" {
+        return Ok((connect_devin(l, base, model), Api::Chat, (0.0, 0.0, 0.0)));
+    }
     let api = match wire {
         "responses" => Api::Responses,
         "messages" => Api::Messages,
@@ -1925,6 +1928,75 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
             }
         }
     }), if api == Api::Gemini { Api::Chat } else { api }, (0.0, 0.0, 0.0)))
+}
+
+/// A Devin sign-in's model (devin.rs): the conversation as Devin's protobuf request, streamed over Connect on a thread of
+/// its own so a stop is heard while it runs, its text and thinking on the screen as they come. Passing failures are tried
+/// again as `chat_in` tries them; a refusal of the user JWT gets a new one once, then the key is looked at again (another
+/// process may have signed in anew), and a key refused for good signs the login out (`oauth::access_token`) and says so.
+fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) -> Box<dyn FnMut(&Value) -> Result<Value>> {
+    let mut wire = crate::devin::Wire::new(model, crate::oauth::models(l).into_iter().find(|m| m["id"] == model).unwrap_or_default());
+    let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    Box::new(move |body: &Value| {
+        const TRIES: [u64; 11] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120];
+        let (mut stale, mut new_jwt, mut i) = (None::<String>, false, 0);
+        loop {
+            if stop_pending() {
+                bail!("stopped");
+            }
+            let key = crate::oauth::access_token(l, stale.as_deref())?;
+            let r = wire.request(&base, &key, body).and_then(|(url, payload, history)| {
+                let (to_ui, hide, cancel) = (STREAM_TO_UI.load(Ordering::Relaxed), HIDE_TEXT.load(Ordering::Relaxed), Arc::new(AtomicBool::new(false)));
+                let (done, reply) = std::sync::mpsc::channel();
+                let (c, http) = (cancel.clone(), http.clone());
+                std::thread::spawn(move || {
+                    let mut open = None;
+                    let r = crate::devin::stream(&http, &url, &payload, history, &mut |kind, piece| if to_ui && !hide && !c.load(Ordering::Relaxed) {
+                        stream_piece(&mut |e| emit(e), kind, piece, &mut open)
+                    }, &c);
+                    if open.is_some() && !c.load(Ordering::Relaxed) {
+                        emit(&json!({"type": "stream_event", "event": {"type": "content_block_stop"}}));
+                    }
+                    let _ = done.send(r);
+                });
+                loop {
+                    match reply.recv_timeout(Duration::from_millis(100)) {
+                        Ok(r) => break r,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop_pending() => {
+                            cancel.store(true, Ordering::Relaxed);
+                            bail!("stopped");
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("the model call ended without a reply"),
+                    }
+                }
+            });
+            let e = match r {
+                Ok(v) => return Ok(wire.keep(v)),
+                Err(e) => e,
+            };
+            let t = format!("{e:#}");
+            if t == "stopped" {
+                return Err(e);
+            }
+            if crate::devin::unauthenticated(&t) && !new_jwt {
+                new_jwt = true;
+                wire.forget_jwt();
+                continue;
+            }
+            if crate::devin::unauthenticated(&t) && stale.is_none() {
+                stale = Some(key);
+                continue;
+            }
+            if i < TRIES.len() && crate::devin::passing(&e) && !too_long(&t) {
+                UNCOUNTED.set(UNCOUNTED.get() + 1);
+                retry(&t, TRIES[i]);
+                i += 1;
+                continue;
+            }
+            return Err(e);
+        }
+    })
 }
 
 /// `connect` with the key itself (a later route's, read at start).
@@ -2342,6 +2414,24 @@ fn stall_limit() -> Duration {
     Duration::from_secs(std::env::var("TAZUNA_STALL_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300))
 }
 
+/// A piece of a streamed reply on the screen as the claude CLI's events: `kind` ("text" or "thinking") opens its block
+/// (closing the one `open`) and the piece goes into it.
+fn stream_piece(out: &mut dyn FnMut(&Value), kind: &'static str, piece: &str, open: &mut Option<&'static str>) {
+    if piece.is_empty() {
+        return;
+    }
+    if *open != Some(kind) {
+        if open.is_some() {
+            out(&json!({"type": "stream_event", "event": {"type": "content_block_stop"}}));
+        }
+        let start = if kind == "text" { json!({"type": "text", "text": ""}) } else { json!({"type": "thinking", "thinking": ""}) };
+        out(&json!({"type": "stream_event", "event": {"type": "content_block_start", "content_block": start}}));
+        *open = Some(kind);
+    }
+    let delta = if kind == "text" { json!({"type": "text_delta", "text": piece}) } else { json!({"type": "thinking_delta", "thinking": piece}) };
+    out(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": delta}}));
+}
+
 fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &mut dyn FnMut(&Value)) -> std::io::Result<String> {
     let mut all = String::new();
     // keep-alive comments and no data yet (Mortera's free Muse Spark: ": processing" every 10 s and not one token in over
@@ -2349,22 +2439,8 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
     // `stall` instead of the 15-minute limit
     let (t0, mut data, mut said) = (std::time::Instant::now(), false, 0u64);
     // the block open on the screen: "text" or "thinking"; an event's data lines not yet whole JSON
-    let (mut open, mut pending): (Option<&str>, String) = (None, String::new());
-    let send = |out: &mut dyn FnMut(&Value), kind: &'static str, piece: &str, open: &mut Option<&str>| {
-        if piece.is_empty() {
-            return;
-        }
-        if *open != Some(kind) {
-            if open.is_some() {
-                out(&json!({"type": "stream_event", "event": {"type": "content_block_stop"}}));
-            }
-            let start = if kind == "text" { json!({"type": "text", "text": ""}) } else { json!({"type": "thinking", "thinking": ""}) };
-            out(&json!({"type": "stream_event", "event": {"type": "content_block_start", "content_block": start}}));
-            *open = Some(kind);
-        }
-        let delta = if kind == "text" { json!({"type": "text_delta", "text": piece}) } else { json!({"type": "thinking_delta", "thinking": piece}) };
-        out(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": delta}}));
-    };
+    let (mut open, mut pending): (Option<&'static str>, String) = (None, String::new());
+    let send = stream_piece;
     let (mut texted, mut part_break) = (false, false);
     for line in std::io::BufReader::new(reader).lines() {
         let line = line?;
@@ -4134,6 +4210,48 @@ session: "s".into(),
             assert!(head.contains(h), "{h} in {req}");
         }
         assert!(!head.contains("x-api-key") && req.contains(r#""stream":true"#) && req.contains(r#""model":"claude-opus-5.5""#), "{req}");
+        crate::oauth::STAND_IN.set(None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_devin_conversation_streams_over_connect_and_a_refused_jwt_is_asked_for_again_once() {
+        use crate::devin::{Pb, frame};
+        use crate::oauth::tests::{login, put, stand_in_bytes, temp};
+        let (jwts, chats) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (j, c) = (jwts.clone(), chats.clone());
+        let (base, seen) = stand_in_bytes(move |line, _, body| match line {
+            "POST /exa.auth_pb.AuthService/GetUserJwt" if String::from_utf8_lossy(body).contains("sk-gone") => (401, br#"{"code":"unauthenticated","message":"invalid api key"}"#.to_vec()),
+            "POST /exa.auth_pb.AuthService/GetUserJwt" => (200, Pb::default().str(1, &format!("jwt{}", j.fetch_add(1, Ordering::SeqCst))).0),
+            // the first call's JWT refused in the trailer; the next goes through
+            "POST /exa.api_server_pb.ApiServerService/GetChatMessage" if c.fetch_add(1, Ordering::SeqCst) == 0 =>
+                (200, frame(2, br#"{"error":{"code":"unauthenticated","message":"jwt expired"}}"#)),
+            "POST /exa.api_server_pb.ApiServerService/GetChatMessage" =>
+                (200, [frame(0, &Pb::default().str(3, "ok").msg(7, Pb::default().uint(2, 10).uint(3, 2)).0), frame(2, b"{}")].concat()),
+            _ => (404, b"{}".to_vec()),
+        });
+        let dir = temp("engine-devin");
+        crate::oauth::STAND_IN.set(Some((base.clone(), dir.clone())));
+        let l = login("devin");
+        let rec = |key: &str| json!({"access_token": key, "models": [{"id": "swe-1-6", "name": "SWE-1.6", "api": "devin", "window": 128000, "max_out": 32000}]});
+        put(l, rec("sk-test"));
+        let (mut call, api, price) = connect_sign_in(l, &base, "swe-1-6").unwrap();
+        assert_eq!((api, price), (Api::Chat, (0.0, 0.0, 0.0)), "the plan pays: nothing against the $1 cap");
+        let body = json!({"model": "swe-1-6", "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]});
+        let r = call(&body).unwrap();
+        assert_eq!((r["choices"][0]["message"]["content"].as_str(), r["usage"]["prompt_tokens"].as_u64()), (Some("ok"), Some(10)));
+        assert_eq!((jwts.load(Ordering::SeqCst), chats.load(Ordering::SeqCst)), (2, 2), "the refused JWT asked for again once");
+        let sent = seen.lock().unwrap().iter().rev().find(|r| r.contains("GetChatMessage")).cloned().unwrap();
+        let head = sent.to_lowercase();
+        for h in ["content-type: application/connect+proto", "connect-protocol-version: 1", "user-agent: connect-go/1.18.1", "accept-encoding: identity"] {
+            assert!(head.contains(h), "{h} in {sent}");
+        }
+        assert!(sent.contains("sk-test") && sent.contains("devin-cli") && sent.contains("jwt1") && sent.contains("swe-1-6"), "{sent}");
+        // a key refused for good: the login signed out, and the call says to sign in again
+        put(l, rec("sk-gone"));
+        let (mut call, _, _) = connect_sign_in(l, &base, "swe-1-6").unwrap();
+        let e = format!("{:#}", call(&body).unwrap_err());
+        assert!(e.contains("sign in again") && !crate::oauth::signed_in(l), "{e}");
         crate::oauth::STAND_IN.set(None);
         std::fs::remove_dir_all(&dir).ok();
     }

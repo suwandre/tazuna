@@ -124,7 +124,7 @@ export type Provider = { name: string; host: string; page: string; place: string
   note: string; warn: boolean;
   /** a model server running on this machine (Ollama, LM Studio, llama.cpp, vLLM): it needs no key */
   local?: boolean;
-  /** a sign-in instead of a key (core oauth.rs, 2026-11-22): "chatgpt", "copilot", "xai", "gemini", "antigravity"; empty or
+  /** a sign-in instead of a key (core oauth.rs, 2026-11-22): "chatgpt", "copilot", "xai", "gemini", "antigravity", "devin"; empty or
    * absent: a key. `key` is "signed in" while signed in; one whose `warn` is set needs that warning confirmed before its
    * first sign-in */
   sign_in?: string;

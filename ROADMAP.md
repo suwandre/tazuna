@@ -302,6 +302,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-01: Devin joins the identity logins (the user), opt-in behind a warning like Copilot, Gemini CLI, Antigravity
+  and SuperGrok; 2026-11-22 had skipped it for its own wire protocol, now built (devin.rs: Connect and protobuf on
+  Codeium's server as the Devin CLI, layouts from omp, MIT). The sign-in is Windsurf's own in the browser for a key tazuna
+  keeps; reading the Devin CLI's stored key is left out (another app's token, and the sign-in reaches the same accounts).
+  Cognition's terms forbid using Devin to build competing products: the warning says so and the user decides. Claude
+  stays on its CLI only.
 - 2026-12-01: the README's comparison with other harnesses comes out until the own loop holds up on every model we can
   test (the user). Clean rounds after the bench leak: level with OpenCode and cheapest on DeepSeek V4.1 Flash 1017
   (judge 6.83 against 6.83), last on GLM-5.3 Flash (4.89 against OpenCode's 6.57, 136 calls a run against 87-104, six

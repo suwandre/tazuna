@@ -86,6 +86,7 @@
 //! Live sessions are saved to
 //! ~/.local/share/tazuna/sessions/ and replay like any recording.
 
+mod devin;
 mod diag;
 mod editor;
 mod engine;
@@ -6490,6 +6491,7 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                 "chatgpt" => "Enter opens ChatGPT in your browser: sign in there and allow tazuna to use your ChatGPT plan.".into(),
                 "gemini" | "antigravity" => format!("Enter opens Google's sign-in in your browser: sign in there with the Google account to use; \
                     tazuna then finds or sets up its Code Assist project, as {} does.", l.name),
+                "devin" => "Enter opens Windsurf's sign-in in your browser: sign in there with your Devin or Windsurf account.".into(),
                 _ => format!("Enter shows a code to type on {}'s page, which opens in your browser.", l.name),
             };
             Some(ui::LoginForm { name: l.name.into(), page: l.page.into(), opened: lp.opened, place: l.place.into(),
@@ -7229,6 +7231,7 @@ mod tests {
         assert!(super::sign_in_gate(of("copilot"), false).is_ok());
         assert!(super::sign_in_gate(of("xai"), false).is_err(), "each login its own answer");
         assert!(super::sign_in_gate(of("gemini"), false).is_err() && super::sign_in_gate(of("antigravity"), false).is_err(), "Google's two, behind their warnings");
+        assert!(super::sign_in_gate(of("devin"), false).is_err(), "Devin as the Devin CLI, behind its warning");
         assert!(super::sign_in_gate(of("chatgpt"), false).is_ok(), "OpenAI's own flow: no warning");
         crate::oauth::STAND_IN.set(None);
         std::fs::remove_dir_all(&dir).ok();

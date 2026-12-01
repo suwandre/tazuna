@@ -1033,7 +1033,7 @@ fn gz_data(b: &[u8]) -> Option<&[u8]> {
 }
 
 /// A gzip file's contents (at most 64 MB).
-fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
     miniz_oxide::inflate::decompress_to_vec_with_limit(gz_data(b)?, 64 << 20).ok()
 }
 
@@ -1429,7 +1429,10 @@ pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
         let list: Value = serde_json::from_str(&std::fs::read_to_string(dir.as_ref()?.join(kept_list(url)?)).ok()?).ok()?;
         list["data"].as_array()?.iter().find(|m| m["id"] == model).and_then(listed_window)
     };
-    mine.or_else(kept).or(largest)
+    // a sign-in whose list names each model's window (Devin's): that, before models.dev knows its ids
+    let signed = || LOGINS.iter().filter(|l| !l.sign_in().is_empty() && l.url == url)
+        .find_map(|l| crate::oauth::models(l).iter().find(|m| m["id"] == model)?["window"].as_u64().map(|w| (w, false)));
+    mine.or_else(signed).or_else(kept).or(largest)
 }
 
 /// The window models.dev gives `model` in the section `own`, and the largest it gives it in any section; each with whether
@@ -1803,7 +1806,7 @@ pub struct Login {
     pub place: &'static str,
     pub example: &'static str,
     pub source: Source,
-    /// "chat", "responses", "messages" or (a Google sign-in) "gemini": the API every model there takes; empty: by the
+    /// "chat", "responses", "messages", (a Google sign-in) "gemini" or (Devin's, devin.rs) "devin": the API every model there takes; empty: by the
     /// model's name (claude- Messages, gpt- Responses, the rest Chat Completions), as before 0.1.196.
     pub api: &'static str,
     /// The provider's own terms in one line, where using it from tazuna can cost the user the plan or the account; shown on
@@ -1828,7 +1831,7 @@ pub enum Source {
     ModelsDev(&'static str),
     /// The provider's /models with the key, read at start: ids without prices (the engine reads one from it if it has one).
     List,
-    /// A sign-in instead of a key (oauth.rs: "chatgpt", "copilot", "xai", "gemini", "antigravity"): its models from its record. Its one variable only
+    /// A sign-in instead of a key (oauth.rs: "chatgpt", "copilot", "xai", "gemini", "antigravity", "devin"): its models from its record. Its one variable only
     /// names the route and never holds a token. One whose note warns needs that warning confirmed once before its first
     /// sign-in.
     SignIn(&'static str),
@@ -2065,6 +2068,12 @@ pub const LOGINS: &[Login] = &[
     Login { name: "Antigravity", vars: &["TAZUNA_SIGNIN_ANTIGRAVITY"], url: "https://daily-cloudcode-pa.googleapis.com", page: "https://myaccount.google.com/connections",
             place: "your Google account (connections)", api: "gemini", plan: true, source: Source::SignIn("antigravity"),
             note: "Google's terms forbid signing in to Antigravity from other tools, and Google has suspended accounts that did. tazuna signs in as Antigravity: you do this at your own risk.", ..P },
+    // Devin (Cognition): Windsurf's browser sign-in for an API key of tazuna's own, then Codeium's server as the Devin CLI
+    // calls it (Connect and protobuf, devin.rs). Its terms bar using Devin to build competing products, which tazuna is; the
+    // user chose it opt-in behind the warning (2026-12-01)
+    Login { name: "Devin", vars: &["TAZUNA_SIGNIN_DEVIN"], url: crate::devin::API, page: "https://windsurf.com/subscription/usage",
+            place: "your Windsurf account (usage)", api: "devin", plan: true, source: Source::SignIn("devin"),
+            note: "tazuna signs in as the Devin CLI. Cognition may suspend the account for it, and its terms forbid using Devin to build competing products. Use at your own risk.", ..P },
     // gateways: many makers' models behind one key (Claude's among them, on the gateway's key)
     Login { name: "Vercel AI Gateway", vars: &["AI_GATEWAY_API_KEY"], url: "https://ai-gateway.vercel.sh/v1", page: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
             place: "Vercel's dashboard (AI Gateway, API keys)", example: "vck_...", source: Md("vercel"), ..P },

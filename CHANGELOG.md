@@ -16,6 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.248 (2026-12-01): Devin as a sign-in for the own loop, opt-in behind its warning
+
+- Devin as a sign-in for the own loop, opt-in behind its warning (it signs in as the Devin CLI; Cognition may suspend the
+  account, and its terms forbid using Devin to build competing products): Windsurf's browser sign-in for a key tazuna
+  keeps, the account's models in /model and the desktop picker (each with its window; a credit multiplier in its name),
+  and a Connect and protobuf client in the engine (devin.rs) that streams text, thinking and tool calls, with usage, a
+  refused JWT asked for again once, a refused key signing the login out, and a long history refused as an internal error
+  read as too long (auto-compaction). Untested against a live account; no metric moves.
+
 ## 0.1.247 (2026-12-01): a compaction says so while it runs, and on its receipt
 
 - A compaction says so while it runs, wherever it started (/compact, Compact, or Claude by itself mid-reply): "compacting

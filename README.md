@@ -94,14 +94,16 @@ the providers, and picking one opens the page where its keys are made in your br
 it in `~/.config/tazuna/keys.json` (readable by you only) and puts the provider on `~/.config/tazuna/trusted-providers`,
 since it will see your code. A key in the environment (`MORTERA_API_KEY` and so on) still works and wins.
 
-Five plans take a sign-in instead of a key, in `/login` and the desktop's Settings: **ChatGPT** through OpenAI's own Sign
+Six plans take a sign-in instead of a key, in `/login` and the desktop's Settings: **ChatGPT** through OpenAI's own Sign
 in with ChatGPT for open-source apps (requests use your ChatGPT plan; manage it at chatgpt.com/settings/usage), and
-**GitHub Copilot**, **SuperGrok**, **Gemini CLI** and **Antigravity**, which send another app's identity (OpenCode's
-GitHub app and Copilot CLI's headers, xAI's Grok CLI, Google's sign-in as Gemini CLI or Antigravity): each says so with
-its provider's terms before the first sign-in, and you confirm once. Google's terms forbid both Google logins outside
-their own apps and let Google suspend the account for it, which it has done for Antigravity: use them at your own risk.
+**GitHub Copilot**, **SuperGrok**, **Gemini CLI**, **Antigravity** and **Devin**, which send another app's identity
+(OpenCode's GitHub app and Copilot CLI's headers, xAI's Grok CLI, Google's sign-in as Gemini CLI or Antigravity, the Devin
+CLI on Windsurf's sign-in): each says so with its provider's terms before the first sign-in, and you confirm once.
+Google's terms forbid both Google logins outside their own apps and let Google suspend the account for it, which it has
+done for Antigravity; Cognition's terms forbid using Devin to build competing products: use them at your own risk.
 Signing out of them deletes tazuna's tokens only: the grant stays at Google until you remove it at
-myaccount.google.com/connections, which also signs Gemini CLI or Antigravity itself out. Their tokens stay in
+myaccount.google.com/connections, which also signs Gemini CLI or Antigravity itself out, and the key Windsurf issued to
+Devin's sign-in is not revoked. Their tokens stay in
 `~/.config/tazuna/logins/` (readable by you only), never in an environment the agent's commands see; tazuna never picks
 their models on its own. Claude models a plan serves (Copilot's, Antigravity's) are offered as that plan's; Claude's own
 login is never used outside the claude CLI.
