@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.247 (2026-12-01): a compaction says so while it runs, and on its receipt
+
+- A compaction says so while it runs, wherever it started (/compact, Compact, or Claude by itself mid-reply): "compacting
+  the conversation" with its own time on the working row or the reply's fold, "Compacting…" in the composer's strip; a
+  conversation that once compacted mid-reply no longer hides the working row of every later reply (a /compact there showed
+  nothing but Stop). Its receipt says what the cost went into ("Compacting the conversation | $0.344 | 1 min 2 s", or
+  "includes compacting"), and a Claude compaction that failed is said in words.
+
 ## 0.1.246 (2026-11-30): a reply replayed after it was written has no first-token time or speed
 
 - A provider that lets the model write the whole reply and then replays it as a stream (Mortera's Claude: the wait

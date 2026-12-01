@@ -186,6 +186,8 @@ pub struct Summary {
     pub sub_calls: usize,
     /// The files its edit tools changed, fixed when it ended: the line under the answer was worked out again every frame.
     pub changes: Vec<FileChange>,
+    /// It compacted the conversation (claude's /compact or its own mid-turn, the own loop's): some or all of its cost went there.
+    pub compaction: bool,
 }
 
 /// How one run was paid, fixed when it ended: a receipt under an answer says this, not what the conversation's model of
@@ -433,9 +435,14 @@ pub struct Session {
     first_token: Option<f64>,
     /// The own loop's provider is sending keep-alive comments and no output yet (cleared when the call answers or ends).
     pub waiting_note: Option<String>,
-    /// A compaction runs (claude's `status: "compacting"`, the own loop's the same since 2026-11-27): the screens say
-    /// "compacting" while it lasts, not "thinking".
-    pub compacting: bool,
+    /// A compaction runs (claude's `status: "compacting"`, by /compact or by itself mid-turn; the own loop's the same since
+    /// 2026-11-27): when it began (ms into the session), None otherwise. The screens say "compacting the conversation" while
+    /// it lasts, not "thinking"; the view gives its start on the wall clock (`compacting_since`) for the window's timer.
+    /// Over at claude's `compact_result`, the own loop's `status: null`, the boundary, a failure or the turn's end.
+    pub compacting: Option<f64>,
+    /// The run in progress compacted the conversation (or tried to): its done block says so (`compaction`), so the window
+    /// can say what its cost went into (a /compact's receipt read "$0.344 | 1 min 2 s" and nothing more, 2026-12-01).
+    run_compacted: bool,
     /// The retry block of the call being tried again now (its place in `blocks`); None once it answered or the run ended.
     retry: Option<usize>,
     /// Each subagent's own messages, by the call that started it: ctrl-b opens one as a conversation of its own.
@@ -614,7 +621,8 @@ impl Session {
             subs: vec![],
             replaying: false,
             waiting_note: None,
-            compacting: false,
+            compacting: None,
+            run_compacted: false,
             retry: None,
             call_est: 0.0,
             call_in: None,
@@ -851,6 +859,9 @@ impl Session {
                 if d.uncounted > 0 {
                     v["uncounted"] = json!(d.uncounted);
                 }
+                if d.compaction {
+                    v["compaction"] = json!(true);
+                }
                 v
             }
             // a switch that carries the conversation to another model (live.rs switch): a line where it continues
@@ -892,8 +903,9 @@ impl Session {
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
             "calls": self.calls_view(), "live": self.live_view(), "cache": cache,
             // /compact taken here: the own loop's always (its init lists it), claude's where its init lists it (none under
-            // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs
-            "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting,
+            // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs, since when (Unix ms)
+            "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
+            "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
             "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>()})
     }
 
@@ -1105,7 +1117,9 @@ impl Session {
         let sub_calls = subs.saturating_sub(std::mem::replace(&mut self.subs_counted, subs));
         self.billed = self.call_bill.len();
         let changes = self.run_changes();
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes }));
+        // a router chat's own answer compacted nothing of the agent's
+        let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes, compaction }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1349,7 +1363,24 @@ impl Session {
             (Some("system"), Some("mcp_status")) => self.mcp_failures(e),
             (Some("system"), Some("call_waiting")) => self.waiting_note = e["message"].as_str().map(String::from),
             (Some("system"), Some("status")) => {
-                self.compacting = e["status"] == "compacting";
+                // repeated every ~30 s while it runs: the first one is its start. A status null that only reports a mode
+                // change (claude's, the user switched during it) does not end it
+                if e["status"] == "compacting" {
+                    if self.compacting.is_none() {
+                        // the wall clock now, for the window's timer (no call may have set it yet: a /compact first thing)
+                        self.set_epoch(at_ms);
+                        self.compacting = Some(at_ms);
+                    }
+                    self.run_compacted = true;
+                } else if !(e["status"].is_null() && e["permissionMode"].is_string() && e["compact_result"].is_null()) {
+                    self.compacting = None;
+                }
+                // claude's compaction that did not take (`compact_result` "failed", its reason in `compact_error`): said
+                // plainly where the turn is, as the own loop's `compact_failed` is
+                if e["compact_result"].as_str().is_some_and(|r| r != "success") {
+                    let why = e["compact_error"].as_str().map(str::trim).filter(|w| !w.is_empty());
+                    self.push(Block::Notice { text: why.map_or_else(|| "Compaction failed".into(), |w| format!("Compaction failed: {}", shown(w, 300))), error: true, ended: false });
+                }
                 // review and auto run as acceptEdits underneath: claude's report of that does not rename them
                 if let Some(m) = e["permissionMode"].as_str() && !(matches!(self.mode.as_str(), "review" | "auto") && m == "acceptEdits") {
                     self.mode = mode_name(m).to_string();
@@ -1364,11 +1395,11 @@ impl Session {
             // the own loop's compaction did not take: said where the turn is, in its words; auto-compaction going off for the
             // conversation is no error (`compact_note`)
             (Some("system"), Some(sub @ ("compact_failed" | "compact_note"))) if e["message"].is_string() => {
-                self.compacting = false;
+                self.compacting = None;
                 self.push(Block::Notice { text: s(&e["message"]), error: sub == "compact_failed", ended: false });
             }
             (Some("system"), Some("compact_boundary")) => {
-                self.compacting = false;
+                self.compacting = None;
                 // the context is the summary now: its result has no usage and no call ends after it, so the old size (and the
                 // strip's 94% with its Compact) stayed until the next message
                 if let Some(n) = e["compact_metadata"]["post_tokens"].as_u64() {
@@ -1754,7 +1785,10 @@ impl Session {
                 // and no result either: its run ends here, or the next reply would count from the killed one's start
                 let secs = self.clock_off(at_ms, 0.0);
                 self.push(Block::Notice { text: s(&e["text"]), error: e["error"].as_bool().unwrap_or(false), ended: false });
+                // a compaction it was running went with it (its run, if any, says it compacted)
+                self.compacting = None;
                 self.close_run(secs, stopped, cut);
+                self.run_compacted = false;
                 // the process ended: its reported cost is final, the next one starts from $0
                 self.close_process();
                 for b in &mut self.blocks {
@@ -1831,7 +1865,11 @@ impl Session {
                 self.activity = Activity::Waiting;
             }
             (Some("result"), _) => {
-                (self.waiting_note, self.compacting) = (None, false);
+                self.waiting_note = None;
+                // the turn's end (an answer, an error, a stop) ends a compaction in it; a router chat's answer beside it does not
+                if e["tazuna_chat"] != true {
+                    self.compacting = None;
+                }
                 self.end_live();
                 // a call still open when the run ends was cut off (a stop, an error) and gets no result: it ends here, as
                 // stopped. It kept its spinner in the terminal and went on counting seconds in the window: "Asked a
@@ -2310,6 +2348,79 @@ mod tests {
         assert!(matches!(s.activity, Activity::Done), "still done: {:?}", s.activity);
         s.apply(&json!({"type": "system", "subtype": "status", "status": "compacting"}), 30.0);
         assert!(matches!(s.activity, Activity::Waiting), "a /compact is work");
+    }
+
+    /// A compaction as claude streams it (the shapes of a recorded /compact, 2026-12-01: `compacting` every ~30 s, then
+    /// `compact_result`, init, the boundary, the summary as a user message, a result with no turns): the view says it is
+    /// compacting from the first status (one start, not moved by the repeats) until `compact_result`, and the turn's done
+    /// block says its cost went into compacting. Claude's own compaction mid-turn is the same; a failed one is said in
+    /// words; a mode change during it does not end it; the next turn is no compaction.
+    #[test]
+    fn a_compaction_shows_while_it_runs_and_marks_its_turn() {
+        let mut s = Session::new("", "medium");
+        let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "session_id": "a", "slash_commands": ["compact"]});
+        s.apply(&init, 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "fix it"}), 10.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 3, "total_cost_usd": 14.81}), 20.0);
+        let status = |st: Value| json!({"type": "system", "subtype": "status", "status": st, "session_id": "a"});
+        s.apply(&json!({"type": "harness_user", "text": "/compact"}), 1000.0);
+        s.apply(&json!({"type": "command_lifecycle", "command_uuid": "c", "state": "queued"}), 1043.0);
+        s.apply(&json!({"type": "command_lifecycle", "command_uuid": "c", "state": "started"}), 1043.0);
+        s.apply(&status(json!("compacting")), 1043.0);
+        let v = s.view();
+        let since = v["compacting_since"].as_u64().unwrap();
+        assert!(v["compacting"] == true && matches!(s.activity, Activity::Waiting), "{}", v["activity"]);
+        assert!((since as f64 - wall_ms()).abs() < 5000.0, "its start on the wall clock: {since}");
+        s.apply(&status(json!("compacting")), 31_030.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "acceptEdits"}), 45_000.0);
+        s.apply(&status(json!("compacting")), 61_040.0);
+        assert_eq!((s.view()["compacting"].as_bool(), s.view()["compacting_since"].as_u64()), (Some(true), Some(since)), "one start, kept through a mode change");
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "success", "session_id": "a"}), 63_110.0);
+        assert!(s.view()["compacting"] == false && s.view()["compacting_since"].is_null(), "over at its result");
+        s.apply(&init, 63_150.0);
+        s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 912_336, "post_tokens": 17_729, "duration_ms": 61_826}}), 63_154.0);
+        s.apply(&json!({"type": "user", "message": {"role": "user", "content": "This session is being continued from a previous conversation. Summary: ..."}}), 63_155.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "duration_api_ms": 0, "num_turns": 0, "total_cost_usd": 15.154}), 63_156.0);
+        s.apply(&json!({"type": "command_lifecycle", "command_uuid": "c", "state": "completed"}), 63_300.0);
+        let v = s.view();
+        let blocks = v["blocks"].as_array().unwrap();
+        let done = blocks.last().unwrap();
+        assert!(blocks.iter().any(|b| b["text"] == "── context compacted: earlier turns are now a summary ──"), "{blocks:?}");
+        assert_eq!((&done["kind"], &done["compaction"], done["run_cost"].as_f64().map(|c| (c * 1000.0).round())), (&json!("done"), &json!(true), Some(344.0)), "{done}");
+        assert_eq!((v["compacting"].as_bool(), v["context"].as_u64(), s.activity), (Some(false), Some(17_729), Activity::Done));
+        assert!(blocks.iter().filter(|b| b["kind"] == "done").count() == 2 && blocks[blocks.len() - 4]["compaction"].is_null(), "the turn before is none");
+        // claude compacting by itself mid-turn (`compact_output_chars` on its statuses): the turn's done says so, the next none
+        s.apply(&json!({"type": "harness_user", "text": "go on"}), 70_000.0);
+        s.apply(&status(json!("requesting")), 70_100.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": "compacting", "compact_output_chars": 0}), 70_150.0);
+        assert!(s.view()["compacting"] == true);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": "compacting", "compact_output_chars": 7492}), 100_000.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "success"}), 162_000.0);
+        s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 967_766, "post_tokens": 18_649}}), 162_010.0);
+        assert!(s.view()["compacting"] == false && matches!(s.activity, Activity::Waiting), "the turn goes on");
+        s.apply(&json!({"type": "stream_event", "event": {"type": "message_start"}}), 163_000.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 2, "total_cost_usd": 16.0}), 170_000.0);
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["compaction"], json!(true));
+        s.apply(&json!({"type": "harness_user", "text": "thanks"}), 180_000.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "total_cost_usd": 16.1}), 181_000.0);
+        assert!(s.view()["blocks"].as_array().unwrap().last().unwrap()["compaction"].is_null(), "the next turn is no compaction");
+        // a failed one: said plainly, the compacting state over, the turn still marked; a stop mid-compaction ends it too
+        s.apply(&json!({"type": "harness_user", "text": "/compact"}), 200_000.0);
+        s.apply(&status(json!("compacting")), 200_040.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "failed", "compact_error": "Conversation too long. Press esc twice to go up a few messages and try again."}), 230_000.0);
+        let v = s.view();
+        let failed = v["blocks"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((&failed["text"], &failed["error"], &v["compacting"]), (&json!("Compaction failed: Conversation too long. Press esc twice to go up a few messages and try again."), &json!(true), &json!(false)));
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "total_cost_usd": 16.2}), 230_010.0);
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["compaction"], json!(true));
+        s.apply(&json!({"type": "harness_user", "text": "/compact"}), 240_000.0);
+        s.apply(&status(json!("compacting")), 240_040.0);
+        s.apply(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "failed"}), 241_000.0);
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["text"], json!("Compaction failed"), "no reason given: no colon");
+        s.apply(&status(json!("compacting")), 242_000.0);
+        s.apply(&json!({"type": "harness_interrupt"}), 243_000.0);
+        s.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "num_turns": 0, "total_cost_usd": 16.2}), 243_100.0);
+        assert!(s.view()["compacting"] == false && s.compacting.is_none(), "a stop ends it");
     }
 
     /// The window's edit from a message cuts the transcript and the model calls made after it: the calls' receipts and

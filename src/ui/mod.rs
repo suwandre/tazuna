@@ -1679,7 +1679,7 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
         Activity::Ready if let Some(why) = v.cant_run => ("!", why.into(), th.warn),
         Activity::Ready => ("", "ready".into(), th.dim),
         // a compaction (claude's or the own loop's): its own word, not "thinking" nor the provider's queue in warn
-        Activity::Starting | Activity::Waiting | Activity::Thinking if s.compacting => (spin, "compacting".into(), th.accent),
+        Activity::Starting | Activity::Waiting | Activity::Thinking if s.compacting.is_some() => (spin, "compacting".into(), th.accent),
         // keep-alive pings and no output (the own loop's provider queueing it): said, so it does not look like tazuna hangs
         Activity::Waiting if s.waiting_note.is_some() => (spin, "provider still processing (no output yet)".into(), th.warn),
         // from Enter to the first output it reads "thinking" throughout: "starting", "waiting for model" and then "thinking"
@@ -2308,6 +2308,8 @@ fn doing(s: &Session) -> String {
         }
         (Activity::Writing, _) => "writing".into(),
         (Activity::Verifying, _) => "running the tests".into(),
+        // claude's or the own loop's summary call: no output streams while it runs (a minute on a 900k context)
+        _ if s.compacting.is_some() => "compacting the conversation".into(),
         _ => "thinking".into(),
     }
 }
@@ -5596,7 +5598,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, rewritten: false };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ok: true, secs, turns: 1,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -5617,7 +5619,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ok: true, secs: 60.0, turns: 1,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
