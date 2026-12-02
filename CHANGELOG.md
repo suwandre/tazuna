@@ -16,6 +16,28 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+From a study of the own loop on the realwork rounds cl (DeepSeek V4.1 Flash 1017) and gl3 (GLM-5.3 Flash), both on
+Mistral. Not measured yet: the defaults below are expected neutral or better, the two rules wait for an A/B.
+
+- The own loop no longer keeps the end of a long reasoning step as visible text where the reasoning itself goes back to
+  the provider (Mistral, DeepSeek's API, DeepSeek on SubRouter, TAZUNA_SEND_REASONING): on Mistral that tail went twice,
+  16-20k characters a run, about 3-4% of input tokens. Where reasoning is dropped the note stays, byte for byte.
+- The pass note ("the tests pass and your change includes tests") no longer counts a new scratch test file (`zz_*`,
+  `tmp_*`, `*dbg*`, `*debug*`, `*scratch*`, `*repro*`) as the change's tests: 10 of GLM's 34 notes came after one. A
+  tracked test file counts whatever its name. The debugging-leftovers scan before the test check uses the same names, so
+  it now lists a new `*repro*` test file too.
+- Under TAZUNA_NO_WEB (benchmarks) the own loop offers no `fetch`, nor a hand-off turn's web search: DeepSeek tried to
+  fetch upstream fixes 34 times in 36 runs (the jail blocked them).
+- TAZUNA_FIELDS_RULE (opt-in, for an A/B): the API rule also keeps existing types and fields, exported or not (7 of 9
+  DeepSeek runs on caddy-unix-socket-close removed unexported fields the hidden test reads). 37 tokens.
+- TAZUNA_SITES_RULE (opt-in, for an A/B): the plan rule asks, before the first edit, for every place in the package and
+  its siblings that handles the same case (grep wide, no package filtered out) and every case the request implies
+  (nesting, each backend, command or format it names, error paths), then to cover them (missed on hugo-template-return,
+  caddy-quoted-braces on GLM, rclone's squashfs). 61 tokens. Off, the prompt's bytes are unchanged for both rules.
+  Token counts with a Qwen-family tokenizer.
+
 ## 0.1.256 (2026-12-02): opt-in subagents for the own loop
 
 - Subagents for the own loop, opt-in (`--subagents` or TAZUNA_SUBAGENTS=1; off by default until a benchmark says whether
