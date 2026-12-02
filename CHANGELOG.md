@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.259 (2026-12-02): a free promotion's end with its exact time, in UTC
+
+- "free until Dec 9" held the date but not the time (the user, 2026-12-02): it is the exact moment now, in UTC with the
+  zone said — "free until Dec 9, 07:59 UTC" — one string for every machine (SWE-2.1's promotion ends 2026-12-08 23:59
+  Pacific, which is Dec 9 07:59 UTC everywhere). Within the day the countdown stays ("free for 3 h 20 min"): a duration
+  needs no zone. The desktop picker's price column widens for it to 160px — the old "free until Wed 8:59am" already
+  overflowed the old width at 121px (desktop 0.1.166).
+
 ## 0.1.258 (2026-12-02): a free promotion ends on its exact date; the own loop no longer erases a folder's claude commands
 
 - A free promotion's end in /model and the desktop's picker is the exact date in your own zone once it is a day or more
