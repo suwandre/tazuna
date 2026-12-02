@@ -833,6 +833,11 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.167 (with tazuna 0.1.262): an image pasted or dragged into a conversation on another provider's model (the own loop)
+reaches the model in its API's shape; before, only its path did. A model that refuses images gets the words alone and
+the conversation says it answers blind. Also in it from tazuna 0.1.256-0.1.261: gentler waits on rate limits, Devin's
+free-model limits waited out, opt-in subagents.
+
 0.1.164 (with tazuna 0.1.255): 0.1.163 never published (GitHub's macOS build got no machine). A full Devin week says
 its runs go on only while prepaid extra usage is left.
 
