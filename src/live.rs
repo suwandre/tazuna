@@ -49,6 +49,31 @@ pub fn is_command(text: &str) -> bool {
 /// again at every new finding (six times, 13-26K characters each, on one caddy run). A plan written in the reply stays.
 const PLAN_RULE: &str = "\n- Your reasoning is not kept between steps. Once you have decided on a design or plan, write it in your reply in 2-4 lines before acting on it, and update it when it changes: that text is all you will see of your thinking later.";
 
+/// Experiment (TAZUNA_FIELDS_RULE, 2026-12-02, for an A/B), after the API rule: 7 of 9 DeepSeek runs on
+/// caddy-unix-socket-close removed unexported fields (mapKey, count) that the hidden test reads (round cl); the rule above
+/// protects only exported API. 37 tokens (a Qwen tokenizer), 178 characters.
+const FIELDS_RULE: &str = " Keep existing types and their fields too, exported or not (tests may read them): add new ones beside them instead of reshaping or removing them, unless the fix needs the change.";
+
+/// Experiment (TAZUNA_SITES_RULE, 2026-12-02, for an A/B), after the plan rule: implied cases and sibling sites went
+/// missing in rounds cl and gl3: no tazuna run handled a return inside a nested {{template}} (hugo-template-return),
+/// GLM's runs all missed parsing sites on caddy-quoted-braces (one run's sweep grep filtered the package out), rclone
+/// runs fixed zip only though the request names squashfs. The plan rule asks for a design, not for the sites or cases.
+/// 61 tokens (a Qwen tokenizer), 297 characters.
+const SITES_RULE: &str = " Before your first edit, list in that plan every place in the package and its sibling packages that handles the same case (grep the whole repository, filtering no package out) and every case the request implies (nesting, each backend, command or format it names, error paths); then cover them all.";
+
+/// The own loop's API and plan rules, each with its experiment when switched on; off, the bytes are as before.
+fn own_rules(api_scope: bool, fields: bool, sites: bool) -> String {
+    let mut p = String::from(if api_scope { API_SCOPE_RULE } else { API_RULE });
+    if fields {
+        p.push_str(FIELDS_RULE);
+    }
+    p.push_str(PLAN_RULE);
+    if sites {
+        p.push_str(SITES_RULE);
+    }
+    p
+}
+
 /// repo-lean only: with Claude Code's own tools the short prompt read ~25% less code and ran the type check less than
 /// Claude Code's own prompt did (company tickets, 2026-10-07), and the judge marked down guessed names.
 const CHECK_RULES: &str = "\n- Before changing code, read the code you change, its callers, and the definition of every name you rely on (database columns, fields, functions, APIs). Never assume one exists.\n- Before finishing, run the repo's type check and the relevant tests.";
@@ -2711,8 +2736,8 @@ impl Live {
             }
             let search = if std::env::var_os("TAZUNA_SEARCH_TOOLS").is_some() { "Search with the grep and glob tools, not in bash; read files with read." } else { "Search with grep -rn in bash; read whole files with read." };
             let mut prompt = self.mid_prompt().replace("Use Grep/Glob to search.", search);
-            prompt.push_str(if std::env::var_os("TAZUNA_API_SCOPE").is_some() { API_SCOPE_RULE } else { API_RULE });
-            prompt.push_str(PLAN_RULE);
+            let on = |k: &str| std::env::var_os(k).is_some();
+            prompt.push_str(&own_rules(on("TAZUNA_API_SCOPE"), on("TAZUNA_FIELDS_RULE"), on("TAZUNA_SITES_RULE")));
             // experiment (TAZUNA_OWN_TEST_FOCUS): covering tests while working, and the changed packages' suites once by the
             // model before it finishes. The own loop's test runs still took 17-38 min of a hugo run (2026-11-11); the
             // rule below, which leaves the wider run to verify, ran faster and lost 0.83 judge (v1127)
@@ -3625,6 +3650,17 @@ mod tests {
         assert!(!hands_off("Real-time data pipelines move events as they happen: Kafka, Flink and a live feed into a dashboard."), "about real-time systems: an answer");
         assert!(!hands_off("Bitcoin's 2024 halving cut the block reward to 3.125 BTC."));
         assert!(!hands_off(&format!("{} Some exchanges show no live prices during maintenance.", "Halvings cut issuance. ".repeat(20))), "past the opening: an answer");
+    }
+
+    #[test]
+    fn the_fields_and_sites_rules_go_out_only_when_switched_on() {
+        assert_eq!(own_rules(false, false, false), format!("{API_RULE}{PLAN_RULE}"), "off: the prompt's bytes as before");
+        assert_eq!(own_rules(true, false, false), format!("{API_SCOPE_RULE}{PLAN_RULE}"));
+        let (fields, sites) = (own_rules(false, true, false), own_rules(false, false, true));
+        assert!(fields.contains("exported or not") && !fields.contains("sibling packages"), "{fields}");
+        assert!(sites.contains("sibling packages") && !sites.contains("exported or not"), "{sites}");
+        assert_eq!(own_rules(false, true, true), format!("{API_RULE}{FIELDS_RULE}{PLAN_RULE}{SITES_RULE}"), "each after the rule it extends");
+        assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320, "short: sent on every call");
     }
 
     #[test]
