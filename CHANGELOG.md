@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.263 (2026-12-02): reasoning back as text where a route strips it (opt-in), environment failures are not fix rounds
 
 - Opt-in, not measured yet: `TAZUNA_REASONING_AS_TEXT=1` puts each earlier step's reasoning into that message's content
   as `<think>…</think>` before its text, on Chat Completions routes that get no reasoning field back (the history keeps
