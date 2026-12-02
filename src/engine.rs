@@ -986,7 +986,7 @@ fn tree_state_in(dir: &std::path::Path) -> Option<(u64, bool)> {
     tree_kinds(dir).map(|(h, tests, code)| (h, tests && code))
 }
 
-/// The tree's hash, whether the changes hold a test file, and whether they hold other code.
+/// The tree's hash, whether the changes hold a test file (a new scratch one does not count), and whether they hold other code.
 fn tree_kinds(dir: &std::path::Path) -> Option<(u64, bool, bool)> {
     use std::hash::{Hash, Hasher};
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| o.stdout);
@@ -995,9 +995,12 @@ fn tree_kinds(dir: &std::path::Path) -> Option<(u64, bool, bool)> {
     diff.hash(&mut h);
     let status = String::from_utf8_lossy(&status).into_owned();
     let (mut tests, mut code) = (false, false);
-    for path in status.lines().filter_map(|l| l.get(3..)) {
+    for (state, path) in status.lines().filter_map(|l| Some((l.get(..2)?, l.get(3..)?))) {
         let test = crate::verify::test_file(path);
-        (tests, code) = (tests || test, code || !test);
+        // a new scratch test (zz_dbg_test.go, tmp_repro_test.go) is a probe, not a test of the change: 10 of 34 pass notes
+        // on GLM-5.3 Flash came after one (round gl3, 2026-12-01)
+        let scratch = (state == "??" || state.starts_with('A')) && crate::verify::scratch_test(path);
+        (tests, code) = (tests || test && !scratch, code || !test);
         if let Ok(m) = std::fs::metadata(dir.join(path)) {
             (path, m.len(), m.modified().ok()).hash(&mut h);
         }
@@ -3857,6 +3860,18 @@ mod tests {
         assert!(both && h1 != h2, "test and code");
         std::fs::remove_file(dir.join("a_test.go")).unwrap();
         assert!(matches!(super::tree_kinds(&dir), Some((_, false, true))), "code without a test");
+        // a scratch test the run wrote is no test of the change; a real one is
+        std::fs::write(dir.join("zz_dbg_test.go"), "package a\n").unwrap();
+        std::fs::write(dir.join("repro_test.go"), "package a\n").unwrap();
+        assert!(matches!(super::tree_kinds(&dir), Some((_, false, true))), "scratch tests only");
+        std::fs::write(dir.join("a_test.go"), "package a\n").unwrap();
+        assert!(super::tree_state_in(&dir).unwrap().1, "a real test beside them");
+        std::fs::remove_file(dir.join("a_test.go")).unwrap();
+        // a tracked test with such a name, changed, is a real test
+        git(&["add", "repro_test.go"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "repro"]);
+        std::fs::write(dir.join("repro_test.go"), "package a\n\nfunc TestR() {}\n").unwrap();
+        assert!(matches!(super::tree_kinds(&dir), Some((_, true, true))), "a tracked test changed");
         std::fs::remove_dir_all(&dir).ok();
     }
 

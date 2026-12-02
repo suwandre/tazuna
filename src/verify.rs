@@ -474,10 +474,17 @@ pub fn test_file(path: &str) -> bool {
         || path.starts_with("tests/") || path.contains("/tests/") || path.starts_with("test/") || path.contains("/test/")
 }
 
+/// A scratch test file by its name (`zz_*`, `tmp_*`, `*dbg*`, `*debug*`, `*scratch*`, `*repro*`): a probe the model wrote,
+/// not a test of its change. Asked of new files only (a tracked `debug_test.go` is a real test).
+pub fn scratch_test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    test_file(path) && (["zz_", "tmp_"].iter().any(|s| name.starts_with(s)) || ["dbg", "debug", "scratch", "repro"].iter().any(|s| name.contains(s)))
+}
+
 /// Debugging leftovers in what this run added (`changed`: its files), one line each: added lines of non-test code with a
 /// `DBG` marker, a Go `fmt.Fprint*(os.Stderr` or builtin `println(`, JavaScript's `console.log(`, Python's `breakpoint()`
 /// or `pdb.set_trace`, past as many as the file lost (a print that was there before and only changed is not new); and new
-/// scratch test files (`zz_*`, `tmp_*`, `*dbg*`, `*debug*`, `*scratch*`). DeepSeek runs left both in their diffs
+/// scratch test files (`scratch_test`). DeepSeek runs left both in their diffs
 /// (`fmt.Fprintf(os.Stderr, "DBG ...")`, zz_dbg_test.go; 2026-11-28).
 // ponytail: line patterns, not a parser; a pre-existing uncommitted print in a file the run changed counts as added
 pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
@@ -494,9 +501,8 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
         if !mine(p) || !code(p) {
             continue;
         }
-        let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
         if test_file(p) {
-            if ["zz_", "tmp_"].iter().any(|s| name.starts_with(s)) || ["dbg", "debug", "scratch"].iter().any(|s| name.contains(s)) {
+            if scratch_test(p) {
                 out.push(format!("{p}: a scratch test file"));
             }
         } else if l.starts_with("??") && std::fs::metadata(cwd.join(p)).is_ok_and(|m| m.len() < 1 << 20)
