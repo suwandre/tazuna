@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.258 (2026-12-02): a free promotion ends on its exact date; the own loop no longer erases a folder's claude commands
+
+- A free promotion's end in /model and the desktop's picker is the exact date in your own zone once it is a day or more
+  away ("free until Dec 9"; SWE-2.1's ends 2026-12-08 23:59 Pacific, the morning of Dec 9 in Berlin): a weekday and time
+  ("free until Wed 8:59am") read as today's when the week came round — the promotion ran to next Wednesday — and the time
+  asked whose zone it was in (the user, 2026-12-02). Within the day the countdown stays ("free for 3 h 20 min"), which
+  has the time in it. A picker row that is not a price no longer says "$ per million tokens: input / output" on hover
+  (desktop 0.1.165).
+- A folder's saved claude commands (claude-commands.json, what the menu offers before a conversation's first turn) are
+  written only where claude runs its own commands (the claude path in the repo profiles). The own loop's init lists
+  /compact alone since it compacts (2026-11-27), and every own-loop session overwrote the folder's list with it, so the
+  menu shrank to tazuna's own commands — caught by a test reading the data directory, whose content follows the machine
+  (the merge is now tested with the machine's parts in hand). A list already overwritten reads as absent, so claude's
+  common built-ins stand in until a claude session in the folder writes its own again.
+
 ## 0.1.257 (2026-12-02): own-loop fixes from the realwork study, two opt-in rules for an A/B
 
 From a study of the own loop on the realwork rounds cl (DeepSeek V4.1 Flash 1017) and gl3 (GLM-5.3 Flash), both on
