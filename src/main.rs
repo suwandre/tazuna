@@ -840,6 +840,16 @@ fn save_autocompact(file: &std::path::Path, value: &serde_json::Value) -> bool {
     }
 }
 
+/// The reasoning-as-text setting from the window: "off" or "on" written to `file`, "auto" removes it (the default);
+/// anything else is refused. Whether it was saved.
+fn save_reasoning_as_text(file: &std::path::Path, value: &serde_json::Value) -> bool {
+    match value.as_str() {
+        Some(v @ ("off" | "on")) => file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, v)).is_ok(),
+        Some("auto") => std::fs::remove_file(file).is_ok() || !file.exists(),
+        _ => false,
+    }
+}
+
 /// When a conversation's last model call began in recording `r` (Unix ms; loaded with its raw timing, from `path`): its
 /// last main call's message_start among the parts that are its own (`conversation`, by `ids`; None: the whole recording),
 /// by the wall clock its line carries (`w`, live.rs record), else, in a recording from before it, the file name's Unix
@@ -1753,8 +1763,8 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 57] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact",
+        const OPS: [&str; 58] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
+            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -2416,7 +2426,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on,
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&log, now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact()}));
+                                "autocompact": live::autocompact(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -2544,6 +2554,11 @@ fn app_server(a: &Args) -> Result<()> {
                         // (a notice here showed in the conversation behind the dialog)
                         Some("autocompact") => {
                             let _ = live::autocompact_file().is_some_and(|f| save_autocompact(&f, &cmd["value"]));
+                        }
+                        // reasoning as text where a provider drops it ("auto", "off", "on"): ~/.config/tazuna/reasoning-as-text,
+                        // read as each own-loop engine starts (engine.rs AsText); the window asks for the settings after it
+                        Some("reasoning_as_text") => {
+                            let _ = live::reasoning_as_text_file().is_some_and(|f| save_reasoning_as_text(&f, &cmd["value"]));
                         }
                         Some("route") => {
                             route_on = cmd["on"] == true;
@@ -6944,6 +6959,15 @@ mod tests {
         }
         assert!(super::save_autocompact(&f, &json!(null)) && read().is_none(), "Claude's default");
         assert!(super::save_autocompact(&f, &json!(null)), "already Claude's default");
+        // reasoning as text: off or on written, auto removes it, anything else leaves the file
+        let r = dir.join("config/reasoning-as-text");
+        let read = || std::fs::read_to_string(&r).ok();
+        assert!(super::save_reasoning_as_text(&r, &json!("off")) && read().as_deref() == Some("off"));
+        for bad in [json!("maybe"), json!(true), json!(null)] {
+            assert!(!super::save_reasoning_as_text(&r, &bad) && read().as_deref() == Some("off"), "{bad} refused");
+        }
+        assert!(super::save_reasoning_as_text(&r, &json!("on")) && read().as_deref() == Some("on"));
+        assert!(super::save_reasoning_as_text(&r, &json!("auto")) && read().is_none() && super::save_reasoning_as_text(&r, &json!("auto")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

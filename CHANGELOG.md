@@ -16,6 +16,30 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Reasoning as text is the default where a provider strips the reasoning field, found automatically. Measured on
+  Caffeine's router (6 tasks x 2 runs, Opus judge, against 0.1.263 without it): median time -57%, cost -33%, calls 61
+  against 87, output tokens -53%, judge 6.42 against 6.79 (2 tasks better, 3 worse, 1 tie; all tests passing 7/12
+  against 7/11): the judge within noise for a clear saving. On all 12 tasks it beat OMP and OpenCode on the judge (6.48
+  against 5.88 and 6.21) at half their cost and ~2x their speed.
+- How it is found (own loop, Chat Completions routes that get no reasoning field back): once a reply carries 2,000 bytes
+  or more of reasoning, and the next request adds no more than that besides, it goes back once in `reasoning_content`.
+  The call's prompt tokens against the last call's, less what the new messages add (by the last request's tokens per
+  byte), say how much of it the route counted: under 30% it strips the field and the session sends earlier reasoning as
+  text from then on, with a note ("the provider drops earlier reasoning: sent back as text"); over 70%, or a refusal of
+  the field (the call goes again without it), nothing changes; between, the next such reply tries again, 3 probes at most.
+  The verdict is kept per route (host and model) in `~/.local/share/tazuna/reasoning-routes.json` for 30 days, so later
+  sessions start in text mode without a probe.
+- Settings › Providers: "Reasoning as text where a provider drops it" (on: auto, the default; off for quality over
+  speed), kept in `~/.config/tazuna/reasoning-as-text` (`off` or `on`; missing: auto), where the terminal reads it too.
+  `TAZUNA_REASONING_AS_TEXT=1` or `=0` forces it on or off (benchmarks).
+- Live check (2026-12-03, real engine on Caffeine's router, $0.02 in all): without tools the probe read "strips" (2% of
+  24k bytes of reasoning reached the prompt) and the next request carried `<think>` in 3 earlier messages (prompt 803 ->
+  12,423 tokens). With tools, as every agent request has them, the router counts the field (prompt_tokens 709 with it
+  against 300 without; 45 against 45 without tools, streamed or not), so agent sessions there read "keeps" (84-184%) and
+  stay as before: the A/B's gain on Caffeine needs text mode (or the field) on routes that keep it too, not decided yet.
+
 ## 0.1.263 (2026-12-02): reasoning back as text where a route strips it (opt-in), environment failures are not fix rounds
 
 - Opt-in, not measured yet: `TAZUNA_REASONING_AS_TEXT=1` puts each earlier step's reasoning into that message's content

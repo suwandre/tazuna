@@ -436,6 +436,7 @@ pub fn serve(args: &[String]) -> Result<()> {
                  "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
     let send_reasoning = reasoning_back(&url, &model);
+    let as_text = AsText::new(&url, &model);
     let mut loop_ = Loop {
         call,
         api,
@@ -459,6 +460,7 @@ pub fn serve(args: &[String]) -> Result<()> {
         mode,
         asked: 0,
         send_reasoning,
+        as_text,
         mistral: host(&url) == "api.mistral.ai",
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
         drop_images: false,
@@ -602,6 +604,8 @@ struct Loop {
     /// Chat Completions: send each assistant turn's `reasoning_content` back. Off by default (some providers reject the
     /// field); switched on for the rest of the run when a provider refuses a call without it.
     send_reasoning: bool,
+    /// Where no field goes back: the reasoning as text, and the probe that finds a route stripping the field.
+    as_text: AsText,
     /// The route is Mistral's API: reasoning goes back as its thinking blocks (`mistral_blocks`).
     mistral: bool,
     /// Responses API: send `prompt_cache_key` (the session id). On unless `TAZUNA_NO_CACHE_KEY` is set; switched off for
@@ -1067,10 +1071,10 @@ fn reasoning_back(url: &str, model: &str) -> bool {
 
 /// Whether the model's earlier reasoning goes back on this route and reaches the model: Mistral's API alone so far
 /// (`mistral_blocks`; on SubRouter only some upstreams pass it on), and wherever it goes back as text instead
-/// (`reasoning_as_text`). The own loop's plan rule says so there (live.rs).
+/// (`AsText`: the setting, or the route's verdict as the session starts). The own loop's plan rule says so there (live.rs).
 pub(crate) fn reasoning_reaches_model(url: &str, model: &str) -> bool {
     let back = reasoning_back(url, model);
-    reasoning_seen(back, host(url) == "api.mistral.ai", reasoning_as_text())
+    reasoning_seen(back, host(url) == "api.mistral.ai", AsText::new(url, model).on)
 }
 
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
@@ -1104,18 +1108,77 @@ fn kept_reasoning(r: &str) -> Option<String> {
     Some(format!("[the end of my reasoning at this step, kept as a note]\n...{}\n[end of note]\n\n", r[start..].trim()))
 }
 
-/// TAZUNA_REASONING_AS_TEXT (2026-12-02, opt-in, not measured yet): on a route that gets no reasoning field back, each
-/// earlier step's reasoning goes in its message's content as `<think>…</think>` before its text (`think_text`). For routes
-/// that strip the reasoning fields: Caffeine's router dropped `reasoning_content`, `reasoning` and `reasoning_details`
-/// (prompt_tokens the same with and without) but counted the same text in the content. Without it its model re-derived
-/// its analysis at every step in round cf (2,695 thinking characters a call against OMP's 1,488, 791 output tokens a call
-/// against 561-635, ~1.7x the time); OMP's input grew ~0.25 tokens per character of earlier thinking, tazuna's 0.017.
-fn reasoning_as_text() -> bool {
-    std::env::var_os("TAZUNA_REASONING_AS_TEXT").is_some()
+/// Reasoning as text (2026-12-02): on a route that gets no reasoning field back, each earlier step's reasoning goes in its
+/// message's content as `<think>…</think>` before its text (`think_text`). For routes that strip the reasoning fields:
+/// Caffeine's router dropped `reasoning_content`, `reasoning` and `reasoning_details` (prompt_tokens the same with and
+/// without) but counted the same text in the content. Without it its model re-derived its analysis at every step in round
+/// cf (2,695 thinking characters a call against OMP's 1,488, 791 output tokens a call against 561-635, ~1.7x the time).
+/// With it (6 tasks x 2 runs, Opus judge): median time -57%, cost -33%, output tokens -53%, judge 6.42 against 6.79.
+/// The setting (live.rs `reasoning_as_text`) is auto by default: on where a probe finds that the route strips the field
+/// (`Loop::probe_reasoning`, `Loop::reasoning_probed`), the verdict kept per route for 30 days; off and on are the user's.
+#[derive(Clone, Default)]
+struct AsText {
+    /// Earlier reasoning goes back in the content.
+    on: bool,
+    /// Probes left on this route: 3 on auto with no verdict yet, else 0.
+    tries: u8,
+    /// The last reply a probe can send the reasoning of: (its index in the history, its call's prompt tokens, that
+    /// request's bytes).
+    base: Option<(usize, u64, usize)>,
+    /// The probe in the call in flight: (the prompt tokens before, the request's bytes before, this request's bytes without
+    /// the field, the field's bytes).
+    probe: Option<(u64, usize, usize, usize)>,
+    /// Where the verdict is kept, under which route ("host model"); None: nowhere (a setting, a subagent, tests).
+    cache: Option<(std::path::PathBuf, String)>,
+}
+
+/// A reply's reasoning worth a probe, in bytes: a shorter one tells too little against the estimate's error.
+const PROBE_MIN: usize = 2000;
+
+/// A route's verdict is probed again after this long.
+const VERDICT_SECS: u64 = 30 * 86_400;
+
+impl AsText {
+    /// The route's: the setting, else its verdict, else probes.
+    fn new(url: &str, model: &str) -> AsText {
+        let cache = crate::labels::dir().ok().map(|d| (d.join("reasoning-routes.json"), format!("{} {model}", host(url))));
+        AsText::with(crate::live::reasoning_as_text(), cache, crate::mcpc::now())
+    }
+
+    fn with(setting: Option<bool>, cache: Option<(std::path::PathBuf, String)>, now: u64) -> AsText {
+        if let Some(on) = setting {
+            return AsText { on, ..AsText::default() };
+        }
+        let verdict = cache.as_ref().and_then(|(f, route)| {
+            let all: Value = serde_json::from_str(&std::fs::read_to_string(f).ok()?).ok()?;
+            let v = &all[route.as_str()];
+            v["verdict"].as_str().filter(|_| v["at"].as_u64().is_some_and(|at| now < at + VERDICT_SECS)).map(String::from)
+        });
+        AsText { on: verdict.as_deref() == Some("strips"), tries: if verdict.is_some() { 0 } else { 3 }, cache, ..AsText::default() }
+    }
+
+    /// A subagent's or the explorer's: the same mode, no probes of its own.
+    fn follow(&self) -> AsText {
+        AsText { on: self.on, ..AsText::default() }
+    }
+
+    /// The route's verdict ("strips", "keeps", "refuses"), kept for its later sessions.
+    fn decide(&mut self, verdict: &str, now: u64) {
+        (self.tries, self.base, self.probe) = (0, None, None);
+        self.on |= verdict == "strips";
+        let Some((f, route)) = &self.cache else { return };
+        let mut all: Value = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or(json!({}));
+        all[route.as_str()] = json!({"verdict": verdict, "at": now});
+        let tmp = f.with_extension(format!("{}.tmp", std::process::id()));
+        let _ = f.parent().map(std::fs::create_dir_all);
+        if std::fs::write(&tmp, all.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, f);
+        }
+    }
 }
 
 /// Whether a step's reasoning goes back in a form that reaches the model, so a `kept_reasoning` note would say it twice:
-/// as Mistral's thinking blocks, or as text (`reasoning_as_text`) where no field goes back.
+/// as Mistral's thinking blocks, or as text (`AsText`) where no field goes back.
 fn reasoning_seen(send: bool, mistral: bool, as_text: bool) -> bool {
     if send { mistral } else { as_text }
 }
@@ -1190,6 +1253,7 @@ impl Loop {
                     self.msgs.retain(|m| m["type"] != "reasoning");
                     self.cache_key = std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none();
                     self.send_reasoning = reasoning_back(&url, &self.model);
+                    self.as_text = AsText::new(&url, &self.model);
                     self.mistral = host(&url) == "api.mistral.ai";
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
@@ -1206,7 +1270,54 @@ impl Loop {
 
     /// The history for Chat Completions (`chat_history`).
     fn chat_messages(&self) -> Value {
-        chat_history(&self.msgs, self.send_reasoning, self.mistral, reasoning_as_text())
+        chat_history(&self.msgs, self.send_reasoning, self.mistral, self.as_text.on)
+    }
+
+    /// Before a Chat call on auto (`AsText`): the last reply's reasoning goes back once in `reasoning_content`, when all else
+    /// new in the request is no bigger than it, so that the call's prompt tokens tell whether the route keeps the field.
+    fn probe_reasoning(&mut self, body: &mut Value) {
+        self.as_text.probe = None; // one whose call failed and went again another way
+        let Some((at, p0, c0)) = self.as_text.base.take() else { return };
+        if self.api != Api::Chat || self.send_reasoning || self.as_text.on || self.as_text.tries == 0 {
+            return;
+        }
+        let Some(r) = self.msgs.get(at).and_then(|m| m["reasoning_content"].as_str()).map(String::from) else { return };
+        let c1 = body.to_string().len();
+        let Some(m) = body["messages"].get_mut(at).filter(|_| c0 <= c1 && c1 - c0 <= r.len()) else { return };
+        m["reasoning_content"] = json!(r);
+        self.as_text.probe = Some((p0, c0, c1, body.to_string().len() - c1));
+    }
+
+    /// After a Chat call: the probe's verdict from the growth of its prompt tokens against what the new messages alone add
+    /// (estimated by the earlier request's tokens per byte): under 30% of the reasoning's tokens, the route strips the field
+    /// and the reasoning goes back as text from here on; over 70%, it keeps it and nothing changes (sending it back as the
+    /// field is another decision); between, the next qualifying reply tries again, 3 times at most. Else a reply with
+    /// reasoning of `PROBE_MIN` or more becomes the next probe's base.
+    fn reasoning_probed(&mut self, prompt: u64, body: &Value) {
+        if let Some((p0, c0, c1, field)) = self.as_text.probe.take() {
+            let per = p0 as f64 / c0 as f64;
+            let kept = if prompt == 0 { f64::NAN } else { (prompt as f64 - p0 as f64 - (c1 - c0) as f64 * per) / (field as f64 * per) };
+            // far below what the new messages alone add is no reading (a provider that counts only uncached tokens)
+            let verdict = if (-0.5..0.3).contains(&kept) { "strips" } else if kept > 0.7 { "keeps" } else { "undecided" };
+            (self.out)(&json!({"type": "system", "subtype": "reasoning_probe", "message": format!("{verdict}: {:.0}% of the reasoning sent back reached the prompt (it grew {} tokens, from {p0}; the new messages ~{:.0}, the reasoning ~{:.0} of {field} bytes)",
+                kept * 100.0, prompt as i64 - p0 as i64, (c1 - c0) as f64 * per, field as f64 * per)}));
+            match verdict {
+                "undecided" => self.as_text.tries -= 1,
+                v => self.as_text.decide(v, crate::mcpc::now()),
+            }
+            if self.as_text.on {
+                (self.out)(&json!({"type": "system", "subtype": "reasoning_as_text", "message": format!("{:.0}% of it reached the prompt", kept.max(0.0) * 100.0)}));
+            }
+            return;
+        }
+        let t = &self.as_text;
+        if self.api != Api::Chat || self.send_reasoning || t.on || t.tries == 0 || prompt == 0 {
+            return;
+        }
+        let long = self.msgs.last().filter(|m| m["role"] == "assistant").and_then(|m| m["reasoning_content"].as_str()).is_some_and(|r| r.len() >= PROBE_MIN);
+        if long {
+            self.as_text.base = Some((self.msgs.len() - 1, prompt, body.to_string().len()));
+        }
     }
 
     /// The history after a run, for `--resume` (the system prompt is rebuilt at start, so a Chat history leaves it out).
@@ -1428,6 +1539,7 @@ impl Loop {
         if rest == 0 {
             return Err("nothing to compact yet".into());
         }
+        self.as_text.base = None; // the history it points into is replaced
         let pre = self.comp.last_input;
         let ask = if focus.is_empty() { SUMMARY_PROMPT.to_string() } else { format!("{SUMMARY_PROMPT}\nThe user asks the summary to focus on: {focus}") };
         (self.out)(&json!({"type": "system", "subtype": "status", "status": "compacting"}));
@@ -1724,6 +1836,7 @@ impl Loop {
             }
             let msgs = if self.api == Api::Chat { self.chat_messages() } else { json!(self.msgs) };
             let mut body = self.request(msgs, &self.system, &self.tools);
+            self.probe_reasoning(&mut body);
             (self.out)(&json!({"type": "stream_event", "event": {"type": "message_start", "tazuna_request_start": true}}));
             let t0 = std::time::Instant::now();
             let first = (self.call)(&body);
@@ -1801,6 +1914,20 @@ impl Loop {
                         Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
                     }
                 }
+                // a probe's field refused (`AsText`): the same call without it; when that goes through, the route is left
+                // as it was (no reasoning back) and not probed again
+                Err(e) if self.as_text.probe.is_some() && ["400", "422", "reasoning"].iter().any(|w| format!("{e:#}").contains(w)) => {
+                    self.as_text.probe = None;
+                    body["messages"] = self.chat_messages();
+                    match (self.call)(&body) {
+                        Ok(r) => {
+                            (self.out)(&json!({"type": "system", "subtype": "reasoning_dropped", "message": format!("{e:#}")}));
+                            self.as_text.decide("refuses", crate::mcpc::now());
+                            r
+                        }
+                        Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
+                    }
+                }
                 // either way round: a provider that demands the reasoning back gets it, one that refuses the field gets
                 // the history without it (once each per route)
                 Err(e) if self.api == Api::Chat && format!("{e:#}").contains("reasoning_content") => {
@@ -1846,7 +1973,7 @@ impl Loop {
             }
             turns += 1;
             compacted = false;
-            self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
+            let prompt = self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
 
             // the step's reasoning, for the transcript only (0.0.95): which steps the model deliberates on, and why, could
             // not be read before (41 of tazuna's 176 calls wrote over 5K tokens against Claude Code's 8 of 190, 2026-10-27)
@@ -1908,8 +2035,8 @@ impl Loop {
                         // no note where the reasoning itself goes back and reaches the model (`chat_messages`): on Mistral
                         // its tail went twice, 16-20k characters a run, 3-4% of input (2026-12-02; Mistral counts every
                         // earlier thinking block in the prompt). Elsewhere the note stays: on SubRouter only some upstreams
-                        // pass the reasoning on. Nor where it goes back as text (`reasoning_as_text`)
-                        let back = self.api == Api::Chat && reasoning_seen(self.send_reasoning, self.mistral, reasoning_as_text());
+                        // pass the reasoning on. Nor where it goes back as text (`AsText`)
+                        let back = self.api == Api::Chat && reasoning_seen(self.send_reasoning, self.mistral, self.as_text.on);
                         if let Some(note) = kept_reasoning(r).filter(|_| !back) {
                             keep["content"] = json!(format!("{note}{text}"));
                         }
@@ -1918,6 +2045,7 @@ impl Loop {
                     (text, calls)
                 }
             };
+            self.reasoning_probed(prompt, &body);
             let mut blocks = vec![];
             if !text.is_empty() {
                 blocks.push(json!({"type": "text", "text": text}));
@@ -2392,6 +2520,7 @@ pub fn explore_serve(args: &[String]) -> Result<()> {
     let tools = read_only_tools();
     let answer = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let sink = answer.clone();
+    let as_text = AsText::new(&url, &model).follow();
     let mut l = Loop {
         call,
         api,
@@ -2413,6 +2542,7 @@ session: format!("explore-{}", std::process::id()),
         mode: "explore".into(),
         asked: 0,
         send_reasoning: false,
+        as_text,
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -2579,6 +2709,7 @@ impl Loop {
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
         let (cost, task, plan, connector, root) = (batch.0, self.task, self.plan, self.connector, self.server.root().to_path_buf());
         let (send_reasoning, mistral, cache_key, call) = (self.send_reasoning, self.mistral, self.cache_key, format!("{id}/{i}"));
+        let as_text = self.as_text.follow();
         std::thread::spawn(move || {
             SUBAGENT.set(Some(batch));
             let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
@@ -2605,6 +2736,7 @@ impl Loop {
                     mode,
                     asked: 0,
                     send_reasoning,
+                    as_text,
                     mistral,
                     cache_key,
                     drop_images: false,
@@ -4161,6 +4293,7 @@ mod tests {
                 mode: "bypassPermissions".into(),
                 asked: 0,
                 send_reasoning: false,
+                as_text: AsText::default(),
                 mistral: false,
                 cache_key: true,
                 drop_images: false,
@@ -4245,6 +4378,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4303,6 +4437,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4408,6 +4543,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4473,6 +4609,7 @@ session: "s1".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4532,6 +4669,7 @@ session: "s1".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4602,6 +4740,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
         cache_key: true,
         drop_images: false,
@@ -4774,6 +4913,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: true,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -4797,6 +4937,169 @@ session: "s".into(),
 
     use super::*;
     use std::{cell::RefCell, rc::Rc};
+
+    /// A Chat loop on a stand-in route whose prompt tokens are its request's bytes / 4, the reasoning fields counted as
+    /// `route` says (Strip, Keep, Half, Refuse); every reply answers with 3,000 bytes of reasoning. Returns the loop, the
+    /// requests and the events.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Field { Strip, Keep, Half, Refuse, Shrink }
+    fn probe_loop(route: Field, as_text: AsText, dir: &std::path::Path) -> (Loop, Rc<RefCell<Vec<Value>>>, Rc<RefCell<Vec<Value>>>) {
+        fn none(_: &str, _: &str, _: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
+            anyhow::bail!("no other route")
+        }
+        let (sent, events) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(vec![])));
+        let (s, ev) = (sent.clone(), events.clone());
+        let mut n = 0;
+        let l = Loop {
+            call: Box::new(move |b: &Value| {
+                s.borrow_mut().push(b.clone());
+                let mut without = b.clone();
+                for m in without["messages"].as_array_mut().unwrap() {
+                    m.as_object_mut().unwrap().remove("reasoning_content");
+                }
+                let (all, bare) = (b.to_string().len() as u64, without.to_string().len() as u64);
+                let prompt = match route {
+                    Field::Refuse if all > bare => anyhow::bail!("HTTP 422: {{\"loc\":[\"body\",\"messages\",2,\"reasoning_content\"],\"type\":\"extra_forbidden\"}}"),
+                    Field::Keep => all,
+                    Field::Half => bare + (all - bare) / 2,
+                    Field::Shrink if all > bare => bare / 2,
+                    Field::Strip | Field::Refuse | Field::Shrink => bare,
+                } / 4;
+                n += 1;
+                let reasoning = format!("step {n}: {}", "weigh the options ".repeat(166));
+                Ok(json!({"choices": [{"message": {"role": "assistant", "content": format!("answer {n}"), "reasoning_content": reasoning}}],
+                    "usage": {"prompt_tokens": prompt, "completion_tokens": 900}}))
+            }),
+            api: Api::Chat,
+            system: "sys ".repeat(2000),
+            model: "router".into(),
+            effort: Some("high".into()),
+            price: (1e-6, 1e-7, 4e-6),
+            tools: vec![],
+            msgs: vec![json!({"role": "system", "content": "sys ".repeat(2000)})],
+            marks: vec![],
+            max_out: None,
+            saved: None,
+            server: crate::mcp::Server::new(dir.to_path_buf()),
+            hub: None,
+            session: "s".into(),
+            cost: 0.0,
+            task: (std::time::Instant::now(), 0.0),
+            queued: VecDeque::new(),
+            mode: "bypassPermissions".into(),
+            asked: 0,
+            send_reasoning: false,
+            as_text,
+            mistral: false,
+            cache_key: true,
+            drop_images: false,
+            routes: VecDeque::new(),
+            plan: false,
+            route_calls: vec![],
+            connector: none,
+            spawn: None,
+            comp: Compaction::default(),
+            out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
+        };
+        (l, sent, events)
+    }
+
+    /// Auto (`AsText`): a route that strips the reasoning field switches to text after one probe, said once and kept for
+    /// later sessions; one that keeps the field, or refuses it, stays as before; an undecided one stops after 3 probes.
+    #[test]
+    fn a_route_that_strips_the_reasoning_field_is_found_and_gets_it_as_text() {
+        let dir = std::env::temp_dir().join(format!("tazuna-astext-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("reasoning-routes.json");
+        let auto = |route: &str| AsText::with(None, Some((cache.clone(), route.to_string())), 1_000);
+        let probed = |b: &Value| b["messages"].as_array().unwrap().iter().filter(|m| m.get("reasoning_content").is_some()).count();
+        let thinks = |b: &Value| b["messages"].as_array().unwrap().iter().filter(|m| m["content"].as_str().is_some_and(|c| c.starts_with("<think>step "))).count();
+        let subtypes = |ev: &Rc<RefCell<Vec<Value>>>, sub: &str| ev.borrow().iter().filter(|e| e["subtype"] == sub).count();
+        let saved = |route: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(&cache).unwrap_or_default()).unwrap_or_default()[route]["verdict"].clone();
+        let (_tx, rx) = std::sync::mpsc::channel();
+
+        // strips: nothing probed while what else is new outweighs the reasoning (a long message), then one probe, then text
+        let (mut l, sent, ev) = probe_loop(Field::Strip, auto("strip.example router"), &dir);
+        l.run(&json!("first"), false, &rx);
+        l.run(&json!("x".repeat(4000)), false, &rx);
+        assert_eq!(probed(&sent.borrow()[1]), 0, "no probe: the new message outweighs the reasoning");
+        l.run(&json!("second"), false, &rx);
+        assert_eq!((probed(&sent.borrow()[2]), sent.borrow()[2]["messages"][4]["reasoning_content"].as_str().map(|r| r.starts_with("step 2"))), (1, Some(true)),
+            "the last reply's reasoning, once, in the field");
+        assert!(l.as_text.on && l.as_text.tries == 0);
+        l.run(&json!("third"), false, &rx);
+        let last = sent.borrow()[3].clone();
+        assert_eq!((probed(&last), thinks(&last)), (0, 3), "every earlier step's reasoning as text from the next request on");
+        assert_eq!((subtypes(&ev, "reasoning_as_text"), subtypes(&ev, "reasoning_probe")), (1, 1), "said once");
+        assert_eq!(saved("strip.example router"), "strips");
+        // a later session of the route reads the verdict: text from the start, no probe
+        let again = auto("strip.example router");
+        assert!(again.on && again.tries == 0);
+        // the verdict (saved with the clock's time) expires after 30 days: probed again
+        let late = AsText::with(None, Some((cache.clone(), "strip.example router".into())), crate::mcpc::now() + VERDICT_SECS);
+        assert!(!late.on && late.tries == 3);
+
+        // keeps: no change, no more probes, the verdict kept
+        let (mut l, sent, ev) = probe_loop(Field::Keep, auto("keep.example router"), &dir);
+        for m in ["a", "b", "c", "d"] {
+            l.run(&json!(m), false, &rx);
+        }
+        assert_eq!(sent.borrow().iter().map(probed).collect::<Vec<_>>(), [0, 1, 0, 0]);
+        assert_eq!(sent.borrow().iter().map(thinks).sum::<usize>(), 0);
+        assert!(!l.as_text.on && !l.send_reasoning && subtypes(&ev, "reasoning_as_text") == 0);
+        assert_eq!(saved("keep.example router"), "keeps");
+        assert!(!auto("keep.example router").on && auto("keep.example router").tries == 0);
+
+        // refuses: the same call again without the field, the route as before (no reasoning back at all) and remembered
+        let (mut l, sent, ev) = probe_loop(Field::Refuse, auto("refuse.example router"), &dir);
+        for m in ["a", "b", "c", "d"] {
+            l.run(&json!(m), false, &rx);
+        }
+        assert_eq!(sent.borrow().iter().map(probed).collect::<Vec<_>>(), [0, 1, 0, 0, 0], "the refused probe, then never again");
+        assert!(!l.as_text.on && !l.send_reasoning && subtypes(&ev, "reasoning_dropped") == 1 && subtypes(&ev, "reasoning_as_text") == 0);
+        assert!(ev.borrow().iter().all(|e| e["type"] != "result" || e["subtype"] == "success"), "no run failed");
+        assert_eq!(saved("refuse.example router"), "refuses");
+
+        // undecided: a probe on every other call (the probe's own reply is no base), 3 at most, nothing kept; a prompt that
+        // grew far less than the new messages alone is no reading either
+        for (route, name) in [(Field::Half, "half.example router"), (Field::Shrink, "shrink.example router")] {
+            let (mut l, sent, _) = probe_loop(route, auto(name), &dir);
+            for i in 0..9 {
+                l.run(&json!(format!("m{i}")), false, &rx);
+            }
+            assert_eq!(sent.borrow().iter().map(probed).collect::<Vec<_>>(), [0, 1, 0, 1, 0, 1, 0, 0, 0], "{name}");
+            assert!(!l.as_text.on && l.as_text.tries == 0 && saved(name).is_null(), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The setting off never probes or switches, even on a route known to strip; on (or TAZUNA_REASONING_AS_TEXT, read
+    /// into the same setting: live.rs) sends text from the start without a probe.
+    #[test]
+    fn the_reasoning_as_text_setting_wins_over_the_probe_and_the_verdict() {
+        let dir = std::env::temp_dir().join(format!("tazuna-astext-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("reasoning-routes.json");
+        std::fs::write(&cache, json!({"strip.example router": {"verdict": "strips", "at": 1_000}}).to_string()).unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let probed = |b: &Value| b["messages"].as_array().unwrap().iter().any(|m| m.get("reasoning_content").is_some());
+        let thinks = |b: &Value| b.to_string().contains("<think>");
+        for (setting, text) in [(Some(false), false), (Some(true), true)] {
+            let (mut l, sent, ev) = probe_loop(Field::Strip, AsText::with(setting, Some((cache.clone(), "strip.example router".into())), 1_000), &dir);
+            for m in ["a", "b", "c"] {
+                l.run(&json!(m), false, &rx);
+            }
+            assert!(!sent.borrow().iter().any(probed), "never probed");
+            assert_eq!((sent.borrow()[1..].iter().all(thinks), sent.borrow().iter().any(thinks)), (text, text), "{setting:?}");
+            assert!(ev.borrow().iter().all(|e| e["subtype"] != "reasoning_as_text"), "no switch to say");
+        }
+        // a subagent follows the session's mode and probes nothing itself
+        let mut on = AsText::with(None, Some((cache.clone(), "strip.example router".into())), 1_000);
+        on.base = Some((1, 2, 3));
+        let sub = on.follow();
+        assert!(sub.on && sub.tries == 0 && sub.base.is_none() && sub.cache.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn price_override_is_usd_per_million() {
@@ -4885,6 +5188,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -4981,6 +5285,7 @@ session: "s".into(),
                 mode: "bypassPermissions".into(),
                 asked: 0,
                 send_reasoning: false,
+                as_text: AsText::default(),
                 mistral: false,
                 cache_key: true,
                 drop_images: false,
@@ -5755,6 +6060,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -5817,6 +6123,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -5940,6 +6247,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -5997,6 +6305,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -6082,6 +6391,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -6143,6 +6453,7 @@ session: "s".into(),
             mode: mode.into(),
             asked: 0,
         send_reasoning: false,
+        as_text: AsText::default(),
         mistral: false,
         cache_key: true,
         drop_images: false,
@@ -6423,6 +6734,7 @@ session: "s".into(),
             mode: "bypassPermissions".into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,
@@ -7269,6 +7581,7 @@ session: "s".into(),
             mode: mode.into(),
             asked: 0,
             send_reasoning: false,
+            as_text: AsText::default(),
             mistral: false,
             cache_key: true,
             drop_images: false,

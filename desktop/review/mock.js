@@ -213,8 +213,10 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
     // `__AUTOCOMPACT_FAIL__`: the core could not write it (the settings come back with the old value)
     if (cmd === "op" && args.msg.op === "autocompact") { if (!window.__AUTOCOMPACT_FAIL__) window.__AUTOCOMPACT__ = args.msg.value; return null; }
+    // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
+    if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: false, route: true, spend_cap: 5, spent_24h: 0.41,
-      autocompact: window.__AUTOCOMPACT__ ?? null, providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); return null; }
+      autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);

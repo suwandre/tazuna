@@ -155,7 +155,9 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   /** dollars of paid API spend allowed per 24 hours (null: no cap), and what was spent */
   spend_cap?: number | null; spent_24h?: number;
   /** Claude's auto-compact threshold, a percent (null: Claude's default; absent: a core before it) */
-  autocompact?: number | null };
+  autocompact?: number | null;
+  /** reasoning as text where a provider drops the reasoning field (auto: the core finds where; absent: a core before it) */
+  reasoning_as_text?: "auto" | "off" | "on" };
 /** MCP servers for every model (the core's mcp.json): on for this conversation or not, the list, a refusal to show */
 export type Mcp = { on: boolean; claude: boolean; servers: { name: string; target: string }[]; note: string };
 /** a server's check: progress (a login link) without `ok`, then the outcome */
@@ -332,6 +334,8 @@ export const core = {
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
+  /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
+  setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
   /** MCP servers (src/mcpc.rs), as the terminal's /mcp: list, on or off, add (a URL, or a command and its arguments), remove,
    * check (login: log in again first) */
   mcp: () => to("op", { msg: { op: "mcp" } }),

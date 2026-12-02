@@ -320,6 +320,11 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                   onChange={(v) => { compactAsk.current = compactLast.current = v; setCompactAt(v); setCompactNote(false);
                     core.setAutocompact(v === "default" ? null : Number(v)).then(refresh, () => { if (compactAsk.current === v) compactEnd(false); }); }} />
               </Row>}
+              {/* the own loop: where a provider strips the reasoning sent back as a field, it goes back as text (on: auto, the
+                  core finds such providers; 2026-12-02, Caffeine: -57% time, -33% cost, judge 6.42 against 6.79) */}
+              {st.reasoning_as_text !== undefined && <Row title="Reasoning as text where a provider drops it" note="Faster and cheaper; slightly less thorough.">
+                <Switch label="Reasoning as text where a provider drops it" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
+              </Row>}
               {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: add one under More providers.</div>}
             </Section>
             <Section title="Providers" label={<button onClick={() => setMore(!more)} aria-expanded={more} className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:text-ink">

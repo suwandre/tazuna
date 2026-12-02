@@ -521,6 +521,28 @@ fn autocompact_in(text: &str) -> Option<u8> {
     text.trim().parse().ok().filter(|p| (1..=100).contains(p))
 }
 
+/// Where the reasoning-as-text setting is kept (Settings: "Reasoning as text where a provider drops it"; the app-server's
+/// `reasoning_as_text` op writes it): "off" or "on", missing for auto (engine.rs `AsText`).
+pub fn reasoning_as_text_file() -> Option<PathBuf> {
+    crate::platform::home().map(|h| h.join(".config/tazuna/reasoning-as-text"))
+}
+
+/// The reasoning-as-text setting: Some(false) off, Some(true) on everywhere, None auto (the default: on where the route
+/// strips the reasoning fields). TAZUNA_REASONING_AS_TEXT forces it (0 off, any other value on; benchmarks).
+pub fn reasoning_as_text() -> Option<bool> {
+    let file = reasoning_as_text_file().and_then(|f| std::fs::read_to_string(f).ok());
+    reasoning_as_text_in(std::env::var("TAZUNA_REASONING_AS_TEXT").ok().as_deref(), file.as_deref())
+}
+
+fn reasoning_as_text_in(env: Option<&str>, file: Option<&str>) -> Option<bool> {
+    match (env.map(str::trim), file.map(str::trim)) {
+        (Some(v), _) => Some(v != "0"),
+        (None, Some("off")) => Some(false),
+        (None, Some("on")) => Some(true),
+        _ => None,
+    }
+}
+
 /// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE for a claude process: the setting where there is one, read as each claude starts (a
 /// change reaches a running conversation with its next claude start: a model or mode change, a resume, not at once).
 /// Without one, what claude inherits stays (the user's own variable wins, as the cache TTL's beside it); a headless task or
@@ -4546,6 +4568,16 @@ mod tests {
         assert_eq!(env(Some(80), false), Some(Some("80".into())), "the setting");
         assert_eq!(env(None, false), None, "Claude's default: what claude inherits stays");
         assert_eq!(env(Some(80), true), None, "a headless task or a boss run keeps Claude's default");
+    }
+
+    /// Reasoning as text: the file's off or on, else auto; TAZUNA_REASONING_AS_TEXT forces it either way (0 off).
+    #[test]
+    fn the_reasoning_as_text_setting_and_its_variable() {
+        let read = |env, file| super::reasoning_as_text_in(env, file);
+        assert_eq!([read(None, None), read(None, Some("off\n")), read(None, Some("on")), read(None, Some("auto")), read(None, Some(""))],
+            [None, Some(false), Some(true), None, None]);
+        assert_eq!([read(Some("1"), Some("off")), read(Some("0"), Some("on")), read(Some("0"), None), read(Some(""), None)],
+            [Some(true), Some(false), Some(false), Some(true)], "the variable wins");
     }
 
     /// A call's start is recorded with the wall clock (`w`): its `t` is an Instant's, which stands still while the Mac
