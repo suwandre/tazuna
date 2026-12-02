@@ -205,7 +205,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : c.why_not}</span>}
                 </span>
                 {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
-                <span className="w-[112px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : "$ per million tokens: input / output"}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
+                <span className="w-[112px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
               </button>
             ); })}
           </div>

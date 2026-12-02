@@ -1325,6 +1325,12 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// A day as "Nov 26" in the local offset (`at` seconds since 1970, `off` the offset from UTC in seconds).
+pub(crate) fn date(at: i64, off: i64) -> String {
+    let (_, m, d) = civil((at + off).div_euclid(86_400));
+    format!("{} {d}", MONTHS[(m - 1) as usize])
+}
+
 /// When a window resets, as the desktop app says it (lib/health.ts whenReset): "in 2 h 14 min" within a day, "Sat 3am"
 /// within the week, "Nov 26" later; `at` and `now` in seconds since 1970, `off` the local offset (design review 7).
 pub(crate) fn when(at: i64, now: i64, off: i64) -> String {
@@ -1340,14 +1346,13 @@ pub(crate) fn when(at: i64, now: i64, off: i64) -> String {
     }
     let local = at + off;
     let days = local.div_euclid(86_400);
-    let (_, m, d) = civil(days);
     if mins < 7 * 24 * 60 {
         let (h, mi) = (local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60);
         let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
         let time = format!("{}{}{}", if h % 12 == 0 { 12 } else { h % 12 }, if mi > 0 { format!(":{mi:02}") } else { String::new() }, if h < 12 { "am" } else { "pm" });
         return format!("{weekday} {time}");
     }
-    format!("{} {d}", MONTHS[(m - 1) as usize])
+    date(at, off)
 }
 
 /// claude's /usage reset in your own time ("Nov 21 at 2:59am", "5:29pm") as seconds since 1970, given the local offset.
