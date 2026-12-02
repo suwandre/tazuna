@@ -3023,8 +3023,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         };
         let (status, text, after) = match sent {
-            // a queue or a stuck model: trying again would wait as long again
-            Err(e) if e.to_string().contains(KEEPALIVE_STALL) => {
+            // a queue or a stuck model: trying again would wait as long again, so someone at the screen is told; a headless
+            // run keeps trying like after a timeout (Mortera's free DeepSeek held a benchmark call on pings for 300 s while
+            // its 15-a-minute queue drained, and the run ended, 2026-12-02)
+            Err(e) if e.to_string().contains(KEEPALIVE_STALL) && !headless() => {
                 bail!("{}: the model did not start answering; try again later or another model", e.to_string().trim_start_matches("io: "))
             }
             Ok(st) => st,
