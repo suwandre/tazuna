@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.260 (2026-12-02): gentler rate-limit back-off, fix rounds stop on a repeated failure
 
 From round ms (Mistral Small, tazuna against pi on one shared Vibe key, 2026-12-02): tazuna's model and tool time equalled
 pi's, and it was 92 s a run slower. Not measured yet.
