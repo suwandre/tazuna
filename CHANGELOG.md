@@ -16,14 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.257 (2026-12-02): own-loop fixes from the realwork study, two opt-in rules for an A/B
 
 From a study of the own loop on the realwork rounds cl (DeepSeek V4.1 Flash 1017) and gl3 (GLM-5.3 Flash), both on
 Mistral. Not measured yet: the defaults below are expected neutral or better, the two rules wait for an A/B.
 
 - The own loop no longer keeps the end of a long reasoning step as visible text where the reasoning itself goes back to
-  the provider (Mistral, DeepSeek's API, DeepSeek on SubRouter, TAZUNA_SEND_REASONING): on Mistral that tail went twice,
-  16-20k characters a run, about 3-4% of input tokens. Where reasoning is dropped the note stays, byte for byte.
+  the provider and reaches the model, Mistral's API alone so far (it counts every earlier thinking block in the prompt):
+  there that tail went twice, 16-20k characters a run, about 3-4% of input tokens. Elsewhere the note stays, byte for byte
+  (on SubRouter only some upstreams pass the reasoning on).
 - The pass note ("the tests pass and your change includes tests") no longer counts a new scratch test file (`zz_*`,
   `tmp_*`, `*dbg*`, `*debug*`, `*scratch*`, `*repro*`) as the change's tests: 10 of GLM's 34 notes came after one. A
   tracked test file counts whatever its name. The debugging-leftovers scan before the test check uses the same names, so
