@@ -569,7 +569,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             let efforts = if m["api"] == "responses" { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] };
             let listed = listed_price(&m, now);
             let c = Choice { label: m["name"].as_str().unwrap_or(id).to_string(), ..login_row(l, id, listed.map(|(i, c, o)| (i, o, Some(c))), efforts, &file, &trusted) };
-            out.push(priced_by_list(c, &m, listed, now, crate::accounts::local_offset(now as i64).unwrap_or(0)));
+            out.push(priced_by_list(c, &m, listed, now));
         }
     }
     if let Some(list) = dir.and_then(|d| std::fs::read_to_string(d.join(LOCAL_FILE)).ok()) {
@@ -1343,21 +1343,15 @@ pub fn signed_listed(var: &str, model: &str) -> Option<(f64, f64, f64)> {
     crate::oauth::models(sign_in_of(var)?).iter().find(|m| m["id"] == model).and_then(|m| listed_price(m, crate::mcpc::now()))
 }
 
-/// A sign-in's row with what its list says it costs in the price column: "4 / 20", "free", "free until Dec 9" (the exact
-/// date in your own zone — a weekday and time, "Wed 8:59am", read as today's when the week came round and asked whose
-/// zone the time was in, the user 2026-12-02; "free for 5 h" within the day, where the countdown says the time); where
+/// A sign-in's row with what its list says it costs in the price column: "4 / 20", "free", "free until Dec 9, 07:59 UTC"
+/// (the exact moment in UTC once it is a day or more away, "free for 5 h" within the day: `accounts::free_end`); where
 /// the list gives no price the row stays "plan", with a credits plan's multiplier in its name ("SWE-2.1 (6x credits)",
 /// as Windsurf's picker shows it). A priced row leaves the multiplier out: on Devin's quota the tokens at those prices
 /// are what is billed, and effort levels at one price differ only in it (Opus 5.5 Low 35x, Max 150x, both $4 / $20).
-fn priced_by_list(mut c: Choice, m: &Value, listed: Option<(f64, f64, f64)>, now: u64, off: i64) -> Choice {
+fn priced_by_list(mut c: Choice, m: &Value, listed: Option<(f64, f64, f64)>, now: u64) -> Choice {
     match listed {
         Some((i, _, o)) if i > 0.0 || o > 0.0 => c.price = format!("{} / {}", per_m(i), per_m(o)),
-        Some(_) => c.price = m["free_until"].as_i64().map_or_else(|| "free".into(), |end| {
-            match crate::accounts::when(end, now as i64, off).strip_prefix("in ") {
-                Some(left) => format!("free for {left}"),
-                None => format!("free until {}", crate::accounts::date(end, off)),
-            }
-        }),
+        Some(_) => c.price = m["free_until"].as_i64().map_or_else(|| "free".into(), |end| crate::accounts::free_end(end, now as i64)),
         None => if let Some(x) = m["credits"].as_f64().filter(|x| *x > 0.0 && *x != 1.0 && c.price == "plan") {
             c.label = format!("{} ({x}x credits)", c.label);
         },
@@ -2764,30 +2758,28 @@ mod tests {
                     serde_json::json!({"id": "free-1", "name": "Always", "free": true, "credits": 1.0}),
                     serde_json::json!({"id": "old", "name": "Credits only", "credits": 6.0}),
                     serde_json::json!({"id": "one", "name": "One", "credits": 1.0})];
-        let row = |m: &Value, now: u64, off: i64| {
+        let row = |m: &Value, now: u64| {
             let listed = listed_price(m, now);
             let c = Choice { label: m["name"].as_str().unwrap().to_string(),
                              ..login_row(devin, m["id"].as_str().unwrap(), listed.map(|(i, c, o)| (i, o, Some(c))), vec![], &serde_json::json!({}), &|_: &str| true) };
-            let c = priced_by_list(c, m, listed, now, off);
+            let c = priced_by_list(c, m, listed, now);
             (c.label, c.price, c.route.unwrap().2)
         };
         let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
-        assert_eq!(rows.iter().map(|m| row(m, now, 0)).collect::<Vec<_>>(), [
-            s("SWE-2.1", "free until Dec 9", "0,0,0"),
+        assert_eq!(rows.iter().map(|m| row(m, now)).collect::<Vec<_>>(), [
+            s("SWE-2.1", "free until Dec 9, 07:59 UTC", "0,0,0"),
             s("SWE-2.1 Ultrafast Low", "5 / 25", "5,0.5,25"),
             s("Always", "free", "0,0,0"),
             s("Credits only (6x credits)", "plan", "0,0,0"),
             s("One", "plan", "0,0,0")]);
-        // the exact date in your own zone at a day or more (the end is 2026-12-09 7:59 UTC: still Dec 8 in the Pacific
-        // zone), within the day the countdown, which has the time in it; after it, no price: plan with credits
-        assert_eq!(row(&rows[0], end as u64 - 3 * 86_400, 0).1, "free until Dec 9");
-        assert_eq!(row(&rows[0], end as u64 - 86_400 - 60, 0).1, "free until Dec 9");
-        assert_eq!(row(&rows[0], end as u64 - 86_400 + 60, 0).1, "free for 23 h 59 min");
-        assert_eq!(row(&rows[0], end as u64 - 12_000, 0).1, "free for 3 h 20 min");
-        assert_eq!(row(&rows[0], end as u64 - 300, 0).1, "free for 5 min");
-        assert_eq!(row(&rows[0], end as u64 - 3 * 86_400, -8 * 3600).1, "free until Dec 8");
-        assert_eq!(row(&rows[0], end as u64 - 3 * 86_400, 10 * 3600).1, "free until Dec 9");
-        assert_eq!(row(&rows[0], end as u64 + 1, 0), s("SWE-2.1 (6x credits)", "plan", "0,0,0"));
+        // the exact moment in UTC at a day or more (the end is 2026-12-09 07:59:59 UTC), within the day the countdown;
+        // after it, no price: plan with credits
+        assert_eq!(row(&rows[0], end as u64 - 3 * 86_400).1, "free until Dec 9, 07:59 UTC");
+        assert_eq!(row(&rows[0], end as u64 - 86_400 - 60).1, "free until Dec 9, 07:59 UTC");
+        assert_eq!(row(&rows[0], end as u64 - 86_400 + 60).1, "free for 23 h 59 min");
+        assert_eq!(row(&rows[0], end as u64 - 12_000).1, "free for 3 h 20 min");
+        assert_eq!(row(&rows[0], end as u64 - 300).1, "free for 5 min");
+        assert_eq!(row(&rows[0], end as u64 + 1), s("SWE-2.1 (6x credits)", "plan", "0,0,0"));
         assert_eq!(listed_price(&rows[0], end as u64 + 1), None);
         // ended, but priced: its price again
         assert_eq!(listed_price(&serde_json::json!({"free": true, "free_until": 5, "price": [1.0, 0.1, 2.0]}), 10), Some((1.0, 0.1, 2.0)));

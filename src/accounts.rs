@@ -1325,6 +1325,21 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// A free promotion's end for a model's price column ("free until Dec 9, 07:59 UTC"): the exact moment in UTC — one
+/// string for every machine, and the zone said rather than guessed (a weekday and time in no named zone, "Wed 8:59am",
+/// read as today's when the week came round and could have been any zone's, the user 2026-12-02); within a day the
+/// countdown ("free for 3 h 20 min"): a duration needs no zone. `at` and `now` in seconds since 1970.
+pub(crate) fn free_end(at: i64, now: i64) -> String {
+    let mins = (at - now + 30) / 60;
+    if mins > 0 && mins < 24 * 60 {
+        let (h, m) = (mins / 60, mins % 60);
+        return if mins < 60 { format!("free for {mins} min") } else if m == 0 { format!("free for {h} h") } else { format!("free for {h} h {m} min") };
+    }
+    let (_, mo, d) = civil(at.div_euclid(86_400));
+    let (hh, mm) = (at.rem_euclid(86_400) / 3600, at.rem_euclid(3600) / 60);
+    format!("free until {} {d}, {hh:02}:{mm:02} UTC", MONTHS[(mo - 1) as usize])
+}
+
 /// A day as "Nov 26" in the local offset (`at` seconds since 1970, `off` the offset from UTC in seconds).
 pub(crate) fn date(at: i64, off: i64) -> String {
     let (_, m, d) = civil((at + off).div_euclid(86_400));

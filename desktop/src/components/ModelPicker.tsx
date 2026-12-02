@@ -181,7 +181,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56") */}
         {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] px-3 pb-0.5 pt-1.5 text-[11px] text-faint">
           <span className="flex-1" />{scored && <span className="w-[64px] text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
-          <span className="w-[112px] text-right" title="dollars per million tokens: input / output">$ per M, in / out</span></div>}
+          <span className="w-[160px] text-right" title="dollars per million tokens: input / output">$ per M, in / out</span></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && query && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
         {groups.map(([key, rows], gi) => { const provider = key === "Current" ? key : rows[0].provider;
@@ -205,7 +205,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : c.why_not}</span>}
                 </span>
                 {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
-                <span className="w-[112px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
+                <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
               </button>
             ); })}
           </div>

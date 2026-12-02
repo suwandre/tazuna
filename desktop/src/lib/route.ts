@@ -10,7 +10,7 @@ import { modelLabel, usd } from "./types";
  * model on a paid route; Claude on its CLI says nothing unless its plan runs low. */
 export type RouteLine = { text: string; paid: boolean; plan?: boolean; low?: string; offer?: ModelChoice; est?: number };
 
-/** "free", "free until Dec 9" (a plan's promotion, core models priced_by_list), "0 / 0". */
+/** "free", "free until Dec 9, 07:59 UTC" (a plan's promotion, core models priced_by_list), "0 / 0". */
 export const isFree = (c: ModelChoice) => c.price === "free" || c.price.startsWith("free ") || /^0(\.0+)? \/ 0(\.0+)?$/.test(c.price.trim());
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : undefined; };
