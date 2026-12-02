@@ -788,7 +788,7 @@ def parse_pi_events(stdout, stderr, rc):
 
 
 # pi's own catalog entry for each SubRouter model: (catalog file, id there)
-PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
+PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "nemotron-3-ultra-550b-a55b": ("deepseek", "deepseek-flash"), "hy4-flash": ("deepseek", "deepseek-flash"), "gpt-oss-120b": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
               "glm-5.3": ("zai", "glm-5.3"), "minimax-m3.1-flash": ("minimax", "MiniMax-M3.1-Flash"),
               "gpt-6-astra": ("openai", "gpt-6-astra")}
 
@@ -825,6 +825,10 @@ def vibe_metadata(h):
                          "arch": os.uname().machine, "os_version": os.uname().release, "session_id": str(uuid.uuid4())}}
 
 
+# windows that are not the catalog entry's (pi counts tokens below a server's count: a margin under the real window)
+FREE_WINDOWS = {"router": 220000, "gpt-oss-120b": 110000}
+
+
 def pi_entry(model):
     """pi's settings for the model (API, thinking levels, compat, limits, cost) with SubRouter's model id."""
     f, mid = PI_CATALOG[model]
@@ -833,7 +837,7 @@ def pi_entry(model):
     e = next(m for ms in json.loads((data / f"{f}.json").read_text()).values() for m in ms.values() if m.get("id") == mid)
     # Caffeine's router: its model's window is 262,144 tokens (a request over it is refused), not DeepSeek's million
     # (pi counts tokens below the server's count and overflowed 262,144 before compacting: a margin)
-    lim = {"contextWindow": 220000, "maxTokens": 32768} if model == "router" else {}
+    lim = {"contextWindow": FREE_WINDOWS[model], "maxTokens": 32768} if model in FREE_WINDOWS else {}
     return {k: v for k, v in e.items() if k not in ("provider", "type", "baseUrl")} | {"id": model, "name": model} | lim
 
 
@@ -1324,7 +1328,7 @@ def run_opencode_sub(h, w, prompt, then=None):
         url = relay(base + "/v1", key)
         cfg = {"provider": {pid: {"npm": "@ai-sdk/openai-compatible", "name": pid, "options": {"baseURL": url + "/v1", "apiKey": "relay"},
                                           "models": {model: {"name": model, "reasoning": True, "tool_call": True, "options": {"reasoningEffort": effort},
-                                                             **({"limit": {"context": 220000, "output": 32768}} if model == "router" else {})}}}}}
+                                                             **({"limit": {"context": FREE_WINDOWS[model], "output": 32768}} if model in FREE_WINDOWS else {})}}}}}
     # its data (the session database) in a sealed folder of the run's own: the jail closes OpenCode's usual one, where other
     # runs' sessions live, and the standalone server would not start without it
     data = Path(tempfile.mkdtemp(prefix="rw-opencode-"))
