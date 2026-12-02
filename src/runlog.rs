@@ -29,6 +29,8 @@ pub struct Run {
     verify_none: Option<&'static str>,
     /// One entry per verification: (passed, seconds).
     verify_rounds: Vec<(bool, f64)>,
+    /// The last failed verification's failure (verify.rs `failure_key`): the same again ends the fix rounds.
+    pub last_failure: Option<String>,
     /// Failed tests moved this run to the stronger model.
     escalated: bool,
     /// What the run had cost on a plan's key (Mistral Vibe) when it moved to the stronger model: its reference price, not
@@ -98,6 +100,7 @@ impl Run {
             verify_cmd: None,
             verify_none: None,
             verify_rounds: Vec::new(),
+            last_failure: None,
             escalated: false,
             plan_cost: 0.0,
             types_before: None,
@@ -114,6 +117,8 @@ impl Run {
     /// is claude's by the end, and a provider's allowance counted here (accounts.rs) takes the lane's part.
     pub fn escalated(&mut self, from_plan: bool, lane: Option<(String, String)>) {
         self.escalated = true;
+        // the stronger model's fix rounds are compared among themselves
+        self.last_failure = None;
         if from_plan {
             self.plan_cost = self.cost;
         }

@@ -16,6 +16,28 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+From round ms (Mistral Small, tazuna against pi on one shared Vibe key, 2026-12-02): tazuna's model and tool time equalled
+pi's, and it was 92 s a run slower. Not measured yet.
+
+- Rate limits (HTTP 429) wait on a ladder of their own: 2, 4, 8, 16, 32, then 60 s, each up to a fifth longer at random so
+  runs on one key do not come back together, or the provider's Retry-After (seconds or an HTTP date, kept to 1-120 s).
+  They shared the ladder of every error before (2, 8, 30, 60, 120 s): tazuna waited 144 s a run on 429s against pi's 76 s
+  (pi doubles from 2 s), and 60 of its 131 episodes reached the 30 s step where pi waits 8 s; re-priced on pi's ladder,
+  ~41 s a run instead of ~112 s. The patience is as before (940 s of waits, then an hourly allowance's tries 5 minutes
+  apart for 70 minutes), a used-up allowance (insufficient_quota, OpenRouter's daily free calls, a plan's limit) still
+  ends the call at once, and other errors keep their ladder. Devin sign-ins too, without Retry-After.
+- A fix round that fails on the same tests as the round before ends the rounds (the same failing Go tests by name; else
+  the same output, its timings aside); a different failure still gets its round, and after a hand-over to the stronger
+  model its rounds are compared among themselves. The test check and its fix rounds took 123 s a run; 11 of the 13 runs
+  that got failures sent back still failed after both rounds, often on the identical test. Strong models rarely get
+  there (3 of 105 DeepSeek and GLM runs).
+- The own loop's plan rule no longer says the model's reasoning is not kept (nor that the plan is all it will see of its
+  thinking) where the reasoning goes back and reaches the model, Mistral's API alone so far: there it was false, and
+  round ms wrote ~2k characters of plan notes a run. The plan request stays. 55 → 35 tokens (Qwen-family tokenizer), 229
+  → 133 characters, on every call there; every other route's prompt bytes are unchanged.
+
 ## 0.1.259 (2026-12-02): a free promotion's end with its exact time, in UTC
 
 - "free until Dec 9" held the date but not the time (the user, 2026-12-02): it is the exact moment now, in UTC with the

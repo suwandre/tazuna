@@ -49,6 +49,11 @@ pub fn is_command(text: &str) -> bool {
 /// again at every new finding (six times, 13-26K characters each, on one caddy run). A plan written in the reply stays.
 const PLAN_RULE: &str = "\n- Your reasoning is not kept between steps. Once you have decided on a design or plan, write it in your reply in 2-4 lines before acting on it, and update it when it changes: that text is all you will see of your thinking later.";
 
+/// The plan rule where the reasoning goes back and reaches the model (Mistral's API, engine.rs `reasoning_reaches_model`):
+/// there "not kept" and "all you will see of your thinking" are false, and round ms (Mistral Small, 2026-12-02) wrote
+/// ~2k characters of plan notes a run. The plan itself stays (the sites rule extends it).
+const PLAN_RULE_KEPT: &str = "\n- Once you have decided on a design or plan, write it in your reply in 2-4 lines before acting on it, and update it when it changes.";
+
 /// Experiment (TAZUNA_FIELDS_RULE, 2026-12-02, for an A/B), after the API rule: 7 of 9 DeepSeek runs on
 /// caddy-unix-socket-close removed unexported fields (mapKey, count) that the hidden test reads (round cl); the rule above
 /// protects only exported API. 37 tokens (a Qwen tokenizer), 178 characters.
@@ -61,13 +66,14 @@ const FIELDS_RULE: &str = " Keep existing types and their fields too, exported o
 /// 61 tokens (a Qwen tokenizer), 297 characters.
 const SITES_RULE: &str = " Before your first edit, list in that plan every place in the package and its sibling packages that handles the same case (grep the whole repository, filtering no package out) and every case the request implies (nesting, each backend, command or format it names, error paths); then cover them all.";
 
-/// The own loop's API and plan rules, each with its experiment when switched on; off, the bytes are as before.
-fn own_rules(api_scope: bool, fields: bool, sites: bool) -> String {
+/// The own loop's API and plan rules, each with its experiment when switched on; off, the bytes are as before. `kept`: the
+/// model's reasoning goes back and reaches it (`PLAN_RULE_KEPT`).
+fn own_rules(api_scope: bool, fields: bool, sites: bool, kept: bool) -> String {
     let mut p = String::from(if api_scope { API_SCOPE_RULE } else { API_RULE });
     if fields {
         p.push_str(FIELDS_RULE);
     }
-    p.push_str(PLAN_RULE);
+    p.push_str(if kept { PLAN_RULE_KEPT } else { PLAN_RULE });
     if sites {
         p.push_str(SITES_RULE);
     }
@@ -2491,13 +2497,23 @@ impl Live {
         }
         let Some(run) = self.runs.front_mut() else { return vec![] };
         run.add_verify(&o.cmd, o.ok, o.secs);
-        let retry = !o.ok && !run.is_interrupted() && run.failed_rounds() <= verify::MAX_ROUNDS;
+        // a round that fails on the same tests as the round before ends the rounds; a different failure still gets its
+        // round. Round ms (Mistral Small, 2026-12-02): the check and its fix rounds took 123 s a run, and 11 of the 13 runs
+        // that got failures sent back still failed after both rounds, often on the identical test
+        let key = (!o.ok).then(|| verify::failure_key(&o));
+        let repeated = key.is_some() && key == run.last_failure;
+        run.last_failure = key;
+        let more = !o.ok && !run.is_interrupted() && run.failed_rounds() <= verify::MAX_ROUNDS;
+        let retry = more && !repeated;
         let mut out = vec![self.record(json!({
             "type": "harness_verify_done", "cmd": o.cmd, "ok": o.ok, "code": o.code, "secs": o.secs, "output": o.output, "final": !retry,
         }))];
         if !o.preexisting.is_empty() {
             let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", o.preexisting.join(", "));
             out.push(self.record(json!({"type": "harness_info", "text": text})));
+        }
+        if more && repeated {
+            out.push(self.record(json!({"type": "harness_info", "text": "the same failure as the round before: no more fix rounds"})));
         }
         if retry {
             let round = self.runs.front().map_or(1, |r| r.failed_rounds());
@@ -2753,7 +2769,7 @@ impl Live {
             let search = if std::env::var_os("TAZUNA_SEARCH_TOOLS").is_some() { "Search with the grep and glob tools, not in bash; read files with read." } else { "Search with grep -rn in bash; read whole files with read." };
             let mut prompt = self.mid_prompt().replace("Use Grep/Glob to search.", search);
             let on = |k: &str| std::env::var_os(k).is_some();
-            prompt.push_str(&own_rules(on("TAZUNA_API_SCOPE"), on("TAZUNA_FIELDS_RULE"), on("TAZUNA_SITES_RULE")));
+            prompt.push_str(&own_rules(on("TAZUNA_API_SCOPE"), on("TAZUNA_FIELDS_RULE"), on("TAZUNA_SITES_RULE"), crate::engine::reasoning_reaches_model(&url, &self.model)));
             // experiment (TAZUNA_OWN_TEST_FOCUS): covering tests while working, and the changed packages' suites once by the
             // model before it finishes. The own loop's test runs still took 17-38 min of a hugo run (2026-11-11); the
             // rule below, which leaves the wider run to verify, ran faster and lost 0.83 judge (v1127)
@@ -3625,6 +3641,38 @@ mod tests {
         std::fs::remove_file(&live.rec_path).ok();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_fix_round_that_fails_the_same_way_ends_the_rounds() {
+        let mut live = Live::new("", "").unwrap();
+        live.runs_log = std::env::temp_dir().join(format!("tazuna-test-repeat-{}.jsonl", std::process::id()));
+        // a stand-in agent that takes the failures sent back
+        let mut child = std::process::Command::new("cat").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        live.stdin = child.stdin.take();
+        live.child = Some(child);
+        let failed = |names: &[&str], secs: &str| verify::Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false,
+            code: Some(1), secs: 0.1, output: format!("--- FAIL: {} ({secs})", names[0]), failed: names.iter().map(|s| s.to_string()).collect(), preexisting: vec![] };
+        // (final, failures sent back, the same-failure note)
+        fn round(live: &mut Live, o: verify::Outcome) -> (bool, bool, bool) {
+            live.verifying = true;
+            let e: Vec<Value> = live.after_verify(o).into_iter().map(|(_, e)| e).collect();
+            (e[0]["final"] == true, e.iter().any(|e| e["type"] == "harness_verify_feedback"), e.iter().any(|e| e["text"].as_str().is_some_and(|t| t.starts_with("the same failure"))))
+        }
+        // a different failure gets its round
+        live.runs.push_back(Run::new("change it", 0.0, &live.cwd));
+        assert_eq!(round(&mut live, failed(&["TestA"], "0.01s")), (false, true, false));
+        assert_eq!(round(&mut live, failed(&["TestB", "TestA"], "0.02s")), (false, true, false), "TestB is new");
+        live.runs.clear();
+        // the same tests again (in another order, another time): no more rounds
+        live.runs.push_back(Run::new("change it", 0.0, &live.cwd));
+        assert_eq!(round(&mut live, failed(&["TestA", "TestB"], "0.01s")), (false, true, false));
+        assert_eq!(round(&mut live, failed(&["TestB", "TestA"], "0.03s")), (true, false, true));
+        assert!(live.runs.is_empty(), "the run ended");
+        live.child.take().map(|mut c| c.kill());
+        std::fs::remove_file(&live.runs_log).ok();
+        std::fs::remove_file(&live.rec_path).ok();
+    }
+
     const ALL: &[&str] = &["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
 
     #[test]
@@ -3697,12 +3745,20 @@ mod tests {
 
     #[test]
     fn the_fields_and_sites_rules_go_out_only_when_switched_on() {
-        assert_eq!(own_rules(false, false, false), format!("{API_RULE}{PLAN_RULE}"), "off: the prompt's bytes as before");
-        assert_eq!(own_rules(true, false, false), format!("{API_SCOPE_RULE}{PLAN_RULE}"));
-        let (fields, sites) = (own_rules(false, true, false), own_rules(false, false, true));
+        assert_eq!(own_rules(false, false, false, false), format!("{API_RULE}{PLAN_RULE}"), "off: the prompt's bytes as before");
+        assert_eq!(own_rules(true, false, false, false), format!("{API_SCOPE_RULE}{PLAN_RULE}"));
+        let (fields, sites) = (own_rules(false, true, false, false), own_rules(false, false, true, false));
         assert!(fields.contains("exported or not") && !fields.contains("sibling packages"), "{fields}");
         assert!(sites.contains("sibling packages") && !sites.contains("exported or not"), "{sites}");
-        assert_eq!(own_rules(false, true, true), format!("{API_RULE}{FIELDS_RULE}{PLAN_RULE}{SITES_RULE}"), "each after the rule it extends");
+        assert_eq!(own_rules(false, true, true, false), format!("{API_RULE}{FIELDS_RULE}{PLAN_RULE}{SITES_RULE}"), "each after the rule it extends");
+        // where the reasoning goes back and reaches the model (Mistral's API) the plan rule no longer says it is not kept;
+        // every other route gets the bytes above
+        assert_eq!(own_rules(false, true, true, true), format!("{API_RULE}{FIELDS_RULE}{PLAN_RULE_KEPT}{SITES_RULE}"));
+        assert!(PLAN_RULE.contains("not kept") && !PLAN_RULE_KEPT.contains("kept") && !PLAN_RULE_KEPT.contains("thinking"));
+        assert!(PLAN_RULE.contains(PLAN_RULE_KEPT.trim_end_matches('.').trim_start_matches("\n- Once")), "the same plan request");
+        let kept = |url, model| crate::engine::reasoning_reaches_model(url, model);
+        assert!(kept("https://api.mistral.ai/v1", "mistral-small-2603") && kept("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017"));
+        assert!(!kept("https://api.deepseek.com/v1", "deepseek-chat") && !kept("https://subrouter.ai/v1", "deepseek-v4.1-flash-1017") && !kept("https://api.mistral.ai.evil.test/v1", "m"));
         assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320, "short: sent on every call");
     }
 

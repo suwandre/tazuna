@@ -311,6 +311,19 @@ fn go_failures(out: &str) -> Vec<String> {
     v
 }
 
+/// What a failed verification failed on, so a fix round that changed nothing is told from one that moved on: the failing
+/// Go tests by name, sorted; else (a package that did not build, type errors, another runner) the output without its
+/// timings ("0.12s", "(3ms)"), which differ on every run.
+pub fn failure_key(o: &Outcome) -> String {
+    if !o.failed.is_empty() && !o.failed.iter().any(|t| t == "(build)") {
+        let mut names = o.failed.clone();
+        names.sort();
+        return names.join(" ");
+    }
+    let timing = |w: &str| w.trim_matches(|c| "()[],;".contains(c)).strip_suffix('s').map(|n| n.strip_suffix('m').unwrap_or(n)).is_some_and(|n| n.parse::<f64>().is_ok());
+    o.output.split_whitespace().filter(|w| !timing(w)).collect::<Vec<_>>().join(" ")
+}
+
 /// A failed verify whose failing tests also fail on the last commit is not the change's doing: those go back to the
 /// agent as "not yours", and when all of them do, the run counts as verified. k6's TestStdLogOutputIsSet times out
 /// behind the bench's proxy on untouched code too; tazuna sent it back twice in every run, the agent proved twice by hand
@@ -689,6 +702,22 @@ mod tests {
         assert!(!o.ok && o.preexisting.is_empty() && o.output == "the failure", "new failures stay as they were");
         let o = preexisting(failed(&["(build)", "TestA"]), |_| panic!("a build failure is never the last commit's"));
         assert!(!o.ok);
+    }
+
+    #[test]
+    fn a_failure_is_known_by_its_test_names_or_else_its_text_without_timings() {
+        let o = |names: &[&str], output: &str| Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1),
+            secs: 1.0, output: output.into(), failed: names.iter().map(|s| s.to_string()).collect(), preexisting: vec![] };
+        assert_eq!(failure_key(&o(&["TestB", "TestA"], "x")), failure_key(&o(&["TestA", "TestB"], "y")), "the same tests, any order or output");
+        assert_ne!(failure_key(&o(&["TestA"], "x")), failure_key(&o(&["TestA", "TestB"], "x")));
+        // a build failure by its errors: a different compile error is another failure
+        let build = |e: &str| o(&["(build)"], &format!("a/a.go:3:1: {e}\nFAIL\tx/a [build failed]"));
+        assert_eq!(failure_key(&build("undefined: Foo")), failure_key(&build("undefined: Foo")));
+        assert_ne!(failure_key(&build("undefined: Foo")), failure_key(&build("undefined: Bar")));
+        // no names (pytest, cargo, a type check): the text, its timings left out
+        let a = o(&[], "FAILED test_x.py::test_y - assert 1 == 2\n1 failed in 0.12s (3ms)");
+        assert_eq!(failure_key(&a), failure_key(&o(&[], "FAILED test_x.py::test_y - assert 1 == 2\n1 failed in 0.31s (12ms)")));
+        assert_ne!(failure_key(&a), failure_key(&o(&[], "FAILED test_x.py::test_y - assert 1 == 3\n1 failed in 0.12s (3ms)")));
     }
 
     #[test]

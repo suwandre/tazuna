@@ -1061,6 +1061,12 @@ fn reasoning_back(url: &str, model: &str) -> bool {
         || host(url) == "api.mistral.ai"
 }
 
+/// Whether the model's earlier reasoning goes back on this route and reaches the model: Mistral's API alone so far
+/// (`mistral_blocks`; on SubRouter only some upstreams pass it on). The own loop's plan rule says so there (live.rs).
+pub(crate) fn reasoning_reaches_model(url: &str, model: &str) -> bool {
+    host(url) == "api.mistral.ai" && reasoning_back(url, model)
+}
+
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
 /// extra_forbidden) and takes the reasoning as a thinking block of the content, which reaches the model (2026-11-29: the
 /// prompt grew by its length, and a code word planted only there was recalled where the control never was).
@@ -1764,7 +1770,7 @@ impl Loop {
                     break;
                 }
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
-                pause(wait);
+                pause(Duration::from_secs(wait));
                 reply = match (self.call)(&body) {
                     Ok(r) => r,
                     Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
@@ -2091,7 +2097,7 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
     let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     Box::new(move |body: &Value| {
         const TRIES: [u64; 11] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120];
-        let (mut stale, mut new_jwt, mut i) = (None::<String>, false, 0);
+        let (mut stale, mut new_jwt, mut i, mut rate) = (None::<String>, false, 0, RateWaits::default());
         loop {
             if stop_pending() {
                 bail!("stopped");
@@ -2140,9 +2146,16 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
                 stale = Some(key);
                 continue;
             }
+            // a rate limit waits on its own ladder (its Retry-After does not reach here)
+            if t.starts_with("HTTP 429") && !too_long(&t) {
+                let Some(w) = rate.next(None) else { return Err(e) };
+                UNCOUNTED.set(UNCOUNTED.get() + 1);
+                retry(&t, w);
+                continue;
+            }
             if i < TRIES.len() && crate::devin::passing(&e) && !too_long(&t) {
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
-                retry(&t, TRIES[i]);
+                retry(&t, Duration::from_secs(TRIES[i]));
                 i += 1;
                 continue;
             }
@@ -2939,7 +2952,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     // gave up on: a 180 s limit sent the first request of a run three times
     let mut limit = if url.contains("shannonapi") { Duration::from_secs(600) } else { CALL_TIMEOUT };
     const TRIES: [u64; 12] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120, 0];
-    let (mut i, mut limited) = (0, 0u64);
+    let (mut i, mut limited, mut rate) = (0, 0u64, RateWaits::default());
     while i < TRIES.len() {
         // with another route waiting, 3 tries are enough: that route is the better wait (0.0.79)
         let wait = if FALLBACK.load(Ordering::Relaxed) && i >= 2 { 0 } else { TRIES[i] };
@@ -2986,6 +2999,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         std::thread::spawn(move || {
             let sent = req.send(&payload).and_then(|mut r| {
                 let status = r.status().as_u16();
+                let after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
                 let body = r.body_mut().with_config().limit(50 << 20);
                 let text = if status == 200 && to_ui {
                     let quiet = c.clone();
@@ -2993,7 +3007,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 } else {
                     body.read_to_string()?
                 };
-                Ok((status, text))
+                Ok((status, text, after))
             });
             let _ = done.send(sent);
         });
@@ -3008,7 +3022,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("the model call ended without a reply"),
             }
         };
-        let (status, text) = match sent {
+        let (status, text, after) = match sent {
             // a queue or a stuck model: trying again would wait as long again
             Err(e) if e.to_string().contains(KEEPALIVE_STALL) => {
                 bail!("{}: the model did not start answering; try again later or another model", e.to_string().trim_start_matches("io: "))
@@ -3026,7 +3040,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                     limit = (limit * 2).min(Duration::from_secs(900));
                     UNCOUNTED.set(UNCOUNTED.get() + 1);
                 }
-                retry(&e.to_string(), wait);
+                retry(&e.to_string(), Duration::from_secs(wait));
                 continue;
             }
             Err(e) => return Err(e.into()),
@@ -3037,7 +3051,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 // says the request is longer than the model takes is the loop's to compact for
                 Some(Err(e)) if wait > 0 && !(sign_in.is_some() && refused_for_good(&format!("{e:#}"))) && !too_long(&format!("{e:#}")) => {
                     UNCOUNTED.set(UNCOUNTED.get() + 1);
-                    retry(&format!("{e:#}"), wait);
+                    retry(&format!("{e:#}"), Duration::from_secs(wait));
                     continue;
                 }
                 Some(r) => return r,
@@ -3089,26 +3103,38 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         // the tries below held "waiting for first token" for over an hour behind a 429 that came in 0.1 s (2026-11-11)
         let permanent = (text.contains("insufficient_quota") || text.contains("requires_purchase") || text.contains("free-models-per-day"))
             && !text.contains("free_limit_reached") || sign_in.is_some() && refused_for_good(&text);
-        // a rate limit clears by waiting, but an hourly allowance outlasts the ~15 minutes of tries above (Experiential
-        // Labs' free models: 166,500 output tokens an hour, reset on the hour; a run that crossed it ended): the last try
-        // is repeated every 5 minutes for up to 70 more minutes
-        if status == 429 && !permanent && wait == 0 && limited < 70 * 60 && !FALLBACK.load(Ordering::Relaxed) {
-            retry(&http_error(status, &text), 300);
-            limited += 300;
-            i -= 1;
+        // a rate limit clears by waiting, on a ladder of its own (`RateWaits`) beside the tries above; an hourly allowance
+        // outlasts it (Experiential Labs' free models: 166,500 output tokens an hour, reset on the hour; a run that crossed
+        // it ended): then the call is repeated every 5 minutes for up to 70 more minutes. With another route waiting, 3
+        // tries as for any error
+        let msg = http_error(status, &text);
+        if status == 429 && !permanent && !pinned_away(&text) && !too_long(&msg) {
+            let fallback = FALLBACK.load(Ordering::Relaxed);
+            if fallback && wait == 0 {
+                bail!("{msg}");
+            }
+            let w = rate.next(after.as_deref()).or_else(|| (!fallback && limited < 70 * 60).then(|| {
+                limited += 300;
+                Duration::from_secs(300)
+            }));
+            let Some(w) = w else { bail!("{msg}") };
+            if !fallback {
+                i -= 1;
+            }
+            retry(&msg, w);
             continue;
         }
         // the pool holding this conversation is down: waiting does not bring it back soon, the caller moves the conversation
         if pinned_away(&text) {
-            bail!("{}", http_error(status, &text));
+            bail!("{msg}");
         }
         // Mortera Cloud's 422 "model_unavailable" says not to retry, yet passes within a minute or two (Muse Spark came
         // back after one; it ended a Haiku run at call 38): tried again like a 5xx. A request longer than the model takes
         // never fits by waiting, whatever its status: the loop compacts (`too_long`)
-        if wait == 0 || permanent || too_long(&http_error(status, &text)) || !(status == 429 || status >= 500 || text.contains("model_unavailable")) {
-            bail!("{}", http_error(status, &text));
+        if wait == 0 || permanent || too_long(&msg) || !(status >= 500 || text.contains("model_unavailable")) {
+            bail!("{msg}");
         }
-        retry(&http_error(status, &text), wait);
+        retry(&msg, Duration::from_secs(wait));
     }
     unreachable!()
 }
@@ -3142,18 +3168,68 @@ fn http_error(status: u16, text: &str) -> String {
 
 /// A failed call that is tried again: said on the screen (the session's engine) and in the log, then the wait. Silent, a
 /// provider that refused every call looked like a model slow to its first token.
-fn retry(why: &str, secs: u64) {
+fn retry(why: &str, wait: Duration) {
+    // tenths at most: a rate limit's wait has its jitter in it ("2.3s"); a whole one reads as before ("8s")
+    let secs = (wait.as_secs_f64() * 10.0).round() / 10.0;
     eprintln!("model call failed ({why}); retrying in {secs}s");
     if to_ui() {
         let why: String = why.chars().take(200).collect();
         emit(&json!({"type": "system", "subtype": "call_retry", "message": format!("{why} · trying again in {secs}s")}));
     }
-    pause(secs);
+    pause(wait);
+}
+
+/// Waits on rate limits (HTTP 429), apart from other errors' tries: doubling from 2 s to 60 s (2, 4, 8, 16, 32, 60, 60,
+/// ...), or the provider's Retry-After (1-120 s) where it sends one, each up to a fifth longer at random so runs on one key
+/// do not all come back at once; given up once they add up to the 940 s of the ladder every error shared before (2, 8, 30,
+/// 60, 120 s x 7). That ladder cost round ms (Mistral Small, tazuna and pi on one Vibe key, 2026-12-02) 144 s a run of
+/// waiting on 429s against pi's 76 s: 60 of 131 episodes reached its 30 s step, where pi (2, 4, 8, 16, 32) waits 8 s; on
+/// pi's ladder they would have waited ~41 s a run instead of ~112 s.
+#[derive(Default)]
+struct RateWaits {
+    n: u32,
+    waited: Duration,
+}
+
+impl RateWaits {
+    const PATIENCE: Duration = Duration::from_secs(940);
+
+    /// The next wait, None once the patience is used up. `after`: the reply's Retry-After header.
+    fn next(&mut self, after: Option<&str>) -> Option<Duration> {
+        use std::hash::BuildHasher;
+        if self.waited >= Self::PATIENCE {
+            return None;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let u = std::collections::hash_map::RandomState::new().hash_one(self.n) as f64 / u64::MAX as f64;
+        let w = rate_wait(self.n, after.and_then(|a| retry_after(a, now)), u);
+        self.n += 1;
+        self.waited += w;
+        Some(w)
+    }
+}
+
+/// The `n`th wait on a rate limit (`RateWaits`): `after` the provider's Retry-After in seconds, `u` (0 to 1) the jitter.
+fn rate_wait(n: u32, after: Option<u64>, u: f64) -> Duration {
+    let secs = after.map_or((2u64 << n.min(5)).min(60), |a| a.clamp(1, 120));
+    Duration::from_secs_f64(secs as f64 * (1.0 + u / 5.0))
+}
+
+/// A Retry-After header in seconds: a number, or an HTTP date ("Wed, 02 Dec 2026 10:00:00 GMT") from `now` (seconds
+/// since 1970).
+fn retry_after(v: &str, now: i64) -> Option<u64> {
+    if let Ok(s) = v.trim().parse() {
+        return Some(s);
+    }
+    let [_, d, mon, y, t, "GMT"] = v.split_whitespace().collect::<Vec<_>>()[..] else { return None };
+    let m = crate::accounts::MONTHS.iter().position(|x| *x == mon)? + 1;
+    let at = crate::accounts::iso_secs(&format!("{y:0>4}-{m:02}-{d:0>2}T{t}"))?;
+    Some((at - now).max(0) as u64)
 }
 
 /// Sleeps between tries (not in tests).
-fn pause(secs: u64) {
-    let until = std::time::Instant::now() + Duration::from_secs(if cfg!(test) { 0 } else { secs });
+fn pause(wait: Duration) {
+    let until = std::time::Instant::now() + if cfg!(test) { Duration::ZERO } else { wait };
     while std::time::Instant::now() < until && !stop_pending() {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -5143,7 +5219,7 @@ session: "s".into(),
         use std::io::Write;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
-        // 12 normal tries and 3 of the long waits answered 429, then the allowance is back
+        // 15 tries answered 429 (an hourly free allowance), then the allowance is back
         let replies: Vec<&str> = std::iter::repeat_n("429 Too Many Requests\r\n\r\n{\"error\":{\"type\":\"insufficient_quota\",\"code\":\"free_limit_reached\"}}", 15)
             .chain(["200 OK\r\nContent-Type: application/json\r\n\r\n{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}"]).collect();
         let n = replies.len();
@@ -5158,6 +5234,72 @@ session: "s".into(),
         let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
         let r = chat(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []})).unwrap();
         assert_eq!((r["choices"][0]["message"]["content"].as_str(), n), (Some("ok"), 16));
+    }
+
+    #[test]
+    fn rate_limits_wait_on_a_doubling_ladder_or_their_retry_after() {
+        let secs = |n, after, u| rate_wait(n, after, u).as_secs_f64();
+        assert_eq!((0..8).map(|n| secs(n, None, 0.0)).collect::<Vec<_>>(), [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0, 60.0], "doubling, capped at 60 s");
+        assert_eq!(secs(40, None, 0.0), 60.0, "no overflow far up");
+        for n in 0..8 {
+            let (low, high, mid) = (secs(n, None, 0.0), secs(n, None, 1.0), secs(n, None, 0.5));
+            assert!((high - low * 1.2).abs() < 1e-9 && mid > low && mid < high, "jitter: up to a fifth longer, never shorter");
+        }
+        assert_eq!((secs(0, Some(7), 0.0), secs(5, Some(7), 0.0)), (7.0, 7.0), "Retry-After instead of the step");
+        assert_eq!((secs(0, Some(0), 0.0), secs(0, Some(3600), 0.0)), (1.0, 120.0), "Retry-After kept to 1-120 s");
+        // seconds or an HTTP date
+        let now = crate::accounts::iso_secs("2026-12-02T10:00:00").unwrap();
+        assert_eq!(retry_after("7", now), Some(7));
+        assert_eq!(retry_after(" 30 ", now), Some(30));
+        assert_eq!(retry_after("Wed, 02 Dec 2026 10:00:45 GMT", now), Some(45));
+        assert_eq!(retry_after("Thu, 03 Dec 2026 10:00:00 GMT", now), Some(86_400));
+        assert_eq!(retry_after("Wed, 02 Dec 2026 09:59:00 GMT", now), Some(0), "already past: at once");
+        assert_eq!(retry_after("soon", now), None);
+        assert_eq!(retry_after("Wed, 02 Foo 2026 10:00:45 GMT", now), None);
+        // given up once the waits add up to the old ladder's 940 s, jitter or not
+        let mut r = RateWaits::default();
+        let waits: Vec<Duration> = std::iter::from_fn(|| r.next(None)).collect();
+        let total: Duration = waits.iter().sum();
+        assert!(total >= RateWaits::PATIENCE && total - *waits.last().unwrap() < RateWaits::PATIENCE, "{total:?}");
+        assert!((18..=20).contains(&waits.len()) && waits.iter().all(|w| w.as_secs_f64() <= 72.0), "{waits:?}");
+        let w = RateWaits::default().next(Some("3")).unwrap().as_secs_f64();
+        assert!((3.0..=3.6).contains(&w), "{w}");
+    }
+
+    #[test]
+    fn a_rate_limit_runs_its_ladder_then_the_hourly_loop_and_ends() {
+        use std::io::Write;
+        // 429 on every request, with or without Retry-After; counted until none has come for half a second
+        fn calls(header: &'static str) -> usize {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", server.local_addr().unwrap());
+            let count = std::thread::spawn(move || {
+                server.set_nonblocking(true).unwrap();
+                let (mut n, mut last) = (0, std::time::Instant::now());
+                while last.elapsed() < Duration::from_millis(500) {
+                    match server.accept() {
+                        Ok((mut c, _)) => {
+                            c.set_nonblocking(false).unwrap();
+                            read_request(&mut c);
+                            let _ = c.write_all(format!("HTTP/1.1 429 Too Many Requests\r\n{header}Content-Type: application/json\r\nConnection: close\r\n\r\n{{\"error\":{{\"message\":\"Rate limit exceeded\"}}}}").as_bytes());
+                            (n, last) = (n + 1, std::time::Instant::now());
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                    }
+                }
+                n
+            });
+            let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+            let e = format!("{:#}", chat(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []})).unwrap_err());
+            assert!(e.starts_with("HTTP 429: Rate limit exceeded"), "{e}");
+            count.join().unwrap()
+        }
+        // the first call, 18-20 ladder waits (940 s), then 14 tries 5 minutes apart (70 minutes) as before
+        let n = calls("");
+        assert!((33..=35).contains(&n), "{n}");
+        // Retry-After: 120 uses the 940 s up in 7-8 waits
+        let n = calls("Retry-After: 120\r\n");
+        assert!((22..=23).contains(&n), "{n}");
     }
 
     #[test]
