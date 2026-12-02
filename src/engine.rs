@@ -461,6 +461,7 @@ pub fn serve(args: &[String]) -> Result<()> {
         send_reasoning,
         mistral: host(&url) == "api.mistral.ai",
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
+        drop_images: false,
         routes,
         plan,
         route_calls: vec![],
@@ -606,6 +607,9 @@ struct Loop {
     /// Responses API: send `prompt_cache_key` (the session id). On unless `TAZUNA_NO_CACHE_KEY` is set; switched off for
     /// the rest of the run when a provider refuses requests that carry it.
     cache_key: bool,
+    /// The route answered it takes no images: they are left out of the history and of the messages from here on
+    /// (`strip_images`), and the user knows the model answers blind.
+    drop_images: bool,
     /// Other routes for the model as (url, key), next first (0.0.79, `TAZUNA_ROUTES`)
     routes: VecDeque<(String, String)>,
     /// The route in use is a plan's key (Mistral Vibe): its calls are priced at the route's reference price, not billed,
@@ -1440,6 +1444,14 @@ impl Loop {
         // third compaction dropped it, the free-model check of 2026-11-27)
         match tail.as_mut().map(|m| &mut m["content"]) {
             Some(Value::String(t)) if go_on => *t = format!("{}\n\n{SUMMARY_GO_ON}", t.strip_suffix(&format!("\n\n{SUMMARY_GO_ON}")).unwrap_or(t)),
+            // a message with a pasted image is blocks: the line goes on its words (the last text part), as on the string
+            Some(Value::Array(bs)) if go_on => match bs.iter_mut().rev().find(|b| b.get("text").is_some()) {
+                Some(b) => {
+                    let t = b["text"].as_str().unwrap_or_default().to_string();
+                    b["text"] = json!(format!("{}\n\n{SUMMARY_GO_ON}", t.strip_suffix(&format!("\n\n{SUMMARY_GO_ON}")).unwrap_or(&t)));
+                }
+                None => turn = format!("{turn}\n\n{SUMMARY_GO_ON}"),
+            },
             None if go_on => turn = format!("{turn}\n\n{SUMMARY_GO_ON}"),
             _ => {}
         }
@@ -1587,11 +1599,19 @@ impl Loop {
             }
         }
         turn_start.set(Some((self.msgs.len(), self.comp.last_input)));
-        self.msgs.push(json!({"role": "user", "content": typed.clone()}));
+        // the message as the session's API takes it: a pasted image goes along as the API's own image part, not only as
+        // the path in its words (which a text-only harness read as bytes)
+        self.msgs.push(json!({"role": "user", "content": shaped_user_content(content, self.api, self.drop_images)}));
         // the run's own message: kept as it was after a summary inside the run (a benchmark spec's acceptance criteria);
         // found by its words, since a route switch takes reasoning items out from before it
         let go_on = format!("\n\n{SUMMARY_GO_ON}");
-        let own = |s: &Self| s.msgs.iter().rposition(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.strip_suffix(go_on.as_str()).unwrap_or(c) == typed));
+        let own = |s: &Self| s.msgs.iter().rposition(|m| {
+            if m["role"] != "user" {
+                return false;
+            }
+            let c = text_of(&m["content"]);
+            c.strip_suffix(go_on.as_str()).unwrap_or(c.as_str()) == typed
+        });
         let compact = |s: &mut Self, go_on, usage: &mut [u64; 3]| {
             let (at, input) = turn_start.get().expect("the turn has started");
             let before = before_compact.borrow().is_none().then(|| (s.msgs[..at].to_vec(), s.marks.clone(), s.comp.clone()));
@@ -1758,6 +1778,14 @@ impl Loop {
                         Ok(r) => r,
                         Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
                     }
+                }
+                // a route that takes no images (a text-only model, a gateway that drops or refuses them): the pictures
+                // leave the history once and for the rest of the session, and the call goes again — the user is told,
+                // since the model answers blind where they pasted one
+                Err(e) if !self.drop_images && refused_images(&format!("{e:#}")) && strip_images(&mut self.msgs) => {
+                    self.drop_images = true;
+                    (self.out)(&json!({"type": "system", "subtype": "images_dropped", "message": format!("{e:#}")}));
+                    continue;
                 }
                 // the route failed for good (a refusal, or 3 failed tries while another route waits): the same turn on the next
                 Err(e) if !stop_pending() && switch(self, &format!("{e:#}").chars().take(120).collect::<String>()) => continue,
@@ -2343,6 +2371,7 @@ session: format!("explore-{}", std::process::id()),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: crate::models::on_plan(&url, &key_env),
         route_calls: vec![],
@@ -2534,6 +2563,7 @@ impl Loop {
                     send_reasoning,
                     mistral,
                     cache_key,
+                    drop_images: false,
                     routes: VecDeque::new(),
                     plan,
                     route_calls: vec![],
@@ -2695,6 +2725,63 @@ fn text_of(content: &Value) -> String {
         Value::String(s) => s.clone(),
         _ => content.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
     }
+}
+
+/// An image block in any API's shape (the canonical Messages one the stream carries, or a history's own).
+fn image_block(b: &Value) -> bool {
+    matches!(b["type"].as_str(), Some("image" | "image_url" | "input_image"))
+}
+
+/// A pasted image's block (the stream carries it in the Messages API's shape, live.rs `user_content`) as the session's
+/// API names it: a data URL in `image_url` for Chat Completions (Gemini's history keeps that shape too; `gemini_request`
+/// reads it back apart), `input_image` for Responses.
+fn image_part(b: &Value, api: Api) -> Value {
+    let media = b["source"]["media_type"].as_str().unwrap_or("image/png");
+    let url = format!("data:{media};base64,{}", b["source"]["data"].as_str().unwrap_or_default());
+    match api {
+        Api::Messages => b.clone(),
+        Api::Chat | Api::Gemini => json!({"type": "image_url", "image_url": {"url": url}}),
+        Api::Responses => json!({"type": "input_image", "image_url": url}),
+    }
+}
+
+/// A typed message's content in the session API's shape (the history is kept in it, as every turn here). On a route
+/// that answered it takes no images (`drop_images`) the picture is left out and its words go alone.
+fn shaped_user_content(content: &Value, api: Api, drop_images: bool) -> Value {
+    let Value::Array(blocks) = content else { return content.clone() };
+    Value::Array(blocks.iter().filter_map(|b| match b["type"].as_str() {
+        Some("image") => (!drop_images).then(|| image_part(b, api)),
+        Some("text") if api == Api::Responses => Some(json!({"type": "input_text", "text": b["text"]})),
+        _ => Some(b.clone()),
+    }).collect())
+}
+
+/// A provider's refusal reads as one of images: the word with a refusal near it. Broad on purpose — a wrong match
+/// costs one retry without the pictures, a missed one ends the run on a message the model cannot take.
+fn refused_images(e: &str) -> bool {
+    let e = e.to_lowercase();
+    (e.contains("image") || e.contains("multimodal") || e.contains("vision"))
+        && ["not support", "unsupported", "does not support", "cannot", "can't", "invalid", "must not", "not allowed", "unknown type"].iter().any(|w| e.contains(w))
+}
+
+/// Every image part out of the history (for a route that takes none); true where one was, so the call is worth
+/// sending again, false where the refusal was about something else.
+fn strip_images(msgs: &mut [Value]) -> bool {
+    let mut stripped = false;
+    for m in msgs.iter_mut() {
+        if let Value::Array(blocks) = &mut m["content"] {
+            let before = blocks.len();
+            blocks.retain(|b| !image_block(b));
+            stripped |= blocks.len() != before;
+        }
+    }
+    stripped
+}
+
+/// "data:image/png;base64,XX" as ("image/png", "XX"); Gemini's parts want the two apart.
+fn data_url_parts(url: &str) -> Option<(&str, &str)> {
+    let (mime, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    Some((mime, data))
 }
 
 /// A Chat Completions `content` as (text, thinking): a string, or Mistral's blocks (its API, 2026-11-07: DeepSeek 1017
@@ -3466,9 +3553,37 @@ fn gemini_request(body: &Value, signed: &Signed, legacy: bool) -> Value {
                 }
             }
             _ => {
-                let text = text_of(&m["content"]);
-                if !text.trim().is_empty() {
-                    contents.push(json!({"role": "user", "parts": [{"text": text}]}));
+                // a typed message: its words, and a pasted image as inline data (the history keeps it as a Chat
+                // `image_url` data URL). Code Assist takes the camelCase `inlineData` as the Gemini API does
+                let mut parts: Vec<Value> = vec![];
+                match &m["content"] {
+                    Value::Array(bs) => {
+                        for b in bs {
+                            match b["type"].as_str() {
+                                Some("image_url") => {
+                                    if let Some((mime, data)) = data_url_parts(b["image_url"]["url"].as_str().unwrap_or_default()) {
+                                        parts.push(json!({"inlineData": {"mimeType": mime, "data": data}}));
+                                    }
+                                }
+                                Some("text") => {
+                                    let t = b["text"].as_str().unwrap_or_default();
+                                    if !t.trim().is_empty() {
+                                        parts.push(json!({"text": t}));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    content => {
+                        let text = text_of(content);
+                        if !text.trim().is_empty() {
+                            parts.push(json!({"text": text}));
+                        }
+                    }
+                }
+                if !parts.is_empty() {
+                    contents.push(json!({"role": "user", "parts": parts}));
                 }
             }
         }
@@ -4002,6 +4117,7 @@ mod tests {
                 send_reasoning: false,
                 mistral: false,
                 cache_key: true,
+                drop_images: false,
                 routes: VecDeque::new(),
                 plan: false,
                 route_calls: vec![],
@@ -4085,6 +4201,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::from([("https://b.example/v1".to_string(), "k".to_string())]),
             plan: false,
             route_calls: vec![],
@@ -4142,6 +4259,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -4155,6 +4273,121 @@ session: "s".into(),
         let sent = sent.borrow();
         assert_eq!(sent.len(), 1, "one call: nothing to run");
         assert!(sent[0].get("tools").is_none() && sent[0]["reasoning_effort"] == "high");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_pasted_image_goes_in_the_apis_own_shape() {
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}});
+        let content = json!([img, {"type": "text", "text": "what is wrong in @shot.png ?"}]);
+        // Messages: the block as it came
+        assert_eq!(super::shaped_user_content(&content, Api::Messages, false), content);
+        // Chat (and Gemini's history): a data URL in image_url, the text unchanged
+        let chat = super::shaped_user_content(&content, Api::Chat, false);
+        assert_eq!(chat[0], json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,aGVsbG8="}}));
+        assert_eq!(chat[1], json!({"type": "text", "text": "what is wrong in @shot.png ?"}));
+        assert_eq!(super::shaped_user_content(&content, Api::Gemini, false), chat);
+        // Responses: input_image, and the words as input_text
+        let resp = super::shaped_user_content(&content, Api::Responses, false);
+        assert_eq!(resp[0], json!({"type": "input_image", "image_url": "data:image/png;base64,aGVsbG8="}));
+        assert_eq!(resp[1], json!({"type": "input_text", "text": "what is wrong in @shot.png ?"}));
+        // a route that takes none: the words alone
+        assert_eq!(super::shaped_user_content(&content, Api::Chat, true), json!([chat[1].clone()]));
+        // plain text stays itself everywhere
+        assert_eq!(super::shaped_user_content(&json!("hi"), Api::Chat, false), json!("hi"));
+
+        // a refusal of images reads as one, another error does not
+        for (e, yes) in [
+            ("HTTP 400: {\"error\":{\"message\":\"this model does not support images\"}}", true),
+            ("HTTP 422: invalid image_url in messages[1]", true),
+            ("multimodal input is not supported", true),
+            ("HTTP 400: vision input cannot be processed", true),
+            ("HTTP 500: internal error", false),
+            ("HTTP 402: insufficient balance", false),
+            ("the image of success is unclear", false),
+        ] {
+            assert_eq!(super::refused_images(e), yes, "{e}");
+        }
+
+        // the strip takes every API's blocks, and says whether one was there
+        let mut msgs = vec![
+            json!({"role": "user", "content": [chat[0].clone(), chat[1].clone()]}),
+            json!({"role": "user", "content": "plain"}),
+        ];
+        assert!(super::strip_images(&mut msgs));
+        assert_eq!(msgs[0]["content"], json!([chat[1].clone()]));
+        assert!(!super::strip_images(&mut msgs), "already stripped: nothing left to take out");
+
+        assert_eq!(super::data_url_parts("data:image/png;base64,XX"), Some(("image/png", "XX")));
+        assert_eq!(super::data_url_parts("https://x/y.png"), None);
+    }
+
+    #[test]
+    fn an_image_refusal_drops_the_images_and_the_call_goes_again() {
+        fn none(_: &str, _: &str, _: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
+            anyhow::bail!("no other route")
+        }
+        let dir = std::env::temp_dir().join(format!("tazuna-imagerefuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sent = Rc::new(RefCell::new(vec![]));
+        let s = sent.clone();
+        let events = Rc::new(RefCell::new(vec![]));
+        let ev = events.clone();
+        let mut l = Loop {
+            call: Box::new(move |b: &Value| {
+                s.borrow_mut().push(b.clone());
+                let has_image = b["messages"].as_array().into_iter().flatten()
+                    .any(|m| m["content"].as_array().into_iter().flatten().any(|c| c["type"] == "image_url"));
+                if has_image {
+                    anyhow::bail!("HTTP 400: {{\"error\":{{\"message\":\"this model does not support images\"}}}}")
+                }
+                Ok(json!({"choices": [{"message": {"role": "assistant", "content": "the text alone, then."}}], "usage": {}}))
+            }),
+            api: Api::Chat,
+            system: "sys".into(),
+            model: "deepseek-v4.1-flash-1017".into(),
+            effort: None,
+            price: (1e-6, 1e-7, 4e-6),
+            tools: vec![],
+            msgs: vec![json!({"role": "system", "content": "sys"})],
+            marks: vec![],
+            max_out: None,
+            saved: None,
+            server: crate::mcp::Server::new(dir.clone()),
+            hub: None,
+            session: "s".into(),
+            cost: 0.0,
+            task: (std::time::Instant::now(), 0.0),
+            queued: VecDeque::new(),
+            mode: "bypassPermissions".into(),
+            asked: 0,
+            send_reasoning: false,
+            mistral: false,
+            cache_key: true,
+            drop_images: false,
+            routes: VecDeque::new(),
+            plan: false,
+            route_calls: vec![],
+            connector: none,
+            spawn: None,
+            comp: Compaction::default(),
+            out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
+        };
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let image = json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}}, {"type": "text", "text": "what is in @shot.png ?"}]);
+        l.run(&image, false, &rx);
+        let sent = sent.borrow();
+        assert_eq!(sent.len(), 2, "the refused call, then once more without the image: {sent:?}");
+        let images_in = |b: &Value| b["messages"].as_array().into_iter().flatten()
+            .flat_map(|m| m["content"].as_array().into_iter().flatten().cloned().collect::<Vec<_>>())
+            .filter(|c| c["type"] == "image_url").count();
+        assert_eq!(images_in(&sent[0]), 1, "the first try carries the image as the API's image_url");
+        assert_eq!(sent[0]["messages"][1]["content"][0]["image_url"]["url"], "data:image/png;base64,aGVsbG8=");
+        assert_eq!(images_in(&sent[1]), 0, "the retry goes without it");
+        assert_eq!(sent[1]["messages"][1]["content"][0]["text"], "what is in @shot.png ?", "the words stay");
+        let events = events.borrow();
+        assert!(events.iter().any(|e| e["subtype"] == "images_dropped"), "told, since the model answers blind: {events:?}");
+        assert!(events.iter().any(|e| e["type"] == "result" && e["subtype"] == "success"), "the run still answers: {events:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -4196,6 +4429,7 @@ session: "s1".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -4254,6 +4488,7 @@ session: "s1".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -4323,6 +4558,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -4457,6 +4693,7 @@ session: "s".into(),
             send_reasoning: true,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -4567,6 +4804,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -4662,6 +4900,7 @@ session: "s".into(),
                 send_reasoning: false,
                 mistral: false,
                 cache_key: true,
+                drop_images: false,
                 routes: VecDeque::new(),
                 plan: false,
                 route_calls: vec![],
@@ -5435,6 +5674,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5496,6 +5736,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5618,6 +5859,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5674,6 +5916,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5758,6 +6001,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: true,
             route_calls: vec![],
@@ -5818,6 +6062,7 @@ session: "s".into(),
         send_reasoning: false,
         mistral: false,
         cache_key: true,
+        drop_images: false,
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -6097,6 +6342,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -6942,6 +7188,7 @@ session: "s".into(),
             send_reasoning: false,
             mistral: false,
             cache_key: true,
+            drop_images: false,
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
