@@ -832,7 +832,8 @@ def pi_entry(model):
     data = next(d / sub for d in Path(shutil.which("pi")).resolve().parents if (d / sub).is_dir())
     e = next(m for ms in json.loads((data / f"{f}.json").read_text()).values() for m in ms.values() if m.get("id") == mid)
     # Caffeine's router: its model's window is 262,144 tokens (a request over it is refused), not DeepSeek's million
-    lim = {"contextWindow": 262144, "maxTokens": 32768} if model == "router" else {}
+    # (pi counts tokens below the server's count and overflowed 262,144 before compacting: a margin)
+    lim = {"contextWindow": 220000, "maxTokens": 32768} if model == "router" else {}
     return {k: v for k, v in e.items() if k not in ("provider", "type", "baseUrl")} | {"id": model, "name": model} | lim
 
 
@@ -1321,9 +1322,9 @@ def run_opencode_sub(h, w, prompt, then=None):
                                         "models": {model: {"options": {"reasoningEffort": {"off": "none"}.get(effort, effort)}}}}}}
     else:  # SubRouter, or Mortera's free models (`-mfr`): an OpenAI-compatible provider under the route's id
         url = relay(base + "/v1", key)
-        cfg = {"provider": {pid: {"npm": "@ai-sdk/openai-compatible", "name": pid, "options": {"baseURL": url, "apiKey": "relay"},
+        cfg = {"provider": {pid: {"npm": "@ai-sdk/openai-compatible", "name": pid, "options": {"baseURL": url + "/v1", "apiKey": "relay"},
                                           "models": {model: {"name": model, "reasoning": True, "tool_call": True, "options": {"reasoningEffort": effort},
-                                                             **({"limit": {"context": 262144, "output": 32768}} if model == "router" else {})}}}}}
+                                                             **({"limit": {"context": 220000, "output": 32768}} if model == "router" else {})}}}}}
     # its data (the session database) in a sealed folder of the run's own: the jail closes OpenCode's usual one, where other
     # runs' sessions live, and the standalone server would not start without it
     data = Path(tempfile.mkdtemp(prefix="rw-opencode-"))
