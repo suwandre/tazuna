@@ -1125,13 +1125,28 @@ impl Live {
     /// built-in ones. Without them the window's menu held only /create and /agent before a first turn (the user,
     /// 2026-11-20).
     pub fn commands(&self, session: &[String]) -> Vec<String> {
+        let installed = crate::accounts::claude_installed();
+        let kept = if self.provider.is_none() && installed && session.iter().all(|c| crate::session::OWN_COMMANDS.contains(&c.as_str()) || c == "compact") {
+            crate::labels::dir().ok().and_then(|d| claude_commands(&d.join(CLAUDE_COMMANDS), &self.cwd.to_string_lossy()))
+        } else {
+            None
+        };
+        self.merged_commands(session, installed, kept)
+    }
+
+    /// `commands` with the machine's part in hand (whether the claude CLI is there, what the folder's file holds): a test
+    /// says both instead of reading the user's own data directory, whose content follows the folders and the CLI's
+    /// version of the machine it runs on (2026-12-02).
+    fn merged_commands(&self, session: &[String], installed: bool, kept: Option<Vec<String>>) -> Vec<String> {
         // on another provider tazuna's own only: claude's list stayed after a switch until the own loop's first init (skills
         // under "Claude" on GLM, design review 14); /compact is the own loop's too (2026-11-27)
         let mut all: Vec<String> = session.iter().filter(|c| self.provider.is_none() || crate::session::OWN_COMMANDS.contains(&c.as_str()) || *c == "compact").cloned().collect();
         // (not without the claude CLI: nothing of Claude's runs then, design review 14)
         // (the own loop's init lists /compact: still tazuna's own list, so Claude's saved ones come after a switch to it)
-        if self.provider.is_none() && crate::accounts::claude_installed() && session.iter().all(|c| crate::session::OWN_COMMANDS.contains(&c.as_str()) || c == "compact") {
-            let kept = crate::labels::dir().ok().and_then(|d| claude_commands(&d.join(CLAUDE_COMMANDS), &self.cwd.to_string_lossy()));
+        if self.provider.is_none() && installed && session.iter().all(|c| crate::session::OWN_COMMANDS.contains(&c.as_str()) || c == "compact") {
+            // a saved list of /compact alone is the own loop's init written over claude's by error (2026-11-27 to
+            // 0.1.257): absent instead, so the common built-ins stand in until a claude init writes the folder's
+            let kept = kept.filter(|c| !(c.len() == 1 && c[0] == "compact"));
             all.extend(kept.unwrap_or_else(|| crate::editor::CLAUDE_COMMON.map(String::from).to_vec()));
         }
         all.sort();
@@ -2004,10 +2019,11 @@ impl Live {
                         self.claude_version = e["claude_code_version"].as_str().map(String::from);
                         self.cancel_queued = e["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "interrupt_cancel_queued_v1"));
                         if self.mode != "headless" {
-                            // claude's commands and skills here, for the menu of the next conversation in this folder
-                            // before its first turn (the own loop's list is empty: nothing to keep)
+                            // claude's commands and skills here, for the menu of the next conversation in this folder before
+                            // its first turn. Only where claude runs its own commands: the own loop's init lists /compact
+                            // alone since it compacts (2026-11-27), and saving it erased the folder's claude list (2026-12-02)
                             let cmds: Vec<String> = e["slash_commands"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
-                            if !cmds.is_empty() && let Ok(d) = crate::labels::dir() {
+                            if self.claude_commands() && !cmds.is_empty() && let Ok(d) = crate::labels::dir() {
                                 save_claude_commands(&d.join(CLAUDE_COMMANDS), &self.cwd.to_string_lossy(), &cmds);
                             }
                             let state = crate::labels::dir().map(|d| d.join("claude-version")).unwrap_or_default();
@@ -3430,13 +3446,17 @@ mod tests {
     fn claudes_commands_come_before_its_first_turn_on_claude_only() {
         let mut live = Live::new("", "").unwrap();
         let own: Vec<String> = crate::session::OWN_COMMANDS.map(String::from).to_vec();
-        // on Claude before its init: claude's too (kept or common ones), "compact" among them either way
-        assert!(live.commands(&own).len() > own.len());
+        let sorted = { let mut o = own.clone(); o.sort(); o };
+        // on Claude before its init: claude's too — the folder's saved ones where there are any, else its common built-in
+        // ones ("compact" among them either way). The machine's parts are the test's own: the user's data directory holds
+        // whatever the machine's folders and CLI version left there, and a saved list need not grow the menu at all
+        let kept = Some(vec!["my-skill".to_string(), "compact".to_string()]);
+        assert!(live.merged_commands(&own, true, kept.clone()).len() > own.len());
+        assert!(live.merged_commands(&own, true, None).len() > own.len());
         // once claude listed its own, the session's list stands
         let listed = [own.clone(), vec!["my-skill".to_string()]].concat();
-        assert_eq!(live.commands(&listed).len(), listed.len());
-        // another provider: claude's commands do not run there; nor without the claude CLI
-        let sorted = { let mut o = own.clone(); o.sort(); o };
+        assert_eq!(live.merged_commands(&listed, true, kept.clone()).len(), listed.len());
+        // another provider: claude's commands do not run there; nor without the claude CLI (both through `commands` itself)
         crate::accounts::NO_CLAUDE.set(true);
         assert_eq!(live.commands(&own), sorted);
         crate::accounts::NO_CLAUDE.set(false);
@@ -3449,9 +3469,32 @@ mod tests {
         assert!(live.commands(&engine).contains(&"compact".to_string()));
         // back on Claude before its init, the own loop's list still in the session: Claude's saved or common ones come too
         live.provider = None;
-        assert!(live.commands(&engine).len() > engine.len(), "{:?}", live.commands(&engine));
+        assert!(live.merged_commands(&engine, true, kept.clone()).len() > engine.len());
+        assert!(live.merged_commands(&engine, true, None).len() > engine.len());
+        // a saved list of compact alone is an own-loop init written over the folder's by error: absent, so the common ones stand in
+        assert_eq!(live.merged_commands(&engine, true, Some(vec!["compact".to_string()])), live.merged_commands(&engine, true, None));
+        assert!(live.merged_commands(&engine, true, Some(vec!["compact".to_string()])).len() > engine.len());
         live.provider = Some(("https://api.example".into(), "KEY".into()));
         assert!(live.commands(&[listed, vec!["compact".to_string()]].concat()).iter().all(|c| c != "my-skill"));
+    }
+
+    #[test]
+    fn only_a_claude_that_runs_its_own_commands_may_save_them() {
+        // the init handler saves the folder's slash commands only under this guard: the own loop's init lists /compact
+        // alone since it compacts (2026-11-27), and saving it erased the folder's claude commands (2026-12-02); a lean
+        // profile's claude runs with its slash commands off, so its init is not the folder's list either
+        let mut live = Live::new("", "").unwrap();
+        for p in [Profile::Repo, Profile::RepoLean] {
+            live.profile = p;
+            assert!(live.claude_commands(), "{p:?}");
+        }
+        for p in [Profile::Lean, Profile::Chat] {
+            live.profile = p;
+            assert!(!live.claude_commands(), "{p:?}");
+        }
+        live.profile = Profile::Repo;
+        live.provider = Some(("https://api.example".into(), "KEY".into()));
+        assert!(!live.claude_commands(), "the own loop, whatever its profile");
     }
 
     #[test]
