@@ -16,8 +16,11 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.261 (2026-12-02): Devin free-model limits waited out, keep-alive stalls retried headless
 
+- A Devin free model's rate limit is waited out as its refusal says ("Your limit will reset in 2 minutes", SWE-2.1:
+  1 to 6 minutes), then the run goes on, up to six times; before, the run ended there (a benchmark ran it again from the
+  start 15 minutes later, 15 times in one round, 2026-12-02).
 - A headless run keeps trying after a provider sends only keep-alive pings for the stall limit (TAZUNA_STALL_SECS,
   5 minutes), as it does after a timeout; someone at the screen is still told at once. Mortera's free DeepSeek held a
   benchmark call on pings for 300 s while its 15-a-minute queue drained, and the run ended (2026-12-02).

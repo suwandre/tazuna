@@ -2097,7 +2097,7 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
     let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     Box::new(move |body: &Value| {
         const TRIES: [u64; 11] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120];
-        let (mut stale, mut new_jwt, mut i, mut rate) = (None::<String>, false, 0, RateWaits::default());
+        let (mut stale, mut new_jwt, mut i, mut rate, mut free_waits) = (None::<String>, false, 0, RateWaits::default(), 0);
         loop {
             if stop_pending() {
                 bail!("stopped");
@@ -2144,6 +2144,14 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
             }
             if crate::devin::unauthenticated(&t) && stale.is_none() {
                 stale = Some(key);
+                continue;
+            }
+            // a free model's rate limit says when it lifts: wait that long and go on (the run ended there and a benchmark ran it
+            // again from the start 15 minutes later, 15 times in one round, 2026-12-02), a few times at most
+            if let Some(mins) = crate::devin::free_limit_reset(&t).filter(|_| free_waits < 6) {
+                free_waits += 1;
+                UNCOUNTED.set(UNCOUNTED.get() + 1);
+                retry(&t, Duration::from_secs(mins * 60 + 5));
                 continue;
             }
             // a rate limit waits on its own ladder (its Retry-After does not reach here)

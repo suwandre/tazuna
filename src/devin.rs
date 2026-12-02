@@ -578,6 +578,17 @@ pub fn unauthenticated(t: &str) -> bool {
 
 /// A failure a wait may mend: the network, the server busy or failing (Connect's unavailable, internal, unknown,
 /// deadline_exceeded; HTTP 429 and 5xx).
+/// Minutes until a free model's rate limit lets calls through again, as Devin's refusal says it ("resource_exhausted:
+/// Reached free model rate limit. Please switch to a different model. Your limit will reset in 2 minutes (at 14:01 UTC).",
+/// SWE-2.1 on 2026-12-02: 1 to 6 minutes); None for any other refusal.
+pub fn free_limit_reset(t: &str) -> Option<u64> {
+    if !t.contains("resource_exhausted") || !t.contains("free model rate limit") {
+        return None;
+    }
+    let n: u64 = t.split("reset in ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+    Some(n.clamp(1, 15))
+}
+
 pub fn passing(e: &anyhow::Error) -> bool {
     if e.downcast_ref::<ureq::Error>().is_some() || e.downcast_ref::<std::io::Error>().is_some() {
         return true;
@@ -703,6 +714,16 @@ pub fn read_reply(mut r: impl Read, history: usize, out: &mut dyn FnMut(&'static
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_free_models_rate_limit_says_when_it_lifts() {
+        let t = "Devin: resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 2 minutes (at 14:01 UTC).";
+        assert_eq!(super::free_limit_reset(t), Some(2));
+        assert_eq!(super::free_limit_reset(&t.replace("2 minutes", "1 minute")), Some(1));
+        assert_eq!(super::free_limit_reset(&t.replace("2 minutes", "45 minutes")), Some(15), "never more than 15");
+        assert_eq!(super::free_limit_reset("Devin: resource_exhausted: monthly quota used up"), None, "a used-up quota is not waited out");
+        assert_eq!(super::free_limit_reset("Devin: unavailable: busy"), None);
+    }
+
     use super::*;
     use crate::oauth::tests::stand_in_bytes;
 
