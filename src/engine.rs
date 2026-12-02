@@ -238,8 +238,9 @@ fn api_for(url: &str) -> Option<Api> {
     }
 }
 
-/// The own loop's tools in permission mode `mode` (before the user's MCP servers).
-fn tool_list(mode: &str) -> Vec<Value> {
+/// The own loop's tools in permission mode `mode` (before the user's MCP servers); `web`: fetch, and a hand-off turn's
+/// search (left out under TAZUNA_NO_WEB: DeepSeek tried to fetch upstream fixes 34 times in 36 bench runs, 2026-12-01).
+fn tool_list(mode: &str, web: bool) -> Vec<Value> {
     let tools = crate::mcp::tools();
     // TAZUNA_SEARCH_TOOLS (`--search-tools`): grep and glob as tools of their own, as DeepSeek's own harness has: there
     // DeepSeek searched and read through them and ran bash 6 times a task; in the own loop it grepped, cat-ed and sed-ed
@@ -260,11 +261,13 @@ fn tool_list(mode: &str) -> Vec<Value> {
         }
     }
     // the web as a tool of its own (the model in bash knew curl but in another turn said it had no web access)
-    let f = crate::mcp::fetch_tool();
-    fns.push(json!({"type": "function", "function": {"name": f["name"], "description": f["description"], "parameters": f["inputSchema"]}}));
+    if web {
+        let f = crate::mcp::fetch_tool();
+        fns.push(json!({"type": "function", "function": {"name": f["name"], "description": f["description"], "parameters": f["inputSchema"]}}));
+    }
     // a turn a chat handed to the agent (live.rs hand_off) looks things up: a web search too, there only (it runs without a
     // question there, like fetch, and sends only the query). TAZUNA_NO_SEARCH leaves it out (fetch alone, for measuring)
-    if mode == "handoff" && std::env::var_os("TAZUNA_NO_SEARCH").is_none() {
+    if web && mode == "handoff" && std::env::var_os("TAZUNA_NO_SEARCH").is_none() {
         fns.push(crate::mcpc::search_tool());
     }
     if std::env::var_os("TAZUNA_SUBAGENTS").is_some() && mode != "handoff" {
@@ -409,7 +412,7 @@ pub fn serve(args: &[String]) -> Result<()> {
     // the setting's share in a conversation; a headless task keeps the default, as claude's do (live.rs autocompact_env)
     let usable = usable_window(window, api, CHAT_MAX_OUT.get().copied());
     let compact_at = compact_at(usable, if headless() { None } else { crate::live::autocompact() }, std::env::var("TAZUNA_COMPACT_AT_TOKENS").ok().as_deref());
-    let mut fns = tool_list(&mode);
+    let mut fns = tool_list(&mode, std::env::var_os("TAZUNA_NO_WEB").is_none());
     // the user's MCP servers (`/mcp on`, 0.1.80): one tool for all of them, the same all session
     let hub = std::env::var_os("TAZUNA_MCP").is_some().then(crate::mcpc::Hub::connect);
     fns.extend(hub.as_ref().and_then(|h| h.tool()));
@@ -5833,15 +5836,26 @@ session: "s".into(),
     }
 
     #[test]
+    fn no_web_tool_is_offered_under_no_web() {
+        let names = |mode: &str, web: bool| super::tool_list(mode, web).iter().map(|t| t["function"]["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+        assert!(names("bypassPermissions", true).contains(&"fetch".into()) && names("handoff", true).contains(&"search".into()));
+        for mode in ["bypassPermissions", "default", "explore", "handoff"] {
+            let off = names(mode, false);
+            assert!(!off.iter().any(|n| n == "fetch" || n == "search"), "{mode}: {off:?}");
+            assert_eq!(off, names(mode, true).into_iter().filter(|n| n != "fetch" && n != "search").collect::<Vec<_>>(), "{mode}: the rest as before");
+        }
+    }
+
+    #[test]
     fn web_search_is_offered_in_a_hand_off_turn_only_and_runs_there_without_asking() {
         let name = |t: &Value| t["function"]["name"].as_str().unwrap_or_default().to_string();
-        let coding = super::tool_list("bypassPermissions");
+        let coding = super::tool_list("bypassPermissions", true);
         for mode in ["default", "acceptEdits", "plan", "explore"] {
-            assert_eq!(super::tool_list(mode), coding, "{mode}: the same tools in every other mode");
+            assert_eq!(super::tool_list(mode, true), coding, "{mode}: the same tools in every other mode");
         }
         assert!(!coding.iter().any(|t| name(t) == "search"), "coding turns: no search");
         assert!(!crate::mcp::tools().as_array().unwrap().iter().any(|t| t["name"] == "search"), "the claude path's lean tools: none either");
-        let handoff = super::tool_list("handoff");
+        let handoff = super::tool_list("handoff", true);
         assert_eq!(handoff[..coding.len()], coding[..], "the hand-off turn: the same tools first, byte for byte");
         assert_eq!(handoff[coding.len()..], [crate::mcpc::search_tool()]);
         assert!(crate::mcpc::search_tool().to_string().len() / 4 < 60, "a short definition");
@@ -6757,7 +6771,7 @@ session: "s".into(),
             json!({"choices": [{"message": {"content": null, "tool_calls": tool_calls}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}),
             json!({"choices": [{"message": {"content": "done"}}], "usage": {"prompt_tokens": 2000, "completion_tokens": 10, "prompt_tokens_details": {"cached_tokens": 1000}}}),
         ]));
-        let mut tools = tool_list(mode);
+        let mut tools = tool_list(mode, true);
         if offered {
             tools.push(agent_tool());
         }
@@ -6900,7 +6914,7 @@ session: "s".into(),
 
     #[test]
     fn the_agent_tool_is_off_unless_turned_on() {
-        assert!(!tool_list("bypassPermissions").iter().any(|t| t["function"]["name"] == "agent"), "TAZUNA_SUBAGENTS unset: no agent tool");
+        assert!(!tool_list("bypassPermissions", true).iter().any(|t| t["function"]["name"] == "agent"), "TAZUNA_SUBAGENTS unset: no agent tool");
         // not offered: a call to it reaches no subagent
         let dir = std::env::temp_dir().join(format!("tazuna-agents-off-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
