@@ -26,7 +26,8 @@ pub struct Outcome {
     pub timed_out: bool,
     /// The command itself could not run: the shell found no such program (exit 127 and its words name the command's own
     /// program, see `own_program_missing`). No result, so no fix round and no hand-over: a machine without `cargo` on its
-    /// PATH read as "tests failed", and the task went to the stronger model (design review 11).
+    /// PATH read as "tests failed", and the task went to the stronger model (design review 11). Or the environment failed
+    /// before any test ran (`environment_failed`: no build cache, a full disk).
     pub cannot_run: bool,
     pub code: Option<i32>,
     pub secs: f64,
@@ -272,8 +273,23 @@ fn run_for(cwd: &Path, cmd: &str, limit: Duration) -> Outcome {
     let (code, output, secs) = run_limited(cwd, cmd, limit);
     let no_tests = code == Some(5) && (cmd.contains("pytest") || cmd.contains("unittest"));
     let timed_out = code.is_none() && secs >= limit.as_secs_f64();
-    let cannot_run = code == Some(127) && own_program_missing(cmd, &output);
-    Outcome { cmd: cmd.into(), ok: code == Some(0), no_tests, timed_out, cannot_run, code, secs, failed: go_failures(&output), preexisting: vec![], output: trim(&output) }
+    let failed = go_failures(&output);
+    let cannot_run = code == Some(127) && own_program_missing(cmd, &output)
+        || code.is_some_and(|c| c != 0) && failed.iter().all(|t| t == "(build)") && environment_failed(&output);
+    Outcome { cmd: cmd.into(), ok: code == Some(0), no_tests, timed_out, cannot_run, code, secs, failed, preexisting: vec![], output: trim(&output) }
+}
+
+/// Whether a failed run's output says the machine failed, not the code: Go could not set up its build or module cache or
+/// find its GOROOT, or the disk is full. Two runs of round cf (2026-12-02) lost 190-470 s each when the end-of-run check
+/// failed in 0.1 s with `failed to initialize build cache at /tmp/gocache-…`: sent back as a fix round, the model spent
+/// ~30 calls probing mounts and processes. A run that names failing tests (`--- FAIL`) ran them: those are failures.
+// ponytail: phrases, Go's and the OS's; other runners' setup failures stay fix rounds until one shows up
+fn environment_failed(output: &str) -> bool {
+    output.lines().map(str::to_lowercase).any(|l| {
+        ["failed to initialize build cache", "gocache is not defined", "cannot find goroot", "module cache not found", "no space left on device"]
+            .iter().any(|p| l.contains(p))
+            || l.contains("permission denied") && ["go-build", "build cache", "gocache"].iter().any(|p| l.contains(p))
+    })
 }
 
 /// Whether a shell's exit 127 says that the command's own program is not on this machine: its output names the first word
@@ -846,6 +862,36 @@ mod tests {
         assert!(!own_program_missing("npm test", "\n> test\n> vitest run\n\nsh: vitest: command not found\n"));
         assert!(!own_program_missing("go test ./a/", "scripts/gen.sh: line 3: ./bin/go: not found\n"));
         assert!(!own_program_missing("./scripts/test.sh", "./scripts/test.sh: line 3: ./target/debug/oldname: No such file or directory\n"));
+    }
+
+    #[test]
+    fn a_broken_environment_is_no_result_not_a_failure() {
+        let broken = [
+            "go: failed to initialize build cache at /tmp/gocache-ab12: mkdir /tmp/gocache-ab12: read-only file system\n",
+            "build cache is required, but could not be located: GOCACHE is not defined and neither $XDG_CACHE_HOME nor $HOME are defined\n",
+            "go: cannot find GOROOT directory: /usr/local/go\n",
+            "go: module cache not found: neither GOMODCACHE nor GOPATH is set\n",
+            "# example.com/a\nmkdir /tmp/go-build123/b001: no space left on device\nFAIL\texample.com/a [build failed]\n",
+            "open /root/.cache/go-build/ab/ab12-d: permission denied\nFAIL\texample.com/a [setup failed]\n",
+            "error: failed to write target/debug/deps/x.d: No space left on device (os error 28)\n",
+        ];
+        for out in broken {
+            assert!(environment_failed(out), "{out}");
+            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5));
+            assert!(o.cannot_run && !o.ok, "no fix round: {out}");
+        }
+        // the code's failures stay failures
+        let real = [
+            "--- FAIL: TestParse (0.00s)\n    parse_test.go:12: got 1, want 2\nFAIL\nFAIL\texample.com/a\t0.01s\n",
+            "# example.com/a\n./a.go:3:2: undefined: Foo\nFAIL\texample.com/a [build failed]\n",
+            "--- FAIL: TestWrite (0.00s)\n    w_test.go:9: write: no space left on device\nFAIL\n",
+            "--- FAIL: TestOpen (0.00s)\n    open /etc/shadow: permission denied\nFAIL\n",
+        ];
+        for out in real {
+            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5));
+            assert!(!o.cannot_run && !o.ok, "a failure to fix: {out}");
+        }
+        assert!(!run_for(Path::new("."), "echo 'no space left on device'", Duration::from_secs(5)).cannot_run, "a pass is a pass");
     }
 
     #[test]

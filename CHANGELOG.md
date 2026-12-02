@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- Opt-in, not measured yet: `TAZUNA_REASONING_AS_TEXT=1` puts each earlier step's reasoning into that message's content
+  as `<think>…</think>` before its text, on Chat Completions routes that get no reasoning field back (the history keeps
+  it as before; the same history gives the same bytes, so caches hold; no kept-reasoning note then, and the plan rule
+  says the reasoning is kept). For routes that strip the fields: Caffeine's router dropped `reasoning_content`,
+  `reasoning` and `reasoning_details` (prompt_tokens the same with and without) but counted the same text in the content.
+  In round cf (router, tazuna 0.1.260 against OMP and OpenCode) tazuna won on quality (Opus judge 7.17 against 6.33 and
+  6.04) but took ~1.7x the time: its model re-derived its analysis each step, 2,695 thinking characters a call against
+  OMP's 1,488 and 791 output tokens a call against 561-635. OMP's input grew ~0.25 tokens per character of earlier
+  thinking, tazuna's 0.017 (only its note for steps over 4,000 characters).
+- The end-of-run test check reads a broken environment as "could not run the tests", not as failures to fix: Go's
+  `failed to initialize build cache`, `GOCACHE is not defined`, `cannot find GOROOT`, `module cache not found`, a
+  permission denied on the build cache, `no space left on device`, when no test is named failing. Two runs of round cf
+  lost 190-470 s each to a check that failed in 0.1 s on the build cache: sent back as a fix round, the model spent ~30
+  calls probing mounts and processes.
+
 ## 0.1.262 (2026-12-02): pasted images reach the model on the own loop
 
 - A pasted or dragged-in image (or `@shot.png`) reaches the model on the own loop, in each API's shape: Messages as it

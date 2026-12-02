@@ -1066,9 +1066,11 @@ fn reasoning_back(url: &str, model: &str) -> bool {
 }
 
 /// Whether the model's earlier reasoning goes back on this route and reaches the model: Mistral's API alone so far
-/// (`mistral_blocks`; on SubRouter only some upstreams pass it on). The own loop's plan rule says so there (live.rs).
+/// (`mistral_blocks`; on SubRouter only some upstreams pass it on), and wherever it goes back as text instead
+/// (`reasoning_as_text`). The own loop's plan rule says so there (live.rs).
 pub(crate) fn reasoning_reaches_model(url: &str, model: &str) -> bool {
-    host(url) == "api.mistral.ai" && reasoning_back(url, model)
+    let back = reasoning_back(url, model);
+    reasoning_seen(back, host(url) == "api.mistral.ai", reasoning_as_text())
 }
 
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
@@ -1100,6 +1102,63 @@ fn kept_reasoning(r: &str) -> Option<String> {
     }
     let start = r.char_indices().rev().nth(TAIL - 1).map_or(0, |(i, _)| i);
     Some(format!("[the end of my reasoning at this step, kept as a note]\n...{}\n[end of note]\n\n", r[start..].trim()))
+}
+
+/// TAZUNA_REASONING_AS_TEXT (2026-12-02, opt-in, not measured yet): on a route that gets no reasoning field back, each
+/// earlier step's reasoning goes in its message's content as `<think>…</think>` before its text (`think_text`). For routes
+/// that strip the reasoning fields: Caffeine's router dropped `reasoning_content`, `reasoning` and `reasoning_details`
+/// (prompt_tokens the same with and without) but counted the same text in the content. Without it its model re-derived
+/// its analysis at every step in round cf (2,695 thinking characters a call against OMP's 1,488, 791 output tokens a call
+/// against 561-635, ~1.7x the time); OMP's input grew ~0.25 tokens per character of earlier thinking, tazuna's 0.017.
+fn reasoning_as_text() -> bool {
+    std::env::var_os("TAZUNA_REASONING_AS_TEXT").is_some()
+}
+
+/// Whether a step's reasoning goes back in a form that reaches the model, so a `kept_reasoning` note would say it twice:
+/// as Mistral's thinking blocks, or as text (`reasoning_as_text`) where no field goes back.
+fn reasoning_seen(send: bool, mistral: bool, as_text: bool) -> bool {
+    if send { mistral } else { as_text }
+}
+
+/// The history for Chat Completions: assistant turns without their `reasoning_content` (0.1.0), or with it when a
+/// provider demands it or with TAZUNA_SEND_REASONING; with `as_text` and no field going back, in the content instead.
+fn chat_history(msgs: &[Value], send: bool, mistral: bool, as_text: bool) -> Value {
+    // every assistant turn carries the field then, empty where the model gave no reasoning: SubRouter's DeepSeek refused
+    // a history where some turns lacked it ("Return reasoning_content from every previous assistant message when
+    // using tools", 2026-11-13; every run of a round ended on it at about 25 turns)
+    if send && mistral {
+        return json!(msgs.iter().map(mistral_blocks).collect::<Vec<_>>());
+    }
+    if send {
+        return json!(msgs.iter().map(|m| if m["role"] == "assistant" && m.get("reasoning_content").is_none() {
+            let mut m = m.clone();
+            m["reasoning_content"] = json!("");
+            m
+        } else {
+            m.clone()
+        }).collect::<Vec<_>>());
+    }
+    json!(msgs.iter().map(|m| match m.get("reasoning_content") {
+        Some(_) if as_text => think_text(m),
+        Some(_) => {
+            let mut m = m.clone();
+            m.as_object_mut().expect("a message is an object").remove("reasoning_content");
+            m
+        }
+        None => m.clone(),
+    }).collect::<Vec<_>>())
+}
+
+/// An assistant turn with its reasoning moved into its text, `<think>REASONING</think>` before the text: the same message
+/// gives the same bytes on every call, so the provider's cache holds. Empty reasoning adds nothing.
+fn think_text(m: &Value) -> Value {
+    let mut m = m.clone();
+    let r = m.as_object_mut().and_then(|o| o.remove("reasoning_content"));
+    if let Some(r) = r.as_ref().and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        let text = m["content"].as_str().unwrap_or_default();
+        m["content"] = json!(format!("<think>{r}</think>{}{text}", if text.is_empty() { "" } else { "\n\n" }));
+    }
+    m
 }
 
 fn headless() -> bool {
@@ -1145,32 +1204,9 @@ impl Loop {
         false
     }
 
-    /// The history for Chat Completions: assistant turns without their `reasoning_content` (0.1.0), or with it when a
-    /// provider demands it or with TAZUNA_SEND_REASONING.
+    /// The history for Chat Completions (`chat_history`).
     fn chat_messages(&self) -> Value {
-        // every assistant turn carries the field then, empty where the model gave no reasoning: SubRouter's DeepSeek refused
-        // a history where some turns lacked it ("Return reasoning_content from every previous assistant message when
-        // using tools", 2026-11-13; every run of a round ended on it at about 25 turns)
-        if self.send_reasoning && self.mistral {
-            return json!(self.msgs.iter().map(mistral_blocks).collect::<Vec<_>>());
-        }
-        if self.send_reasoning {
-            return json!(self.msgs.iter().map(|m| if m["role"] == "assistant" && m.get("reasoning_content").is_none() {
-                let mut m = m.clone();
-                m["reasoning_content"] = json!("");
-                m
-            } else {
-                m.clone()
-            }).collect::<Vec<_>>());
-        }
-        json!(self.msgs.iter().map(|m| match m.get("reasoning_content") {
-            Some(_) => {
-                let mut m = m.clone();
-                m.as_object_mut().expect("a message is an object").remove("reasoning_content");
-                m
-            }
-            None => m.clone(),
-        }).collect::<Vec<_>>())
+        chat_history(&self.msgs, self.send_reasoning, self.mistral, reasoning_as_text())
     }
 
     /// The history after a run, for `--resume` (the system prompt is rebuilt at start, so a Chat history leaves it out).
@@ -1872,8 +1908,8 @@ impl Loop {
                         // no note where the reasoning itself goes back and reaches the model (`chat_messages`): on Mistral
                         // its tail went twice, 16-20k characters a run, 3-4% of input (2026-12-02; Mistral counts every
                         // earlier thinking block in the prompt). Elsewhere the note stays: on SubRouter only some upstreams
-                        // pass the reasoning on
-                        let back = self.send_reasoning && self.api == Api::Chat && self.mistral;
+                        // pass the reasoning on. Nor where it goes back as text (`reasoning_as_text`)
+                        let back = self.api == Api::Chat && reasoning_seen(self.send_reasoning, self.mistral, reasoning_as_text());
                         if let Some(note) = kept_reasoning(r).filter(|_| !back) {
                             keep["content"] = json!(format!("{note}{text}"));
                         }
@@ -4606,6 +4642,43 @@ session: "s".into(),
         let plain = json!({"role": "assistant", "content": "no reasoning", "reasoning_content": ""});
         assert_eq!(mistral_blocks(&plain), json!({"role": "assistant", "content": "no reasoning"}), "an empty one is dropped, the text stays a string");
         assert_eq!(mistral_blocks(&json!({"role": "tool", "content": "x"})), json!({"role": "tool", "content": "x"}));
+    }
+
+    #[test]
+    fn reasoning_as_text_goes_in_the_content_only_where_no_field_goes_back() {
+        use super::{chat_history, reasoning_seen};
+        let call = json!([{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]);
+        let msgs = vec![
+            json!({"role": "system", "content": "sys"}),
+            json!({"role": "user", "content": "fix it"}),
+            json!({"role": "assistant", "content": "", "reasoning_content": "plan: read a", "tool_calls": call}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "a"}),
+            json!({"role": "assistant", "content": "done", "reasoning_content": "checked"}),
+            json!({"role": "assistant", "content": "plain", "reasoning_content": ""}),
+        ];
+        let bytes = |v: Value| serde_json::to_string(&v).unwrap();
+        // off: the field leaves, nothing else changes
+        let off = chat_history(&msgs, false, false, false);
+        assert_eq!(off[2], json!({"role": "assistant", "content": "", "tool_calls": call}));
+        assert_eq!(off[4], json!({"role": "assistant", "content": "done"}));
+        // on: the reasoning before the text, the field gone, empty reasoning adds nothing, other messages as they were
+        let on = chat_history(&msgs, false, false, true);
+        assert_eq!(on[2], json!({"role": "assistant", "content": "<think>plan: read a</think>", "tool_calls": call}));
+        assert_eq!(on[4], json!({"role": "assistant", "content": "<think>checked</think>\n\ndone"}));
+        assert_eq!(on[5], off[5]);
+        assert_eq!((&on[0], &on[1], &on[3]), (&off[0], &off[1], &off[3]));
+        // byte-stable: the same history twice, and the earlier messages unchanged when the history grows
+        assert_eq!(bytes(on.clone()), bytes(chat_history(&msgs, false, false, true)));
+        let mut longer = msgs.clone();
+        longer.push(json!({"role": "user", "content": "more"}));
+        assert_eq!(chat_history(&longer, false, false, true).as_array().unwrap()[..msgs.len()], on.as_array().unwrap()[..]);
+        // where the field goes back (SubRouter's DeepSeek, Mistral's blocks), the flag changes nothing
+        for mistral in [false, true] {
+            assert_eq!(bytes(chat_history(&msgs, true, mistral, true)), bytes(chat_history(&msgs, true, mistral, false)));
+        }
+        // the kept-reasoning note is left out where the reasoning reaches the model: on Mistral, and as text
+        assert!(reasoning_seen(false, false, true) && reasoning_seen(true, true, false));
+        assert!(!reasoning_seen(false, false, false) && !reasoning_seen(true, false, true), "SubRouter keeps its note");
     }
 
     #[test]
