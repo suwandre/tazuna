@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.262 (2026-12-02): pasted images reach the model on the own loop
+
+- A pasted or dragged-in image (or `@shot.png`) reaches the model on the own loop, in each API's shape: Messages as it
+  comes, a data URL in `image_url` for Chat Completions, `inlineData` for Gemini, `input_image` for Responses. Before,
+  the own loop flattened the message to its words, so the model saw only the file's path. A route that refuses images
+  costs one call: they leave the history for the session and a notice says the model answers blind. Live: Mortera's
+  free Nemotron 3.5 Super VL named a red test image with tazuna's tools in the request. Mistral Small with tools in a
+  request says it cannot see images even when called directly (its quirk, not the request's shape). Devin's wire
+  sends a message's words only, as before.
+
 ## 0.1.261 (2026-12-02): Devin free-model limits waited out, keep-alive stalls retried headless
 
 - A Devin free model's rate limit is waited out as its refusal says ("Your limit will reset in 2 minutes", SWE-2.1:
