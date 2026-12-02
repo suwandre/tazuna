@@ -1829,7 +1829,10 @@ impl Loop {
                     if let Some(r) = m["reasoning_content"].as_str().or(m["reasoning"].as_str()).or(Some(thinking.as_str())).filter(|r| !r.is_empty()) {
                         keep["reasoning_content"] = json!(r);
                         thought = r.to_string();
-                        if let Some(note) = kept_reasoning(r) {
+                        // no note where the reasoning itself goes back (`chat_messages`): on Mistral its tail went twice,
+                        // 16-20k characters a run, 3-4% of input (2026-12-02)
+                        let back = self.send_reasoning && self.api == Api::Chat;
+                        if let Some(note) = kept_reasoning(r).filter(|_| !back) {
                             keep["content"] = json!(format!("{note}{text}"));
                         }
                     }
@@ -4270,6 +4273,30 @@ session: "s".into(),
         let long = format!("{}PLAN: add Token.IsBlockOpen and use it in parse.go", "é".repeat(5000));
         let note = kept_reasoning(&long).unwrap();
         assert!(note.contains("PLAN: add Token.IsBlockOpen") && note.chars().count() < 2700, "the end, bounded, cut on a char boundary");
+    }
+
+    #[test]
+    fn the_reasoning_note_is_kept_only_where_the_reasoning_does_not_go_back() {
+        let dir = std::env::temp_dir().join(format!("tazuna-note-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = format!("{}PLAN: fix parse.go", "x".repeat(5000));
+        for (back, mistral) in [(false, false), (true, false), (true, true)] {
+            let mut l = asking_loop("bypassPermissions", &dir, Rc::new(RefCell::new(vec![])), None);
+            let reply = json!({"choices": [{"message": {"content": "done", "reasoning_content": long}}], "usage": {}});
+            l.call = Box::new(move |_: &Value| Ok(reply.clone()));
+            (l.send_reasoning, l.mistral) = (back, mistral);
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("task"), false, &rx);
+            let kept = l.msgs.iter().find(|m| m["role"] == "assistant").unwrap();
+            assert_eq!(kept["reasoning_content"], long.as_str(), "the reasoning itself is kept either way");
+            let content = kept["content"].as_str().unwrap();
+            if back {
+                assert_eq!(content, "done", "sent back (mistral {mistral}): no copy of its tail as text");
+            } else {
+                assert!(content.starts_with("[the end of my reasoning") && content.contains("PLAN: fix parse.go") && content.ends_with("done"), "dropped: the note stays");
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
