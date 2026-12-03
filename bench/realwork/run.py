@@ -788,7 +788,7 @@ def parse_pi_events(stdout, stderr, rc):
 
 
 # pi's own catalog entry for each SubRouter model: (catalog file, id there)
-PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "nemotron-3-ultra-550b-a55b": ("deepseek", "deepseek-flash"), "hy4-flash": ("deepseek", "deepseek-flash"), "gpt-oss-120b": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
+PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "nemotron-3-ultra-550b-a55b": ("deepseek", "deepseek-flash"), "hy4-flash": ("deepseek", "deepseek-flash"), "gpt-oss-120b": ("deepseek", "deepseek-flash"), "mortera-cloud": ("deepseek", "deepseek-flash"), "mortera-cloud-fast": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
               "glm-5.3": ("zai", "glm-5.3"), "minimax-m3.1-flash": ("minimax", "MiniMax-M3.1-Flash"),
               "gpt-6-astra": ("openai", "gpt-6-astra")}
 
