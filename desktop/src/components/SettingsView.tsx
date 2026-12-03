@@ -322,8 +322,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
               </Row>}
               {/* the own loop: where a provider strips the reasoning sent back as a field, it goes back as text (on: auto, the
                   core finds such providers; 2026-12-02, Caffeine: -57% time, -33% cost, judge 6.42 against 6.79) */}
-              {st.reasoning_as_text !== undefined && <Row title="Reasoning as text where a provider drops it" note="Faster and cheaper; slightly less thorough.">
-                <Switch label="Reasoning as text where a provider drops it" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
+              {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note="Faster and cheaper; slightly less thorough.">
+                <Switch label="Send earlier reasoning back as text" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
               </Row>}
               {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: add one under More providers.</div>}
             </Section>

@@ -833,6 +833,11 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.168 (with tazuna 0.1.266): Settings › Providers has "Send earlier reasoning back as text" (on by default): on other
+providers' models the own loop checks once whether earlier reasoning reaches the model and, where the provider does not
+already take it back as DeepSeek's API and Mistral do, sends it back as text. On Caffeine's router that ran about 60%
+faster at a third less cost, scoring a little lower; switch it off for the most thorough runs.
+
 0.1.167 (with tazuna 0.1.262): an image pasted or dragged into a conversation on another provider's model (the own loop)
 reaches the model in its API's shape; before, only its path did. A model that refuses images gets the words alone and
 the conversation says it answers blind. Also in it from tazuna 0.1.256-0.1.261: gentler waits on rate limits, Devin's

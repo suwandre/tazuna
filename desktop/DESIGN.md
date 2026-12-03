@@ -343,7 +343,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
   under it (Default, 50, 70, 80 or 90%: on Claude of its auto-compact window, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as each claude
   starts; on the own loop of the model's window, 90% by default, as each engine starts; a spinner by it until the settings
-  come back with it, "Not saved" where it did not take), then the switch "Reasoning as text where a provider drops it" with
+  come back with it, "Not saved" where it did not take), then the switch "Send earlier reasoning back as text" with
   "Faster and cheaper; slightly less thorough." under it (on: auto, the core finds the providers that strip the reasoning
   field; off: never; 2026-12-02). Claude itself: signed in, or how to sign
   in (`claude auth login` with Copy, and Check again), or its install page; the first-run dialog ticks it only when it is

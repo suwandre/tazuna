@@ -521,7 +521,7 @@ fn autocompact_in(text: &str) -> Option<u8> {
     text.trim().parse().ok().filter(|p| (1..=100).contains(p))
 }
 
-/// Where the reasoning-as-text setting is kept (Settings: "Reasoning as text where a provider drops it"; the app-server's
+/// Where the reasoning-as-text setting is kept (Settings: "Send earlier reasoning back as text"; the app-server's
 /// `reasoning_as_text` op writes it): "off" or "on", missing for auto (engine.rs `AsText`).
 pub fn reasoning_as_text_file() -> Option<PathBuf> {
     crate::platform::home().map(|h| h.join(".config/tazuna/reasoning-as-text"))
