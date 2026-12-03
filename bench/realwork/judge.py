@@ -158,8 +158,9 @@ def ask_api(prompt, model, effort, system=None):
         try:
             with urllib.request.urlopen(q, timeout=1800) as r:
                 for line in r:
-                    if line.startswith(b"data: {"):
-                        e = json.loads(line[6:])
+                    # "data: {" or "data:{" (Qwen Cloud's Responses stream has no space, 2026-12-03)
+                    if line.startswith(b"data:") and line[5:].lstrip().startswith(b"{"):
+                        e = json.loads(line[5:])
                         if e.get("type") == "response.output_text.delta":
                             text.append(e.get("delta", ""))
                         elif e.get("type") in ("response.completed", "response.failed", "response.incomplete"):
