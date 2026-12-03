@@ -67,6 +67,15 @@ export function price(p: string): string {
   return n.map((x) => (x === 0 ? "0" : x >= 1 ? String(+x.toFixed(2)) : String(+x.toPrecision(2)))).join(" / ");
 }
 
+/** What an effort level does, where it was measured (the realwork bench, 2026-12-03): low on SWE-2.1 ran 3x faster and scored
+ * 0.9 lower (worse on 9 of 11 tasks); no thinking on Caffeine's router collapsed (half the runs hit the cost cap); Opus above
+ * medium, and max on DeepSeek, cost 4x for the same score. One line under the levels, for the chosen one alone. */
+const EFFORT_HINT: Record<string, string> = {
+  none: "No thinking: coding runs often go wrong", off: "No thinking: coding runs often go wrong",
+  minimal: "Much faster, less thorough", low: "Much faster, less thorough",
+  max: "Slowest and dearest, rarely better",
+};
+
 /** What a row that cannot be picked needs, by the core's reason: a key, or a sign-in's state (core oauth.rs). */
 const NO_KEY: Record<string, string> = { "no key": "Add a key in Settings", "not signed in": "Sign in from Settings",
   "plan use not allowed": "Allow plan use in Settings", "model list not loaded": "Its model list has not loaded yet",
@@ -169,9 +178,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         <input ref={search} autoFocus aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
       </div>
       {efforts.length > 1 && onEffort && (
-        <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2 text-[12px]">
-          <span className="text-faint">Effort</span>
-          <Segmented label="Effort" wrap value={effort ?? ""} options={efforts.map((e) => [e, capital(e)] as const)} onChange={onEffort} />
+        <div className="border-b border-line-soft px-3 py-2 text-[12px]">
+          <div className="flex items-center gap-2">
+            <span className="text-faint">Effort</span>
+            <Segmented label="Effort" wrap value={effort ?? ""} options={efforts.map((e) => [e, capital(e)] as const)} onChange={onEffort} />
+          </div>
+          {effort && EFFORT_HINT[effort] && <div className="mt-1 text-[11.5px] text-faint">{EFFORT_HINT[effort]}</div>}
         </div>
       )}
       {models?.rebuild && <div className="border-b border-line-soft px-3 py-1.5 text-[12px] text-warn">Switching between Claude models: {models.rebuild}</div>}

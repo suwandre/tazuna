@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.169: the model picker says what the chosen effort costs and buys, where it was measured: Low "Much faster, less
+thorough", Max "Slowest and dearest, rarely better", no thinking "No thinking: coding runs often go wrong".
+
 0.1.168 (with tazuna 0.1.266): Settings › Providers has "Send earlier reasoning back as text" (on by default): on other
 providers' models the own loop checks once whether earlier reasoning reaches the model and, where the provider does not
 already take it back as DeepSeek's API and Mistral do, sends it back as text. On Caffeine's router that ran about 60%
