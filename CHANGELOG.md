@@ -16,6 +16,11 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.265 (2026-12-03): TAZUNA_NO_NUDGE for phased benchmark arms
+
+- TAZUNA_NO_NUDGE leaves out the no-change nudges of a headless run: a phased benchmark arm (plan, implement, verify as
+  three messages) asks its first turn to change nothing. Off by default; nothing else changes.
+
 ## 0.1.264 (2026-12-03): reasoning goes back where a route keeps or strips the field, found by a probe
 
 - Reasoning as text is the default where a provider strips the reasoning field, found automatically. Measured on

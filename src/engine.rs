@@ -2082,7 +2082,9 @@ impl Loop {
                 // "DONE" after a nudge is the answer to it: no second nudge (a review pilot was nudged twice and its
                 // second "DONE" replaced the review, 2026-11-12)
                 let done = nudges > 0 && text.trim_start().starts_with("DONE");
-                if nudges < 2 && !followup && !done && (text.trim().is_empty() || (headless() && !repo_changed())) {
+                // TAZUNA_NO_NUDGE: a phased benchmark's plan-only first turn (plan, implement, verify as three messages) is
+                // meant to change nothing (2026-12-03)
+                if nudges < 2 && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none() && (text.trim().is_empty() || (headless() && !repo_changed())) {
                     nudges += 1;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
