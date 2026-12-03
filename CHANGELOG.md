@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.266 (2026-12-03): earlier reasoning goes back as text where the probe finds the field kept too
+
+- A route whose probe finds the reasoning field kept ("keeps") now gets earlier reasoning as text, as a route that strips it
+  does, instead of in the field (0.1.264). Round cs on Caffeine's router (6 tasks x 2 runs, one Opus pool): text 4.3 min
+  a run, $0.24, 61 calls, judge 6.38; the field 4.6 min, $0.31, 72 calls, 6.08; nothing back 12.2 min, $0.34, 87 calls,
+  6.71. The field stays where it is known to work (DeepSeek's API, Mistral). The note reads "earlier reasoning goes back
+  to the model as text".
+
 ## 0.1.265 (2026-12-03): TAZUNA_NO_NUDGE for phased benchmark arms
 
 - TAZUNA_NO_NUDGE leaves out the no-change nudges of a headless run: a phased benchmark arm (plan, implement, verify as

@@ -435,8 +435,8 @@ pub fn serve(args: &[String]) -> Result<()> {
                  "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, &key_env),
                  "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
+    let send_reasoning = reasoning_back(&url, &model);
     let as_text = AsText::new(&url, &model);
-    let send_reasoning = reasoning_back(&url, &model) || as_text.field;
     let mut loop_ = Loop {
         call,
         api,
@@ -1073,9 +1073,7 @@ fn reasoning_back(url: &str, model: &str) -> bool {
 /// (`mistral_blocks`; on SubRouter only some upstreams pass it on), and wherever it goes back as text instead
 /// (`AsText`: the setting, or the route's verdict as the session starts). The own loop's plan rule says so there (live.rs).
 pub(crate) fn reasoning_reaches_model(url: &str, model: &str) -> bool {
-    let t = AsText::new(url, model);
-    // a route whose probe saw the field counted ("keeps") gets it back, and it reaches the model there
-    t.field || reasoning_seen(reasoning_back(url, model), host(url) == "api.mistral.ai", t.on)
+    reasoning_seen(reasoning_back(url, model), host(url) == "api.mistral.ai", AsText::new(url, model).on)
 }
 
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
@@ -1121,10 +1119,6 @@ fn kept_reasoning(r: &str) -> Option<String> {
 struct AsText {
     /// Earlier reasoning goes back in the content.
     on: bool,
-    /// The route keeps the reasoning field (its verdict "keeps", on auto): earlier reasoning goes back in it, as on
-    /// DeepSeek's and Mistral's routes (round cf, 2026-12-02: Caffeine's router counts the field when the request has tools,
-    /// and tazuna, sending nothing back, re-derived its analysis each step: 1.7x OMP's time)
-    field: bool,
     /// Probes left on this route: 3 on auto with no verdict yet, else 0.
     tries: u8,
     /// The last reply a probe can send the reasoning of: (its index in the history, its call's prompt tokens, that
@@ -1159,7 +1153,11 @@ impl AsText {
             let v = &all[route.as_str()];
             v["verdict"].as_str().filter(|_| v["at"].as_u64().is_some_and(|at| now < at + VERDICT_SECS)).map(String::from)
         });
-        AsText { on: verdict.as_deref() == Some("strips"), field: verdict.as_deref() == Some("keeps"), tries: if verdict.is_some() { 0 } else { 3 }, cache, ..AsText::default() }
+        // a route that keeps the field gets the text form too: on Caffeine's router (it keeps the field when a request
+        // carries tools) the text form ran as fast as the field, 23% cheaper, judge 6.38 vs 6.08 (round cs, 2026-12-03);
+        // the field stays where it is known to work (`reasoning_back`: DeepSeek's API, Mistral)
+        let on = matches!(verdict.as_deref(), Some("strips" | "keeps"));
+        AsText { on, tries: if verdict.is_some() { 0 } else { 3 }, cache, ..AsText::default() }
     }
 
     /// A subagent's or the explorer's: the same mode, no probes of its own.
@@ -1170,8 +1168,7 @@ impl AsText {
     /// The route's verdict ("strips", "keeps", "refuses"), kept for its later sessions.
     fn decide(&mut self, verdict: &str, now: u64) {
         (self.tries, self.base, self.probe) = (0, None, None);
-        self.on |= verdict == "strips";
-        self.field |= verdict == "keeps";
+        self.on |= verdict == "strips" || verdict == "keeps";
         let Some((f, route)) = &self.cache else { return };
         let mut all: Value = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or(json!({}));
         all[route.as_str()] = json!({"verdict": verdict, "at": now});
@@ -1258,8 +1255,8 @@ impl Loop {
                     drop_thinking(&mut self.msgs);
                     self.msgs.retain(|m| m["type"] != "reasoning");
                     self.cache_key = std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none();
+                    self.send_reasoning = reasoning_back(&url, &self.model);
                     self.as_text = AsText::new(&url, &self.model);
-                    self.send_reasoning = reasoning_back(&url, &self.model) || self.as_text.field;
                     self.mistral = host(&url) == "api.mistral.ai";
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
@@ -1313,10 +1310,6 @@ impl Loop {
             }
             if self.as_text.on {
                 (self.out)(&json!({"type": "system", "subtype": "reasoning_as_text", "message": format!("{:.0}% of it reached the prompt", kept.max(0.0) * 100.0)}));
-            }
-            if self.as_text.field && !self.send_reasoning {
-                self.send_reasoning = true;
-                (self.out)(&json!({"type": "system", "subtype": "reasoning_kept", "message": format!("{:.0}% of it reached the prompt", kept * 100.0)}));
             }
             return;
         }
@@ -5051,19 +5044,18 @@ session: "s".into(),
         let late = AsText::with(None, Some((cache.clone(), "strip.example router".into())), crate::mcpc::now() + VERDICT_SECS);
         assert!(!late.on && late.tries == 3);
 
-        // keeps: the reasoning goes back in the field from then on (the route counts it), no more probes, the verdict kept
+        // keeps: the reasoning goes back as text from then on too (cheaper than the field, round cs), no more probes,
+        // the verdict kept
         let (mut l, sent, ev) = probe_loop(Field::Keep, auto("keep.example router"), &dir);
         for m in ["a", "b", "c", "d"] {
             l.run(&json!(m), false, &rx);
         }
-        let p = sent.borrow().iter().map(probed).collect::<Vec<_>>();
-        assert_eq!(p[..2], [0, 1], "{p:?}");
-        assert!(p[2..].iter().all(|n| *n >= 1), "the field on every later call: {p:?}");
-        assert_eq!(sent.borrow().iter().map(thinks).sum::<usize>(), 0);
-        assert!(!l.as_text.on && l.send_reasoning && subtypes(&ev, "reasoning_as_text") == 0 && subtypes(&ev, "reasoning_kept") == 1);
+        assert_eq!(sent.borrow().iter().map(probed).collect::<Vec<_>>(), [0, 1, 0, 0]);
+        assert!(sent.borrow()[2..].iter().map(thinks).all(|n| n >= 1), "text on every later call");
+        assert!(l.as_text.on && !l.send_reasoning && subtypes(&ev, "reasoning_as_text") == 1);
         assert_eq!(saved("keep.example router"), "keeps");
         let later = auto("keep.example router");
-        assert!(!later.on && later.field && later.tries == 0, "a later session sends the field from the start");
+        assert!(later.on && later.tries == 0, "a later session sends the text from the start");
 
         // refuses: the same call again without the field, the route as before (no reasoning back at all) and remembered
         let (mut l, sent, ev) = probe_loop(Field::Refuse, auto("refuse.example router"), &dir);
