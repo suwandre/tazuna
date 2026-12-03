@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.1.264 (2026-12-03): reasoning goes back where a route keeps or strips the field, found by a probe
 
 - Reasoning as text is the default where a provider strips the reasoning field, found automatically. Measured on
   Caffeine's router (6 tasks x 2 runs, Opus judge, against 0.1.263 without it): median time -57%, cost -33%, calls 61
@@ -39,6 +39,12 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
   12,423 tokens). With tools, as every agent request has them, the router counts the field (prompt_tokens 709 with it
   against 300 without; 45 against 45 without tools, streamed or not), so agent sessions there read "keeps" (84-184%) and
   stay as before: the A/B's gain on Caffeine needs text mode (or the field) on routes that keep it too, not decided yet.
+
+- Where the probe finds the route keeps the reasoning field ("keeps"), earlier reasoning now goes back in it from
+  then on, remembered per route like the other verdicts, with a quiet note; off in the setting turns it off with the rest.
+  Caffeine's router keeps the field when a request carries tools (every agent request): 709 prompt tokens with it, 300
+  without; round cf's tazuna sent nothing back there and took 1.7x OMP's time. The text form's A/B (above) measured
+  sending it back at all; the field form waits for its own A/B.
 
 ## 0.1.263 (2026-12-02): reasoning back as text where a route strips it (opt-in), environment failures are not fix rounds
 

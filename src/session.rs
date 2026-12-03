@@ -1465,6 +1465,7 @@ impl Session {
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
                     "images_dropped" => "the model takes no images: they were left out, it answers blind",
                     "reasoning_as_text" => "the provider drops earlier reasoning: sent back as text",
+                    "reasoning_kept" => "the provider keeps earlier reasoning: sent back from here",
                     "resume_failed" => "session",
                     _ => return,
                 };
