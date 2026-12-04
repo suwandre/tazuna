@@ -134,9 +134,26 @@ fn groups() -> &'static Groups {
 /// A backstop against loops: the dollar cap is the real limit, so cheap models get proportionally more turns. 200 cut
 /// DeepSeek off after ~75 minutes (180 turns cost it $0.09); 2000 stays above where its $1 cap lands.
 const MAX_TURNS: usize = 2000;
-/// Dollar cap per task, tazuna's follow-ups included; `TAZUNA_MAX_USD` overrides it (an expensive model on the own loop
+/// Dollar cap per task in headless runs, tazuna's follow-ups included (`task_cap`); `TAZUNA_MAX_USD` overrides it (an expensive model on the own loop
 /// needs more). $0.50 ended DeepSeek after ~2 hours on hard tasks (lazygit, prometheus: 230-320 calls), before it was done.
 const MAX_USD: f64 = 1.0;
+
+/// The task's dollar cap: `TAZUNA_MAX_USD` when set; in a live session (`TAZUNA_CAP_LOG`, its run log) what is left of the
+/// user's cap per 24 hours (Settings, live.rs `spend_cap`; none when it is off), which the user sets and sees, so a paid
+/// model does not stop at $1 under a $10 cap (the user, 2026-12-04); else `MAX_USD`, the backstop for headless runs.
+fn task_cap() -> f64 {
+    if let Some(cap) = std::env::var("TAZUNA_MAX_USD").ok().and_then(|v| v.parse::<f64>().ok()) {
+        return cap;
+    }
+    let Some(log) = std::env::var_os("TAZUNA_CAP_LOG") else { return MAX_USD };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    cap_left(crate::live::spend_cap(), &std::fs::read_to_string(log).unwrap_or_default(), now)
+}
+
+/// What is left of a cap per 24 hours after the paid runs in `log` (none: no cap).
+fn cap_left(cap: Option<f64>, log: &str, now: u64) -> f64 {
+    cap.map_or(f64::INFINITY, |cap| (cap - crate::live::paid_since(log, now.saturating_sub(86_400))).max(0.0))
+}
 
 /// Experiment (`TAZUNA_BATCH=1`): each turn re-sends the whole conversation, so turns drive the token count. DeepSeek made
 /// 1.14 tool calls per response; 70% of its calls were searches and reads, 17% test runs (October tasks, 0.0.38).
@@ -1735,9 +1752,13 @@ impl Loop {
         }
         // the task's dollar cap, a plan's calls aside (their cost is the reference price, not money: the user, 2026-11-25;
         // a plan has no fallbacks, `serve`, so a task never mixes the two)
-        let cap = std::env::var("TAZUNA_MAX_USD").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(MAX_USD);
-        // a subagent: what the session had when its batch began, and the whole batch's spend since (`agents`)
-        let spent = |s: &Self| !s.plan && SUBAGENT.with_borrow(|b| b.as_ref().map(|(base, n)| base + f64::from_bits(n.load(Ordering::SeqCst)))).unwrap_or(s.cost) - start >= cap;
+        let cap = task_cap();
+        // a subagent: what the session had when its batch began, and the whole batch's spend since (`agents`); nothing
+        // spent reaches no cap, so a free model still runs when a live session's cap is used up (`task_cap` 0)
+        let spent = |s: &Self| !s.plan && {
+            let d = SUBAGENT.with_borrow(|b| b.as_ref().map(|(base, n)| base + f64::from_bits(n.load(Ordering::SeqCst)))).unwrap_or(s.cost) - start;
+            d > 0.0 && d >= cap
+        };
         // auto-compaction between runs: the conversation before this message, which follows the summary as it was typed
         // (its mark goes with it, or back where it was when the compaction fails); none on a spent cap (the run ends below)
         if self.due() && !spent(self) {
@@ -3995,8 +4016,7 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
 }
 
 fn missing_price(url: &str, model: &str) -> ListError {
-    let cap = std::env::var("TAZUNA_MAX_USD").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(MAX_USD);
-    ListError(format!("{} lists {model} without a price, which the ${cap} cap per task needs: --price IN,CACHED,OUT \
+    ListError(format!("{} lists {model} without a price, which the spend cap needs: --price IN,CACHED,OUT \
         (USD per million) sets one, or /model picks another.", host(url)))
 }
 
@@ -7803,6 +7823,17 @@ session: "s".into(),
         assert!(STOPS_TAKEN.load(Ordering::SeqCst) >= taken + 2, "each stop is taken, not one of them");
         assert!(seen.lock().unwrap().iter().all(|b| b["messages"].as_array().unwrap().len() == 2), "no command ran: nobody answered");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_live_message_may_spend_what_is_left_of_the_users_cap() {
+        let run = |ts: u64, usd: f64| format!("{{\"ts\":{ts},\"meta\":{{\"claude_version\":null}},\"cost_usd\":{usd}}}\n");
+        let now = 200_000;
+        // $3 today and $5 two days ago (outside the 24 hours): $7 of $10 left; none left past the cap; no cap, no limit
+        let log = run(now - 3_600, 3.0) + &run(now - 172_800, 5.0);
+        assert_eq!(cap_left(Some(10.0), &log, now), 7.0);
+        assert_eq!(cap_left(Some(2.0), &log, now), 0.0);
+        assert_eq!(cap_left(None, &log, now), f64::INFINITY);
     }
 
     #[test]

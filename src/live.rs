@@ -2776,7 +2776,8 @@ impl Live {
                 let mut cmd = Command::new(std::env::current_exe().context("locating the tazuna binary")?);
                 cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", &self.permission_mode])
                     .env("TAZUNA_SYSTEM_PROMPT", &prompt)
-                    .env("TAZUNA_NO_TOOLS", "1");
+                    .env("TAZUNA_NO_TOOLS", "1")
+                    .env("TAZUNA_CAP_LOG", &self.runs_log); // each message's cap: what is left of the user's (engine.rs `task_cap`)
                 if let Some(p) = &self.price {
                     cmd.env("TAZUNA_PRICE", p);
                 }
@@ -2876,6 +2877,8 @@ impl Live {
             }
             if self.mode == "headless" {
                 cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
+            } else {
+                cmd.env("TAZUNA_CAP_LOG", &self.runs_log); // each message's cap: what is left of the user's (engine.rs `task_cap`)
             }
             self.own_resume(&mut cmd);
             return self.start(cmd);

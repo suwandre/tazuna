@@ -1368,7 +1368,7 @@ fn login_row(l: &Login, id: &str, price: Option<(f64, f64, Option<f64>)>, effort
     let (route, shown, what) = match price {
         _ if l.plan => (price.map_or(route_price(0.0, 0.0, None), |(i, o, c)| route_price(i, o, c)), "plan".to_string(), format!("on your {} subscription", l.name)),
         Some((i, o, c)) => (route_price(i, o, c), if i == 0.0 && o == 0.0 { "free".into() } else { format!("{} / {}", per_m(i), per_m(o)) }, String::new()),
-        None => (String::new(), String::new(), "no price listed: --price IN,CACHED,OUT (USD per M) sets one for the $1 cap".into()),
+        None => (String::new(), String::new(), "no price listed: --price IN,CACHED,OUT (USD per M) sets one for the spend cap".into()),
     };
     let from = if matches!(l.source, Source::ModelsDev(_)) { "models.dev" } else { "its list" };
     let checked = format!("not checked yet: {}effort levels, cache and quality not measured", if l.plan { String::new() } else { format!("prices from {from}; ") });

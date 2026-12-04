@@ -16,6 +16,13 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.267 (2026-12-04): a live session's paid model stops at the user's cap, not at $1 a message
+
+- In the desktop and interactive sessions, a message on a paid model (the own loop, and the chat) may spend what is left
+  of the cap per 24 hours in Settings (none when the cap is off), instead of stopping at a fixed $1 under a higher cap.
+  Headless runs (`tazuna -p`, benchmarks) keep the $1 backstop per task; `TAZUNA_MAX_USD` still overrides both. No metric
+  moves: benchmarks set their own cap.
+
 ## 0.1.266 (2026-12-03): earlier reasoning goes back as text where the probe finds the field kept too
 
 - A route whose probe finds the reasoning field kept ("keeps") now gets earlier reasoning as text, as a route that strips it
