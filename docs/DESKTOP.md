@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.170 (with tazuna 0.1.267): a paid model in a conversation stops at the Settings cap per 24 hours (none when it is
+off), no longer at $1 a message under a higher cap.
+
 0.1.169: the model picker says what the chosen effort costs and buys, where it was measured: Low "Much faster, less
 thorough", Max "Slowest and dearest, rarely better", no thinking "No thinking: coding runs often go wrong".
 
