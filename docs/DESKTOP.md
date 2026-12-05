@@ -833,6 +833,10 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.172 (with tazuna 0.1.269): a model's longer notes between its steps fold into the steps once the reply has an
+answer of its own after them; with only a short last line ("Done.") they stay the answer. A side chat of a home
+conversation in auto or full runs its commands without asking (but a destructive one or an edit).
+
 0.1.171 (with tazuna 0.1.268): a side chat opened from a conversation in auto or full runs its commands without asking,
 except a destructive one (edits stay refused); a model's inline <think> text shows as thinking.
 

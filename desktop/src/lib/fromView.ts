@@ -212,14 +212,23 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     }
     return (agent ??= (out.push({ role: "agent", prose: [], tools: [] }), out[out.length - 1] as Extract<Message, { role: "agent" }>));
   };
-  // a short word the model wrote before a later step is no answer: it goes into the fold, in its place among the steps, as a
+  // words the model wrote before a later step are no answer: they go into the fold, in their place among the steps, as a
   // quiet line ("I'll look at the folder first." showed under the finished fold as if said at the end, design review 12).
-  // Longer prose (more than a paragraph of ~280 characters, or with a code block, table or list) stays in the answer: a
-  // long answer and then a to-do step folded the whole answer away, and Copy took only the "Done." after it
+  // Longer ones (more than a paragraph of ~280 characters, or with a code block, table or list) fold only once the reply
+  // has an answer of its own after its last step (below the loop); until then, or with only a short one after them, they
+  // are the answer: a long answer and then a to-do step folded the whole answer away, and Copy took only the "Done." after
+  // it. Kept in the answer always, a model's working notes ("Wait — grep returned 1 … No problem.") read as its answer
+  // (the user, 2026-12-05)
+  const early = new Map<Extract<Message, { role: "agent" }>, ToolStep[]>();
   const step = (t: ToolStep) => {
     const a = current();
     delete a.retrying; delete a.retryAt;
-    a.prose = a.prose.filter((text) => { const short = interim(text); if (short) a.tools!.push({ kind: "said", verb: "", target: "", secs: 0, ok: true, text }); return !short; });
+    for (const text of a.prose) {
+      const said: ToolStep = { kind: "said", verb: "", target: "", secs: 0, ok: true, text };
+      a.tools!.push(said);
+      if (!interim(text)) early.set(a, [...(early.get(a) ?? []), said]);
+    }
+    a.prose = [];
     a.tools!.push(t);
   };
   const changeAt = new Map((v.changes ?? []).map((c) => [c.at_block, c]));
@@ -331,6 +340,13 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // the message could not start (claude not found): its turn is over, so the next is not queued behind it
       if (b.ended) { open = false; const next = queue.shift(); if (next !== undefined) prompt(next); }
     }
+  }
+  // the longer words before a step back in the answer where no answer of its own came after the last step (`step`)
+  for (const [a, said] of early) {
+    if (a.prose.some((t) => !interim(t))) continue;
+    const back = said.filter((s) => a.tools!.includes(s));
+    a.tools = a.tools!.filter((t) => !back.includes(t));
+    a.prose = [...back.map((s) => s.text!), ...a.prose];
   }
   for (const text of [...queue, ...held]) out.push({ role: "user", text, queued: true });
   return out;
