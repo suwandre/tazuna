@@ -225,7 +225,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     setThreads((t) => ({ ...t, [tid]: { tid, folder: p.folder, view: null, error: null, used: Date.now(), side: of } }));
     core.start(tid, p.folder ?? undefined, p.folder ? undefined : "chat")
       // the core puts the fork in plan mode itself; the side box opens only once its view says plan
-      .then(() => core.opIn(tid, { op: "fork", id, model: p.view!.model, effort: p.view!.effort, url: route?.url ?? null, key_env: route?.key_env ?? null }))
+      .then(() => core.opIn(tid, { op: "fork", id, model: p.view!.model, effort: p.view!.effort, mode: p.view!.mode, url: route?.url ?? null, key_env: route?.key_env ?? null }))
       .catch((e) => patch(tid, { error: String(e) }));
   };
   /** A folder leaves the recent projects (a removed worktree). */

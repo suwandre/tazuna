@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.171 (with tazuna 0.1.268): a side chat opened from a conversation in auto or full runs its commands without asking,
+except a destructive one (edits stay refused); a model's inline <think> text shows as thinking.
+
 0.1.170 (with tazuna 0.1.267): a paid model in a conversation stops at the Settings cap per 24 hours (none when it is
 off), no longer at $1 a message under a higher cap.
 
