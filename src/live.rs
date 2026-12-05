@@ -2103,8 +2103,17 @@ impl Live {
                         // destructive command (0.1.219: a chat in ask got 17 questions; the user chose this over the
                         // 2026-11-21 rule that it asked before everything but the web, whatever the mode). The other modes
                         // keep its once-only questions.
-                        let handoff_free = self.handoff.is_some() && !matches!(e["request"]["tool_name"].as_str(), Some("AskUserQuestion" | "ExitPlanMode"))
-                            && match self.permission_mode.as_str() { "bypassPermissions" => true, "auto" => risky.is_none(), _ => false };
+                        // A trusted side chat's (`side_trust`) as auto's, but for edits: it changes no files. Its home
+                        // conversations are chats, whose messages reach the agent as handed-over turns (the user, 2026-12-05)
+                        let tool_name = e["request"]["tool_name"].as_str();
+                        let handoff_free = self.handoff.is_some() && !matches!(tool_name, Some("AskUserQuestion" | "ExitPlanMode"))
+                            && match self.permission_mode.as_str() {
+                                "bypassPermissions" => true,
+                                "auto" => risky.is_none(),
+                                "plan" => self.side_trust && risky.is_none()
+                                    && !matches!(tool_name, Some("write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit")),
+                                _ => false,
+                            };
                         if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
                             self.respond(&e, true, None);
                         } else if self.mode == "headless" {
@@ -4346,16 +4355,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_hand_off_asks_as_its_mode_does() {
-        for (mode, cmd, asked) in [("bypassPermissions", "git push --force", false), ("auto", "df -h", false), ("auto", "git push --force", true),
-            ("default", "df -h", true)] {
-            let (mut live, dir) = stub::live(&format!("handoff-mode-{mode}-{}", cmd.len()));
-            live.permission_mode = mode.into();
+        // a side chat (plan) asks unless its conversation runs in auto or full (`side_trust`), and then only before a
+        // destructive command or an edit
+        for (mode, side, tool, cmd, asked) in [("bypassPermissions", false, "mcp__lean__bash", "git push --force", false),
+            ("auto", false, "mcp__lean__bash", "df -h", false), ("auto", false, "mcp__lean__bash", "git push --force", true),
+            ("default", false, "mcp__lean__bash", "df -h", true), ("plan", false, "mcp__lean__bash", "df -h", true),
+            ("plan", true, "mcp__lean__bash", "df -h", false), ("plan", true, "mcp__lean__bash", "git push --force", true),
+            ("plan", true, "Write", "", true)] {
+            let (mut live, dir) = stub::live(&format!("handoff-mode-{mode}-{side}-{}-{}", tool.len(), cmd.len()));
+            (live.permission_mode, live.side_trust) = (mode.into(), side);
             live.hand_off("how full is my disk?", "how full is my disk?", HANDOFF_SENT).unwrap();
             stub::started(&dir);
             stub::feed(&live, json!({"type": "control_request", "request_id": "perm-1",
-                "request": {"subtype": "can_use_tool", "tool_name": "mcp__lean__bash", "input": {"command": cmd}}}));
+                "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}}));
             live.poll();
-            assert_eq!(!live.pending.is_empty(), asked, "{mode} {cmd}");
+            assert_eq!(!live.pending.is_empty(), asked, "{mode} {side} {tool} {cmd}");
             drop(live);
             std::fs::remove_dir_all(&dir).ok();
         }

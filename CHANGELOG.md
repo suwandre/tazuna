@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.269 (2026-12-05): a trusted side chat's handed-over turns run commands too
+
+- A side chat of a home conversation is a chat, whose messages reach the agent as handed-over turns; those still asked
+  before every command, past 0.1.268's rule. They now follow it too: with the conversation in auto or full, commands and
+  reads run, and only a destructive command or an edit asks.
+
 ## 0.1.268 (2026-12-05): inline <think> text is thinking; a trusted side chat runs its commands
 
 - A reply whose text starts with `<think>…</think>` (providers that serve reasoning that way, or a model copying the tags
