@@ -1995,6 +1995,9 @@ impl Loop {
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
                 continue;
             }
+            if self.api == Api::Chat {
+                inline_think(&mut reply);
+            }
             turns += 1;
             compacted = false;
             let prompt = self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
@@ -3057,6 +3060,73 @@ fn stall_limit() -> Duration {
     Duration::from_secs(std::env::var("TAZUNA_STALL_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300))
 }
 
+/// Reasoning a model writes into its text as `<think>…</think>` at the start of a reply (some providers serve their
+/// reasoning that way; others copy the tags from earlier turns sent back as text, `think_text`): split off as thinking, on
+/// the screen as it streams and in the reply kept. Its text went to the screen as the answer and stayed there (the user,
+/// 2026-12-05). Pieces in, (text, thinking) out; a tag split across pieces waits for the rest.
+#[derive(Default)]
+struct ThinkTags {
+    /// 0: nothing but blanks yet, 1: inside the tags, 2: past them (or none came)
+    state: u8,
+    buf: String,
+}
+
+impl ThinkTags {
+    fn split(&mut self, piece: &str) -> (String, String) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        if self.state == 2 {
+            return (piece.to_string(), String::new());
+        }
+        self.buf.push_str(piece);
+        if self.state == 0 {
+            let lead = self.buf.trim_start();
+            if lead.is_empty() || (lead.len() < OPEN.len() && OPEN.starts_with(lead)) {
+                return (String::new(), String::new());
+            }
+            let Some(rest) = lead.strip_prefix(OPEN) else {
+                self.state = 2;
+                return (std::mem::take(&mut self.buf), String::new());
+            };
+            self.buf = rest.to_string();
+            self.state = 1;
+        }
+        if let Some(i) = self.buf.find(CLOSE) {
+            let text = self.buf[i + CLOSE.len()..].trim_start().to_string();
+            self.buf.truncate(i);
+            self.state = 2;
+            return (text, std::mem::take(&mut self.buf));
+        }
+        // all but an end that may be the start of `</think>`
+        let keep = (1..CLOSE.len()).rev().find(|&n| self.buf.ends_with(&CLOSE[..n])).unwrap_or(0);
+        let thinking = self.buf[..self.buf.len() - keep].to_string();
+        self.buf.drain(..self.buf.len() - keep);
+        (String::new(), thinking)
+    }
+
+    /// What is still held at the reply's end: blanks or a partial tag as text, an unclosed tag's rest as thinking.
+    fn finish(&mut self) -> (String, String) {
+        let rest = std::mem::take(&mut self.buf);
+        if self.state == 1 { (String::new(), rest) } else { (rest, String::new()) }
+    }
+}
+
+/// A Chat Completions reply with its text's leading `<think>…</think>` moved to its reasoning (`ThinkTags`).
+fn inline_think(reply: &mut Value) {
+    let m = &mut reply["choices"][0]["message"];
+    let Some(content) = m["content"].as_str() else { return };
+    let mut tags = ThinkTags::default();
+    let (mut text, mut thinking) = tags.split(content);
+    let (t, th) = tags.finish();
+    (text, thinking) = (text + &t, thinking + &th);
+    if thinking.is_empty() {
+        return;
+    }
+    let had = m["reasoning_content"].as_str().unwrap_or_default().to_string();
+    m["reasoning_content"] = json!(if had.is_empty() { thinking } else { format!("{had}\n\n{thinking}") });
+    m["content"] = json!(text);
+}
+
 /// A piece of a streamed reply on the screen as the claude CLI's events: `kind` ("text" or "thinking") opens its block
 /// (closing the one `open`) and the piece goes into it.
 fn stream_piece(out: &mut dyn FnMut(&Value), kind: &'static str, piece: &str, open: &mut Option<&'static str>) {
@@ -3085,6 +3155,7 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
     let (mut open, mut pending): (Option<&'static str>, String) = (None, String::new());
     let send = stream_piece;
     let (mut texted, mut part_break) = (false, false);
+    let mut tags = ThinkTags::default();
     for line in std::io::BufReader::new(reader).lines() {
         let line = line?;
         all.push_str(&line);
@@ -3113,7 +3184,8 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
                 let d = &d["choices"][0]["delta"];
                 let (text, thinking) = chat_content(&d["content"]);
                 let r = d["reasoning_content"].as_str().filter(|r| !r.is_empty()).or(d["reasoning"].as_str()).unwrap_or_default();
-                (Some(text), Some(thinking + r))
+                let (text, tagged) = tags.split(&text);
+                (Some(text), Some(thinking + r + &tagged))
             }
             // a reply in several message parts (GPT on Mortera narrates, then answers): a paragraph break between parts, or
             // "…the experiences.I'm locating…" ran together on screen (2026-11-30)
@@ -3151,6 +3223,9 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
             send(out, "text", &t, &mut open);
         }
     }
+    let (text, thinking) = tags.finish();
+    send(out, "thinking", &thinking, &mut open);
+    send(out, "text", &text, &mut open);
     if open.is_some() {
         out(&json!({"type": "stream_event", "event": {"type": "content_block_stop"}}));
     }
@@ -7823,6 +7898,29 @@ session: "s".into(),
         assert!(STOPS_TAKEN.load(Ordering::SeqCst) >= taken + 2, "each stop is taken, not one of them");
         assert!(seen.lock().unwrap().iter().all(|b| b["messages"].as_array().unwrap().len() == 2), "no command ran: nobody answered");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn think_tags_in_the_text_are_thinking() {
+        // streamed in pieces that cut the tags
+        let mut t = ThinkTags::default();
+        let (mut text, mut thinking) = (String::new(), String::new());
+        for piece in ["\n<thi", "nk>read a", ".txt first</th", "ink>\n\nDone.", " It is fixed."] {
+            let (a, b) = t.split(piece);
+            text += &a;
+            thinking += &b;
+        }
+        let (a, b) = t.finish();
+        assert_eq!((text + &a, thinking + &b), ("Done. It is fixed.".to_string(), "read a.txt first".to_string()));
+        // no tags, a tag later in the text, an unclosed one at the end
+        let whole = |s: &str| { let mut t = ThinkTags::default(); let (a, b) = t.split(s); let (c, d) = t.finish(); (a + &c, b + &d) };
+        assert_eq!(whole("Plain <b>answer</b>"), ("Plain <b>answer</b>".into(), String::new()));
+        assert_eq!(whole("Use <think> tags"), ("Use <think> tags".into(), String::new()));
+        assert_eq!(whole("<think>still going"), (String::new(), "still going".into()));
+        // the reply kept: the text without them, the reasoning after the field's own
+        let mut reply = json!({"choices": [{"message": {"role": "assistant", "content": "<think>b</think>ok", "reasoning_content": "a"}}]});
+        inline_think(&mut reply);
+        assert_eq!(reply["choices"][0]["message"], json!({"role": "assistant", "content": "ok", "reasoning_content": "a\n\nb"}));
     }
 
     #[test]

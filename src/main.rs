@@ -2000,6 +2000,8 @@ fn app_server(a: &Args) -> Result<()> {
                             // plan mode first, whatever happens next: a side chat never changes files (security review: as
                             // a separate step from the window, a failed fork left it in the folder's usual mode)
                             let (mt, me) = live.set_mode("plan");
+                            // its commands as the conversation's own in auto or full (live.rs `side_trust`)
+                            live.side_trust = matches!(cmd["mode"].as_str(), Some("auto" | "bypassPermissions"));
                             if !word(id) {
                                 s.apply(&me, mt);
                                 info(&mut s, "no such conversation".into());

@@ -724,6 +724,10 @@ pub struct Live {
     outbox: Vec<(f64, Value)>,
     /// What the user allowed for the rest of the session ("always"): `always_key` of each answer.
     allowed: std::collections::HashSet<String>,
+    /// A side chat whose conversation runs in auto or full (the window says so in `fork`): it stays in plan, edits refused,
+    /// but runs its commands as auto does, asking only before a destructive one (`auto_allows`). In plan alone it asked
+    /// before every command, "over and over" (the user, 2026-12-05).
+    pub side_trust: bool,
     requests_sent: u64,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
     /// not idle until they are done. Each with the subagent that started it, if one did: nobody wakes up for a shell
@@ -901,6 +905,7 @@ impl Live {
             reviewer: false,
             outbox: Vec::new(),
             allowed: Default::default(),
+            side_trust: false,
             requests_sent: 0,
             tasks_done: None,
             diag_dir: None,
@@ -1680,8 +1685,11 @@ impl Live {
     /// decided to (engine.rs `permit`, which knows where its shell is). The caller leaves out calls written as text and
     /// handed-over turns.
     fn auto_allows(&self, req: &Value, safe: bool) -> bool {
+        let tool = req["request"]["tool_name"].as_str().unwrap_or_default();
         let mine = matches!(self.permission_mode.as_str(), "bypassPermissions") || (self.permission_mode == "auto" && safe);
-        mine && self.provider.is_none() && !matches!(req["request"]["tool_name"].as_str(), Some("AskUserQuestion" | "ExitPlanMode"))
+        // a trusted side chat's commands, on either loop (`side_trust`)
+        let side = self.side_trust && safe && self.permission_mode == "plan" && always_scope(tool) == "this command";
+        (mine && self.provider.is_none() || side) && !matches!(tool, "AskUserQuestion" | "ExitPlanMode")
     }
 
     /// The questions waiting when the mode changes, answered where the new mode would not have asked them: in full each
@@ -4603,6 +4611,20 @@ mod tests {
     }
 
     /// A paid model's handed-over turn stops at the spend cap like any message (the router's skipped it).
+    #[test]
+    fn a_trusted_side_chat_runs_its_commands_but_a_destructive_one() {
+        let mut live = Live::new("", "").unwrap();
+        live.set_mode("plan");
+        let ask = |tool: &str| json!({"request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": "ls"}}});
+        assert!(!live.auto_allows(&ask("bash"), true), "plan alone asks");
+        live.side_trust = true;
+        assert!(live.auto_allows(&ask("bash"), true) && live.auto_allows(&ask("Bash"), true));
+        assert!(!live.auto_allows(&ask("bash"), false), "a destructive command still asks");
+        assert!(!live.auto_allows(&ask("write"), true) && !live.auto_allows(&ask("ExitPlanMode"), true));
+        live.set_mode("default");
+        assert!(!live.auto_allows(&ask("bash"), true), "out of plan, the mode's own rules");
+    }
+
     #[test]
     fn a_hand_off_stops_at_the_spend_cap() {
         if spend_cap().is_none() {

@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.268 (2026-12-05): inline <think> text is thinking; a trusted side chat runs its commands
+
+- A reply whose text starts with `<think>…</think>` (providers that serve reasoning that way, or a model copying the tags
+  from earlier reasoning sent back as text) now shows that part as thinking while it streams and keeps it as reasoning;
+  it streamed into the answer and stayed there. Only replies that carry the tags change; not benchmarked.
+- A side chat stays in plan mode (edits refused), but when its conversation runs in auto or full it runs commands as auto
+  does, asking only before a destructive one; it asked before every command. In ask or edits nothing changes.
+
 ## 0.1.267 (2026-12-04): a live session's paid model stops at the user's cap, not at $1 a message
 
 - In the desktop and interactive sessions, a message on a paid model (the own loop, and the chat) may spend what is left
