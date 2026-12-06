@@ -476,7 +476,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 note={<>The app carries its own tazuna (<span className="tabular-nums">{st.version}</span>), apart from the one in your terminal. It looks for updates every hour.</>}>
                 {update.version
                   ? update.installing ? <span role="status" className="text-[12px] text-muted">{progressText(update)}</span>
-                    : <button onClick={() => installUpdate()} title="Replies running now stop; conversations stay resumable"
+                    : <button onClick={() => installUpdate()} title="tazuna restarts once no reply is running"
                         className={accentButton}>Install {update.version} and restart</button>
                   // aria-disabled, not disabled, while checking: a disabled button drops focus, which then had nowhere to
                   // come back to when the answer's dialog closed

@@ -1,4 +1,4 @@
-// Updates of the app itself (src-tauri update_check, update_install): looked for at start and hourly; a snackbar says
+// Updates of the app itself (src-tauri update_check, update_download, update_apply): looked for at start and hourly; a snackbar says
 // when there is one and installs it on the user's word (Settings has the button too).
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -8,12 +8,15 @@ import { toast } from "./toast";
 
 export type UpdateState = { version?: string; notes?: string; installing?: boolean;
   /** while installing: the bytes downloaded and the whole (when the server says it), then "installing" */
-  got?: number; total?: number | null; stage?: "downloading" | "installing" };
+  got?: number; total?: number | null; stage?: "downloading" | "waiting" | "installing" };
 let state: UpdateState = {};
 // the version a snackbar has said is out (said once, not at every hourly check)
 let announced = "";
 const listeners = new Set<() => void>();
 const set = (s: UpdateState) => { state = s; listeners.forEach((l) => l()); };
+/** Whether a reply runs in any conversation (App sets it): an update installs once none does. */
+let replying = () => false;
+export const setReplying = (f: () => boolean) => { replying = f; };
 export const useUpdate = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => state);
 
 /** Looks for a newer version; `told` says "up to date" for a while when there is none (a check the user asked for);
@@ -33,9 +36,9 @@ export async function checkUpdate(told: boolean | "inline" = false): Promise<"ne
       announced = u.version;
       const notes = u.notes && u.notes !== `tazuna desktop ${u.version}` ? `${u.notes}\n\n` : "";
       // one at a time: two releases an hour apart stacked "0.1.109 is out" over "0.1.110 is out" (the user, 2026-11-23);
-      // either button installed the newest (update_install looks again), but the older one read as installing it
+      // either button installed the newest (update_download looks again), but the older one read as installing it
       toast(`tazuna desktop ${u.version} is out`, { key: "update", kind: "info", sticky: true, modal: !!told, action: { label: "Install and restart", run: () => installUpdate() },
-        detail: `${notes}You have ${now || "an older version"}. Installing restarts tazuna: replies running now stop, conversations stay resumable.` });
+        detail: `${notes}You have ${now || "an older version"}. tazuna restarts once no reply is running.` });
     } else if (!u && told && !inline) toast("You're up to date", { kind: "ok", modal: true, detail: `tazuna desktop ${now} is the newest version.` });
     return u ? "new" : "none";
   } catch (e) {
@@ -45,15 +48,21 @@ export async function checkUpdate(told: boolean | "inline" = false): Promise<"ne
   }
 }
 
-/** Downloads, checks the signature, installs and restarts (the conversations' cores stop; they stay resumable). The
- * download's progress comes as "update-progress" events and shows at the bottom until the restart (Toaster): GitHub's
- * release storage served the 6 MB at 80-200 KB/s on 2026-11-18, and "Installing…" alone read as stuck for a minute. */
+/** Downloads and checks the signature, waits while a reply runs, then installs and restarts (the conversations' cores
+ * stop; they stay resumable). A restart in the middle of a reply stopped its work (the user, 2026-12-06). The download's
+ * progress comes as "update-progress" events and shows at the bottom until the restart (Toaster): GitHub's release
+ * storage served the 6 MB at 80-200 KB/s on 2026-11-18, and "Installing…" alone read as stuck for a minute. */
 export async function installUpdate() {
   set({ ...state, installing: true, stage: "downloading", got: 0, total: null });
   const { listen } = await import("@tauri-apps/api/event");
   const off = await listen<{ got?: number; total?: number | null; installing?: boolean }>("update-progress", (e) =>
     set({ ...state, ...(e.payload.installing ? { stage: "installing" } : { got: e.payload.got, total: e.payload.total }) }));
-  try { await invoke("update_install"); }
+  try {
+    await invoke("update_download");
+    if (replying()) set({ ...state, stage: "waiting" });
+    while (replying()) await new Promise((r) => setTimeout(r, 1000));
+    await invoke("update_apply");
+  }
   catch (e) { set({ ...state, installing: false, stage: undefined }); toast(`The update failed: ${e}`, { kind: "error" }); }
   finally { off(); }
 }
@@ -62,6 +71,7 @@ export async function installUpdate() {
 export const progressText = (s: UpdateState) => {
   const mb = (n: number) => (n / 1e6).toFixed(1);
   return s.stage === "installing" ? "Installing… tazuna restarts by itself"
+    : s.stage === "waiting" ? "Update ready: tazuna restarts when the reply ends"
     : `Downloading${s.version ? ` ${s.version}` : ""}: ${mb(s.got ?? 0)}${s.total ? ` of ${mb(s.total)}` : ""} MB`;
 };
 

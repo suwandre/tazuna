@@ -662,10 +662,14 @@ async fn update_check(app: AppHandle) -> Result<Option<serde_json::Value>, Strin
     Ok(u.map(|u| serde_json::json!({"version": u.version, "notes": u.body})))
 }
 
-/// The update downloaded and its signature checked, then every conversation's core stopped (they stay resumable), the
-/// new version installed and started.
+/// An update downloaded and its signature checked, waiting to be installed (`update_apply`) once no reply runs.
+#[derive(Default)]
+struct Downloaded(std::sync::Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
+
+/// The update downloaded and its signature checked, kept for `update_apply`: the window installs it once no reply runs
+/// (a restart in the middle of one stopped its work; the user, 2026-12-06).
 #[tauri::command]
-async fn update_install(app: AppHandle, core: State<'_, Core>) -> Result<(), String> {
+async fn update_download(app: AppHandle, kept: State<'_, Downloaded>) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
     // the download's progress for the window ("update-progress"), and an end to it: GitHub's release storage served the
     // 6 MB at 80-200 KB/s (2026-11-18), and the window said only "Installing…" for over a minute
@@ -679,6 +683,14 @@ async fn update_install(app: AppHandle, core: State<'_, Core>) -> Result<(), Str
             let _ = window.emit("update-progress", serde_json::json!({"got": got, "total": total}));
         }
     }, || {}).await.map_err(|e| e.to_string())?;
+    *kept.0.lock().map_err(|e| e.to_string())? = Some((u, bytes));
+    Ok(())
+}
+
+/// The downloaded update installed: every conversation's core stopped (they stay resumable), the new version started.
+#[tauri::command]
+fn update_apply(app: AppHandle, core: State<'_, Core>, kept: State<'_, Downloaded>) -> Result<(), String> {
+    let (u, bytes) = kept.0.lock().map_err(|e| e.to_string())?.take().ok_or("no update downloaded")?;
     let _ = app.emit("update-progress", serde_json::json!({"installing": true}));
     stop_all(&core);
     eprintln!("tazuna desktop: installing {}", u.version);
@@ -1769,7 +1781,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_install, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -1829,6 +1841,7 @@ fn main() {
             Ok(())
         })
         .manage(Core::default())
+        .manage(Downloaded::default())
         .manage(Consoles::default())
         .manage(std::sync::Arc::new(pty::Ptys::default()))
         // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach

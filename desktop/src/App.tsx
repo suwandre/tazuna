@@ -16,7 +16,7 @@ import { BestOfStart, LanesView, type Lane, type Lanes } from "./components/Best
 import { Toaster } from "./components/Toaster";
 import { SETUP, Setup } from "./components/Setup";
 import { prChip, type Pr } from "./lib/pr";
-import { checkUpdate, watchUpdates } from "./lib/update";
+import { checkUpdate, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
 import { PANEL, capital, filesApp, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
@@ -97,6 +97,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [sessions, setSessions] = useState<Record<string, SessionRow[]>>({});
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
+  // an update waits for every running reply (lib/update.ts)
+  setReplying(() => Object.values(live.current).some((t) => busyView(t.view)));
   live.current = threads;
   // each conversation's earlier sessions, newest first: a change of model and a Retry go on in a new session (core C5), and
   // the saved lists know it by an earlier id until a turn has run in the new one. It stays one conversation: one row, the

@@ -833,6 +833,9 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
+restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
+
 0.1.172 (with tazuna 0.1.269): a model's longer notes between its steps fold into the steps once the reply has an
 answer of its own after them; with only a short last line ("Done.") they stay the answer. A side chat of a home
 conversation in auto or full runs its commands without asking (but a destructive one or an edit).
