@@ -16,10 +16,11 @@ import type { Message, ToolStep } from "./lib/types";
 const own = "tazuna";
 
 
-// the numbers first, above Changes (the user, 2026-11-25, mockups/v11.html)
-slots.register({ id: "rail.stats", slot: "rail", order: 5, source: own, render: StatsSection });
-slots.register({ id: "rail.changes", slot: "rail", order: 10, source: own, render: ChangesSection });
-slots.register({ id: "rail.checks", slot: "rail", order: 20, source: own, render: ChecksSection });
+// what changed and its checks first, the numbers under them: the panel is opened to see the work (design review 16, the
+// user's go-ahead; the numbers led from 2026-11-25, mockups/v11.html)
+slots.register({ id: "rail.changes", slot: "rail", order: 5, source: own, render: ChangesSection });
+slots.register({ id: "rail.checks", slot: "rail", order: 8, source: own, render: ChecksSection });
+slots.register({ id: "rail.stats", slot: "rail", order: 10, source: own, render: StatsSection });
 slots.register({ id: "rail.pr", slot: "rail", order: 30, source: own, render: PrSection });
 
 slots.register({ id: "rail.timeline", slot: "rail", order: 50, source: own, render: Timeline });

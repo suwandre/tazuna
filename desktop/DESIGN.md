@@ -162,7 +162,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   menu item, a pill and a heading start with a capital ("Auto", "Show all"); a line that runs on after a rule or a dot
   does not ("answered as a chat · send to agent"), nor the status bar's quiet words for its figures ("this chat $0.051").
 - Assistant prose: Source Serif 4, 15.5 px, line height 1.62, reading width 700 px.
-- User messages: the UI face on a `field` block; code inline in Geist Mono.
+- User messages: the UI face on a `field` block with a 2 px accent edge on its left (the turn's start, as the terminal's ▎;
+  design review 16); code inline in Geist Mono.
 - Mono for code: commands, file paths, diffs, branch names, tool targets. Numbers in the UI (costs, timings, counts, ages,
   percentages) are the UI face with tabular figures (`tabular-nums`), not mono: mono everywhere read as noise (review,
   2026-11-18).
@@ -510,13 +511,13 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - A message answered by the router as a chat carries an `answered as a chat · send to agent` tag. One the agent answered in
   a chat's place (the chat said it needs live data or this computer, or you sent it there)
   carries `answered by the agent · why` the same way; a plain chat's answers have Send to agent beside Copy.
-- The work panel: Stats (this turn or the conversation: In, Out, Cost and Calls as tiles, a sparkline for time to first
+- The work panel: Changes and Checks first (what the panel is opened for; design review 16), then Stats (this turn or the conversation: In, Out, Cost and Calls as tiles, a sparkline for time to first
   token, speed and cache hit rate, the context against the model's window; data marks in `live`; the user, 2026-11-25,
   `mockups/v11.html`; a sparkline of fewer than 3 points is left out, never an empty box with "–", and a zero is quiet text,
   not a big number; the call in flight counted in every frame while it streams: Live stats in Motion. Or, by Settings › Appearance › Stats, rows on the desk with no boxes (design review 14, S4 of
   `mockups/v12.html`): the label left, the value right in tabular figures, rules between; a row with nothing to say left
-  out, a zero quiet, a 2 px line at a row's right only from 8 calls, no live dot), Changes (the files this conversation changed, the branch, Review), Checks (tazuna's runs after a
-  turn), Pull request (state, CI, Checks and reviews), your messages, then the user's own panels.
+  out, a zero quiet, a 2 px line at a row's right only from 8 calls, no live dot). Changes: the files this conversation changed, the branch, Review; Checks: tazuna's runs after a
+  turn. Then Pull request (state, CI, Checks and reviews), your messages, then the user's own panels.
 
 ## Components we own
 Segmented (a raised key on a `field` track; the `selected` fill is only a list's selected row; a radio group: one Tab stop,

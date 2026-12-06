@@ -1770,7 +1770,9 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         ])?,
         &Submenu::with_items(app, "Edit", true, &[
             &P::undo(app, None)?, &P::redo(app, None)?, &sep()?,
-            &P::cut(app, None)?, &P::copy(app, None)?, &P::paste(app, None)?, &P::select_all(app, None)?,
+            &P::cut(app, None)?, &P::copy(app, None)?, &P::paste(app, None)?, &P::select_all(app, None)?, &sep()?,
+            // find in the conversation on screen (components/FindBar.tsx)
+            &item("find", "Find…", "CmdOrCtrl+F")?,
         ])?,
         &Submenu::with_items(app, "View", true, &[
             &item("palette", "Command Palette", "CmdOrCtrl+K")?, &item("shortcuts", "Keyboard Shortcuts", "CmdOrCtrl+/")?,

@@ -21,12 +21,19 @@ const INLINE = new RegExp(String.raw`(\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
 
+/** Inline code; a colour written as hex (`#4282aa`, `#fff`) gets a swatch of it before it (review 16: a crochet chart's
+ * yarns were four hex codes and no colours). */
+function inlineCode(t: string, key: number): ReactNode {
+  if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) return <code key={key}>{t}</code>;
+  return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
+}
+
 function inline(text: string): ReactNode[] {
   // the split keeps what matched at the odd places: only those are read as marks (a sentence that began and ended with "$"
   // is text)
   return text.split(INLINE).map((p, i) => {
     if (i % 2 === 0) return breaks(p, i);
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return <code key={i}>{p.slice(1, -1)}</code>;
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i);
     if (p.startsWith("$$")) return math(p.slice(2, -2), "inline", i);
     if (p.startsWith("$")) return math(p.slice(1, -1), false, i);
     if (p.startsWith("~~")) return <del key={i}>{inline(p.slice(2, -2))}</del>;
@@ -225,6 +232,8 @@ export async function demo() {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const html = renderToStaticMarkup(<Markdown text={"## Why\n\nFix `add` *now*:\n\n1. first\n\n```py\nreturn a + b # sum\n\nx = \"s\"\n```\n\n2. second\n   - nested\n   - **two**\n3. third\n\n> quoted\n\n| a | b |\n|---|--:|\n| 1 | [docs](https://example.com) |\n\nsee https://tazuna.dev."} />);
   if (!renderToStaticMarkup(<Markdown text="**`a.ts` lines 1-2:** fix" />).includes("<strong><code>a.ts</code> lines 1-2:</strong>")) throw new Error("markdown: code in bold");
+  { const h = renderToStaticMarkup(<Markdown text="yarn `#92c7ec` and `#fff`, not `#zzz`" />);
+    if (!h.includes("background:#92c7ec") || !h.includes("background:#fff") || h.includes("background:#zzz")) throw new Error(`markdown: colour swatches ${h}`); }
   if (/<img|!\[/.test(renderToStaticMarkup(<Markdown text="See ![the chart](out/c.png) here" />))) throw new Error("markdown: an image is its words, nothing loaded");
   if (!renderToStaticMarkup(<Markdown text="total $T = \\sum_i t_i$, and \\(x^2\\)" />).includes("<math")) throw new Error("markdown: inline TeX");
   if (renderToStaticMarkup(<Markdown text="it costs $5 and $10 a month" />).includes("<math")) throw new Error("markdown: money is not math");

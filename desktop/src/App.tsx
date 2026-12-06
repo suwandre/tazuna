@@ -38,6 +38,7 @@ import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages a
 import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
 import { isFree } from "./components/ModelPicker";
 import { dismiss, toast } from "./lib/toast";
+import { FIND } from "./components/FindBar";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
@@ -451,6 +452,7 @@ export default function App() {
       else if (id === "settings") setOverlay("settings");
       else if (id === "usage") setOverlay("usage");
       else if (id === "update") checkUpdate(true);
+      else if (id === "find") window.dispatchEvent(new Event(FIND));
       // ⌘W: the terminal's session when it or its tabs have the keyboard (components/Terminal.tsx), else the window
       else if (id === "close") {
         if (document.activeElement?.closest(".xterm, [role=tablist][aria-label=Terminals], #tz-term-panel")) window.dispatchEvent(new Event("tazuna-term-close"));
@@ -1300,7 +1302,8 @@ export default function App() {
         </div>}
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} />
-        : fresh ? <Start home={home} place={folder ? base(folder) : null} composer={composer} recent={startRecent} onResume={(r) => open(r.dir, r.id)} onFolder={pick} today={todayOf(rows)} onUsage={() => setOverlay("usage")}
+        : fresh ? <Start home={home} place={folder ? base(folder) : null} composer={composer} recent={startRecent}
+            onSuggest={(text) => { setDraft({ text, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick} today={todayOf(rows)} onUsage={() => setOverlay("usage")}
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was

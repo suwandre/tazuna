@@ -5414,6 +5414,21 @@ mod tests {
     }
 
     #[test]
+    fn a_list_hides_the_transcript_under_it() {
+        // review 16 saw transcript words inside /keys' blank cells in an emulated terminal: the frame itself has none
+        let mut s = Session::new("", "medium");
+        for i in 0..40 {
+            s.blocks.push(Block::Text { text: format!("under{i} {}", "behindbehind ".repeat(8)), live: false });
+        }
+        let mut v = View { design: Design::Zen, ..live_view() };
+        v.list = Some(ListPanel { title: "keys".into(), head: String::new(), rows: (0..20).map(|i| (format!("  k{i}   short"), Tone::Plain)).collect(), scroll: 0, links: vec![], link_from: 0, hscroll: 0, details: vec![], open: Default::default(), pending: false });
+        let (b, _) = frame(&s, &v, 110, 34);
+        let rows = rows_of(&b);
+        let inside: Vec<&String> = rows.iter().filter(|r| r.contains("short")).collect();
+        assert!(!inside.is_empty() && inside.iter().all(|r| !r.contains("behind")), "{}", rows.join("\n"));
+    }
+
+    #[test]
     fn files_git_misses_get_the_tools_own_diff() {
         let mut s = Session::new("", "medium");
         s.cwd = "/repo".into();

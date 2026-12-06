@@ -849,7 +849,14 @@ mid-phrase). Esc leaves "edit from here". The approval card drops a `cd <project
 narrow column (the side chat's broke inside "3.4k in"); a first call has no "(0% cached)". tazuna's note after an undo
 reads "Told the model you undid its last turn (1 file back)". Rows with the same title in the sidebar say their model or
 length; the row buttons carry labels for screen readers; the focus comes back to the box after a model is picked and
-after Set up closes.
+after Set up closes. Then the items the review left for the user's call, at their go-ahead: the mark's vertical crosses
+the horizontals as in 手 (it read as "≡ ]"; the app icon too); the work panel leads with Changes and Checks; your message
+has an accent edge; a dialog frosts the window behind it in paper; Settings' fields are white; Find in a conversation
+(⌘F, Edit › Find…: matches marked, Enter for the next); a hex colour in inline code shows its swatch; a project's start
+page offers Run the tests, Explain this project, Review my changes; About links the release notes; the work panel says
+"sent all at once" and "too short to measure speed". In the model picker a route's levels sold as models read "Opus 5.5
+Low … Max Fast" in that order (ten rows read "Opus 5.5"), a provider named in the search comes first ("devin" listed
+OmniRoute's Devin CLI rows and the 300 shown ended before Devin's own), and SWE and MiMo are spelt so.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.

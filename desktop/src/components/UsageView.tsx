@@ -151,7 +151,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   // start never after end: moving one past the other takes the other along
   const setFrom = (v: string) => { const t = fromField(v); if (choice.key === "custom" && !Number.isNaN(t)) choose({ key: "custom", from: t, to: Math.max(t, choice.to) }); };
   const setTo = (v: string) => { const t = fromField(v); if (choice.key === "custom" && !Number.isNaN(t)) choose({ key: "custom", from: Math.min(t, choice.from), to: t }); };
-  const field = "rounded-md border border-line bg-field px-2 py-[2px] text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
+  const field = "rounded-md border border-line-strong bg-card px-2 py-[2px] text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
   const th = "px-3.5 pb-1.5 pt-2.5 text-left text-[11.5px] font-medium text-faint", td = "border-t border-line-soft px-3.5 py-[7px]";
   const num = `${td} text-right tabular-nums`;
   const plans = s?.plans.length === 1 ? s.plans[0].name : "Plans";

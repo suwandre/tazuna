@@ -22,8 +22,9 @@
   --diff-add-word: color-mix(in srgb, var(--ok) 20%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 20%, transparent);
   --shadow-composer: 0 1px 2px #2321190d, 0 4px 14px #23211908;
   --shadow-pop: 0 2px 6px #2321190f, 0 14px 36px #23211924; --pop: var(--card);
-  /* behind a dialog: darker in both themes (until desktop 0.1.74 the ink at 15%, which in dark lightened the window to grey) */
-  --scrim: #1d1b1640;
+  /* behind a dialog: the window frosted under paper, not dimmed grey (review 16: the ink at 25% read as a muddy wash over
+     the paper); in dark still a shade darker (until desktop 0.1.74 the ink at 15%, which in dark lightened the window) */
+  --scrim: #ece7dcb8;
   /* paper on the desk (design review 10): the sidebar, the work panel and the status bar lie on the desk; a conversation is
      a sheet on it, lifted by a hairline and a soft shadow */
   --desk: #efebe3; --shadow-sheet: 0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d;
@@ -51,7 +52,7 @@
   --diff-add-word: color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 18%, transparent);
   --shadow-composer: none;
   --shadow-pop: 0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --pop: #2e2c27;
-  --scrim: #0000008c;
+  --scrim: #0d0c0a99;
   --desk: #121110; --shadow-sheet: 0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
   --term: #1a1916; --term-cyan: #7cc4c7;
   --on-badge: #16140f;
@@ -338,3 +339,10 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
    nothing is selected, and nothing transitions, so the reading column follows the width each frame (the open and shut slide
    is the grid's transition, App) */
 .tz-sizing, .tz-sizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; transition: none !important; }
+
+/* the window under a dialog is frosted, not just tinted (review 16) */
+.bg-scrim { -webkit-backdrop-filter: blur(5px) saturate(0.85); backdrop-filter: blur(5px) saturate(0.85); }
+
+/* find in the conversation (components/FindBar.tsx): every match, and the one gone to */
+::highlight(tz-find) { background-color: color-mix(in srgb, var(--warn) 26%, transparent); }
+::highlight(tz-find-now) { background-color: color-mix(in srgb, var(--warn) 58%, transparent); color: var(--ink); }

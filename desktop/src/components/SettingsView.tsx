@@ -197,7 +197,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const closeKey = (name: string) => { setKeys((k) => ({ ...k, [name]: "" })); setKeyFor(null); };
   // a Gemini CLI account's Google Cloud project, typed on its row when its sign-in said it needs one
   const [projects, setProjects] = useState<Record<string, string>>({});
-  const input = "rounded-md border border-line bg-field px-2 py-1 font-mono text-[12px] text-ink outline-none focus:border-accent placeholder:font-sans placeholder:text-faint";
+  const input = "rounded-md border border-line-strong bg-card px-2 py-1 font-mono text-[12px] text-ink outline-none focus:border-accent placeholder:font-sans placeholder:text-faint";
   const button = quietButton;
   // Yours: the providers with a key and the model servers running here; the rest under More providers
   const yours = st?.providers.filter((p) => p.key || p.local) ?? [], others = st?.providers.filter((p) => !p.key && !p.local) ?? [];
@@ -500,6 +500,13 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                   : <button aria-disabled={checking} onClick={async () => { if (checking) return; setChecking(true); await checkUpdate(true); setChecking(false); }}
                       className={`flex items-center gap-1.5 ${button} aria-disabled:opacity-60`}><RefreshCw size={12} strokeWidth={1.75} className={checking ? "animate-spin" : ""} aria-hidden="true" />{checking ? "Checking…" : "Check for updates"}</button>}
               </Row>
+              {/* what each version changed, on the release pages (the core's notes and the app's; review 16) */}
+              <Row title="What's new" note="Every version's notes: what changed, and for the core what it measured.">
+                <span className="flex gap-1.5">
+                  <button onClick={() => { core.openLink("https://github.com/suwandre/tazuna/releases").catch(() => {}); }} className={`flex items-center gap-1.5 ${button}`}>
+                    <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />Release notes</button>
+                </span>
+              </Row>
             </Section>
           </>}
           </TabCtx.Provider>
@@ -595,7 +602,7 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
   if (!m) return null;
   const st = usageState(m, u, learned);
   const copy = (c: string) => navigator.clipboard?.writeText(c).then(() => { setCopied(c); setTimeout(() => setCopied(""), 1400); }, () => {});
-  const field = "rounded-md border border-line bg-field px-2 py-1 text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
+  const field = "rounded-md border border-line-strong bg-card px-2 py-1 text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
   // a day's reset is 0 here and may be null from the core: the same
   const same = (a: Allowance | null) => !!a && a.amount === form.amount && a.unit === form.unit && a.period === form.period && (a.reset ?? 0) === (form.reset ?? 0);
   const valid = form.amount > 0 && Number.isFinite(form.amount) && resetFor(form.period, form.reset) === (form.reset ?? 0);

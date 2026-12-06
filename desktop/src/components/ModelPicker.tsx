@@ -71,6 +71,19 @@ export function price(p: string): string {
 export const isFree = (c: Pick<ModelChoice, "price">) => price(c.price) === "free";
 /** Its tazuna bench score, for ordering (none: 0). */
 const score = (c: ModelChoice) => parseFloat(c.bench ?? "") || 0;
+const LEVEL: Record<string, number> = { minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6 };
+/** A group's rows with one model's levels together and in order ("Opus 5.5 Low … Max", then "… Low Fast … Max Fast"), each
+ * model where its first row was; rows without a level keep their place. */
+function byLevel(rows: ModelChoice[]): ModelChoice[] {
+  const parts = (c: ModelChoice) => {
+    const words = modelLabel(c.model).split(" "), fast = words.at(-1) === "Fast" ? 1 : 0, lvl = words.at(-1 - fast)?.toLowerCase() ?? "";
+    return LEVEL[lvl] ? { base: words.slice(0, -1 - fast).join(" "), rank: fast * 10 + LEVEL[lvl] } : { base: modelLabel(c.model), rank: 0 };
+  };
+  const first = new Map<string, number>();
+  rows.forEach((c, i) => { const b = parts(c).base; if (!first.has(b)) first.set(b, i); });
+  return rows.map((c, i) => ({ c, i, ...parts(c) })).sort((a, b) => first.get(a.base)! - first.get(b.base)! || a.rank - b.rank || a.i - b.i).map((x) => x.c);
+}
+
 /** The picker's first group with nothing typed: the free models that run now. */
 const FREE = "\u0000free";
 
@@ -167,12 +180,16 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     // searching, the rows that run come first (stable: the core's order within each), and a provider's rows that cannot run
     // form a group of their own after them all (Qwen4 Max on a signed-in plan sat under five keyless providers' rows; a
     // provider with both, SubRouter's "not on your key", kept its disabled rows above the next provider's runnable ones)
-    const rows = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
+    // a provider named in the search comes first: "devin" listed OmniRoute's "Devin CLI" rows (their place says it) and the
+    // 300 shown ended before Devin's own (review 16); then a model's levels in order, Low to Max, the Fast ones after
+    const words = f.split(/\s+/).filter(Boolean), named = (c: ModelChoice) => words.filter((w) => c.provider.toLowerCase().includes(w)).length;
+    const rows = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
     const groups = new Map<string, ModelChoice[]>(cur && (!f || found(cur)) ? [["Current", [cur]]] : []);
     // nothing typed: the free models that run now first, best scored first (review 16: a new user with a free key saw
     // Mortera's 97 rows in catalog order, its free ones far down); they stay under their provider too
     if (!f) { const free = rows.filter(isFree).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
     for (const c of rows.slice(0, 300)) { const k = c.why_not ? `${c.provider}\u0000off` : c.provider; groups.set(k, [...(groups.get(k) ?? []), c]); }
+    for (const [k, g] of groups) if (k !== "Current" && k !== FREE) groups.set(k, byLevel(g));
     // (nothing typed: the runnable rows past 300 are counted too)
     return { groups: [...groups], hidden: f ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300) };
   }, [models, q, current]);

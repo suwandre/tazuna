@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
 import { foldWorks, readableError } from "../lib/fromView";
+import { FindBar } from "./FindBar";
 import { attachments, generated, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
@@ -204,7 +205,9 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   return (
     <TranscriptCtx.Provider value={rest}>
     <div className={`tz-doc-edges relative flex min-h-0 flex-1 flex-col ${away ? "away" : ""}`}>
-    <section ref={box} onScroll={(e) => { const el = e.currentTarget, gap = el.scrollHeight - el.scrollTop - el.clientHeight; stick.current = gap < 40; setAway(gap > 240); }}
+    {/* find in the conversation on screen (not a side chat's) */}
+    {jumps && <FindBar />}
+    <section ref={box} data-find-root={jumps ? "" : undefined} onScroll={(e) => { const el = e.currentTarget, gap = el.scrollHeight - el.scrollTop - el.clientHeight; stick.current = gap < 40; setAway(gap > 240); }}
       className="tz-col tz-scroller min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
       {hidden > 0 && (
         <div className="mx-auto mb-5 max-w-[756px] px-7">
@@ -426,7 +429,9 @@ export function UserMessage({ message: m }: { message: Message }) {
       <div className="flex items-start gap-1">
         {/* a long message (a pasted log, eight lines of links) folds to six lines; all of it on a click (design review 5) */}
         <div className="min-w-0">
-          {said && <div className="inline-block max-w-full select-text rounded-lg bg-field px-3.5 py-2.5 text-ink">
+          {/* your message: the field block with an accent edge on its left, the turn's start you scan for (review 16: a small
+              grey pill; the terminal's ▎ bar marked it better) */}
+          {said && <div className="inline-block max-w-full select-text rounded-lg bg-field px-3.5 py-2.5 text-ink shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]">
             {/* as typed or pasted: its line breaks and tabs kept (a pasted table or list ran together into one paragraph) */}
             <div className={`whitespace-pre-wrap break-words ${!all && long ? "line-clamp-6" : ""}`}>{inlineCode(said)}</div>
             {long && <button onClick={() => setAll(!all)} className="mt-1 text-[12px] text-muted hover:text-ink">{all ? "Show less" : "Show all"}</button>}

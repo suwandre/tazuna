@@ -37,7 +37,17 @@ export function CoreFailed({ error, folder, onRetry, onChat }: { error: string; 
 export type StartItem = { id: string; title: string; full?: string; place: string; dir: string | null; at: number };
 export type StartProject = { path: string; name: string; count: number };
 
-export function Start({ place, composer, recent, projects, onResume, onProject, onFolder, today, onUsage, home }: {
+/** Where a new project conversation often starts: a click puts the words in the box, to send or change (review 16; ZCode
+ * shows chips like these). */
+const STARTERS: [string, string][] = [
+  ["Run the tests", "Run the tests and fix what fails."],
+  ["Explain this project", "Explain how this project is organized: the main parts, where to start reading, how to run it."],
+  ["Review my changes", "Review my uncommitted changes: anything wrong, missing or risky?"],
+];
+
+export function Start({ place, composer, recent, projects, onResume, onProject, onFolder, today, onUsage, home, onSuggest }: {
+  /** a starter chip clicked (a project only): its words into the box */
+  onSuggest?: (text: string) => void;
   /** the home folder: the projects' paths from ~ */
   home?: string | null;
   /** today's runs on this machine from the run log (lib/usage.ts `today`): the ledger line; null or absent, no line */
@@ -72,6 +82,14 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
         </button>
       ) : <div className="mb-3 py-0.5 text-center text-[12.5px] text-muted">{place ? "A change in this project, or a question about it." : "A question for a chat, or a change in one of your projects."}</div>}
       <div className="w-full max-w-[756px]">{composer}</div>
+      {place && onSuggest && (
+        <div className="mt-1 flex w-full max-w-[756px] flex-wrap gap-2 px-7" aria-label="Start with">
+          {STARTERS.map(([label, text]) => (
+            <button key={label} onClick={() => onSuggest(text)} title={text}
+              className="rounded-full border border-line bg-card px-3 py-1 text-[12.5px] text-ink-2 hover:border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] hover:bg-hover hover:text-ink">{label}</button>
+          ))}
+        </div>
+      )}
       {(recent.length > 0 || !place) && (
         <div className={`mt-2 grid w-full max-w-[756px] grid-cols-1 gap-3.5 px-7 ${recent.length > 0 && !place ? "sm:grid-cols-2" : ""}`}>
           {recent.length > 0 && (

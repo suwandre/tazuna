@@ -131,7 +131,7 @@ export type Session = { model: string; effort: string; mode: string; branch: str
 // how a maker writes its own name; a short word in UPPER is an acronym (a quantisation, "vision-language")
 const BRAND: Record<string, string> = { deepseek: "DeepSeek", gpt: "GPT", glm: "GLM", qwen: "Qwen", gemini: "Gemini", gemma: "Gemma", grok: "Grok",
   mistral: "Mistral", codestral: "Codestral", devstral: "Devstral", ernie: "ERNIE", nemotron: "Nemotron", kimi: "Kimi", llama: "Llama", muse: "Muse",
-  minimax: "MiniMax", phi: "Phi", olmo: "OLMo", hermes: "Hermes", sonar: "Sonar", zai: "Z.ai" };
+  minimax: "MiniMax", phi: "Phi", olmo: "OLMo", hermes: "Hermes", sonar: "Sonar", zai: "Z.ai", swe: "SWE", mimo: "MiMo" };
 const UPPER = new Set(["ud", "vl", "hc", "it", "xxs", "xs", "moe", "r1", "v3"]);
 const HYPHENED = new Set(["GPT", "GLM"]);
 
@@ -147,7 +147,11 @@ export function modelLabel(id?: string | null): string {
   if (alias) return `${modelLabel(alias[1])}${alias[2] ? " (latest)" : ""}`;
   const c = m.match(/^(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)(?:[-.](\d+))?/i);
   // a thinking variant (Antigravity's "claude-opus-4-6-thinking") says so: it sat beside its plain sibling as the same name
-  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1).toLowerCase()} ${c[2]}${c[3] ? `.${c[3]}` : ""}${/-thinking(?:-|$)/i.test(m) ? " thinking" : ""}`;
+  // a level or a speed a route sells as a model of its own (Devin's "claude-opus-5-5-low-fast") says so: ten rows read
+  // "Opus 5.5", told apart only by a hover (review 16)
+  const levels = (c ? m.slice(c[0].length) : "").toLowerCase().split(/[-_]/).filter((w) => /^(minimal|low|medium|high|xhigh|max|fast)$/.test(w))
+    .map((w) => (w === "xhigh" ? "XHigh" : `${w[0].toUpperCase()}${w.slice(1)}`));
+  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1).toLowerCase()} ${c[2]}${c[3] ? `.${c[3]}` : ""}${/-thinking(?:-|$)/i.test(m) ? " thinking" : ""}${levels.length ? ` ${levels.join(" ")}` : ""}`;
   const route = m.includes("/") ? m.split("/")[0] : "";
   m = m.replace(/^[\w.-]+\//, "");
   const free = m.endsWith(":free");
@@ -170,6 +174,7 @@ export function modelLabel(id?: string | null): string {
 
 /** The cases of modelLabel, in one place for both apps: `npx tsx -e 'import("./src/lib/types.ts").then(m => m.demoModels())'`. */
 export const MODEL_NAMES: [string, string][] = [
+  ["swe-2-1-medium", "SWE 2.1 Medium"], ["mimo-v2.6-flash:free", "MiMo V2.6 Flash (free)"], ["claude-opus-5-5-low-fast", "Opus 5.5 Low Fast"], ["claude-opus-5-5-xhigh", "Opus 5.5 XHigh"], ["claude-opus-5-5-medium", "Opus 5.5 Medium"], ["claude-opus-4-5-20251101", "Opus 4.5"],
   ["claude-opus-5-5", "Opus 5.5"], ["claude-haiku-4-5-20251001", "Haiku 4.5"], ["haiku", "Haiku"], ["claude-opus-4-6-thinking", "Opus 4.6 thinking"],
   ["claude-opus-4.6", "Opus 4.6"],
   ["deepseek-v4.1-flash-1017-fast", "DeepSeek V4.1 Flash 1017 Fast"], ["deepseek-v4-1-flash-1017", "DeepSeek V4.1 Flash 1017"],
