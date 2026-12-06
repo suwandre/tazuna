@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The Windows and Linux icon: the same mark filling the canvas, as those taskbars and docks draw icons edge to edge (the
+       macOS one, app-icon.svg, sits on Apple's grid with 10% around it and a shadow, and looked small on Windows: the user,
+       2026-12-06). No shadow; the glyph a little larger in the larger tile. `npx tauri icon app-icon-full.png -o <dir>`,
+       then every icon but icon.icns into src-tauri/icons (desktop/scripts/icons.sh). -->
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2824"/><stop offset="1" stop-color="#1d1c19"/></linearGradient>
+  </defs>
+  <rect x="24" y="24" width="976" height="976" rx="220" fill="url(#ink)"/>
+  <rect x="29" y="29" width="966" height="966" rx="215" fill="none" stroke="#fff" stroke-width="10" stroke-opacity=".18"/>
+  <path fill="#ece8df" transform="translate(-64 -64) scale(72)" d="M10 3h1v1h-1v1H5V4h5zM4 7h8v1H4zM3 10h10v1H3zM7 4h1v9H5v-1h2z"/>
+</svg>

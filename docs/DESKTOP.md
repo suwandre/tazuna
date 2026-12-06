@@ -856,7 +856,9 @@ has an accent edge; a dialog frosts the window behind it in paper; Settings' fie
 page offers Run the tests, Explain this project, Review my changes; About links the release notes; the work panel says
 "sent all at once" and "too short to measure speed". In the model picker a route's levels sold as models read "Opus 5.5
 Low … Max Fast" in that order (ten rows read "Opus 5.5"), a provider named in the search comes first ("devin" listed
-OmniRoute's Devin CLI rows and the 300 shown ended before Devin's own), and SWE and MiMo are spelt so.
+OmniRoute's Devin CLI rows and the 300 shown ended before Devin's own), and SWE and MiMo are spelt so. The Windows and
+Linux icon fills its canvas (app-icon-full.svg; it was the macOS one, on Apple's grid with a margin and a shadow, and
+looked small on a Windows taskbar); scripts/icons.sh makes the icons from both sources.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.

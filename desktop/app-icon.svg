@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Stroke Order (mockups/logo-directions.html) on the macOS icon grid. `npx tauri icon app-icon.png` makes src-tauri/icons.
+  <!-- Stroke Order (mockups/logo-directions.html) on the macOS icon grid: icon.icns alone (Windows and Linux take
+       app-icon-full.svg, which fills the canvas; scripts/icons.sh makes src-tauri/icons from both).
        Warm ink and paper like the rest of the app, the glyph centred (its strokes span 3..13 of the 16 grid). Its vertical
        crosses the horizontals as in 手 (review 16: beside them it read as "≡ ]"); the user chose Stroke Order on 2026-11-25. -->
   <defs>
