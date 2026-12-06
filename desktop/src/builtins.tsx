@@ -42,4 +42,4 @@ slots.register({ id: "message.subagents", slot: "message.after", order: 15, sour
   render: ({ message }: { message: Message }) => (message.role === "agent" && message.subs?.length ? <Suspense fallback={null}><SubPart part="SubCard" message={message} /></Suspense> : null) });
 slots.register({ id: "message.meta", slot: "message.after", order: 20, source: own, render: MessageMeta });
 slots.register({ id: "tool.view.default", slot: "tool.view", order: 10, source: own,
-  render: ({ step }: { step: ToolStep }) => (step.sub ? <Suspense fallback={<Step t={step} />}><SubPart part="SubStep" t={step} /></Suspense> : <Step t={step} />) });
+  render: ({ step, solo }: { step: ToolStep; solo?: boolean }) => (step.sub ? <Suspense fallback={<Step t={step} />}><SubPart part="SubStep" t={step} /></Suspense> : <Step t={step} solo={solo} />) });

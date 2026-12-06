@@ -6,7 +6,11 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   /** the model it ran on (no longer on the row since desktop 0.1.94: in the conversation and the palette) */
   model?: string;
   /** its first message in full, where the title is shortened from it: the row's tooltip */
-  full?: string };
+  full?: string;
+  /** how many messages it holds (the saved list's count) */
+  messages?: number;
+  /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
+  twin?: string };
 export type Project = { name: string; path?: string; open: boolean; pending?: number; threads: Thread[] };
 /** One step before the answer: a tool call (with what it was given and what came back), a stretch of thinking, or what
  * the model said between steps (`said`: its `text`, a quiet line in the fold; only prose after the last step is the answer). */
@@ -34,6 +38,8 @@ export type ToolStep = {
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string };
 /** What one turn changed (the core's git snapshots before and after it). */
 export type Change = { turn: number; files: ChangedFile[]; undone: boolean; canUndo: boolean;
+  /** undone, and Redo takes it back now (the newest undo, nothing sent since; newer cores) */
+  canRedo?: boolean;
   /** the turn as its card is (where, what it lists): its diff is kept under it for a step's line numbers */
   key?: string };
 /** One model call of a reply: what it called (tool verbs, or empty for the answer alone), its tokens, timing and cost. */
@@ -279,7 +285,7 @@ export function titleFrom(text?: string | null): string {
  * `titleFrom`, without a polite opening ("can you please …", "hey, …"), its first sentence, at most ~60 characters cut at a
  * word, with a capital. The sidebar listed eight rows of "what is your model name" and full sentences cut at the edge
  * (design review 9, variant A of mockups/v6.html). A name the user gave is shown as it is (`named`). */
-export function shortTitle(text?: string | null, named = false): string {
+export function shortTitle(text?: string | null, named = false, max = 60): string {
   const t = titleFrom(text);
   if (named || !t) return t;
   const filler = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|quick question|please|pls)\b[,:!]?\s+|(?:can|could|would|will) (?:you|u)\s+(?:please\s+)?|i (?:want|need|'d like|would like) you to\s+|help me\s+(?=\w+)(?!out\b))/i;
@@ -290,9 +296,10 @@ export function shortTitle(text?: string | null, named = false): string {
   // cut at a word past 60 characters; a short rest stays, so the title is the whole first sentence ("…and add a… — notes
   // file" said it in two halves, design review 14): 24 characters, or 4 words in 32, and 84 in all at most (one long word
   // let a 145-character title through)
-  const cut = s.slice(0, 60).replace(/\s+\S*$/, ""), rest = s.slice(cut.length).trim();
+  // (`max` Infinity: the whole first sentence, for the header, which has the room and cuts with an ellipsis of its own)
+  const cut = s.slice(0, max).replace(/\s+\S*$/, ""), rest = s.slice(cut.length).trim();
   const short = (rest.length <= 24 || (rest.split(/\s+/).length <= 4 && rest.length <= 32)) && s.length <= 84;
-  if (s.length > 60 && !short) s = `${cut}…`;
+  if (s.length > max && !short) s = `${cut}…`;
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -437,3 +444,9 @@ export function demoPanel() {
   if (bad.length) throw new Error(bad.join("\n"));
   console.log("panel ok");
 }
+
+/** A file a build or a test run writes, not one anyone edits (bytecode, caches, build output): change lists put such files
+ * last and fold them, and @ completion leaves them out (review 16: a turn's card led with three __pycache__/*.pyc). */
+export const generated = (path: string) =>
+  /(^|\/)(__pycache__|node_modules|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.nuxt|\.turbo|\.gradle|\.venv|venv|target|dist|build|coverage)\//.test(path)
+  || /\.(pyc|pyo|class|o|obj|so|dylib|dll|exe|a|lib|wasm|map|tsbuildinfo)$/i.test(path) || /(^|\/)\.DS_Store$/.test(path);

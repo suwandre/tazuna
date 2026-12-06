@@ -302,7 +302,10 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   const last = useMemo(() => lastSpeed(core), [core.blocks, core.calls]), c = est ? liveRow(view) : undefined;
   const turnTps = busy ? stats(view, "turn").tps : null, target = c?.tps ?? turnTps ?? last?.tps ?? null;
   const tps = Math.round(useTween(target ?? 0, settle, !!c?.tps));
-  const sp: [string, string, string] | null = c && !c.tps && c.first_ms != null ? [secs(c.first_ms / 1000), "", core.live?.first == null ? "Time to first token, counting" : "Time to first token"]
+  // (nothing while the call waits for its first token: the reply's Working row counts those seconds already, and two clocks
+  // read "1 min 38 s" and "98.5 s" side by side; review 16)
+  const counting = !!c && !c.tps && core.live?.first == null;
+  const sp: [string, string, string] | null = counting ? null : c && !c.tps && c.first_ms != null ? [secs(c.first_ms / 1000), "", "Time to first token"]
     : target ? [String(tps), "t/s", c?.tps ? "This call's writing speed (live estimate)" : turnTps ? "The reply's writing speed"
       : last?.last ? "Average writing speed of the last reply" : "Average writing speed of the last reply long enough to time"] : null;
   // the tooltips say the core's figures, which change as a call ends, never every frame

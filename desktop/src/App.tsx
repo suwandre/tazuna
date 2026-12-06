@@ -19,7 +19,7 @@ import { prChip, type Pr } from "./lib/pr";
 import { checkUpdate, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
-import { PANEL, capital, filesApp, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
+import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
 import { askTerminal, keyOf, useTerms } from "./lib/terms";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
@@ -36,6 +36,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
 import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
+import { isFree } from "./components/ModelPicker";
+import { dismiss, toast } from "./lib/toast";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
@@ -72,6 +74,16 @@ const startModel = (folder: string | null): Pick<ModelChoice, "model" | "url" | 
   const read = (kind: string) => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
   return read(folder ? "project" : "chat") ?? (claudeSignedOut ? read(folder ? "chat" : "project") : null);
 };
+
+/** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
+ * for a change no longer there). */
+function checksOf(view: View | null): Work["checks"] {
+  const blocks = view?.blocks ?? [];
+  const turnOf = (at: number) => { let p = -1; blocks.forEach((b, i) => { if (b.kind === "prompt" && i < at) p = i; }); return p; };
+  const undone = new Set((view?.changes ?? []).filter((c) => c.undone).map((c) => turnOf(c.at_block)));
+  return blocks.flatMap((b, i) => (b.kind === "verify" ? [{ cmd: b.cmd, ok: b.ok, secs: b.secs, undone: undone.has(turnOf(i)),
+    none: b.cannot_run ? "Could not run" : b.timed_out ? "Timed out" : b.no_tests ? "No tests found" : undefined }] : [])).reverse();
+}
 
 /** An open conversation: its own core, folder (null: a chat) and latest view. */
 export type Thread = { tid: string; folder: string | null; view: View | null; error: string | null; used: number;
@@ -415,6 +427,17 @@ export default function App() {
   // go back too) and the text put in the box
   const [editing, setEditing] = useState<{ cp: number; block: number; files: number; keep: boolean } | null>(null);
   const [draft, setDraft] = useState<SendDraft & { n: number; append?: boolean }>();
+  // Esc leaves "edit from here", as it leaves every other passing state (review 16): not when a menu, a dialog or the
+  // box's own list took it first (they handle it and mark it), nor in the terminal
+  useEffect(() => {
+    if (!editing) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest?.(".xterm, [data-esc-own]") || document.querySelector(MENUS)) return;
+      setEditing(null); setDraft({ text: "", n: Date.now() });
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [editing]);
   const [reviewing, setReviewing] = useState<{ scope: string; turn?: number; path?: string } | null>(null);
   // the menu bar's items (macOS)
   useEffect(() => {
@@ -718,7 +741,7 @@ export default function App() {
   const work: Work = {
     files: changedFiles(view),
     branch: pr?.headRefName ?? pr?.branch, base: pr?.baseRefName,
-    checks: (view?.blocks ?? []).flatMap((b) => (b.kind === "verify" ? [{ cmd: b.cmd, ok: b.ok, secs: b.secs, none: b.cannot_run ? "Could not run" : b.timed_out ? "Timed out" : b.no_tests ? "No tests found" : undefined }] : [])).reverse(),
+    checks: checksOf(view),
     pr: pr ?? null, folder,
     review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
     openPr: inTauri && folder ? () => setShowPr(true) : undefined,
@@ -1060,6 +1083,39 @@ export default function App() {
   // time one was opened (the user, 2026-11-20: "quickly flashes the main new chat page")
   // (a message the core refused, gone from the conversation, does not count)
   const fresh = inTauri && !!view && !busy && !view.asking && !editing && !resuming && !messages.some((m) => m.role === "user");
+  // Claude unable to run here (not installed, or signed out) and a new conversation on it with nothing sent: it starts on
+  // the best free model that runs instead, said under the box (review 16: a fresh install with a free key started on Opus
+  // 5.5, and its first message failed). Not kept as the kind's start model: once Claude runs, new conversations go back to
+  // the router's pick.
+  // an undo the core took, with a way back (review 16: Undo was one click with no Redo): a snackbar with Redo, beside the
+  // card's own Redo (the card may be scrolled away); only once the view says it is undone (a refused undo says why itself)
+  const undoneSeen = useRef<{ tid: string; turns: Set<number> }>({ tid: "", turns: new Set() }), undoToast = useRef<number | null>(null);
+  useEffect(() => {
+    const now = new Set((view?.changes ?? []).filter((c) => c.undone).map((c) => c.turn)), seen = undoneSeen.current;
+    if (seen.tid === active) {
+      const fresh = (view?.changes ?? []).find((c) => c.undone && c.can_redo && !seen.turns.has(c.turn));
+      // (the files edited, as the card counts them: not what a build or test run wrote)
+      const n = fresh ? fresh.files.filter((f) => !generated(f.path)).length || fresh.files.length : 0;
+      if (fresh) undoToast.current = toast(`Undone: ${n} file${n === 1 ? "" : "s"} back as before that turn`, { key: "undo",
+        action: { label: "Redo", run: () => { core.redo(fresh.turn).catch(() => {}); } } });
+    }
+    // redone (from the card or the snackbar): the snackbar goes with it
+    if (seen.tid === active && undoToast.current != null && [...seen.turns].some((t) => !now.has(t))) { dismiss(undoToast.current); undoToast.current = null; }
+    undoneSeen.current = { tid: active, turns: now };
+  }, [view?.changes, active]);
+  const autoPicked = useRef(new Set<string>());
+  const [startedOn, setStartedOn] = useState<{ tid: string; model: string; label: string; free: boolean; why: string } | null>(null);
+  useEffect(() => {
+    if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
+    const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
+    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)) return;
+    const runs = models.choices.filter((c) => !c.why_not && c.url), free = runs.filter(isFree);
+    const best = [...(free.length ? free : runs)].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
+    if (!best) return;
+    autoPicked.current.add(active);
+    const label = modelLabel(best.model);
+    core.setModel(best).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
+  }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
   // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
@@ -1126,6 +1182,9 @@ export default function App() {
               <div role="status" className={`text-[11.5px] ${modelRestore.waiting ? "text-muted" : "text-warn"}`}>
                 {modelRestore.waiting ? `Restoring ${modelLabel(modelRestore.model)}…` : `Couldn’t restore ${modelLabel(modelRestore.model)}. Choose a model to send.`}
               </div>
+            ) : fresh && startedOn?.tid === active && view?.model === startedOn.model ? (
+              <div role="status" className="flex items-center text-[11.5px] text-faint">{startedOn.why}, so this starts on {startedOn.label}{startedOn.free ? " (free)" : ""}<Sep />
+                <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
             ) : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
               <div className="flex items-center text-[11.5px] text-faint">Claude isn't signed in<Sep />
@@ -1141,13 +1200,13 @@ export default function App() {
               onCompact={compact} /> : null}
             above={paidAsk != null ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-                <span className="flex-1">This goes to <span className="text-ink">{choice?.label}</span> on {choice?.provider}, a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}. Paid spend stops at your cap per 24 hours (Settings).</span>
+                <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}. Paid spend stops at your cap per 24 hours (Settings).</span>
                 <button onClick={() => { localStorage.setItem(paidKey, "1"); setPaidAsk(null); sendNow(paidAsk.text, paidAsk.draft); }} className={accentButton}>Send</button>
                 <button onClick={() => { setDraft({ ...paidAsk.draft, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
               </div>
             ) : editing ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-                <span className="flex-1">Editing an earlier message: sending it goes back to before it, and the messages after it leave the conversation.
+                <span className="flex-1">Editing an earlier message: sending it goes back to before it, and the messages after it leave the conversation. <span className="text-faint">Esc cancels.</span>
                   {editing.files > 0 && <label className="mt-1 flex items-center gap-2 text-ink"><input type="checkbox" checked={editing.keep} onChange={(e) => setEditing({ ...editing, keep: e.target.checked })} />
                     Also put back the {editing.files} file{editing.files === 1 ? "" : "s"} tazuna changed since</label>}</span>
                 <button onClick={() => { setEditing(null); setDraft({ text: "", n: Date.now() }); }} className={quietButton}>Cancel</button>
@@ -1168,7 +1227,9 @@ export default function App() {
   // (a message the core refused and gave back is no title)
   const firstAsked = titleFrom(asked(view, refused)[0]);
   const given = nameOf(threads.find((t) => t.tid === active));
-  const title = given || (view ? shortTitle(firstAsked) || "New chat" : inTauri ? (failed ? "Could not start" : "New chat") : "Retry test fails on CI");
+  // (the whole first sentence: cut at 60 characters, the rest after the dash began mid-phrase, "(day, topic,… — exercise),
+  // then…", review 16; the header's own ellipsis cuts it where the room ends)
+  const title = given || (view ? shortTitle(firstAsked, false, Infinity) || "New chat" : inTauri ? (failed ? "Could not start" : "New chat") : "Retry test fails on CI");
   // after the title, only what it left out: "— Can you find out why and fix it?", not the title's words again; nothing where
   // that cannot be said (a title without the polite opening repeated the whole message, design review 12)
   const said = title.replace(/…$/, "").toLowerCase(), at = given ? -1 : firstAsked.toLowerCase().indexOf(said);
@@ -1251,8 +1312,10 @@ export default function App() {
           // a compaction's own time while it runs (claude's own mid-turn: "Compacting the conversation 12 s", then the reply's again)
           since={view?.compacting && view.compacting_since ? view.compacting_since : since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri ? () => { core.retry().catch(() => {}); } : undefined}
           onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined}
-          onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined} onUndo={inTauri ? (turn) => core.undo(turn) : undefined}
-          onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} /></SubOpen.Provider>}
+          onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
+          onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
+          onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
+          waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
@@ -1360,7 +1423,8 @@ export default function App() {
         onSend={(text) => { setShowPr(false); say(text); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
       {overlay === "usage" && inTauri && <UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} />}
       {overlay === "setup" && inTauri && <Setup onSettings={() => { localStorage.setItem(SETUP, "1"); localStorage.setItem("tazuna.settings.tab", "Providers"); setOverlay("settings"); }}
-        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }} />}
+        // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
+        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} />}
       {overlay === "settings" && inTauri && <SettingsView onClose={() => setOverlay(null)} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
         onEnable={(w, on) => widgets.enable(w.id, w.print!, on).then(reloadWidgets).catch((e) => console.error(e))}
         onRemove={(id) => widgets.remove(id).then(reloadWidgets).catch(() => {})} onChanged={reloadWidgets} />}
@@ -1419,7 +1483,7 @@ const base = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 /** One of tazuna's worktrees (src/worktree.rs: <data>/worktrees/<repository>/wt-<name>). */
 const isWorktree = (path: string) => /[\\/]worktrees[\\/][^\\/]+[\\/]wt-[a-z0-9]+$/.test(path);
 
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first), place, project, at: r.last_at, model: r.model }));
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first), place, project, at: r.last_at, model: r.model, messages: r.messages }));
 
 /** An open conversation's name: its first message, else a new one's. */
 const titleOf = (first?: string) => shortTitle(first) || "New conversation";

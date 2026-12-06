@@ -12,6 +12,7 @@ import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, 
 import { Parts } from "./Sep";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
+import { PICK_MODEL } from "./Composer";
 
 // Settings: provider keys (saved by tazuna, never shown again), the data policy for this session, the router. The
 // terminal's /login, /data and /route in one page. Each part is a section: a heading, a line on what it is for, and a card
@@ -27,6 +28,19 @@ type PluginProps = {
 // in a 720 px dialog, with nothing to say where you were; design review 8). The last one open comes back.
 export const TAB = "tazuna.settings.tab";
 const TabCtx = createContext("");
+
+/** A saved key's outcome in the window's words: the core's line names the keys file and the trusted list, which read as a
+ * log ("logged in to Mortera: key saved in /Users/…/keys.json (readable by you only); mortera.cloud may see the code now
+ * (trusted-providers); its models are in the model picker", review 16). Other outcomes are shown as they come. */
+export function keySaid(text: string): string {
+  return text.split("; ").map((part) => {
+    if (/^logged in to .*: key saved in /.test(part)) return "Key saved, readable by you only";
+    const trusted = /^(\S+) may see the code now \(trusted-providers\)$/.exec(part);
+    if (trusted) return `${trusted[1]} may now see your code`;
+    if (/^its models are in the model picker$/.test(part)) return "";
+    return part.charAt(0).toUpperCase() + part.slice(1);
+  }).filter(Boolean).join(". ") + ".";
+}
 
 export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat }: { onClose: () => void;
   /** opened from a plain chat: what is a project's alone (the command after each turn) says so, with no home-folder command */
@@ -216,7 +230,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
       {/* Mistral's key kept from before under Mistral Vibe: asked on both rows */}
       {p.unsure === "old_vibe" && p.name === "Mistral" && <span className="block text-warn">The key saved for both before stays under Mistral Vibe, unused: is it your Vibe key?</span>}
       {/* a sign-in: what to do now (a code to type, the browser tab), then how it went; a key's save, how it went */}
-      {signing[p.name] && <span role="status" className={`block ${signing[p.name].ok === false ? "text-bad" : signing[p.name].ok ? "text-ok" : "text-ink-2"}`}>{signing[p.name].text}</span>}</>}>
+      {signing[p.name] && <span role="status" className={`block ${signing[p.name].ok === false ? "text-bad" : signing[p.name].ok ? "text-ok" : "text-ink-2"}`}>{signing[p.name].ok ? keySaid(signing[p.name].text) : signing[p.name].text}
+        {/* a key that opened a provider's models: straight to them (review 16) */}
+        {signing[p.name].ok && /its models are in/.test(signing[p.name].text) && <button onClick={() => { onClose(); setTimeout(() => window.dispatchEvent(new Event(PICK_MODEL)), 0); }}
+          className="ml-2 font-medium text-accent-ink hover:underline">Choose a model</button>}</span>}</>}>
       {/* the Google Cloud project a Gemini CLI account needs, before signing in again */}
       {p.needs_project != null && !p.key && <input value={projects[p.name] ?? p.needs_project} onChange={(e) => setProjects((all) => ({ ...all, [p.name]: e.target.value }))}
         aria-label={`${p.name} Google Cloud project`} placeholder="Google Cloud project ID" autoComplete="off" spellCheck={false} className={`w-44 ${input}`} />}

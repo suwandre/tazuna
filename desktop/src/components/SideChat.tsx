@@ -33,7 +33,7 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose }: {
       {messages.length === 0 && !busy && <div className="px-4 pt-4 text-[12.5px] text-faint">{!view ? "Starting…" : ready ? "Ask about the conversation: what it decided and why, what is left, what a step did." : "Not in plan mode, so nothing is sent."}</div>}
       <Transcript messages={messages} busy={busy} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
         since={view?.compacting ? view.compacting_since ?? undefined : undefined} out={busy ? replyOut(view) : 0} live={busy ? view?.live : null} jumps={false} />
-      {view?.asking && <Approval asking={view.asking} onAnswer={onAnswer} keys={false} />}
+      {view?.asking && <Approval asking={view.asking} onAnswer={onAnswer} keys={false} cwd={view.cwd} />}
       {/* the box's bottom on the main box's line (both 22 px over the sheet's edge; design review 10) */}
       <div className="px-3 pb-[22px]">
         <div className="flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-accent">

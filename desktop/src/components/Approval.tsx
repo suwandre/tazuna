@@ -4,6 +4,7 @@ import type { View } from "../lib/tazuna";
 import { keysOf } from "../lib/types";
 import { Sep } from "./Sep";
 import { Given, PathLabel, writes } from "./Step";
+import { stripCd } from "../lib/steps";
 
 // how long before a key the one before it went down, window-wide and first (capture), so keys typed before the card came
 // count too; the window coming back counts as a key (a key pressed as it comes back was meant for where it was)
@@ -97,6 +98,9 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
   const tool = asking.tool.replace(/^mcp__lean__/, "");
   const what = asking.what;
   const btn = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-50";
+  // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
+  // into a folder inside the project is said under it, one elsewhere stays in the command
+  const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
   return (
     <div ref={card} data-asking={keys || undefined} className="mx-auto mb-2 w-full max-w-[756px] px-7">
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
@@ -112,7 +116,8 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
             alone, design review 12); its own scroll, so the buttons stay in sight */}
         {input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
-          : <pre className="mb-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{what}</pre>}
+          : <pre className="mb-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{shown}</pre>}
+        {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
         <div className="flex items-center gap-1.5">
           <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (

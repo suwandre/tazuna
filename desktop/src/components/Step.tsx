@@ -261,8 +261,11 @@ const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "
 
 // A step before the answer, one line; a click opens what it was given and what came back (or the reasoning, where the
 // model shows it). Steps with nothing more to show do not open.
-export function Step({ t }: { t: ToolStep }) {
-  const [open, setOpen] = useState(false);
+export function Step({ t, solo }: { t: ToolStep;
+  /** the reply's only step, a thought: open at once when its fold opens ("Thought 6 s", one click to the reasoning, not two;
+   * review 16) */
+  solo?: boolean }) {
+  const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim());
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";

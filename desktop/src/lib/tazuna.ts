@@ -37,7 +37,8 @@ const onSeq = <T extends { seq?: number },>(type: string, cb: (m: T, tid: string
 export type ViewBlock =
   /** `queued`: a message the core holds while a reply (or its checks) runs, drawn at the end until it starts (core 0.1.228) */
   | { kind: "prompt"; text: string; queued?: boolean }
-  | { kind: "text"; text: string; live: boolean }
+  /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
+  | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
@@ -84,7 +85,7 @@ export type View = {
    * before them) */
   asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
-  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
+  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
   edit_points?: { cp: number; block: number }[];
   /** each model call: the block it began at, its tokens (fresh: sent uncached or written into the cache), its cost at the
@@ -116,6 +117,9 @@ export type View = {
   /** a compaction runs (claude's or the own loop's summary call, by /compact or by itself): the Working row says so, and
    * since when (`compacting_since`, epoch ms; newer cores) for its time */
   compacting?: boolean; compacting_since?: number | null;
+  /** the provider holds the call open with nothing out yet (the core's keep-alive note, "… no output yet (60 s)"; null
+   * otherwise; newer cores): the Working row says so instead of "thinking" (review 16) */
+  waiting?: string | null;
   /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits
    * outside it are refused until it leaves (ExitWorktree, keep) */
   worktree_isolated?: { path: string } | null;
@@ -268,6 +272,8 @@ export const core = {
   answer: (allow: boolean, always = false) => to("op", { msg: { op: "answer", allow, always } }),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),
   undo: (turn: number) => (forgetDiffs(current), to("op", { msg: { op: "undo", turn } })),
+  /** takes the latest undo back while nothing was sent since (newer cores) */
+  redo: (turn: number) => (forgetDiffs(current), to("op", { msg: { op: "redo", turn } })),
   /** the conversation back to before checkpoint `cp` (and with `files`, what tazuna changed since) */
   rewind: (cp: number, files: boolean) => (forgetDiffs(current), to("op", { msg: { op: "rewind", cp, files } })),
   /** a diff to review: "uncommitted", "branch", or one "turn" */

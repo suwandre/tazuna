@@ -5,7 +5,7 @@ import type { Project, Thread } from "../lib/types";
 import { Mark } from "./Mark";
 import { Parts } from "./Sep";
 import { clock } from "../lib/health";
-import { filesApp, keysOf, tilde } from "../lib/types";
+import { filesApp, keysOf, modelLabel, tilde } from "../lib/types";
 import { toast } from "../lib/toast";
 import { MenuRule, PopMenu, menuItem } from "./Controls";
 
@@ -41,6 +41,20 @@ export function age(at?: number, now = Date.now() / 1000): string {
 
 /** The day a conversation last ran, in the user's own time: the saved list's groups (until desktop 0.1.94 one "Recent", an
  * age on every row). */
+/** Rows with the same title in the same place told apart on their second line: the model where theirs differ, else how
+ * long each is (review 16: "The test for total_pages fails" twice, four minutes apart, nothing else on either row). */
+export function twins<R extends { t: Thread }>(rows: R[]): R[] {
+  const key = (t: Thread) => `${t.place ?? ""}\u0000${t.title.toLowerCase()}`, n = new Map<string, Thread[]>();
+  for (const { t } of rows) n.set(key(t), [...(n.get(key(t)) ?? []), t]);
+  return rows.map((r) => {
+    const same = n.get(key(r.t)) ?? [];
+    if (same.length < 2) return r;
+    const models = new Set(same.map((t) => t.model ?? "")), sizes = new Set(same.map((t) => t.messages ?? 0));
+    const twin = models.size > 1 && r.t.model ? modelLabel(r.t.model) : sizes.size > 1 && r.t.messages ? `${r.t.messages} message${r.t.messages === 1 ? "" : "s"}` : undefined;
+    return twin ? { ...r, t: { ...r.t, twin } } : r;
+  });
+}
+
 export function dayOf(at?: number, now = Date.now()): "Today" | "Yesterday" | "This week" | "Earlier" {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
@@ -112,7 +126,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose,
     return (
       // the row's own height and its name stay: it said only "Remove?" and the list jumped by 18 px (design review 11).
       // Esc, Cancel or the focus going elsewhere leaves the question.
-      <div title="Remove from the list (its recording stays)" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back.current = true; setMode("view"); } }}
+      <div onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back.current = true; setMode("view"); } }}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMode("view"); }}
         className={`rounded-md bg-field px-[9px] ${twoLinesAsk ? "py-[5px]" : "flex items-center gap-2 py-1.5"} ${sub ? "pl-7" : ""}`}>
         <span className="block min-w-0 flex-1 truncate text-ink">{t.title}</span>
@@ -123,7 +137,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose,
     );
   }
   const place = noPlace ? "" : t.place;
-  const twoLines = !sub && !!place;
+  const twoLines = !sub && (!!place || !!t.twin);
   const dot = opened && <span title="Open" className="size-1.5 flex-none rounded-full bg-live" />;
   return (
     <>
@@ -135,15 +149,15 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose,
           {/* where it ran and when, under its title: the model left the row (design review 9: "DeepSeek V4.1 Flas…" took
               the title's room on every row); it is in the conversation and the palette */}
           <span className="flex items-center gap-1.5 text-ink">{dot}<span data-tip-text className="truncate">{t.title}</span></span>
-          <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{place}</span><span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
+          <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{[place, t.twin].filter(Boolean).join(" · ")}</span><span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
           {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span>}</span>}
       {onRename && <span className={`${reach} flex flex-none gap-0.5 focus-within:static focus-within:opacity-100 focus-within:pointer-events-auto`}>
-        <button tabIndex={0} title="Rename" onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
+        <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
         {opened && onClose
           ? <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); onClose(); }} className={icon}><X size={12} strokeWidth={1.5} /></button>
-          : <button tabIndex={0} title="Remove from the list (its recording stays)" onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><X size={12} strokeWidth={1.5} /></button>}
+          : <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><X size={12} strokeWidth={1.5} /></button>}
       </span>}
     </a>
     {/* beside the row, not in it: a click in the menu is not the row's */}
@@ -224,7 +238,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const lifted = new Set([...needs, ...working].map((o) => o.id).filter(Boolean));
   const all = [...chats.map((t) => ({ t, p: undefined as Project | undefined })), ...projects.flatMap((p) => p.threads.map((t) => ({ t, p })))]
     .filter(({ t }) => !lifted.has(t.id)).sort((a, b) => (b.t.at ?? 0) - (a.t.at ?? 0));
-  const recent = all.slice(0, 20);
+  const recent = twins(all.slice(0, 20));
   const idleOpen = new Map(open.filter((o) => (o.state === "idle" || o.state === "stopped") && o.id).map((o) => [o.id!, o]));
   // an open one the lists do not hold (older than the twenty, or not saved yet) keeps a group of its own
   const shown = new Set(recent.map(({ t }) => t.id));

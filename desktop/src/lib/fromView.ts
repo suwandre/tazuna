@@ -257,7 +257,11 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     }
     // the own loop's auto-compaction gone off for the conversation: a quiet line under the turn, no error
     else if (b.kind === "notice" && !b.error && b.text.startsWith("Auto-compact off")) { (current().info ??= []).push(b.text); }
-    else if (b.kind === "text") { if (b.text.trim()) { current().prose.push(b.text); delete current().retrying; delete current().retryAt; } }
+    else if (b.kind === "text") {
+      // the check the pass note asked for, then the answer: the check a quiet line in the fold (review 16)
+      if (b.check?.trim()) current().tools!.push({ kind: "said", verb: "", target: "", secs: 0, ok: true, text: b.check });
+      if (b.text.trim()) { current().prose.push(b.text); delete current().retrying; delete current().retryAt; }
+    }
     // ToolSearch is Claude Code loading a deferred tool before using it ("select:mcp__lean__bash"): plumbing, not a step
     // (it showed in every hand-off and added "used 1 other tool" to the summary; real window, 2026-11-22)
     else if (b.kind === "tool" && b.name === "ToolSearch") { /* nothing */ }
@@ -308,7 +312,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       delete current().retrying; delete current().retryAt; delete current().tries;
       const c = changeAt.get(k);
       if (c) {
-        const change = current().change = { turn: c.turn, files: c.files, undone: c.undone, canUndo: c.can_undo, key: `${c.at_block}:${c.turn}:${JSON.stringify(c.files)}` };
+        const change = current().change = { turn: c.turn, files: c.files, undone: c.undone, canUndo: c.can_undo, canRedo: !!c.can_redo, key: `${c.at_block}:${c.turn}:${JSON.stringify(c.files)}` };
         // its done steps know it too: an edit's lines are numbered from the turn's diff (components/Step.tsx), not a piece a
         // later step may have rewritten (one failed or declined changed nothing; a stopped one may have)
         const tools = current().tools ?? [], changed = (t: ToolStep) => t.kind === "tool" && !t.declined && (t.ok || !!t.stopped);

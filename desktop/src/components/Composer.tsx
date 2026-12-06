@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { composed, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
-import { IMAGE_FILE, capital, keysOf, modelLabel, type Session } from "../lib/types";
+import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
 import { Slot } from "../lib/slots";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
 import { Sep } from "./Sep";
@@ -116,7 +116,8 @@ export function completions(text: string, caret: number, c: Completions | null |
   const at = /(?:^|\s)@(\S*)$/.exec(head);
   if (!at || !c?.files.length) return null;
   const q = at[1].toLowerCase(), name = (f: string) => f.slice(f.lastIndexOf("/") + 1);
-  const ranked = c.files.map((f) => { const l = f.toLowerCase(); return [l.startsWith(q) || name(l).startsWith(q) ? 0 : l.includes(q) ? 1 : 2, f] as const; })
+  // build output and caches only when the typed text names them (".pyc", "dist/"): a .pyc beside core.py is never the file meant
+  const ranked = c.files.filter((f) => !generated(f) || generated(q)).map((f) => { const l = f.toLowerCase(); return [l.startsWith(q) || name(l).startsWith(q) ? 0 : l.includes(q) ? 1 : 2, f] as const; })
     .filter(([r]) => r < 2).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 8);
   return { from: caret - at[1].length - 1, items: ranked.map(([, f]) => ({ text: `@${f} `, label: name(f), about: f.slice(0, f.length - name(f).length) })) };
 }
@@ -435,7 +436,9 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
         {!c.sendBlocked && c.session.effort && <span className="flex items-center text-faint"><Sep />{c.session.effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
       </button>
-      {open && <ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m); }}
+      {open && <ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
+          // back to the box: a model is picked to write to it (review 16: the focus stayed on the pill)
+          requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && (() => { setOpen(false); c.onBestOf!(); })}
         onRefreshModelList={c.onRefreshModelList}
         efforts={current?.efforts ?? []} effort={c.session.effort} onEffort={c.onPickEffort} />}

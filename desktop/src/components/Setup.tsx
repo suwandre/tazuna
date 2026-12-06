@@ -62,7 +62,16 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
     window.addEventListener("keydown", esc);
     return () => { offs.forEach((o) => o.then((f) => f())); window.removeEventListener("keydown", esc); };
   }, []);
-  const keys = st?.providers.filter((p) => p.key) ?? [];
+  // at the first start it opens before the conversation's core runs, which drops the ask ("that conversation is not
+  // running"): asked again each second until the answer comes, so saved keys are seen (review 16: "need an API key" with
+  // a key saved)
+  useEffect(() => {
+    if (st) return;
+    let n = 0;
+    const t = setInterval(() => { if (++n > 20) clearInterval(t); core.settings().catch(() => {}); }, 1000);
+    return () => clearInterval(t);
+  }, [!!st]);
+  const keys = st?.providers.filter((p) => p.key) ?? [], local = keys.filter((p) => p.local), keyed = keys.filter((p) => !p.local);
   const hotkey = localStorage.getItem(HOTKEY) ?? defaultHotkey;
   const row = (done: boolean | undefined, title: string, body: React.ReactNode, action?: React.ReactNode) => (
     <div className="flex items-start gap-3 border-b border-line-soft py-3 last:border-b-0">
@@ -87,7 +96,9 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
           {row(claude?.claude_login === true, "Claude on your subscription", <ClaudeNote s={claude} />,
             <span className="flex flex-none gap-2"><ClaudeButtons s={claude} check={check} checking={checking} /></span>)}
           {row(keys.length > 0, "Other models",
-            keys.length ? <>Keys saved for {keys.map((p) => p.name).join(", ")}.</> : <>DeepSeek, Mistral, OpenRouter and others need an API key. Add one when you want them.</>,
+            // a model server on this machine has no key: said as running (it read "Keys saved for LM Studio")
+            keys.length ? <>{[keyed.length ? `Keys saved for ${keyed.map((p) => p.name).join(", ")}` : "", local.length ? `${local.map((p) => p.name).join(", ")} running on this machine` : ""].filter(Boolean).join("; ")}.</>
+              : <>DeepSeek, Mistral, OpenRouter and others need an API key. Add one when you want them.</>,
             <button onClick={onSettings} className={button}>{keys.length ? "Keys" : "Add a key"}</button>)}
           {row(st ? true : undefined, "Who may see your code",
             st?.data_any ? "Any provider, for this session." : "Trusted providers only: the ones you saved a key for and the trusted list. Code never goes elsewhere unless you allow it.",

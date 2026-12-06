@@ -833,6 +833,24 @@ the words in the box (each place had its own, and switching swapped them).
 the pointer comes back, focus handed back by a closing panel no longer shows it (keyboard focus still does), and it
 disappears at once instead of fading out (a fade froze half-way over the sidebar).
 
+0.1.174 (with tazuna 0.1.270), design review 16 (out/review-16/REVIEW.md): a first start without Claude begins on the
+best free model that runs and says so under the box ("Claude Code isn't installed, so this starts on DeepSeek V4.1 Flash
+(free) · Choose another"; it began on an Opus that could not run); the model picker lists the free models that run first
+when nothing is typed, and "free" finds a model priced at nothing; Set up sees saved keys at the first start (its ask went
+out before the core ran) and calls a local server running, not keyed; a saved key says so in a sentence with "Choose a
+model". A call the provider holds with no output says "waiting for Mortera · no output yet" in the warning colour with
+Stop and Change model, and the box's strip no longer counts the same seconds a second time. A stopped reply has Retry
+and Change model. Undo has Redo, on the card and in a snackbar, until the next message; a check of a turn since undone
+says so in the work panel. Caches and build output (`__pycache__`, `*.pyc`, `node_modules`, `dist/`…) come last in a
+turn's card (folded into one row), the review and the panel, and @ completion leaves them out. A failed step a later run
+of it passed is "retried", not "1 failed" in red. An answer that only thought reads "Thought 6 s" and opens to the thought
+in one click. The header's title is the whole first sentence (cut at 60 characters, its rest after the dash began
+mid-phrase). Esc leaves "edit from here". The approval card drops a `cd <project> &&`. A receipt wraps by whole parts on a
+narrow column (the side chat's broke inside "3.4k in"); a first call has no "(0% cached)". tazuna's note after an undo
+reads "Told the model you undid its last turn (1 file back)". Rows with the same title in the sidebar say their model or
+length; the row buttons carry labels for screen readers; the focus comes back to the box after a model is picked and
+after Set up closes.
+
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
 

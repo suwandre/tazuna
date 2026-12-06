@@ -4,7 +4,7 @@ import { Slot } from "../lib/slots";
 import { tokens, widgetUrl, type UserWidget } from "../lib/widgets";
 import { OPEN_PR, checksOf, type Pr } from "../lib/pr";
 import type { View } from "../lib/tazuna";
-import { PANEL, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
+import { PANEL, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
 import { Counts, Sep } from "./Sep";
 import { quietButton } from "./Controls";
 
@@ -23,7 +23,7 @@ export type Work = {
   branch?: string; base?: string;
   /** tazuna's own checks after a turn (the last run first) */
   /** `none`: it gave no result (the command is not installed, or it ran out of time), in words: not a failure */
-  checks: { cmd: string; ok?: boolean; secs: number; none?: string }[];
+  checks: { cmd: string; ok?: boolean; secs: number; none?: string; undone?: boolean }[];
   pr?: Pr | null;
   folder?: string | null;
   review?: () => void; openPr?: () => void;
@@ -69,7 +69,9 @@ export function ChangesSection() {
   const [all, setAll] = useState(false);
   if (!w.folder) return null;
   const added = w.files.reduce((n, f) => n + (f.added ?? 0), 0), removed = w.files.reduce((n, f) => n + (f.removed ?? 0), 0);
-  const shown = all ? w.files : w.files.slice(0, 8);
+  // the files edited first, what a build or test run wrote after them, muted
+  const files = [...w.files.filter((f) => !generated(f.path)), ...w.files.filter((f) => generated(f.path))];
+  const shown = all ? files : files.slice(0, 8);
   return (
     <Section icon={<GitBranch size={14} strokeWidth={1.5} className={ico} />} title="Changes"
       // a side with nothing is left out: never "+3 −0" (design review 12)
@@ -80,7 +82,7 @@ export function ChangesSection() {
           const [file, dir] = name(f.path);
           return (
             <div key={f.path} title={f.path} className="flex items-center gap-2 py-[3px] text-[12.5px]">
-              <span className="min-w-0 flex-1 truncate"><span className="font-medium text-ink">{file}</span> <span className="text-faint">{dir}</span></span>
+              <span className={`min-w-0 flex-1 truncate ${generated(f.path) ? "opacity-60" : ""}`}><span className="font-medium text-ink">{file}</span> <span className="text-faint">{dir}</span></span>
               {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
                 {f.added > 0 && <span className="text-[12px] tabular-nums text-ok">+{f.added}</span>}
                 {(f.removed ?? 0) > 0 && <span className="text-[12px] tabular-nums text-bad">−{f.removed}</span>}</>}
@@ -107,8 +109,8 @@ export function ChecksSection() {
         <div key={i} className="flex items-center gap-2 py-[3px] text-[12.5px] text-ink-2">
           {c.none ? <Minus size={14} strokeWidth={1.75} className="flex-none text-faint" />
             : c.ok == null ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
-            : c.ok ? <Check size={14} strokeWidth={1.75} className="flex-none text-ok" /> : <X size={14} strokeWidth={1.75} className="flex-none text-bad" />}
-          <span className="min-w-0 flex-1 truncate">{c.none ?? (c.ok == null ? "Running" : c.ok ? "Passed" : "Failed")}{i > 0 ? (c.none ? " earlier" : " before") : ""}</span>
+            : c.ok ? <Check size={14} strokeWidth={1.75} className={`flex-none ${c.undone ? "text-faint" : "text-ok"}`} /> : <X size={14} strokeWidth={1.75} className={`flex-none ${c.undone ? "text-faint" : "text-bad"}`} />}
+          <span className={`min-w-0 flex-1 truncate ${c.undone ? "text-faint" : ""}`}>{c.none ?? (c.ok == null ? "Running" : c.ok ? "Passed" : "Failed")}{i > 0 ? (c.none ? " earlier" : " before") : ""}{c.undone ? ", change undone" : ""}</span>
           <span className="text-[12px] tabular-nums text-faint">{tenths(c.secs)}</span>
         </div>
       ))}

@@ -67,6 +67,13 @@ export function price(p: string): string {
   return n.map((x) => (x === 0 ? "0" : x >= 1 ? String(+x.toFixed(2)) : String(+x.toPrecision(2)))).join(" / ");
 }
 
+/** A model priced at nothing (its "$ per M in / out" both 0). */
+export const isFree = (c: Pick<ModelChoice, "price">) => price(c.price) === "free";
+/** Its tazuna bench score, for ordering (none: 0). */
+const score = (c: ModelChoice) => parseFloat(c.bench ?? "") || 0;
+/** The picker's first group with nothing typed: the free models that run now. */
+const FREE = "\u0000free";
+
 /** What an effort level does, where it was measured (the realwork bench, 2026-12-03): low on SWE-2.1 ran 3x faster and scored
  * 0.9 lower (worse on 9 of 11 tasks); no thinking on Caffeine's router collapsed (half the runs hit the cost cap); Opus above
  * medium, and max on DeepSeek, cost 4x for the same score. One line under the levels, for the chosen one alone. */
@@ -154,12 +161,17 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     // where several providers have it (one that runs before one that needs a key)
     const same = () => { const name = modelLabel(current), s = all.filter((c) => c.model === current || modelLabel(c.model) === name); return s.find((c) => c.provider === "Claude") ?? s.find((c) => !c.why_not) ?? s[0]; };
     const cur = all.find((c) => c.current) ?? (current ? same() : undefined);
-    const found = (c: ModelChoice) => matchesWords(f, [modelLabel(c.model), c.label, c.model, c.place, c.provider].join(" "));
+    // "free" finds a model priced at nothing too, not only one named "(free)" (review 16: HY4 Flash and ERNIE on Mortera
+    // were missed)
+    const found = (c: ModelChoice) => matchesWords(f, [modelLabel(c.model), c.label, c.model, c.place, c.provider, isFree(c) ? "free" : ""].join(" "));
     // searching, the rows that run come first (stable: the core's order within each), and a provider's rows that cannot run
     // form a group of their own after them all (Qwen4 Max on a signed-in plan sat under five keyless providers' rows; a
     // provider with both, SubRouter's "not on your key", kept its disabled rows above the next provider's runnable ones)
     const rows = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
     const groups = new Map<string, ModelChoice[]>(cur && (!f || found(cur)) ? [["Current", [cur]]] : []);
+    // nothing typed: the free models that run now first, best scored first (review 16: a new user with a free key saw
+    // Mortera's 97 rows in catalog order, its free ones far down); they stay under their provider too
+    if (!f) { const free = rows.filter(isFree).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
     for (const c of rows.slice(0, 300)) { const k = c.why_not ? `${c.provider}\u0000off` : c.provider; groups.set(k, [...(groups.get(k) ?? []), c]); }
     // (nothing typed: the runnable rows past 300 are counted too)
     return { groups: [...groups], hidden: f ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300) };
@@ -196,15 +208,15 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
           <span className="w-[160px] text-right" title="dollars per million tokens: input / output">$ per M, in / out</span></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && query && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
-        {groups.map(([key, rows], gi) => { const provider = key === "Current" ? key : rows[0].provider;
+        {groups.map(([key, rows], gi) => { const provider = key === "Current" || key === FREE ? key : rows[0].provider;
           // its terms under its first group alone (a provider's rows that cannot run may follow as a second group)
-          const caution = groups.findIndex(([k, r]) => k !== "Current" && r[0].provider === provider) === gi ? models?.cautions?.[provider] : undefined; return (
+          const caution = groups.findIndex(([k, r]) => k !== "Current" && k !== FREE && r[0].provider === provider) === gi ? models?.cautions?.[provider] : undefined; return (
           <div key={key}>
-            <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{rows[0].provider}</> : provider}</div>
+            <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{rows[0].provider}</> : provider === FREE ? <>Free<Sep /><span className="font-normal">runs now</span></> : provider}</div>
             {/* its terms once, under its name: in the warning colour only where the account may be at risk or it may refuse tazuna */}
             {caution?.note && <div className={`px-3 pb-0.5 text-[11.5px] ${caution.warn ? "text-warn" : "text-faint"}`}>{caution.note}</div>}
             {rows.map((c) => { const toKey = c.no_key && onKey; return (
-              <button key={`${c.model}|${c.url}|${c.key_env}|${c.label}`} data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : onPick(c))}
+              <button key={`${key}|${c.model}|${c.url}|${c.key_env}|${c.label}`} data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : onPick(c))}
                 title={toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not ?? c.place ?? "")}
                 className="flex w-full items-center gap-2 px-3 py-[5px] text-left outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
                 <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>
@@ -215,6 +227,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {/* no key: the desktop's own way to one (the core's words name the terminal's /login) */}
                   {/* (not installed: said on the right, the install page in its tooltip) */}
                   {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : c.why_not}</span>}
+                  {key === FREE && <span className="block truncate text-[11.5px] text-faint">{c.provider}</span>}
                 </span>
                 {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
                 <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>

@@ -5,7 +5,7 @@ import { numbered, parse, patchOf, patchOfFile, sideBySide, wordMarks, type File
 import { langOf } from "../lib/markdown";
 import { CodeRow } from "./DiffView";
 import { Counts, Parts, Sep } from "./Sep";
-import { keysOf } from "../lib/types";
+import { generated, keysOf } from "../lib/types";
 import { accentButton, Segmented, quietButton } from "./Controls";
 import { macOverlay } from "./Sidebar";
 
@@ -46,7 +46,8 @@ export function ReviewView({ start, turns, onClose, onSend }: {
     window.addEventListener("keydown", esc);
     return () => { off.then((f) => f()); window.removeEventListener("keydown", esc); };
   }, [scope.scope, scope.turn]);
-  const files = useMemo(() => parse(review?.text ?? ""), [review]);
+  // the files edited first, what a build or test run wrote (bytecode, caches) after them (review 16)
+  const files = useMemo(() => { const all = parse(review?.text ?? ""); return [...all.filter((f) => !generated(f.path)), ...all.filter((f) => generated(f.path))]; }, [review]);
   // a change card's "Diff" opens here at its file
   const [wanted, setWanted] = useState(start.path);
   useEffect(() => {
