@@ -2113,7 +2113,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
     let arg = |k: &str| tool_arg(t, k);
     match short_name(&t.name) {
         _ if i.is_null() => "…".to_string(), // input is still streaming
-        "bash" => arg("command").lines().next().unwrap_or_default().to_string(),
+        "bash" => strip_cd(arg("command").lines().next().unwrap_or_default(), &s.cwd).to_string(),
         "read" | "write" | "edit" => rel(s, arg("path")),
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
@@ -2123,6 +2123,44 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
         _ => i.to_string(),
     }
+}
+
+/// A command without a leading `cd <the project's folder> &&`: models put it before most commands, and the folder is where
+/// they run anyway. The window drops it from its step titles (desktop lib/steps.ts `stripCd`); the terminal showed it on
+/// every row, half the line at 80 columns (design reviews 15 and 16). A cd anywhere else stays in the command.
+pub fn strip_cd<'a>(cmd: &'a str, cwd: &str) -> &'a str {
+    let Some(rest) = cmd.trim_start().strip_prefix("cd ").map(str::trim_start) else { return cmd };
+    let quoted = |q: char| rest.strip_prefix(q).and_then(|r| r.split_once(q));
+    let (dir, after) = match quoted('"').or_else(|| quoted('\'')) {
+        Some(x) => x,
+        None if rest.starts_with(['"', '\'']) => return cmd,
+        None => rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len())),
+    };
+    let Some(after) = after.trim_start().strip_prefix("&&") else { return cmd };
+    // macOS gives /tmp as /private/tmp in one place and not the other
+    let norm = |p: &str| p.trim_end_matches('/').trim_start_matches("/private").to_string();
+    if dir == "." || (!cwd.is_empty() && norm(dir) == norm(cwd)) { after.trim_start() } else { cmd }
+}
+
+/// Two calls run the same thing: one tool, and for a command the same once its `cd <project> &&`, what only trims its output
+/// ("2>&1", "| tail -15") and a program's version digits are off ("python -m pytest" and "python3 -m pytest").
+fn same_run(a: &Tool, b: &Tool, cwd: &str) -> bool {
+    if short_name(&a.name) != short_name(&b.name) {
+        return false;
+    }
+    if short_name(&a.name) != "bash" {
+        return a.input == b.input;
+    }
+    let said = |t: &Tool| {
+        let c = strip_cd(tool_arg(t, "command"), cwd).replace(" 2>&1", "");
+        let c = match c.rsplit_once('|') { Some((head, tail)) if ["tail", "head"].contains(&tail.trim_start().split(' ').next().unwrap_or("")) => head.to_string(), _ => c };
+        let mut w = c.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        if let Some(first) = w.first_mut() {
+            *first = first.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.').to_string();
+        }
+        w.join(" ")
+    };
+    said(a) == said(b)
 }
 
 /// A fetch call as its page's title (from the result's first line) or the URL's host and path, not the URL in full
@@ -2364,6 +2402,13 @@ fn lerp(a: Color, b: Color, t: f64) -> Color {
     }
 }
 
+/// What is above the transcript's top row, said in the row over it (zen's air under the header, cockpit's box title): cut at
+/// its top edge the transcript said nothing of the lines over it, so a new user did not know it scrolls (design reviews 15
+/// and 16). Empty when nothing is above.
+pub fn above_note(top_line: usize) -> String {
+    if top_line == 0 { String::new() } else { format!("↑ {} above (wheel or PgUp)", lines_n(top_line)) }
+}
+
 /// Draws the transcript tail (or the scrolled position); returns the newest block's rows when following.
 /// Draws the transcript's lines that fit, `scroll` rows up from the end. Returns the newest block's rows (when at the
 /// bottom) and the block on each screen row.
@@ -2380,6 +2425,7 @@ pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), o
         let at = Rect { x: area.x + (area.width - w) / 2, y: area.bottom() - 1, width: w, height: 1 };
         f.render_widget(Paragraph::new(Span::styled(pill, Style::new().fg(th.ink2).bg(th.field))), at);
     }
+
     let rows = owners.into_iter().skip(start).take(h).collect();
     // the newest block's rows, above the rows of no block under it
     let last = (scroll == 0 && last_rows > 0 && shown > tail).then(|| {
@@ -2638,9 +2684,23 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             out
         }
         Block::Text { text, live } => {
+            // the reply's answer to the pass note (session check_split) is no answer to the user: one quiet line before the
+            // rest, cut as a notice is, whole when opened (review 16: "The diff matches the request exactly…" opened answers)
+            let check = s.check_split(i).filter(|_| !s.hidden(i));
+            let mut head = vec![];
+            if let Some((c, _)) = check {
+                let c = c.split_whitespace().collect::<Vec<_>>().join(" ");
+                let shown = if open || c.chars().count() <= NOTICE_CHARS { c } else { format!("{}…", c.chars().take(NOTICE_CHARS).collect::<String>()) };
+                head.push((Line::from(vec![Span::styled("· ", st(th.faint)), Span::styled(format!("checked the diff: {shown}"), st(th.dim))]), vec![Span::raw("  ")]));
+                head.push((Line::default(), vec![]));
+            }
             // no mark before a reply in either design: zen had none, cockpit a ▸ that was also the fold's arrow (design
             // review 11)
-            let mut out = markdown(if s.hidden(i) { "" } else { text }, th, width);
+            let mut out = markdown(if s.hidden(i) { "" } else if let Some((_, rest)) = check { rest } else { text }, th, width);
+            if !head.is_empty() {
+                head.append(&mut out);
+                out = head;
+            }
             if out.is_empty() {
                 out.push((Line::default(), vec![]));
             }
@@ -2935,7 +2995,10 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, wi
     }
     let lines: usize = did.iter().filter_map(|t| t.result.as_ref()).map(|r| r.lines().count()).sum();
     let said_no = tools.iter().filter(|t| t.declined()).count();
-    let errors = did.iter().filter(|t| t.error).count();
+    // a failed call a later one of the same command passed is "retried", quiet (review 16: `python` not found, then `python3`
+    // passed, and the turn read "1 failed" in red); the window says the same (Transcript.tsx sameRun)
+    let retried = did.iter().enumerate().filter(|(i, t)| t.error && did[i + 1..].iter().any(|l| !l.error && l.result.is_some() && same_run(t, l, &s.cwd))).count();
+    let errors = did.iter().filter(|t| t.error).count() - retried;
     let ran = did.len();
     // each count whole: the row wraps between them ("2" / "failed" at 80 columns, design review 13)
     let mix = counts.iter().map(|(n, c)| whole(&format!("{n} ×{c}"))).collect::<Vec<_>>().join("  ");
@@ -2958,6 +3021,9 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, wi
     }
     if errors > 0 {
         spans.push(Span::styled(format!("   {}", whole(&format!("{errors} failed"))), st(th.err)));
+    }
+    if retried > 0 {
+        spans.push(Span::styled(format!("   {}", whole(&format!("{retried} retried"))), st(th.faint)));
     }
     if said_no > 0 && ran > 0 {
         spans.push(Span::styled(format!("   {}", whole(&format!("{said_no} declined"))), st(th.faint)));
@@ -4090,6 +4156,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_failed_command_run_again_and_passed_is_retried() {
+        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None };
+        let cwd = "/p";
+        assert!(same_run(&tool("python -m pytest -q", true), &tool("cd /p && python3 -m pytest -q 2>&1 | tail -15", false), cwd));
+        assert!(!same_run(&tool("npm test", true), &tool("ls", false), cwd));
+    }
+
+    #[test]
+    fn a_cd_into_the_project_leaves_the_step_title() {
+        let cwd = "/private/tmp/p/shelf";
+        assert_eq!(strip_cd("cd /private/tmp/p/shelf && python3 -m pytest -q", cwd), "python3 -m pytest -q");
+        assert_eq!(strip_cd("cd /tmp/p/shelf/ && ls", cwd), "ls", "/tmp is /private/tmp");
+        assert_eq!(strip_cd("cd \"/private/tmp/p/shelf\" && git diff", cwd), "git diff");
+        assert_eq!(strip_cd("cd . && make", cwd), "make");
+        assert_eq!(strip_cd("cd /etc && ls", cwd), "cd /etc && ls", "elsewhere: kept");
+        assert_eq!(strip_cd("cd /private/tmp/p/shelf; ls", cwd), "cd /private/tmp/p/shelf; ls", "no &&: kept");
+        assert_eq!(strip_cd("cdk deploy", cwd), "cdk deploy");
+    }
 
     #[test]
     fn a_link_redrawn_in_part_is_still_closed() {

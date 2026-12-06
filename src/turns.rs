@@ -64,11 +64,32 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     while let (Some(s), Some(p)) = (parts.next(), parts.next()) {
         status.insert(p.to_string(), s.chars().next().unwrap_or('M'));
     }
-    num.split('\0').filter(|l| !l.is_empty()).filter_map(|l| {
+    let mut out: Vec<File> = num.split('\0').filter(|l| !l.is_empty()).filter_map(|l| {
         let mut f = l.splitn(3, '\t');
         let (a, r, p) = (f.next()?, f.next()?, f.next()?);
         Some(File { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), status: *status.get(p).unwrap_or(&'M') })
-    }).collect()
+    }).collect();
+    // a file the turn did not delete but newly ignored (it wrote a .gitignore over it): still on disk, out of the tree
+    // after since `add -A` skips ignored files, and no change of the turn (review 16: three .pyc files read "deleted")
+    let kept: Vec<String> = out.iter().filter(|f| f.status == 'D' && cwd.join(&f.path).exists()).map(|f| f.path.clone()).collect();
+    if !kept.is_empty() {
+        let ignored = ignored(cwd, &kept);
+        out.retain(|f| !(f.status == 'D' && ignored.contains(&f.path)));
+    }
+    out
+}
+
+/// Which of `paths` git ignores now (`git check-ignore` exits 1 when none is, so not through `git`; `-z` needs `--stdin`).
+fn ignored(cwd: &Path, paths: &[String]) -> std::collections::HashSet<String> {
+    use std::io::Write;
+    let child = Command::new("git").args(["check-ignore", "-z", "--stdin"]).current_dir(cwd).stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+    let Ok(mut child) = child else { return Default::default() };
+    if let Some(mut i) = child.stdin.take() {
+        let _ = i.write_all(paths.join("\0").as_bytes());
+    }
+    child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// One file's unified diff between two trees, cut at `max` bytes.
@@ -117,23 +138,45 @@ pub fn undo(cwd: &Path, before: &str, after: &str, changed: &[File]) -> Result<(
         }
     }
     for f in changed {
-        let full = cwd.join(&f.path);
-        match blob(cwd, before, &f.path) {
-            Some(b) => {
-                let o = Command::new("git").args(["cat-file", "blob", &b]).current_dir(cwd).output().context("running git")?;
-                if !o.status.success() {
-                    bail!("could not read {} from before the turn", f.path);
-                }
-                if let Some(dir) = full.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                std::fs::write(&full, o.stdout).with_context(|| format!("writing {}", f.path))?;
-            }
-            // the turn added it
-            None => std::fs::remove_file(&full).with_context(|| format!("removing {}", f.path))?,
-        }
+        put(cwd, before, &f.path)?;
     }
     Ok(())
+}
+
+/// Takes an undo back (the desktop's Redo): the turn's files as the turn left them. Refused, with nothing written, when any
+/// of them changed after the undo, or its snapshot is gone.
+pub fn redo(cwd: &Path, before: &str, after: &str, changed: &[File]) -> Result<()> {
+    if gone(cwd, before, after) {
+        bail!("{GONE}");
+    }
+    for f in changed {
+        if on_disk(cwd, &f.path) != blob(cwd, before, &f.path) {
+            bail!("{} changed after the undo: redo works only while the files are as the undo left them", f.path);
+        }
+    }
+    for f in changed {
+        put(cwd, after, &f.path)?;
+    }
+    Ok(())
+}
+
+/// `path` as it is in `tree`: written from it, or removed where the tree has no such file.
+fn put(cwd: &Path, tree: &str, path: &str) -> Result<()> {
+    let full = cwd.join(path);
+    match blob(cwd, tree, path) {
+        Some(b) => {
+            let o = Command::new("git").args(["cat-file", "blob", &b]).current_dir(cwd).output().context("running git")?;
+            if !o.status.success() {
+                bail!("could not read {path} from the snapshot");
+            }
+            if let Some(dir) = full.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&full, o.stdout).with_context(|| format!("writing {path}"))
+        }
+        None if full.exists() => std::fs::remove_file(&full).with_context(|| format!("removing {path}")),
+        None => Ok(()),
+    }
 }
 
 /// The work tree against HEAD as one unified diff, new untracked files included (as added whole): what "uncommitted"
@@ -250,6 +293,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("gone.txt")).unwrap(), "x\n");
         assert!(!dir.join("new.txt").exists());
         assert_eq!(snapshot(&dir).unwrap(), before);
+        // redo: the files as the turn left them, then undone again; refused once a file changed after the undo
+        redo(&dir, &before, &after, &fs).unwrap();
+        assert_eq!(snapshot(&dir).unwrap(), after);
+        undo(&dir, &before, &after, &fs).unwrap();
+        std::fs::write(dir.join("a.txt"), "edited after the undo\n").unwrap();
+        assert!(redo(&dir, &before, &after, &fs).is_err());
+        assert!(!dir.join("new.txt").exists(), "nothing written");
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
 
         // review: the uncommitted diff (an untracked file too), one piece reverted, one staged
         std::fs::write(dir.join("a.txt"), "one\nTWO\n").unwrap();
@@ -266,6 +317,33 @@ mod tests {
         apply_piece(&dir, &piece("a.txt"), false).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\ntwo\n", "reverted in the work tree");
         assert!(apply_piece(&dir, &piece("a.txt"), false).is_err(), "no longer fits");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_a_turn_newly_ignores_is_not_a_deletion() {
+        let dir = std::env::temp_dir().join(format!("tazuna-ignored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
+        let run = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&dir).output().unwrap().status.success());
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("pkg/core.py"), "x = 1\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "init"]);
+        // untracked, not ignored before the turn: in its snapshot
+        std::fs::write(dir.join("pkg/__pycache__/core.pyc"), [0u8, 1, 2]).unwrap();
+        let before = snapshot(&dir).unwrap();
+        std::fs::write(dir.join(".gitignore"), "__pycache__/\n").unwrap();
+        let after = snapshot(&dir).unwrap();
+        let fs = files(&dir, &before, &after);
+        assert!(fs.iter().all(|f| f.path != "pkg/__pycache__/core.pyc"), "{fs:?}");
+        assert!(fs.iter().any(|f| f.path == ".gitignore" && f.status == 'A'), "{fs:?}");
+        // a file really deleted still shows as deleted
+        std::fs::remove_file(dir.join("pkg/core.py")).unwrap();
+        let later = snapshot(&dir).unwrap();
+        assert!(files(&dir, &after, &later).iter().any(|f| f.path == "pkg/core.py" && f.status == 'D'));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -87,6 +87,13 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         (inner, pinned) = (rest, Some(pin));
     }
     let (last_block, trows, top_line) = render_transcript(f, inner, lines, v.scroll, th);
+    // what is above, on the transcript box's top edge, at its right (above_note)
+    let above = above_note(top_line);
+    if !above.is_empty() && main.width > 40 {
+        let label = format!(" {above} ");
+        let w = (label.chars().count() as u16).min(main.width.saturating_sub(16));
+        f.render_widget(Paragraph::new(Span::styled(label, st(th.faint))), Rect { x: main.right().saturating_sub(w + 2), y: main.y, width: w, height: 1 });
+    }
     if narrow {
         if !v.live {
             draw_replay_footer(f, composer, v, th);

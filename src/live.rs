@@ -1975,6 +1975,11 @@ impl Live {
     }
 
     fn interrupt_with(&mut self, cancel_queued: bool) -> Option<(f64, Value)> {
+        // nothing runs: nothing to stop. A stop sent then stayed marked as waiting for its answer, and the next run was
+        // killed as "the model did not respond" a moment after it began (review 16: a Retry after a model change)
+        if self.idle() && self.pending.is_empty() {
+            return None;
+        }
         // a stop also answers open questions: no
         while let Some(e) = self.answer(false, false) {
             self.outbox.push(e);

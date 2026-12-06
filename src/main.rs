@@ -1763,7 +1763,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 58] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "retry",
+        const OPS: [&str; 59] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -1788,6 +1788,8 @@ fn app_server(a: &Args) -> Result<()> {
     // where the last read stopped, off this thread (a transcript reaches 30 MB), into a session of its own; only its changed
     // blocks go to the window
     let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
+    // the turn Redo takes back now (the newest undo, while nothing was sent since), for the cards' Redo
+    let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
         let mut v = s.view();
         if let Some(r) = restore {
@@ -1804,6 +1806,7 @@ fn app_server(a: &Args) -> Result<()> {
         let last_undoable = s.changes.iter().rposition(|t| !t.undone);
         v["changes"] = json!(s.changes.iter().enumerate().map(|(i, t)| json!({
             "turn": i, "at_block": t.at_block, "undone": t.undone, "can_undo": Some(i) == last_undoable,
+            "can_redo": t.undone && redo_top.get() == Some(i) && !s.blocks.iter().skip(t.at_block + 1).any(|b| matches!(b, session::Block::Prompt(_))),
             "files": t.files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>());
         v["untrusted"] = json!(untrusted);
@@ -1832,6 +1835,9 @@ fn app_server(a: &Args) -> Result<()> {
     // turns with their files, and the note the next message carries after an undo
     let mut turn: Option<(String, bool)> = None;
     let mut undo_note: Option<String> = None;
+    // the undos Redo can take back, newest last, each with the note the model gets for it: only while nothing was sent since
+    // (the note still waits); a message sent clears them
+    let mut redoable: Vec<(usize, String)> = Vec::new();
     let mut model_restore: Option<SavedModelRestore> = None;
     let mut picked = false; // the window picked a model (its saved pick too)
     emit(&s, &untrusted, &live, model_restore.as_ref());
@@ -1938,6 +1944,8 @@ fn app_server(a: &Args) -> Result<()> {
                                 info(&mut s, format!("{e:#}"));
                             }
                             (turn, undo_note) = (None, None);
+                            redoable.clear();
+                            redo_top.set(None);
                         }
                         // the sessions of some folders (this one when none named), newest first, as a `sessions` line: the
                         // terminal's /resume list, for the sidebar
@@ -1988,6 +1996,8 @@ fn app_server(a: &Args) -> Result<()> {
                                         info(&mut s, format!("{err:#}"));
                                     }
                                     (turn, undo_note) = (None, None);
+                                    redoable.clear();
+                                    redo_top.set(None);
                                 }
                                 None => info(&mut s, format!("no session {id} in this folder")),
                             }
@@ -2035,6 +2045,8 @@ fn app_server(a: &Args) -> Result<()> {
                                         s.apply(&json!({"type": "harness_notice", "text": "── side chat: it reads the conversation, nothing goes back ──", "error": false}), t);
                                         s.apply(&me, mt);
                                         (turn, undo_note) = (None, None);
+                                        redoable.clear();
+                                        redo_top.set(None);
                                     }
                                     Err(err) => {
                                         s.apply(&me, mt);
@@ -2396,12 +2408,47 @@ fn app_server(a: &Args) -> Result<()> {
                                         }
                                         let (t, e) = live.note(json!({"type": "harness_undone", "after": t.after}));
                                         s.apply(&e, t);
-                                        undo_note = Some(format!("[tazuna: the user undid the file changes of your previous turn; these files are back as they were before it: {}]", paths.join(", ")));
+                                        // a message went out since the last undo: those can no longer be taken back
+                                        if undo_note.is_none() {
+                                            redoable.clear();
+                                        }
+                                        let told = format!("[tazuna: the user undid the file changes of your previous turn; these files are back as they were before it: {}]", paths.join(", "));
+                                        redoable.push((i, undo_note.clone().unwrap_or_default()));
+                                        redo_top.set(Some(i));
+                                        undo_note = Some(told);
                                         s.apply(&note(format!("undone: {} file{} back as before the turn", paths.len(), if paths.len() == 1 { "" } else { "s" }), false), at);
                                     }
                                     Err(e) => info(&mut s, format!("{e:#}")),
                                 },
                                 _ => info(&mut s, "only the last turn's changes can be undone".into()),
+                            }
+                        }
+                        // the latest undo taken back (the desktop's Redo, review 16: Undo was one click with no way back), while
+                        // nothing was sent since: the files as the turn left them, the card the turn's again, and the model's
+                        // note back to what it was before that undo
+                        Some("redo") => {
+                            let i = cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize;
+                            if undo_note.is_none() {
+                                redoable.clear();
+                            }
+                            match s.changes.get(i) {
+                                _ if !live.idle() || turn.is_some() => info(&mut s, "wait until the run has finished (or stop it), then redo".into()),
+                                Some(t) if t.undone && redoable.last().is_some_and(|r| r.0 == i) => match turns::redo(&cwd, &t.before, &t.after, &t.files) {
+                                    Ok(()) => {
+                                        let n = t.files.len();
+                                        if let (Ok(b), Some(id)) = (labels::dir(), live.session_id()) {
+                                            let _ = undone_unkept(&b, id, &t.after);
+                                        }
+                                        let (at_ms, e) = live.note(json!({"type": "harness_redone", "after": t.after}));
+                                        s.apply(&e, at_ms);
+                                        let (_, was) = redoable.pop().unwrap_or_default();
+                                        redo_top.set(redoable.last().map(|r| r.0));
+                                        undo_note = Some(was).filter(|w| !w.is_empty());
+                                        s.apply(&note(format!("redone: {n} file{} back as the turn left them", if n == 1 { "" } else { "s" }), false), at);
+                                    }
+                                    Err(e) => info(&mut s, format!("{e:#}")),
+                                },
+                                _ => info(&mut s, "only the latest undo can be taken back, before the next message".into()),
                             }
                         }
                         // the settings page: each provider's key state (never the key), the data policy, the router; a `settings`
@@ -2635,6 +2682,8 @@ fn app_server(a: &Args) -> Result<()> {
                                 info(&mut s, format!("{err:#}"));
                             } else {
                                 (turn, undo_note) = (None, None);
+                                redoable.clear();
+                                redo_top.set(None);
                                 creating = creation_start(&mut live, &mut s, &ask);
                             }
                         }
@@ -3217,8 +3266,15 @@ fn paste_image() -> Result<std::path::PathBuf> {
 }
 
 /// "Write: /repo/b.txt  (always = this tool)": what a permission request asks, made safe to show.
+#[cfg(test)]
 fn question(req: &serde_json::Value) -> String {
+    question_in(req, "")
+}
+
+/// A permission question as the terminal's box asks it, a command without its `cd <the project's folder> &&` (ui::strip_cd).
+fn question_in(req: &serde_json::Value, cwd: &str) -> String {
     let (tool, what, note) = question_parts(req);
+    let what = if matches!(tool.as_str(), "Bash" | "bash") { ui::strip_cd(&what, cwd).to_string() } else { what };
     format!("{tool}: {what}  ({note})")
 }
 
@@ -3442,8 +3498,9 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
             ("↑ ↓", "your earlier messages"), ("ctrl-z or cmd-z", "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
             ("shift-tab", "the next permission mode")]),
         ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
-        ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"), ("drag", "select and copy"),
-            ("click", "a line in full")]),
+        ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"),
+            ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
+            ("ctrl-s", "mouse off, for the terminal's own selection")]),
     ];
     let mut rows = vec![];
     for (head, keys) in parts {
@@ -3701,6 +3758,15 @@ fn name_conversation(base: &std::path::Path, id: &str, field: &str, value: serde
 fn undone_kept(base: &std::path::Path, id: &str, after: &str) -> Result<()> {
     let mut list = conversation_names(base)[id]["undone"].as_array().cloned().unwrap_or_default();
     list.push(json!(after));
+    name_conversation(base, id, "undone", json!(list))
+}
+
+/// A redo: the latest undo of the turn whose tree is `after` taken out of the conversation's kept undos (undone_kept).
+fn undone_unkept(base: &std::path::Path, id: &str, after: &str) -> Result<()> {
+    let mut list = conversation_names(base)[id]["undone"].as_array().cloned().unwrap_or_default();
+    if let Some(p) = list.iter().rposition(|a| a == after) {
+        list.remove(p);
+    }
     name_conversation(base, id, "undone", json!(list))
 }
 
@@ -4175,6 +4241,9 @@ fn run_live(
     let (mut asked_at, mut asked_id): (Option<Instant>, Option<serde_json::Value>) = (None, None);
     let (mut last_key, mut answered): (Option<Instant>, bool) = (None, false);
     let mut chosen: Option<serde_json::Value> = None;
+    // when the last question was answered, and whether the box holds only answer letters typed a beat early (as one question
+    // was answered, or before the next one's pause had passed): those are no draft
+    let (mut answered_at, mut early): (Option<Instant>, bool) = (None, false);
     // mouse selection in the transcript: drag selects, release copies (on Windows ctrl+c does)
     let mut transcript = ratatui::layout::Rect::default();
     // the block on each transcript row, from the last frame: a click there opens or closes it, hovering shades it
@@ -4291,7 +4360,8 @@ fn run_live(
         // from the press on (an empty range until the drag moves): the cursor cell is not drawn, so nothing shifts
         (v.input, v.cursor, v.select) = (ed.text.clone(), ed.cursor, ed.anchor.map(|a| (a.min(ed.cursor), a.max(ed.cursor))));
         // the question on screen is the one an answer applies to: the front of live's queue
-        v.asking = live.pending.front().map(|req| question(req));
+        // (a command's `cd <the project> &&` off, as on its step's row)
+        v.asking = live.pending.front().map(|req| question_in(req, &s.cwd));
         // a new question: the terminal's bell, and a notification when the terminal is not in front (focus reports)
         if v.asking != asked {
             if let Some(q) = &v.asking {
@@ -5085,20 +5155,39 @@ fn run_live(
         // bindings); any other key is typing (question_key). After a key that answered the question before, the pause counts
         // from this one's appearing
         let plain = !ctrl && !alt && !key.modifiers.contains(KeyModifiers::SUPER);
-        if !live.pending.is_empty() && !stop_key && plain && ed.text.is_empty() {
-            let shown_for = asked_at.get_or_insert_with(Instant::now).elapsed();
-            let gap = if after_answer { Some(shown_for) } else { since_key };
-            let (answer, pick, typing) = question_key(key.code, v.ask_risky, chosen.is_some(), answer_key_counts(shown_for, gap));
+        // A y pressed twice, or as the question before was answered, went into the box, and with a draft there every later
+        // y typed too ("answer with an empty box"; review 16 ended with 21 y's). Up to three answer letters typed that way
+        // are cleared when a question takes the next key.
+        let answer_letter = plain && matches!(key.code, KeyCode::Char('y' | 'a' | 'n'));
+        if ed.text.is_empty() || !ed.text.chars().all(|c| matches!(c, 'y' | 'a' | 'n')) {
+            early = false;
+        }
+        if live.pending.is_empty() && answer_letter && answered_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+            early = true;
+        }
+        // (cleared only for a letter that answers now: paused after, not in a typing burst, so "and" typed fast stays text)
+        let counts = |at: &mut Option<Instant>| { let shown_for = at.get_or_insert_with(Instant::now).elapsed(); answer_key_counts(shown_for, if after_answer { Some(shown_for) } else { since_key }) };
+        let stray = early && answer_letter && !ed.text.is_empty() && ed.text.chars().count() <= 3 && !live.pending.is_empty() && counts(&mut asked_at);
+        if !live.pending.is_empty() && !stop_key && plain && (ed.text.is_empty() || stray) {
+            if stray {
+                ed.clear();
+                early = false;
+            }
+            let (answer, pick, typing) = question_key(key.code, v.ask_risky, chosen.is_some(), counts(&mut asked_at));
             chosen = pick.then(|| live.pending.front().map(|r| r["request_id"].clone())).flatten();
             v.confirm = chosen.is_some();
             if let Some((allow, always)) = answer {
-                answered = true;
+                (answered, answered_at) = (true, Some(Instant::now()));
                 if let Some((t, e)) = live.answer(allow, always) {
                     s.apply(&e, t);
                 }
             }
             match typing {
-                Some(first) => ed.insert(first),
+                Some(first) => {
+                    // a letter typed before the question's pause passed: an early answer, not a message
+                    early = answer_letter;
+                    ed.insert(first)
+                }
                 None => continue,
             }
         }

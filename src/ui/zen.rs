@@ -90,7 +90,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     } else {
         vec![Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(placeholder_fit(PLACEHOLDER, (text_w as usize).saturating_sub(3)), st(th.faint).add_modifier(Modifier::ITALIC))])]
     };
-    let [top, under, _, body, _, rule, input] = Layout::vertical([
+    let [top, under, air, body, _, rule, input] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(if one_row || extra.is_empty() { 0 } else { 1 }),
         Constraint::Length(1), // air under the header: the transcript's first line touched it
@@ -107,6 +107,10 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     }
 
     let (last_block, trows, top_line) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, th);
+    let above = above_note(top_line);
+    if !above.is_empty() {
+        f.render_widget(Paragraph::new(Span::styled(above, st(th.faint))).alignment(ratatui::layout::Alignment::Center), air);
+    }
 
     f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), st(th.border))), rule);
     f.render_widget(Paragraph::new(rows), text);

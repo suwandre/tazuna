@@ -976,7 +976,7 @@ investigation), reply DONE: your answer above stands. Otherwise continue now and
 
 /// Clean DeepSeek runs on rclone spent ~53 turns each after their tests first passed, against ~25 in OpenCode: re-reading
 /// their own code, diffs, builds and repros, and 7-15 test runs with nothing changed since the last pass (2026-10-24).
-const GREEN: &str = "The tests pass and your change includes tests. Check the diff against the request once, \
+pub(crate) const GREEN: &str = "The tests pass and your change includes tests. Check the diff against the request once, \
 then finish with a short summary. Run tests, builds or linters again only if you change code.";
 const RERUN: &str = "Nothing changed since the last passing run, so this run told you nothing new.";
 

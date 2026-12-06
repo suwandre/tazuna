@@ -16,6 +16,46 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.1.270 (2026-12-06): design review 16's fixes in the core and the terminal
+
+From design review 16 (out/review-16/REVIEW.md: both apps tested as a new user on free Mortera models):
+
+- A turn that writes a `.gitignore` no longer reports the files it newly ignores as deleted: they are still on disk, and
+  the turn's change card, its review and the work panel listed three `__pycache__/*.pyc` as "deleted" (turns.rs: the
+  snapshot after the turn leaves ignored files out; a "deleted" file still on disk and ignored now is dropped).
+- Redo: the newest undo can be taken back until the next message (`redo` op, `harness_redone`; the window's card and
+  snackbar). The model's note about the undo goes back to what it was before it.
+- The desktop is told when the provider holds a call open with nothing out yet (the view's `waiting`, which the terminal
+  already showed): it said "thinking" for two minutes of a call that never started.
+- The own loop's streamed reasoning fills the call's own thinking row: an empty "⌁ thinking" row stood before the words
+  and the full one after them (design review 15's first finding, still open).
+- The reply's answer to the pass note ("check the diff against the request once, then a short summary") is split off
+  the summary it comes with: the terminal shows it as one quiet line ("· checked the diff: …"), the window folds it into
+  the steps. Answers opened "The diff matches the request exactly: …", spoken to a note the user never sees. The note
+  itself is unchanged.
+- The terminal drops a leading `cd <the project's folder> &&` from step titles and from "Allow this command?", as the
+  window's steps do; a cd anywhere else stays.
+- A `y` typed a beat early (twice, or as the question before was answered) no longer locks the answers: up to three such
+  letters in the box are cleared when the next question takes a key that counts. One ended with 21 y's typed.
+- What is above the transcript is said: "↑ 93 lines above (wheel or PgUp)" in zen's row under the header, on the
+  transcript box's edge in cockpit; /keys lists the wheel, PgUp and ctrl-s.
+- A failed command a later run of the same command passed (`python` not found, then `python3`) is "1 retried", quiet,
+  not "1 failed" in red.
+- A stop with nothing running is not sent: it stayed marked as waiting for its answer, and the next run was ended as
+  "the model did not respond" a moment after it began (found through a Retry after a model change).
+
+No prompt, tool or routing change: no token metric moves. Tier 0 against 0.1.269 built from the same tree (6 runs each,
+medians; the Haiku probe skipped; the machine was busy, so CPU and timings vary run to run):
+
+| | 0.1.269 | 0.1.270 |
+|---|---|---|
+| binary | 7,454,912 B | 7,487,968 B (+33 KB) |
+| replay render | 12.5 ms | 9 ms (noise: 8-18 vs 9-13) |
+| startup | 8.2 ms | 8.4 ms (noise) |
+| UI CPU while animating | 2.85% | 3.2% (noise: 2.6-4.6 vs 2.6-4.2) |
+| UI memory | 8.0 MB | 8.1 MB |
+| tool server memory | 2.3 MB | 2.3 MB |
+
 ## 0.1.269 (2026-12-05): a trusted side chat's handed-over turns run commands too
 
 - A side chat of a home conversation is a chat, whose messages reach the agent as handed-over turns; those still asked

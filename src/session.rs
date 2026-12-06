@@ -435,6 +435,9 @@ pub struct Session {
     first_token: Option<f64>,
     /// The own loop's provider is sending keep-alive comments and no output yet (cleared when the call answers or ends).
     pub waiting_note: Option<String>,
+    /** Where the own loop's pass note (engine.rs GREEN: "check the diff against the request once, then finish with a short
+     * summary") came in: the first paragraph of the reply's next words answers it, not the user (`check_split`). */
+    pub check_at: Option<usize>,
     /// A compaction runs (claude's `status: "compacting"`, by /compact or by itself mid-turn; the own loop's the same since
     /// 2026-11-27): when it began (ms into the session), None otherwise. The screens say "compacting the conversation" while
     /// it lasts, not "thinking"; the view gives its start on the wall clock (`compacting_since`) for the window's timer.
@@ -627,6 +630,7 @@ impl Session {
             subs: vec![],
             replaying: false,
             waiting_note: None,
+            check_at: None,
             compacting: None,
             run_compacted: false,
             retry: None,
@@ -839,7 +843,11 @@ impl Session {
         }
         let blocks: Vec<Value> = self.blocks.iter().enumerate().map(|(i, b)| match b {
             Block::Prompt(text) => json!({"kind": "prompt", "text": text}),
-            Block::Text { text, live } => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
+            // the answer to the pass note apart (`check`), for the steps' fold
+            Block::Text { text, live } => match self.check_split(i).filter(|_| !self.hidden(i)) {
+                Some((check, rest)) => json!({"kind": "text", "text": rest, "check": check, "live": live}),
+                None => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
+            },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
             Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().map(|r| cut(r, 4000)),
                 "error": t.error, "declined": t.declined(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.done_ms.is_some() && t.result.is_none(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
@@ -910,6 +918,9 @@ impl Session {
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
             "calls": self.calls_view(), "live": self.live_view(), "cache": cache,
+            // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
+            // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
+            "waiting": self.waiting_note,
             // /compact taken here: the own loop's always (its init lists it), claude's where its init lists it (none under
             // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs, since when (Unix ms)
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
@@ -1212,6 +1223,23 @@ impl Session {
     /// A chat's hand-off (`[[agent]]`, live.rs) never shows in a chat's reply (a chat-profile session's, a router chat
     /// answer): one that starts with it, nor, while it streams, the first characters that may still become it. An agent's
     /// answer shows as it is, one that starts with the marker too.
+    /// The words that answer the own loop's pass note, split off the reply (review 16: answers opened "The diff matches the
+    /// request exactly: …", spoken to a note the user never sees): in the note's turn, the first words after it with more
+    /// than their first paragraph (the summary the note asks for), as (that paragraph, the rest). A one-paragraph line before
+    /// a step ("Let me check the diff.") is a step's note already; one paragraph alone at the end is the answer.
+    pub fn check_split(&self, i: usize) -> Option<(&str, &str)> {
+        let at = self.check_at?;
+        let split = |text: &str| {
+            let (check, rest) = text.trim_start().split_once("\n\n")?;
+            (!rest.trim().is_empty() && !check.trim_start().starts_with(['#', '-', '*', '|', '`', '>'])).then(|| (check.trim().len(), rest.len()))
+        };
+        let first = self.blocks.iter().enumerate().skip(at).take_while(|(_, b)| !matches!(b, Block::Prompt(_)))
+            .find(|(_, b)| matches!(b, Block::Text { text, live: false } if split(text).is_some()))?.0;
+        let Some(Block::Text { text, .. }) = self.blocks.get(i).filter(|_| i == first) else { return None };
+        let (check, rest) = text.trim_start().split_once("\n\n")?;
+        Some((check.trim(), rest.trim_start()))
+    }
+
     pub fn hidden(&self, i: usize) -> bool {
         let Some(Block::Text { text, live }) = self.blocks.get(i) else { return false };
         let t = text.trim_start();
@@ -1550,6 +1578,12 @@ impl Session {
                     c.undone = true;
                 }
             }
+            // an undo taken back (the desktop's Redo): the card is the turn's again
+            (Some("harness_redone"), _) => {
+                if let Some(c) = self.changes.iter_mut().rev().find(|c| c.undone && c.after == s(&e["after"])) {
+                    c.undone = false;
+                }
+            }
             (Some("harness_verify_start"), _) => {
                 self.clock_on(at_ms);
                 self.push(Block::Verify(Verify { cmd: s(&e["cmd"]), no_tests: false, timed_out: false, cannot_run: false, round: e["round"].as_u64().unwrap_or(1), ok: None, secs: 0.0, output: String::new() }));
@@ -1733,7 +1767,24 @@ impl Session {
                 }
             }
             // the own loop's reasoning before a message: a thinking row like claude's, its size estimated (~4 characters a token)
-            (Some("reasoning"), _) => self.push(Block::Thinking { tokens: (s(&e["text"]).chars().count() / 4) as u64, live: false, exact: false, text: s(&e["text"]) }),
+            // A streamed call sends its thinking deltas first and the whole text after its words: the call's streamed row
+            // takes the text, in its place before them (two rows showed, an empty one before the words and the full one after
+            // them: design reviews 15 and 16)
+            (Some("reasoning"), _) => {
+                let (text, from) = (s(&e["text"]), self.call_blocks.last().copied().unwrap_or(self.blocks.len()).min(self.blocks.len()));
+                let est = (text.chars().count() / 4) as u64;
+                // (empty, or holding the start of the same text where a stream's deltas carry it)
+                let streamed = (from..self.blocks.len()).find(|&i| matches!(&self.blocks[i], Block::Thinking { text: t, .. } if t.is_empty() || text.starts_with(t.trim())));
+                match streamed.and_then(|i| self.blocks.get_mut(i)) {
+                    Some(Block::Thinking { tokens, live, exact, text: t }) => {
+                        (*t, *live) = (text, false);
+                        if !*exact {
+                            *tokens = (*tokens).max(est);
+                        }
+                    }
+                    _ => self.push(Block::Thinking { tokens: est, live: false, exact: false, text }),
+                }
+            }
             // claude's thinking estimate, about once a second (50-150 tokens, then the rest when it ends); the exact count
             // comes with the call's end. Its stream's thinking_delta carries the same steps rounded to 50.
             (Some("system"), Some("thinking_tokens")) => {
@@ -1862,6 +1913,10 @@ impl Session {
             }
             (Some("user"), _) => {
                 for c in e["message"]["content"].as_array().into_iter().flatten() {
+                    // the own loop's pass note, a text part of its own: the words after it answer it first (`check_split`)
+                    if c["type"] == "text" && c["text"].as_str().is_some_and(|t| t.starts_with(&crate::engine::GREEN[..40])) {
+                        self.check_at = Some(self.blocks.len());
+                    }
                     if c["type"] != "tool_result" {
                         continue;
                     }
@@ -2769,6 +2824,27 @@ mod tests {
     }
 
     #[test]
+    fn a_streamed_calls_reasoning_fills_its_own_thinking_row() {
+        let mut s = Session::new("", "high");
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        s.apply(&json!({"type": "harness_user", "text": "fix it"}), 0.0);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 1.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})), 2.0);
+        s.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "Look first."}})), 3.0);
+        s.apply(&ev(json!({"type": "content_block_stop"})), 4.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 5.0);
+        s.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "I'll look at the folder first."}})), 6.0);
+        s.apply(&ev(json!({"type": "content_block_stop"})), 7.0);
+        s.apply(&json!({"type": "reasoning", "text": "Look first at the folder, then the tests."}), 8.0);
+        let kinds: Vec<String> = s.blocks.iter().map(|b| match b {
+            Block::Thinking { text, .. } => format!("thinking {text}"),
+            Block::Text { text, .. } => text.clone(),
+            _ => String::new(),
+        }).filter(|k| !k.is_empty()).collect();
+        assert_eq!(kinds, ["thinking Look first at the folder, then the tests.", "I'll look at the folder first."], "one row, before the words");
+    }
+
+    #[test]
     fn live_estimates_the_call_in_flight_and_clears_at_its_end() {
         let mut s = Session::new("", "medium");
         let ev = |e: Value| json!({"type": "stream_event", "event": e});
@@ -3264,6 +3340,37 @@ mod tests {
         }
         let c = &s.changes[0];
         assert_eq!((c.before.as_str(), c.after.as_str(), c.files[0].path.as_str(), c.files[0].status, c.at_block, c.undone), ("t0", "t1", "NOTES.md", 'A', 1, true));
+        // redone: the turn's card again
+        s.apply(&json!({"type": "harness_redone", "after": "t1"}), 0.0);
+        assert!(!s.changes[0].undone);
+    }
+
+    #[test]
+    fn the_answer_to_the_pass_note_is_split_off_the_reply() {
+        let mut s = Session::new("", "high");
+        s.apply(&json!({"type": "harness_user", "text": "fix it"}), 0.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Looking."}]}}), 1.0);
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "text", "text": crate::engine::GREEN}]}}), 2.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "The diff matches the request.\n\nSummary: fixed it."}]}}), 3.0);
+        let blocks = s.view()["blocks"].as_array().unwrap().clone();
+        let last = blocks.iter().rev().find(|b| b["kind"] == "text").unwrap();
+        assert_eq!((last["check"].as_str(), last["text"].as_str()), (Some("The diff matches the request."), Some("Summary: fixed it.")));
+        // a line before a step first ("Let me check the diff."): the check is in the words after it
+        let mut two = Session::new("", "high");
+        two.apply(&json!({"type": "user", "message": {"content": [{"type": "text", "text": crate::engine::GREEN}]}}), 0.0);
+        two.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Let me check the diff."},
+            {"type": "tool_use", "id": "d1", "name": "bash", "input": {"command": "git diff"}}]}}), 1.0);
+        two.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "d1", "content": "diff"}]}}), 2.0);
+        two.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "The diff matches.\n\nSummary: done."}]}}), 3.0);
+        let texts: Vec<Value> = two.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "text").cloned().collect();
+        assert!(texts[0]["check"].is_null());
+        assert_eq!((texts[1]["check"].as_str(), texts[1]["text"].as_str()), (Some("The diff matches."), Some("Summary: done.")));
+        // the words before the note, and one paragraph alone after it, stay as they are
+        assert!(blocks.iter().find(|b| b["kind"] == "text").unwrap()["check"].is_null());
+        let mut one = Session::new("", "high");
+        one.apply(&json!({"type": "user", "message": {"content": [{"type": "text", "text": crate::engine::GREEN}]}}), 0.0);
+        one.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done: fixed it."}]}}), 1.0);
+        assert!(one.view()["blocks"][0]["check"].is_null());
     }
 
     #[test]
