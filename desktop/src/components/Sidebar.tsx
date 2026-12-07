@@ -1,4 +1,4 @@
-import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, Pencil, Plus, Search, Settings, Trash2, X } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, MessageSquarePlus, Pencil, Plus, Search, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
@@ -95,8 +95,10 @@ function FolderItems({ path, onReveal, close }: { path: string; onReveal?: (path
   </>;
 }
 
-function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose, noPlace, onReveal }: {
+function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, opened, onClose, noPlace, onReveal }: {
   t: Thread; active: boolean; sub?: boolean; onClick?: () => void; onRename?: (title: string) => void; onHide?: () => void;
+  /** a new conversation that starts with a summary of this one (core recap.rs) */
+  onContinue?: () => void;
   /** a project's folder in the file manager (the row's menu, design review 14) */
   onReveal?: (path: string) => void;
   /** open now with nothing to do: it stays under its day, marked, and × closes it (design review 10: it jumped into "Open") */
@@ -164,6 +166,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose,
     </a>
     {/* beside the row, not in it: a click in the menu is not the row's */}
     {menu && <PopMenu at={menu} label={t.title} onClose={() => setMenu(null)}>
+      {onContinue && <button role="menuitem" onClick={() => { setMenu(null); onContinue(); }} title="A new conversation; a summary of this one goes in front of your first message there" className={menuItem}><MessageSquarePlus size={14} strokeWidth={1.5} className="text-muted" />Continue in a new conversation</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setTitle(t.title); setMode("rename"); }} className={menuItem}><Pencil size={14} strokeWidth={1.5} className="text-muted" />Rename</button>
       {opened && onClose && <button role="menuitem" onClick={() => { setMenu(null); onClose(); }} className={menuItem}><X size={14} strokeWidth={1.5} className="text-muted" />Close</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setMode("hide"); }} className={menuItem}><Trash2 size={14} strokeWidth={1.5} className="text-muted" />Remove from the list</button>
@@ -259,6 +262,8 @@ type Props = {
   onSettings?: () => void;
   onRename?: (t: Thread, title: string) => void;
   onHide?: (t: Thread) => void;
+  /** a new conversation in the row's folder that starts from a summary of it (`p`: its project; none: a chat) */
+  onContinue?: (t: Thread, p?: Project) => void;
   /** a project's folder in the file manager, from a row's menu */
   onReveal?: (path: string) => void;
   /** the conversations open now, each with its own core: working ones keep going while another is on screen */
@@ -279,7 +284,7 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -352,7 +357,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
             const o = idleOpen.get(t.id);
             return <ThreadRow key={t.id} t={t} active={o ? o.tid === activeTid : t.id === active} noPlace={samePlace} opened={!!o && open.length > 1}
               onClick={o ? () => onSwitch?.(o.tid) : onOpenThread && (() => onOpenThread(t, p))} onClose={o && (() => onClose?.(o.tid))}
-              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onReveal={onReveal} />;
+              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal} />;
           })}
         </div>;
       })}
@@ -379,7 +384,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
             </button>
           </div>
           {shown && p.threads.slice(0, 15).map((t) => <ThreadRow key={t.id} t={t} active={t.id === active} sub onClick={onOpenThread && (() => onOpenThread(t, p))}
-            onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onReveal={onReveal} />)}
+            onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal} />)}
         </div>
         );
       })}

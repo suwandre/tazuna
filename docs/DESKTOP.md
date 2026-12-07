@@ -880,6 +880,15 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+0.3.0 (with tazuna 0.3.0). What changes for you: `@` in the message box lists the project's earlier conversations
+under its files; picking one puts a "Continues from “…”" chip over the message, and the core sends a summary of that
+conversation in front of the message, once (core src/recap.rs: built from its recording, no model call, about 4,000
+tokens at most). A card under the message says how much went, and "Show what was sent" opens it whole. A saved row's
+right-click menu has "Continue in a new conversation": a new one in its folder with the chip set. The chip is a field
+of the send's draft (`draft.earlier`), so a refused send gives it back with the words; a message with one goes to the
+agent, never the router, and is not held behind a reply. Seen on the real core in a throwaway home on a free Mortera model
+($0): asked for a word told in an earlier conversation, the model said UNKNOWN without the pick and the word with it.
+
 0.2.1: **Add model server…** in the model picker saves an OpenAI-compatible server on this device or a reachable
 machine. Saving doesn't switch models; select a saved model to use it. Models can advertise effort levels individually;
 **Default** leaves the effort to the server and **Off** is explicit where supported. See [Models beyond Claude](../README.md#models-beyond-claude)

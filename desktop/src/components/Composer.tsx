@@ -1,6 +1,6 @@
 import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, MessageCircle, Paperclip, Plus, Shield, Square, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { composed, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
+import { composed, type Earlier, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
@@ -79,6 +79,9 @@ type Props = {
   /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone */
   commands?: Record<string, [about: string, run: () => void]>;
   onBestOf?: () => void;
+  /** the project's earlier conversations, newest first, for `@`: one picked goes with the message as a summary (core
+   * recap.rs); `ago` says when it was last used */
+  earlier?: (Earlier & { ago: string })[];
 };
 
 export const DRAFT = "tazuna.draft.";
@@ -101,11 +104,13 @@ export type Completions = { commands: [string, string][]; files: string[] };
 // the window's own commands, there before (and without) the core's list
 const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
-type Pick = { text: string; label: string; about: string };
+/** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
+type Pick = { text: string; label: string; about: string; earlier?: Earlier };
+const CONVS = 5;
 
 /** What the word at the caret completes to: commands when the box holds only `/…`, files for an `@…` word anywhere. As the
  * terminal ranks them (src/editor.rs): a name that starts with the typed text first, then one that holds it. */
-export function completions(text: string, caret: number, c: Completions | null | undefined, extra: [string, string][] = []): { from: number; items: Pick[] } | null {
+export function completions(text: string, caret: number, c: Completions | null | undefined, extra: [string, string][] = [], convs: (Earlier & { ago: string })[] = []): { from: number; items: Pick[] } | null {
   const head = text.slice(0, caret);
   const slash = /^\/(\S*)$/.exec(head);
   if (slash) {
@@ -114,12 +119,15 @@ export function completions(text: string, caret: number, c: Completions | null |
     return { from: 0, items: [...hit(true), ...hit(false)].slice(0, 40).map(([n, about]) => ({ text: `${n} `, label: n, about })) };
   }
   const at = /(?:^|\s)@(\S*)$/.exec(head);
-  if (!at || !c?.files.length) return null;
+  if (!at || (!c?.files.length && !convs.length)) return null;
   const q = at[1].toLowerCase(), name = (f: string) => f.slice(f.lastIndexOf("/") + 1);
   // build output and caches only when the typed text names them (".pyc", "dist/"): a .pyc beside core.py is never the file meant
-  const ranked = c.files.filter((f) => !generated(f) || generated(q)).map((f) => { const l = f.toLowerCase(); return [l.startsWith(q) || name(l).startsWith(q) ? 0 : l.includes(q) ? 1 : 2, f] as const; })
+  const ranked = (c?.files ?? []).filter((f) => !generated(f) || generated(q)).map((f) => { const l = f.toLowerCase(); return [l.startsWith(q) || name(l).startsWith(q) ? 0 : l.includes(q) ? 1 : 2, f] as const; })
     .filter(([r]) => r < 2).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 8);
-  return { from: caret - at[1].length - 1, items: ranked.map(([, f]) => ({ text: `@${f} `, label: name(f), about: f.slice(0, f.length - name(f).length) })) };
+  // the project's earlier conversations after the files, by any word of their title (the latest first): `@login` finds "fix the login"
+  const talks = convs.filter((e) => !q || e.title.toLowerCase().includes(q)).slice(0, CONVS);
+  return { from: caret - at[1].length - 1, items: [...ranked.map(([, f]) => ({ text: `@${f} `, label: name(f), about: f.slice(0, f.length - name(f).length) })),
+    ...talks.map((e) => ({ text: "", label: e.title, about: `conversation, ${e.ago}`, earlier: { id: e.id, title: e.title } }))] };
 }
 
 // the permission modes in tazuna's words, in the order shift-tab steps through them (as in the terminal); full last, a
@@ -138,11 +146,13 @@ export const MODES: [string, string][] = [
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-muted";
 
-export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
   const [files, setFiles] = useState<string[]>(() => draftKey ? draftFiles(draftKey) : []);
+  // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text
+  const [from, setFrom] = useState<Earlier | null>(null);
   // the menu over the box for the `/` or `@` word at the caret; Esc shuts it until the text changes
   const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
@@ -152,7 +162,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   const extra = useMemo(() => Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), [commands, !!onPickModel]);
-  const found = useMemo(() => (shut || readOnly ? null : completions(text, caret, complete, extra)), [text, caret, complete, shut, extra, readOnly]);
+  const found = useMemo(() => (shut || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, extra, readOnly, earlier]);
   const menu = found?.items.length ? found : null;
   useEffect(() => { setSel(0); }, [menu?.items.length, menu?.from]);
   const asked = useRef(false);
@@ -161,7 +171,8 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   // a window command runs when taken: it opens a panel, and has nothing to type after it
   const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); mine[name][1](); return true; };
   const take = (p: Pick) => {
-    if (run(p.label)) return;
+    if (p.earlier) setFrom(p.earlier);
+    else if (run(p.label)) return;
     const next = text.slice(0, menu!.from) + p.text + text.slice(caret), at = menu!.from + p.text.length;
     setText(next); setCaret(at);
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(at, at); });
@@ -220,6 +231,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
       // appended words the box already ends with (kept under its key for a box that mounts later) are not added again
       if (draft.text || !draft.append) setText((t) => (draft.append && t.trim() ? (t.trimEnd().endsWith(draft.text.trimEnd()) ? t : `${t.trimEnd()}\n\n${draft.text}`) : draft.text));
       if (draft.files) setFiles((f) => [...new Set([...f, ...draft.files!])]);
+      if (draft.earlier) setFrom(draft.earlier);
       box.current?.focus();
     }
   }, [draft?.n]);
@@ -233,13 +245,15 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attach(p); }, picker, onBestOf };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
+  // one that continues from an earlier conversation goes as it is sent, never held in the window behind a reply (the hold
+  // keeps words alone)
   const send = (now = false) => {
-    if (readOnly || (!files.length && run(text.trim())) || sendBlocked) return;
+    if (readOnly || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     const t = composed({ text, files });
     if (!t) return;
-    (now && onSendNow ? onSendNow : onSend)?.(t, { text, files }); setText(""); setFiles([]);
+    (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null);
   };
-  const ready = !readOnly && !sendBlocked && (!!text.trim() || files.length > 0);
+  const ready = !readOnly && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
   const cold = useCold(cache);
   return (
     <footer className="px-7 pb-[22px] pt-2.5">
@@ -251,6 +265,16 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
           className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden pb-3 pt-0.5" />
         {numbersTop && numbers}
         {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} sel={sel} onPick={take} /></div>}
+        {from && (
+          <div className="mb-2 flex">
+            <span title="A summary of it goes in front of your message, once; the message shows what was sent" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
+              <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" />
+              <span className="truncate">Continues from “{from.title}”</span>
+              {busy && <span className="flex-none text-faint">· send once this reply ends</span>}
+              <button onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="flex-none rounded p-0.5 text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+            </span>
+          </div>
+        )}
         {files.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
@@ -285,7 +309,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
             else if (above) { e.preventDefault(); above.focus(); }
             else if (e.key === "Tab" && e.shiftKey && onMode) { e.preventDefault(); nextMode(); } if (e.key === "Escape" && busy) onStop?.(); if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
           placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
-            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {/* a container: the mode pill says more where the row has room (design review 13, D4) */}
         <div className="tz-pills @container flex items-center gap-1.5">
           <Slot name="composer.pills" props={{ composer: bag }} />
@@ -317,6 +341,11 @@ export function demo() {
   // the window's own commands after /create and /agent, one of the core's list with the same name only once
   const mine = completions("/", 1, { ...c, commands: [...c.commands, ["/mcp", "claude's"]] }, [["/mcp", "window"], ["/model", "window"]])!.items;
   if (mine.map((i) => i.label).join(",") !== "/create,/agent,/mcp,/model,/compact,/review,/security-review" || mine[2].about !== "window") throw new Error("completions: window commands");
+  // earlier conversations after the files, by a word of their title; with no files listed yet, them alone
+  const convs = [{ id: "s1", title: "fix the login", ago: "2d ago" }, { id: "s2", title: "Retry banner", ago: "1h ago" }];
+  const both = completions("see @ret", 8, c, [], convs)!.items;
+  if (both.map((i) => i.label).join(",") !== "retry.ts,retry.test.ts,Retry banner" || both[2].earlier?.id !== "s2" || both[2].text !== "") throw new Error("completions: conversations after files");
+  if (completions("@log", 4, null, [], convs)?.items.map((i) => i.label).join(",") !== "fix the login") throw new Error("completions: conversations alone");
   const at = completions("why @ret now", 8, c)!;
   if (at.from !== 4 || at.items[0].text !== "@src/retry.ts ") throw new Error("completions: what is taken");
   console.log("completions ok");
@@ -331,7 +360,7 @@ function CompleteMenu({ items, sel, onPick }: { items: Pick[]; sel: number; onPi
       className={`tz-pop absolute ${place.side} left-0 z-10 flex w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-card`}>
       <div className="overflow-y-auto py-1">
         {items.map((p, i) => (
-          <button key={p.text} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => onPick(p)}
+          <button key={`${p.text}\n${p.earlier?.id ?? ""}`} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => onPick(p)}
             className={`flex w-full items-baseline gap-2.5 px-3.5 py-[5px] text-left ${i === sel ? "bg-selected" : ""}`}>
             <span className="flex-none font-mono text-[12.5px] text-ink">{p.label}</span>
             <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>

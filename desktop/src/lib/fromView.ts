@@ -238,6 +238,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     at = k;
     if (b.kind === "prompt" && b.queued) held.push(b.text);
     else if (b.kind === "prompt") { if (gone.has(k)) { /* refused: its words are back in the box */ } else if (open) queue.push(b.text); else prompt(b.text); }
+    // the summary that went in front of the message just before it: its card, under that message
+    else if (b.kind === "earlier") { const u = [...out].reverse().find((m) => m.role === "user"); if (u?.role === "user") u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; }
     // the router answered it as a chat (app server, 0.1.127's router): the reply carries the tag and the ask, for "send to agent"
     else if (b.kind === "notice" && b.text.startsWith("answered as a chat")) { Object.assign(current(), { routedChat: true, ask }); }
     // the agent answered in a chat's place (the chat replied [[agent]], or you sent it there)
@@ -570,6 +572,10 @@ export function demoView() {
     blocks: [{ kind: "prompt", text: "go" }, agentCall("c1"), done, { kind: "prompt", text: "next" }, { kind: "text", text: "On it.", live: false }, done, { kind: "text", text: "It finished.", live: false }, done] } as View;
   const wm = messages(wakeV).map((x) => (x.role === "notice" ? x.text : x.role));
   if (wm.join("|") !== "user|agent|user|agent|1 subagent ended|agent") throw new Error(`the divider after a later reply: ${wm.join("|")}`);
+  // an earlier conversation's summary sent with a message: the card of that message, never a turn of its own
+  const recapV = { ...v, calls: [], subagents: [], blocks: [{ kind: "prompt", text: "go on" }, { kind: "earlier", id: "s1", title: "fix the login", text: "SUMMARY", tokens: 2 }, { kind: "text", text: "Done.", live: false }, done] } as View;
+  const rm = messages(recapV);
+  if (rm.map((x) => x.role).join("|") !== "user|agent" || rm[0].role !== "user" || rm[0].earlier?.title !== "fix the login" || rm[0].earlier.text !== "SUMMARY") throw new Error(`the earlier card: ${JSON.stringify(rm[0])}`);
   console.log("view ok");
 }
 

@@ -6,7 +6,10 @@ import { listen } from "@tauri-apps/api/event";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export type SendDraft = { text: string; files?: string[] };
+/** `earlier`: an earlier conversation of the project picked for the message (`@` or "Continue from…"): the core sends a
+ * summary of it in front (core 0.3.0) */
+export type SendDraft = { text: string; files?: string[]; earlier?: Earlier };
+export type Earlier = { id: string; title: string };
 
 /** The thread commands go to: the one on screen. */
 let current = "";
@@ -37,6 +40,9 @@ const onSeq = <T extends { seq?: number },>(type: string, cb: (m: T, tid: string
 export type ViewBlock =
   /** `queued`: a message the core holds while a reply (or its checks) runs, drawn at the end until it starts (core 0.1.228) */
   | { kind: "prompt"; text: string; queued?: boolean }
+  /** an earlier conversation picked for the message before it (core 0.3.0, recap.rs): the summary that went in front of it,
+   * whole, and its size at about 4 characters a token */
+  | { kind: "earlier"; id: string; title: string; text: string; tokens: number }
   /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }

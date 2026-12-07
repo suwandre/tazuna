@@ -27,7 +27,7 @@ import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./com
 import { Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, copyPath, macOverlay } from "./components/Sidebar";
+import { Sidebar, age, copyPath, macOverlay } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers } from "./components/Stats";
@@ -1185,8 +1185,13 @@ export default function App() {
   /** Compact (the strip's or the status bar's): /compact to the core as it is, never through the box's ways (an
    * edit's rewind, a refusal put back in the draft); none while an earlier message is being edited */
   const compact = inTauri && !modelRestore && !editing ? () => core.send("/compact") : undefined;
+  // the project's earlier conversations for the box's `@` (a summary of the one picked goes with the message, core recap.rs),
+  // not the one on screen
+  const here = new Set([view?.session_id, ...(view?.earlier_sessions ?? [])].filter(Boolean));
+  const earlierHere = inTauri ? (sessions[folder ?? home ?? ""] ?? []).filter((r) => !here.has(r.id))
+    .map((r) => { const w = age(r.last_at); return { id: r.id, title: shortTitle(r.first, r.named) || "(no message)", ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
   const composer = (
-        <Composer key={active} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy}
+        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy}
             onSendNow={inTauri ? (text) => { hold(active, text); sendHeldNow(active, text); } : undefined}
             onSend={inTauri ? (text, draft) => {
               if (line?.paid && paidKey && !localStorage.getItem(paidKey)) { setPaidAsk({ text, draft }); return; }
@@ -1265,6 +1270,8 @@ export default function App() {
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
     onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
+    // a new conversation in its folder, its box holding the earlier one as the message's "Continues from" chip
+    onContinue={inTauri ? (t, p) => open(p?.path ?? home ?? null, undefined, { then: () => setDraft({ text: "", append: true, earlier: { id: t.id, title: t.title }, n: Date.now() }) }) : undefined}
     onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over

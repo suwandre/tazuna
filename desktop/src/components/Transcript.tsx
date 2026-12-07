@@ -2,7 +2,7 @@ import { ArrowDown, CircleAlert, Check, ChevronRight, Copy, FileText, Info, Mess
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
-import { foldWorks, readableError } from "../lib/fromView";
+import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { attachments, generated, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
@@ -440,6 +440,7 @@ export function UserMessage({ message: m }: { message: Message }) {
             {long && <button onClick={() => setAll(!all)} className="mt-1 text-[12px] text-muted hover:text-ink">{all ? "Show less" : "Show all"}</button>}
           </div>}
           {files.length > 0 && <Attachments files={files} />}
+          {m.earlier && <EarlierCard earlier={m.earlier} />}
         </div>
         {m.edit && onEdit && !busy && (
           <button onClick={() => onEdit(m.edit!, text)} title="Edit and send again from here: the conversation goes back to before this message" aria-label="Edit from here"
@@ -450,6 +451,23 @@ export function UserMessage({ message: m }: { message: Message }) {
         {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title="Stop the reply and send this message now (a command still running stops too)"
           className={textAction}>Send now</button>}</div>}
     </>
+  );
+}
+
+/** The earlier conversation picked for a message (`@`, "Continue from…"): its title and how much went; the summary itself,
+ * exactly as the model got it, on a click. */
+function EarlierCard({ earlier: e }: { earlier: NonNullable<Extract<Message, { role: "user" }>["earlier"]> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-1.5 max-w-full rounded-lg border border-line px-3 py-2 text-[12px]">
+      <div className="flex items-center gap-2 text-ink-2">
+        <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" aria-hidden="true" />
+        <span className="min-w-0 truncate">Continues from “{e.title}”</span>
+        <span className="flex-none text-faint">about {short(e.tokens)} tokens sent</span>
+        <button onClick={() => setOpen(!open)} aria-expanded={open} className={`flex-none ${textAction}`}>{open ? "Hide" : "Show what was sent"}</button>
+      </div>
+      {open && <pre className="mt-2 max-h-[320px] select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-ink-2">{e.text}</pre>}
+    </div>
   );
 }
 

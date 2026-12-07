@@ -92,6 +92,8 @@ export const writing = (calls: { out: number; tps: number | null }[]) => {
 };
 export type Message =
   | { role: "user"; text: string; queued?: boolean; edit?: { cp: number; block: number };
+      /** the earlier conversation's summary that went in front of it (`@`, "Continue from…"): its card */
+      earlier?: { title: string; text: string; tokens: number };
       /** waiting in the window behind the reply (App's queue): "Send now" can stop the reply and send it at once */
       held?: boolean }
   | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; meta?: Meta; routedChat?: boolean; ask?: string;
