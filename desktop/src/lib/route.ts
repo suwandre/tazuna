@@ -40,6 +40,7 @@ export function routeLine(c: ModelChoice | undefined, v: View | null, rows: Row[
     }
     return line;
   }
+  if (c.model_server) return { text: `${modelLabel(c.model)} on ${c.provider}`, paid: false };
   if (isFree(c)) return { text: `${modelLabel(c.model)} on ${c.provider}, free`, paid: false };
   // a subscription's model (a plan key, a sign-in such as ChatGPT's): its plan pays, not per token; a sign-in whose list
   // prices its models (Devin's quota is metered at them) too

@@ -880,6 +880,11 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+0.2.1: **Add model server…** in the model picker saves an OpenAI-compatible server on this device or a reachable
+machine. Saving doesn't switch models; select a saved model to use it. Models can advertise effort levels individually;
+**Default** leaves the effort to the server and **Off** is explicit where supported. See [Models beyond Claude](../README.md#models-beyond-claude)
+for discovery, refresh and manual setup.
+
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
 

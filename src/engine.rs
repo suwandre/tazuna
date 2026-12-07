@@ -334,6 +334,10 @@ fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api)
         return Some(Arc::new(move || connect_sign_in(l, &url, &model).map(|c| c.0)));
     }
     let key = key?;
+    if crate::model_servers::is_key(key_env) {
+        let var = key_env.to_string();
+        return Some(Arc::new(move || Ok(saved_call(url.clone(), var.clone()))));
+    }
     Some(Arc::new(move || {
         let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
         let (url, key) = (url.clone(), key.clone());
@@ -360,7 +364,8 @@ pub fn serve(args: &[String]) -> Result<()> {
     }
     // other routes for the model, tried in order when the first fails, slows down or stops caching (0.0.79):
     // `TAZUNA_ROUTES="url key-env; url key-env"`; their keys are read now and leave the environment like the first one
-    let spec = std::env::var("TAZUNA_ROUTES").unwrap_or_default();
+    let saved_server = crate::model_servers::is_key(&key_env);
+    let spec = if saved_server { String::new() } else { std::env::var("TAZUNA_ROUTES").unwrap_or_default() };
     let mut routes = VecDeque::new();
     // none from a plan's key or onto one: a run is all plan money or all paid, never both under one label (the user,
     // 2026-11-25)
@@ -385,7 +390,11 @@ pub fn serve(args: &[String]) -> Result<()> {
     }
     FALLBACK.store(!routes.is_empty(), Ordering::Relaxed);
     // subagents open connections of their own (`spawner`): the key is read before `connect` takes it from the environment
-    let sub_key = std::env::var_os("TAZUNA_SUBAGENTS").and_then(|_| std::env::var(&key_env).ok());
+    let sub_key = std::env::var_os("TAZUNA_SUBAGENTS").and_then(|_| if saved_server {
+        crate::model_servers::get(&key_env).filter(|s| s.url == url).map(|s| s.key)
+    } else {
+        std::env::var(&key_env).ok()
+    });
     let (call, api, price) = connect(&url, &key_env, &model)?;
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1417,9 +1426,8 @@ impl Loop {
                 if let Some(n) = self.max_out {
                     b["max_tokens"] = json!(n);
                 }
-                // no field when the id carries the level itself (OmniRoute's agy/gemini-4-argon-high)
-                if let Some(e) = self.effort.as_ref().filter(|e| !self.model.ends_with(&format!("-{e}"))) {
-                    b["reasoning_effort"] = json!(api_effort(e));
+                if let Some(e) = self.effort.as_ref().filter(|e| self.api == Api::Chat || !self.model.ends_with(&format!("-{e}"))) {
+                    b["reasoning_effort"] = json!(if self.api == Api::Chat { e.as_str() } else { api_effort(e) });
                 }
                 b
             }
@@ -2229,6 +2237,13 @@ impl Loop {
 /// A model call through the provider, the API it takes, and its prices. Removes the key from this process's environment:
 /// the agent's commands inherit it and must not see the key.
 fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
+    if crate::model_servers::is_key(key_env) {
+        crate::model_servers::get(key_env).filter(|s| s.url == url).context("This model server is not saved at that URL")?;
+        // SAFETY: called before any other thread starts. Only the saved record supplies the key.
+        unsafe { std::env::remove_var(key_env) };
+        crate::models::strip_too(key_env);
+        return Ok((saved_call(url.to_string(), key_env.to_string()), Api::Chat, (0.0, 0.0, 0.0)));
+    }
     // a sign-in's variable names the route only: its token comes from its record (oauth.rs), renewed as it runs out
     if let Some(l) = crate::models::sign_in_of(key_env) {
         // SAFETY: called before any other thread starts.
@@ -2241,6 +2256,22 @@ fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Valu
     // and out of the agent's commands, which a login shell's profile could give it again (mcp.rs `bash`)
     crate::models::strip_too(key_env);
     connect_key(url, &key, model)
+}
+
+/// Always Chat Completions. Re-read the saved key and capabilities without requiring a live /models call.
+fn saved_call(url: String, var: String) -> Box<dyn FnMut(&Value) -> Result<Value>> {
+    let http = crate::model_servers::http(CALL_TIMEOUT);
+    Box::new(move |body| {
+        let s = crate::model_servers::get(&var).filter(|s| s.url == url).context("This model server was removed")?;
+        let model = body["model"].as_str().unwrap_or_default();
+        // A conversation can outlive a refresh that removed its selected level. Fall back to no override.
+        if body["reasoning_effort"].as_str().is_some_and(|e| !s.sends_effort(model, e)) {
+            let mut body = body.clone();
+            put_effort(&mut body, None);
+            return chat_saved(&http, &url, &s.key, &body);
+        }
+        chat_saved(&http, &url, &s.key, body)
+    })
 }
 
 /// One call with no tools and no history: the independent reviewer on a provider's API (review.rs). The API follows the
@@ -2303,7 +2334,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
                     shaped["messages"].as_array().into_iter().flatten().filter(|m| m["role"] != "system").count())?,
                 None => shaped.clone(),
             };
-            match chat_in(&http, &base, &token, api, &sent, groups(), Some(&crate::oauth::headers(l, &shaped, TAZUNA_WROTE.get()))) {
+            match chat_in(&http, &base, &token, api, &sent, groups(), Some(&crate::oauth::headers(l, &shaped, TAZUNA_WROTE.get())), false) {
                 Ok(r) if let Some((wire, signed)) = google.as_mut() => {
                     let (r, id) = signed.keep(r);
                     wire.answered(id.as_deref());
@@ -3261,7 +3292,11 @@ fn emit(e: &Value) {
 /// network outage ended a 38-minute run when the tries spanned only 40 s, and a free model "at capacity" (HTTP 429) ended
 /// all seven runs of a benchmark when they spanned 4 minutes.
 fn chat(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value) -> Result<Value> {
-    chat_in(http, url, key, api, body, groups(), None)
+    chat_in(http, url, key, api, body, groups(), None, false)
+}
+
+fn chat_saved(http: &ureq::Agent, url: &str, key: &str, body: &Value) -> Result<Value> {
+    chat_in(http, url, key, Api::Chat, body, &Groups::from("", None), None, true)
 }
 
 /// Whether a call starts streamed (see chat_in). SubRouter streams again (0.0.93; unstreamed in 0.0.91-0.0.92): its
@@ -3286,7 +3321,7 @@ fn refused_for_good(text: &str) -> bool {
 
 /// `sign_in`: a sign-in's route (oauth.rs) with its own headers: always streamed (ChatGPT's plan takes nothing else), its
 /// plan's refusals said at once. None: a key's route, as before.
-fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, groups: &Groups, sign_in: Option<&[(String, String)]>) -> Result<Value> {
+fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, groups: &Groups, sign_in: Option<&[(String, String)]>, saved_server: bool) -> Result<Value> {
     let path = match api {
         Api::Chat => "chat/completions",
         Api::Responses => "responses",
@@ -3300,9 +3335,18 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     // Mortera Cloud sets its own cache breakpoints and caches nothing when a request brings a top-level one (Haiku 5.5:
     // 0 tokens written with it, 6,286 without), and its streamed Responses carry no usage (GPT-6 Luna looked 0% cached
     // and the cost cap saw nothing), so GPT goes unstreamed there
-    let mortera = url.contains("mortera.cloud");
+    let mortera = !saved_server && url.contains("mortera.cloud");
     let mut stream = sign_in.is_some() || std::env::var("TAZUNA_STREAM").map_or(streams_by_default(url, api), |v| v != "0");
-    let mut body = attributed(url, body.clone());
+    let mut body = if saved_server { body.clone() } else { attributed(url, body.clone()) };
+    let model = body["model"].as_str().unwrap_or_default().to_string();
+    // A saved server's Default is not a wire value. Other Chat routes keep their effort-in-ID and off → none rules.
+    if api == Api::Chat && let Some(e) = body["reasoning_effort"].as_str() {
+        if (saved_server && e == crate::model_servers::DEFAULT_EFFORT) || (!saved_server && model.ends_with(&format!("-{e}"))) {
+            put_effort(&mut body, None);
+        } else if !saved_server && e == "off" {
+            body["reasoning_effort"] = json!(api_effort(e));
+        }
+    }
     if mortera {
         body.as_object_mut().map(|o| o.remove("cache_control"));
         // one key per conversation keeps it on one upstream source for up to an hour (Mortera's cache_affinity_key, removed
@@ -3320,11 +3364,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         }
     }
-    let model = body["model"].as_str().unwrap_or_default().to_string();
     shape_for(url, api, &model, &mut body);
     // OpenCode serves Claude's Messages beside its OpenAI-style path (models.dev: …/inference/anthropic/v1)
     let url = &if api == Api::Messages && url.contains("opencode.ai/inference/") { url.replace("/openai/v1", "/anthropic/v1") } else { url.to_string() };
-    if let Some((_, e)) = EFFORT_TAKEN.lock().unwrap().iter().find(|(m, _)| *m == model) {
+    if !saved_server && let Some((_, e)) = EFFORT_TAKEN.lock().unwrap().iter().find(|(m, _)| *m == model) {
         put_effort(&mut body, e.as_deref());
     }
     // a call that times out is tried again with twice the time (up to 15 minutes): a slow provider's long reasoning answer
@@ -3356,11 +3399,12 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             // a sign-in's Messages (Copilot's Claude) take its token as a bearer, as Copilot's proxy asks
             Api::Messages if sign_in.is_some() => req.header("Authorization", format!("Bearer {key}")).header("anthropic-version", "2023-06-01"),
             Api::Messages => req.header("x-api-key", key).header("anthropic-version", "2023-06-01"),
+            _ if key.is_empty() => req,
             _ => req.header("Authorization", format!("Bearer {key}")),
         };
         // one extra header for every call, e.g. `X-Group: <group>` to pin an UnoRouter group per run (its automatic routing
         // picked groups whose long reasoning calls never returned)
-        let extra = std::env::var("TAZUNA_HEADER").ok();
+        let extra = (!saved_server).then(|| std::env::var("TAZUNA_HEADER").ok()).flatten();
         let req = match extra.as_deref().and_then(|h| h.split_once(':')) {
             Some((k, v)) => req.header(k.trim(), v.trim()),
             None => req,
@@ -3413,6 +3457,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 bail!("{}: the model did not start answering; try again later or another model", e.to_string().trim_start_matches("io: "))
             }
             Ok(st) => st,
+            Err(e) if saved_server => bail!("Model server {url} did not answer: {e}. Check that it is running and reachable, then retry."),
             // someone is waiting at the screen: a model that has not answered at all in the limit is said, not tried again
             // at twice the limit and more (free and preview models on a queue took 3-26 minutes to nothing, and the user
             // stopped each by hand, 2026-11). Headless runs keep trying.
@@ -3465,7 +3510,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         // a model or upstream that does not take the asked effort (an UnoRouter upstream topping out at xhigh ended a run;
         // Mistral's models each take their own few levels, and its Codestral none at all, which handed every task to
         // Opus): the call goes again with what it takes, and so do the model's later calls
-        if status == 400 && wait > 0 && let Some(asked) = body_effort(&body) && let Some(instead) = effort_instead(&text, &asked) {
+        if saved_server && matches!(status, 400 | 422) && body.get("reasoning_effort").is_some() && text.to_ascii_lowercase().contains("reasoning_effort") {
+            bail!("{}. Pick Default or an effort level supported by this model server.", http_error(status, &text));
+        }
+        if !saved_server && status == 400 && wait > 0 && let Some(asked) = body_effort(&body) && let Some(instead) = effort_instead(&text, &asked) {
             eprintln!("{model} does not take effort {asked}; using {}", instead.as_deref().unwrap_or("none at all"));
             put_effort(&mut body, instead.as_deref());
             let mut taken = EFFORT_TAKEN.lock().unwrap();
@@ -4433,7 +4481,7 @@ mod tests {
         assert_eq!(high.len(), 2, "{high:?}");
         let notes: Vec<&str> = high[1]["messages"].as_array().unwrap().iter().filter(|m| is_note(m)).filter_map(|m| m["content"].as_str()).collect();
         assert!(notes.last() == Some(&RERUN), "high still gets its notes: {notes:?}");
-        // max sends high's bytes with its own level; off sends them without the notes, with "none"
+        // max prepares high's body with its own level; off leaves out the notes and keeps its value until dispatch.
         let at = |bodies: &[Value], e: &str| -> String {
             bodies.iter().map(|b| {
                 let mut b = b.clone();
@@ -4442,7 +4490,7 @@ mod tests {
             }).collect::<Vec<_>>().join("\n")
         };
         assert_eq!(at(&max, "high"), at(&high, "high"), "max and high differ only in their level");
-        assert!(max[0]["reasoning_effort"] == "max" && high[0]["reasoning_effort"] == "high" && off[0]["reasoning_effort"] == "none");
+        assert!(max[0]["reasoning_effort"] == "max" && high[0]["reasoning_effort"] == "high" && off[0]["reasoning_effort"] == "off");
         let without: Vec<Value> = high.iter().map(|b| {
             let mut b = b.clone();
             b["messages"].as_array_mut().unwrap().retain(|m| !is_note(m));
@@ -5848,7 +5896,7 @@ session: "s".into(),
         let body = json!({"model": "m", "messages": [], "stream": false});
         assert!(chat(&http, &base, "k", Api::Chat, &body).is_ok(), "a key route tries again");
         assert_eq!(n.load(Ordering::SeqCst), 2);
-        let e = format!("{:#}", chat_in(&http, &base, "t", Api::Chat, &body, &Groups::from("", None), Some(&[])).unwrap_err());
+        let e = format!("{:#}", chat_in(&http, &base, "t", Api::Chat, &body, &Groups::from("", None), Some(&[]), false).unwrap_err());
         assert!(e.contains("subscription_sharing_usage_limit_exceeded") && n.load(Ordering::SeqCst) == 3, "a sign-in says it at once: {e}");
     }
 
@@ -5925,7 +5973,7 @@ session: "s".into(),
             n
         });
         let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-        let e = format!("{:#}", chat_in(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []}), &Groups::from("", None), None).unwrap_err());
+        let e = format!("{:#}", chat_in(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []}), &Groups::from("", None), None, false).unwrap_err());
         assert!(e.starts_with("HTTP 429: Rate limit exceeded: free-models-per-day") && e.contains("resets in 1h 30m"), "{e}");
         assert_eq!(calls.join().unwrap(), 1, "no tries after it");
     }
@@ -5958,7 +6006,7 @@ session: "s".into(),
             "400 Bad Request\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"Provider returned error (Baidu)\"}}"] {
             let (url, seen) = serve(fail);
             let g = Groups::from("a, b, c", None);
-            let r = chat_in(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []}), &g, None).unwrap();
+            let r = chat_in(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []}), &g, None, false).unwrap();
             assert_eq!(r["choices"][0]["message"]["content"], "ok");
             assert_eq!(seen.join().unwrap(), ["a", "b"], "the call went again at once on the next group");
             assert_eq!(g.drain().len(), 1, "the switch is kept for the run log");
@@ -6091,6 +6139,45 @@ session: "s".into(),
         let mut b = json!({"model": "m", "reasoning_effort": "high", "reasoning": {"effort": "high"}});
         put_effort(&mut b, None);
         assert_eq!(b, json!({"model": "m"}));
+    }
+
+    #[test]
+    fn model_server_sends_the_selected_effort_and_omits_default() {
+        let (base, seen) = crate::oauth::tests::stand_in(|_, _, body| {
+            let v: Value = serde_json::from_str(body).unwrap();
+            if v["reasoning_effort"] == "max" {
+                (400, r#"{"error":"reasoning_effort is not enabled for this model"}"#.into())
+            } else {
+                (200, r#"{"choices":[{"message":{"content":"ok"}}]}"#.into())
+            }
+        });
+        let http = crate::model_servers::http(Duration::from_secs(3));
+        let url = format!("{base}/v1");
+        let mut l = asking_loop("bypassPermissions", std::path::Path::new("."), Rc::new(RefCell::new(vec![])), None);
+        l.model = "local-coder-high".into();
+        for effort in ["", "high", "default", "none", "off", "on", "xhigh", "max", "low"] {
+            l.set_mode(&json!({"type":"tazuna_effort", "effort":effort}));
+            let result = chat_saved(&http, &url, "", &l.request(json!([]), "", &[]));
+            if effort == "max" {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("HTTP 400") && error.contains("Pick Default"), "{error}");
+            } else {
+                assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "ok");
+            }
+        }
+        // Regular Chat Completions routes still use none for Off and omit effort if it is in the model ID.
+        for effort in ["low", "off", "high"] {
+            l.set_mode(&json!({"type":"tazuna_effort", "effort":effort}));
+            chat(&http, &url, "", Api::Chat, &l.request(json!([]), "", &[])).unwrap();
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 12, "a rejected effort was not silently retried at another level");
+        for (request, effort) in seen.iter().zip([None, Some("high"), None, Some("none"), Some("off"), Some("on"), Some("xhigh"), Some("max"), Some("low"), Some("low"), Some("none"), None]) {
+            assert!(request.starts_with("POST /v1/chat/completions\n"));
+            let body: Value = serde_json::from_str(request.split_once("\n\n").unwrap().1).unwrap();
+            assert_eq!(body["model"], "local-coder-high");
+            assert_eq!(body.get("reasoning_effort").map(|v| v.as_str().unwrap()), effort);
+        }
     }
 
     #[test]

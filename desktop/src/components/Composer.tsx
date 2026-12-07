@@ -24,7 +24,7 @@ export type ComposerBag = {
   /** a plain chat (no project): the model alone; its permission pill shows too (its hand-offs ask) */
   chat?: boolean;
   session: Session; busy?: boolean; sendBlocked?: boolean; models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void;
-  onRefreshModelList?: (provider: string) => void;
+  onRefreshModelList?: (provider: string) => void; onModelServers?: () => void;
   /** a model whose provider has no key: Settings on that provider */
   onAddKey?: (provider: string) => void;
   onPickEffort?: (e: string) => void; onMode?: (mode: string) => void; onPickFiles?: () => Promise<string[]>; attach: (paths: string[]) => void;
@@ -51,7 +51,7 @@ type Props = {
   chat?: boolean;
   /** the model catalog (null until asked for); onModels asks for it when the picker opens */
   models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void; onPickEffort?: (e: string) => void;
-  onRefreshModelList?: (provider: string) => void;
+  onRefreshModelList?: (provider: string) => void; onModelServers?: () => void;
   onAddKey?: (provider: string) => void; onMode?: (mode: string) => void;
   /** a pasted image saved as a file: its path (Cmd-V of a screenshot or of an image copied in Finder) */
   onPasteImage?: (f: File) => Promise<string>;
@@ -138,7 +138,7 @@ export const MODES: [string, string][] = [
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-muted";
 
-export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -230,7 +230,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
     return () => { off.then((f) => f()); };
   }, [onDrop]);
   const nextMode = () => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); };
-  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attach(p); }, picker, onBestOf };
+  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attach(p); }, picker, onBestOf };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
   const send = (now = false) => {
@@ -428,6 +428,8 @@ export function ModePill({ composer: c }: { composer: ComposerBag }) {
 export function ModelPill({ composer: c }: { composer: ComposerBag }) {
   const [open, setOpen] = useState(false);
   const current = c.models?.choices.find((m) => m.current);
+  const effort = current?.model_server && !current.efforts?.includes(c.session.effort ?? "")
+    ? current.effort ?? "" : c.session.effort;
   const toggle = () => { c.onModels?.(); setOpen(!open); };
   // each ask once, when no reply runs: Change model stops the reply first, and the picker opens as it ends
   const answered = useRef(0);
@@ -436,15 +438,15 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
     <span className="relative">
       <button disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={pill}>
         <Zap size={14} strokeWidth={1.5} />{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}
-        {!c.sendBlocked && c.session.effort && <span className="flex items-center text-faint"><Sep />{c.session.effort}</span>}
+        {!c.sendBlocked && effort && <span className="flex items-center text-faint"><Sep />{effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
       </button>
       {open && <ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
           // back to the box: a model is picked to write to it (review 16: the focus stayed on the pill)
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && (() => { setOpen(false); c.onBestOf!(); })}
-        onRefreshModelList={c.onRefreshModelList}
-        efforts={current?.efforts ?? []} effort={c.session.effort} onEffort={c.onPickEffort} />}
+        onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
+        efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} />}
     </span>
   );
 }

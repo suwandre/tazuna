@@ -37,6 +37,7 @@ import * as demo from "./lib/demo";
 import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
 import { isFree } from "./components/ModelPicker";
+import { ModelServers } from "./components/ModelServers";
 import { dismiss, toast } from "./lib/toast";
 import { FIND } from "./components/FindBar";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
@@ -574,11 +575,13 @@ export default function App() {
   // 90 days whatever asked: the usage page's All or an older range fed the estimate all history
   useEffect(() => { if (!inTauri) return; const off = core.onUsage((u) => setRows(lastDays(u.rows))); return () => { off.then((f) => f()); }; }, []);
   const choice = models?.choices.find((c) => c.current);
+  const [manageServers, setManageServers] = useState(false);
   /** A model picked by hand: a non-Claude one is where new conversations of this kind start (START_MODEL). */
   const pickModel = (c: ModelChoice) => {
     const key = START_MODEL + (folder ? "project" : "chat");
     if (c.url) localStorage.setItem(key, JSON.stringify({ model: c.model, url: c.url, key_env: c.key_env })); else localStorage.removeItem(key);
-    return core.setModel(c);
+    // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
+    return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
   };
   useEffect(() => { if (inTauri && view) core.usage().catch(() => {}); }, [choice?.model, choice?.url, allTurns]);
   // whether Claude Code is there and signed in (core C1): read at the start, from Settings' "Check again", and when the window
@@ -1120,7 +1123,7 @@ export default function App() {
     if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
     if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)) return;
-    const runs = models.choices.filter((c) => !c.why_not && c.url), free = runs.filter(isFree);
+    const runs = models.choices.filter((c) => !c.model_server && !c.why_not && c.url), free = runs.filter(isFree);
     const best = [...(free.length ? free : runs)].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
     if (!best) return;
     autoPicked.current.add(active);
@@ -1193,14 +1196,14 @@ export default function App() {
               <div role="status" className={`text-[11.5px] ${modelRestore.waiting ? "text-muted" : "text-warn"}`}>
                 {modelRestore.waiting ? `Restoring ${modelLabel(modelRestore.model)}…` : `Couldn’t restore ${modelLabel(modelRestore.model)}. Choose a model to send.`}
               </div>
-            ) : fresh && startedOn?.tid === active && view?.model === startedOn.model ? (
+            ) : !choice?.model_server && fresh && startedOn?.tid === active && view?.model === startedOn.model ? (
               <div role="status" className="flex items-center text-[11.5px] text-faint">{startedOn.why}, so this starts on {startedOn.label}{startedOn.free ? " (free)" : ""}<Sep />
                 <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
             ) : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
               <div className="flex items-center text-[11.5px] text-faint">Claude isn't signed in<Sep />
                 <button onClick={() => { setKeyFocus("Claude"); settingsAt("Providers"); }} className="font-medium text-accent-ink">Settings → Providers</button></div>
-            ) : line && (line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
+            ) : line && (choice?.model_server || line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
               <div className={`flex items-center gap-2 text-[11.5px] ${line.low ? "text-warn" : "text-faint"}`}>
                 <span className="truncate" title="Where your next message goes and what it costs">→ {line.text}</span>
                 {line.offer && <button onClick={() => pickModel(line.offer!)} className="font-medium text-accent-ink">Switch to {line.offer.label}</button>}
@@ -1225,6 +1228,7 @@ export default function App() {
             ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
             models={models} onModels={inTauri ? () => core.models() : undefined}
             onRefreshModelList={inTauri ? (p) => { core.refreshModelList(p).catch(() => {}); } : undefined}
+            onModelServers={inTauri ? () => setManageServers(true) : undefined}
             onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? (e) => core.setEffort(e) : undefined}
             onAddKey={inTauri ? (p) => { setKeyFocus(p); settingsAt("Providers"); } : undefined}
             onMode={inTauri ? (m) => core.setMode(m) : undefined}
@@ -1447,6 +1451,8 @@ export default function App() {
       <Slot name="overlay" props={{ data }} />
       {overlay === "palette" && <Palette actions={actions()} query={paletteQ} onClose={() => setOverlay(null)} />}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
+      {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
+        onSaved={() => { setManageServers(false); chooseModel(); }} />}
       {bestOf && <BestOfStart choices={models?.choices ?? []} onStart={(task, ms) => { setBestOf(false); startLanes(task, ms); }} onClose={() => setBestOf(false)} />}
       {showLanes && lanes && <LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
         onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} />}

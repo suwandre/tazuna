@@ -1419,9 +1419,14 @@ impl Live {
         if !self.idle() {
             bail!("wait until the run has finished (or stop it with esc)");
         }
+        let saved_server = self.provider.as_ref().filter(|p| crate::model_servers::is_key(&p.1));
+        if let Some((url, var)) = saved_server {
+            crate::model_servers::get(var).filter(|s| s.url == *url).context("This model server is not saved at that URL")?
+                .check_effort(&self.model, &effort)?;
+        }
         // an OmniRoute model with a level in its id (agy/gemini-4-argon-high): another level is that level's id, the
         // conversation going on
-        let levelled = self.provider.as_ref().is_some_and(|p| p.0 == "http://localhost:20128/v1")
+        let levelled = saved_server.is_none() && self.provider.as_ref().is_some_and(|p| p.0 == crate::models::OMNIROUTE)
             && crate::models::tier_of(&self.model).is_some_and(|(_, t)| t == self.effort);
         let model = if levelled { crate::models::tier_of(&self.model).map(|(b, _)| format!("{b}-{effort}")) } else { None };
         if self.provider.is_some() {
@@ -2803,7 +2808,7 @@ impl Live {
                 if let Some(p) = &self.price {
                     cmd.env("TAZUNA_PRICE", p);
                 }
-                if std::env::var_os(&key_env).is_none() && let Some(k) = crate::models::key(&key_env) {
+                if !crate::model_servers::is_key(&key_env) && std::env::var_os(&key_env).is_none() && let Some(k) = crate::models::key(&key_env) {
                     cmd.env(&key_env, k);
                 }
                 // no TAZUNA_HEADLESS: its nudge after a turn without a change made the own loop write general-set
@@ -2872,7 +2877,7 @@ impl Live {
             }
             // the managed SubRouter key lives in a file, not in tazuna's environment: the engine gets it as the variable it
             // reads, and takes it out of its own environment before any tool runs (engine.rs `connect`)
-            if std::env::var_os(&key_env).is_none()
+            if !crate::model_servers::is_key(&key_env) && std::env::var_os(&key_env).is_none()
                 && let Some(k) = crate::models::key(&key_env)
             {
                 cmd.env(&key_env, k);

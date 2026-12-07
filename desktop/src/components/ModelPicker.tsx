@@ -1,4 +1,4 @@
-import { Check, Columns3, Search } from "lucide-react";
+import { Check, Columns3, Plus, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
@@ -91,6 +91,7 @@ const FREE = "\u0000free";
  * 0.9 lower (worse on 9 of 11 tasks); no thinking on Caffeine's router collapsed (half the runs hit the cost cap); Opus above
  * medium, and max on DeepSeek, cost 4x for the same score. One line under the levels, for the chosen one alone. */
 const EFFORT_HINT: Record<string, string> = {
+  default: "Use the provider’s default",
   none: "No thinking: coding runs often go wrong", off: "No thinking: coding runs often go wrong",
   minimal: "Much faster, less thorough", low: "Much faster, less thorough",
   max: "Slowest and dearest, rarely better",
@@ -110,7 +111,8 @@ const CATALOG_STATUS = {
   unavailable: { label: "Model list unavailable", detail: "A key is configured, but the list couldn’t load.", tone: "bg-warn" },
 };
 
-export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; onClose: () => void;
+export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; onClose: () => void;
+  onModelServers?: () => void;
   /** the conversation's model (its id): its row comes first, as "Current", even when it cannot run (the core marks only a
    * row that can) */
   current?: string;
@@ -207,6 +209,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   // a list that is loading or failed, and one that became ready while the picker was open; not "Models ready" under every
   // provider a search lists (two such lines took the room of the rows above them)
   const catalogs = models?.catalogs?.filter(({ provider, state }) => state !== "ready" || seenPending.has(provider)) ?? [];
+  const modelServer = models?.choices.some((c) => c.current && c.model_server);
+  const effortLabel = modelServer && efforts.length === 3 && efforts.includes("on") && (efforts.includes("off") || efforts.includes("none")) ? "Thinking" : "Effort";
+  const levelLabel = (e: string) => modelServer && e === "none" ? "Off" : modelServer && e === "xhigh" ? "Extra High" : capital(e);
   return (
     <div ref={box} style={above ? { ...place.style, height: place.style.maxHeight } : place.style} onKeyDown={keys}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex flex-col overflow-hidden rounded-xl border border-line-strong bg-card shadow-composer`}>
@@ -217,8 +222,8 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       {efforts.length > 1 && onEffort && (
         <div className="border-b border-line-soft px-3 py-2 text-[12px]">
           <div className="flex items-center gap-2">
-            <span className="text-faint">Effort</span>
-            <Segmented label="Effort" wrap value={effort ?? ""} options={efforts.map((e) => [e, capital(e)] as const)} onChange={onEffort} />
+            <span className="text-faint">{effortLabel}</span>
+            <Segmented label={effortLabel} wrap value={effort ?? ""} options={efforts.map((e) => [e, levelLabel(e)] as const)} onChange={onEffort} />
           </div>
           {effort && EFFORT_HINT[effort] && <div className="mt-1 text-[11.5px] text-faint">{EFFORT_HINT[effort]}</div>}
         </div>
@@ -255,7 +260,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {key === FREE && <span className="block truncate text-[11.5px] text-faint">{c.provider}</span>}
                 </span>
                 {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
-                <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
+                <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.model_server ? c.url ?? undefined : c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
               </button>
             ); })}
           </div>
@@ -289,7 +294,10 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
           })}
         </div>
       )}
-      {/* a row for the arrows too (data-row), and a Tab stop in WebKit */}
+      {/* rows for the arrows too (data-row), and Tab stops in WebKit */}
+      {onModelServers && models?.servers && <button type="button" data-row="footer" tabIndex={0} onClick={onModelServers}
+        className="flex flex-none items-center gap-2 border-t border-line-soft px-3 py-[7px] text-left text-ink outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover">
+        <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Add model server…</button>}
       {onBestOf && <button data-row="footer" tabIndex={0} onClick={onBestOf} title="One task on two to four models, each in a worktree of its own; then you compare"
         className="flex flex-none items-center gap-2 border-t border-line-soft px-3 py-[7px] text-left text-ink outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover">
         <span className="w-3.5 flex-none text-muted"><Columns3 size={14} strokeWidth={1.5} /></span>Try on several models…</button>}

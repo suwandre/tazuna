@@ -16,6 +16,17 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.2.1 (2026-12-07): add your own model servers
+
+- **Local and self-hosted models, opt in.** In the desktop model picker, choose **Add model server…** and enter the
+  base URL of an OpenAI-compatible Chat Completions server. Leave Model ID blank to discover models, or enter the
+  exact ID yourself. Saved models also appear in the terminal's `/model`. Adding a server doesn't select it, and if
+  the selected server is offline, Tazuna doesn't retry the prompt with a cloud provider.
+- **Effort options are detected per model** when the server advertises them. **Default** sends no override; **Off**
+  is an explicit choice when supported. Without advertised levels, Tazuna uses the server default unless you add
+  an effort fallback under **Advanced**. If you saved a server in an older preview, edit it and check **Refresh the
+  model list** once to pick up advertised levels.
+
 ## 0.2.0 (2026-12-07): Qwen keeps its thinking apart, Retry after a stop, remove and rename in /resume
 
 The first minor release: from now on the minor goes up when an update changes what runs without asking, what can be

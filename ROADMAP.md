@@ -310,6 +310,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-07: keep automatic discovery to known loopback ports. An explicit **Add model server…** in the desktop picker
+  covers the rest: the same URL-based setup on this machine or across a private network, with `/models` or a manual ID.
+  Saving trusts that exact destination, not its entire host, and never switches the active model or adds a fallback.
+  Effort comes from each model's advertised levels when present; otherwise the server decides, with a manual fallback
+  under Advanced. The standard app includes the opt-in picker in 0.2.1.
 - 2026-12-07: versions say what changed for you (the user, after 266 core and 175 desktop patch releases, several of which
   changed what asks, what is spent or what is sent). Until 1.0: the **minor** goes up when an update changes what runs
   without asking, what can be spent, what goes to a provider by default, a file format an older version cannot read, or

@@ -19,13 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: create the release
+      - name: create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#desktop-v}"
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease \
-            --title "tazuna desktop $v" --notes "The desktop app $v (docs/DESKTOP.md). Not signed yet: on macOS open it once, then System Settings, Privacy and Security, Open Anyway; on Windows SmartScreen shows More info, Run anyway."
+          awk -v v="$v" 'index($0, "## " v " ") == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notes.md
+          printf '\n%s\n' 'See [desktop setup](https://github.com/suwandre/tazuna/blob/main/docs/DESKTOP.md). On first open, macOS may require System Settings → Privacy & Security → Open Anyway; Windows SmartScreen offers More info → Run anyway.' >> notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --prerelease \
+            --title "tazuna desktop $v" --notes-file notes.md
   build:
     needs: release
     if: ${{ !failure() && !cancelled() }}
@@ -154,8 +156,8 @@ jobs:
           name: tazuna-desktop-${{ matrix.name }}
           path: out/
           retention-days: 7
-  # the updater's manifest: each system's signed update package and its signature, on this release and on desktop-latest
-  # (a prerelease that only holds latest.json, so it never shows as the repository's latest release, which is the CLI's)
+  # Publish only after every build and smoke passed, with a manifest for all three signed update packages.
+  # desktop-latest only holds latest.json and stays a prerelease, so it doesn't replace the CLI as the latest release.
   manifest:
     needs: build
     if: github.event_name == 'push'
@@ -186,6 +188,7 @@ jobs:
           print(open("latest.json").read())
           PY
           gh release upload "$tag" latest.json --clobber
+          gh release edit "$tag" --draft=false
           gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --prerelease --latest=false \
             --title "tazuna desktop: update manifest" --notes "Holds latest.json, which installed tazuna desktop apps read to find updates. The builds are on the desktop-v* releases."
           gh release upload desktop-latest latest.json --clobber

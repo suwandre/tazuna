@@ -187,8 +187,10 @@ export type Sessions = { dirs: { dir: string; list: SessionRow[] }[]; removed?: 
 export type ModelChoice = {
   model: string; provider: string; price: string; why_not: string | null;
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
-  no_key?: boolean;
+  no_key?: boolean; model_server?: boolean;
 };
+export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
+export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {
   plan: { label: string; used: number; resets: string }[] | null; plan_notes: string[];
   credits: { provider: string; left: string | null; page: string }[];
@@ -213,7 +215,8 @@ export type Learned = { page: string | null; fields: number; lines?: number; at:
 export type Models = { choices: ModelChoice[]; rebuild: string | null;
   /** each provider's terms in one line, once (`Provider.note` and `warn`), shown on its group in the picker */
   cautions?: Record<string, { note: string; warn: boolean }>;
-  catalogs?: { provider: string; state: "loading" | "ready" | "unavailable" }[] };
+  catalogs?: { provider: string; state: "loading" | "ready" | "unavailable" }[];
+  servers?: ModelServer[] };
 /** A background task of claude's (a subagent, a command), as the core's view lists them: `calls` are the calls that
  * started and continued it (a step's id), `secs` how long it took once ended. */
 export type Task = { id: string; kind: string; agent: string; description: string; status: string; running: boolean; doing: string; tokens: number; tools: number; calls: string[]; secs: number | null };
@@ -454,6 +457,10 @@ export const core = {
   setProfile: (name: string) => to("set_profile", { name }),
   models: () => to("op", { msg: { op: "models" } }),
   refreshModelList: (provider: string) => to("op", { msg: { op: "refresh_model_list", provider } }),
+  saveModelServer: (tid: string, req: number, server: { name: string; url: string; key?: string; model?: string; efforts?: string[] }) =>
+    invoke("op", { tid, msg: { op: "model_server", req, ...server } }),
+  removeModelServer: (tid: string, req: number, url: string) => invoke("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
+  onModelServer: (cb: (m: ModelServerResult, tid: string) => void) => on<ModelServerResult>("model_server", cb),
   setModel: (c: ModelChoice, effort?: string) => to("op", { msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
   setEffort: (effort: string) => to("op", { msg: { op: "effort", effort } }),
   onModels: (cb: (m: Models, tid: string) => void) => on<Models>("models", cb),

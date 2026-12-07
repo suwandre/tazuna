@@ -131,8 +131,26 @@ login is never used outside the claude CLI.
   Available models depend on your key, and picker prices are estimates from the public catalog (the base rate for tiered
   models: long prompts cost more). TokenRouter publishes no privacy policy or terms and reuses cached results across
   upstream providers it does not name, which may keep or train on your code: it stays untrusted until you allow it.
-- **Anything else** OpenAI-compatible: `--provider URL --key-env VAR --model ID` (its host on the trusted list, or
-  `--data any`).
+- **Your own model server**: in the desktop model picker, choose **Add model server…**. Enter a name and the
+  OpenAI-compatible Chat Completions base URL, such as `http://127.0.0.1:8080/v1` on this device or
+  `http://gpu-box.lan:1234/v1` on a reachable machine. Add an API key only if the server requires it. Leave Model ID blank
+  to fetch `/models`, or enter an exact ID to skip that request. Saved models appear by server in the desktop picker and
+  in the terminal's `/model`. Adding a server does not select a model. Selecting it sends prompts and relevant project
+  context to that URL; it does not fall back to a cloud model if the server is down. For another machine, use a trusted
+  private network or VPN, and make sure the server is listening on an interface the client can reach. Plain HTTP is not
+  encrypted. Edit or remove a server from **Add model server…**. Editing keeps the saved model list unless you enter a
+  new Model ID or check **Refresh the model list**.
+  Effort options are read from each model's `/models` entry when you add the server or refresh its list. They appear in
+  the desktop picker and the terminal's `/effort`. **Default** sends no override. For servers that don't advertise effort
+  levels, or when you enter a model ID manually, use **Advanced → Effort fallback** only if you know what the server accepts.
+  That list applies only to models without usable effort metadata. If you added a server in an older preview, refresh its
+  model list once to pick up any advertised levels.
+  Server authors can include `"reasoning_effort_levels":["none","low","high","xhigh"]` next to the model's `id` in
+  `GET /models`. Use exact Chat Completions `reasoning_effort` values from `none`, `off`, `on`, `minimal`, `low`,
+  `medium`, `high`, `xhigh`, and `max`. `[]` means no override is supported, and `off`/`on` can describe a thinking
+  switch. Don't include `default`: Tazuna adds it.
+- **One-off custom route**: `--provider URL --key-env VAR --model ID` (its host on the trusted list or a saved server,
+  or `--data any`).
 
 ## Safety
 

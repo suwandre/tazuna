@@ -99,6 +99,7 @@ mod looprun;
 mod mcp;
 mod mcpc;
 mod oauth;
+mod model_servers;
 mod models;
 mod outcap;
 mod platform;
@@ -1019,11 +1020,22 @@ fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<Stri
         // a sign-in's token stays with the engine (and ChatGPT's plan takes Responses only): no side call on it
         Some((_, key_env)) if models::sign_in_of(key_env).is_some() => None,
         Some((url, key_env)) => {
-            let key = std::env::var(key_env).ok().or_else(|| models::key(key_env))?;
-            let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
+            let timeout = Duration::from_secs(20);
+            let (http, key) = if model_servers::is_key(key_env) {
+                let server = model_servers::get(key_env).filter(|s| &s.url == url)?;
+                (model_servers::http(timeout), server.key)
+            } else {
+                (ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into(), std::env::var(key_env).ok().or_else(|| models::key(key_env))?)
+            };
             let ask = |body: serde_json::Value| -> Option<String> {
-                let r = http.post(&format!("{}/chat/completions", url.trim_end_matches('/'))).header("Authorization", format!("Bearer {}", key.trim())).header("Content-Type", "application/json").send(body.to_string());
-                let text = r.map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().read_to_string().map_err(|e| e.to_string()));
+                let mut req = http.post(&format!("{}/chat/completions", url.trim_end_matches('/'))).header("Content-Type", "application/json");
+                if !key.is_empty() {
+                    req = req.header("Authorization", format!("Bearer {}", key.trim()));
+                }
+                let text = req.send(body.to_string()).map_err(|e| e.to_string()).and_then(|mut r| {
+                    if !r.status().is_success() { return Err(format!("HTTP {}", r.status().as_u16())); }
+                    r.body_mut().read_to_string().map_err(|e| e.to_string())
+                });
                 if std::env::var_os("TAZUNA_ROUTE_DEBUG").is_some() {
                     eprintln!("route check: {}", match &text { Ok(t) => t.chars().take(300).collect::<String>(), Err(e) => e.clone() });
                 }
@@ -1255,7 +1267,7 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
                 k.args(["engine", "--url", url, "--key-env", key_env, "--model", &c.model, "--effort", &c.effort, "--permission-mode", "bypassPermissions"])
                     .env("TAZUNA_SYSTEM_PROMPT", &prompt)
                     .env("TAZUNA_NO_TOOLS", "1");
-                if std::env::var_os(key_env).is_none() && let Some(key) = models::key(key_env) {
+                if !model_servers::is_key(key_env) && std::env::var_os(key_env).is_none() && let Some(key) = models::key(key_env) {
                     k.env(key_env, key);
                 }
                 if let Some(p) = &c.price {
@@ -1401,6 +1413,9 @@ fn with_prior(text: &str, prior: Option<&ChatLast>) -> String {
 /// model's, the explore tool's or the reviewer's. Sending is refused until the user switches (`/data trusted` used to
 /// only warn, and the next message still went to the untrusted provider).
 fn untrusted_in_use(live: &live::Live) -> Option<String> {
+    if let Some((url, var)) = &live.provider && model_servers::is_key(var) && model_servers::get(var).is_none_or(|s| s.url != *url) {
+        return Some("not sent: this model server was removed. Pick another model or add the server again.".into());
+    }
     if live.data_any {
         return None;
     }
@@ -1411,7 +1426,7 @@ fn untrusted_in_use(live: &live::Live) -> Option<String> {
 
 fn check_data(url: &str, any: bool) -> Result<()> {
     // a model server on this machine (Ollama, LM Studio, llama.cpp, vLLM): the code does not leave it
-    if any || models::local_server(url) {
+    if any || models::local_server(url) || model_servers::at(url).is_some() {
         return Ok(());
     }
     let host = host_of(url);
@@ -1648,6 +1663,28 @@ fn app_key_login(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_jso
     let _ = tx.send(json!({"type": "tazuna_lists"}));
 }
 
+/// Handle a save or a removal off the conversation's thread; /models may take a few seconds to answer.
+fn app_model_server(cmd: serde_json::Value, tx: std::sync::mpsc::Sender<serde_json::Value>) {
+    std::thread::spawn(move || {
+        let result = labels::dir().and_then(|base| if cmd["remove"] == true {
+            model_servers::remove(&base, cmd["url"].as_str().unwrap_or_default()).map(|()| "Model server removed.".to_string())
+        } else {
+            model_servers::save(&base, &cmd).map(|n| format!("Saved {n} model{}.", if n == 1 { "" } else { "s" }))
+        });
+        let ok = result.is_ok();
+        {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{}", json!({"type": "model_server", "req": cmd["req"], "ok": ok,
+                "text": result.unwrap_or_else(|e| format!("{e:#}"))}));
+            let _ = out.flush();
+        }
+        if ok {
+            let _ = tx.send(json!({"type": "tazuna_lists"}));
+        }
+    });
+}
+
 fn host_of(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split(['/', ':']).next().unwrap_or_default().to_string()
 }
@@ -1763,7 +1800,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 59] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 60] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2295,9 +2332,11 @@ fn app_server(a: &Args) -> Result<()> {
                             // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
                             let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs}));
+                            let servers = model_servers::summaries(&dir);
+                            let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": servers}));
                             let _ = o.flush();
                         }
+                        Some("model_server") => app_model_server(cmd, tx.clone()),
                         // a model picked: {"op":"model","model":..,"url":..,"key_env":..,"effort":..} (url and key_env null for
                         // claude); the effort defaults as in the terminal's picker
                         Some("model") => {
@@ -3996,10 +4035,16 @@ fn resume_choice(live: &live::Live, e: &Earlier) -> Option<models::Choice> {
         return None;
     }
     let own = e.id.starts_with("own-");
-    if if own { live.provider.is_some() && live.model == e.model } else { live.provider.is_none() } {
+    if if own { on_earlier_route(live, e) } else { live.provider.is_none() } {
         return None;
     }
     resume_in(&app_catalog().ok()?, e)
+}
+
+fn on_earlier_route(live: &live::Live, e: &Earlier) -> bool {
+    live.model == e.model && live.provider.as_ref().is_some_and(|(_, var)| {
+        (!model_servers::is_key(var) && !model_servers::is_key(&e.key_env)) || *var == e.key_env
+    })
 }
 
 fn resume_in(cs: &[models::Choice], e: &Earlier) -> Option<models::Choice> {
@@ -4014,8 +4059,15 @@ fn resume_in(cs: &[models::Choice], e: &Earlier) -> Option<models::Choice> {
     // key only, never moved to per-token billing unsaid; a run that logged its key's variable, on that variable
     let (provider, var) = if e.key_env.is_empty() && e.provider == "Mistral" { ("Mistral Vibe", "") } else { (e.provider.as_str(), e.key_env.as_str()) };
     let named = |c: &models::Choice| c.route.as_ref().is_some_and(|r| models::provider_name(&r.0, &r.1) == provider && (var.is_empty() || r.1 == var));
-    let same = |c: &&models::Choice| c.model == e.model
-        && (!own || if models::login_of(c).is_some_and(|l| !l.sign_in().is_empty()) { named(c) } else { e.provider.is_empty() || named(c) });
+    let same = |c: &&models::Choice| c.model == e.model && (!own || c.route.as_ref().is_some_and(|(_, var, _)| {
+        if model_servers::is_key(var) || model_servers::is_key(&e.key_env) {
+            *var == e.key_env // stable if the user renames the server, distinct even with identical model IDs
+        } else if models::login_of(c).is_some_and(|l| !l.sign_in().is_empty()) {
+            named(c)
+        } else {
+            e.provider.is_empty() || named(c)
+        }
+    }));
     cs.iter().filter(fits).find(same).or_else(|| if own { None } else { cs.iter().find(fits) }).cloned()
 }
 
@@ -4041,7 +4093,7 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
     // it opened empty, under "this conversation ran on the own loop: /model to the model it used first" (design review 9;
     // most of the user's own-loop conversations)
     let shown_only = earlier.filter(|e| !live::Live::is_chat_session(&e.id) &&
-        if e.id.starts_with("own-") { live.provider.is_none() || live.model != e.model } else { live.provider.is_some() });
+        if e.id.starts_with("own-") { !on_earlier_route(live, e) } else { live.provider.is_some() });
     let (t, mut notice) = live.restart(earlier.filter(|_| shown_only.is_none()).map(|e| e.id.clone()))?;
     if let Some(e) = shown_only {
         notice = json!({"type": "harness_notice", "error": false, "text": format!(
@@ -5475,9 +5527,13 @@ fn run_live(
                     let i = pk.cs.iter().position(|c| models::same_model(c, &live.model)
                         && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)));
                     let levels = i.map(|i| pk.cs[i].efforts.clone()).unwrap_or_default();
-                    // what is known, said as it is: "takes no effort level" under a header that read "medium" (design
-                    // review 11). The level in the header is what tazuna sends with every call
-                    let r = if i.is_none() {
+                    let saved = live.provider.as_ref().is_some_and(|p| model_servers::is_key(&p.1));
+                    // Default is still a valid reset if a refresh removed the model or its effort choices.
+                    let r = if saved && want == model_servers::DEFAULT_EFFORT {
+                        live.set_effort(want)
+                    } else if saved && levels.len() < 2 {
+                        Err(anyhow::anyhow!(model_servers::NO_EFFORTS))
+                    } else if i.is_none() {
                         Err(anyhow::anyhow!("{} is not in the model list, so its effort levels are not known: {} is sent with each call, and its API may ignore it", live.model, live.effort))
                     } else if levels.len() < 2 {
                         Err(anyhow::anyhow!("{} has no effort levels to choose from: {}", live.model,
@@ -6259,6 +6315,15 @@ fn app_refresh_lists(providers: impl IntoIterator<Item = &'static models::Login>
     });
 }
 
+/// Don't carry a saved model server's effort to another destination with the same model ID.
+fn picker_effort(c: &models::Choice, live: &live::Live) -> usize {
+    if let Some((url, var, _)) = c.route.as_ref().filter(|r| model_servers::is_key(&r.1))
+        && live.provider.as_ref().map(|p| (&p.0, &p.1)) != Some((url, var)) {
+        return models::start_effort(c, "", "");
+    }
+    models::start_effort(c, &live.model, &live.effort)
+}
+
 /// The app picker's rows: a row that can be picked whole; one that cannot (a key missing, a host not trusted) only what a
 /// search shows of it (with some 3,000 rows since 0.1.196 the line went from 134 KB to 1.3 MB, review 11): its model, its
 /// provider, price and reason, its label and score where they say more, `no_key` where Settings adds what it needs (the
@@ -6276,8 +6341,9 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
             return json!({
                 "model": c.model, "label": c.label, "place": c.place, "provider": provider,
                 "url": c.route.as_ref().map(|r| &r.0), "key_env": c.route.as_ref().map(|r| &r.1),
-                "efforts": c.efforts, "effort": c.efforts.get(models::start_effort(c, &live.model, &live.effort)),
+                "efforts": c.efforts, "effort": c.efforts.get(picker_effort(c, live)),
                 "price": c.price, "bench": c.bench, "why_not": null,
+                "model_server": c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)),
                 "current": has_model && models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)),
             });
         };
@@ -6346,6 +6412,10 @@ fn model_route(model: &str, data_any: bool, catalog: impl Fn() -> Result<Vec<mod
         found = rows(catalog()?);
     }
     let usable = |c: &&models::Choice| matches!(c.state, models::State::Ready | models::State::Unchecked) || (c.state == models::State::Untrusted && data_any);
+    let mut servers = found.iter().filter(usable).filter(|c| c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)));
+    if servers.next().is_some() && found.iter().filter(usable).take(2).count() > 1 {
+        bail!("{model} is available from more than one endpoint. Pick the destination with /model.");
+    }
     match (found.iter().find(|c| c.route.is_none()), found.iter().find(usable), found.first()) {
         (Some(_), ..) | (None, None, None) => Ok(None),
         (None, Some(c), _) => Ok(Some(c.clone())),
@@ -6445,7 +6515,9 @@ fn live_runs(base: &Path) -> Vec<serde_json::Value> {
 /// have Mistral's per-token ids, Z.ai's Coding Plan Z.ai's: by id alone a plan's user could start on the billed key), as
 /// `resume_in` matches them; else the first free one (a local server's first); never a paid one nobody chose.
 fn start_pick<'a>(cs: &'a [models::Choice], runs: &[serde_json::Value], now: u64) -> Option<&'a models::Choice> {
-    let ok = |c: &&models::Choice| c.route.is_some() && models::why_not(c).is_none() && models::login_of(c).is_none_or(|l| l.sign_in().is_empty());
+    // Saved server rows require a pick, not just an absent Claude login (a remote server may be asleep).
+    let ok = |c: &&models::Choice| c.route.as_ref().is_some_and(|r| !model_servers::is_key(&r.1))
+        && models::why_not(c).is_none() && models::login_of(c).is_none_or(|l| l.sign_in().is_empty());
     let mut used: Vec<((String, String, String), usize)> = vec![];
     for r in runs.iter().filter(|r| r["meta"]["mode"] == "live" && r["ts"].as_u64().is_some_and(|t| t + 30 * 86_400 >= now)) {
         let m = &r["meta"];
@@ -6488,7 +6560,7 @@ fn app_model_choice<'a>(cs: &'a [models::Choice], cmd: &serde_json::Value) -> Op
 
 fn app_pick_model(live: &mut live::Live, s: &mut Session, c: &models::Choice, cmd: &serde_json::Value) -> Result<()> {
     let effort = cmd["effort"].as_str().filter(|e| c.efforts.iter().any(|x| x == e)).map(String::from)
-        .or_else(|| c.efforts.get(models::start_effort(c, &live.model, &live.effort)).cloned());
+        .or_else(|| c.efforts.get(picker_effort(c, live)).cloned());
     // the window's pick of the model already in use (a saved pick restored onto the start's own choice): nothing to say
     if let Some((t, e)) = apply_choice(live, c, effort)? {
         s.apply(&e, t);
@@ -6575,7 +6647,7 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     models::refresh_omniroute(); // on this machine: its list as it is now (it follows the accounts logged in there)
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let cs = models::catalog(&labels::dir()?.join("routes.json"), trusted_host, keys, now);
-    let eff: Vec<usize> = cs.iter().map(|c| models::start_effort(c, &live.model, &live.effort)).collect();
+    let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live)).collect();
     // a session on a pinned provider's key opens with that provider pinned
     let key = live.provider.as_ref().map(|p| p.1.as_str());
     let prov: Vec<usize> = cs.iter().map(|c| c.pins.iter().position(|p| Some(p.key_env.as_str()) == key).map_or(0, |i| i + 1)).collect();

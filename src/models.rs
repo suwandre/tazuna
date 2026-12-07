@@ -5,6 +5,7 @@
 //! ready when its key is in the environment and its host on the trusted list; otherwise it is listed, greyed out or
 //! marked, with the reason.
 
+use crate::model_servers;
 use serde_json::Value;
 use std::path::Path;
 
@@ -182,6 +183,9 @@ pub fn key_models(var: &str) -> Option<std::collections::HashSet<String>> {
 /// The provider a row belongs to in `/model`'s first level (OMP-style: providers, then their models): Claude for the
 /// subscription, else the route's host by its name.
 pub fn provider_of(c: &Choice) -> String {
+    if c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)) {
+        return c.place.clone();
+    }
     if on_omniroute(c) {
         return "OmniRoute".into();
     }
@@ -205,6 +209,9 @@ pub fn provider_of(c: &Choice) -> String {
 /// 0.1.182, so the usage page can say where an API run ran), "MiniMax Plan" for MiniMax's URL with the plan's key (the URL
 /// alone named it "MiniMax", and Fire Pass "Fireworks").
 pub fn provider_name(url: &str, var: &str) -> String {
+    if model_servers::is_key(var) {
+        return model_servers::get(var).filter(|s| s.url == url).map_or_else(|| host_of(url).to_string(), |s| s.label());
+    }
     if url == OMNIROUTE {
         return "OmniRoute".into();
     }
@@ -275,13 +282,13 @@ pub fn why_not(c: &Choice) -> Option<String> {
 /// Who a turn on this API is paid to, for its receipt: the provider's name, or None where a turn pays nobody per token (a
 /// machine of the user's, or OmniRoute's accounts, which are subscriptions).
 pub fn paid_to(url: &str, var: &str) -> Option<String> {
-    (url != OMNIROUTE && !own_machine(host_of(url))).then(|| provider_name(url, var))
+    (url != OMNIROUTE && !model_servers::is_key(var) && !own_machine(host_of(url))).then(|| provider_name(url, var))
 }
 
 /// The own loop on a plan's key (Mistral Vibe, Kimi Code, the coding plans): nothing billed per token; its calls are
 /// priced at the route's reference price, as plan money like a Claude plan run's (the user, 2026-11-25).
 pub fn on_plan(url: &str, var: &str) -> bool {
-    login_at(url, var).is_some_and(|l| l.plan)
+    !model_servers::is_key(var) && login_at(url, var).is_some_and(|l| l.plan)
 }
 
 /// The variables that, set where claude runs, bill its runs elsewhere than the Claude plan: tazuna writes the ones it sees
@@ -372,6 +379,17 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
         aa: scores(&file, m).1,
         pins: vec![],
     }).collect();
+    if let Some(dir) = routes.parent() {
+        for server in model_servers::saved(dir) {
+            let route = Some((server.url.clone(), model_servers::key_var(&server.url), "0,0,0".into()));
+            let place = server.label();
+            out.extend(server.models.iter().map(|id| Choice {
+                label: id.clone(), model: id.clone(), route: route.clone(), place: place.clone(), efforts: server.effort_choices(id),
+                price: "server".into(), note: "Saved model server; billing and availability are not monitored".into(),
+                stale: false, state: State::Ready, bench: String::new(), aa: String::new(), pins: vec![],
+            }));
+        }
+    }
     let mut rs: Vec<(&String, &Value)> = file["routes"].as_object().map(|o| o.iter().collect()).unwrap_or_default();
     rs.sort_by_key(|(m, _)| m.to_string());
     for (name, r) in rs {
@@ -708,7 +726,7 @@ fn kenari_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -
 }
 
 /// OmniRoute's endpoint: a gateway the user runs on this machine.
-const OMNIROUTE: &str = "http://localhost:20128/v1";
+pub(crate) const OMNIROUTE: &str = "http://localhost:20128/v1";
 
 /// OmniRoute's model list into the data folder, each time the picker opens (and at start): it is on this machine and
 /// answers in well under a second, and what it lists follows the accounts the user logs in and out of there (a list
@@ -738,7 +756,7 @@ pub fn tier_of(id: &str) -> Option<(&str, &str)> {
 
 /// A row on OmniRoute's endpoint.
 pub fn on_omniroute(c: &Choice) -> bool {
-    c.route.as_ref().is_some_and(|r| r.0 == OMNIROUTE)
+    c.route.as_ref().is_some_and(|r| r.0 == OMNIROUTE && !model_servers::is_key(&r.1))
 }
 
 /// The id a pick runs: an OmniRoute model with levels runs as its id for that level (Gemini 4 Argon at high:
@@ -1524,7 +1542,7 @@ pub fn api_of(url: &str) -> Option<&'static str> {
 /// The provider a row's route belongs to, by its URL and key variable (Fireworks and Fire Pass share a URL).
 pub fn login_of(c: &Choice) -> Option<&'static Login> {
     let (url, var, _) = c.route.as_ref()?;
-    login_at(url, var)
+    if model_servers::is_key(var) { None } else { login_at(url, var) }
 }
 
 /// The provider whose API and key these are: by URL and key variable (MiniMax Plan and MiniMax share a URL, Fire Pass and
@@ -2412,6 +2430,8 @@ pub fn subrouter_cli(args: &[String]) -> anyhow::Result<()> {
 pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> usize {
     let pick = if same_model(c, current_model) {
         current_effort
+    } else if c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)) {
+        model_servers::DEFAULT_EFFORT
     } else if c.route.is_none() || on_omniroute(c) {
         "medium"
     } else if claude_efforts(&c.model).is_some() {
