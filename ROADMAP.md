@@ -233,7 +233,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 - A heavy profile with subagents (Haiku explorer, Opus planner, Sonnet implementer).
 - Jev router beside the rules (needs labels; one call per decision, pinned version, falls back to the strong option, must
   beat a simple classifier first).
-- Memory layers (jevmem, Memmy experiment).
+- Memory layers (jevmem, Memmy experiment). Picking an earlier conversation for a message shipped in 0.3.0 (decision log
+  2026-12-07); an always-loaded memory file and a search over past conversations stay out.
 - Own-loop rules for other providers: byte-stable prompt and tools, large outputs to disk, repeat the goal, every loop has
   done/check/stop/budget; Jev context trimming.
 - Other providers: Codex as the OpenAI path, Kimi K3, MiniMax M3.
@@ -309,6 +310,15 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 | t3code as a rival (0.1.7, 2026-11-08, one-line fix, Opus 5.5 medium) | first call 34.7k tokens vs 17.6k for stock `claude -p`, ~725 MB RAM vs 250 MB (its server alone 418 MB idle) | on Claude it runs the `claude` CLI through the Agent SDK with Claude Code's full prompt plus its own Artifact tool (33.7k chars); nothing leaner to borrow. Its idle compaction before the cache expires is parked |
 
 ## Decision log
+
+- 2026-12-07: memory across conversations is opt-in and visible, never automatic. A message can carry an earlier
+  conversation of the same project (`@` or "Continue in a new conversation" in the window, `c` in the terminal's
+  /resume): a summary tazuna builds from the recording with no model call (messages, final answers, files, commands, how
+  each ended; about 4,000 tokens at most), sent once in front of that message and shown under it. No always-loaded memory
+  file: notes loaded on every call are what cost 1.2 judge points in the ruled-out table, they go stale, and CLAUDE.md
+  already loads every time. No search tool over past conversations yet: only if picking one turns out not to be enough.
+  A read-only lookup into the picked conversation was planned and left out of 0.3.0: it needs a tool on both claude's
+  and the own loop's side, and the summary carries every message and final answer already.
 
 - 2026-12-07: keep automatic discovery to known loopback ports. An explicit **Add model server…** in the desktop picker
   covers the rest: the same URL-based setup on this machine or across a private network, with `/models` or a manual ID.

@@ -1202,7 +1202,7 @@ pub fn files_n(n: usize) -> String {
 fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
     // "conversation" and "folder", as /keys and the window say them (it said "session" and "repo", design review 11)
     // the line about the list wraps: at 100 columns it was cut at "on the model it last r…" (review 18)
-    let about = wrap_words("This folder's conversations, newest first; each opens where it ended, on the model it last ran on.", (band.width as usize).saturating_sub(3).max(10));
+    let about = wrap_words("This folder's conversations, newest first; each opens where it ended, on the model it last ran on. c starts a new one with a summary of it in front of your next message.", (band.width as usize).saturating_sub(3).max(10));
     let area = overlay_area(band, p.rows.len().max(1) + about.len() + 1, false);
     let count = if p.rows.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
     // remove and rename where the window has them (review 18: the list could only open one); a removal can be taken back
@@ -1211,8 +1211,8 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
         (Some(_), ..) => "enter saves the name · esc keeps the old one",
         (None, true, true) => "u puts it back · esc closes",
         (None, true, false) => "esc closes",
-        (None, false, true) => "↑↓ move · enter opens · u puts it back · r renames · d removes · esc closes",
-        (None, false, false) => "↑↓ move · enter opens · r renames · d removes · esc closes",
+        (None, false, true) => "↑↓ move · enter opens · c new from it · u puts it back · r renames · d removes · esc closes",
+        (None, false, false) => "↑↓ move · enter opens · c new from it · r renames · d removes · esc closes",
     };
     let inner = overlay(f, th, area, "resume a conversation", &count, keys);
     let room = inner.height.saturating_sub(about.len() as u16 + 1) as usize;
@@ -2683,6 +2683,21 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
         // title under the version, wrapped beside it), then where every note is. One dim line of "   " gaps read as a run-on
         // sentence (the user, 2026-11-23: "it should be new line with styling so its obvious")
         Block::News(n) => news_lines(n, th),
+        // the earlier conversation picked for the message above (recap.rs): what it is and how much went; opened, the text
+        Block::Earlier(r) => {
+            let mut out = vec![(
+                Line::from(vec![
+                    Span::styled("↳ ", st(th.faint)),
+                    Span::styled(format!("continues from “{}”", crate::session::shown(&r.title, 60)), st(th.dim)),
+                    Span::styled(format!("  about {} tokens sent{}", human(r.text.chars().count().div_ceil(4) as u64), if open { "" } else if v.live { ", click to show" } else { ", e to expand" }), st(th.faint)),
+                ]),
+                vec![Span::raw("  ")],
+            )];
+            if open {
+                out.extend(r.text.lines().map(|l| (Line::from(Span::styled(l.to_string(), st(th.dim))), vec![Span::raw("  ")])));
+            }
+            out
+        }
         // a refused call being tried again: what failed, which try, what happens next and the key that stops it, in the
         // error colour while it lasts; the provider's own words when the block is opened
         Block::Retry(r) => {
@@ -4767,6 +4782,20 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_conversation_shows_as_one_line_under_its_message() {
+        let mut s = Session::new("", "medium");
+        s.apply(&serde_json::json!({"type": "harness_user", "text": "what changed since?"}), 0.0);
+        s.apply(&serde_json::json!({"type": "harness_earlier", "id": "s-1", "title": "fix the login", "text": "x".repeat(4000)}), 1.0);
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| { draw(f, &s, &v); }).unwrap();
+        let b = term.backend().buffer();
+        let text: String = (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect();
+        assert!(text.contains("↳ continues from “fix the login”  about 1.0k tokens sent, click to show"), "{text}");
+        assert!(!text.contains("xxxx"), "the summary itself only when opened: {text}");
+    }
+
+    #[test]
     fn the_session_picker_lists_and_marks_the_selected_one() {
         let s = Session::new("", "medium");
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
@@ -4779,12 +4808,12 @@ mod tests {
         };
         let text = screen(&mut term, &v);
         assert!(text.contains("┌ resume a conversation ─") && text.contains(" 2/2 ─┐") && text.contains("  8m ago   2 messages   review PR 1370") && text.contains("› 2h ago   5 messages   fix the login")
-            && text.contains("↑↓ move   enter opens   r renames   d removes   esc closes"), "{text}");
+            && text.contains("↑↓ move   enter opens   c new from it   r renames   d removes   esc closes"), "{text}");
         // the line about the list wraps where it is cut otherwise (review 18: "…on the model it last r…" at 100 columns)
-        assert!(text.contains("│ last ran on.") && !text.contains("last r…"), "{text}");
+        assert!(text.contains("│ last ran on. c starts") && !text.contains("last r…"), "{text}");
         // a removal, then: u is offered right after the way in
         v.sessions.as_mut().unwrap().gone = 1;
-        assert!(screen(&mut term, &v).contains("↑↓ move   enter opens   u puts it back   r renames"), "{}", screen(&mut term, &v));
+        assert!(screen(&mut term, &v).contains("↑↓ move   enter opens   c new from it   u puts it back   r renames"), "{}", screen(&mut term, &v));
         // a new name being typed: in the selected row, with its own keys
         v.sessions.as_mut().unwrap().rename = Some("Login fix".into());
         let text = screen(&mut term, &v);

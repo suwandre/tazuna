@@ -79,7 +79,8 @@ measurements stay in the [changelog](CHANGELOG.md) and the kit in [bench/](bench
   along. The list is `~/.config/tazuna/mcp.json`, in Claude Code's format.
 - **A terminal UI that stays small.** Two designs (`ctrl-t`, remembered; zen by default, cockpit shows context, cache, cost, tools and
   files as they change), click and drag in the message box, `@` for files, images with `ctrl-v`, `!cmd` to run a
-  command and send its output to the model, `/diff`, `/rewind`, `/resume`, and permission modes on `shift-tab` (auto,
+  command and send its output to the model, `/diff`, `/rewind`, `/resume` (`c` there starts a new conversation that
+  picks up from the selected one: a summary of it goes with your next message), and permission modes on `shift-tab` (auto,
   ask, edits, plan).
 - **Recordings.** Every session is saved to `~/.local/share/tazuna/sessions/` and replays like a video:
   `tazuna <file>.jsonl`.

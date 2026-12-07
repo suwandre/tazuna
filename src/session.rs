@@ -20,6 +20,8 @@ pub enum Block {
     Retry(Retry),
     /// The first session after an upgrade: the versions it brought (versions::update_news), drawn as a block of its own.
     News(crate::versions::News),
+    /// An earlier conversation's summary that went in front of the message before it (recap.rs): what was sent, for its card.
+    Earlier(crate::recap::Recap),
 }
 
 pub struct Retry {
@@ -894,6 +896,8 @@ impl Session {
             }
             // the app has no block of its own for it: a notice, an error once the run ended on it
             Block::News(n) => json!({"kind": "notice", "error": false, "text": crate::versions::news_text(&n.from, &n.to, &n.items)}),
+            // its size as tokens at about 4 characters each, as the window says it ("about 2.1k tokens")
+            Block::Earlier(r) => json!({"kind": "earlier", "id": r.id, "title": r.title, "text": r.text, "tokens": r.text.chars().count().div_ceil(4)}),
             // `retry_at` (Unix ms) while the next try is coming, for the window's countdown (design review 14)
             Block::Retry(r) => {
                 let mut v = json!({"kind": "notice", "error": r.gave_up, "text": format!("{}: {} {} failed{} ({})", r.why, r.tries,
@@ -1516,6 +1520,7 @@ impl Session {
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
             }
+            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]) })),
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
                 if e["tazuna_chat"] == true {

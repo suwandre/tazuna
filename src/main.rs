@@ -121,6 +121,7 @@ mod accounts;
 mod behave;
 mod create;
 mod realuse;
+mod recap;
 mod versions;
 mod worktree;
 
@@ -1908,13 +1909,27 @@ fn app_server(a: &Args) -> Result<()> {
                                 Some(rest) => (rest.trim(), true),
                                 None => (text, cmd["agent"] == true),
                             };
-                            let open = route_on && !forced && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
+                            // an earlier conversation picked for it (the window's `@` and "Continue from…"): its summary goes in
+                            // front of it, to the agent (never a router's chat, which would not get it)
+                            let picked = cmd["draft"]["earlier"]["id"].as_str().filter(|id| !id.is_empty());
+                            let recap = picked.map(|id| labels::dir().and_then(|b| recap_for(&b, &here_ids(&live), &cwd, id)));
+                            let open = route_on && !forced && picked.is_none() && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
                             let follow = route::short_followup(text, !s.last_prompt.is_empty());
                             let accepted = if model_restore.is_some() {
                                 false
                             } else if let Some(why) = untrusted_in_use(&live) {
                                 info(&mut s, why);
                                 false
+                            } else if let Some(Err(e)) = &recap {
+                                info(&mut s, format!("not sent: {e:#}"));
+                                false
+                            } else if let Some(Ok(r)) = recap {
+                                live.recap = Some(r);
+                                let sent = agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, true);
+                                if !sent {
+                                    live.recap = None;
+                                }
+                                sent
                             } else if open && follow && chat_last.is_some() {
                                 // a short follow-up to a chat answer: a chat again, with the exchange before it
                                 s.apply(&json!({"type": "harness_user", "text": text}), at);
@@ -3675,12 +3690,50 @@ impl Earlier {
     /// reader); the model it ran on last, where it goes on (until 0.1.191 the panel said "on claude" for every row), and
     /// "now" under a minute, not "0m ago"
     fn row(&self) -> String {
-        let ago = session::unix_now().saturating_sub(self.last_at) / 60;
-        let when = match ago { 0 => "now".into(), 1..60 => format!("{ago}m ago"), 60..1440 => format!("{}h ago", ago / 60), _ => format!("{}d ago", ago / 1440) };
+        let when = self.ago();
         let on = if self.model.is_empty() { String::new() } else { format!("   {}", ui::model_short(&self.model)) };
         format!("{when}   {} message{}   {}{on}", self.messages, if self.messages == 1 { "" } else { "s" },
             session::shown(self.first.lines().next().unwrap_or_default(), 100))
     }
+}
+
+impl Earlier {
+    /// "now", "8m ago", "3h ago", "2d ago": when it was last used.
+    fn ago(&self) -> String {
+        let ago = session::unix_now().saturating_sub(self.last_at) / 60;
+        match ago { 0 => "now".into(), 1..60 => format!("{ago}m ago"), 60..1440 => format!("{}h ago", ago / 60), _ => format!("{}d ago", ago / 1440) }
+    }
+}
+
+/// An earlier conversation of this folder (by any of its sessions' ids) as a summary for the next message (recap.rs): its
+/// recordings replayed into a session of their own, never into the one on screen. Not the conversation it would go into.
+/// `here`: the sessions of the conversation it would go into (live.rs `conversation_id`, `earlier_sessions`).
+fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<recap::Recap> {
+    let e = sessions_of(base, cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id))
+        .context("that conversation is not in this project's list (removed, or from another folder)")?;
+    if e.ids.iter().any(|i| here.contains(&i.as_str())) {
+        anyhow::bail!("that is this conversation: pick an earlier one");
+    }
+    let mut s = Session::new("", "");
+    s.replaying = true;
+    for p in &e.recordings {
+        if let Ok(r) = Replay::load(p, true) {
+            for part in conversation(r.events(), &e.ids) {
+                for (t, ev) in &part {
+                    s.apply(ev, *t);
+                }
+                s.apply(&json!({"type": "harness_process_end"}), part.last().map_or(0.0, |e| e.0));
+            }
+        }
+    }
+    let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
+    let text = recap::summary(&s, &title, &e.ago(), &e.model);
+    Ok(recap::Recap { id: e.id.clone(), title, text })
+}
+
+/// The sessions the conversation in `live` is, for `recap_for`.
+fn here_ids(live: &live::Live) -> Vec<&str> {
+    live.conversation_id().into_iter().chain(live.earlier_sessions().iter().map(String::as_str)).collect()
 }
 
 fn session_folder(path: &Path) -> PathBuf {
@@ -5148,6 +5201,24 @@ fn run_live(
                                 git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
                                 v.changed.clear();
                         ctx_hint = 0;
+                    }
+                }
+                // a new conversation with a summary of the selected one in front of the next message (recap.rs)
+                KeyCode::Char('c') if !ctrl && *i < list.len() => {
+                    let (list, i) = resume_pick.take().expect("open");
+                    resume_gone.clear();
+                    let e = &list[i];
+                    match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id)) {
+                        Ok(r) => {
+                            new_conversation(live, &mut s, &mut v, None);
+                            git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                            v.changed.clear();
+                            ctx_hint = 0;
+                            let n = r.text.chars().count().div_ceil(4) as u64;
+                            s.apply(&json!({"type": "harness_info", "text": format!("your next message continues from “{}”: a summary of it goes in front (about {} tokens)", session::shown(&r.title, 60), ui::human(n))}), live.elapsed_ms());
+                            live.recap = Some(r);
+                        }
+                        Err(err) => v.toast = Some((format!("{err:#}"), Instant::now())),
                     }
                 }
                 // rename and remove, as the window's sidebar does (review 18); the name the user gave it to start from
@@ -7042,7 +7113,7 @@ mod tests {
     /// are (design review 13: it counted the earlier conversation's too).
     #[test]
     fn the_recap_counts_this_sitting_after_c_and_resume() {
-        let dir = std::env::temp_dir().join(format!("tazuna-recap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tazuna-recap-of-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rec = dir.join("earlier.jsonl");
         let events = [json!({"type": "system", "subtype": "init", "session_id": "earlier-1", "model": "claude-opus-5-5"}),
@@ -8022,6 +8093,31 @@ not json"#;
         let lists = sessions_by_folder(&base, &folders[..1], false);
         assert_eq!(lists[folders[0].as_path()].iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["b2", "b1"]);
         assert!(sessions_by_folder(&base, &folders[..1], true)[folders[0].as_path()].is_empty());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// An earlier conversation as a summary for a message (recap.rs): from its recording, by any of its ids, in this
+    /// folder only; never the conversation it would go into.
+    #[test]
+    fn a_picked_conversation_becomes_a_summary_of_its_recording() {
+        let base = std::env::temp_dir().join(format!("tazuna-recap-of-{}", std::process::id()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let rec = base.join("r1.jsonl");
+        let line = |e: serde_json::Value| json!({"t": 0, "e": e}).to_string();
+        std::fs::write(&rec, [
+            line(json!({"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-opus-5-5"})),
+            line(json!({"type": "harness_user", "text": "why does the login fail?"})),
+            line(json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "The token expires early."}]}})),
+            line(json!({"type": "result", "subtype": "success", "is_error": false, "result": "The token expires early.", "total_cost_usd": 0.01, "session_id": "s-1"})),
+        ].join("\n")).unwrap();
+        std::fs::write(base.join("runs.jsonl"), json!({"prompt": "why does the login fail?", "ts": 1, "meta": {"session_id": "s-1", "cwd": repo, "recording": rec, "model": "claude-opus-5-5"}}).to_string()).unwrap();
+        let r = recap_for(&base, &[], &repo, "s-1").unwrap();
+        assert_eq!((r.id.as_str(), r.title.as_str()), ("s-1", "why does the login fail?"));
+        assert!(r.text.contains("User: why does the login fail?\nAnswer: The token expires early.\n") && r.text.contains("on Opus 5.5"), "{}", r.text);
+        assert!(recap_for(&base, &[], &base.join("other"), "s-1").is_err(), "another folder's");
+        assert!(recap_for(&base, &[], &repo, "nope").is_err());
+        assert!(format!("{:#}", recap_for(&base, &["s-1"], &repo, "s-1").unwrap_err()).contains("this conversation"));
         std::fs::remove_dir_all(&base).ok();
     }
 

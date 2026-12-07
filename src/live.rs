@@ -576,6 +576,8 @@ pub struct Checkpoint {
     /// The switches to a model that could not take the history before it (`switches`): one from before the last is not in
     /// the history of the session now.
     pub epoch: u64,
+    /// The earlier conversation's summary that went in front of it (recap.rs): a retry or an edit sends it again.
+    pub recap: Option<crate::recap::Recap>,
 }
 
 /// A random version-4 UUID (claude takes the message ids it is given, and they must be UUIDs).
@@ -781,6 +783,10 @@ pub struct Live {
     conv: Vec<(String, String)>,
     /// The exchanges the next new session's first message carries (`switch`, `start_run`).
     carry: Vec<(String, String)>,
+    /// An earlier conversation's summary the next typed message takes in front of it (recap.rs: the window's `@` and
+    /// "Continue from…", the terminal's `c` in /resume); once sent, kept for its notice (`recap_note`).
+    pub recap: Option<crate::recap::Recap>,
+    recap_sent: Option<crate::recap::Recap>,
     /// The session this one continues (a switch to a model that could not take its history, a retry, an edit from an
     /// earlier message): the run log's `continues`, by which the conversation lists show the two as one (main.rs sessions_of).
     continues: Option<String>,
@@ -917,6 +923,8 @@ impl Live {
             told: 0,
             conv: Vec::new(),
             carry: Vec::new(),
+            recap: None,
+            recap_sent: None,
             continues: None,
             earlier: Vec::new(),
             switches: 0,
@@ -1243,7 +1251,18 @@ impl Live {
         if held {
             e["queued"] = json!(true);
         }
-        Ok(self.record(e))
+        let e = self.record(e);
+        if let Some(n) = self.recap_note() {
+            self.outbox.push(n);
+        }
+        Ok(e)
+    }
+
+    /// The summary that went with the message just started, recorded after it (its card under the message, also when the
+    /// conversation is opened again).
+    fn recap_note(&mut self) -> Option<(f64, Value)> {
+        let r = self.recap_sent.take()?;
+        Some(self.record(json!({"type": "harness_earlier", "id": r.id, "title": r.title, "text": r.text})))
     }
 
     /// `sent`: what the model gets instead of `text` (a handed-over turn's message with the chat's exchanges before it).
@@ -1287,12 +1306,18 @@ impl Live {
         } else {
             None
         };
+        // an earlier conversation picked for a typed message: its summary first, once (never a hand-off's)
+        let recap = if sent.is_none() { self.recap.take() } else { None };
         let sent = first.as_deref().unwrap_or(text);
+        let sent = match &recap {
+            Some(r) => crate::recap::with_recap(r, sent),
+            None => sent.to_string(),
+        };
         // a typed message is a point /rewind can go back to (claude keeps the id we give it; the own loop marks where it
         // begins in its saved history); a handed-over turn is in a conversation of its own, not one to go back in
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
-            self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches });
+            self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone() });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let content = match user_content(text, &self.cwd) {
@@ -1308,6 +1333,7 @@ impl Live {
         if !carry.is_empty() {
             self.carry.clear();
         }
+        self.recap_sent = recap;
         (self.task, self.task_reviewed) = (text.to_string(), false);
         self.runs.push_back(run);
         Ok(())
@@ -1592,6 +1618,7 @@ impl Live {
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
+        (self.recap, self.recap_sent) = (None, None);
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
             Some(id) => format!("── resumed session {} ──", id.chars().take(8).collect::<String>()),
@@ -1827,7 +1854,11 @@ impl Live {
         self.resume_before();
         // its message stays in `conv`, unanswered, for this try's answer
         self.start_run(text, cp.attach, None)?;
-        Ok(self.record(json!({"type": "harness_retry"})))
+        let e = self.record(json!({"type": "harness_retry"}));
+        if let Some(n) = self.recap_note() {
+            self.outbox.push(n);
+        }
+        Ok(e)
     }
 
     /// Back to before message `cp` (an edit from it, a retry of it), for the next spawn (`resume_before`). One of this
@@ -1846,6 +1877,7 @@ impl Live {
         // back before a switch's first message: the next one carries the conversation before it again
         let upto = self.conv.iter().rposition(|c| c.0 == cp.text).unwrap_or(self.conv.len());
         self.carry = if fresh { carried(&self.conv[..upto]) } else { cp.carry.clone() };
+        self.recap = cp.recap.clone();
         if let Some(id) = self.session_id.clone() {
             self.continue_from(id);
         }
@@ -2634,7 +2666,10 @@ impl Live {
                 None => self.start_run(&text, attach, None).map(|()| json!({"type": "harness_held_start", "text": &text})),
             };
             match started {
-                Ok(e) => out.push(self.record(e)),
+                Ok(e) => {
+                    out.push(self.record(e));
+                    out.extend(self.recap_note());
+                }
                 Err(e) => {
                     out.extend(self.hand_back());
                     // a typed one that could not start goes back to the box, not left queued
@@ -4758,6 +4793,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// An earlier conversation picked for a message (recap.rs): its summary goes in front of that message only, its card
+    /// comes after the message, and a retry of the message sends it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_conversation_goes_once_in_front_of_its_message() {
+        let (mut live, dir) = stub::live("recap");
+        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into() });
+        let (_, e) = live.send_typed("what changed since?").unwrap();
+        assert_eq!((e["type"].as_str(), e["text"].as_str()), (Some("harness_user"), Some("what changed since?")), "the user's own words on screen");
+        stub::started(&dir);
+        assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\nwhat changed since?"));
+        let out = live.poll();
+        let card = out.iter().find(|(_, e)| e["type"] == "harness_earlier").expect("its card");
+        assert_eq!((card.1["id"].as_str(), card.1["title"].as_str(), card.1["text"].as_str()), (Some("old-1"), Some("fix the login"), Some("SUMMARY OF IT")));
+        assert!(live.recap.is_none() && live.checkpoints[0].recap.is_some());
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0.01}));
+        live.poll();
+        live.retry("what changed since?").unwrap();
+        stub::started(&dir);
+        assert!(live.checkpoints.last().unwrap().recap.is_some(), "a retry carries it again");
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_earlier"), "and shows it again");
+        assert!(live.recap.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A retry of a message from before a switch to a model that could not take the history: a fresh session with the
     /// conversation before it carried (the switch's carry was dropped, and a Claude reply's id went to the own loop, review
     /// 12); the message is not carried twice.
@@ -4771,7 +4832,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0 });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -4780,7 +4841,7 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1 });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();

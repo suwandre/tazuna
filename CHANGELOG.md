@@ -16,6 +16,27 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.0 (2026-12-07): pick up from an earlier conversation
+
+What changes for you: a new conversation can start from an earlier one of the same project, when you ask for it.
+Nothing changes otherwise: every conversation still starts clean, and nothing from another one is sent unless you pick it.
+
+- **Desktop:** type `@` in the message box. Below the files, the menu lists the project's earlier conversations (newest
+  first; type a word of the title to narrow them). Picking one puts a **Continues from “…”** chip over the message. A
+  conversation's right-click menu in the sidebar has **Continue in a new conversation**, which opens one with the chip
+  already set.
+- **Terminal:** `c` in `/resume` starts a new conversation with the selected one picked for your next message.
+- **What is sent:** a summary that tazuna builds from the saved conversation, with no extra model call: your messages,
+  the final answers, the files changed, the commands run, and how each message ended. It is at most about 4,000 tokens:
+  a long conversation keeps its first message and its latest ones. It goes once, in front of that one message (Retry
+  sends it again). Under your message, a card says how much went, and **Show what was sent** shows all of it, exactly as
+  the model got it. The terminal shows the same as one line you can open.
+- A message with a picked conversation goes to the agent directly, never to the chat router, and it can't be held
+  behind a running reply: send it once the reply ends.
+
+The version is a minor because a gesture means more than before (`@` lists conversations too) and a conversation can now
+send another one's content to a provider, if you pick it. Runs without a pick send exactly what 0.2.1 sent.
+
 ## 0.2.1 (2026-12-07): add your own model servers
 
 - **Local and self-hosted models, opt in.** In the desktop model picker, choose **Add model server…** and enter the
