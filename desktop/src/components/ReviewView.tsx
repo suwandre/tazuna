@@ -42,7 +42,8 @@ export function ReviewView({ start, turns, onClose, onSend }: {
     load();
     pane.current?.focus();
     // Esc goes back to the conversation; while a comment is written it drops the comment instead (the editor's own)
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !writingNow.current) onClose(); };
+    // (and the focus to the message box: it fell to the sidebar, review 18)
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !writingNow.current) { onClose(); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); } };
     window.addEventListener("keydown", esc);
     return () => { off.then((f) => f()); window.removeEventListener("keydown", esc); };
   }, [scope.scope, scope.turn]);
@@ -148,7 +149,7 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
             const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
             return (
-              <button key={f.path} title={f.path} onClick={() => { setSel(f.path); files_.current[f.path]?.scrollIntoView({ block: "start", behavior: "smooth" }); }}
+              <button key={f.path} title={f.path} onClick={() => { setSel(f.path); files_.current[f.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }}
                 className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${sel === f.path ? "bg-selected text-ink" : "text-ink-2 hover:bg-hover"}`}>
                 <span className={`w-3 flex-none font-mono text-[11px] ${st[1]}`}>{st[0]}</span>
                 <span className="min-w-0 flex-1 truncate">{name}<span className="ml-1 text-[11.5px] text-faint">{dir}</span></span>

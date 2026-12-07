@@ -8,9 +8,28 @@ export const FIND = "tazuna-find";
 // match is still scrolled to and counted
 const marks = typeof CSS !== "undefined" && "highlights" in CSS;
 
+// the blocks a match does not run across: within one, its text is searched whole, whatever its spans (review 18: "green tea"
+// was no match in "Fresh **green** tea")
+const BLOCK = "p,li,pre,h1,h2,h3,h4,h5,h6,td,th,blockquote,summary,button,dt,dd,figcaption,div";
+
+/** `s` folded for a match (lower case, any space a space), and each folded unit's start and end in `s`. A letter whose
+ * lower case is longer keeps its place (review 18: "İ" is two units lowered, and the offsets past it threw IndexSizeError,
+ * which unmounted the window). */
+export function fold(s: string) {
+  let out = "";
+  const from: number[] = [], to: number[] = [];
+  for (let i = 0; i < s.length;) {
+    const ch = String.fromCodePoint(s.codePointAt(i)!), f = /\s/.test(ch) ? " " : ch.toLowerCase();
+    for (let k = 0; k < f.length; k++) { from.push(i); to.push(i + ch.length); }
+    out += f; i += ch.length;
+  }
+  return { out, from, to };
+}
+
 /** Find in the conversation (review 16: Cmd+F did nothing; the palette searches titles only). Over the transcript's top
  * right: what is drawn in it is searched (folded steps and earlier messages not shown are not), matches marked, the current
- * one scrolled into the middle. Enter and the arrows go to the next one, Shift+Enter back, Esc closes. */
+ * one scrolled into the middle. Enter and the arrows go to the next one, Shift+Enter back, Esc closes and gives the focus
+ * back to where it was. */
 export function FindBar() {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -19,9 +38,11 @@ export function FindBar() {
   const input = useRef<HTMLInputElement>(null);
   const ranges = useRef<Range[]>([]);
   const atRef = useRef(0);
+  // what had the focus when the bar opened: it goes back there on close (review 17: the body kept it)
+  const back = useRef<HTMLElement | null>(null);
   atRef.current = at;
   useEffect(() => {
-    const show = () => { setOpen(true); requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); }); };
+    const show = () => { if (!document.activeElement?.closest("[role=search]")) back.current = document.activeElement as HTMLElement | null; setOpen(true); requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); }); };
     const key = (e: KeyboardEvent) => {
       if (!menuKeys && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); show(); }
     };
@@ -43,20 +64,33 @@ export function FindBar() {
   };
   const search = (text: string, keep = false) => {
     clear();
-    const root = document.querySelector("[data-find-root]"), t = text.trim().toLowerCase();
+    const root = document.querySelector("[data-find-root]"), t = fold(text.trim()).out;
     if (!root || !t) { setN(0); setAt(0); return; }
     const found: Range[] = [];
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: (nd) => (nd.parentElement?.closest("[aria-hidden=true]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
-    for (let nd = walk.nextNode(); nd; nd = walk.nextNode()) {
-      const s = (nd.nodeValue ?? "").toLowerCase();
-      for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + t.length)) {
-        const r = document.createRange();
-        r.setStart(nd, i); r.setEnd(nd, i + t.length);
-        found.push(r);
+    // a block's text nodes in a row, searched as one text; each folded unit knows its node and offsets there
+    let text_ = "", nodes: Node[] = [], from: number[] = [], to: number[] = [], block: Element | null = null;
+    const flush = () => {
+      for (let i = text_.indexOf(t); i >= 0; i = text_.indexOf(t, i + t.length)) {
+        const j = i + t.length - 1;
+        try {
+          const r = document.createRange();
+          r.setStart(nodes[i], from[i]); r.setEnd(nodes[j], to[j]);
+          found.push(r);
+        } catch { /* a node gone since: not a match, never a blank window */ }
       }
+      text_ = ""; nodes = []; from = []; to = [];
+    };
+    for (let nd = walk.nextNode(); nd; nd = walk.nextNode()) {
+      const b = nd.parentElement?.closest(BLOCK) ?? null;
+      if (b !== block) { flush(); block = b; }
+      const f = fold(nd.nodeValue ?? "");
+      text_ += f.out;
+      for (let k = 0; k < f.out.length; k++) { nodes.push(nd); from.push(f.from[k]); to.push(f.to[k]); }
     }
+    flush();
     ranges.current = found;
     setN(found.length);
     if (marks && found.length) CSS.highlights.set("tz-find", new Highlight(...found));
@@ -72,17 +106,20 @@ export function FindBar() {
     mo.observe(root, { childList: true, subtree: true, characterData: true });
     return () => { mo.disconnect(); clearTimeout(t); };
   }, [open, q]);
-  const close = () => { clear(); setOpen(false); setN(0); };
+  const close = () => {
+    clear(); setOpen(false); setN(0);
+    const to = back.current?.isConnected ? back.current : document.querySelector<HTMLElement>("textarea[aria-label=Message]");
+    requestAnimationFrame(() => to?.focus());
+  };
   useEffect(() => () => clear(), []);
   if (!open) return null;
   const btn = "grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink disabled:opacity-40";
   return (
-    <div role="search" data-esc-own className="tz-pop absolute right-5 top-3 z-20 flex items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2.5 pr-1 shadow-[var(--shadow-pop)]">
+    <div role="search" data-esc-own onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} className="tz-pop absolute right-5 top-3 z-20 flex items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2.5 pr-1 shadow-[var(--shadow-pop)]">
       <Search size={14} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
       <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find in this conversation" placeholder="Find in this conversation"
         onKeyDown={(e) => {
-          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
-          else if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); go(e.shiftKey ? at - 1 : at + 1); }
+          if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); go(e.shiftKey ? at - 1 : at + 1); }
           else if (e.key === "ArrowUp") { e.preventDefault(); go(at - 1); }
         }}
         className="w-52 bg-transparent py-0.5 text-[13px] text-ink outline-none placeholder:text-faint" />

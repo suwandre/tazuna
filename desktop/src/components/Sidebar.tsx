@@ -1,4 +1,4 @@
-import { ChevronRight, Copy, FolderOpen, LoaderCircle, Pencil, Plus, Search, Settings, X } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, Pencil, Plus, Search, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
@@ -155,25 +155,42 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, opened, onClose,
           {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span>}</span>}
       {onRename && <span className={`${reach} flex flex-none gap-0.5 focus-within:static focus-within:opacity-100 focus-within:pointer-events-auto`}>
         <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
-        {opened && onClose
-          ? <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); onClose(); }} className={icon}><X size={12} strokeWidth={1.5} /></button>
-          : <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><X size={12} strokeWidth={1.5} /></button>}
+        {/* one meaning per glyph: a saved row's button always removes it. Until review 18 it closed the conversation instead
+            whenever more than one was open (same ×, other tooltip), and a new one opened in its place while the row stayed:
+            "deleting a chat opens New conversation and the old one still exists" (the user, 2026-12-07). Close is in the
+            row's menu */}
+        <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><Trash2 size={12} strokeWidth={1.5} /></button>
       </span>}
     </a>
     {/* beside the row, not in it: a click in the menu is not the row's */}
     {menu && <PopMenu at={menu} label={t.title} onClose={() => setMenu(null)}>
       <button role="menuitem" onClick={() => { setMenu(null); setTitle(t.title); setMode("rename"); }} className={menuItem}><Pencil size={14} strokeWidth={1.5} className="text-muted" />Rename</button>
-      <button role="menuitem" onClick={() => { setMenu(null); setMode("hide"); }} className={menuItem}><X size={14} strokeWidth={1.5} className="text-muted" />Remove from the list</button>
+      {opened && onClose && <button role="menuitem" onClick={() => { setMenu(null); onClose(); }} className={menuItem}><X size={14} strokeWidth={1.5} className="text-muted" />Close</button>}
+      <button role="menuitem" onClick={() => { setMenu(null); setMode("hide"); }} className={menuItem}><Trash2 size={14} strokeWidth={1.5} className="text-muted" />Remove from the list</button>
       {t.project && <><MenuRule /><FolderItems path={t.project} onReveal={onReveal} close={() => setMenu(null)} /></>}
     </PopMenu>}
     </>
   );
 }
 
-type Open = { tid: string; title: string; place: string; state: "working" | "asking" | "idle" | "stopped"; id?: string | null; model?: string };
+type Open = { tid: string; title: string; place: string; state: "working" | "asking" | "idle" | "stopped"; id?: string | null; model?: string;
+  /** nothing sent in it yet (the one on screen after New chat) */
+  blank?: boolean };
 
 /** A conversation open now: its name, then where it runs and what it needs; a spinner while it works. */
 function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; onSwitch?: (tid: string) => void; onClose?: (tid: string) => void }) {
+  // closing one that works or waits for you stops its reply, and one whose first reply has not ended is not saved yet: it
+  // asks first (review 18: × on a Working row ended the reply at once and the conversation left every list)
+  const [ask, setAsk] = useState(false);
+  if (ask) return (
+    <div onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setAsk(false); } }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setAsk(false); }}
+      className="flex items-center gap-2 rounded-md bg-field px-[9px] py-1.5 text-[11.5px]">
+      <span className="min-w-0 flex-1 truncate text-ink">{o.id ? "Stop its reply and close?" : "Stop it? It is not saved yet"}</span>
+      <button autoFocus onClick={() => { setAsk(false); onClose?.(o.tid); }} className="font-medium text-bad">Stop</button>
+      <button onClick={() => setAsk(false)} className="text-muted">Cancel</button>
+    </div>
+  );
   return (
     <a data-flip={o.id ?? o.tid} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
       className={`group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-ink-2 hover:bg-hover ${active ? "bg-selected text-ink" : ""}`}>
@@ -187,9 +204,43 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
         </span>
         <Parts className="block truncate text-[11.5px] text-faint" items={[o.place, o.state === "asking" && "waiting for your answer", o.state === "stopped" && "stopped"]} />
       </span>
-      <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${o.title}`} onClick={(e) => { e.stopPropagation(); onClose?.(o.tid); }}
+      <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${o.title}`} onClick={(e) => { e.stopPropagation(); if (o.state === "working" || o.state === "asking") setAsk(true); else onClose?.(o.tid); }}
         className={`${reach} grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink focus-visible:static focus-visible:opacity-100 focus-visible:pointer-events-auto`}><X size={12} strokeWidth={1.5} /></button>
     </a>
+  );
+}
+
+/** The conversations taken off the lists, folded under the projects: a click puts one back and opens it, its button puts it
+ * back only. Remove kept the recording but had no way back after the Undo snackbar (review 18; Claude's desktop app is
+ * faulted for the same gap). */
+function RemovedGroup({ rows, onRestore }: { rows: Thread[]; onRestore?: (t: Thread, open: boolean) => void }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="flex flex-col gap-0.5">
+      <button onClick={() => setShown(!shown)} aria-expanded={shown} title="Conversations taken off the list: their recordings stay, and each can be put back"
+        className={`${groupHead} w-full rounded-md text-left transition-colors hover:text-muted`}>
+        <span className="flex-1">Removed</span>
+        <span className="tabular-nums">{rows.length}</span>
+        <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`ml-1 transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
+      </button>
+      {shown && rows.map((t) => {
+        const back = onRestore && (() => onRestore(t, true));
+        return (
+          <a key={t.id} onClick={back} {...press(back)} title={`${t.full ?? t.title} (put back and open)`}
+            className="group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink-2">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{t.title}</span>
+              <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{t.place}</span>
+                <span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
+            </span>
+            {onRestore && <span className={`${reach} flex flex-none focus-within:static focus-within:opacity-100 focus-within:pointer-events-auto`}>
+              <button tabIndex={0} title="Put back in the list" aria-label={`Put back “${t.title}”`} onClick={(e) => { e.stopPropagation(); onRestore(t, false); }}
+                className="grid size-6 place-items-center rounded text-faint hover:bg-hover hover:text-ink"><ArchiveRestore size={12} strokeWidth={1.5} /></button>
+            </span>}
+          </a>
+        );
+      })}
+    </div>
   );
 }
 
@@ -216,6 +267,9 @@ type Props = {
   onSwitch?: (tid: string) => void;
   onClose?: (tid: string) => void;
   onDismiss?: () => void;
+  /** the conversations taken off the lists, newest first, and putting one back (opened, or listed only) */
+  removed?: Thread[];
+  onRestore?: (t: Thread, open: boolean) => void;
 };
 
 const STATE: Record<string, [string, string]> = {
@@ -225,7 +279,7 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -242,7 +296,8 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const idleOpen = new Map(open.filter((o) => (o.state === "idle" || o.state === "stopped") && o.id).map((o) => [o.id!, o]));
   // an open one the lists do not hold (older than the twenty, or not saved yet) keeps a group of its own
   const shown = new Set(recent.map(({ t }) => t.id));
-  const idle = open.length > 1 ? open.filter((o) => (o.state === "idle" || o.state === "stopped") && !(o.id && shown.has(o.id))) : [];
+  // (not a blank one that has sent nothing: it showed as "New conversation" in its own Open group, review 18)
+  const idle = open.length > 1 ? open.filter((o) => (o.state === "idle" || o.state === "stopped") && !o.blank && !(o.id && shown.has(o.id))) : [];
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
   // rows slide to where they go (a conversation that starts working lifts into Working), not a jump cut: each row's top is
@@ -332,6 +387,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
         <button role="menuitem" onClick={() => { setProjectMenu(null); onOpenProject?.(projectMenu.p); }} className={menuItem}><Plus size={14} strokeWidth={1.5} className="text-muted" />New chat here</button>
         <MenuRule /><FolderItems path={projectMenu.p.path!} onReveal={onReveal} close={() => setProjectMenu(null)} />
       </PopMenu>}
+      {removed.length > 0 && <RemovedGroup rows={removed} onRestore={onRestore} />}
       </div>
       <div className="mt-auto"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
       </SidebarCtx.Provider>

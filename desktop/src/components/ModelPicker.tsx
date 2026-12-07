@@ -123,6 +123,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
    * MonoCode and DeepSeek Harness have it) */
   efforts?: string[]; effort?: string; onEffort?: (e: string) => void }) {
   const [q, setQ] = useState("");
+  // a search's rows that cannot run, shown after a click on the line that counts them (a new search folds them again)
+  const [showOff, setShowOff] = useState(false);
+  useEffect(() => setShowOff(false), [q]);
   const [seenPending, setSeenPending] = useState<Set<string>>(() => new Set());
   const box = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -167,7 +170,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const pending = models?.catalogs?.filter(({ state }) => state !== "ready").map(({ provider }) => provider);
     if (pending?.length) setSeenPending((seen) => pending.every((p) => seen.has(p)) ? seen : new Set([...seen, ...pending]));
   }, [models?.catalogs]);
-  const { groups, hidden } = useMemo(() => {
+  const { groups, hidden, folded } = useMemo(() => {
     const all = models?.choices ?? [], f = q.trim().toLowerCase();
     // the conversation's own row, first: the one the core marks, else (it marks none that cannot run) its model's, Claude's
     // where several providers have it
@@ -183,7 +186,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     // a provider named in the search comes first: "devin" listed OmniRoute's "Devin CLI" rows (their place says it) and the
     // 300 shown ended before Devin's own (review 16); then a model's levels in order, Low to Max, the Fast ones after
     const words = f.split(/\s+/).filter(Boolean), named = (c: ModelChoice) => words.filter((w) => c.provider.toLowerCase().includes(w)).length;
-    const rows = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
+    const matched = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
+    // a search with a row that runs folds the ones that cannot into one line after them (review 18: "ernie" listed one row
+    // that ran over eight "Add a key in Settings" rows of six providers); with none that runs they show, to say where to
+    // get one
+    const off = matched.filter((c) => c.why_not).length, fold = !!f && off > 0 && off < matched.length && !showOff;
+    const rows = fold ? matched.filter((c) => !c.why_not) : matched;
     const groups = new Map<string, ModelChoice[]>(cur && (!f || found(cur)) ? [["Current", [cur]]] : []);
     // nothing typed: the free models that run now first, best scored first (review 16: a new user with a free key saw
     // Mortera's 97 rows in catalog order, its free ones far down); they stay under their provider too
@@ -191,8 +199,8 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     for (const c of rows.slice(0, 300)) { const k = c.why_not ? `${c.provider}\u0000off` : c.provider; groups.set(k, [...(groups.get(k) ?? []), c]); }
     for (const [k, g] of groups) if (k !== "Current" && k !== FREE) groups.set(k, byLevel(g));
     // (nothing typed: the runnable rows past 300 are counted too)
-    return { groups: [...groups], hidden: f ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300) };
-  }, [models, q, current]);
+    return { groups: [...groups], hidden: f ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300), folded: fold ? off : 0 };
+  }, [models, q, current, showOff]);
   // the score column only where a row has one (a "Score" header stood over an empty column, design review 12)
   const scored = groups.some(([, rows]) => rows.some((c) => c.bench));
   const query = q.trim().toLowerCase();
@@ -252,6 +260,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             ); })}
           </div>
         ); })}
+        {folded > 0 && <button type="button" data-row onClick={() => { setShowOff(true); search.current?.focus(); }} title="Models that need a key, a sign-in or an install first"
+          className="flex w-full items-center gap-2 px-3 py-2 text-left text-[11.5px] text-faint outline-offset-[-2px] hover:bg-hover hover:text-muted focus-visible:bg-hover">
+          <span className="flex-1">{folded} more that can't run yet</span><span className="text-accent-ink">Show</span></button>}
         {hidden > 0 && <div className="px-3 py-2 text-[11.5px] text-faint">{q ? `${hidden.toLocaleString("en-US")} more: narrow the search` : `${hidden.toLocaleString("en-US")} more models: type to search them`}</div>}
       </div>
       {catalogs.length > 0 && (

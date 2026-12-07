@@ -67,10 +67,13 @@ const name = (path: string) => { const i = path.lastIndexOf("/"); return i < 0 ?
 export function ChangesSection() {
   const w = useContext(WorkCtx);
   const [all, setAll] = useState(false);
+  const [showSide, setShowSide] = useState(false);
   if (!w.folder) return null;
-  const added = w.files.reduce((n, f) => n + (f.added ?? 0), 0), removed = w.files.reduce((n, f) => n + (f.removed ?? 0), 0);
-  // the files edited first, what a build or test run wrote after them, muted
-  const files = [...w.files.filter((f) => !generated(f.path)), ...w.files.filter((f) => generated(f.path))];
+  // the files edited, then what a build or test run wrote folded into one line, as the turn's card does (review 18: the
+  // panel listed three .pyc files the card had folded, "5 files" beside the card's 2); the lines summed are those listed
+  const made = w.files.filter((f) => !generated(f.path)), side = w.files.filter((f) => generated(f.path));
+  const files = made.length && !showSide ? made : [...made, ...side];
+  const added = files.reduce((n, f) => n + (f.added ?? 0), 0), removed = files.reduce((n, f) => n + (f.removed ?? 0), 0);
   const shown = all ? files : files.slice(0, 8);
   return (
     <Section icon={<GitBranch size={14} strokeWidth={1.5} className={ico} />} title="Changes"
@@ -89,7 +92,10 @@ export function ChangesSection() {
             </div>
           );
         })}
-        {w.files.length > 8 && !all && <button onClick={() => setAll(true)} className="mt-0.5 text-[12.5px] text-accent-ink">{w.files.length - 8} more</button>}
+        {files.length > 8 && !all && <button onClick={() => setAll(true)} className="mt-0.5 text-[12.5px] text-accent-ink">{files.length - 8} more</button>}
+        {made.length > 0 && side.length > 0 && !showSide && <button onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
+          className="mt-0.5 flex w-full items-center gap-2 py-[3px] text-left text-[12px] text-faint hover:text-ink">
+          <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span></button>}
         {w.review && <div className="mt-2 flex gap-1.5"><button onClick={w.review} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button></div>}
       </>}
     </Section>

@@ -220,7 +220,7 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
   const t = { input: useTween(s.input, live, f, true), hit: useTween(s.hit ?? 0, live, f), out: useTween(s.out, live, f, true), tps: useTween(s.tps ?? 0, live, f),
     cost: useTween(s.cost ?? 0, live, f, true), calls: useTween(s.calls, live), secs: useTween(s.secs, live, f, true), ctx: useTween(view.context, live, f, true),
     ttft: useTween(last(s.ttft) ?? 0, live, f), speed: useTween(last(s.speed) ?? 0, live, f), hits: useTween(last(s.hits) ?? 0, live, f) };
-  const ttftMed = median(s.ttft.map((p) => p[1])), speedMed = median(s.speed.map((p) => p[1]));
+  const ttftMed = median(s.ttft.map((p) => p[1])), speedMed = median(s.speed.map((p) => p[1])), hitsMed = median(s.hits.map((p) => p[1]));
   // "about" where a call's price is at list prices, as the receipt says it
   const about = s.about && <span className="text-[0.65em] font-normal tracking-normal text-muted">about </span>;
   if (rows) {
@@ -264,8 +264,10 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
           <Spark name="Time to first token" points={s.ttft} fmt={secs} live={live} follow={f} /></Metric>}
         {base.speed.length >= 3 && <Metric name="Writing speed" value={perSec(t.speed)} est={f} sub={speedMed == null ? undefined : `median ${perSec(speedMed)}`}>
           <Spark name="Writing speed" points={s.speed} fmt={perSec} live={live} follow={f} /></Metric>}
-        {base.hits.length >= 3 && <Metric name="Cache hit rate" value={share(t.hits)} est={f} sub={s.hit == null ? undefined : `${share(s.hit)} overall`}>
-          <Spark name="Cache hit rate" points={s.hits} fmt={share} max={100} live={live} follow={f} /></Metric>}
+        {/* the last call's share, as the lines beside it say theirs, with the median under it: "Cache hit rate 96.3%" stood
+            beside the In tile's "81.8% from cache" and repeated that under it as "overall" (review 18) */}
+        {base.hits.length >= 3 && <Metric name="Cached, last call" value={share(t.hits)} est={f} sub={hitsMed == null ? undefined : `median ${share(hitsMed)}`}>
+          <Spark name="Cached, last call" points={s.hits} fmt={share} max={100} live={live} follow={f} /></Metric>}
         {/* the last call's input against the model's window (with the call in flight's output so far, live); a window the
             core does not know (a local model) has no bar */}
         <Metric name="Context" value={tok(Math.round(t.ctx))} zero={!view.context} est={f} sub={u.contextMax ? `of ${u.contextFull ? windowSaid(u) : u.contextMax}` : undefined}>

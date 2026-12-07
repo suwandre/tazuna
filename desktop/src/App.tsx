@@ -108,6 +108,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [diff, setDiff] = useState<Diff | null>(null);
   // saved conversations per folder (the home folder's are the chats), as the terminal's /resume lists them
   const [sessions, setSessions] = useState<Record<string, SessionRow[]>>({});
+  // the ones taken off the lists, per folder: the sidebar's Removed group, to put one back (review 18)
+  const [removed, setRemoved] = useState<Record<string, SessionRow[]>>({});
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
@@ -302,7 +304,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
       core.onModels((m, tid) => { if (tid === activeRef.current) setModels(m); }),
       core.onDiff(setDiff),
-      core.onSessions((s) => setSessions((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }))),
+      core.onSessions((s) => (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }))),
     ];
     Promise.all(offs).then(() => open(null)).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
@@ -336,6 +338,13 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76)
   useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view]);
+  // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
+  // reply, as the lists: nothing else changes them)
+  const refreshRemoved = () => {
+    const dirs = [home, ...projects].filter((d): d is string => !!d);
+    if (inTauri && dirs.length) core.sessions(dirs, true).catch(() => {});
+  };
+  useEffect(() => { if (view) refreshRemoved(); }, [home, projects.length, !!view]);
   const list = Object.values(threads).filter((t) => !t.side).sort((a, b) => b.used - a.used);
   const side = Object.values(threads).find((t) => t.side === active);
   /** The thread on screen started again in its folder (after trusting the folder: its settings load at start). */
@@ -378,7 +387,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, pick, models, sessions, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
+  return { view, error, folder, projects, open, pick, models, sessions, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -461,7 +470,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, pick, models, sessions, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
+  const { view, error, folder, projects, open, pick, models, sessions, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
   useEffect(() => setEditing(null), [active]);
   useEffect(watchUpdates, []);
   // creator mode: the user's panels, read again whenever a conversation finishes a turn (a creator one may have made one)
@@ -1242,19 +1251,36 @@ export default function App() {
     onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
     onOpenThread={inTauri ? (t, p) => open(p?.path ?? null, t.id) : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
     open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? base(t.folder) : "chat",
-      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle" })) : []}
+      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : []}
     activeTid={active} onSwitch={show}
-    // the one on screen closed: a new one in its folder takes its place, as when it is removed
-    onClose={(tid) => { const t = threads.find((x) => x.tid === tid); close(tid); if (tid === active) open(t?.folder ?? null); }}
+    // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
+    // the closed one seemed to survive a delete); with none, a new one in its folder
+    onClose={(tid) => {
+      const t = threads.find((x) => x.tid === tid), next = threads.find((x) => x.tid !== tid);
+      close(tid);
+      if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
+    }}
     onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
     onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over
     onHide={inTauri ? (t) => core.hide(t.id).then(() => {
       const shown = threads.find((x) => listedId(x) === t.id);
-      if (shown) { const was = shown.tid === active; close(shown.tid); if (was) open(shown.folder ?? null); }
-      refreshSessions();
+      const was = !!shown && shown.tid === active;
+      if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
+      refreshSessions(); refreshRemoved();
+      // a way back (review 18: Remove had no Undo): listed again, and on screen again if it was; later, from Removed
+      toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
+        core.unhide(t.id).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(() => {});
+      } } });
     }) : undefined}
+    // the removed ones of every folder listed, newest first: put back (listed again), and opened where asked
+    removed={inTauri ? [...rowsOf(home ? removed[home] : undefined), ...projects.flatMap((p) => rowsOf(removed[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p))]
+      .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 30) : []}
+    onRestore={inTauri ? (t, go) => core.unhide(t.id).then(() => {
+      refreshSessions(); refreshRemoved();
+      if (go) open(t.project ?? null, t.id); else toast(`Put back “${t.title}”`, { kind: "ok", key: "removed" });
+    }).catch((e) => toast(`Could not put it back: ${e}`, { kind: "error" })) : undefined}
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} />;
   return (
@@ -1303,7 +1329,10 @@ export default function App() {
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} />
         : fresh ? <Start home={home} place={folder ? base(folder) : null} composer={composer} recent={startRecent}
-            onSuggest={(text) => { setDraft({ text, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick} today={todayOf(rows)} onUsage={() => setOverlay("usage")}
+            onSuggest={(text) => { setDraft({ text, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
+            // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
+            // log's rows cannot tell apart; the project's page says what it is for instead
+            today={folder ? null : todayOf(rows)} onUsage={() => setOverlay("usage")}
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was

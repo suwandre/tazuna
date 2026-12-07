@@ -2,7 +2,9 @@
 // anything wider than the window
 module.exports = () => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.opacity !== "0"; };
-  const rgb = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : null; };
+  // rgb(…) in 0-255, and color(srgb …) (what color-mix() computes to) in 0-1: read as 0-255 it made a near-white background
+  // near-black, a false 1.3:1 on the composer's stats (review 18)
+  const rgb = (c) => { const m = c.match(/[\d.]+/g); if (!m) return null; const n = m.map(Number); return c.startsWith("color(srgb") ? [...n.slice(0, 3).map((v) => v * 255), ...n.slice(3)] : n; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && (c[3] === undefined || c[3] > 0.5)) return c; } return [255, 255, 255]; };
   const out = { clipped: [], unreadable: [], contrast: {}, small: [], overflowX: document.documentElement.scrollWidth > innerWidth + 1 };

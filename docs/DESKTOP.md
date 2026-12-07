@@ -864,6 +864,22 @@ looked small on a Windows taskbar); scripts/icons.sh makes the icons from both s
 sidebar, the subagent avatars and the macOS icon. The Windows and Linux icon keeps 0.1.174's fix, filling its canvas, now
 with the original glyph.
 
+0.2.0 (with tazuna 0.2.0), reviews 18 and 19 (out/review-18, out/review-19/before-after.html). What changes for you: a
+saved conversation's row button always removes it (a trash icon; it closed the conversation instead whenever more than
+one was open, and a blank "New conversation" took its place while the row stayed: "deleting a chat opens New
+conversation and the old one still exists"). Remove has Undo in its snackbar, and a folded Removed group under the
+projects puts one back (its button) or puts it back and opens it (a click). Close is in the row's menu; closing one that
+is working or asking asks first ("Stop its reply and close?"), and closing the one on screen shows the one used before it.
+Retry after a reply stopped part-way asks again (it did nothing). Also: Find matches across bold text and links, a Turkish
+İ no longer blanks the window, Esc gives the focus back to the box; Stop stays beside Send while a draft is typed; the
+turn's steps, card and work panel count the same files, generated files folded in all three; an undone turn's counts are
+struck through and lose their colours; Ask mode says "asks before commands, edits, web"; a free model's cost says "free on
+Mortera", not "paid to Mortera"; the per-call cache metric is "Cached, last call" with its median (it repeated the overall
+share); a project's start page no longer shows the whole machine's day; a model search with a model that runs folds the
+ones that can't into "8 more that can't run yet · Show"; Settings says "Key from the environment only, not saved" (the
+terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
+Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
+
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
 

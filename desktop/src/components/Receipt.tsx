@@ -156,11 +156,12 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
   return <>
     <Rule />
     {/* any plan as Claude's (mockups/v11.html, the user, 2026-11-25): its total at the provider's API prices, and that the
-        plan paid ("Paid $0" under it said the same again); a plan's own loop without a reference price has the plan alone */}
+        plan paid ("Paid $0" under it said the same again); a plan's own loop without a reference price has the plan alone.
+        A free model's turn is free on its provider: "Paid to Mortera $0" said a payment that was not (review 18) */}
     {billing?.plan === true ? <>
       {!refless(billing) && <Sum what={`Total at ${planOf(billing)}'s API prices`} strong>{said}</Sum>}
       <Sum what={onYour(planOf(billing))} quiet>not billed</Sum>
-    </> : paidTo(billing) ? <Sum what={`Paid to ${paidTo(billing)}`} strong>{said}</Sum> : !rows && <Sum what="Total" strong>{said}</Sum>}
+    </> : paidTo(billing) ? <Sum what={`${cost === 0 && !meta.unknownCalls ? "Free on" : "Paid to"} ${paidTo(billing)}`} strong>{said}</Sum> : !rows && <Sum what="Total" strong>{said}</Sum>}
     {notes.map((n) => <div key={n} className="pt-px text-[11.5px] text-faint">{n}</div>)}
     {cheaper && <><Rule /><Sum what="The same without the cache" quiet>{priceSaid(bare, meta.estimate)}</Sum></>}
   </>;
@@ -280,7 +281,7 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
       {s.known && <>
         {/* a plan with no reference price keeps its line, without an amount (the review of 2026-11-25) */}
         {plans.length > 0 && <Sum what={plans.length === 1 ? onYour(plans[0]) : "On your plans"}>{s.paid.length && s.plan > 0 ? `${usd(s.plan)}, not billed` : "not billed"}</Sum>}
-        {s.paid.map(([who, n]) => <Sum key={who} what={`Paid to ${who}`}>{n === 0 && s.unknownCalls ? "not reported" : usd(n)}</Sum>)}
+        {s.paid.map(([who, n]) => <Sum key={who} what={`${n === 0 && !s.unknownCalls ? "Free on" : "Paid to"} ${who}`}>{n === 0 && s.unknownCalls ? "not reported" : usd(n)}</Sum>)}
         {!s.paid.length && <Sum what="Paid">$0</Sum>}
         {s.bare != null && s.bare > s.total * 1.005 && <><Rule /><Sum what="The same without the cache" quiet>{priceSaid(s.bare, s.about)}</Sum></>}
       </>}

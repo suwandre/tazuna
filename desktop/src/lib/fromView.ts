@@ -3,7 +3,7 @@ import { isFree } from "./route";
 import { rewritten, stripCd } from "./steps";
 import type { ModelChoice, View } from "./tazuna";
 import { planName } from "./usage";
-import { median, paidTo, pct1, usd, writing, type Call, type Message, type ToolStep, type Usage } from "./types";
+import { generated, median, paidTo, pct1, usd, writing, type Call, type Message, type ToolStep, type Usage } from "./types";
 
 /** Words before a later step that are an aside, not an answer: one short paragraph, no code block, table or list. */
 export const interim = (text: string) => { const t = text.trim(); return t.length <= 280 && !/\n\s*\n/.test(t) && !/^\s*(```|\||[-*+]\s|\d+[.)]\s|#)/m.test(t); };
@@ -100,7 +100,9 @@ export function stats(v: View, scope: "turn" | "all") {
   // a payee nobody named (a model on this machine, a gateway it cannot name): no word, as the receipt has none
   const payees = [...new Set(turns.map((b) => paidTo({ plan: b.plan, provider: b.provider ?? undefined, providers: b.providers })))];
   const how = noMoney ? "not billed" : cost == null || !said && !running.length ? undefined : planNow ? "at API prices, not\u00a0billed" : running.length ? "so far"
-    : plan.length === turns.length ? "at API prices, not\u00a0billed" : !plan.length ? (payees.every(Boolean) ? (payees.length === 1 ? `paid to ${payees[0]}` : "paid") : undefined)
+    : plan.length === turns.length ? "at API prices, not\u00a0billed" : !plan.length
+    // nothing to pay (a free model): "free on Mortera", not "paid to Mortera" under $0 (review 18)
+    ? (cost === 0 ? (payees.length === 1 && payees[0] ? `free on ${payees[0]}` : "free") : payees.every(Boolean) ? (payees.length === 1 ? `paid to ${payees[0]}` : "paid") : undefined)
     : `${planned > 0 ? `${usd(planned)} ` : ""}not\u00a0billed + ${usd(paid)} paid`;
   // the finished turns' own time (the receipt line's), and the running one's calls so far
   const secs = turns.reduce((a, b) => a + b.secs, 0) + (scope === "all" || open ? after : []).reduce((a, c) => a + (c.total_ms ?? 0) / 1000, 0);
@@ -517,6 +519,8 @@ export function demoView() {
     ["running, a call without its model", stats(sv("Tool", [...two, sc(2, 0, 2000, 200, 1000, 200, 3000, 0.3, { model: undefined, estimate: true })]), "turn"), [1, 2000, 2000, 100, 200, 200, null, true, null, 3, [[1, 1]], 1, 1]],
     ["running at list prices", stats(sv("Tool", [...two, sc(2, 0, 2000, 200, 1000, 200, 3000, 0.002, { estimate: true })]), "turn"), [1, 2000, 2000, 100, 200, 200, 0.002, true, "so far", 3, [[1, 1]], 1, 1]],
     ["paid to nobody named", stats(sv("Done", two, { ...vibe, plan: false, provider: null }), "turn"), [2, 2000, 900, 45, 400, 80, 0.05, false, null, 4, [[1, 2]], 2, 2]],
+    ["a free model: free, not paid to", stats(sv("Done", two, { ...vibe, plan: false, provider: "Mortera", run_cost: 0, cost: 0, price_m: [0, 0, 0] }), "turn"), [2, 2000, 900, 45, 400, 80, 0, false, "free on Mortera", 4, [[1, 2]], 2, 2]],
+    ["a free local model, nobody named", stats(sv("Done", two, { ...vibe, plan: false, provider: null, run_cost: 0, cost: 0, price_m: null }), "turn"), [2, 2000, 900, 45, 400, 80, 0, false, "free", 4, [[1, 2]], 2, 2]],
     ["a plan turn and a paid one", stats(sv("Done", [sc(0, 10, 0, 1, null, null, 100, 0.05), sc(2, 10, 0, 1, null, null, 100, 0.03)], vibe, { ...vibe, plan: false, provider: "SubRouter", run_cost: 0.03 }), "all"),
       [2, 20, 0, 0, 2, null, 0.1, false, "$0.05 not\u00a0billed + $0.03 paid", 8, [], 0, 2]],
   ];
@@ -589,7 +593,9 @@ export function askedInput(v: View | null): Record<string, unknown> | null | und
  * project; none of the running reply's where the folder is not a git repository (`git` false: the panel never lists them,
  * and "Changes 2" fell to 0 at the reply's end; so did a plan written to ~/.claude). */
 export function changedCount(v: View | null, folder: string | null, done: string[], git = true): number {
-  const files = new Set(done);
+  // the files edited, as the turn's card counts them: not what a build or test run wrote, unless that is all (review 18: the
+  // switch said 5 with three __pycache__ files beside a card of 2)
+  const made = done.filter((p) => !generated(p)), files = new Set(made.length ? made : done);
   const last = v ? v.blocks.map((b) => b.kind).lastIndexOf("done") : -1;
   for (const b of git && folder ? v?.blocks.slice(last + 1) ?? [] : []) {
     if (b.kind !== "tool" || b.running || b.error || b.declined || !/^(Edit|edit|Write|write|MultiEdit|multi_edit|NotebookEdit)$/.test(b.name.replace(/^mcp__\w+?__/, ""))) continue;

@@ -178,7 +178,8 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   model?: string;
   /** `first` is a name the user gave it (core 0.1.189 on): shown as it is */
   named?: boolean };
-export type Sessions = { dirs: { dir: string; list: SessionRow[] }[] };
+/** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group */
+export type Sessions = { dirs: { dir: string; list: SessionRow[] }[]; removed?: boolean };
 
 /** A row of the catalog. One that can be picked (`why_not` null) has every field; one that cannot is compact (core 0.1.196
  * on, ~3000 rows): its model, provider, price and why_not, its label and bench only when they say something, and `no_key`
@@ -381,7 +382,10 @@ export const core = {
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
   rename: (id: string, title: string) => to("op", { msg: { op: "rename", id, title } }),
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),
-  sessions: (dirs: string[]) => to("op", { msg: { op: "sessions", dirs } }),
+  /** a removed conversation listed again (Undo after Remove, Put back in the Removed group) */
+  unhide: (id: string) => to("op", { msg: { op: "hide", id, hidden: false } }),
+  /** the folders' conversations; `removed`: the ones taken off the lists instead (the answer says `removed` too) */
+  sessions: (dirs: string[], removed?: boolean) => to("op", { msg: removed ? { op: "sessions", dirs, removed } : { op: "sessions", dirs } }),
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),
   onSessions: (cb: (s: Sessions) => void) => on<Sessions>("sessions", cb),
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts

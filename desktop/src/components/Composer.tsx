@@ -126,7 +126,8 @@ export function completions(text: string, caret: number, c: Completions | null |
 // choice made on purpose. Six words at most each (design review 14)
 export const MODES: [string, string][] = [
   ["auto", "asks before risky commands"],
-  ["ask", "asks before every step"],
+  // what the core asks about in ask (engine.rs `asks`): reads run (review 17: "every step" promised more)
+  ["ask", "asks before commands, edits, web"],
   ["edits", "edits freely, asks for commands"],
   ["review", "a second model approves commands"],
   ["plan", "reads only, no edits"],
@@ -289,8 +290,10 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
         <div className="tz-pills @container flex items-center gap-1.5">
           <Slot name="composer.pills" props={{ composer: bag }} />
           <span className="flex-1" />
-          {busy && !ready
-            ? <button onClick={onStop} title="Stop (Esc)" className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas"><Square size={12} strokeWidth={2} fill="currentColor" /></button>
+          {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
+              focus stays in the box once it is gone (review 18: it fell to the page) */}
+          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label="Stop" title="Stop (Esc)" className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas"><Square size={12} strokeWidth={2} fill="currentColor" /></button>}
+          {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
             : <button onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
                 className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}

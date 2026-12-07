@@ -80,9 +80,11 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
           </span>
+          {/* undone, the counts are struck through and lose their colours: faded at 60% a green "+38" still read as applied
+              (review 18) */}
           {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
-            {f.added > 0 && <span className="text-[12px] font-medium tabular-nums text-ok">+{f.added}</span>}
-            {(f.removed ?? 0) > 0 && <span className="text-[12px] font-medium tabular-nums text-bad">−{f.removed}</span>}
+            {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
+            {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
           {/* undone: the files are as they were, so there is no diff to show */}
           <button disabled={!onDiff || change.undone} title={!onDiff ? "Diff — available in the desktop app" : undefined} onClick={() => onDiff?.(change.turn, f.path)} className={quietButton}>Diff</button>
@@ -226,7 +228,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
           too; before the fade it sat on a message's words, "public API s↓ame", design review 9) */}
       {away && (
         <div className="tz-col pointer-events-none absolute inset-x-0 bottom-1 z-[2] flex justify-center">
-          <button onClick={() => { stick.current = true; box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" }); }} title="Jump to the latest" aria-label="Jump to the latest"
+          <button onClick={() => { stick.current = true; box.current?.scrollTo({ top: box.current.scrollHeight, behavior: still() ? "auto" : "smooth" }); }} title="Jump to the latest" aria-label="Jump to the latest"
             className="tz-enter pointer-events-auto grid size-8 place-items-center rounded-full border border-line-strong bg-card text-ink-2 shadow-[var(--shadow-pop)]"><ArrowDown size={15} strokeWidth={1.75} /></button>
         </div>
       )}
@@ -256,7 +258,8 @@ export function workSummary(tools: ToolStep[]): string {
   // a step you declined did not happen: said apart ("declined 1"), not "ran 1 command" (real window, 2026-11-22)
   for (const t of tools) if (t.kind !== "thinking" && t.kind !== "said" && !t.declined && !t.waiting) n.set(t.verb, (n.get(t.verb) ?? 0) + 1);
   const declined = tools.filter((t) => t.declined).length;
-  const edits = (n.get("Edited") ?? 0) + (n.get("Wrote") ?? 0);
+  // each file once (review 18: three edits of two files read "edited 3 files" over a card of 2 files changed)
+  const edits = new Set(tools.filter((t) => (t.verb === "Edited" || t.verb === "Wrote") && t.kind !== "thinking" && t.kind !== "said" && !t.declined && !t.waiting).map((t) => t.target)).size;
   n.delete("Edited"); n.delete("Wrote");
   const parts: string[] = [];
   if (n.has("Read")) parts.push(`read ${plural(n.get("Read")!, "file")}`);
@@ -511,7 +514,7 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
         stopped turn with no answer as it does a failed one) */}
     {f && !f.text && <div className="mt-1 flex items-center gap-1.5 text-[12.5px] text-muted"><Square size={11} strokeWidth={2} className="fill-current text-warn" />Stopped
       {onRetry && index === lastReply && !busy && <span className="ml-1.5 flex items-center gap-1">
-        <button onClick={onRetry} title="Run this turn again" className={textAction}>Retry</button>
+        <button onClick={onRetry} title={m.prose.some((p) => p.trim()) ? "Ask again: a new reply takes this part's place" : "Run this turn again"} className={textAction}>Retry</button>
         {onChooseModel && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}</span>}</div>}
     {f && f.text && (
       <div role="alert" className="mt-1 rounded-lg border border-bad/35 bg-bad/[0.06] px-3.5 py-2.5 text-[13px]">

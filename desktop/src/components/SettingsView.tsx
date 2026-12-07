@@ -42,6 +42,11 @@ export function keySaid(text: string): string {
   }).filter(Boolean).join(". ") + ".";
 }
 
+/** A key that is in the environment tazuna started with and not saved: the core says "key in this terminal only", the
+ * terminal's words; the window has no terminal (review 18) */
+const ENV_ONLY = "key in this terminal only";
+const keyState = (k: string) => (k === ENV_ONLY ? "key from the environment only, not saved" : k);
+
 export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat }: { onClose: () => void;
   /** opened from a plain chat: what is a project's alone (the command after each turn) says so, with no home-folder command */
   chat?: boolean;
@@ -222,7 +227,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
     <Row key={p.name} title={p.name} below={usageOf(p) && <UsageLine u={usageOf(p)!} learned={learned[p.name]} track={track} allow={allow} check={check} refreshLearned={learn}
       busy={{ track: !!pending(p.name, "track"), check: !!pending(p.name, "check"), save: !!pending(p.name, "save") }}
       note={usageNote?.provider === p.name ? usageNote : null} say={(text, bad) => setUsageNote({ provider: p.name, text, bad })} />} note={<>{/* one line: with the key field open, "managed key (tazuna subrouter --manage)" broke inside "--manage" */}
-      <span title={p.key || p.host} className={`block truncate ${p.plan_off || p.unsure ? "text-warn" : p.key ? "text-ok" : "font-mono text-[11.5px] text-faint"}`}>{p.key ? capital(p.key) : p.host}</span>
+      <span title={p.key === ENV_ONLY ? "Set in the environment tazuna started with: Save it keeps it for every start" : p.key || p.host}
+        className={`block truncate ${p.plan_off || p.unsure ? "text-warn" : p.key ? "text-ok" : "font-mono text-[11.5px] text-faint"}`}>{p.key ? capital(keyState(p.key)) : p.host}</span>
       {/* its terms, quiet; in the warning colour only where the account may be at risk or it may refuse tazuna */}
       {p.note && <span className={`block ${p.warn ? "text-warn" : "text-faint"}`}>{p.note}</span>}
       {/* a key the core cannot price for sure (Mistral's MISTRAL_API_KEY from the environment) */}
@@ -270,6 +276,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
             <button onClick={() => save("Mistral Vibe", "")} data-key-for={p.name} className={button}>Yes</button>
             <button onClick={() => { core.removeKey("Mistral Vibe").catch(() => {}); refresh(); }} className={button}>Remove it</button>
           </>}
+          {/* nothing typed saves the key the environment has (core: a login with no key and the key only there) */}
+          {p.key === ENV_ONLY && <button onClick={() => save(p.name, "")} title="Keep this key for every start, readable by you only" className={button}>Save it</button>}
           <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? "Replace key" : "Add key"}</button>
         </>}
         <button onClick={() => core.openKeyPage(p.page)} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="rounded p-1 text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
