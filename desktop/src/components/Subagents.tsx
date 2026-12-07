@@ -54,7 +54,7 @@ export function Avatar({ s, size = 20, z }: { s: Sub; size?: number; z?: number 
   const run = s.status === "running";
   return (
     <span role="img" aria-label={`${s.title}: ${said(s)}`} title={`${s.title}: ${said(s)}`} className={`tz-av ${s.status} ${run ? "tz-mark-write" : ""}`} style={{ ["--s" as string]: `${size}px`, zIndex: z }}>
-      <svg viewBox="1.5 1.5 13 13" fill="currentColor" aria-hidden="true"><g>{run && <g className="tz-mark-guide">{strokes}</g>}<g className="tz-mark-strokes">{strokes}</g></g></svg>
+      <svg viewBox="1.5 1.5 13 13" fill="currentColor" aria-hidden="true"><g transform="translate(0.5 0)">{run && <g className="tz-mark-guide">{strokes}</g>}<g className="tz-mark-strokes">{strokes}</g></g></svg>
       {!run && <i aria-hidden="true" className={`tz-av-badge ${s.status}`}>{s.status === "done" ? <Check strokeWidth={3.2} /> : s.status === "failed" ? <X strokeWidth={3.2} /> : <i className="tz-av-sq" />}</i>}
     </span>
   );

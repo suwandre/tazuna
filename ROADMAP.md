@@ -310,9 +310,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
-- 2026-12-06: design review 16 (out/review-16), applied at the user's go-ahead. Three reversals of earlier picks, each
-  easy to take back: the mark's vertical stroke crosses the horizontals as in 手 (Stroke Order, 2026-11-25, set it beside
-  them, and at sidebar size it read as "≡ ]"; the app icon follows); the work panel leads with Changes and Checks, the
+- 2026-12-07: the Stroke Order mark is back as drawn on 2026-11-25 (the user: the crossed 手 of 0.1.174 is not tazuna's
+  mark). Only the Windows and Linux icon changes: the same glyph, filling its canvas. The mark is the user's, not a review's.
+- 2026-12-06: design review 16 (out/review-16), applied at the user's go-ahead. Two reversals of earlier picks, each
+  easy to take back (a third, crossing the mark's strokes, was taken back on 12-07): the work panel leads with Changes and Checks, the
   numbers under them (they led since 2026-11-25, v11.html: the panel is opened to see the work); your message's field block
   gets a 2 px accent edge (DESIGN.md had it plain; the terminal's ▎ marked the turn better). Provider logos wait for assets.
 - 2026-12-03: four more models against the rivals (Opus judge, 12 tasks): Mistral Small level with pi (2.79 vs 2.83, above

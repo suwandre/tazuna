@@ -850,7 +850,7 @@ narrow column (the side chat's broke inside "3.4k in"); a first call has no "(0%
 reads "Told the model you undid its last turn (1 file back)". Rows with the same title in the sidebar say their model or
 length; the row buttons carry labels for screen readers; the focus comes back to the box after a model is picked and
 after Set up closes. Then the items the review left for the user's call, at their go-ahead: the mark's vertical crosses
-the horizontals as in 手 (it read as "≡ ]"; the app icon too); the work panel leads with Changes and Checks; your message
+the horizontals as in 手 (taken back in 0.1.175); the work panel leads with Changes and Checks; your message
 has an accent edge; a dialog frosts the window behind it in paper; Settings' fields are white; Find in a conversation
 (⌘F, Edit › Find…: matches marked, Enter for the next); a hex colour in inline code shows its swatch; a project's start
 page offers Run the tests, Explain this project, Review my changes; About links the release notes; the work panel says
@@ -859,6 +859,10 @@ Low … Max Fast" in that order (ten rows read "Opus 5.5"), a provider named in 
 OmniRoute's Devin CLI rows and the 300 shown ended before Devin's own), and SWE and MiMo are spelt so. The Windows and
 Linux icon fills its canvas (app-icon-full.svg; it was the macOS one, on Apple's grid with a margin and a shadow, and
 looked small on a Windows taskbar); scripts/icons.sh makes the icons from both sources.
+
+0.1.175: the mark is the Stroke Order one again (0.1.174 crossed its strokes, which the user did not want): in the
+sidebar, the subagent avatars and the macOS icon. The Windows and Linux icon keeps 0.1.174's fix, filling its canvas, now
+with the original glyph.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
 restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
