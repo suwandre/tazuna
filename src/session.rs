@@ -2288,15 +2288,18 @@ impl Session {
 
     /// The last message and its block, when its turn ended without an answer (an error, a stop): what Retry sends again.
     /// The answer is the text after the turn's last step; text before it ("I'll check the config.", then a 529) is not one.
+    /// A turn you stopped has none, whatever it wrote before the stop: its Retry asks again in place of the part (review 17:
+    /// stopped one sentence in, Retry said there was nothing to retry and the button stayed).
     #[inline(never)]
     pub fn retryable(&self) -> Option<(usize, String)> {
         let p = self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(_)))?;
         let after = &self.blocks[p + 1..];
         let failed = after.iter().any(|b| matches!(b, Block::Done(d) if !d.ok));
+        let stopped = after.iter().any(|b| matches!(b, Block::Done(d) if d.stopped));
         let from = after.iter().rposition(|b| matches!(b, Block::Tool(_))).map_or(p + 1, |t| p + 2 + t);
         let answered = (from..self.blocks.len()).any(|i| matches!(&self.blocks[i], Block::Text { text, .. } if !text.trim().is_empty() && !self.hidden(i)));
         let Block::Prompt(text) = &self.blocks[p] else { return None };
-        (failed && !answered).then(|| (p, text.clone()))
+        (failed && (stopped || !answered)).then(|| (p, text.clone()))
     }
 
     /// The block of the call the oldest permission question is about: the open call with the question's tool and input,
@@ -3322,6 +3325,13 @@ mod tests {
         s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1", "content": "x"}]}}), 72.0);
         s.apply(&json!({"type": "result", "subtype": "error", "is_error": true, "result": "API Error: 529 overloaded", "total_cost_usd": 0.02}), 73.0);
         assert_eq!(s.retryable().map(|r| r.1), Some("check the config".to_string()));
+        // a reply you stopped one sentence in: its part is no answer, Retry asks again (review 17: "nothing to retry")
+        let mut part = Session::new("", "high");
+        part.apply(&json!({"type": "harness_user", "text": "explain the backoff"}), 0.0);
+        part.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "The backoff starts at"}]}}), 1.0);
+        part.apply(&json!({"type": "harness_interrupt"}), 2.0);
+        part.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "total_cost_usd": 0}), 3.0);
+        assert_eq!(part.retryable().map(|r| r.1), Some("explain the backoff".to_string()));
         // a switch after it: its line stays, and the new reply comes under it
         s.apply(&json!({"type": "harness_switch", "model": "mock-coder-7b", "effort": "", "text": "model: Mock Coder 7B: the conversation continues on Mock Coder 7B"}), 74.0);
         s.apply(&json!({"type": "harness_retry"}), 75.0);

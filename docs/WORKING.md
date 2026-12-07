@@ -13,6 +13,10 @@ work.
   (`acme/app`, `T-123`). Company bench material stays in the gitignored `bench/company/` and on the bench VM.
 - Two machines on one repo: `git pull --rebase` before starting, small commits, never force-push `main`. If both work at
   once, one of them works on a branch.
+- Versions (since 0.2.0, ROADMAP decision log 2026-12-07): bump the minor when an update changes what runs without asking,
+  what can be spent, what goes to a provider by default, a file format older versions can't read, or what a command,
+  setting or gesture means; the patch otherwise. Core and desktop share the minor. A minor's notes start with "What
+  changes for you".
 
 ## Money
 

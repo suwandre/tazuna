@@ -310,6 +310,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-07: versions say what changed for you (the user, after 266 core and 175 desktop patch releases, several of which
+  changed what asks, what is spent or what is sent). Until 1.0: the **minor** goes up when an update changes what runs
+  without asking, what can be spent, what goes to a provider by default, a file format an older version cannot read, or
+  what a command, setting or gesture means; the **patch** for everything else. Core and desktop share the minor (both
+  0.2.x), their patches apart; a minor's notes lead with "What changes for you". 0.2.0 is the first: the sidebar's ×,
+  Retry after a stop, and the thinking sent back to Qwen Cloud all change. Review 19's fixes and review 18's rest, from
+  this session alone (the other session's unfinished receipt work is stashed, not shipped: refs/backup/pre-0.2.0).
 - 2026-12-07: the Stroke Order mark is back as drawn on 2026-11-25 (the user: the crossed 手 of 0.1.174 is not tazuna's
   mark). Only the Windows and Linux icon changes: the same glyph, filling its canvas. The mark is the user's, not a review's.
 - 2026-12-06: design review 16 (out/review-16), applied at the user's go-ahead. Two reversals of earlier picks, each

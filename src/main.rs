@@ -1956,7 +1956,10 @@ fn app_server(a: &Args) -> Result<()> {
                                 None => vec![cwd.clone()],
                             };
                             let folders: Vec<_> = dirs.iter().map(|d| session_folder(d)).collect();
-                            let lists = sessions_by_folder(&base, &folders);
+                            // `removed`: the ones taken off the lists, for the window's Removed group (review 18: a removed
+                            // conversation could not be put back); the reply says which list it is
+                            let removed = cmd["removed"] == true;
+                            let lists = sessions_by_folder(&base, &folders, removed);
                             let found: Vec<serde_json::Value> = dirs.iter().zip(&folders).map(|(d, folder)| json!({"dir": d, "list": lists[folder.as_path()].iter().take(30).map(|e| json!({
                                 "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
                                 // its latest run's model: the desktop's sidebar marks each conversation with its provider
@@ -1964,7 +1967,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 "named": e.named,
                             })).collect::<Vec<_>>()})).collect();
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", json!({"type": "sessions", "dirs": found}));
+                            let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found}) });
                             let _ = o.flush();
                         }
                         // the usage page: the run log since the window's `since`, one compact row per run (the window groups them)
@@ -1978,7 +1981,8 @@ fn app_server(a: &Args) -> Result<()> {
                             let (field, value) = if cmd["op"] == "rename" {
                                 ("title", json!(cmd["title"].as_str().unwrap_or_default().trim().chars().take(120).collect::<String>()))
                             } else {
-                                ("hidden", json!(true))
+                                // `hidden: false` takes it back (the window's Undo after Remove, review 18)
+                                ("hidden", json!(cmd["hidden"].as_bool().unwrap_or(true)))
                             };
                             if id.is_empty() || id.contains(['/', '\\']) {
                                 info(&mut s, "no such conversation".into());
@@ -2252,7 +2256,9 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                         }
                         // not over the window's own pick, saved or new
-                        Some("tazuna_signed_out") if !picked => if let Some((t, e)) = signed_out_start(&mut live, &s, a) {
+                        // with a model picked it is said nowhere: as `if !picked` on the arm it fell to "Unknown command"
+                        // below, a notice card in every new conversation (review 18)
+                        Some("tazuna_signed_out") => if !picked && let Some((t, e)) = signed_out_start(&mut live, &s, a) {
                             s.apply(&e, t);
                         },
                         // the model picker: the catalog as the terminal's /model shows it, answered as a `models` line
@@ -3644,11 +3650,12 @@ fn session_folder(path: &Path) -> PathBuf {
 
 fn sessions_of(base: &Path, cwd: &Path) -> Vec<Earlier> {
     let folders = [session_folder(cwd)];
-    sessions_by_folder(base, &folders).remove(folders[0].as_path()).unwrap_or_default()
+    sessions_by_folder(base, &folders, false).remove(folders[0].as_path()).unwrap_or_default()
 }
 
-/// Each requested canonical folder's sessions, latest used first, from one pass over the shared run log.
-fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf]) -> HashMap<&'a Path, Vec<Earlier>> {
+/// Each requested canonical folder's sessions, latest used first, from one pass over the shared run log; `removed`: the
+/// ones taken off the lists instead (the window's Removed group, to put one back).
+fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) -> HashMap<&'a Path, Vec<Earlier>> {
     let mut lists: HashMap<_, SessionList> = folders.iter().map(|d| (d.as_path(), SessionList::default())).collect();
     if lists.is_empty() {
         return HashMap::new();
@@ -3663,7 +3670,7 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf]) -> HashMap<&'a Pa
         }
     }
     let names = conversation_names(base);
-    lists.into_iter().map(|(d, list)| (d, list.finish(&names))).collect()
+    lists.into_iter().map(|(d, list)| (d, list.finish(&names, removed))).collect()
 }
 
 #[derive(Default)]
@@ -3699,7 +3706,7 @@ impl SessionList {
         }
     }
 
-    fn finish(self, names: &serde_json::Value) -> Vec<Earlier> {
+    fn finish(self, names: &serde_json::Value, removed: bool) -> Vec<Earlier> {
         let Self { mut out, last_line, continues } = self;
         // a session that continues another takes it in: its title, its messages, its recordings first (in order of first use,
         // so a chain's first session is taken in before its next); the earlier one leaves the list. A model switch split one
@@ -3722,7 +3729,7 @@ impl SessionList {
         both.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         // names given and conversations taken off the list (the desktop app's rename and remove; the recordings stay); a name
         // given to the session it continues holds
-        both.into_iter().map(|(_, e)| e).filter(|e| names[&e.id]["hidden"] != true).map(|mut e| {
+        both.into_iter().map(|(_, e)| e).filter(|e| (names[&e.id]["hidden"] == true) == removed).map(|mut e| {
             if let Some(t) = e.ids.iter().rev().find_map(|id| names[id]["title"].as_str()) {
                 e.first = t.to_string();
                 e.named = true;
@@ -4287,8 +4294,11 @@ fn run_live(
     let mut task_rows: Vec<(ratatui::layout::Rect, usize)> = vec![];
     // /rewind: the picker's selected message, while it is open
     let mut rewind_sel: Option<usize> = None;
-    // /resume: this repo's sessions and the selected one, while the picker is open
+    // /resume: this repo's sessions and the selected one, while the picker is open; a new name being typed for it (r); the
+    // ones removed (d) while it is open, with where they stood, for u
     let mut resume_pick: Option<(Vec<Earlier>, usize)> = None;
+    let mut resume_name: Option<String> = None;
+    let mut resume_gone: Vec<(usize, Earlier)> = vec![];
     // what /login and /model last drew from: their rows are built again only when it changes (each frame, some 3,000 rows
     // and 70 providers kept a core ~45% busy while /model was open, review 11)
     let mut login_drawn: Option<(usize, Option<String>, bool, String)> = None;
@@ -4407,7 +4417,7 @@ fn run_live(
         }
         v.tasks = (tasks_open && viewing.is_none()).then(|| ui::TasksPanel { selected: task_sel, rows: live.bg.iter().map(row).collect() });
         v.vim = if !vim { "" } else if normal { "NORMAL" } else { "INSERT" };
-        v.sessions = resume_pick.as_ref().map(|(l, i)| ui::SessionsPanel { rows: l.iter().map(Earlier::row).collect(), selected: *i });
+        v.sessions = resume_pick.as_ref().map(|(l, i)| ui::SessionsPanel { rows: l.iter().map(Earlier::row).collect(), selected: *i, rename: resume_name.clone(), gone: resume_gone.len() });
         v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
         let login_now = login.as_ref().map(|lp| (lp.sel, lp.form.clone(), lp.opened, lp.filter.clone()));
         if login_now != login_drawn {
@@ -5055,11 +5065,32 @@ fn run_live(
         }
         // the /resume picker owns the keyboard while open
         if let (Some((list, i)), false) = (resume_pick.as_mut(), stop_key) {
+            // a new name being typed (r): the keys are its letters until enter or esc
+            if let Some(name) = resume_name.as_mut() {
+                match key.code {
+                    KeyCode::Enter => {
+                        let name: String = resume_name.take().unwrap_or_default().trim().chars().take(120).collect();
+                        if let Some(e) = list.get_mut(*i).filter(|_| !name.is_empty()) {
+                            match labels::dir().and_then(|b| name_conversation(&b, &e.id, "title", json!(name))) {
+                                Ok(()) => (e.first, e.named) = (name, true),
+                                Err(err) => v.toast = Some((format!("not renamed: {err:#}"), Instant::now())),
+                            }
+                        }
+                    }
+                    KeyCode::Esc => resume_name = None,
+                    KeyCode::Backspace => _ = name.pop(),
+                    KeyCode::Char('u') if ctrl => name.clear(),
+                    KeyCode::Char(c) if !ctrl && !alt => name.push(c),
+                    _ => {}
+                }
+                continue;
+            }
             match key.code {
                 KeyCode::Up => *i = i.saturating_sub(1),
                 KeyCode::Down => *i = (*i + 1).min(list.len().saturating_sub(1)),
                 KeyCode::Enter => {
                     let (list, i) = resume_pick.take().expect("open");
+                    resume_gone.clear();
                     if let Some(e) = list.get(i) {
                         new_conversation(live, &mut s, &mut v, Some(e));
                                 git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
@@ -5067,7 +5098,43 @@ fn run_live(
                         ctx_hint = 0;
                     }
                 }
-                KeyCode::Esc => resume_pick = None,
+                // rename and remove, as the window's sidebar does (review 18); the name the user gave it to start from
+                KeyCode::Char('r') if !ctrl && *i < list.len() => resume_name = Some(if list[*i].named { list[*i].first.clone() } else { String::new() }),
+                // off the lists, its recording kept; u puts it back while the list is open
+                KeyCode::Char('d') | KeyCode::Delete if !ctrl && *i < list.len() => {
+                    let e = list.remove(*i);
+                    match labels::dir().and_then(|b| name_conversation(&b, &e.id, "hidden", json!(true))) {
+                        Ok(()) => {
+                            v.toast = Some((format!("removed “{}”", session::shown(e.first.lines().next().unwrap_or_default(), 40)), Instant::now()));
+                            resume_gone.push((*i, e));
+                        }
+                        Err(err) => {
+                            v.toast = Some((format!("not removed: {err:#}"), Instant::now()));
+                            list.insert(*i, e);
+                        }
+                    }
+                    *i = (*i).min(list.len().saturating_sub(1));
+                }
+                KeyCode::Char('u') if !ctrl && !resume_gone.is_empty() => {
+                    let (at, e) = resume_gone.pop().expect("one removed");
+                    match labels::dir().and_then(|b| name_conversation(&b, &e.id, "hidden", json!(false))) {
+                        Ok(()) => {
+                            // the note says so, not "removed" still beside the row back in the list
+                            v.toast = Some((format!("put back “{}”", session::shown(e.first.lines().next().unwrap_or_default(), 40)), Instant::now()));
+                            let at = at.min(list.len());
+                            list.insert(at, e);
+                            *i = at;
+                        }
+                        Err(err) => {
+                            v.toast = Some((format!("not put back: {err:#}"), Instant::now()));
+                            resume_gone.push((at, e));
+                        }
+                    }
+                }
+                KeyCode::Esc => {
+                    resume_pick = None;
+                    resume_gone.clear();
+                }
                 _ => {}
             }
             continue;
@@ -5800,7 +5867,7 @@ fn run_live(
                 if text == "/resume" || text.starts_with("/resume ") {
                     let list = sessions_of(&labels::dir()?, &std::env::current_dir()?);
                     match text["/resume".len()..].trim() {
-                        "" => resume_pick = Some((list, 0)),
+                        "" => (resume_pick, resume_name, resume_gone) = (Some((list, 0)), None, vec![]),
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
@@ -7870,10 +7937,19 @@ not json"#;
         name_conversation(&base, "a1", "title", json!("Named A")).unwrap();
         name_conversation(&base, "b2", "hidden", json!(true)).unwrap();
         let folders: Vec<_> = [b, a, alias, base.join("missing")].iter().map(|d| session_folder(d)).collect();
-        let lists = sessions_by_folder(&base, &folders);
+        let lists = sessions_by_folder(&base, &folders, false);
         let rows: Vec<Vec<(&str, &str, usize)>> = folders.iter().map(|d| lists[d.as_path()].iter()
             .map(|e| (e.id.as_str(), e.first.as_str(), e.messages)).collect()).collect();
         assert_eq!(rows, [vec![("b1", "B", 1)], vec![("a2", "Named A", 2)], vec![("a2", "Named A", 2)], vec![]]);
+        // the removed ones, for the Removed group: that one alone
+        let gone = sessions_by_folder(&base, &folders, true);
+        assert_eq!(gone[folders[0].as_path()].iter().map(|e| (e.id.as_str(), e.first.as_str())).collect::<Vec<_>>(), [("b2", "Hidden")]);
+        assert!(gone[folders[1].as_path()].is_empty());
+        // taken back (Undo after Remove, or put back from Removed): listed again, and no longer among the removed
+        name_conversation(&base, "b2", "hidden", json!(false)).unwrap();
+        let lists = sessions_by_folder(&base, &folders[..1], false);
+        assert_eq!(lists[folders[0].as_path()].iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["b2", "b1"]);
+        assert!(sessions_by_folder(&base, &folders[..1], true)[folders[0].as_path()].is_empty());
         std::fs::remove_dir_all(&base).ok();
     }
 

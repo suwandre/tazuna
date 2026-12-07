@@ -16,6 +16,47 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.2.0 (2026-12-07): Qwen keeps its thinking apart, Retry after a stop, remove and rename in /resume
+
+The first minor release: from now on the minor goes up when an update changes what runs without asking, what can be
+spent, what goes to a provider by default, a file format older versions can't read, or what a command, setting or gesture
+means (ROADMAP decision log, 2026-12-07). The desktop app is 0.2.0 too, with this core.
+
+**What changes for you**
+
+- **Qwen Cloud gets its earlier thinking back in its own field**, `reasoning_content`, never inside the reply text, whatever
+  the reasoning check or your setting says (Qwen: "Do not concatenate it into content"). As text, Qwen4 Max on the Token
+  Plan stopped using its thinking field at call 20 of 37 and wrote its deliberation as the reply, 14 calls in a row, up to
+  12,500 characters each. Subagents follow the same rule. A conversation already under way picks it up on its next call,
+  which misses Qwen's cache that once. Not tested against Qwen itself (the Token Plan allows interactive use only).
+- **Retry after you stop a reply part-way asks again**: Retry said there was nothing to retry once any text had arrived,
+  and its button stayed (session.rs `retryable`).
+- **`/resume`: `d` removes a conversation from the lists** (its recording stays; `u` puts it back while the list is open)
+  **and `r` renames it**, as the desktop's sidebar does. The line about the list wraps (it was cut at 100 columns).
+- No "Unknown command: {"type":"tazuna_signed_out"}" notice in every new conversation when Claude is signed out and a model
+  was picked: the arm's `if !picked` guard fell through to the catch-all.
+
+**Also**
+
+- The window's Remove can be undone and a removed conversation put back: `hide` takes `hidden: false`, and `sessions` with
+  `removed: true` lists the removed ones (its answer says `removed`).
+- While a provider holds a call with no output, zen says "esc stops" beside it, and at narrow widths just "no output yet"
+  (at 80 columns "provider still processing (no output yet)" stood alone, the way out unsaid).
+- The light theme's warning colour is the desktop's (#8c5811): 4.5:1 or more on the paper, where it was 4.05:1.
+
+No prompt or tool change on the Claude path; on Qwen Cloud the same thinking goes back, in the field instead of the text,
+so its tokens should stay about the same (not measured: see above). Tier 0 against 0.1.270 built from the same tree (the
+Haiku probe skipped, as for 0.1.270):
+
+| | 0.1.270 | 0.2.0 |
+|---|---|---|
+| binary | 7,487,968 B | 7,504,496 B (+17 KB) |
+| replay render | 8 ms | 8 ms |
+| startup | 7.2 ms | 7.0 ms (noise) |
+| UI CPU while animating | 1.86% | 1.92% (noise: 1.82-2.05 vs 1.85-2.13) |
+| UI memory | 8.0 MB | 7.9 MB |
+| tool server memory | 2.3 MB | 2.3 MB |
+
 ## 0.1.270 (2026-12-06): design review 16's fixes in the core and the terminal
 
 From design review 16 (out/review-16/REVIEW.md: both apps tested as a new user on free Mortera models):

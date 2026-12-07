@@ -48,9 +48,10 @@ const DARK: Theme = Theme {
     bg: hex(0x171613), canvas: hex(0x171613), surface: hex(0x211f1b), field: hex(0x2a2823), border: hex(0x3a3731), text: hex(0xece8df), ink2: hex(0xd2cdc2),
     dim: hex(0xafaa9e), faint: hex(0x9a958d), accent: hex(0x8f9bf0), warn: hex(0xe0b46a), err: hex(0xe08b7f), ok: hex(0x7cc08f),
 };
+// (the light warning is the desktop's own: 0xa76a14 was 4.05:1 on the paper, under AA's 4.5 for text, review 17)
 const LIGHT: Theme = Theme {
     bg: hex(0xf6f4ef), canvas: hex(0xf6f4ef), surface: hex(0xfffefb), field: hex(0xefebe3), border: hex(0xd8d2c5), text: hex(0x23221e), ink2: hex(0x3f3c35),
-    dim: hex(0x5b574f), faint: hex(0x625e56), accent: hex(0x3d4aa8), warn: hex(0xa76a14), err: hex(0xb4473a), ok: hex(0x3b7d4f),
+    dim: hex(0x5b574f), faint: hex(0x625e56), accent: hex(0x3d4aa8), warn: hex(0x8c5811), err: hex(0xb4473a), ok: hex(0x3b7d4f),
 };
 
 /// The light palette (`--theme light`, or a light terminal), and a terminal that does not say it takes 24-bit colour: set
@@ -455,9 +456,14 @@ pub struct LoginForm {
 }
 
 /// `/resume`: this repo's earlier sessions, newest first ("8m ago · 2 messages · fix the login"), and the one selected.
+#[derive(Default)]
 pub struct SessionsPanel {
     pub rows: Vec<String>,
     pub selected: usize,
+    /// a new name being typed for the selected one (r)
+    pub rename: Option<String>,
+    /// how many were removed (d) while it is open: u puts the last one back
+    pub gone: usize,
 }
 
 pub struct RewindPanel {
@@ -1195,19 +1201,40 @@ pub fn files_n(n: usize) -> String {
 
 fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
     // "conversation" and "folder", as /keys and the window say them (it said "session" and "repo", design review 11)
-    let area = overlay_area(band, p.rows.len().max(1) + 2, false);
+    // the line about the list wraps: at 100 columns it was cut at "on the model it last r…" (review 18)
+    let about = wrap_words("This folder's conversations, newest first; each opens where it ended, on the model it last ran on.", (band.width as usize).saturating_sub(3).max(10));
+    let area = overlay_area(band, p.rows.len().max(1) + about.len() + 1, false);
     let count = if p.rows.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
-    let inner = overlay(f, th, area, "resume a conversation", &count, if p.rows.is_empty() { "esc closes" } else { "↑↓ move · enter opens · esc closes" });
-    let room = inner.height.saturating_sub(2) as usize;
+    // remove and rename where the window has them (review 18: the list could only open one); a removal can be taken back
+    // while the list is open, so u comes right after the way in
+    let keys = match (&p.rename, p.rows.is_empty(), p.gone > 0) {
+        (Some(_), ..) => "enter saves the name · esc keeps the old one",
+        (None, true, true) => "u puts it back · esc closes",
+        (None, true, false) => "esc closes",
+        (None, false, true) => "↑↓ move · enter opens · u puts it back · r renames · d removes · esc closes",
+        (None, false, false) => "↑↓ move · enter opens · r renames · d removes · esc closes",
+    };
+    let inner = overlay(f, th, area, "resume a conversation", &count, keys);
+    let room = inner.height.saturating_sub(about.len() as u16 + 1) as usize;
     let first = p.selected.saturating_sub(room.saturating_sub(1));
-    let mut lines: Vec<Line<'static>> = vec![Line::from(Span::styled(ellipsis(" This folder's conversations, newest first; each opens where it ended, on the model it last ran on.", inner.width as usize), st(th.faint))), Line::from("")];
+    let mut lines: Vec<Line<'static>> = about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
+    lines.push(Line::from(""));
     if p.rows.is_empty() {
         lines.push(Line::from(Span::styled(" no earlier conversation in this folder", st(th.faint))));
     }
     for (i, row) in p.rows.iter().enumerate().skip(first).take(room) {
         let (mark, style) = if i == p.selected { ("›", picked(th)) } else { (" ", st(th.text)) };
+        // the selected one's new name as it is typed, its end in view
+        let row = match &p.rename {
+            Some(name) if i == p.selected => {
+                let w = (inner.width as usize).saturating_sub(12);
+                let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
+                format!("new name: {tail}▏")
+            }
+            _ => plain(row).replace('\n', " ⏎ "),
+        };
         // a row past the edge ends in "…"; the selected one is filled to the frame
-        let text = ellipsis(&format!("{mark} {}", plain(row).replace('\n', " ⏎ ")), inner.width as usize);
+        let text = ellipsis(&format!("{mark} {row}"), inner.width as usize);
         lines.push(Line::from(Span::styled(format!("{text:<w$}", w = if i == p.selected { inner.width as usize } else { 0 }), style)));
     }
     f.render_widget(Paragraph::new(lines), inner);
@@ -4743,12 +4770,25 @@ mod tests {
     fn the_session_picker_lists_and_marks_the_selected_one() {
         let s = Session::new("", "medium");
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
-        v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1 });
+        v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1, ..Default::default() });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
-        term.draw(|f| { draw(f, &s, &v); }).unwrap();
-        let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let screen = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, v: &View| -> String {
+            term.draw(|f| { draw(f, &s, v); }).unwrap();
+            let b = term.backend().buffer();
+            (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
+        };
+        let text = screen(&mut term, &v);
         assert!(text.contains("┌ resume a conversation ─") && text.contains(" 2/2 ─┐") && text.contains("  8m ago   2 messages   review PR 1370") && text.contains("› 2h ago   5 messages   fix the login")
-            && text.contains("↑↓ move   enter opens   esc closes"), "{text}");
+            && text.contains("↑↓ move   enter opens   r renames   d removes   esc closes"), "{text}");
+        // the line about the list wraps where it is cut otherwise (review 18: "…on the model it last r…" at 100 columns)
+        assert!(text.contains("│ last ran on.") && !text.contains("last r…"), "{text}");
+        // a removal, then: u is offered right after the way in
+        v.sessions.as_mut().unwrap().gone = 1;
+        assert!(screen(&mut term, &v).contains("↑↓ move   enter opens   u puts it back   r renames"), "{}", screen(&mut term, &v));
+        // a new name being typed: in the selected row, with its own keys
+        v.sessions.as_mut().unwrap().rename = Some("Login fix".into());
+        let text = screen(&mut term, &v);
+        assert!(text.contains("› new name: Login fix▏") && text.contains("enter saves the name   esc keeps the old one") && text.contains("  8m ago"), "{text}");
     }
 
     #[test]
@@ -5115,6 +5155,20 @@ mod tests {
         assert!(screen.contains("working   esc clears the draft") && !screen.contains("esc stops"), "{screen}");
         v.vim = "INSERT";
         assert!(!render(&w, &v).contains("esc stops") && !render(&w, &v).contains("esc clears"), "vim's esc changes mode");
+        // a provider holding the call with no output yet: the way out is said too, and at 80 columns the words make room
+        // for it (review 17: "provider still processing (no output yet)" stood alone, no "esc stops")
+        (v.vim, v.input, v.cursor) = ("", String::new(), 0);
+        let mut held = Session::new("", "medium");
+        on(&mut held, serde_json::json!({"type": "harness_user", "text": "go"}), 1_000.0);
+        held.activity = Activity::Waiting;
+        on(&mut held, serde_json::json!({"type": "system", "subtype": "call_waiting", "message": "waiting for Mortera"}), 2_000.0);
+        let screen = render(&held, &v);
+        assert!(screen.contains("provider still processing (no output yet)   esc stops"), "{screen}");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| { draw(f, &held, &v); }).unwrap();
+        let buf = term.backend().buffer().clone();
+        let screen: String = (0..buf.area.height).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+        assert!(screen.contains("no output yet   esc stops") && !screen.contains("provider still processing"), "{screen}");
     }
 
     /// The review of design review 11's fixes: the question pinned to the wrong one of two calls, a plan's call as raw

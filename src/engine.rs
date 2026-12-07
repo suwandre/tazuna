@@ -1084,13 +1084,26 @@ fn reasoning_back(url: &str, model: &str) -> bool {
         // six-task A/B judged +1.00 (Sol) and +1.34 (Opus), all tests passing 6/12 against 4/10, no timeouts against 2,
         // 94 calls a run against 140, 6% cheaper. A model without reasoning sends nothing extra (mistral_blocks)
         || host(url) == "api.mistral.ai"
+        || field_wanted(url)
 }
 
-/// Whether the model's earlier reasoning goes back on this route and reaches the model: Mistral's API alone so far
-/// (`mistral_blocks`; on SubRouter only some upstreams pass it on), and wherever it goes back as text instead
-/// (`AsText`: the setting, or the route's verdict as the session starts). The own loop's plan rule says so there (live.rs).
+/// Qwen Cloud asks for the earlier reasoning in each assistant message's `reasoning_content`: "Do not concatenate it into
+/// content", and with tools "Omitting it degrades accuracy" (docs.qwencloud.com, Thinking; qwen4-max preserves it by
+/// default). The field reaches the model there (the probe said "keeps" for qwen4-max and deepseek-v4.1-flash-1017), so it
+/// goes back as the field: never as text (`AsText`), and with no note of its tail (`kept_reasoning`). As text, qwen4-max on
+/// the Token Plan stopped using its thinking at call 20 of 37 and wrote its deliberation as the reply instead, 14 calls in
+/// a row, up to 12.5K characters each (the user, 2026-12-07).
+fn field_wanted(url: &str) -> bool {
+    host(url).ends_with(".qwencloudapi.com")
+}
+
+/// Whether the model's earlier reasoning goes back on this route and reaches the model: Mistral's API (`mistral_blocks`)
+/// and Qwen Cloud (`field_wanted`) as fields (on SubRouter only some upstreams pass it on), and wherever it goes back as
+/// text instead (`AsText`: the setting, or the route's verdict as the session starts). The own loop's plan rule says so
+/// there (live.rs).
 pub(crate) fn reasoning_reaches_model(url: &str, model: &str) -> bool {
-    reasoning_seen(reasoning_back(url, model), host(url) == "api.mistral.ai", AsText::new(url, model).on)
+    let as_text = AsText::new(url, model);
+    reasoning_seen(reasoning_back(url, model), host(url) == "api.mistral.ai" || as_text.field, as_text.on)
 }
 
 /// An assistant turn for Mistral's API with its reasoning sent back: Mistral refuses `reasoning_content` (422
@@ -1146,6 +1159,8 @@ struct AsText {
     probe: Option<(u64, usize, usize, usize)>,
     /// Where the verdict is kept, under which route ("host model"); None: nowhere (a setting, a subagent, tests).
     cache: Option<(std::path::PathBuf, String)>,
+    /// The provider wants the reasoning back as its field, which reaches the model (`field_wanted`): no text form, no probe.
+    field: bool,
 }
 
 /// A reply's reasoning worth a probe, in bytes: a shorter one tells too little against the estimate's error.
@@ -1157,6 +1172,9 @@ const VERDICT_SECS: u64 = 30 * 86_400;
 impl AsText {
     /// The route's: the setting, else its verdict, else probes.
     fn new(url: &str, model: &str) -> AsText {
+        if field_wanted(url) {
+            return AsText { field: true, ..AsText::default() };
+        }
         let cache = crate::labels::dir().ok().map(|d| (d.join("reasoning-routes.json"), format!("{} {model}", host(url))));
         AsText::with(crate::live::reasoning_as_text(), cache, crate::mcpc::now())
     }
@@ -1179,7 +1197,7 @@ impl AsText {
 
     /// A subagent's or the explorer's: the same mode, no probes of its own.
     fn follow(&self) -> AsText {
-        AsText { on: self.on, ..AsText::default() }
+        AsText { on: self.on, field: self.field, ..AsText::default() }
     }
 
     /// The route's verdict ("strips", "keeps", "refuses"), kept for its later sessions.
@@ -1198,9 +1216,10 @@ impl AsText {
 }
 
 /// Whether a step's reasoning goes back in a form that reaches the model, so a `kept_reasoning` note would say it twice:
-/// as Mistral's thinking blocks, or as text (`AsText`) where no field goes back.
-fn reasoning_seen(send: bool, mistral: bool, as_text: bool) -> bool {
-    if send { mistral } else { as_text }
+/// as a field the route passes on (`reaches`: Mistral's thinking blocks, Qwen Cloud's field), or as text (`AsText`) where
+/// no field goes back.
+fn reasoning_seen(send: bool, reaches: bool, as_text: bool) -> bool {
+    if send { reaches } else { as_text }
 }
 
 /// The history for Chat Completions: assistant turns without their `reasoning_content` (0.1.0), or with it when a
@@ -2062,8 +2081,8 @@ impl Loop {
                         // no note where the reasoning itself goes back and reaches the model (`chat_messages`): on Mistral
                         // its tail went twice, 16-20k characters a run, 3-4% of input (2026-12-02; Mistral counts every
                         // earlier thinking block in the prompt). Elsewhere the note stays: on SubRouter only some upstreams
-                        // pass the reasoning on. Nor where it goes back as text (`AsText`)
-                        let back = self.api == Api::Chat && reasoning_seen(self.send_reasoning, self.mistral, self.as_text.on);
+                        // pass the reasoning on. Nor where it goes back as text (`AsText`), or as Qwen Cloud's field
+                        let back = self.api == Api::Chat && reasoning_seen(self.send_reasoning, self.mistral || self.as_text.field, self.as_text.on);
                         if let Some(note) = kept_reasoning(r).filter(|_| !back) {
                             keep["content"] = json!(format!("{note}{text}"));
                         }
@@ -4921,6 +4940,29 @@ session: "s".into(),
     }
 
     #[test]
+    fn qwen_cloud_gets_the_reasoning_back_as_its_field_never_as_text() {
+        use super::{chat_history, field_wanted, reasoning_back, AsText};
+        let url = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1";
+        assert!(field_wanted(url) && reasoning_back(url, "qwen4-max") && reasoning_back(url, "deepseek-v4.1-flash-1017"), "every model there");
+        assert!(!field_wanted("https://qwencloudapi.com.evil.test/v1") && !field_wanted("https://mortera.cloud/v1"));
+        // whatever verdict or setting is kept: no text form, no probe, and a subagent's the same
+        let t = AsText::new(url, "qwen4-max");
+        assert!(t.field && !t.on && t.tries == 0 && t.cache.is_none() && t.follow().field);
+        let call = json!([{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]);
+        let msgs = vec![
+            json!({"role": "system", "content": "sys"}),
+            json!({"role": "user", "content": "fix it"}),
+            json!({"role": "assistant", "content": "", "reasoning_content": "plan: read a", "tool_calls": call}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "a"}),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        let sent = chat_history(&msgs, true, false, t.on);
+        assert_eq!(sent[2], msgs[2], "the reasoning in its field, the content as the model wrote it");
+        assert_eq!(sent[4], json!({"role": "assistant", "content": "done", "reasoning_content": ""}));
+        assert!(!sent.to_string().contains("<think>"));
+    }
+
+    #[test]
     fn a_long_reasoning_step_leaves_its_end_as_a_note() {
         use super::kept_reasoning;
         assert_eq!(kept_reasoning("short plan"), None, "short steps leave nothing");
@@ -4934,18 +4976,19 @@ session: "s".into(),
         let dir = std::env::temp_dir().join(format!("tazuna-note-back-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let long = format!("{}PLAN: fix parse.go", "x".repeat(5000));
-        for (back, mistral) in [(false, false), (true, false), (true, true)] {
+        // (sent back, Mistral, Qwen Cloud)
+        for (back, mistral, qwen) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
             let mut l = asking_loop("bypassPermissions", &dir, Rc::new(RefCell::new(vec![])), None);
             let reply = json!({"choices": [{"message": {"content": "done", "reasoning_content": long}}], "usage": {}});
             l.call = Box::new(move |_: &Value| Ok(reply.clone()));
-            (l.send_reasoning, l.mistral) = (back, mistral);
+            (l.send_reasoning, l.mistral, l.as_text.field) = (back, mistral, qwen);
             let (_tx, rx) = std::sync::mpsc::channel();
             l.run(&json!("task"), false, &rx);
             let kept = l.msgs.iter().find(|m| m["role"] == "assistant").unwrap();
             assert_eq!(kept["reasoning_content"], long.as_str(), "the reasoning itself is kept either way");
             let content = kept["content"].as_str().unwrap();
-            if back && mistral {
-                assert_eq!(content, "done", "sent back on Mistral: no copy of its tail as text");
+            if back && (mistral || qwen) {
+                assert_eq!(content, "done", "sent back on Mistral or Qwen Cloud: no copy of its tail as text");
             } else {
                 assert!(content.starts_with("[the end of my reasoning") && content.contains("PLAN: fix parse.go") && content.ends_with("done"), "dropped, or sent where it may not reach the model: the note stays");
             }

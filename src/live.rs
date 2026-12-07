@@ -3805,6 +3805,7 @@ mod tests {
         assert!(PLAN_RULE.contains(PLAN_RULE_KEPT.trim_end_matches('.').trim_start_matches("\n- Once")), "the same plan request");
         let kept = |url, model| crate::engine::reasoning_reaches_model(url, model);
         assert!(kept("https://api.mistral.ai/v1", "mistral-small-2603") && kept("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017"));
+        assert!(kept("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", "qwen4-max"), "Qwen Cloud's field reaches the model");
         assert!(!kept("https://api.deepseek.com/v1", "deepseek-chat") && !kept("https://subrouter.ai/v1", "deepseek-v4.1-flash-1017") && !kept("https://api.mistral.ai.evil.test/v1", "m"));
         assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320, "short: sent on every call");
     }

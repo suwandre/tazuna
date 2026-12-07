@@ -58,7 +58,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // at the transcript's end (design review 13; "⠹ Working 12 s" stood here since review 11). A retry's wait and a
     // question keep their own words.
     let busy = working(s, v);
-    let said = vec![Span::styled(format!("{glyph} {}", if busy { "working" } else { &label }).trim_start().to_string(), st(color)), Span::styled(if busy { esc_hint(v) } else { "" }, st(th.faint))];
+    // a provider holding the call with no output yet: esc stops it as it stops a working one, and the key goes before the
+    // long words (review 17: at 80 columns "provider still processing (no output yet)" stood alone, the way out unsaid)
+    let held = !busy && v.live && v.asking.is_none() && s.retry_in(v.clock_ms).is_none() && s.compacting.is_none() && s.waiting_note.is_some() && matches!(s.activity, Activity::Waiting);
+    let label = if held && (col.width as usize) < label.width() + esc_hint(v).width() + 30 { "no output yet".to_string() } else { label };
+    let said = vec![Span::styled(format!("{glyph} {}", if busy { "working" } else { &label }).trim_start().to_string(), st(color)), Span::styled(if busy || held { esc_hint(v) } else { "" }, st(th.faint))];
     let typing = v.live && !v.input.is_empty() && v.asking.is_none();
     // a note for a moment ("copied 12 chars", the design ctrl-t switched to); while typing it is the row under the draft
     // (and under a question it stands in for the answers' keys, composer_rows_in)
