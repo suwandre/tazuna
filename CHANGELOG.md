@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.2 (2026-12-08): reasoning that only closes its tag, and the live thought's chevron
+
+The desktop app 0.3.2 carries this core. Nothing changes in what runs, what is spent or what is sent.
+
+- **A reply that closes `</think>` without opening it is split there**, on tazuna's own loop: the reasoning before the
+  tag becomes the thinking row and only what follows stays the answer. Qwen-style chat templates put `<think>` in the
+  prompt, so a server that doesn't parse reasoning (a local llama.cpp or a router with reasoning parsing off) sends the
+  model's thinking as text with only the end tag, and pages of it stood as the answer. Until the tag arrives the text
+  shows as it comes; it moves into the thinking row the moment the tag does. Claude's replies are never touched.
+- **A thought still coming shows its chevron open**, since its latest lines are on screen; a click hides them. The box
+  is five lines tall and the line its top edge cuts sits in the faded part, so no half-cut line shows.
+
+No prompt, tool or routing change: no token metric moves.
+
 ## 0.3.1 (2026-12-08): thinking as it comes, and design review 20's fixes
 
 The desktop app 0.3.1 carries this core. Nothing changes in what runs, what is spent or what is sent.

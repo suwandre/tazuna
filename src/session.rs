@@ -1327,6 +1327,29 @@ impl Session {
         }
     }
 
+    /// A reply that closes reasoning it never opened: "…so the cleanest probe is…</think>\n\nLet me probe testnet". Qwen-style
+    /// chat templates put `<think>` in the prompt, so the model's text starts inside its thinking and only the end tag comes
+    /// (the user's local Qwen through llama.cpp with reasoning parsing off, 2026-12-08: pages of reasoning stood as the
+    /// answer). Once the tag arrives, the live text before it becomes a thinking row and the rest stays the answer. Only a
+    /// text block with no `<think>` of its own (`ThinkTags` in the engine splits those).
+    fn orphan_think(&mut self) {
+        const CLOSE: &str = "</think>";
+        let Some(i) = self.blocks.iter().rposition(|b| matches!(b, Block::Text { live: true, .. })) else { return };
+        let Block::Text { text, .. } = &self.blocks[i] else { return };
+        let Some(at) = text.find(CLOSE).filter(|_| !text.contains("<think>")) else { return };
+        let thought = text[..at].trim().to_string();
+        let rest = text[at + CLOSE.len()..].trim_start().to_string();
+        let tokens = (thought.chars().count() / 4) as u64;
+        self.blocks[i] = Block::Thinking { tokens, live: false, exact: false, text: thought };
+        self.call_thinking.push(i);
+        let answer = Block::Text { text: rest, live: true };
+        if i + 1 == self.blocks.len() {
+            self.push(answer);
+        } else {
+            self.blocks.insert(i + 1, answer);
+        }
+    }
+
     /// The text or thinking block still being streamed: the newest live one, not simply the last block (a notice such as
     /// "copied 12 chars" can land after it mid-stream, and the stream then went into the notice: the thinking counter
     /// stopped and text written meanwhile was lost, 2026-11-02).
@@ -2161,6 +2184,9 @@ impl Session {
                 if let (Some("text_delta"), Some(Block::Text { text, .. })) = (d["type"].as_str(), self.live_block()) {
                     text.push_str(d["text"].as_str().unwrap_or_default());
                 }
+                if d["type"] == "text_delta" && self.own_loop(false) {
+                    self.orphan_think();
+                }
                 // the own loop's reasoning as it streams (a local model's, DeepSeek's): its row takes the words and counts
                 // them as they come. It said "Thinking" with nothing under it until the call ended (the user, 2026-12-08,
                 // a local Qwen on llama.cpp). claude's thinking text is a summary counted by its own estimates: as before
@@ -2901,6 +2927,34 @@ mod tests {
         c.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})), 1.0);
         c.apply(&think("Summarising."), 2.0);
         assert_eq!(rows(&c), [(String::new(), 0, true)]);
+    }
+
+    #[test]
+    fn reasoning_that_only_closes_its_think_tag_becomes_a_thinking_row() {
+        // a Qwen template's reply: no <think>, the reasoning, then </think> and the answer (the user's local Qwen, 2026-12-08)
+        let mut s = Session::new("", "high");
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let text = |t: &str| ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}));
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "qwen4-local"}), 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "is testnet patched?"}), 0.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 1.0);
+        s.apply(&text("Let me reconsider the whole picture. The cleanest probe is the ladder.</th"), 2.0);
+        s.apply(&text("ink>\n\nLet me probe testnet directly."), 3.0);
+        s.apply(&text(" 16x means the bug is live."), 4.0);
+        let rows: Vec<String> = s.blocks.iter().filter_map(|b| match b {
+            Block::Thinking { text, .. } => Some(format!("thinking: {text}")),
+            Block::Text { text, .. } => Some(format!("text: {text}")),
+            _ => None,
+        }).collect();
+        assert_eq!(rows, ["thinking: Let me reconsider the whole picture. The cleanest probe is the ladder.",
+            "text: Let me probe testnet directly. 16x means the bug is live."]);
+        // an answer that opens its own tags is the engine's to split; claude's text is never touched
+        let mut c = Session::new("", "medium");
+        c.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5"}), 0.0);
+        c.apply(&json!({"type": "harness_user", "text": "explain </think>"}), 0.0);
+        c.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 1.0);
+        c.apply(&text("The tag </think> closes a thought."), 2.0);
+        assert!(c.blocks.iter().all(|b| !matches!(b, Block::Thinking { .. })));
     }
 
     #[test]
