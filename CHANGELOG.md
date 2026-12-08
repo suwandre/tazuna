@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.4 (2026-12-08): a model server gets the effort the picker shows
+
+The desktop app 0.3.4 carries this core.
+
+- **A conversation that moves to a model on your own server takes the nearest level that server lists.** An effort
+  carried over from the model before (medium, from Claude's start) is one a local Qwen listing none, low, high and xhigh
+  doesn't take, and tazuna sent no effort at all for it: the server's default, thinking off, while the picker showed High.
+  A chat ran that way for every reply since it was continued. Medium now goes as high (the higher of two as near, as the
+  user's router maps it); a server listing none of the scale gets its default. Opening such a conversation again applies it.
+
+What is sent changes only for those conversations: the effort shown is now the one sent. No token metric moves otherwise.
+
 ## 0.3.3 (2026-12-08): a model's new version listed without tools still shows
 
 The desktop app 0.3.3 carries this core. Nothing changes in what runs, what is spent or what is sent.

@@ -6677,6 +6677,21 @@ fn picked_in_terminal(live: &mut live::Live, c: &models::Choice, effort: Option<
 /// the same provider; refused, with what to do, when its key is missing or its provider is not trusted. None: the model in
 /// use at the effort in use, nothing changed (the terminal says "already on …", the window's restore says nothing).
 #[inline(never)]
+/// A model server's level for `effort`: the level itself when the server lists it (or "default", or none asked), else the
+/// nearest listed one on the scale none, low, medium, high, xhigh, max, the higher of two as near (medium between low and
+/// high is high, as the user's router maps it); "default" when the server lists none of the scale.
+fn server_effort(listed: &[String], effort: &str) -> String {
+    const SCALE: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
+    if effort.is_empty() || listed.iter().any(|l| l == effort) {
+        return effort.to_string();
+    }
+    let at = |e: &str| SCALE.iter().position(|s| *s == e);
+    let Some(want) = at(effort) else { return crate::model_servers::DEFAULT_EFFORT.to_string() };
+    listed.iter().filter_map(|l| at(l).map(|i| (i, l)))
+        .min_by_key(|(i, _)| ((*i as i32 - want as i32).abs(), usize::MAX - *i))
+        .map_or_else(|| crate::model_servers::DEFAULT_EFFORT.to_string(), |(_, l)| l.clone())
+}
+
 fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String>) -> Result<Option<(f64, serde_json::Value)>> {
     live.picked();
     // the model in use, on the same provider: only its effort changes, and the conversation goes on
@@ -6684,6 +6699,10 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
     let blocked = matches!(c.state, models::State::NoKey | models::State::NotOnKey) || (c.state == models::State::Untrusted && !live.data_any);
     // a model without effort levels gets none: the engine sends no effort field (OpenAI refused gpt-4.1's, review 11)
     let effort = if c.route.is_some() && c.efforts.is_empty() { String::new() } else { effort.unwrap_or_else(|| live.effort.clone()) };
+    // a model server takes only the levels it lists, and the engine drops any other: a level carried over from the model
+    // before ("medium" from claude's start, kept through a switch to a local Qwen listing none/low/high/xhigh) sent nothing
+    // and the model never thought, while the window showed high (the user, 2026-12-08). The nearest listed level instead
+    let effort = if c.route.as_ref().is_some_and(|r| crate::model_servers::is_key(&r.1)) { server_effort(&c.efforts, &effort) } else { effort };
     if same && !blocked {
         // the same model at the same effort: nothing changes, and no "effort:  for the rest of the session" with an
         // empty level for a model that has none (design review 14)
@@ -7522,6 +7541,17 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_model_server_gets_the_nearest_level_it_lists() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let qwen = l(&["default", "none", "low", "high", "xhigh"]);
+        assert_eq!(super::server_effort(&qwen, "medium"), "high", "medium carried over from claude's start: high, as the router maps it");
+        assert_eq!((super::server_effort(&qwen, "high"), super::server_effort(&qwen, "default"), super::server_effort(&qwen, "")), ("high".into(), "default".into(), String::new()));
+        assert_eq!(super::server_effort(&qwen, "max"), "xhigh");
+        assert_eq!(super::server_effort(&l(&["default", "on", "off"]), "medium"), "default", "levels off the scale: the server decides");
+        assert_eq!(super::server_effort(&l(&["default"]), "high"), "default");
+    }
+
     #[test]
     fn a_desktop_interrupt_ends_the_router_chat_and_drops_its_late_events() {
         use crate::{live, session::{self, Session}};
