@@ -267,6 +267,10 @@ export function Step({ t, solo }: { t: ToolStep;
   solo?: boolean }) {
   // (not while it is still coming: its latest lines show under the row then, below)
   const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim() && !t.running);
+  // a live thought's latest lines show under it, its chevron down; a click hides them (the user, 2026-12-08: lines under a
+  // chevron that said "closed" read as a bug)
+  const [hush, setHush] = useState(false);
+  const tail = !open && !hush && t.kind === "thinking" && !!t.running && !!t.text?.trim();
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";
@@ -281,7 +285,7 @@ export function Step({ t, solo }: { t: ToolStep;
   return (
     <div className="text-[12.5px] text-muted">
       <div className="flex items-center gap-2">
-      <button disabled={!more} onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
+      <button disabled={!more} onClick={() => (tail ? setHush(true) : setOpen(!open))} aria-expanded={more ? open || tail : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here) */}
         {thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
@@ -298,14 +302,15 @@ export function Step({ t, solo }: { t: ToolStep;
         {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep />declined</span>}
         {/* the time beside the step, not at the far right (the eye went 600 px for it) */}
         {!thinking && !t.waiting && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
-        {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${open ? "rotate-90" : ""}`} />}
+        {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${open || tail ? "rotate-90" : ""}`} />}
       </button>
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       </div>
       {/* a thought still coming: its latest lines under the row, the earlier ones fading out at the top, until it ends and
           folds to "Thought ~N tokens" (the user, 2026-12-08: a local model's reasoning showed "Thinking" alone) */}
-      {!open && thinking && t.running && !!t.text?.trim() && <div aria-live="off" className={`${box} font-serif !max-h-[7.5em] !overflow-hidden flex flex-col justify-end [mask-image:linear-gradient(to_bottom,transparent,#000_2.2em)]`}><div>{t.text.trimStart()}</div></div>}
+      {/* (whole lines: the line the box's top edge cuts is in the clear part of the fade, the next one fades in) */}
+      {tail && <div aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end [mask-image:linear-gradient(to_bottom,transparent_calc(8px+1lh),#000_calc(8px+2.2lh))]`}><div>{t.text!.trimStart()}</div></div>}
       {open && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
         {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}
