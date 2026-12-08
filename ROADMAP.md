@@ -311,6 +311,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-08: design review 20 (out/review-20) applied at the user's go-ahead in 0.3.1, with its before/after page. No
+  middle dot as a separator in any text tazuna shows, the window's or the terminal's (the user: "AI slop"): words, a
+  comma, or the window's thin rule. The window and the model picker are done; the terminal's (about 200 lines in src/ui
+  and the core's notices) get a pass of their own.
 - 2026-12-07: memory across conversations is opt-in and visible, never automatic. A message can carry an earlier
   conversation of the same project (`@` or "Continue in a new conversation" in the window, `c` in the terminal's
   /resume): a summary tazuna builds from the recording with no model call (messages, final answers, files, commands, how

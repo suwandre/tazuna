@@ -16,6 +16,54 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.1 (2026-12-08): thinking as it comes, and design review 20's fixes
+
+The desktop app 0.3.1 carries this core. Nothing changes in what runs, what is spent or what is sent.
+
+- **Thinking shows as it comes** for every model tazuna runs itself: a local server, DeepSeek, GLM and the rest. Under
+  "Thinking", the window shows the latest lines of the reasoning, the earlier ones fading out, and folds it to "Thought
+  9 s" when it ends. Before, the row said "Thinking" with nothing under it until the reply was done. The terminal's
+  thinking row gets the words and its count as they come too. Claude's thinking is shown as before.
+- **The side chat works on a conversation that isn't on Claude.** Clicking a conversation that was already open (its own
+  row in the sidebar too) emptied the window's model list: the free chip and the provider's meter went, and the side chat
+  started on Claude and failed with "This conversation ran on the own loop". Each conversation keeps its own list now.
+- **A provider that sends nothing says so on every route.** After 30 seconds with no output the line reads "waiting for
+  Devin, no output for 1 min 15 s", with Stop and Change model. Only providers that send a "still processing" note got it
+  before: Devin's ran under "thinking…" for minutes.
+- **A saved model server is named "This Mac (127.0.0.1:8080)"**, its name and its address, in the picker, the terminal's
+  `/model`, the receipts and the usage page. It was the name, a middle dot and the whole URL. Runs made on 0.2.1 and 0.3.0
+  keep the old name in the usage history.
+- **No middle dots in the window's text.** The waiting line, the approval hint ("⇧Tab, then y, a or n"), sidebar rows,
+  the "Continues from" chip, the model server list, and whatever the core sends to the model picker read as words or are
+  set apart by the thin rule. The terminal's own are next.
+- Smaller fixes in the window:
+  - The Undo and Removed snackbars sit above the message box instead of on it, on a slip torn like the receipt.
+  - The header keeps the conversation's title whole and shortens the line after it first ("Two tests f…" before).
+  - Your message no longer gets narrower the moment its reply ends.
+  - "Run: waits for you" stays on one line beside a long command.
+  - Inline code that wraps keeps its padding on both lines.
+  - Review folds generated files (caches, build output) the way the change card does: "2 files", not 5 with three
+    "A binary file" cards.
+  - A reply whose only step is a thought opens to the words in one click, not a second "Thought ~42 tokens" row.
+  - First launch: a welcome with the mark. With nothing set up, **Add a provider** is the main button, the text names the
+    sign-ins (Devin, ChatGPT, Copilot), and Providers opens with the list unfolded and its search focused. Auto-compact
+    and "Send earlier reasoning back as text" moved under **Advanced**, below the providers.
+  - "Claude Code isn't installed, so this starts on …" shows until your first message on that model, not under every new
+    conversation after it.
+  - Settings, About: a colophon with the mark, what the name means, and the three faces the window is set in.
+
+No prompt, tool or routing change: no token metric moves. Tier 0 against 0.3.0 built from the same tree (3 runs each,
+medians; the Haiku probe skipped):
+
+| | 0.3.0 | 0.3.1 |
+|---|---|---|
+| binary | 7,620,240 B | 7,620,240 B |
+| replay render | 7 ms | 7 ms |
+| startup | 6.8 ms | 5.9 ms (noise: 6.6-8.1 vs 5.6-7.4) |
+| UI CPU while animating | 1.93% | 1.9% (noise) |
+| UI memory | 7.8 MB | 7.7 MB |
+| tool server memory | 2.3 MB | 2.3 MB |
+
 ## 0.3.0 (2026-12-07): pick up from an earlier conversation
 
 What changes for you: a new conversation can start from an earlier one of the same project, when you ask for it.

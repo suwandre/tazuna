@@ -1779,15 +1779,26 @@ impl Session {
                 let (text, from) = (s(&e["text"]), self.call_blocks.last().copied().unwrap_or(self.blocks.len()).min(self.blocks.len()));
                 let est = (text.chars().count() / 4) as u64;
                 // (empty, or holding the start of the same text where a stream's deltas carry it)
-                let streamed = (from..self.blocks.len()).find(|&i| matches!(&self.blocks[i], Block::Thinking { text: t, .. } if t.is_empty() || text.starts_with(t.trim())));
-                match streamed.and_then(|i| self.blocks.get_mut(i)) {
-                    Some(Block::Thinking { tokens, live, exact, text: t }) => {
-                        (*t, *live) = (text, false);
-                        if !*exact {
-                            *tokens = (*tokens).max(est);
+                // (the streamed words may start with a line break the whole text has too)
+                let streamed = (from..self.blocks.len()).find(|&i| matches!(&self.blocks[i], Block::Thinking { text: t, .. } if t.is_empty() || text.trim_start().starts_with(t.trim())));
+                match streamed {
+                    Some(at) => {
+                        // a later row of the same call streamed part of the same text: it is in this one now, not twice
+                        for b in &mut self.blocks[at + 1..] {
+                            if let Block::Thinking { text: t, .. } = b
+                                && !t.trim().is_empty() && text.contains(t.trim())
+                            {
+                                t.clear();
+                            }
+                        }
+                        if let Some(Block::Thinking { tokens, live, exact, text: t }) = self.blocks.get_mut(at) {
+                            (*t, *live) = (text, false);
+                            if !*exact {
+                                *tokens = (*tokens).max(est);
+                            }
                         }
                     }
-                    _ => self.push(Block::Thinking { tokens: est, live: false, exact: false, text }),
+                    None => self.push(Block::Thinking { tokens: est, live: false, exact: false, text }),
                 }
             }
             // claude's thinking estimate, about once a second (50-150 tokens, then the rest when it ends); the exact count
@@ -2149,6 +2160,17 @@ impl Session {
                 }
                 if let (Some("text_delta"), Some(Block::Text { text, .. })) = (d["type"].as_str(), self.live_block()) {
                     text.push_str(d["text"].as_str().unwrap_or_default());
+                }
+                // the own loop's reasoning as it streams (a local model's, DeepSeek's): its row takes the words and counts
+                // them as they come. It said "Thinking" with nothing under it until the call ended (the user, 2026-12-08,
+                // a local Qwen on llama.cpp). claude's thinking text is a summary counted by its own estimates: as before
+                if d["type"] == "thinking_delta" && self.own_loop(false)
+                    && let Some(Block::Thinking { text, tokens, exact, .. }) = self.live_block()
+                {
+                    text.push_str(d["thinking"].as_str().unwrap_or_default());
+                    if !*exact {
+                        *tokens = (text.chars().count() / 4) as u64;
+                    }
                 }
             }
             Some("content_block_stop") => self.end_live(),
@@ -2850,6 +2872,35 @@ mod tests {
             _ => String::new(),
         }).filter(|k| !k.is_empty()).collect();
         assert_eq!(kinds, ["thinking Look first at the folder, then the tests.", "I'll look at the folder first."], "one row, before the words");
+    }
+
+    #[test]
+    fn the_own_loops_reasoning_shows_as_it_streams() {
+        // a local model on a model server (the user's Qwen on llama.cpp, 2026-12-08): its row has the words while it
+        // thinks, counted at ~4 characters a token, and the whole text after the call is the same row, once
+        let mut s = Session::new("", "high");
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "qwen4-local"}), 0.0);
+        let think = |t: &str| ev(json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": t}}));
+        let rows = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Thinking { text, tokens, live, .. } = b { Some((text.clone(), *tokens, *live)) } else { None }).collect::<Vec<_>>();
+        s.apply(&json!({"type": "harness_user", "text": "what is 17*3?"}), 0.0);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 1.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})), 2.0);
+        s.apply(&think("\nThe user asks 17*3. "), 3.0);
+        s.apply(&think("That is 51, a quick multiplication."), 4.0);
+        assert_eq!(rows(&s), [("\nThe user asks 17*3. That is 51, a quick multiplication.".to_string(), 14, true)], "the words as they come");
+        s.apply(&ev(json!({"type": "content_block_stop"})), 5.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 6.0);
+        s.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "51"}})), 7.0);
+        s.apply(&json!({"type": "reasoning", "text": "\nThe user asks 17*3. That is 51, a quick multiplication."}), 8.0);
+        assert_eq!(rows(&s).len(), 1, "one row, not the streamed one and the whole one: {:?}", rows(&s));
+        // claude's thinking deltas are a summary it counts by its own estimates: its row is left to them
+        let mut c = Session::new("", "medium");
+        c.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5"}), 0.0);
+        c.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        c.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})), 1.0);
+        c.apply(&think("Summarising."), 2.0);
+        assert_eq!(rows(&c), [(String::new(), 0, true)]);
     }
 
     #[test]

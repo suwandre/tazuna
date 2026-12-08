@@ -77,8 +77,12 @@ pub(crate) fn get(var: &str) -> Option<Server> {
 }
 
 impl Server {
+    /// The server as pickers, receipts and the usage page name it: "This Mac (127.0.0.1:8080)", its name and where it is
+    /// (the address without its scheme or API path; the whole URL is in the desktop picker's tooltip). It read
+    /// "This Mac · http://127.0.0.1:8080/v1": no middle dots (the user, 2026-12-08).
     pub(crate) fn label(&self) -> String {
-        format!("{} · {}", self.name, self.url)
+        let at = self.url.split_once("://").map_or(self.url.as_str(), |(_, rest)| rest).split('/').next().unwrap_or_default();
+        if at.is_empty() || at.eq_ignore_ascii_case(&self.name) { self.name.clone() } else { format!("{} ({at})", self.name) }
     }
 
     fn levels(&self, model: &str) -> &[String] {
@@ -268,6 +272,9 @@ mod tests {
         let var = key_var(&url);
         assert_eq!(load(&base, &var).unwrap().models, ["gpt-oss:20b", "alt/model"]);
         assert_eq!(summaries(&base), vec![json!({"name":"PC", "url":url, "count":2, "has_key":true, "efforts":[]})]);
+        // its name and where it is, no scheme, path or middle dot: "PC (127.0.0.1:port)"
+        let at = url.split_once("://").unwrap().1.split('/').next().unwrap().to_string();
+        assert_eq!(load(&base, &var).unwrap().label(), format!("PC ({at})"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
