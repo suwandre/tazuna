@@ -901,9 +901,15 @@ fn omniroute_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool
 /// name, Claude's among them (it serves them on /v1/messages). Prices from its list, USD per million (strings); each model
 /// with reasoning gets the effort levels. Free ones say so.
 fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
+    let listed = |m: &Value| m["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "tool-use"));
+    // a new version whose listing lacks "tool-use" while its family's has it: Cheaper Inference listed muse-ember-1.1 with no
+    // tools and it called them like muse-ember (the user, 2026-12-08: the model was missing from the picker)
+    let family = |id: &str| id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').trim_end_matches('-').to_string();
+    let with_tools: std::collections::HashSet<String> = list["data"].as_array().into_iter().flatten().filter(|m| listed(m))
+        .filter_map(|m| m["id"].as_str()).flat_map(|id| [id.to_string(), family(id)]).collect();
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
-        let tools = m["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "tool-use"));
+        let tools = listed(m) || with_tools.contains(&family(id));
         if m["type"] != "text" || !tools {
             return None;
         }
@@ -3106,7 +3112,10 @@ mod tests {
             {"id": "no-tools", "type": "text", "features": ["reasoning"], "capabilities": {}, "pricing": {"input_per_million": "1", "output_per_million": "2"}},
             {"id": "claude-opus-5-5", "type": "text", "features": ["tool-use"], "capabilities": {}, "pricing": {"input_per_million": "5", "output_per_million": "25"}},
             {"id": "an-embedder", "type": "embedding", "features": ["tool-use"], "capabilities": {}, "pricing": {"input_per_million": "0.01", "output_per_million": "0"}},
-            {"id": "glyph-cluster", "type": "text", "is_free": true, "features": ["tool-use"], "capabilities": {}, "pricing": {"input_per_million": "0", "output_per_million": "0"}}]});
+            {"id": "glyph-cluster", "type": "text", "is_free": true, "features": ["tool-use"], "capabilities": {}, "pricing": {"input_per_million": "0", "output_per_million": "0"}},
+            // a new version listed without tools, its family with them (muse-ember-1.1, 2026-12-08)
+            {"id": "glyph-cluster-1.1", "type": "text", "is_free": true, "features": ["reasoning"], "capabilities": {}, "pricing": {"input_per_million": "0", "output_per_million": "0"}},
+            {"id": "no-tools-2", "type": "text", "features": [], "capabilities": {}, "pricing": {"input_per_million": "1", "output_per_million": "2"}}]});
         let omni = serde_json::json!({"data": [{"id": "auto/thrifty", "owned_by": "combo"}, {"id": "antigravity/gemini-3-pro", "owned_by": "antigravity"},
             {"id": "cc/claude-opus-5-5", "owned_by": "claude"}, {"id": "glm/glm-5.2", "owned_by": "glm"}, {"id": "openai/text-embedding-4", "owned_by": "openai", "kind": "embedding"},
             {"id": "no-think/cc/claude-opus-5", "owned_by": "x"}, {"id": "aihorde/flux", "owned_by": "aihorde", "output_modalities": ["image"]},
@@ -3131,7 +3140,8 @@ mod tests {
         let row = &all[1];
         assert_eq!((provider_of(row).as_str(), row.route.as_ref().unwrap().0.as_str()), ("OmniRoute", "http://localhost:20128/v1"));
         let rows = cheaper_choices(&list, &serde_json::json!({}), &|h: &str| h == "api.cheaperinference.com");
-        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["claude-opus-5-5", "deepseek-v4.1-flash", "glyph-cluster"], "text models with tools, Claude's too");
+        assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["claude-opus-5-5", "deepseek-v4.1-flash", "glyph-cluster", "glyph-cluster-1.1"],
+            "text models with tools, Claude's too, and a new version of one; no family with tools, no row");
         let r = &rows[1];
         assert_eq!((r.route.as_ref().unwrap().0.as_str(), r.route.as_ref().unwrap().2.as_str()), ("https://api.cheaperinference.com/v1", "0.15,0.003,0.6"));
         assert_eq!((r.place.as_str(), r.efforts.len(), rows[2].price.as_str(), rows[2].efforts.len()), ("Cheaper Inference · DeepSeek", 5, "free", 0));

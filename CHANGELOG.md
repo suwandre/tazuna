@@ -16,6 +16,17 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.3 (2026-12-08): a model's new version listed without tools still shows
+
+The desktop app 0.3.3 carries this core. Nothing changes in what runs, what is spent or what is sent.
+
+- **Cheaper Inference's new versions show in the model picker** when their listing leaves out tool use but an earlier
+  version of the same model has it. Muse Ember 1.1 (free) was missing: Cheaper Inference lists it without "tool-use",
+  and it calls tools like Muse Ember. Of Cheaper Inference's 727 models this adds exactly that one; a model whose family
+  never lists tools stays out, since the agent needs them.
+
+No prompt, tool or routing change: no token metric moves.
+
 ## 0.3.2 (2026-12-08): reasoning that only closes its tag, and the live thought's chevron
 
 The desktop app 0.3.2 carries this core. Nothing changes in what runs, what is spent or what is sent.
