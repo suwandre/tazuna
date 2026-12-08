@@ -49,6 +49,11 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   }, [scope.scope, scope.turn]);
   // the files edited first, what a build or test run wrote (bytecode, caches) after them (review 16)
   const files = useMemo(() => { const all = parse(review?.text ?? ""); return [...all.filter((f) => !generated(f.path)), ...all.filter((f) => generated(f.path))]; }, [review]);
+  // what a build or test run wrote is folded, as the change card and the panel fold it (review 20: Review listed three .pyc
+  // files as A with "A binary file" cards, "5 files" beside the card's "2 files changed"); Show lists them after the rest
+  const gen = useMemo(() => files.filter((f) => generated(f.path)), [files]);
+  const [showGen, setShowGen] = useState(() => !!start.path && generated(start.path));
+  const listed = showGen || gen.length === files.length ? files : files.filter((f) => !generated(f.path));
   // a change card's "Diff" opens here at its file
   const [wanted, setWanted] = useState(start.path);
   useEffect(() => {
@@ -74,7 +79,7 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   };
   // the scopes as one switch: "uncommitted", "branch", then a turn by its number
   const scopes: (readonly [string, string])[] = [["uncommitted", "Uncommitted"], ["branch", "Branch"], ...turns.map((t) => [`turn:${t}`, `Turn ${t + 1}`] as const)];
-  const added = files.reduce((n, f) => n + f.added, 0), removed = files.reduce((n, f) => n + f.removed, 0);
+  const added = listed.reduce((n, f) => n + f.added, 0), removed = listed.reduce((n, f) => n + f.removed, 0);
   const textButton = "rounded px-2 py-0.5 text-[12px] hover:bg-hover";
 
   /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow); a click
@@ -145,7 +150,7 @@ export function ReviewView({ start, turns, onClose, onSend }: {
         <nav aria-label="Changed files" className="flex w-60 flex-none flex-col overflow-auto border-r border-line-soft p-2">
           {!review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
           {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{review.scope === "branch" && review.base && !review.text ? review.base : "No changes."}</div>}
-          {files.map((f) => {
+          {listed.map((f) => {
             const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
             const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
             return (
@@ -158,12 +163,15 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             );
           })}
           {/* hairlines, not middle dots (design review 10) */}
-          {files.length > 0 && <Parts className="mt-2 flex border-t border-line-soft px-2 pt-2 text-[11.5px] text-faint"
-            items={[`${files.length} file${files.length === 1 ? "" : "s"}`, (added > 0 || removed > 0) && <span key="n"><Counts added={added} removed={removed} /></span>,
+          {listed.length > 0 && <Parts className="mt-2 flex border-t border-line-soft px-2 pt-2 text-[11.5px] text-faint"
+            items={[`${listed.length} file${listed.length === 1 ? "" : "s"}`, (added > 0 || removed > 0) && <span key="n"><Counts added={added} removed={removed} /></span>,
               comments.length > 0 && `${comments.length} comment${comments.length === 1 ? "" : "s"}`]} />}
+          {gen.length > 0 && gen.length < files.length && <button onClick={() => setShowGen(!showGen)} title={gen.map((f) => f.path).join("\n")}
+            className="mt-1 flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] text-faint hover:bg-hover hover:text-ink">
+            <span>{gen.length} generated file{gen.length === 1 ? "" : "s"}</span><span className="text-accent-ink">{showGen ? "Hide" : "Show"}</span></button>}
         </nav>
         <div className="min-w-0 flex-1 overflow-auto px-5 py-4">
-          {files.map((f) => (
+          {listed.map((f) => (
             <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-card">
               <div className="flex items-center gap-2.5 border-b border-line bg-field px-3 py-2">
                 <span className="min-w-0 truncate font-mono text-[12.5px] text-ink">{f.path}</span>

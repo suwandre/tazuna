@@ -5,6 +5,7 @@ import { keysOf } from "../lib/types";
 import { HOTKEY, core, defaultHotkey, type ClaudeSetup, type Settings } from "../lib/tazuna";
 import { accentButton, dialogShell, quietButton } from "./Controls";
 import { Parts } from "./Sep";
+import { Mark } from "./Mark";
 
 /** Claude Code as the core finds it (core C1), asked for here and again by `check` ("Check again"): undefined until it
  * answers. */
@@ -73,6 +74,8 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
   }, [!!st]);
   const keys = st?.providers.filter((p) => p.key) ?? [], local = keys.filter((p) => p.local), keyed = keys.filter((p) => !p.local);
   const hotkey = localStorage.getItem(HOTKEY) ?? defaultHotkey;
+  // something can run: Claude signed in, or a provider saved (review 20: with nothing, the one filled button was "Choose later")
+  const ready = claude?.claude_login === true || keys.length > 0;
   const row = (done: boolean | undefined, title: string, body: React.ReactNode, action?: React.ReactNode) => (
     <div className="flex items-start gap-3 border-b border-line-soft py-3 last:border-b-0">
       <span className={`mt-0.5 grid h-5 w-5 flex-none place-items-center rounded-full border ${done ? "border-ok text-ok" : "border-line-strong text-faint"}`} aria-hidden="true">
@@ -86,8 +89,10 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Set up tazuna" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
         className={dialogShell(600)}>
-        <div className="flex items-center border-b border-line-soft px-5 py-3">
-          <span className="flex-1 font-medium">Set up tazuna</span>
+        <div className="flex items-center gap-3 border-b border-line-soft px-5 py-3.5">
+          <span className="text-ink"><Mark size={28} motion="write" /></span>
+          <span className="flex-1"><span className="block font-prose text-[19px] leading-tight text-ink">Welcome to tazuna</span>
+            <span className="block text-[12px] text-muted">{ready ? "You're set. The rest can wait." : "One model is all it takes to start."}</span></span>
           <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="overflow-auto px-5 py-2">
@@ -98,8 +103,8 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
           {row(keys.length > 0, "Other models",
             // a model server on this machine has no key: said as running (it read "Keys saved for LM Studio")
             keys.length ? <>{[keyed.length ? `Keys saved for ${keyed.map((p) => p.name).join(", ")}` : "", local.length ? `${local.map((p) => p.name).join(", ")} running on this machine` : ""].filter(Boolean).join("; ")}.</>
-              : <>DeepSeek, Mistral, OpenRouter and others need an API key. Add one when you want them.</>,
-            <button onClick={onSettings} className={button}>{keys.length ? "Keys" : "Add a key"}</button>)}
+              : <>Sign in with Devin, ChatGPT or Copilot, or add a key for DeepSeek, Mistral, OpenRouter and others. Several have free models.</>,
+            <button onClick={onSettings} className={button}>{keys.length ? "Providers" : "Add a provider"}</button>)}
           {row(st ? true : undefined, "Who may see your code",
             st?.data_any ? "Any provider, for this session." : "Trusted providers only: the ones you saved a key for and the trusted list. Code never goes elsewhere unless you allow it.",
             <button onClick={onSettings} className={button}>Change</button>)}
@@ -107,7 +112,8 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
             <button onClick={onSettings} className={button}>Change</button>)}
         </div>
         <div className="flex justify-end gap-2 border-t border-line-soft px-5 py-3">
-          <button onClick={onClose} className={accentButton}>{claude?.claude_login && keys.length ? "Done" : "Choose later"}</button>
+          {ready ? <button onClick={onClose} className={accentButton}>Start</button>
+            : <><button onClick={onClose} className={quietButton}>Later</button><button autoFocus onClick={onSettings} className={accentButton}>Add a provider</button></>}
         </div>
       </div>
     </div>

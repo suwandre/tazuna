@@ -114,6 +114,9 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
 export const TranscriptCtx = createContext<Omit<Props, "messages" | "activity">>({});
 export const useTranscript = () => useContext(TranscriptCtx);
 
+/** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
+const SILENT_MS = 30_000;
+
 export function Transcript({ messages, activity, jumps = true, ...props }: Props) {
   const { busy, editFrom } = props;
   // Retry runs the last failed turn again: only the last reply's error card offers it
@@ -129,9 +132,14 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   // written: design review 14)
   let queuedFrom = messages.length;
   while (queuedFrom > 0 && messages[queuedFrom - 1].role === "user" && (messages[queuedFrom - 1] as { queued?: boolean }).queued) queuedFrom--;
-  const stalled = busy && !retry && props.waiting ? props.waiting : null;
+  // the window's own clock too (review 20): a route whose provider holds the call open without saying so (Devin's) has no
+  // `waiting` note, and "thinking" ran for minutes with nothing coming. A call with no first token after 30 s is waiting.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { if (!busy) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [busy]);
+  const quiet = busy && rest.live && rest.live.first == null && !(rest.live.out > 0) && now - rest.live.started > SILENT_MS ? "no output yet" : null;
+  const stalled = busy && !retry && (props.waiting || quiet) ? props.waiting || quiet : null;
   const working = busy && (stalled || (!folded && activity && doing[activity]))
-    ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={rest.since} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
+    ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={quiet && !props.waiting && rest.live ? rest.live.started : rest.since} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
         stalled={!!stalled} onStop={props.onStop} onChangeModel={props.onChangeModel} /> : null;
   // follow new output while the reader is at the bottom; stay put once they scroll up
   const box = useRef<HTMLElement>(null), stick = useRef(true);
@@ -275,8 +283,9 @@ export function workSummary(tools: ToolStep[]): string {
   const other = [...n].filter(([v]) => !known.includes(v)).reduce((a, [, c]) => a + c, 0);
   if (other) parts.push(`used ${plural(other, "other tool")}`);
   if (declined) parts.push(`declined ${declined}`);
-  // not while a step waits for you: "Waiting for you | thought it through" (design review 12)
-  if (!parts.length && tools.some((t) => t.kind === "thinking") && !tools.some((t) => t.waiting)) parts.push("thought it through");
+  // not while a step waits for you: "Waiting for you | thought it through" (design review 12); nor while the thought is
+  // still coming: "Working 34 s | thought it through" over a "Thinking" row (the user, 2026-12-08)
+  if (!parts.length && tools.some((t) => t.kind === "thinking") && !tools.some((t) => t.waiting || (t.kind === "thinking" && t.running))) parts.push("thought it through");
   return parts.slice(0, 4).join(", ");
 }
 
@@ -377,9 +386,12 @@ function Working({ what, since, out, live, retryAt, above, stalled, onStop, onCh
   return (
     <div role="status" className={`mx-auto flex max-w-[756px] items-center gap-2 px-7 text-[12.5px] text-muted ${above ? "mb-[22px]" : ""}`}>
       <Mark size={MARK_AT_WORK} motion={stalled ? undefined : "write"} />
-      {stalled ? <span className="font-medium text-warn">{what}</span> : <span className="tz-shimmer font-medium">{what}</span>}
-      <span className="tz-dots -ml-2" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
-      <span className="tabular-nums text-faint">{retryAt ? <Countdown at={retryAt} /> : <Ticking since={start} />}{stalled ? <> · no output yet</> : <Tokens out={out} live={live} />}</span>
+      {/* stalled: a plain sentence, "waiting for Devin, no output for 1 min 15 s", no typing dots (nothing is being written)
+          and no middle dot (the user, 2026-12-08) */}
+      {stalled ? <span><span className="font-medium text-warn">{what}</span><span className="tabular-nums text-faint">, no output for <Ticking since={start} /></span></span> : <>
+        <span className="tz-shimmer font-medium">{what}</span>
+        <span className="tz-dots -ml-2" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+        <span className="tabular-nums text-faint">{retryAt ? <Countdown at={retryAt} /> : <Ticking since={start} />}<Tokens out={out} live={live} /></span></>}
       {stalled && (onStop || onChangeModel) && <span className="ml-1 flex flex-none items-center gap-1">
         {onStop && <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>}
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}</span>}
@@ -442,6 +454,7 @@ export function UserMessage({ message: m }: { message: Message }) {
           {files.length > 0 && <Attachments files={files} />}
           {m.earlier && <EarlierCard earlier={m.earlier} />}
         </div>
+        {onEdit && (busy || !m.edit) && <span aria-hidden="true" className="mt-1.5 w-[21px] flex-none" />}
         {m.edit && onEdit && !busy && (
           <button onClick={() => onEdit(m.edit!, text)} title="Edit and send again from here: the conversation goes back to before this message" aria-label="Edit from here"
             className="mt-1.5 flex-none rounded p-1 text-faint opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Pencil size={13} strokeWidth={1.5} /></button>

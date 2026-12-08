@@ -72,6 +72,8 @@ const START_MODEL = "tazuna.start-model.";
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
 let claudeSignedOut = false;  // the last setup reading said claude is signed out (set in App)
+/** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
+const STARTED_SEEN = "tazuna.started-on.seen";
 const startModel = (folder: string | null): Pick<ModelChoice, "model" | "url" | "key_env"> | null => {
   const read = (kind: string) => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
   return read(folder ? "project" : "chat") ?? (claudeSignedOut ? read(folder ? "chat" : "project") : null);
@@ -171,7 +173,14 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (at >= r.from) (refusals.current[tid] ??= []).push({ at, text: (v.blocks[at] as { text: string }).text, back: r.back });
   };
   const patch = (tid: string, p: Partial<Thread>) => setThreads((t) => (t[tid] ? { ...t, [tid]: { ...t[tid], ...p } } : t));
-  const show = (tid: string) => { core.use(tid); setActiveTid(tid); setModels(null); patch(tid, { used: Date.now() }); };
+  // each thread's model list as its core last sent it: showing a thread puts its own back (review 20: switching to an open
+  // conversation, or clicking its own row, left the list empty, and with it the free chip, the provider's meter and the
+  // side chat's route), and asks its core again when there is none yet
+  const modelsBy = useRef<Record<string, Models>>({});
+  const show = (tid: string) => {
+    core.use(tid); setActiveTid(tid); setModels(modelsBy.current[tid] ?? null); patch(tid, { used: Date.now() });
+    if (!modelsBy.current[tid] && live.current[tid]?.view) core.opIn(tid, { op: "models" }).catch(() => {});
+  };
   // a conversation out of sight that finishes or asks for an answer says so with a system notification
   const was = useRef<Record<string, string>>({});
   const namesRef = useRef<Map<string, string>>(new Map());
@@ -231,12 +240,12 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     setThreads((t) => { const { [tid]: _, ...rest } = t; return rest; });
     // what was kept for it goes with it (its queue stays saved under its id, for when it is opened again)
     setHeld(({ [tid]: _, ...m }) => m);
-    delete earlier.current[tid]; delete sent.current[tid]; delete clocks.current[tid]; delete refusals.current[tid]; delete rejected.current[tid]; clearTimeout(waits.current[tid]); delete waits.current[tid];
+    delete earlier.current[tid]; delete modelsBy.current[tid]; delete sent.current[tid]; delete clocks.current[tid]; delete refusals.current[tid]; delete rejected.current[tid]; clearTimeout(waits.current[tid]); delete waits.current[tid];
   };
   /** A side chat beside thread `of`: its own core in the same folder, the conversation forked on the same model and
    * provider (its cache is the conversation's; the own loop's saved history is that provider's), in plan mode. */
   const openSide = (of: string) => {
-    const route = of === activeRef.current ? models?.choices.find((c) => c.current) : undefined;
+    const route = (of === activeRef.current ? models : null)?.choices.find((c) => c.current) ?? modelsBy.current[of]?.choices.find((c) => c.current);
     const p = live.current[of], id = p?.view?.session_id;
     if (!p || !id || Object.values(live.current).some((t) => t.side === of)) return;
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -303,7 +312,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       }),
       // the quick-chat shortcut brought the window up: a new chat, its box focused
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
-      core.onModels((m, tid) => { if (tid === activeRef.current) setModels(m); }),
+      core.onModels((m, tid) => { modelsBy.current[tid] = m; if (tid === activeRef.current) setModels(m); }),
       core.onDiff(setDiff),
       core.onSessions((s) => (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }))),
     ];
@@ -1119,6 +1128,8 @@ export default function App() {
   }, [view?.changes, active]);
   const autoPicked = useRef(new Set<string>());
   const [startedOn, setStartedOn] = useState<{ tid: string; model: string; label: string; free: boolean; why: string } | null>(null);
+  // said until a message has gone on that model once (review 20: it stood under every new conversation's box for good)
+  useEffect(() => { if (startedOn && startedOn.tid === active && !fresh && view?.model === startedOn.model) localStorage.setItem(STARTED_SEEN, "1"); }, [fresh, active, startedOn, view?.model]);
   useEffect(() => {
     if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
@@ -1201,7 +1212,7 @@ export default function App() {
               <div role="status" className={`text-[11.5px] ${modelRestore.waiting ? "text-muted" : "text-warn"}`}>
                 {modelRestore.waiting ? `Restoring ${modelLabel(modelRestore.model)}…` : `Couldn’t restore ${modelLabel(modelRestore.model)}. Choose a model to send.`}
               </div>
-            ) : !choice?.model_server && fresh && startedOn?.tid === active && view?.model === startedOn.model ? (
+            ) : !choice?.model_server && fresh && startedOn?.tid === active && view?.model === startedOn.model && !localStorage.getItem(STARTED_SEEN) ? (
               <div role="status" className="flex items-center text-[11.5px] text-faint">{startedOn.why}, so this starts on {startedOn.label}{startedOn.free ? " (free)" : ""}<Sep />
                 <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
             ) : claudeOut ? (
@@ -1321,7 +1332,7 @@ export default function App() {
             {inTauri && folder ? <FolderPlace path={folder} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
-            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] shrink-[0.3]" : ""} min-w-0`}>{title}</h1>
+            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
             {view && more && <span className="min-w-0 truncate text-[12px] font-normal text-faint" aria-hidden="true">— {more}</span>}</div>
           <div className="flex flex-none items-center gap-1.5">
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,

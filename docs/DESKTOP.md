@@ -880,6 +880,19 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+0.3.1 (with tazuna 0.3.1), design review 20. A thought still coming shows its latest lines under its row (the core
+fills the own loop's thinking block as its deltas come, session.rs) and folds when it ends; the fold no longer says
+"thought it through" over a live thought. Each conversation keeps its own model list (App.tsx `modelsBy`): showing an open
+one emptied it, which dropped the free chip and the provider's meter and sent the side chat's fork without a route, so it
+ran on claude and failed. A call with no first token after 30 s reads "waiting for <provider>, no output for <time>" with
+Stop and Change model on every route (Transcript.tsx), not only where the core says the provider is still processing.
+Snackbars sit 12 px over the visible message box, as a torn slip (Toaster.tsx). The header's title keeps its width and the
+rest after it gives way; the user message keeps the edit button's slot while its reply runs; a step's verb never wraps;
+inline code clones its padding over a line break; Review folds generated files; a solo thought opens to its words. Setup
+leads with Add a provider when nothing runs; Providers opens unfolded with no key saved, its tuning under Advanced; the
+"…, so this starts on X" line stops after a message on X; About opens on a colophon. No middle dot in the window's own
+text: words, a comma or the `Sep` rule, and the model picker reads the core's with `unDot`.
+
 0.3.0 (with tazuna 0.3.0). What changes for you: `@` in the message box lists the project's earlier conversations
 under its files; picking one puts a "Continues from “…”" chip over the message, and the core sends a summary of that
 conversation in front of the message, once (core src/recap.rs: built from its recording, no model call, about 4,000

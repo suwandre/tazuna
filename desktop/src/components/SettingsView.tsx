@@ -13,6 +13,7 @@ import { Parts } from "./Sep";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { PICK_MODEL } from "./Composer";
+import { Mark } from "./Mark";
 
 // Settings: provider keys (saved by tazuna, never shown again), the data policy for this session, the router. The
 // terminal's /login, /data and /route in one page. Each part is a section: a heading, a line on what it is for, and a card
@@ -65,6 +66,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [keyFor, setKeyFor] = useState<string | null>(focus ?? null);
   // the providers without a key (some seventy since core 0.1.196) folded under one line, searched by name or host
   const [more, setMore] = useState(!!focus && focus !== "Claude");
+  // with no provider yet, the list is what Providers is for: open (review 20: "Add a key" landed on a folded list)
+  useEffect(() => { if (st && !st.providers.some((p) => p.key)) setMore(true); }, [!!st]);
   const [find, setFind] = useState("");
   const dialog = useDialog();
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -334,6 +337,23 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           {st && <>
             <Section title="Providers" label="Yours" note="Claude runs on your subscription; other providers take a key or a sign-in.">
               <Row title="Claude" note={<ClaudeNote s={claude} />}><ClaudeButtons s={claude} check={checkClaude} checking={checkingClaude} /></Row>
+              {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: sign in or add one below.</div>}
+            </Section>
+            <Section title="Providers" label={<button onClick={() => setMore(!more)} aria-expanded={more} className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:text-ink">
+              <ChevronRight size={14} strokeWidth={1.5} className={`text-faint transition-transform ${more ? "rotate-90" : ""}`} />More providers<span className="font-normal text-faint">{others.length}</span></button>}>
+              {more && <>
+                <div className="flex items-center gap-2 px-4 py-2.5 text-muted">
+                  <Search size={14} strokeWidth={1.5} />
+                  <input autoFocus={!yours.length} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search by name or host" aria-label="Search providers" spellCheck={false}
+                    className="flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint" />
+                </div>
+                {found.map(provider)}
+                {!found.length && <div className="px-4 py-2.5 text-[12.5px] text-faint">No provider matches.</div>}
+              </>}
+            </Section>
+            {/* tuning, not a provider: below the list a newcomer came for (review 20: the first thing "Add a key" showed was
+                Auto-compact and the reasoning switch, beside "No keys yet") */}
+            {(st.autocompact !== undefined || st.reasoning_as_text !== undefined) && <Section title="Providers" label="Advanced">
               {/* where a conversation compacts by itself: on Claude a percent of its auto-compact window
                   (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, which only lowers Claude's own threshold), on the own loop of the model's
                   window (90% by default, 2026-11-27); a core before it has no such setting */}
@@ -350,20 +370,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
               {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note="Faster and cheaper; slightly less thorough.">
                 <Switch label="Send earlier reasoning back as text" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
               </Row>}
-              {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: add one under More providers.</div>}
-            </Section>
-            <Section title="Providers" label={<button onClick={() => setMore(!more)} aria-expanded={more} className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:text-ink">
-              <ChevronRight size={14} strokeWidth={1.5} className={`text-faint transition-transform ${more ? "rotate-90" : ""}`} />More providers<span className="font-normal text-faint">{others.length}</span></button>}>
-              {more && <>
-                <div className="flex items-center gap-2 px-4 py-2.5 text-muted">
-                  <Search size={14} strokeWidth={1.5} />
-                  <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search by name or host" aria-label="Search providers" spellCheck={false}
-                    className="flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint" />
-                </div>
-                {found.map(provider)}
-                {!found.length && <div className="px-4 py-2.5 text-[12.5px] text-faint">No provider matches.</div>}
-              </>}
-            </Section>
+            </Section>}
 
             <Section title="Privacy and routing" note="Where your code may go in this session, and what answers a question.">
               <Row title="Who may see your code" note={st.data_any ? "Any provider, for this session: the picker may use providers off the trusted list, which may store your code or train on it."
@@ -496,6 +503,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
               </Row>
             </Section>
 
+            {/* the colophon: the app's paper and type, said about itself (review 20; every rival's About is a version line) */}
+            {tab === "About" && <Colophon version={appVersion} core={st.version} />}
             <Section title="About">
               <Row title={<span className="flex items-center gap-2">Version <span className="rounded border border-line bg-field px-1.5 py-px font-mono text-[11.5px] font-normal text-ink-2">{appVersion || "?"}</span></span>}
                 note={<>The app carries its own tazuna (<span className="tabular-nums">{st.version}</span>), apart from the one in your terminal. It looks for updates every hour.</>}>
@@ -692,3 +701,28 @@ function Switch({ on, onChange, label, busy }: { on: boolean; onChange: (on: boo
   );
 }
 
+
+/** About's head: the mark writing itself, the name and what it means, and the three faces the window is set in, each in
+ * its own face (review 20). */
+function Colophon({ version, core: coreVersion }: { version: string | null | undefined; core?: string }) {
+  const face = "flex items-baseline justify-between gap-4 border-t border-line-soft py-2.5";
+  return (
+    <section className="mb-6">
+      <div className="flex items-center gap-4">
+        <span className="text-ink"><Mark size={56} motion="write" /></span>
+        <div className="min-w-0">
+          <div className="font-prose text-[30px] leading-none tracking-[-0.01em] text-ink">tazuna</div>
+          <div className="mt-1.5 text-[12.5px] text-muted"><span className="font-prose text-[14px] text-ink-2">手綱</span>, the reins: every model in one hand, and what each answer cost on its receipt.</div>
+        </div>
+      </div>
+      <div className="mt-5 rounded-lg border border-line bg-card px-4">
+        <div className="pt-2.5 pb-1 text-[11.5px] font-medium uppercase tracking-[0.08em] text-faint">Colophon</div>
+        <div className={face}><span className="font-prose text-[19px] text-ink">A spacious answer</span><span className="flex-none text-[12px] text-muted">Answers in Source Serif 4</span></div>
+        <div className={face}><span className="text-[15px] text-ink">The window around it</span><span className="flex-none text-[12px] text-muted">Interface in the system sans</span></div>
+        <div className={face}><span className="font-mono text-[14px] text-ink">brew_time("sencha", 2)</span><span className="flex-none text-[12px] text-muted">Code in Geist Mono</span></div>
+        <div className={`${face} pb-3`}><span className="text-[12.5px] text-muted">The mark: 手, drawn in stroke order</span>
+          <Parts className="flex flex-none items-center font-mono text-[11.5px] tabular-nums text-faint" items={[`app ${version || "?"}`, `core ${coreVersion ?? "?"}`]} /></div>
+      </div>
+    </section>
+  );
+}

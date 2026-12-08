@@ -151,7 +151,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, open
           {/* where it ran and when, under its title: the model left the row (design review 9: "DeepSeek V4.1 Flas…" took
               the title's room on every row); it is in the conversation and the palette */}
           <span className="flex items-center gap-1.5 text-ink">{dot}<span data-tip-text className="truncate">{t.title}</span></span>
-          <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{[place, t.twin].filter(Boolean).join(" · ")}</span><span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
+          <span className="flex gap-2 text-[11.5px] text-faint"><Parts className="truncate" items={[place, t.twin]} /><span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
           {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span>}</span>}

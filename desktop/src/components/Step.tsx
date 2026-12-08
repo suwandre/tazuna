@@ -265,10 +265,14 @@ export function Step({ t, solo }: { t: ToolStep;
   /** the reply's only step, a thought: open at once when its fold opens ("Thought 6 s", one click to the reasoning, not two;
    * review 16) */
   solo?: boolean }) {
-  const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim());
+  // (not while it is still coming: its latest lines show under the row then, below)
+  const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim() && !t.running);
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";
+  // the reply's only step, a thought with words: its fold ("Thought 3 s") opens straight to them, not to a second
+  // "Thought · ~42 tokens" row with its own chevron (review 20)
+  if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}>{t.text}</div>;
   const more = thinking ? !!t.text?.trim() : !!(t.input && Object.keys(t.input).length) || !!t.result;
   const path = (k: string) => (typeof t.input?.[k] === "string" ? (t.input[k] as string) : null);
   const file = !thinking && /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? "")) ? path("file_path") ?? path("path") : null;
@@ -285,7 +289,7 @@ export function Step({ t, solo }: { t: ToolStep;
           : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? "declined" : "stopped"} />
           : t.ok ? <Check size={14} strokeWidth={1.5} className="flex-none text-ok" />
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
-        <span className={t.running && !t.waiting ? "tz-live" : ""}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
+        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
         {file ? <PathLabel path={file} cwd={t.cwd} className="text-[11.5px]" /> : t.target && <span className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
@@ -299,6 +303,9 @@ export function Step({ t, solo }: { t: ToolStep;
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       </div>
+      {/* a thought still coming: its latest lines under the row, the earlier ones fading out at the top, until it ends and
+          folds to "Thought ~N tokens" (the user, 2026-12-08: a local model's reasoning showed "Thinking" alone) */}
+      {!open && thinking && t.running && !!t.text?.trim() && <div aria-live="off" className={`${box} font-serif !max-h-[7.5em] !overflow-hidden flex flex-col justify-end [mask-image:linear-gradient(to_bottom,transparent,#000_2.2em)]`}><div>{t.text.trimStart()}</div></div>}
       {open && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
         {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}

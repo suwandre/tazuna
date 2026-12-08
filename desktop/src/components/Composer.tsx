@@ -270,7 +270,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
             <span title="A summary of it goes in front of your message, once; the message shows what was sent" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
               <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="truncate">Continues from “{from.title}”</span>
-              {busy && <span className="flex-none text-faint">· send once this reply ends</span>}
+              {busy && <span className="flex flex-none items-center text-faint"><Sep />goes once this reply ends</span>}
               <button onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="flex-none rounded p-0.5 text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
             </span>
           </div>

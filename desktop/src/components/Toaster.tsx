@@ -37,6 +37,21 @@ export function Toaster() {
     return [Math.round(Math.min(Math.max(x, pad - h.left), innerWidth - pad - h.left - h.w)), Math.round(Math.min(Math.max(y, pad - h.top), innerHeight - pad - h.top - h.h))];
   };
   const shown = bar.length > 0 || !!update.installing;
+  // above the message box, not on it (review 20: "Undone… Redo" and "Removed… Undo" sat on the box's words and pickers):
+  // 12 px over the visible box's top, or 112 px up where there is none
+  const [lift, setLift] = useState(112);
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const place = () => {
+      const box = [...document.querySelectorAll<HTMLElement>("main [data-composer], [data-composer]")].find((e) => e.offsetParent);
+      const r = box?.getBoundingClientRect();
+      setLift(r && r.top > 0 && r.top < innerHeight ? Math.max(16, Math.round(innerHeight - r.top + 12)) : 112);
+    };
+    place();
+    const t = setInterval(place, 400);
+    addEventListener("resize", place);
+    return () => { clearInterval(t); removeEventListener("resize", place); };
+  }, [shown]);
   // the snackbars wait while the pointer is on them or drags them (one gone mid-drag lost the drag and its new place)
   const [over, setOver] = useState(false), [dragging, setDragging] = useState(false);
   // back inside the window when it gets smaller or the stack changes size (a snackbar more or replaced, a longer one)
@@ -75,7 +90,7 @@ export function Toaster() {
   };
   const grab = `touch-none ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`;
   return <>
-    {shown && <div className="pointer-events-none fixed inset-x-0 bottom-28 z-50 flex justify-center">
+    {shown && <div className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
      <div ref={stack} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
       {/* an update on its way: its progress until the restart (no close: it cannot be stopped halfway) */}
       {update.installing && (
@@ -87,15 +102,16 @@ export function Toaster() {
         </div>
       )}
       {bar.map((t) => (
+        // a slip of the receipt's paper, its lower edge torn the same way (review 20)
         <div key={t.id} role={t.kind === "error" ? "alert" : "status"} onPointerDown={drag}
-          className={`tz-enter pointer-events-auto flex max-w-[520px] items-center gap-2.5 rounded-lg border border-line-strong bg-card py-2 pl-3 pr-2 text-[13px] text-ink tz-float ${grab}`}>
+          className={`tz-enter tz-slip-wrap float toast pointer-events-auto max-w-[520px] ${grab}`}><div className="tz-slip flex items-center gap-2.5 text-[13px] text-ink">
           {icon(t, 16)}
           {/* selectable (a double or triple click), an error's words to copy; the app's text is not otherwise */}
           <span className={`min-w-0 flex-1 ${dragging ? "" : "select-text"}`}>{t.text}</span>
           {t.action && <button onClick={() => { dismiss(t.id); t.action!.run(); }}
             className={`flex-none ${accentButton}`}>{t.action.label}</button>}
           <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="flex-none rounded p-1 text-muted hover:bg-hover hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
-        </div>
+        </div></div>
       ))}
      </div>
     </div>}

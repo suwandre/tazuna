@@ -242,9 +242,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
           // its terms under its first group alone (a provider's rows that cannot run may follow as a second group)
           const caution = groups.findIndex(([k, r]) => k !== "Current" && k !== FREE && r[0].provider === provider) === gi ? models?.cautions?.[provider] : undefined; return (
           <div key={key}>
-            <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{rows[0].provider}</> : provider === FREE ? <>Free<Sep /><span className="font-normal">runs now</span></> : provider}</div>
+            <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{unDot(rows[0].provider)}</> : provider === FREE ? <>Free<Sep /><span className="font-normal">runs now</span></> : unDot(provider)}</div>
             {/* its terms once, under its name: in the warning colour only where the account may be at risk or it may refuse tazuna */}
-            {caution?.note && <div className={`px-3 pb-0.5 text-[11.5px] ${caution.warn ? "text-warn" : "text-faint"}`}>{caution.note}</div>}
+            {caution?.note && <div className={`px-3 pb-0.5 text-[11.5px] ${caution.warn ? "text-warn" : "text-faint"}`}>{unDot(caution.note)}</div>}
             {rows.map((c) => { const toKey = c.no_key && onKey; return (
               <button key={`${key}|${c.model}|${c.url}|${c.key_env}|${c.label}`} data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : onPick(c))}
                 title={toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not ?? c.place ?? "")}
@@ -256,8 +256,8 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {/* the group names the provider: a row's second line only says why it cannot run (it repeated "api.mistral.ai") */}
                   {/* no key: the desktop's own way to one (the core's words name the terminal's /login) */}
                   {/* (not installed: said on the right, the install page in its tooltip) */}
-                  {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : c.why_not}</span>}
-                  {key === FREE && <span className="block truncate text-[11.5px] text-faint">{c.provider}</span>}
+                  {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not)}</span>}
+                  {key === FREE && <span className="block truncate text-[11.5px] text-faint">{unDot(c.provider)}</span>}
                 </span>
                 {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
                 <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.model_server ? c.url ?? undefined : c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>

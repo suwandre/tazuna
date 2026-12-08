@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { core, type ModelServer } from "../lib/tazuna";
 import { useDialog } from "../lib/dialog";
 import { accentButton, dialogShell, quietButton } from "./Controls";
+import { Parts } from "./Sep";
 
 let request = 0;
 const field = "w-full rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-ink outline-none focus:border-accent placeholder:text-faint";
@@ -76,7 +77,7 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
             {editing && !model.trim() && <label className="flex items-center gap-2"><input type="checkbox" checked={refresh} onChange={(e) => setRefresh(e.target.checked)} />Refresh the model list</label>}
             <p className="text-faint">Effort levels are detected separately for each model when Tazuna fetches the list.</p>
             <details>
-              <summary className="cursor-pointer text-muted">Advanced{efforts.trim() ? " · effort fallback set" : ""}</summary>
+              <summary className="cursor-pointer text-muted">Advanced{efforts.trim() ? " (effort fallback set)" : ""}</summary>
               <label className="mt-2 block">Effort fallback (optional)<input value={efforts} onChange={(e) => setEfforts(e.target.value)} placeholder="low, high" maxLength={100} spellCheck={false} autoCapitalize="none" aria-describedby="model-server-effort-help" className={field} /></label>
               <p id="model-server-effort-help" className="mt-1 text-faint">Comma-separated levels, used only for models that don’t advertise their own. Leave blank to use the server default for those models.</p>
             </details>
@@ -87,7 +88,7 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
               <p className="font-medium text-muted">Saved servers</p>
               {servers.map((s) => (
                 <div key={s.url} className="flex flex-wrap items-center gap-2 py-1">
-                  <div className="min-w-32 flex-1"><div className="truncate text-ink">{s.name}</div><div className="truncate text-faint" title={s.url}>{s.url} · {s.count} {s.count === 1 ? "model" : "models"}</div></div>
+                  <div className="min-w-32 flex-1"><div className="truncate text-ink">{s.name}</div><Parts className="block truncate text-faint" items={[<span key="u" title={s.url}>{s.url}</span>, `${s.count} ${s.count === 1 ? "model" : "models"}`]} /></div>
                   <button type="button" disabled={busy} className={quietButton} onClick={() => reset(s)}>Edit</button>
                   <button type="button" disabled={busy} className={quietButton} onClick={() => remove === s.url ? run(s.url) : setRemove(s.url)}>{remove === s.url ? "Confirm removal" : "Remove"}</button>
                 </div>
