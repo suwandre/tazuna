@@ -880,6 +880,10 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+0.3.6 (with tazuna 0.3.5). Review's scopes are one switch of three (Uncommitted, Branch, Turn) with the turn picked in a
+menu beside it (ReviewView.tsx `TurnMenu`: newest first, the latest marked, the one in view ticked): a segment per turn ran
+off the header past the thirteenth with no way to reach the rest. Turn goes back to the turn last in view.
+
 0.3.2 (with tazuna 0.3.2). A live thought's chevron points down while its latest lines show under it (Step.tsx `tail`,
 `aria-expanded`); a click hides them (`hush`). The tail box is five lines (`5lh`) and its fade's clear part covers the line
 the top edge cuts. The core splits a reply that closes `</think>` it never opened (session.rs `orphan_think`).

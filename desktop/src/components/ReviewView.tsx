@@ -1,4 +1,4 @@
-import { ChevronLeft, MessageSquare, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, MessageSquare, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { core, type Review } from "../lib/tazuna";
 import { numbered, parse, patchOf, patchOfFile, sideBySide, wordMarks, type FileDiff } from "../lib/unidiff";
@@ -6,7 +6,7 @@ import { langOf } from "../lib/markdown";
 import { CodeRow } from "./DiffView";
 import { Counts, Parts, Sep } from "./Sep";
 import { generated, keysOf } from "../lib/types";
-import { accentButton, Segmented, quietButton } from "./Controls";
+import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Controls";
 import { macOverlay } from "./Sidebar";
 
 type Comment = { path: string; line: number; text: string; quote: string };
@@ -77,8 +77,12 @@ export function ReviewView({ start, turns, onClose, onSend }: {
     setComments(w.text.trim() ? [...rest, { ...w, text: w.text.trim() }] : rest);
     setWriting(null);
   };
-  // the scopes as one switch: "uncommitted", "branch", then a turn by its number
-  const scopes: (readonly [string, string])[] = [["uncommitted", "Uncommitted"], ["branch", "Branch"], ...turns.map((t) => [`turn:${t}`, `Turn ${t + 1}`] as const)];
+  // the scopes as one switch of three, the turn picked in a menu beside it: a segment per turn ran off the header's row
+  // past the thirteenth, with no way to reach the rest (the user, 2026-12-09)
+  const scopes: (readonly [string, string])[] = [["uncommitted", "Uncommitted"], ["branch", "Branch"], ...(turns.length ? [["turn", "Turn"] as const] : [])];
+  const lastTurn = useRef<number | undefined>(start.turn);
+  if (scope.scope === "turn") lastTurn.current = scope.turn;
+  const pickTurn = (t: number) => { setScope({ scope: "turn", turn: t }); setSel(null); };
   const added = listed.reduce((n, f) => n + f.added, 0), removed = listed.reduce((n, f) => n + f.removed, 0);
   const textButton = "rounded px-2 py-0.5 text-[12px] hover:bg-hover";
 
@@ -139,8 +143,10 @@ export function ReviewView({ start, turns, onClose, onSend }: {
           <ChevronLeft size={14} strokeWidth={1.5} />Conversation<kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint">Esc</kbd></button>
         <span className="h-4 w-px bg-line-strong" aria-hidden="true" />
         <span className="font-medium">Review</span>
-        <Segmented label="What to review" value={scope.scope === "turn" ? `turn:${scope.turn}` : scope.scope} options={scopes}
-          onChange={(v) => { setScope(v.startsWith("turn:") ? { scope: "turn", turn: Number(v.slice(5)) } : { scope: v, turn: undefined }); setSel(null); }} />
+        <Segmented label="What to review" value={scope.scope} options={scopes}
+          onChange={(v) => v === "turn" ? pickTurn(lastTurn.current !== undefined && turns.includes(lastTurn.current) ? lastTurn.current : turns[turns.length - 1])
+            : (setScope({ scope: v, turn: undefined }), setSel(null))} />
+        {scope.scope === "turn" && scope.turn !== undefined && <TurnMenu turns={turns} turn={scope.turn} onPick={pickTurn} />}
         <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{review?.scope === "branch" && review.base ? `against ${review.base}` : ""}</span>
         <Segmented label="Layout" value={split ? "split" : "unified"} options={[["unified", "Unified"], ["split", "Split"]]} onChange={(v) => setSplit(v === "split")} />
         {comments.length > 0 && <button onClick={send} className={accentButton}>
@@ -216,4 +222,23 @@ export function ReviewView({ start, turns, onClose, onSend }: {
       </div>
     </section>
   );
+}
+
+/** The turn under review and its menu (PopMenu: the arrows, Esc): every turn that changed files, the newest first, the one
+ * in view ticked. */
+function TurnMenu({ turns, turn, onPick }: { turns: number[]; turn: number; onPick: (t: number) => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
+  const newest = turns[turns.length - 1];
+  return <>
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}
+      aria-haspopup="menu" aria-expanded={!!at} aria-label={`Turn ${turn + 1}, pick another`} title="Pick the turn"
+      className={`-ml-1 flex flex-none items-center gap-1 tabular-nums ${quietButton}`}>{turn + 1}<ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></button>
+    {at && <PopMenu at={at} label="Turns" anchor={button.current} onClose={() => setAt(null)}>
+      <div className="max-h-[min(60vh,420px)] overflow-y-auto">
+        {[...turns].reverse().map((t) => <button key={t} role="menuitem" onClick={() => { setAt(null); onPick(t); }} className={menuItem}>
+          <span className="flex-1 tabular-nums">Turn {t + 1}{t === newest && <span className="ml-2 text-faint">latest</span>}</span>
+          {t === turn && <Check size={14} strokeWidth={1.75} className="text-muted" />}</button>)}
+      </div>
+    </PopMenu>}
+  </>;
 }
