@@ -983,6 +983,31 @@ fn after_nudge(answered: &str, text: String) -> String {
 const NUDGE: &str = "You stopped without changing any file. If the request needs no file change (a question, a review, a plan, an \
 investigation), reply DONE: your answer above stands. Otherwise continue now and make the change with the tools.";
 
+/// The nudge for a chat that said what it does next and stopped there.
+const CARRY_ON: &str = "You said what you would do next, then stopped before doing it. Carry on now with the tools. If you \
+meant to stop here (you are waiting for the user, or the work is done), reply DONE.";
+
+/// A reply that ends on what it is about to do: "Writing the driver now.", "Let me check the tests:", "I'll run it…". Short
+/// replies only, no question or step left to the user; "for now" closes an answer and is left alone. On 343 own-loop turns
+/// that ended after a tool (2026-12-08) it found 3: the stalled one and two answers, each costing one hidden call.
+fn announces(text: &str) -> bool {
+    let t = text.trim().replace('\u{2019}', "'");
+    let lower = t.to_lowercase();
+    // a step left to the user first ("tell me when it's set. I'll rerun the tests") waits on them, not on the model
+    if t.is_empty() || t.len() > 600 || t.ends_with('?') || ["tell me", "let me know", "once you", "when you"].iter().any(|w| lower.contains(w)) {
+        return false;
+    }
+    let last = t.lines().last().unwrap_or_default().trim();
+    let body = last.trim_end_matches(['.', '!', ':', '\u{2026}']).trim_end();
+    let sentence = body.rsplit(". ").next().unwrap_or(body).trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    if sentence.starts_with("let me know") || sentence.ends_with("for now") {
+        return false;
+    }
+    last.ends_with(':') || last.ends_with("...") || last.ends_with('\u{2026}') || sentence.ends_with(" now")
+        || ["let me ", "i'll ", "i will ", "i'm going to ", "i am going to ", "next, i", "next i ", "now i'll ", "now let me ", "now, let me "]
+            .iter().any(|p| sentence.starts_with(p))
+}
+
 /// Clean DeepSeek runs on rclone spent ~53 turns each after their tests first passed, against ~25 in OpenCode: re-reading
 /// their own code, diffs, builds and repros, and 7-15 test runs with nothing changed since the last pass (2026-10-24).
 pub(crate) const GREEN: &str = "The tests pass and your change includes tests. Check the diff against the request once, \
@@ -1717,7 +1742,8 @@ impl Loop {
             self.task = (std::time::Instant::now(), self.cost);
         }
         let ((began, start), mut turns, mut usage) = (self.task, 0, [0u64; 3]);
-        let (mut nudges, mut answered) = (0, String::new());
+        // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
+        let (mut nudges, mut answered, mut acted) = (0, String::new(), false);
         let (mut green, mut told) = (None, false);
         // experiment (TAZUNA_BASELINE): what already fails on the last commit, found while the agent starts reading; told
         // once, with the first test run after it is known (verify.rs suite_baseline)
@@ -2100,10 +2126,6 @@ impl Loop {
                 }
             };
             self.reasoning_probed(prompt, &body);
-            let mut blocks = vec![];
-            if !text.is_empty() {
-                blocks.push(json!({"type": "text", "text": text}));
-            }
             let parsed: Vec<(String, String, Option<Value>)> = calls
                 .iter()
                 .map(|c| {
@@ -2113,6 +2135,12 @@ impl Loop {
                     (c["id"].as_str().unwrap_or_default().to_string(), c["function"]["name"].as_str().unwrap_or_default().to_string(), input)
                 })
                 .collect();
+            let mut blocks = vec![];
+            // a chat's "DONE" to the nudge on a stopped announcement is bookkeeping: off the screen (the answer before stands)
+            let quiet = nudges > 0 && !headless() && parsed.is_empty() && text.trim_start().starts_with("DONE") && text.len() < 200;
+            if !text.is_empty() && !quiet {
+                blocks.push(json!({"type": "text", "text": text}));
+            }
             for (id, name, input) in &parsed {
                 blocks.push(json!({"type": "tool_use", "id": id, "name": name, "input": input.clone().unwrap_or(json!({}))}));
             }
@@ -2128,14 +2156,19 @@ impl Loop {
                 let done = nudges > 0 && text.trim_start().starts_with("DONE");
                 // TAZUNA_NO_NUDGE: a phased benchmark's plan-only first turn (plan, implement, verify as three messages) is
                 // meant to change nothing (2026-12-03)
-                if nudges < 2 && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none() && (text.trim().is_empty() || (headless() && !repo_changed())) {
+                // a chat (not headless) that used tools and stopped on what it does next ("Writing the driver now.", Muse
+                // Ember on CheaperInference, 2026-12-08) gets one nudge of its own: the turn had ended there
+                let stalled = !headless() && acted && nudges == 0 && announces(&text);
+                if nudges < 2 && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
+                    && (text.trim().is_empty() || (headless() && !repo_changed()) || stalled) {
                     nudges += 1;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
                     }
-                    self.msgs.push(json!({"role": "user", "content": NUDGE}));
+                    let nudge = if stalled { CARRY_ON } else { NUDGE };
+                    self.msgs.push(json!({"role": "user", "content": nudge}));
                     TAZUNA_WROTE.set(true);
-                    (self.out)(&json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": NUDGE}]}}));
+                    (self.out)(&json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": nudge}]}}));
                     continue;
                 }
                 // the answer before a nudge stands when the reply to it is only "DONE": that reply alone was the result
@@ -2143,6 +2176,7 @@ impl Loop {
                 let text = after_nudge(&answered, text);
                 return end(self, "success", text, turns, usage);
             }
+            acted = true;
             let (mut results, mut note, notes) = (vec![], None, pass_notes(self.effort.as_deref()));
             // `agent` calls in a row go side by side where the first of them stands (`agents`); every call keeps its place,
             // so a write before an agent call is done when it starts. Results by position: a reply may repeat an id
@@ -6703,6 +6737,59 @@ session: "s".into(),
                 }
                 events.borrow_mut().push(e.clone());
             }),
+        }
+    }
+
+    /// A chat that used a tool and then only said what it does next ("Writing the driver now.", Muse Ember, 2026-12-08)
+    /// is told once to carry on; its "DONE" to that stays off the screen and the answer before it stands.
+    #[test]
+    fn a_chat_that_stops_on_what_it_does_next_is_told_to_carry_on() {
+        let dir = std::env::temp_dir().join(format!("tazuna-carry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = json!({"choices": [{"message": {"content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "write", "arguments": "{\"path\":\"b.txt\",\"content\":\"hi\\n\"}"}}]}}], "usage": {}});
+        let say = |t: &str| json!({"choices": [{"message": {"content": t}}], "usage": {}});
+        for (last, shown) in [("Wrote the driver.", "Wrote the driver."), ("DONE", "Writing the driver now.")] {
+            let events = Rc::new(RefCell::new(vec![]));
+            let mut l = asking_loop("bypassPermissions", &dir, events.clone(), None);
+            let replies = RefCell::new(VecDeque::from([write.clone(), say("Setup is gated. Writing the driver now."), say(last)]));
+            let sent = Rc::new(RefCell::new(vec![]));
+            let s2 = sent.clone();
+            l.call = Box::new(move |b: &Value| {
+                s2.borrow_mut().push(b.clone());
+                Ok(replies.borrow_mut().pop_front().unwrap())
+            });
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("tour the app"), false, &rx);
+            assert_eq!(sent.borrow().len(), 3, "one nudge");
+            assert_eq!(sent.borrow()[2]["messages"].as_array().unwrap().last().unwrap()["content"], CARRY_ON);
+            let ev = events.borrow();
+            let result = ev.iter().rfind(|e| e["type"] == "result").unwrap();
+            assert!(result["result"].as_str().unwrap().ends_with(shown), "{result}");
+            assert!(!ev.iter().any(|e| e["type"] == "assistant" && e["message"]["content"][0]["text"] == "DONE"), "DONE stays off the screen");
+        }
+        // no tool used in the run: an answer that ends on a colon is no stopped step
+        let mut l = asking_loop("bypassPermissions", &dir, Rc::new(RefCell::new(vec![])), None);
+        let n = Rc::new(RefCell::new(0));
+        let n2 = n.clone();
+        l.call = Box::new(move |_: &Value| {
+            *n2.borrow_mut() += 1;
+            Ok(json!({"choices": [{"message": {"content": "Two options:"}}], "usage": {}}))
+        });
+        let (_tx, rx) = std::sync::mpsc::channel();
+        l.run(&json!("options?"), false, &rx);
+        assert_eq!(*n.borrow(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn what_a_reply_says_it_does_next() {
+        for t in ["Setup is gated by `x`. Writing the driver now.", "Let me check the tests:", "I\u{2019}ll run the build\u{2026}", "Next, I add the flag.", "Checking the logs..."] {
+            assert!(announces(t), "{t}");
+        }
+        for t in ["Fixed: the parser now handles braces.", "Let me know if you want the CLI too.", "That is all for now.", "Should I go ahead now?", "",
+                  "Plug the charger in and tell me when it\u{2019}s set. I\u{2019}ll rerun the tests.",
+                  &format!("{} Writing it now.", "x".repeat(700))] {
+            assert!(!announces(t), "{t}");
         }
     }
 

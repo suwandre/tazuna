@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.5 (2026-12-08): a chat that stops on its next step carries on
+
+The desktop app 0.3.5 carries this core.
+
+- **A chat that says what it does next and stops there is told once to carry on.** Muse Ember on Cheaper Inference ended
+  a turn on "Writing the driver now." with no tool call, and the turn ended there. Now a chat that used tools in the turn
+  and ends on a short reply that announces its next step ("…now.", "Let me…:", "I'll…") gets one hidden message to go on.
+  If it meant to stop, it answers DONE, which stays off the screen, and its reply stands. Replies that ask you something
+  or leave you a step ("tell me when…", "let me know") are left alone.
+- **The change card shows only the agent's own files.** It listed every file that changed in the project during the
+  turn, so a benchmark writing beside the chat showed up as the chat's changes, and Undo would have reverted them. Now a
+  file counts only if it was written while one of the agent's tools ran (2 s margin); deleted files always count.
+
+What is sent changes only for chats that stop like that: one more call, once per turn. On 343 own-loop turns of the
+user's history that ended after a tool, the rule fires on 2: the stalled one, and one finished answer (one hidden call).
+Headless runs and benchmarks are unchanged: no token metric moves.
+
 ## 0.3.4 (2026-12-08): a model server gets the effort the picker shows
 
 The desktop app 0.3.4 carries this core.

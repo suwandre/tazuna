@@ -79,6 +79,20 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     out
 }
 
+/// The files a turn's agent changed among those that differ: written while one of its tools ran (`runs`: each tool call's
+/// start and end, an unfinished one up to now), give or take two seconds for the file system's clock. Another program
+/// writing in the project meanwhile (a benchmark beside the chat, 2026-12-08) is no change of the turn, and Undo leaves
+/// it alone. A deleted file has no time to tell: it stays.
+pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &[(std::time::SystemTime, Option<std::time::SystemTime>)]) -> Vec<File> {
+    use std::time::{Duration, SystemTime};
+    let slack = Duration::from_secs(2);
+    let now = SystemTime::now();
+    files.into_iter().filter(|f| {
+        let Ok(at) = std::fs::symlink_metadata(cwd.join(&f.path)).and_then(|m| m.modified()) else { return true };
+        runs.iter().any(|(a, b)| at + slack >= *a && at <= b.unwrap_or(now) + slack)
+    }).collect()
+}
+
 /// Which of `paths` git ignores now (`git check-ignore` exits 1 when none is, so not through `git`; `-z` needs `--stdin`).
 fn ignored(cwd: &Path, paths: &[String]) -> std::collections::HashSet<String> {
     use std::io::Write;
@@ -241,6 +255,28 @@ pub fn apply_piece(cwd: &Path, patch: &str, stage: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file another program wrote while the agent waited on its model is not the turn's; one written while a tool ran is,
+    /// and so is a deleted one.
+    #[test]
+    fn only_files_written_while_a_tool_ran_are_the_turns() {
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("tazuna-by-agent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(60);
+        std::fs::write(dir.join("bench.jsonl"), "x\n").unwrap();
+        std::fs::File::options().write(true).open(dir.join("bench.jsonl")).unwrap().set_modified(old).unwrap();
+        std::fs::write(dir.join("mine.txt"), "y\n").unwrap();
+        let f = |p: &str, status| File { path: p.into(), added: Some(1), removed: Some(0), status };
+        let all = vec![f("bench.jsonl", 'M'), f("mine.txt", 'A'), f("gone.txt", 'D')];
+        let runs = [(SystemTime::now() - Duration::from_secs(5), Some(SystemTime::now()))];
+        let kept: Vec<String> = by_agent(&dir, all.clone(), &runs).into_iter().map(|f| f.path).collect();
+        assert_eq!(kept, ["mine.txt", "gone.txt"]);
+        let open = [(SystemTime::now() - Duration::from_secs(5), None)];
+        assert_eq!(by_agent(&dir, all.clone(), &open).len(), 2, "a tool still running counts up to now");
+        assert_eq!(by_agent(&dir, all, &[]).len(), 1, "no tool ran: only the deletion stays");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn a_turn_shows_its_files_and_undo_puts_them_back() {
