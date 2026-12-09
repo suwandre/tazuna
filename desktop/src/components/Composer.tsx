@@ -1,5 +1,6 @@
 import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, MessageCircle, Paperclip, Plus, Shield, Square, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { composed, type Earlier, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
@@ -7,6 +8,7 @@ import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from
 import { Slot } from "../lib/slots";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
 import { Sep } from "./Sep";
+import { accentButton, quietButton } from "./Controls";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
  * calls they make, and `attach` to put file paths into the box. */
@@ -95,9 +97,14 @@ try {
 /** The window event that opens the box's model picker (once no reply runs): `window.dispatchEvent(new Event(PICK_MODEL))`. */
 export const PICK_MODEL = "tazuna-pick-model";
 const DRAFT_FILES = "tazuna.draft-files.";
+const DRAFT_FROM = "tazuna.draft-from.";
 export const draftFiles = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(DRAFT_FILES + key) ?? "[]"); } catch { return []; } };
 export const saveDraftFiles = (key: string, files: string[]) => {
   if (files.length) localStorage.setItem(DRAFT_FILES + key, JSON.stringify(files)); else localStorage.removeItem(DRAFT_FILES + key);
+};
+const draftFrom = (key: string): Earlier | null => { try { const v = JSON.parse(localStorage.getItem(DRAFT_FROM + key) ?? "null"); return v?.id && v?.title ? v : null; } catch { return null; } };
+const saveDraftFrom = (key: string, from: Earlier | null) => {
+  if (from) localStorage.setItem(DRAFT_FROM + key, JSON.stringify(from)); else localStorage.removeItem(DRAFT_FROM + key);
 };
 
 export type Completions = { commands: [string, string][]; files: string[] };
@@ -151,8 +158,11 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
   const [files, setFiles] = useState<string[]>(() => draftKey ? draftFiles(draftKey) : []);
-  // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text
-  const [from, setFrom] = useState<Earlier | null>(null);
+  // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text (persisted with draft)
+  const [from, setFrom] = useState<Earlier | null>(() => draftKey ? draftFrom(draftKey) : null);
+  // visual drag-over affordance when files are dragged over the composer
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   // the menu over the box for the `/` or `@` word at the caret; Esc shuts it until the text changes
   const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
@@ -163,7 +173,12 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   const extra = useMemo(() => Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), [commands, !!onPickModel]);
   const found = useMemo(() => (shut || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, extra, readOnly, earlier]);
-  const menu = found?.items.length ? found : null;
+  // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
+  const tokenWord = useMemo(() => {
+    const head = text.slice(0, caret);
+    return /^(\/\S+)$/.exec(head)?.[1] ?? /(?:^|\s)(@\S+)$/.exec(head)?.[1] ?? null;
+  }, [text, caret]);
+  const menu = found?.items.length ? found : (!shut && !readOnly && found && tokenWord && tokenWord.length > 1 ? { from: found.from, items: [] as Pick[], empty: tokenWord } : null);
   useEffect(() => { setSel(0); }, [menu?.items.length, menu?.from]);
   const asked = useRef(false);
   // asked for at the first `/` or `@` of each message: a conversation's commands are known once its first turn ran
@@ -218,11 +233,13 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
     if (savedAt.current && savedAt.current !== draftKey) {
       localStorage.removeItem(DRAFT + savedAt.current);
       saveDraftFiles(savedAt.current, []);
+      saveDraftFrom(savedAt.current, null);
     }
     savedAt.current = draftKey;
     if (text) localStorage.setItem(DRAFT + draftKey, text); else localStorage.removeItem(DRAFT + draftKey);
     saveDraftFiles(draftKey, files);
-  }, [text, files, draftKey]);
+    saveDraftFrom(draftKey, from);
+  }, [text, files, from, draftKey]);
   // a draft from outside applies when it is new (not again when the box of another conversation mounts)
   const seen = useRef(draft?.n);
   useEffect(() => {
@@ -241,7 +258,19 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
     const off = onDrop(attach);
     return () => { off.then((f) => f()); };
   }, [onDrop]);
-  const nextMode = () => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); };
+  const nextMode = useCallback(() => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); }, [session.mode, onMode]);
+  // ⌘⇧M (Ctrl+Shift+M) cycles permission mode consistently regardless of where the numbers strip sits
+  useEffect(() => {
+    if (readOnly || !onMode || asking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
+        if (document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out)")) return;
+        e.preventDefault(); nextMode();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [readOnly, onMode, asking, nextMode]);
   const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attach(p); }, picker, onBestOf };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
@@ -259,12 +288,22 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
     <footer className="px-7 pb-[22px] pt-2.5">
       <div className="mx-auto max-w-[700px]"><Slot name="composer.dock" props={{}} /></div>
       {above}
-      <div data-composer className="relative mx-auto max-w-[700px] rounded-xl border border-line-strong bg-card py-2 pl-4 pr-3 pt-3 shadow-composer focus-within:border-accent">
+      <div data-composer
+        onDragEnter={(e) => { if (readOnly || !e.dataTransfer?.types.includes("Files")) return; dragDepth.current++; setDragging(true); }}
+        onDragOver={(e) => { if (readOnly || !e.dataTransfer?.types.includes("Files")) return; e.preventDefault(); }}
+        onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
+        onDrop={() => { dragDepth.current = 0; setDragging(false); }}
+        className="relative mx-auto max-w-[700px] rounded-xl border border-line-strong bg-card py-2 pl-4 pr-3 pt-3 shadow-composer focus-within:border-accent">
+        {dragging && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-[1.5px] border-dashed border-live bg-[color-mix(in_srgb,var(--live)_10%,var(--card))] text-[13px] font-medium text-live-ink backdrop-blur-[2px]">
+            Drop files or images to attach
+          </div>
+        )}
         {/* the box's twin, for measuring its height (`resize`): out of the layout, never seen or read */}
         <textarea ref={mirror} aria-hidden="true" tabIndex={-1} readOnly rows={1}
           className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden pb-3 pt-0.5" />
         {numbersTop && numbers}
-        {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} sel={sel} onPick={take} /></div>}
+        {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} empty={"empty" in menu ? menu.empty : undefined} sel={sel} onHover={setSel} onPick={take} /></div>}
         {from && (
           <div className="mb-2 flex">
             <span title="A summary of it goes in front of your message, once; the message shows what was sent" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
@@ -299,15 +338,14 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
             if (readOnly) return;
             if (menu && !e.nativeEvent.isComposing) {
               const n = menu.items.length;
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setSel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n); return; }
-              if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) { e.preventDefault(); take(menu.items[sel] ?? menu.items[0]); return; }
-              if (e.key === "Escape") { e.preventDefault(); setShut(true); return; }
+              if (n > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n); return; }
+              if (n > 0 && (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) { e.preventDefault(); take(menu.items[sel] ?? menu.items[0]); return; }
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setShut(true); return; }
             }
-            // Shift+Tab: to a question's buttons, to the numbers over the box (their strip above it), else the next mode
-            const above = e.key === "Tab" && e.shiftKey && numbersTop ? [...e.currentTarget.closest("[data-composer]")!.querySelectorAll<HTMLElement>(".tz-nums button")].pop() : undefined;
+            // Shift+Tab: to a question's buttons when one asks, else normal reverse keyboard navigation (⌘⇧M cycles mode)
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }
-            else if (above) { e.preventDefault(); above.focus(); }
-            else if (e.key === "Tab" && e.shiftKey && onMode) { e.preventDefault(); nextMode(); } if (e.key === "Escape" && busy) onStop?.(); if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
+            if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
           placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
             : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {/* a container: the mode pill says more where the row has room (design review 13, D4) */}
@@ -352,38 +390,83 @@ export function demo() {
 }
 
 /** The `/` and `@` menu over the message box: the keyboard stays in the box (arrows, Enter or Tab to take, Esc to shut). */
-function CompleteMenu({ items, sel, onPick }: { items: Pick[]; sel: number; onPick: (p: Pick) => void }) {
+function CompleteMenu({ items, empty, sel, onHover, onPick }: { items: Pick[]; empty?: string; sel: number; onHover: (i: number) => void; onPick: (p: Pick) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const place = usePlace(box, 300);
   return (
     <div ref={box} id="tz-complete" role="listbox" aria-label="Completions" style={place.style} onMouseDown={(e) => e.preventDefault()}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-card`}>
-      <div className="overflow-y-auto py-1">
-        {items.map((p, i) => (
-          <button key={`${p.text}\n${p.earlier?.id ?? ""}`} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => onPick(p)}
-            className={`flex w-full items-baseline gap-2.5 px-3.5 py-[5px] text-left ${i === sel ? "bg-selected" : ""}`}>
-            <span className="flex-none font-mono text-[12.5px] text-ink">{p.label}</span>
-            <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>
-          </button>
-        ))}
-      </div>
-      <div className="flex gap-3 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint"><span>↑↓ move</span><span>↵ take</span><span>esc close</span></div>
+      {items.length === 0 && empty ? (
+        <div className="px-3.5 py-2 text-[12.5px] text-faint">No {empty.startsWith("/") ? "command" : "file"} matches <span className="font-mono text-ink-2">{empty}</span></div>
+      ) : <>
+        <div className="overflow-y-auto py-1">
+          {items.map((p, i) => (
+            <button key={`${p.text}\n${p.earlier?.id ?? ""}`} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+              onMouseEnter={() => onHover(i)} onClick={() => onPick(p)}
+              className={`flex w-full items-baseline gap-2.5 px-3.5 py-[5px] text-left ${i === sel ? "bg-selected" : ""}`}>
+              <span className="flex-none font-mono text-[12.5px] text-ink">{p.label}</span>
+              <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-3 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint"><span>↑↓ move</span><span>↵ take</span><span>esc close</span></div>
+      </>}
     </div>
   );
 }
 
-/** An attachment: its name, a thumbnail when it is an image, and a way to take it off. */
+/** An attachment: its name, a clickable thumbnail that opens a preview lightbox when it is an image, and a way to take it off. */
 function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: string) => Promise<string>; onRemove: () => void }) {
   const [src, setSrc] = useState<string>();
+  const [dim, setDim] = useState<[number, number] | null>(null);
+  const [open, setOpen] = useState(false);
   useEffect(() => { if (IMAGE.test(path)) onImage?.(path).then(setSrc).catch(() => {}); }, [path]);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [open]);
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   return (
-    <span title={path} className="inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-1 pr-1 text-[12px] text-ink-2">
-      {src ? <img src={src} alt="" className="size-7 flex-none rounded-md object-cover" />
-        : <span className="grid size-7 flex-none place-items-center rounded-md bg-card text-muted"><FileText size={14} strokeWidth={1.5} /></span>}
-      <span className="truncate">{name}</span>
-      <button onClick={onRemove} aria-label={`Remove ${name}`} className="flex-none rounded p-0.5 text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
-    </span>
+    <>
+      <span title={src ? `${name}: click to preview` : path} className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-line bg-field py-1 pl-1 pr-1 text-[12px] text-ink-2">
+        {src ? (
+          <button type="button" onClick={() => setOpen(true)} aria-label={`Preview ${name}`}
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 text-left hover:text-ink">
+            <img src={src} alt={name} onLoad={(e) => setDim([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} className="size-7 flex-none rounded-md object-cover" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-ink-2">{name}</span>
+              {dim && <span className="block text-[10.5px] tabular-nums text-faint">{dim[0]} × {dim[1]}</span>}
+            </span>
+          </button>
+        ) : (
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 pr-1">
+            <span className="grid size-7 flex-none place-items-center rounded-md bg-card text-muted"><FileText size={14} strokeWidth={1.5} /></span>
+            <span className="truncate">{name}</span>
+          </span>
+        )}
+        <button type="button" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove" className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+      </span>
+      {open && src && createPortal(
+        <div role="dialog" aria-modal="true" aria-label={name} onMouseDown={() => setOpen(false)}
+          className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-8">
+          <div onMouseDown={(e) => e.stopPropagation()} className="tz-dialog flex max-h-[90vh] max-w-[min(860px,calc(100vw-4rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-main">
+            <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-[12.5px]">
+              <span className="min-w-0 flex-1 truncate font-mono text-ink" title={path}>{name}</span>
+              {dim && <span className="flex-none text-[11.5px] tabular-nums text-faint">{dim[0]} × {dim[1]}</span>}
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-desk p-4">
+              <img src={src} alt={name} className="max-h-[70vh] max-w-full rounded-md object-contain shadow-[var(--shadow-pop)]" />
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5">
+              <button type="button" onClick={() => { setOpen(false); onRemove(); }} className={`${quietButton} text-bad!`}>Remove attachment</button>
+              <button type="button" autoFocus onClick={() => setOpen(false)} className={accentButton}>Done</button>
+            </div>
+          </div>
+        </div>, document.body)}
+    </>
   );
 }
 
@@ -434,7 +517,7 @@ export function ModePill({ composer: c }: { composer: ComposerBag }) {
     <span className="relative">
       {/* full never asks: warn-tinted, its shield filled and its words saying so where the row has room, so it is never on
           unnoticed; plan, which only reads, in the live ai-iro (design review 13, D4 of mockups/v10.html; styles.css) */}
-      <button disabled={!c.onMode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : "Permission mode (shift-tab)"}
+      <button disabled={!c.onMode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : `Permission mode (${keysOf("⌘⇧M")})`}
         className={`${pill} ${full ? "tz-mode-full" : c.session.mode === "plan" ? "tz-mode-plan" : ""}`}>
         <Shield size={14} strokeWidth={1.5} fill={full ? "currentColor" : "none"} />
         <span>{capital(c.session.mode)}{full && <span className="hidden @min-[520px]:inline">, never asks</span>}</span><ChevronDown size={13} strokeWidth={1.5} className={full ? undefined : "text-faint"} />

@@ -102,16 +102,16 @@ export function Toaster() {
         </div>
       )}
       {bar.map((t) => (
-        // a slip of the receipt's paper, its lower edge torn the same way (review 20)
+        // crisp floating snackbars matching the update card; torn-paper .tz-slip stays exclusive to cost Receipts
         <div key={t.id} role={t.kind === "error" ? "alert" : "status"} onPointerDown={drag}
-          className={`tz-enter tz-slip-wrap float toast pointer-events-auto max-w-[520px] ${grab}`}><div className="tz-slip flex items-center gap-2.5 text-[13px] text-ink">
+          className={`tz-enter tz-float pointer-events-auto flex max-w-[520px] items-center gap-2.5 rounded-lg border border-line-strong px-3 py-2 text-[13px] text-ink ${grab}`}>
           {icon(t, 16)}
           {/* selectable (a double or triple click), an error's words to copy; the app's text is not otherwise */}
           <span className={`min-w-0 flex-1 ${dragging ? "" : "select-text"}`}>{t.text}</span>
           {t.action && <button onClick={() => { dismiss(t.id); t.action!.run(); }}
             className={`flex-none ${accentButton}`}>{t.action.label}</button>}
-          <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="flex-none rounded p-1 text-muted hover:bg-hover hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
-        </div></div>
+          <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
+        </div>
       ))}
      </div>
     </div>}

@@ -197,18 +197,16 @@ button.bg-accent:not(:disabled):hover { background-color: var(--accent-ink); }
 .tz-slip { background: var(--card); padding: 12px 16px 21px; border-radius: 6px 6px 0 0; line-height: 1.5;
   -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
 .tz-slip-wrap.float .tz-slip { background: var(--pop); }
-/* a snackbar: a slip of the receipt's paper, torn the same way (review 20) */
-.tz-slip-wrap.toast { width: auto; }
-.tz-slip-wrap.toast .tz-slip { padding: 8px 8px 17px 12px; border-radius: 8px 8px 0 0; }
 /* selected text in the accent, not the system's blue */
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 /* what closes goes out as it came in: lib/chrome.ts leaves a copy of a closed menu or dialog for this long */
 @keyframes tz-out { to { opacity: 0; } }
 .tz-out { animation: tz-out .11s ease-in forwards !important; pointer-events: none; }
 .tz-out * { animation: none !important; }
-/* the window's own tooltip (lib/chrome.ts shows a control's `title` in it; the system's came late and in its own style) */
+/* the window's own tooltip (lib/chrome.ts shows a control's `title` in it; the system's came late and in its own style);
+   uses --pop so dark-mode tooltips lift off cards as every floating overlay does */
 .tz-tip { position: fixed; z-index: 100; max-width: 300px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong);
-  background: var(--card); color: var(--ink-2); font-size: 11.5px; line-height: 1.4; box-shadow: var(--shadow-pop);
+  background: var(--pop); color: var(--ink-2); font-size: 11.5px; line-height: 1.4; box-shadow: var(--shadow-pop);
   pointer-events: none; opacity: 0; transform: translateY(2px); transition: opacity .1s ease-out, transform .1s ease-out; }
 .tz-tip.on { opacity: 1; transform: none; }
 input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: default; }

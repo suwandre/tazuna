@@ -54,17 +54,34 @@ export function Palette({ actions, onClose, query = "" }: { actions: Action[]; o
   }, [actions, q]);
   useEffect(() => setSel(0), [q]);
   useEffect(() => { list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
+  const move = (dir: 1 | -1) => {
+    if (!rows.length) return;
+    setSel((s) => {
+      for (let step = 1; step <= rows.length; step++) {
+        const next = (s + dir * step + rows.length) % rows.length;
+        if (!rows[next].unavailable) return next;
+      }
+      return s;
+    });
+  };
   const run = (a?: Action) => { if (!a || a.unavailable) return; onClose(); a.run(); };
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 flex justify-center bg-scrim pt-[12vh]">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }} className="tz-dialog flex max-h-[60vh] w-[560px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
+        className="tz-dialog flex max-h-[60vh] w-[560px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
         <div className="flex items-center gap-2 border-b border-line-soft px-3.5 py-2.5 text-muted">
           <Search size={15} strokeWidth={1.5} />
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a command, a conversation or a model"
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, rows.length - 1)); }
-              else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+              if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
+              else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
               else if (e.key === "Enter") { e.preventDefault(); run(rows[sel]); }
             }}
             className="flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-faint" />
@@ -92,7 +109,7 @@ export function Palette({ actions, onClose, query = "" }: { actions: Action[]; o
 
 const SHORTCUTS: [string, string][] = [
   ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in this conversation"], ["⌘,", "Settings"],
-  ["Enter", "Send"], ["⇧Enter", "New line"], ["Esc", "Stop the reply"], ["⇧Tab", "Next permission mode; a question's buttons when one asks"],
+  ["Enter", "Send"], ["⇧Enter", "New line"], ["Esc", "Stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
   ["y / a / n", "Allow, always, decline a question"], ["⌘\\", "The work panel"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
 ];
 
@@ -100,9 +117,9 @@ const SHORTCUTS: [string, string][] = [
 export function Shortcuts({ onClose, readOnly = false }: { onClose: () => void; readOnly?: boolean }) {
   const dialog = useDialog();
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
   }, [onClose]);
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim">

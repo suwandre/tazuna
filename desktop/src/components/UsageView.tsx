@@ -128,9 +128,13 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     const offAcc = core.onAccounts((a) => setAcc((old) => (old && creditsAt > askedAcc ? { ...a, credits: old.credits, untracked: old.untracked } : a)));
     const offCredits = core.onAccountsCredits((c) => { creditsAt = Date.now(); setAcc((a) => (a ? { ...a, ...c } : a)); });
     core.accounts().catch(() => setAcc(null));
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
-    window.addEventListener("keydown", esc);
-    return () => { off.then((f) => f()); offAcc.then((f) => f()); offCredits.then((f) => f()); window.removeEventListener("keydown", esc); clearInterval(minute); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector("[role=menu]")) return;
+      e.preventDefault(); e.stopPropagation(); close.current();
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => { off.then((f) => f()); offAcc.then((f) => f()); offCredits.then((f) => f()); window.removeEventListener("keydown", esc, true); clearInterval(minute); };
   }, []);
   useEffect(() => { const a = asked.current; if (need < a.since || (fold && !a.signals)) ask({ since: need, signals: fold }); }, [need, fold]);
   const runs = useMemo(() => (got ? used(got.rows) : null), [got]);
@@ -161,7 +165,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Usage" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(780)} h-[900px]`}>
         <div className="flex items-center gap-3 border-b border-line-soft px-5 py-3">
           <span className="flex-1 font-medium">Usage</span>
-          <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+          <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="overflow-auto bg-main px-6 pb-7 pt-5">
           {/* in words for anyone: it named "your OmniRoute accounts" to a new user (design review 14) */}

@@ -15,9 +15,9 @@ export function PrView({ pr, worktree, onClose, onSend, onRefresh, onRemoveWorkt
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close.current(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
   }, []);
   const checks = pr && !pr.none && !pr.error ? checksOf(pr) : [];
   const failing = checks.filter((c) => c.state === "failed");
@@ -37,8 +37,8 @@ export function PrView({ pr, worktree, onClose, onSend, onRefresh, onRemoveWorkt
         <div className="flex items-center gap-2 border-b border-line-soft px-5 py-3">
           <span className="flex-1 truncate font-medium">{pr && !pr.none && !pr.error ? `#${pr.number} ${pr.title}` : "Pull request"}</span>
           <button onClick={onRefresh} className="rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover">Refresh</button>
-          {pr?.url && <button onClick={() => core.openLink(pr.url!)} title="Open on GitHub" className="rounded p-1 text-muted hover:bg-hover"><ExternalLink size={14} strokeWidth={1.5} /></button>}
-          <button onClick={onClose} title="Close (Esc)" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+          {pr?.url && <button onClick={() => core.openLink(pr.url!)} aria-label="Open on GitHub" title="Open on GitHub" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><ExternalLink size={14} strokeWidth={1.5} /></button>}
+          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="overflow-auto px-5 pb-5 pt-3 text-[12.5px]">
           {!pr && <div className="text-faint">Asking GitHub…</div>}

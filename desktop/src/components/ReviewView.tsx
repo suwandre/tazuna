@@ -1,8 +1,9 @@
-import { Check, ChevronDown, ChevronLeft, MessageSquare, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronUp, MessageSquare, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { core, type Review } from "../lib/tazuna";
 import { numbered, parse, patchOf, patchOfFile, sideBySide, wordMarks, type FileDiff } from "../lib/unidiff";
 import { langOf } from "../lib/markdown";
+import { toast } from "../lib/toast";
 import { CodeRow } from "./DiffView";
 import { Counts, Parts, Sep } from "./Sep";
 import { generated, keysOf } from "../lib/types";
@@ -17,8 +18,8 @@ const SPLIT = "tazuna.review.split";
 // The review: a pane over the conversation (Esc goes back to it), not a dialog over the window, since desktop 0.1.94
 // (design review 9, variant A of mockups/v6.html). Every changed file one under another, the list on the left jumps to
 // one; the words that changed inside a line are marked; unified or split. Each piece, or a whole file, can be staged or
-// reverted in the work tree; a click on a line leaves a comment, and the comments go to the agent together. Scopes:
-// uncommitted, the branch against its base, one turn (from its change card).
+// reverted in the work tree (on uncommitted changes); a click on a line leaves a comment, and the comments go to the agent
+// together. Scopes: uncommitted, the branch against its base, one turn (from its change card).
 export function ReviewView({ start, turns, onClose, onSend }: {
   /** with `path`: that file in view once the diff is in (a change card's "Diff") */
   start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void;
@@ -30,22 +31,43 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   const [writing, setWriting] = useState<Writing | null>(null);
   const [split, setSplitNow] = useState(() => localStorage.getItem(SPLIT) === "1");
   const setSplit = (on: boolean) => { localStorage.setItem(SPLIT, on ? "1" : "0"); setSplitNow(on); };
-  // a whole file reverted takes a second click (its changes leave the work tree)
+  // a whole file or hunk reverted takes a second click (its changes leave the work tree)
   const [armed, setArmed] = useState<string | null>(null);
-  const pane = useRef<HTMLElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({});
+  const [armedPiece, setArmedPiece] = useState<string | null>(null);
+  // per-file Viewed checkmarks (auto-collapses reviewed files)
+  const [viewed, setViewed] = useState<Set<string>>(() => new Set());
+  const toggleViewed = (path: string) => setViewed((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; });
+  const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({}), hunks = useRef<HTMLDivElement[]>([]);
+  const hunkAt = useRef(-1);
   const writingNow = useRef(writing);
   writingNow.current = writing;
   const load = () => core.review(scope.scope, scope.turn).catch(() => {});
+  const stepHunk = (dir: 1 | -1) => {
+    const list = hunks.current.filter((el) => el?.isConnected);
+    if (!list.length) return;
+    hunkAt.current = hunkAt.current < 0 ? (dir > 0 ? 0 : list.length - 1) : (hunkAt.current + dir + list.length) % list.length;
+    list[hunkAt.current]?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
   useEffect(() => {
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
     const off = core.onReview((r) => { if (r.scope === scope.scope && (r.turn ?? undefined) === scope.turn && !r.path) setReview(r); });
     load();
     pane.current?.focus();
-    // Esc goes back to the conversation; while a comment is written it drops the comment instead (the editor's own)
-    // (and the focus to the message box: it fell to the sidebar, review 18)
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !writingNow.current) { onClose(); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); } };
-    window.addEventListener("keydown", esc);
-    return () => { off.then((f) => f()); window.removeEventListener("keydown", esc); };
+    // Esc goes back to the conversation unless a dialog/menu or comment editor sits above it; j/k step between hunks
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
+      const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)");
+      if (e.key === "Escape" && !writingNow.current && !modalUp) {
+        onClose();
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus());
+      } else if (!inField && !modalUp && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === "j") { e.preventDefault(); stepHunk(1); }
+        else if (e.key === "k") { e.preventDefault(); stepHunk(-1); }
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => { off.then((f) => f()); window.removeEventListener("keydown", key); };
   }, [scope.scope, scope.turn]);
   // the files edited first, what a build or test run wrote (bytecode, caches) after them (review 16)
   const files = useMemo(() => { const all = parse(review?.text ?? ""); return [...all.filter((f) => !generated(f.path)), ...all.filter((f) => generated(f.path))]; }, [review]);
@@ -61,11 +83,30 @@ export function ReviewView({ start, turns, onClose, onSend }: {
     files_.current[wanted]?.scrollIntoView({ block: "start" });
     setWanted(undefined);
   }, [files, wanted]);
-  const act = (patch: string, stage: boolean) => core.piece(patch, stage).then(() => setTimeout(load, 300)).catch(() => {});
+  // scroll-spy: highlight whichever file sits at the top of the diff viewport
+  const onDiffScroll = () => {
+    const box = scroller.current;
+    if (!box || !listed.length) return;
+    const top = box.getBoundingClientRect().top + 48;
+    let active = listed[0].path;
+    for (const f of listed) {
+      const el = files_.current[f.path];
+      if (el && el.getBoundingClientRect().top <= top) active = f.path;
+    }
+    setSel((cur) => (cur === active ? cur : active));
+  };
+  const act = (patch: string, stage: boolean) => core.piece(patch, stage).then(() => setTimeout(load, 300)).catch((e) => {
+    toast(`Could not ${stage ? "stage" : "revert"}: ${String(e).replace(/^Error:\s*/, "")}`, { kind: "error" });
+  });
   const revertFile = (f: FileDiff) => {
     if (armed !== f.path) { setArmed(f.path); setTimeout(() => setArmed((a) => (a === f.path ? null : a)), 3000); return; }
     setArmed(null);
     act(patchOfFile(f), false);
+  };
+  const revertPiece = (f: FileDiff, p: FileDiff["pieces"][number], key: string) => {
+    if (armedPiece !== key) { setArmedPiece(key); setTimeout(() => setArmedPiece((a) => (a === key ? null : a)), 3000); return; }
+    setArmedPiece(null);
+    act(patchOf(f, p), false);
   };
   const send = () => {
     const body = comments.map((c) => `- \`${c.path}\` line ${c.line}: ${c.text}\n  > ${c.quote.slice(1).trim()}`).join("\n");
@@ -84,19 +125,25 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   if (scope.scope === "turn") lastTurn.current = scope.turn;
   const pickTurn = (t: number) => { setScope({ scope: "turn", turn: t }); setSel(null); };
   const added = listed.reduce((n, f) => n + f.added, 0), removed = listed.reduce((n, f) => n + f.removed, 0);
+  const canMutate = scope.scope === "uncommitted";
+  const viewedCount = listed.filter((f) => viewed.has(f.path)).length;
   const textButton = "rounded px-2 py-0.5 text-[12px] hover:bg-hover";
+  hunks.current = [];
 
   /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow); a click
-   * comments on it. */
+   * comments on it (never a drag-selection of code). */
   const line = (f: FileDiff, i: number, marks: Map<number, [number, number]>, nums: ReturnType<typeof numbered>, num: "old" | "new" | "both", width: number) => {
     const l = nums[i], kind = l.line[0], at = l.new ?? l.old ?? 0;
     const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
-    const comment = () => kind !== "\\" && setWriting({ path: f.path, line: at, quote: l.line, text: c?.text ?? "" });
+    const comment = (fromClick = false) => {
+      if (fromClick && window.getSelection()?.toString()) return;
+      if (kind !== "\\") setWriting({ path: f.path, line: at, quote: l.line, text: c?.text ?? "" });
+    };
     return (
       <CodeRow text={l.line.slice(1)} kind={kind} mark={marks.get(i)} language={langOf(f.path)} width={width}
         nums={num === "old" ? [l.old] : num === "new" ? [l.new] : [l.old, l.new]}
-        onClick={comment} role="button" tabIndex={0} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}: ${l.line.slice(0, 80)}`}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); comment(); } }}
+        onClick={() => comment(true)} role="button" tabIndex={0} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}: ${l.line.slice(0, 80)}`}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); comment(false); } }}
         className="group cursor-pointer hover:bg-hover">
         <MessageSquare size={12} strokeWidth={1.5} className={`mr-2 mt-1 flex-none ${c ? "text-accent" : "invisible text-faint group-hover:visible group-focus-visible:visible"}`} />
       </CodeRow>
@@ -148,6 +195,13 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             : (setScope({ scope: v, turn: undefined }), setSel(null))} />
         {scope.scope === "turn" && scope.turn !== undefined && <TurnMenu turns={turns} turn={scope.turn} onPick={pickTurn} />}
         <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{review?.scope === "branch" && review.base ? `against ${review.base}` : ""}</span>
+        {viewedCount > 0 && <span className="flex-none rounded-full bg-live-soft px-2 py-0.5 text-[11.5px] tabular-nums text-live-ink">{viewedCount}/{listed.length} viewed</span>}
+        {listed.some((f) => f.pieces.length > 0) && (
+          <span className="flex flex-none items-center gap-0.5">
+            <button onClick={() => stepHunk(-1)} title="Previous hunk (k)" aria-label="Previous hunk" className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronUp size={14} strokeWidth={1.5} /></button>
+            <button onClick={() => stepHunk(1)} title="Next hunk (j)" aria-label="Next hunk" className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronDown size={14} strokeWidth={1.5} /></button>
+          </span>
+        )}
         <Segmented label="Layout" value={split ? "split" : "unified"} options={[["unified", "Unified"], ["split", "Split"]]} onChange={(v) => setSplit(v === "split")} />
         {comments.length > 0 && <button onClick={send} className={accentButton}>
           Send {comments.length} comment{comments.length === 1 ? "" : "s"}</button>}
@@ -159,10 +213,11 @@ export function ReviewView({ start, turns, onClose, onSend }: {
           {listed.map((f) => {
             const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
             const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
+            const isViewed = viewed.has(f.path);
             return (
               <button key={f.path} title={f.path} onClick={() => { setSel(f.path); files_.current[f.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${sel === f.path ? "bg-selected text-ink" : "text-ink-2 hover:bg-hover"}`}>
-                <span className={`w-3 flex-none font-mono text-[11px] ${st[1]}`}>{st[0]}</span>
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${isViewed ? "opacity-60" : ""} ${sel === f.path ? "bg-selected text-ink" : "text-ink-2 hover:bg-hover"}`}>
+                <span className={`w-3 flex-none font-mono text-[11px] ${isViewed ? "text-ok" : st[1]}`}>{isViewed ? "✓" : st[0]}</span>
                 <span className="min-w-0 flex-1 truncate">{name}<span className="ml-1 text-[11.5px] text-faint">{dir}</span></span>
                 <Counts added={f.added} removed={f.removed} className="text-[11.5px]" />
               </button>
@@ -176,29 +231,40 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             className="mt-1 flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] text-faint hover:bg-hover hover:text-ink">
             <span>{gen.length} generated file{gen.length === 1 ? "" : "s"}</span><span className="text-accent-ink">{showGen ? "Hide" : "Show"}</span></button>}
         </nav>
-        <div className="min-w-0 flex-1 overflow-auto px-5 py-4">
-          {listed.map((f) => (
+        <div ref={scroller} onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
+          {listed.map((f) => {
+            const isViewed = viewed.has(f.path);
+            return (
             <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-card">
               <div className="flex items-center gap-2.5 border-b border-line bg-field px-3 py-2">
-                <span className="min-w-0 truncate font-mono text-[12.5px] text-ink">{f.path}</span>
+                <span className={`min-w-0 truncate font-mono text-[12.5px] ${isViewed ? "text-muted" : "text-ink"}`}>{f.path}</span>
                 <Counts added={f.added} removed={f.removed} className="text-[12px]" />
                 <span className="flex-1" />
-                {!f.binary && <>
+                <button type="button" role="checkbox" aria-checked={isViewed} onClick={() => toggleViewed(f.path)}
+                  className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-[12px] hover:bg-hover ${isViewed ? "text-ok" : "text-muted hover:text-ink"}`}>
+                  <span aria-hidden="true" className={`grid size-3.5 place-items-center rounded-[4px] border-[1.5px] ${isViewed ? "border-accent bg-accent text-on-accent" : "border-line-strong"}`}>{isViewed && <Check size={10} strokeWidth={3} />}</span>
+                  Viewed
+                </button>
+                {!f.binary && canMutate && <>
                   <button onClick={() => act(patchOfFile(f), true)} title="Add the whole file's changes to the next commit" className={`${textButton} text-muted hover:text-ink`}>Stage file</button>
                   <button onClick={() => revertFile(f)} title="Take the whole file's changes out of the work tree"
                     className={`${textButton} ${armed === f.path ? "bg-bad/15 font-medium text-bad" : "text-bad"}`}>{armed === f.path ? "Click again to revert" : "Revert file"}</button>
                 </>}
               </div>
-              {f.binary && <div className="px-3 py-2 text-[12.5px] text-faint">A binary file: no text to review.</div>}
-              {f.pieces.map((p, k) => {
+              {!isViewed && f.binary && <div className="px-3 py-2 text-[12.5px] text-faint">A binary file: no text to review.</div>}
+              {!isViewed && f.pieces.map((p, k) => {
                 // the numbers' column as wide as the piece's last number (4.5 digits at the least: the review's 40 px)
                 const nums = numbered(p), rows = sideBySide(p), marks = wordMarks(p), w = Math.max(4.5, String(Math.max(p.oldStart, p.newStart) + p.lines.length).length);
+                const pkey = `${f.path}\0${k}`;
                 return (
-                  <div key={`${k}:${p.header}`} className={k > 0 ? "border-t border-line" : ""}>
+                  <div key={`${k}:${p.header}`} ref={(el) => { if (el) hunks.current.push(el); }} className={k > 0 ? "border-t border-line" : ""}>
                     <div className="flex items-center gap-2 border-b border-line-soft bg-accent-soft/40 px-3 py-1">
                       <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">{p.header}</span>
-                      <button onClick={() => act(patchOf(f, p), true)} title="Add this piece to the next commit (git add, for this piece)" className={`${textButton} text-muted hover:text-ink`}>Stage</button>
-                      <button onClick={() => act(patchOf(f, p), false)} title="Take this piece out of the files" className={`${textButton} text-bad`}>Revert</button>
+                      {canMutate && <>
+                        <button onClick={() => act(patchOf(f, p), true)} title="Add this piece to the next commit (git add, for this piece)" className={`${textButton} text-muted hover:text-ink`}>Stage</button>
+                        <button onClick={() => revertPiece(f, p, pkey)} title="Take this piece out of the files"
+                          className={`${textButton} ${armedPiece === pkey ? "bg-bad/15 font-medium text-bad" : "text-bad"}`}>{armedPiece === pkey ? "Click again to revert" : "Revert"}</button>
+                      </>}
                     </div>
                     <div className="font-mono text-[12px] leading-[1.6] select-text">
                       {split
@@ -217,7 +283,8 @@ export function ReviewView({ start, turns, onClose, onSend }: {
                 );
               })}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

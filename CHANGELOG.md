@@ -16,6 +16,24 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.0 (2026-12-09): design review 23 across desktop and terminal
+
+What changes for you: permission-mode cycling in the desktop message box moves from `⇧Tab` to `⌘⇧M` (`Ctrl+Shift+M` on Windows and Linux) so `⇧Tab` navigates focus cleanly regardless of where the conversation numbers strip sits; Settings consolidates from nine tabs into six (`General`, `Appearance`, `Providers`, `Privacy & spend`, `Tools & plugins`, `About`), with older saved tab selections migrated automatically; and the terminal replaces the generic system-font `手` kanji with the pixel-exact half-block Stroke Order mark on its welcome screen. Nothing changes in what runs, what is spent, or what is sent.
+
+- **Desktop fixes and polish:**
+  - **Continue in a new conversation** on a plain chat now opens a plain chat instead of adding your home folder as a project.
+  - **Pasted and attached image chips** in the composer open a full preview lightbox on click (with dimensions, `Esc` to close, and one-click Remove).
+  - **Model picker and Best-of-N** scale to 5,000+ model catalogs with a **Pinned & recent** quick strip, horizontal **Provider** and **Free** filter chips, search in **Try on several models**, singular/plural grammar, and tabular UI figures in **Lanes**.
+  - **Markdown rendering** passes fenced code block languages into the syntax highlighter (SQL keywords highlight, Markdown stays plain, YAML highlights literals only), renders inline code inside links (``[`file.ts`](url)``), and keeps balanced parentheses in URLs.
+  - **Review pane** guards line-comment clicks against drag-selection, isolates `Esc` inside dialogs (`⌘K`, `⌘/`, Settings, Usage) so closing them never drops unsent review comments, restricts Stage/Revert to uncommitted diffs with two-click hunk revert confirmation and error toasts, and adds per-file **Viewed** checkmarks, scroll-spy highlighting, and `j`/`k` hunk stepping.
+  - **Settings, Setup, Find, Side chat and polish:** **Setup** links route directly to their Settings sections; **Find** (`⌘F`) closes on `Esc` even after clicking the transcript; **Side chat** and **Subagent** float over narrow windows (`< 1372 px`) and keep `Stop` visible while typing; **Sidebar** hover actions overlay cleanly with zero title jump; **Snackbars** use crisp `tz-float` cards (keeping torn-paper `.tz-slip` exclusive to Receipts); dark tooltips use `--pop`; portaled menus fade out; drag-and-drop shows a drop zone over the composer; active Best-of-N lanes appear in a quiet header switcher; and icon hit targets meet 24 px.
+- **Terminal fixes and brand parity:**
+  - **Brand sync and Stroke Order logo:** palette synced to Desktop’s **Ai** (`#7fb0d0` / `#1d5f86`), model labels synced (`SWE`, `MiMo`, Claude tier suffixes), free models show `free`, Zen shows cache share to tenths (`59.2%`), `--help` removes its leftover middle dot, Welcome draws the 11×5 half-block Stroke Order tile, and inline rows drop generic CJK kanji.
+  - **Modal isolation and input fixes:** bracketed paste routes into active modal inputs (`/model`, `/login`, `/resume`) instead of leaking into the hidden composer; mouse clicks, hovers, and wheel scrolls no longer bleed through open modals into Cockpit panels or the transcript; Zen empty composer displays the `▍` cursor, `/vim` mode, and cold-cache warning, and puts status on its own row on narrow multi-line drafts.
+  - **Markdown, `/diff`, `/resume`, and thinking:** fixed ``**`code`**`` bold bleed; added quiet 4-token syntax tinting, H1/H2/H3 hierarchy, numbered `read` output without `[read #N]`, expandable thinking text, red `−removed` counts on `Done`, rounded overlay frames, stable viewport scrolling with `PgUp`/`PgDn`/`Home`/`End`, split inline `/diff` preview (`j`/`k` scroll, `o` editor), and `/` search filtering in `/resume`.
+
+The desktop app 0.4.0 carries this core. The version is a minor because a gesture (`⇧Tab` vs `⌘⇧M`) and Settings categories changed. No prompt, tool or routing change: no token metric moves.
+
 ## 0.3.8 (2026-12-09): reasoning in think tags streams as thinking, and each reply says when it ended
 
 The desktop app 0.3.9 carries this core. Nothing changes in what runs, what is spent or what is sent.

@@ -1,0 +1,2359 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tazuna — UI/UX Review: Interactive Before & After (Desktop + CLI)</title>
+<style>
+@font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+
+:root {
+  --canvas:#f6f4ef; --main:#fbfaf7; --sidebar:#f3f0e9; --card:#fffefb; --field:#efebe3; --hover:#e7e3db; --selected:#e0e7e9;
+  --ink:#23221e; --ink-2:#3f3c35; --muted:#5b574f; --faint:#69655d;
+  --line:#e3ded3; --line-soft:#ece8df; --line-strong:#d8d2c5;
+  --accent:#1d5f86; --accent-ink:#174b6b; --accent-soft:#e7eced; --on-accent:#ffffff;
+  --live:#1d5f86; --live-ink:#174b6b; --live-soft:#e7eced;
+  --ok:#347045; --bad:#aa4236; --warn:#8c5811;
+  --code-string:#7a5a1c; --code-number:#8a4a6b; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 9%, transparent); --diff-del:color-mix(in srgb, var(--bad) 9%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 20%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 20%, transparent);
+  --desk:#efebe3; --pop:var(--card); --scrim:#ece7dcb8;
+  --shadow-composer:0 1px 2px #2321190d, 0 4px 14px #23211908;
+  --shadow-sheet:0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d;
+  --shadow-pop:0 2px 6px #2321190f, 0 14px 36px #23211924;
+  --ui:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --prose:"Source Serif 4", Georgia, serif;
+  /* CLI legacy vs synced */
+  --cli-bg:#f6f4ef; --cli-surface:#fffefb; --cli-field:#efebe3; --cli-border:#d8d2c5;
+  --cli-old-accent:#3d4aa8; --cli-new-accent:#1d5f86;
+  --cli-ok:#3b7d4f; --cli-err:#b4473a; --cli-warn:#8c5811;
+  color-scheme: light;
+}
+.dark {
+  --canvas:#171613; --main:#211f1b; --sidebar:#151411; --card:#282622; --field:#302e29; --hover:#37342e; --selected:#303638;
+  --ink:#ece8df; --ink-2:#d2cdc2; --muted:#afaa9e; --faint:#a29d95;
+  --line:#35322c; --line-soft:#2b2925; --line-strong:#423e37;
+  --accent:#7fb0d0; --accent-ink:#a3c8e0; --accent-soft:#2a2e2d; --on-accent:#0e1820;
+  --live:#7fb0d0; --live-ink:#a3c8e0; --live-soft:#2a2e2d;
+  --ok:#7cc08f; --bad:#e08b7f; --warn:#e0b46a;
+  --code-string:#d6b878; --code-number:#d9a0c0; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 10%, transparent); --diff-del:color-mix(in srgb, var(--bad) 10%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 18%, transparent);
+  --desk:#121110; --pop:#2e2c27; --scrim:#0d0c0a99;
+  --shadow-composer:none;
+  --shadow-sheet:0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
+  --shadow-pop:0 0 0 1px #ffffff0a, 0 10px 32px #00000080;
+  --cli-bg:#171613; --cli-surface:#211f1b; --cli-field:#2a2823; --cli-border:#3a3731;
+  --cli-old-accent:#8f9bf0; --cli-new-accent:#7fb0d0;
+  --cli-ok:#7cc08f; --cli-err:#e08b7f; --cli-warn:#e0b46a;
+  color-scheme: dark;
+}
+[data-accent=indigo]{ --accent:#3d4aa8; --accent-ink:#2f3a8f; --selected:#e6e1f2; --accent-soft:#e7e8f6; }
+.dark[data-accent=indigo]{ --accent:#8f9bf0; --accent-ink:#aab3f5; --selected:#2b2c45; --accent-soft:#272a44; --on-accent:#14152a; }
+[data-accent=jade]{ --accent:#2f7a5e; --accent-ink:#256a51; --selected:#e3ebe5; --accent-soft:#e9eee9; }
+.dark[data-accent=jade]{ --accent:#6cc3a0; --accent-ink:#8fd3b7; --selected:#2a332b; --accent-soft:#292f28; --on-accent:#16151a; }
+[data-accent=amber]{ --accent:#9a5f12; --accent-ink:#82500f; --selected:#efe7dc; --accent-soft:#f2ece2; }
+.dark[data-accent=amber]{ --accent:#e3b25f; --accent-ink:#ecc683; --selected:#383123; --accent-soft:#342e22; --on-accent:#16151a; }
+[data-accent=rose]{ --accent:#a8425f; --accent-ink:#8e3550; --selected:#f1e4e5; --accent-soft:#f4e9e9; }
+.dark[data-accent=rose]{ --accent:#ec8fae; --accent-ink:#f2adc4; --selected:#392c2d; --accent-soft:#352a2a; --on-accent:#16151a; }
+[data-accent=graphite]{ --accent:#45433e; --accent-ink:#33312d; --selected:#e5e4e1; --accent-soft:#ebeae6; }
+.dark[data-accent=graphite]{ --accent:#c9c4b9; --accent-ink:#ddd8ce; --selected:#35332e; --accent-soft:#32302b; --on-accent:#16151a; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--desk); color: var(--ink); font: 13.5px/1.5 var(--ui); -webkit-font-smoothing: antialiased; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: background-color .12s ease-out, border-color .12s ease-out, color .12s ease-out, opacity .12s ease-out; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+.prose { font-family: var(--prose); }
+.tabnums { font-variant-numeric: tabular-nums; }
+
+/* Shell */
+.app { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100vh; overflow: hidden; }
+@media (max-width: 980px) { .app { grid-template-columns: 1fr; } .nav { display: none; } }
+
+/* Left Nav */
+.nav { display: flex; flex-direction: column; background: var(--desk); padding: 14px 10px 14px 14px; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 12px; font-weight: 600; letter-spacing: -0.01em; }
+.mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 22%; background: linear-gradient(#2a2824, #1d1c19); color: #ece8df; flex: none; }
+.dark .mark { box-shadow: inset 0 0 0 1px #ffffff29; }
+.brand small { font-weight: 400; color: var(--faint); font-size: 11.5px; margin-left: auto; }
+.nav-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 10px; border-bottom: 1px solid var(--line); }
+.chip { padding: 3px 8px; border-radius: 999px; font-size: 11.5px; color: var(--muted); border: 1px solid transparent; }
+.chip:hover { background: var(--hover); color: var(--ink); }
+.chip.on { background: var(--selected); color: var(--ink); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.toc { flex: 1; overflow-y: auto; padding: 8px 2px 16px; display: flex; flex-direction: column; gap: 2px; }
+.toc-group { font-size: 11px; font-weight: 500; color: var(--faint); padding: 10px 8px 4px; display: flex; justify-content: space-between; }
+.toc-item { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.toc-item:hover { background: var(--hover); color: var(--ink); }
+.toc-item.active { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.toc-id { font-family: var(--mono); font-size: 11px; color: var(--faint); width: 22px; flex: none; }
+.toc-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toc-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: transparent; }
+.toc-dot.keep { background: var(--ok); }
+.toc-dot.tweak { background: var(--warn); }
+.toc-dot.skip { background: var(--faint); }
+.nav-foot { border-top: 1px solid var(--line); padding: 10px 6px 0; display: flex; flex-direction: column; gap: 8px; }
+.triage-summary { font-size: 11.5px; color: var(--faint); display: flex; justify-content: space-between; }
+.btn-accent { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 7px; padding: 5px 10px; font-size: 12.5px; font-weight: 500; }
+.btn-accent:hover { filter: brightness(1.06); }
+.btn-quiet { background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 10px; font-size: 12px; }
+.btn-quiet:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+
+/* Main Sheet */
+.sheet { margin: 8px 8px 8px 0; border-radius: 12px; background: var(--main); box-shadow: var(--shadow-sheet); display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); flex: none; flex-wrap: wrap; }
+.topbar h1 { margin: 0; font-family: var(--prose); font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.topbar .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--field); padding: 2px; border-radius: 7px; font-size: 12px; }
+.seg button { padding: 3px 10px; border-radius: 5px; color: var(--muted); }
+.seg button:hover { color: var(--ink); }
+.seg button.on { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong); }
+.swatches { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { width: 15px; height: 15px; border-radius: 999px; box-shadow: inset 0 0 0 1px #0003; }
+.swatch.on { box-shadow: inset 0 0 0 1px #0003, 0 0 0 2px var(--main), 0 0 0 3.5px var(--ink); }
+
+.scroll { flex: 1; overflow-y: auto; padding: 24px 28px 80px; scroll-behavior: smooth; }
+.intro { max-width: 1120px; margin: 0 auto 24px; padding: 18px 20px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; align-items: center; }
+@media (max-width: 900px) { .intro { grid-template-columns: 1fr; } }
+.intro h2 { margin: 0 0 6px; font-family: var(--prose); font-size: 22px; font-weight: 500; }
+.intro p { margin: 0; color: var(--muted); font-size: 13px; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.kpi { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--main); }
+.kpi .n { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi .l { font-size: 11.5px; color: var(--faint); }
+
+/* Cards */
+.sec-head { max-width: 1120px; margin: 32px auto 12px; display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sec-head h2 { margin: 0; font-family: var(--prose); font-size: 20px; font-weight: 500; }
+.sec-head span { font-size: 12px; color: var(--faint); }
+.card { max-width: 1120px; margin: 0 auto 22px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); overflow: hidden; scroll-margin-top: 18px; }
+.card-head { padding: 14px 18px 12px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+.card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.id-pill { font-family: var(--mono); font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 5px; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; }
+.tag.crit { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.tag.high { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.tag.polish { background: var(--live-soft); color: var(--live-ink); }
+.tag.standout { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.card-title { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0; flex: 1; min-width: 200px; }
+.file-ref { font-family: var(--mono); font-size: 11px; color: var(--faint); background: var(--field); padding: 2px 6px; border-radius: 5px; }
+.card-desc { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.try-bar { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; margin-top: 2px; }
+.try-hint { font-size: 11.5px; color: var(--live-ink); background: var(--live-soft); padding: 2px 9px; border-radius: 6px; }
+.triage { display: inline-flex; gap: 4px; }
+.triage button { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.triage button:hover { background: var(--hover); color: var(--ink); }
+.triage button.on-keep { background: color-mix(in srgb, var(--ok) 16%, transparent); border-color: var(--ok); color: var(--ok); font-weight: 500; }
+.triage button.on-tweak { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: var(--warn); color: var(--warn); font-weight: 500; }
+.triage button.on-skip { background: var(--field); border-color: var(--line-strong); color: var(--ink); font-weight: 500; }
+
+/* Before / After split */
+.ba { display: grid; grid-template-columns: 1fr 1fr; }
+.view-before .ba { grid-template-columns: 1fr; }
+.view-before .pane-after { display: none; }
+.view-after .ba { grid-template-columns: 1fr; }
+.view-after .pane-before { display: none; }
+@media (max-width: 860px) { .ba { grid-template-columns: 1fr; } }
+.pane { display: flex; flex-direction: column; min-width: 0; }
+.pane-before { border-right: 1px solid var(--line-soft); }
+@media (max-width: 860px) { .pane-before { border-right: 0; border-bottom: 1px solid var(--line-soft); } }
+.pane-label { display: flex; align-items: center; justify-content: space-between; padding: 7px 14px; font-size: 11.5px; font-weight: 500; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--field) 42%, var(--card)); }
+.pane-before .pane-label { color: var(--bad); }
+.pane-after .pane-label { color: var(--ok); }
+.pane-label small { color: var(--faint); font-weight: 400; }
+.stage { padding: 14px; flex: 1; background: var(--desk); position: relative; min-height: 170px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Reusable Mini-UI Components (faithful to DESIGN.md) */
+.mini-win { border-radius: 10px; border: 1px solid var(--line); background: var(--main); overflow: hidden; box-shadow: var(--shadow-sheet); }
+.mini-hdr { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
+.mini-box { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); padding: 10px 12px; }
+.mini-pop { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--pop); box-shadow: var(--shadow-pop); overflow: hidden; }
+.mini-input { width: 100%; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 6px; padding: 5px 8px; font: 12.5px var(--ui); outline: none; }
+.mini-input:focus { border-color: var(--accent); }
+.sep-v { display: inline-block; width: 1px; height: 11px; background: var(--line-strong); margin: 0 6px; vertical-align: -1px; }
+.log-line { font-size: 11.5px; padding: 6px 10px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-soft); color: var(--muted); }
+.log-line.bad { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--card)); }
+.log-line.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--card)); }
+.log-line.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+
+/* Torn receipt slip */
+.tz-slip-wrap { filter: drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 6px 14px #00000033); }
+.tz-slip { background: var(--pop); padding: 9px 12px 18px; border-radius: 8px 8px 0 0; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+
+/* Syntax colors */
+.tok-kw { color: var(--code-keyword); }
+.tok-str { color: var(--code-string); }
+.tok-num { color: var(--code-number); }
+.tok-com { color: var(--code-comment); font-style: italic; }
+
+/* Sidebar demo rows */
+.sb-demo { width: 248px; max-width: 100%; background: var(--desk); border: 1px solid var(--line); border-radius: 9px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.sb-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 6px; cursor: pointer; }
+.sb-row:hover { background: var(--hover); }
+.sb-row .body { min-width: 0; flex: 1; }
+.sb-row .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink); }
+.sb-row .sub { display: flex; font-size: 11px; color: var(--faint); }
+.sb-row .sub .when { margin-left: auto; }
+.sb-row-old .acts { display: none; gap: 2px; flex: none; }
+.sb-row-old:hover .acts { display: flex; }
+.sb-row-old:hover .when { display: none; }
+.sb-row-new .acts { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; opacity: 0; pointer-events: none; padding-left: 22px; background: linear-gradient(to right, transparent, var(--hover) 32%); transition: opacity .12s ease-out; }
+.sb-row-new:hover .acts { opacity: 1; pointer-events: auto; }
+.sb-ico { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+.sb-ico:hover { background: var(--card); color: var(--ink); }
+
+/* Terminal emulator frame */
+.term { font-family: var(--mono); font-size: 12px; line-height: 1.48; background: var(--cli-bg); color: var(--ink); border: 1px solid var(--cli-border); border-radius: 9px; padding: 10px 12px; white-space: pre; overflow-x: auto; user-select: text; }
+.t-dim { color: var(--muted); }
+.t-faint { color: var(--faint); }
+.t-old-acc { color: var(--cli-old-accent); }
+.t-new-acc { color: var(--cli-new-accent); }
+.t-ok { color: var(--cli-ok); }
+.t-err { color: var(--cli-err); }
+.t-warn { color: var(--cli-warn); }
+.t-surf { background: var(--cli-surface); }
+.t-field { background: var(--cli-field); }
+.t-pick-old { background: var(--cli-old-accent); color: var(--cli-bg); font-weight: 700; }
+.t-pick-new { background: var(--cli-new-accent); color: var(--cli-bg); font-weight: 700; }
+.t-mark-old { background: var(--cli-old-accent); color: var(--cli-bg); font-weight: 700; }
+.t-mark-new { background: var(--cli-new-accent); color: var(--cli-bg); font-weight: 700; }
+.t-diff-del { background: color-mix(in srgb, var(--cli-err) 16%, var(--cli-bg)); color: var(--cli-err); display: block; }
+.t-diff-add { background: color-mix(in srgb, var(--cli-ok) 16%, var(--cli-bg)); color: var(--cli-ok); display: block; }
+
+/* Code diff rows */
+.crow { display: flex; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; padding: 0 8px; }
+.crow.add { background: var(--diff-add); }
+.crow.del { background: var(--diff-del); }
+.crow .gn { width: 26px; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; flex: none; }
+.crow .gs { width: 14px; flex: none; user-select: none; }
+.crow.add .gs { color: var(--ok); }
+.crow.del .gs { color: var(--bad); }
+.crow .gc { flex: 1; white-space: pre-wrap; user-select: text; }
+
+/* Custom checkbox */
+.chk { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; width: 100%; text-align: left; font-size: 12.5px; }
+.chk:hover { background: var(--hover); }
+.chk-box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--line-strong); display: grid; place-items: center; flex: none; font-size: 10px; color: var(--on-accent); }
+.chk-box.on { background: var(--accent); border-color: var(--accent); }
+
+/* Fade out demo */
+@keyframes demo-out { to { opacity: 0; transform: scale(.97); } }
+.demo-fade-out { animation: demo-out .14s ease-in forwards; pointer-events: none; }
+
+/* Drop overlay */
+.drop-zone { position: relative; }
+.drop-scrim { position: absolute; inset: 0; border-radius: 10px; border: 1.5px dashed var(--live); background: color-mix(in srgb, var(--live) 10%, var(--main)); display: grid; place-items: center; font-size: 12.5px; font-weight: 500; color: var(--live-ink); backdrop-filter: blur(2px); }
+
+/* Toast copy feedback */
+#copy-toast { position: fixed; bottom: 20px; right: 20px; padding: 8px 14px; border-radius: 8px; background: var(--pop); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); font-size: 12.5px; opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; pointer-events: none; z-index: 99; }
+#copy-toast.on { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- LEFT NAVIGATION -->
+  <aside class="nav">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor"><g transform="translate(0.5 0)"><path d="M5 5h3V4h3v1H8v1H5z"/><path d="M5 7h3v1H5z"/><path d="M4 9h4v1H4z"/><path d="M9 6h1v6H6v-1h3z"/></g></svg>
+      </span>
+      <span>tazuna review</span>
+      <small>24 items</small>
+    </div>
+    <div class="nav-filters" id="cat-filters">
+      <button class="chip on" data-cat="all">All (24)</button>
+      <button class="chip" data-cat="dbug">Desktop Bugs (10)</button>
+      <button class="chip" data-cat="dpolish">Polish (3)</button>
+      <button class="chip" data-cat="standout">Standouts (4)</button>
+      <button class="chip" data-cat="cli">CLI (7)</button>
+    </div>
+    <nav class="toc" id="toc"></nav>
+    <div class="nav-foot">
+      <div class="triage-summary" id="triage-summary">
+        <span>0 kept, 0 tweak, 0 skip</span>
+      </div>
+      <button class="btn-accent" id="copy-decisions">Copy triage decisions</button>
+    </div>
+  </aside>
+
+  <!-- MAIN SHEET -->
+  <main class="sheet" id="sheet">
+    <header class="topbar">
+      <h1>Desktop &amp; CLI — Before / After Review</h1>
+      <span class="spacer"></span>
+      <div class="swatches" title="Preview accent">
+        <button class="swatch on" data-acc="ai" style="background:#7fb0d0" aria-label="Ai"></button>
+        <button class="swatch" data-acc="indigo" style="background:#8f9bf0" aria-label="Indigo"></button>
+        <button class="swatch" data-acc="jade" style="background:#6cc3a0" aria-label="Jade"></button>
+        <button class="swatch" data-acc="amber" style="background:#e3b25f" aria-label="Amber"></button>
+        <button class="swatch" data-acc="rose" style="background:#ec8fae" aria-label="Rose"></button>
+        <button class="swatch" data-acc="graphite" style="background:#c9c4b9" aria-label="Graphite"></button>
+      </div>
+      <div class="seg" id="theme-seg">
+        <button class="on" data-theme="dark">Dark</button>
+        <button data-theme="light">Light</button>
+      </div>
+      <div class="seg" id="view-seg">
+        <button class="on" data-view="both">Side-by-side</button>
+        <button data-view="before">Before</button>
+        <button data-view="after">After</button>
+      </div>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <div class="intro">
+        <div>
+          <h2>Every bug, visual polish &amp; standout upgrade — interactive</h2>
+          <p>Every single card below is interactive: click menus, hover rows, drag-select diff lines, test Escape, paste into modals, toggle themes/accents, and drag viewport sliders. Mark each card <strong>Keep</strong>, <strong>Tweak</strong>, or <strong>Skip</strong> and copy your summary from the bottom-left when you're ready to build.</p>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="n" style="color:var(--bad)">15</div><div class="l">Confirmed bugs &amp; gaps</div></div>
+          <div class="kpi"><div class="n" style="color:var(--live-ink)">5</div><div class="l">Visual &amp; brand polish</div></div>
+          <div class="kpi"><div class="n" style="color:var(--ok)">4</div><div class="l">Standout UX upgrades</div></div>
+        </div>
+      </div>
+
+      <!-- ===================== SECTION 1: DESKTOP BUGS ===================== -->
+      <div class="sec-head" data-sec="dbug"><h2>1. Desktop Bugs &amp; Interaction Gaps (Reproduced Live)</h2><span>10 high-impact functional &amp; UX fixes</span></div>
+
+      <!-- D1 -->
+      <article class="card" id="D1" data-cat="dbug" data-title="Continue in new conversation hijacks $HOME">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D1</span><span class="tag crit">Critical Bug</span>
+            <h3 class="card-title">Plain chat → “Continue in a new conversation” adds <code>$HOME</code> as a coding project</h3>
+            <span class="file-ref">desktop/src/App.tsx:1277</span>
+          </div>
+          <p class="card-desc"><code>onContinue</code> calls <code>open(p?.path ?? home ?? null)</code> instead of <code>open(p?.path ?? null)</code>. Continuing any plain chat treats your entire home directory as a coding project, polluting the Projects sidebar and arming coding tools against <code>~</code>.</p>
+          <div class="try-bar"><span class="try-hint">Try it: click “Continue in a new conversation” in both menus</span><div class="triage" data-for="D1"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>open(p?.path ?? home ?? null)</small></div>
+            <div class="stage" id="d1-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>open(p?.path ?? null)</small></div>
+            <div class="stage" id="d1-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D2 -->
+      <article class="card" id="D2" data-cat="dbug" data-title="BestOfStart 2,377 unsearchable checkboxes">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D2</span><span class="tag high">High Bug</span>
+            <h3 class="card-title">“Try on several models…” mounts 2,377 unsearchable checkboxes + grammar &amp; mono bugs</h3>
+            <span class="file-ref">desktop/src/components/BestOf.tsx:28-100</span>
+          </div>
+          <p class="card-desc">With real providers, <code>BestOfStart</code> renders 2,377 checkboxes (~700ms freeze) with zero search, zero provider filter, missing <code>c.label</code> in row keys, <code>“Start 1 lanes”</code> grammar, and mono numbers + <code>“1 files”</code> in <code>LanesView</code>.</p>
+          <div class="try-bar"><span class="try-hint">Try it: pick 1 then 2 models, search &amp; filter in After, toggle LanesView</span><div class="triage" data-for="D2"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>2,377 flat checkboxes, no search</small></div>
+            <div class="stage" id="d2-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Searchable + provider chips + tabular LanesView</small></div>
+            <div class="stage" id="d2-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D3 -->
+      <article class="card" id="D3" data-cat="dbug" data-title="Markdown CodeBlock drops lang & backtick links">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D3</span><span class="tag high">High Bug</span>
+            <h3 class="card-title">Markdown <code>CodeBlock</code> drops <code>lang</code> + backticks inside links render raw</h3>
+            <span class="file-ref">desktop/src/lib/markdown.tsx:18, 43, 117</span>
+          </div>
+          <p class="card-desc"><code>CodeBlock</code> calls <code>code(l, i)</code> without <code>lang</code>, so SQL keywords get zero highlighting, Markdown headings become italic comments, and YAML English words turn blue. Meanwhile <code>[`calc.py`](url)</code> prints literal backticks instead of <code>&lt;code&gt;</code>.</p>
+          <div class="try-bar"><span class="try-hint">Try it: switch between SQL, Markdown, YAML, and Backtick Link examples</span><div class="triage" data-for="D3"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>code(l, i) — language ignored</small></div>
+            <div class="stage" id="d3-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>code(l, i, true, lang) + inline(md[1])</small></div>
+            <div class="stage" id="d3-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D4 -->
+      <article class="card" id="D4" data-cat="dbug" data-title="ReviewView drag-select, Esc wipe & scope mutations">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D4</span><span class="tag high">High Bug</span>
+            <h3 class="card-title"><code>ReviewView</code>: drag-select pops comment box, <code>Esc</code> in <code>⌘K</code> wipes Review, unsafe scopes</h3>
+            <span class="file-ref">desktop/src/components/ReviewView.tsx, Palette.tsx</span>
+          </div>
+          <p class="card-desc">Selecting diff text to copy triggers <code>onClick</code> and opens a comment box. Opening <code>⌘K</code> over Review and pressing <code>Esc</code> closes BOTH Palette and Review (losing unsent comments). Stage/Revert stay active on Branch/Turn scopes, and hunk Revert has no confirm.</p>
+          <div class="try-bar"><span class="try-hint">Try it: drag across code, test ⌘K → Esc, switch Uncommitted / Branch</span><div class="triage" data-for="D4"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>No selection guard, Esc bubbles, Branch mutable</small></div>
+            <div class="stage" id="d4-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Clean drag-select, isolated Esc, safe scopes &amp; 2-click revert</small></div>
+            <div class="stage" id="d4-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D5 -->
+      <article class="card" id="D5" data-cat="dbug" data-title="Setup Change buttons open wrong Settings tab">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D5</span><span class="tag high">High Bug</span>
+            <h3 class="card-title">Setup dialog’s “Change” buttons always open Settings → <code>Providers</code></h3>
+            <span class="file-ref">desktop/src/components/Setup.tsx:99-102, App.tsx:1485</span>
+          </div>
+          <p class="card-desc">Every row in “Set up tazuna” shares one <code>onSettings</code> callback hardcoded to <code>Providers</code>, so “Who may see your code” and “Quick chat from anywhere” land on the wrong Settings tab.</p>
+          <div class="try-bar"><span class="try-hint">Try it: click “Change” on Privacy or Quick chat in both cards</span><div class="triage" data-for="D5"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Hardcoded tab: "Providers"</small></div>
+            <div class="stage" id="d5-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>onSettings(tab) routes to exact section</small></div>
+            <div class="stage" id="d5-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D6 -->
+      <article class="card" id="D6" data-cat="dbug" data-title="ModelPicker buries providers past 300 rows">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D6</span><span class="tag high">UX Scaling</span>
+            <h3 class="card-title"><code>ModelPicker</code> hides Devin, DeepSeek &amp; SubRouter past row 300 + no Favorites/Recents</h3>
+            <span class="file-ref">desktop/src/components/ModelPicker.tsx:167, 208</span>
+          </div>
+          <p class="card-desc">With 5,210 real models, OpenRouter alone consumes the 300-row slice—so Devin, DeepSeek, SubRouter, and OmniRoute vanish until typed. No Pinned/Recent quick picks, and 3 nested tooltips flicker across each row.</p>
+          <div class="try-bar"><span class="try-hint">Try it: browse providers, star a model to pin it, toggle Free in After</span><div class="triage" data-for="D6"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Flat 300-row slice, providers buried</small></div>
+            <div class="stage" id="d6-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Pinned/Recents + provider chips + Free filter</small></div>
+            <div class="stage" id="d6-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D7 -->
+      <article class="card" id="D7" data-cat="dbug" data-title="FindBar stuck open on Escape outside input">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D7</span><span class="tag high">UX Bug</span>
+            <h3 class="card-title"><code>FindBar</code> (<code>⌘F</code>) stays stuck open if you click the transcript then press <code>Esc</code></h3>
+            <span class="file-ref">desktop/src/components/FindBar.tsx:104</span>
+          </div>
+          <p class="card-desc">The <code>Escape</code> listener sits on the FindBar container instead of <code>window</code> (capture). Clicking a highlighted match to copy it blurs FindBar—then pressing <code>Esc</code> does nothing (or stops a running reply!).</p>
+          <div class="try-bar"><span class="try-hint">Try it: click the highlighted match in the transcript, then click “Press Esc”</span><div class="triage" data-for="D7"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>onKeyDown only inside FindBar</small></div>
+            <div class="stage" id="d7-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Window capture Esc closes FindBar first</small></div>
+            <div class="stage" id="d7-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D8 -->
+      <article class="card" id="D8" data-cat="dbug" data-title="Composer Shift+Tab contradiction & silent completion vanish">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D8</span><span class="tag high">UX Bug</span>
+            <h3 class="card-title">Composer <code>⇧Tab</code> contradicts itself when numbers are “Above” + silent <code>/</code> / <code>@</code> vanish</h3>
+            <span class="file-ref">desktop/src/components/Composer.tsx:127, 234-239</span>
+          </div>
+          <p class="card-desc">When “Conversation numbers” is Under, <code>⇧Tab</code> cycles permission mode (trapping reverse keyboard nav). Switch to “Above the box” and <code>⇧Tab</code> stops cycling modes and focuses <code>63 t/s</code> instead! Also typing <code>/xyz</code> or <code>@xyz</code> silently drops the menu.</p>
+          <div class="try-bar"><span class="try-hint">Try it: toggle Numbers Under/Above, test Shift+Tab, and type /xyz</span><div class="triage" data-for="D8"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Behavior flips by setting; silent empty menu</small></div>
+            <div class="stage" id="d8-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Dedicated ⌘⇧M mode key + explicit “No match” state</small></div>
+            <div class="stage" id="d8-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D9 -->
+      <article class="card" id="D9" data-cat="dbug" data-title="SideChat & AgentPanel crush main on narrow windows">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D9</span><span class="tag high">Layout Bug</span>
+            <h3 class="card-title"><code>SideChat</code> &amp; <code>AgentPanel</code> crush <code>&lt;main&gt;</code> at 1050px + missing <code>Esc</code> &amp; <code>Stop</code></h3>
+            <span class="file-ref">App.tsx:1313, SideChat.tsx:20, 36, AgentPanel.tsx</span>
+          </div>
+          <p class="card-desc">While WorkPanel floats cleanly below 1372px, SideChat (380px) and AgentPanel (440px) always dock beside <code>&lt;main&gt;</code>, crushing it to ~350–414px. Typing in SideChat while busy hides <code>Stop</code>, and AgentPanel ignores <code>Esc</code>.</p>
+          <div class="try-bar"><span class="try-hint">Try it: drag the window width slider down to 1050px and type in SideChat while busy</span><div class="triage" data-for="D9"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Docked always; Stop vanishes on type</small></div>
+            <div class="stage" id="d9-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Floats below 1372px; Stop stays; Esc closes AgentPanel</small></div>
+            <div class="stage" id="d9-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- D10 -->
+      <article class="card" id="D10" data-cat="dbug" data-title="Pasted image chips in Composer can't be clicked to preview">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">D10</span><span class="tag high">UX Gap</span>
+            <h3 class="card-title">Pasted &amp; attached images in the Composer cannot be clicked to preview before sending</h3>
+            <span class="file-ref">desktop/src/components/Composer.tsx:376-388</span>
+          </div>
+          <p class="card-desc">After sending a message, <code>Transcript</code> opens any image in a full lightbox—but inside <code>Composer</code>, <code>Chip</code> is a dead <code>&lt;span&gt;</code> with a tiny 28×28 crop. You can’t inspect a pasted screenshot (e.g. to check for sensitive info or verify clipboard contents) before hitting Enter.</p>
+          <div class="try-bar"><span class="try-hint">Try it: click the pasted screenshot thumbnail in both composers</span><div class="triage" data-for="D10"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Non-clickable 28×28 crop inside a span</small></div>
+            <div class="stage" id="d10-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Clickable preview lightbox + dimensions + quick remove</small></div>
+            <div class="stage" id="d10-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===================== SECTION 2: DESKTOP POLISH ===================== -->
+      <div class="sec-head" data-sec="dpolish"><h2>2. Desktop Visual Polish &amp; System Consistency</h2><span>3 craft upgrades that elevate the feel immediately</span></div>
+
+      <!-- P1 -->
+      <article class="card" id="P1" data-cat="dpolish" data-title="Sidebar 58px title jump on hover">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">P1</span><span class="tag polish">Visual Polish</span>
+            <h3 class="card-title">Sidebar row titles jump 58px narrower on hover</h3>
+            <span class="file-ref">desktop/src/components/Sidebar.tsx:121</span>
+          </div>
+          <p class="card-desc">Hovering a conversation inserts Rename &amp; Remove into the flex row (measured live: <code>210px → 152px</code>), visibly clipping ~9 characters right under your pointer. Overlaying the actions with a feathered gradient fade eliminates all layout shift.</p>
+          <div class="try-bar"><span class="try-hint">Try it: glide your mouse down both sidebars and watch the titles</span><div class="triage" data-for="P1"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>-58px flex reflow on every hover</small></div>
+            <div class="stage" id="p1-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>0px jump — feathered action overlay</small></div>
+            <div class="stage" id="p1-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- P2 -->
+      <article class="card" id="P2" data-cat="dpolish" data-title="Keep torn-paper receipt sacred (remove from toasts)">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">P2</span><span class="tag polish">Brand Craft</span>
+            <h3 class="card-title">Keep the torn-paper edge sacred for Receipts — use crisp pills for Snackbars</h3>
+            <span class="file-ref">desktop/src/components/Toaster.tsx:77-82</span>
+          </div>
+          <p class="card-desc">Putting <code>.tz-slip</code> on “Path copied” and “Removed conversation” toasts dilutes tazuna’s signature Cost Receipt motif, pushes text off-center upward (<code>17px</code> bottom padding), and clashes with the rounded update toast right above it.</p>
+          <div class="try-bar"><span class="try-hint">Try it: trigger each toast &amp; compare against the Cost Receipt beside it</span><div class="triage" data-for="P2"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Torn paper on toasts clashes with update card</small></div>
+            <div class="stage" id="p2-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Clean tz-float snackbars; torn paper reserved for Receipts</small></div>
+            <div class="stage" id="p2-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- P3 -->
+      <article class="card" id="P3" data-cat="dpolish" data-title="Dark tooltip lift, PopMenu exit fade, ModelServers & 24px targets">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">P3</span><span class="tag polish">System Fidelity</span>
+            <h3 class="card-title">Five quiet polish fixes: dark tooltip lift, <code>PopMenu</code> exit fade, <code>ModelServers</code>, <code>Colophon</code>, 24px targets</h3>
+            <span class="file-ref">styles.css, chrome.ts, ModelServers.tsx, SettingsView.tsx, Step.tsx</span>
+          </div>
+          <p class="card-desc">Tooltip background uses <code>--card</code> instead of <code>--pop</code> in dark mode; portaled <code>PopMenu</code> skips the 110ms exit fade; <code>ModelServers</code> lacks <code>×</code>, capitalizes “Tazuna”, and uses raw checkboxes; <code>Colophon</code> uses tracked uppercase; icon targets sit at 20–23px.</p>
+          <div class="try-bar"><span class="try-hint">Try it: toggle menu close animation, hover dark tooltip over card, toggle WCAG 24px grid</span><div class="triage" data-for="P3"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Flat dark tip, snap-close menu, missing ×, raw checkboxes</small></div>
+            <div class="stage" id="p3-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Lifted --pop tip, smooth 110ms fade, CheckRow, 24×24 targets</small></div>
+            <div class="stage" id="p3-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===================== SECTION 3: STANDOUT UPGRADES ===================== -->
+      <div class="sec-head" data-sec="standout"><h2>3. Standout UX Upgrades (Outclass Conductor, Zed &amp; Cursor)</h2><span>4 calm, high-craft additions that fit tazuna’s editorial soul</span></div>
+
+      <!-- U4 (Settings IA right at the top of Standouts or end of Standouts — let's put U4 right after U3!) -->
+
+      <!-- U1 -->
+      <article class="card" id="U1" data-cat="standout" data-title="ReviewView Viewed checkmarks, scroll-spy & j/k hunk nav">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">U1</span><span class="tag standout">Standout UX</span>
+            <h3 class="card-title">Review Pane: “Viewed” file checkmarks, progress pill, scroll-spy &amp; <code>j</code>/<code>k</code> hunk navigation</h3>
+            <span class="file-ref">desktop/src/components/ReviewView.tsx</span>
+          </div>
+          <p class="card-desc">Reviewing a 12-file agent turn becomes effortless when you can check off files as viewed (auto-collapsing them), jump hunk-to-hunk with <code>j</code>/<code>k</code>, and see which file you’re reading live in the left nav.</p>
+          <div class="try-bar"><span class="try-hint">Try it: check “Viewed” on files and click Next/Prev hunk (j/k) in After</span><div class="triage" data-for="U1"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Static file list, all files stay expanded</small></div>
+            <div class="stage" id="u1-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Viewed toggles, progress count, j/k hunk stepping</small></div>
+            <div class="stage" id="u1-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- U2 -->
+      <article class="card" id="U2" data-cat="standout" data-title="Calm drag-and-drop overlay on Composer">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">U2</span><span class="tag standout">Standout Polish</span>
+            <h3 class="card-title">Drag-and-drop file affordance over the Composer</h3>
+            <span class="file-ref">desktop/src/components/Composer.tsx</span>
+          </div>
+          <p class="card-desc">Dragging screenshots or code files onto the window currently shows zero visual feedback until release. A calm, warm ai-iro dashed scrim over the composer confirms the drop target cleanly.</p>
+          <div class="try-bar"><span class="try-hint">Try it: toggle “Simulate dragging screenshot.png over window”</span><div class="triage" data-for="U2"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>No visual feedback while dragging</small></div>
+            <div class="stage" id="u2-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Calm ai-iro dashed drop scrim</small></div>
+            <div class="stage" id="u2-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- U3 -->
+      <article class="card" id="U3" data-cat="standout" data-title="First-class Worktrees & Parallel Lanes strip">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">U3</span><span class="tag standout">Standout UX</span>
+            <h3 class="card-title">Surface active Worktrees &amp; Best-of-N lanes right in the workspace header</h3>
+            <span class="file-ref">desktop/src/App.tsx, Sidebar.tsx</span>
+          </div>
+          <p class="card-desc">Worktrees and Best-of-N lanes are huge advantages over Claude/Cursor, but currently hide inside <code>⌘K</code>. When 2+ worktrees or lanes are live, a quiet inline pill lets you glance status and switch in 1 click (and stays invisible when unused).</p>
+          <div class="try-bar"><span class="try-hint">Try it: click between active lanes &amp; Compare right from the header pill</span><div class="triage" data-for="U3"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Hidden in ⌘K “Compare the lanes”</small></div>
+            <div class="stage" id="u3-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Quiet live lane switcher pill in header</small></div>
+            <div class="stage" id="u3-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- U4 -->
+      <article class="card" id="U4" data-cat="standout" data-title="Settings IA: 9 uneven wordy tabs → 6 frontier-par tabs">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">U4</span><span class="tag standout">Frontier IA</span>
+            <h3 class="card-title">Settings categories: consolidate 9 uneven, wordy tabs into 6 clean frontier-par sections</h3>
+            <span class="file-ref">desktop/src/components/SettingsView.tsx:317</span>
+          </div>
+          <p class="card-desc">Today Settings has 9 tabs where 3 contain literally one single control (<code>Paid API spend</code>, <code>After each turn</code>, <code>Quick chat</code>), names read like sentence fragments (<code>Tools from MCP servers</code>), and <code>Auto-compact</code> / <code>Reasoning</code> hide inside <code>Providers</code>. Consolidating into 6 concise, icon-led tabs makes Settings feel as crisp as Raycast, Linear, and Claude Desktop.</p>
+          <div class="try-bar"><span class="try-hint">Try it: click through the tabs in both Settings windows to compare balance &amp; clarity</span><div class="triage" data-for="U4"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>9 tabs, three 1-row orphan pages, wordy labels</small></div>
+            <div class="stage" id="u4-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>6 concise icon-led sections, balanced cards</small></div>
+            <div class="stage" id="u4-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ===================== SECTION 4: CLI BUGS & PARITY ===================== -->
+      <div class="sec-head" data-sec="cli"><h2>4. CLI Harness — Bugs, Brand Identity &amp; Craft Parity</h2><span>7 verified terminal fixes &amp; upgrades</span></div>
+
+      <!-- C1 -->
+      <article class="card" id="C1" data-cat="cli" data-title="CLI Indigo drift vs Desktop Ai + Swe casing + ≈$0">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C1</span><span class="tag high">Brand Drift</span>
+            <h3 class="card-title">Sync CLI accent from old Indigo (<code>#8f9bf0</code>) to Desktop’s Ai (<code>#7fb0d0</code>) + fix <code>Swe</code>, <code>≈$0</code>, cache tenths</h3>
+            <span class="file-ref">src/ui/mod.rs:46-52, 1987, zen.rs:25, 40</span>
+          </div>
+          <p class="card-desc">Desktop moved to Ai in review 14, but CLI stayed Indigo. Meanwhile CLI prints <code>Swe 2.1 Medium</code> (lowercase), extra space when effort is empty, <code>≈$0</code> for free models (vs Desktop <code>free</code>), integer cache <code>59%</code> (vs <code>59.2%</code>), and a leftover middle dot in <code>--help</code>.</p>
+          <div class="try-bar"><span class="try-hint">Try it: toggle Dark / Light above and compare the CLI palette against Desktop’s header</span><div class="triage" data-for="C1"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Indigo #8f9bf0, Swe 2.1, ≈$0, 59%</small></div>
+            <div class="stage" id="c1-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Ai #7fb0d0, SWE-2.1, free, 59.2%</small></div>
+            <div class="stage" id="c1-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C2 -->
+      <article class="card" id="C2" data-cat="cli" data-title="CLI Zen empty composer hides cursor, /vim & cold cache + narrow squish">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C2</span><span class="tag crit">CLI Bug</span>
+            <h3 class="card-title">Zen hides cursor <code>▍</code>, <code>/vim</code> mode &amp; cold-cache warning when empty + squishes narrow drafts</h3>
+            <span class="file-ref">src/ui/zen.rs:77-82</span>
+          </div>
+          <p class="card-desc">Zen skips <code>composer_line()</code> when empty, leaving zero cursor, invisible <code>NORMAL</code>/<code>INSERT</code> state, and no cold-cache alert. In narrow terminals (40–55 cols), subtracting the bottom-row status width squishes EVERY upper line of a multi-line draft.</p>
+          <div class="try-bar"><span class="try-hint">Try it: toggle /vim NORMAL, Cold cache, and Narrow 48-col draft</span><div class="triage" data-for="C2"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>No cursor/vim/cold alert; upper lines squished</small></div>
+            <div class="stage" id="c2-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Full empty-state cues + full-width upper lines</small></div>
+            <div class="stage" id="c2-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C3 -->
+      <article class="card" id="C3" data-cat="cli" data-title="CLI markdown **`code`** bold bleed + unstyled code & [read #1]">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C3</span><span class="tag crit">CLI Bug</span>
+            <h3 class="card-title">CLI Markdown <code>**`code`**</code> turns the rest of the line bold + raw <code>[read #1]</code> &amp; monochrome code</h3>
+            <span class="file-ref">src/ui/mod.rs:3180, 2890, 3140</span>
+          </div>
+          <p class="card-desc">Splitting on backticks before <code>**</code> breaks bold parity on every <code>**`file.rs`**</code> line (reproduced live!). Plus fenced code blocks have zero syntax tinting, H1–H3 look identical, and expanded <code>read</code> leaks internal <code>[read #1]</code> without line numbers.</p>
+          <div class="try-bar"><span class="try-hint">Try it: inspect the live SWE-2.1 output and click “Expand Ctrl+O”</span><div class="triage" data-for="C3"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Bold bleeds across rest of sentence; raw [read #1]</small></div>
+            <div class="stage" id="c3-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Proper nesting, 4-token syntax tint, numbered read gutter</small></div>
+            <div class="stage" id="c3-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C4 -->
+      <article class="card" id="C4" data-cat="cli" data-title="CLI paste leaks to composer & clicks bleed through /model">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C4</span><span class="tag crit">CLI Bug</span>
+            <h3 class="card-title">Pasting into <code>/model</code> leaks into hidden composer; clicks &amp; scroll bleed through modals</h3>
+            <span class="file-ref">src/main.rs:4737, 4748-4935</span>
+          </div>
+          <p class="card-desc"><code>Event::Paste</code> only checks <code>/login</code>—pasting while <code>/model</code> is open dumps text into the hidden composer behind it. Mouse clicks/wheel aren’t blocked by <code>/model</code>, so clicking the dimmed Cockpit <code>cost</code> panel silently opens <code>/usage</code> underneath!</p>
+          <div class="try-bar"><span class="try-hint">Try it: click “Paste swe-2-1” and “Click dimmed Cost panel” while /model is open</span><div class="triage" data-for="C4"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Paste leaks; click opens /usage behind /model</small></div>
+            <div class="stage" id="c4-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Paste filters /model; outside click closes modal cleanly</small></div>
+            <div class="stage" id="c4-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C5 -->
+      <article class="card" id="C5" data-cat="cli" data-title="CLI all-green +1 −1, square-in-rounded overlays & list scroll jump">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C5</span><span class="tag polish">CLI Polish</span>
+            <h3 class="card-title">All-green <code>+1 −1</code> on Done, square-in-rounded overlays, empty <code>bench AA</code> &amp; jumpy list scroll</h3>
+            <span class="file-ref">src/ui/mod.rs:732, 1475, 2742, main.rs:5104</span>
+          </div>
+          <p class="card-desc"><code>Done</code> renders <code>−1</code> in green; overlays draw square <code>┌──┐</code> inside Cockpit’s rounded <code>╭──╮</code>; <code>bench AA</code> headers stay over empty columns; <code>selected.saturating_sub(room-1)</code> shifts the entire list on every Up key; Backspace on empty search kicks you out.</p>
+          <div class="try-bar"><span class="try-hint">Try it: press ↓ and ↑ buttons to feel stick-to-bottom jump vs stable viewport scroll</span><div class="triage" data-for="C5"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Green −1, square overlay, empty headers, viewport jumps</small></div>
+            <div class="stage" id="c5-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Red −1, rounded frame, clean headers, stable scroll + PgUp/Dn</small></div>
+            <div class="stage" id="c5-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C6 -->
+      <article class="card" id="C6" data-cat="cli" data-title="CLI inline /diff viewer, searchable /resume & expandable thinking">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C6</span><span class="tag standout">CLI Parity</span>
+            <h3 class="card-title">CLI Power Parity: inline <code>/diff</code> viewer, searchable <code>/resume</code> &amp; expandable thinking text</h3>
+            <span class="file-ref">src/ui/mod.rs:1138, 1199, 2689, cockpit.rs:344</span>
+          </div>
+          <p class="card-desc">Today <code>/diff</code> has no inline diff (it launches <code>$EDITOR</code>), <code>/resume</code> has no search over 50+ threads, <code>Block::Thinking</code> hides reasoning text even after <code>Ctrl+O</code>, and Cockpit’s <code>files</code> panel shows zero filenames at 120×34.</p>
+          <div class="try-bar"><span class="try-hint">Try it: switch tabs between Inline /diff, Searchable /resume, and Expandable Thinking</span><div class="triage" data-for="C6"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>No inline diff, unsearchable /resume, opaque thinking</small></div>
+            <div class="stage" id="c6-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Split /diff preview, type-to-filter /resume, live reasoning</small></div>
+            <div class="stage" id="c6-after"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- C7 -->
+      <article class="card" id="C7" data-cat="cli" data-title="CLI logo: generic 手 kanji → exact half-block Stroke Order mark">
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">C7</span><span class="tag polish">Brand Identity</span>
+            <h3 class="card-title">Replace generic system-font <code>手</code> kanji in the CLI with the pixel-exact Stroke Order logo</h3>
+            <span class="file-ref">src/ui/mod.rs:2513, 2525, cockpit.rs:36</span>
+          </div>
+          <p class="card-desc"><code>desktop/app-icon.svg</code> is literally an 8×8 pixel bitmap—so it renders <strong>pixel-for-pixel</strong> in any terminal using standard Unicode half-blocks (<code>▀▄█</code>) in an 11×5 warm-ink tile (<code>#2a2824</code>) with warm-paper strokes (<code>#ece8df</code>), zero image-protocol hacks. For 1-row inline spots (Cockpit header, Working row, exit recap), choose between dropping the generic kanji cleanly or keeping a warm-ink shorthand.</p>
+          <div class="try-bar"><span class="try-hint">Try it: play the Stroke Order draw animation and toggle 1-row inline Option A vs Option B</span><div class="triage" data-for="C7"></div></div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label">Before (Today) <small>Generic system-font ▐手▌ kanji on Indigo</small></div>
+            <div class="stage" id="c7-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label">After (Proposed) <small>Exact 11×5 half-block Stroke Order tile from app-icon.svg</small></div>
+            <div class="stage" id="c7-after"></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </main>
+</div>
+
+<div id="copy-toast">Copied triage summary to clipboard</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+const showCopyToast = (msg) => {
+  const t = $("#copy-toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(showCopyToast._t);
+  showCopyToast._t = setTimeout(() => t.classList.remove("on"), 1800);
+};
+
+// -------------------- GLOBAL CHROME: THEME, ACCENT, VIEW, TOC, TRIAGE --------------------
+const STORE = "tazuna.review23.triage";
+let triage = {};
+try { triage = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch {}
+
+const cards = $$("article.card");
+const tocEl = $("#toc");
+const GROUPS = [
+  ["dbug", "Desktop Bugs"],
+  ["dpolish", "Desktop Polish"],
+  ["standout", "Standouts"],
+  ["cli", "CLI Harness"],
+];
+
+function buildToc() {
+  tocEl.innerHTML = "";
+  for (const [cat, label] of GROUPS) {
+    const groupCards = cards.filter((c) => c.dataset.cat === cat);
+    const h = document.createElement("div");
+    h.className = "toc-group";
+    h.dataset.cat = cat;
+    h.innerHTML = `<span>${label}</span><span>${groupCards.length}</span>`;
+    tocEl.appendChild(h);
+    for (const c of groupCards) {
+      const btn = document.createElement("button");
+      btn.className = "toc-item";
+      btn.dataset.target = c.id;
+      btn.dataset.cat = cat;
+      btn.innerHTML = `<span class="toc-id">${c.id}</span><span class="toc-title">${escHtml(c.dataset.title)}</span><span class="toc-dot ${triage[c.id] || ""}"></span>`;
+      btn.onclick = () => {
+        if (c.style.display === "none") setFilter("all");
+        c.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      tocEl.appendChild(btn);
+    }
+  }
+  updateTriageSummary();
+}
+
+function updateTriageSummary() {
+  let keep = 0, tweak = 0, skip = 0;
+  for (const c of cards) {
+    const v = triage[c.id];
+    if (v === "keep") keep++;
+    else if (v === "tweak") tweak++;
+    else if (v === "skip") skip++;
+    const dot = tocEl.querySelector(`.toc-item[data-target="${c.id}"] .toc-dot`);
+    if (dot) dot.className = `toc-dot ${v || ""}`;
+  }
+  $("#triage-summary").innerHTML = `<span><strong style="color:var(--ok)">${keep}</strong> keep, <strong style="color:var(--warn)">${tweak}</strong> tweak, <strong>${skip}</strong> skip</span><span>${keep+tweak+skip}/${cards.length}</span>`;
+}
+
+for (const box of $$(".triage")) {
+  const id = box.dataset.for;
+  for (const [val, label] of [["keep","Keep"],["tweak","Tweak"],["skip","Skip"]]) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (triage[id] === val) b.className = `on-${val}`;
+    b.onclick = () => {
+      triage[id] = triage[id] === val ? "" : val;
+      localStorage.setItem(STORE, JSON.stringify(triage));
+      for (const sib of box.children) sib.className = "";
+      if (triage[id]) b.className = `on-${val}`;
+      updateTriageSummary();
+    };
+    box.appendChild(b);
+  }
+}
+
+function setFilter(cat) {
+  for (const b of $$("#cat-filters button")) b.classList.toggle("on", b.dataset.cat === cat);
+  for (const c of cards) c.style.display = (cat === "all" || c.dataset.cat === cat) ? "" : "none";
+  for (const h of $$(".sec-head")) h.style.display = (cat === "all" || h.dataset.sec === cat) ? "" : "none";
+  for (const el of $$("#toc [data-cat]")) el.style.display = (cat === "all" || el.dataset.cat === cat) ? "" : "none";
+}
+for (const b of $$("#cat-filters button")) b.onclick = () => setFilter(b.dataset.cat);
+
+for (const b of $$("#theme-seg button")) b.onclick = () => {
+  for (const s of $$("#theme-seg button")) s.classList.toggle("on", s === b);
+  document.documentElement.classList.toggle("dark", b.dataset.theme === "dark");
+};
+for (const b of $$(".swatches .swatch")) b.onclick = () => {
+  for (const s of $$(".swatches .swatch")) s.classList.toggle("on", s === b);
+  if (b.dataset.acc === "ai") delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent = b.dataset.acc;
+};
+for (const b of $$("#view-seg button")) b.onclick = () => {
+  for (const s of $$("#view-seg button")) s.classList.toggle("on", s === b);
+  const sh = $("#sheet");
+  sh.classList.remove("view-before", "view-after");
+  if (b.dataset.view === "before") sh.classList.add("view-before");
+  if (b.dataset.view === "after") sh.classList.add("view-after");
+};
+
+$("#copy-decisions").onclick = () => {
+  const lines = ["tazuna UI/UX Review Decisions:"];
+  for (const [k, label] of [["keep","KEEP (implement)"],["tweak","TWEAK"],["skip","SKIP"]]) {
+    const picked = cards.filter((c) => triage[c.id] === k).map((c) => `- ${c.id}: ${c.dataset.title}`);
+    if (picked.length) lines.push("", label, ...picked);
+  }
+  const undecided = cards.filter((c) => !triage[c.id]).map((c) => c.id);
+  if (undecided.length) lines.push("", `Undecided (${undecided.length}): ${undecided.join(", ")}`);
+  const out = lines.join("\n");
+  navigator.clipboard?.writeText(out).then(() => showCopyToast("Copied triage summary to clipboard"), () => showCopyToast("Ready — check console"));
+};
+
+buildToc();
+
+// Scroll spy for TOC
+const scroller = $("#scroll");
+scroller.addEventListener("scroll", () => {
+  const top = scroller.getBoundingClientRect().top + 110;
+  let active = cards[0]?.id;
+  for (const c of cards) {
+    if (c.style.display === "none") continue;
+    if (c.getBoundingClientRect().top <= top) active = c.id;
+  }
+  for (const it of $$(".toc-item")) it.classList.toggle("active", it.dataset.target === active);
+}, { passive: true });
+
+// =========================================================================
+// D1: Plain chat -> "Continue in a new conversation" hijacks $HOME
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let continued = false;
+    function render() {
+      const projects = (!fixed && continued) ? ["/Users/you (HOME!)", "tazuna"] : ["tazuna"];
+      el.innerHTML = `
+        <div style="display:grid;grid-template-columns:185px 1fr;gap:10px;align-items:start;">
+          <div class="mini-box" style="padding:8px;font-size:12px;">
+            <div style="font-size:11px;color:var(--faint);padding:2px 6px;">Today</div>
+            <div style="padding:5px 6px;border-radius:6px;background:var(--selected);color:var(--ink);">
+              <div style="font-weight:500;">Explain Rust lifetimes</div>
+              <div style="display:flex;font-size:11px;color:var(--faint);"><span>chat</span><span style="margin-left:auto;">4m</span></div>
+            </div>
+            <div class="mini-pop" style="margin-top:6px;padding:4px 0;">
+              <button class="d1-go" style="width:100%;text-align:left;padding:5px 9px;font-size:11.5px;color:var(--ink);background:${continued ? "var(--hover)" : "transparent"}">↳ Continue in a new conversation</button>
+              <div style="padding:4px 9px;font-size:11.5px;color:var(--faint);">Rename</div>
+              <div style="padding:4px 9px;font-size:11.5px;color:var(--faint);">Remove from the list</div>
+            </div>
+            <div style="font-size:11px;color:var(--faint);padding:8px 6px 2px;">Projects</div>
+            ${projects.map((p) => `<div style="padding:3px 6px;border-radius:5px;font-size:12px;color:${p.includes("HOME") ? "var(--bad)" : "var(--ink-2)"};font-weight:${p.includes("HOME") ? 600 : 400}">${p.includes("HOME") ? "⚠ " : "▸ "}${escHtml(p)}</div>`).join("")}
+          </div>
+          <div class="mini-win">
+            <div class="mini-hdr">
+              <span style="color:${!fixed && continued ? "var(--bad)" : "var(--muted)"};font-weight:500">${!fixed && continued ? "📁 you (main)" : "Chat"}</span>
+              <span style="color:var(--faint)">/</span>
+              <span>New chat</span>
+              ${continued ? `<button class="btn-quiet d1-reset" style="margin-left:auto;padding:2px 7px;font-size:11px">Reset</button>` : ""}
+            </div>
+            <div style="padding:16px 14px;text-align:center;">
+              <div class="prose" style="font-size:17px;margin-bottom:8px;">${!continued ? "Click menu item on the left →" : fixed ? "What are we working on?" : "What are we working on in <span style='color:var(--bad)'>you</span>?"}</div>
+              ${continued ? `
+                <div class="mini-box" style="text-align:left;padding:8px 10px;">
+                  <div style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;background:var(--field);font-size:11.5px;margin-bottom:6px;">💬 Continues from “Explain Rust lifetimes”</div>
+                  <div style="font-size:12px;color:var(--faint);">/ for commands, @ for files</div>
+                  <div style="margin-top:6px;display:flex;gap:6px;font-size:11px;color:var(--muted);">
+                    <span>${fixed ? "💬 Chat" : "📁 /Users/you (full agent tools!)"}</span>
+                  </div>
+                </div>
+                <div class="log-line ${fixed ? "ok" : "bad"}" style="margin-top:8px;text-align:left;">
+                  ${fixed ? "✓ Opened as plain Chat (folder = null). Projects list untouched." : "✗ Added /Users/you to Projects & armed coding tools in your home directory!"}
+                </div>
+              ` : `<div style="font-size:12px;color:var(--faint);">Plain chat in sidebar ready to test.</div>`}
+            </div>
+          </div>
+        </div>`;
+      $(".d1-go", el).onclick = () => { continued = true; render(); };
+      const r = $(".d1-reset", el);
+      if (r) r.onclick = () => { continued = false; render(); };
+    }
+    render();
+  }
+  mount($("#d1-before"), false);
+  mount($("#d1-after"), true);
+})();
+
+// =========================================================================
+// D2: BestOfStart 2,377 checkboxes + LanesView polish
+// =========================================================================
+(() => {
+  const MODELS = [
+    { id:"claude-opus-5-5", name:"Opus 5.5", prov:"Claude", price:"on your plan", free:false },
+    { id:"claude-sonnet-5-5", name:"Sonnet 5.5", prov:"Claude", price:"on your plan", free:false },
+    { id:"swe-2-1-medium", name:"SWE-2.1 Medium", prov:"Devin", price:"free", free:true },
+    { id:"swe-2-1-high", name:"SWE-2.1 High", prov:"Devin", price:"free", free:true },
+    { id:"deepseek-v4.1-flash", name:"DeepSeek V4.1 Flash", prov:"SubRouter", price:"0.07 / 0.28", free:false },
+    { id:"gpt-6-luna", name:"GPT-6 Luna", prov:"OpenRouter", price:"0.15 / 0.6", free:false },
+    { id:"qwen-3.8-flash", name:"Qwen 3.8 Flash", prov:"OpenRouter", price:"free", free:true },
+    { id:"mistral-devstral", name:"Devstral 2508", prov:"Mistral Vibe", price:"on your plan", free:false },
+  ];
+  // Before
+  (() => {
+    const el = $("#d2-before");
+    let picked = new Set(["claude-opus-5-5"]), tab = "start";
+    function render() {
+      if (tab === "lanes") {
+        el.innerHTML = `
+          <div class="mini-win">
+            <div class="mini-hdr"><strong>Lanes</strong><button class="btn-quiet d2b-tab" style="margin-left:auto;padding:2px 8px;font-size:11px">Back to Start dialog</button></div>
+            <div style="padding:10px 12px;font-size:12px;">
+              <table style="width:100%;border-collapse:collapse;">
+                <tr style="color:var(--faint);font-size:11px;border-bottom:1px solid var(--line-soft);"><th align="left">Model</th><th align="right">Cost</th><th align="right">Time</th><th align="right">Changed</th></tr>
+                <tr><td style="padding:5px 0;">Opus 5.5</td><td align="right" class="mono" style="color:var(--bad)">$0.42</td><td align="right" class="mono">48 s</td><td align="right" class="mono" style="color:var(--bad)">1 files, +4 −1</td></tr>
+                <tr><td style="padding:5px 0;">SWE-2.1 Medium</td><td align="right" class="mono" style="color:var(--ok)">$0</td><td align="right" class="mono">22 s</td><td align="right" class="mono">1 files, +2 −1</td></tr>
+              </table>
+              <div class="log-line bad" style="margin-top:8px;">Mono font on UI numbers (breaks DESIGN.md) + “1 files” grammar bug.</div>
+            </div>
+          </div>`;
+        $(".d2b-tab", el).onclick = () => { tab = "start"; render(); };
+        return;
+      }
+      el.innerHTML = `
+        <div class="mini-win">
+          <div class="mini-hdr"><strong>Try on several models</strong><span style="margin-left:auto;font-size:11px;color:var(--bad)">2,377 rows<span class="sep-v"></span>no search</span><button class="btn-quiet d2b-tab" style="padding:2px 7px;font-size:11px">See LanesView</button></div>
+          <div style="padding:10px 12px;">
+            <div style="font-size:11px;color:var(--faint);margin-bottom:4px;">Models: two to four (scroll manually through 2,377 checkboxes…)</div>
+            <div style="max-height:132px;overflow-y:auto;border:1px solid var(--line-soft);border-radius:7px;padding:3px;">
+              ${MODELS.map((m) => `<button class="chk d2b-row" data-id="${m.id}"><span class="chk-box ${picked.has(m.id) ? "on" : ""}">${picked.has(m.id) ? "✓" : ""}</span><span>${m.name}</span><span style="margin-left:auto;font-size:11px;color:var(--faint)">${m.prov}<span class="sep-v"></span>${m.price}</span></button>`).join("")}
+              <div style="padding:6px 8px;font-size:11px;color:var(--faint);border-top:1px dashed var(--line);">… +2,369 more OpenRouter / OmniRoute rows mounted in DOM …</div>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:6px;">
+              <button class="btn-quiet">Cancel</button>
+              <button class="btn-accent" style="opacity:${picked.size >= 2 ? 1 : .45}">Start ${picked.size || ""} lanes</button>
+            </div>
+            ${picked.size === 1 ? `<div class="log-line bad" style="margin-top:8px;">✗ Button reads “Start 1 lanes” + finding Devin requires scrolling past 2,000 rows.</div>` : ""}
+          </div>
+        </div>`;
+      $(".d2b-tab", el).onclick = () => { tab = "lanes"; render(); };
+      for (const r of $$(".d2b-row", el)) r.onclick = () => {
+        const id = r.dataset.id;
+        if (picked.has(id)) picked.delete(id); else if (picked.size < 4) picked.add(id);
+        render();
+      };
+    }
+    render();
+  })();
+
+  // After
+  (() => {
+    const el = $("#d2-after");
+    let picked = new Set(["claude-opus-5-5"]), q = "", prov = "All", tab = "start";
+    function render() {
+      if (tab === "lanes") {
+        el.innerHTML = `
+          <div class="mini-win">
+            <div class="mini-hdr"><strong>Lanes</strong><button class="btn-quiet d2a-tab" style="margin-left:auto;padding:2px 8px;font-size:11px">Back to Start dialog</button></div>
+            <div style="padding:10px 12px;font-size:12px;">
+              <table style="width:100%;border-collapse:collapse;" class="tabnums">
+                <tr style="color:var(--faint);font-size:11px;border-bottom:1px solid var(--line-soft);"><th align="left">Model</th><th align="right">Cost</th><th align="right">Time</th><th align="right">Changed</th></tr>
+                <tr><td style="padding:5px 0;">Opus 5.5</td><td align="right">$0.42</td><td align="right">48 s</td><td align="right">1 file, <span style="color:var(--ok)">+4</span> <span style="color:var(--bad)">−1</span></td></tr>
+                <tr><td style="padding:5px 0;">SWE-2.1 Medium</td><td align="right" style="color:var(--ok);font-weight:500;">free</td><td align="right">22 s</td><td align="right">1 file, <span style="color:var(--ok)">+2</span> <span style="color:var(--bad)">−1</span></td></tr>
+              </table>
+              <div class="log-line ok" style="margin-top:8px;">✓ UI tabular figures, clean “free” label, proper “1 file” singular.</div>
+            </div>
+          </div>`;
+        $(".d2a-tab", el).onclick = () => { tab = "start"; render(); };
+        return;
+      }
+      const list = MODELS.filter((m) => (prov === "All" || (prov === "Free" ? m.free : m.prov === prov)) && (!q || `${m.name} ${m.prov}`.toLowerCase().includes(q.toLowerCase())));
+      el.innerHTML = `
+        <div class="mini-win">
+          <div class="mini-hdr"><strong>Try on several models</strong><span style="margin-left:auto;font-size:11px;color:var(--ok)">Instant filter</span><button class="btn-quiet d2a-tab" style="padding:2px 7px;font-size:11px">See LanesView</button></div>
+          <div style="padding:10px 12px;">
+            <input class="mini-input d2a-q" value="${escHtml(q)}" placeholder="Search models or providers (e.g. swe, deepseek)…" />
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0;">
+              ${["All","Free","Claude","Devin","SubRouter","OpenRouter"].map((p) => `<button class="chip d2a-p ${prov===p?"on":""}" data-p="${p}">${p}</button>`).join("")}
+            </div>
+            ${picked.size ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">${[...picked].map((id) => {
+              const m = MODELS.find((x) => x.id === id);
+              return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);font-size:11.5px;">${m.name}<button class="d2a-rm" data-id="${id}" style="color:inherit">×</button></span>`;
+            }).join("")}</div>` : ""}
+            <div style="max-height:110px;overflow-y:auto;border:1px solid var(--line-soft);border-radius:7px;padding:3px;">
+              ${list.map((m) => `<button class="chk d2a-row" data-id="${m.id}"><span class="chk-box ${picked.has(m.id) ? "on" : ""}">${picked.has(m.id) ? "✓" : ""}</span><span>${m.name}</span><span style="margin-left:auto;font-size:11px;color:${m.free ? "var(--ok)" : "var(--faint)"}">${m.prov}<span class="sep-v"></span>${m.price}</span></button>`).join("")}
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:6px;">
+              <button class="btn-quiet">Cancel</button>
+              <button class="btn-accent" style="opacity:${picked.size >= 2 ? 1 : .45}">${picked.size < 2 ? `Pick ${2 - picked.size} more model${picked.size === 1 ? "" : "s"}` : `Start ${picked.size} lanes`}</button>
+            </div>
+          </div>
+        </div>`;
+      const inp = $(".d2a-q", el);
+      inp.oninput = (e) => { q = e.target.value; render(); $(".d2a-q", el).focus(); $(".d2a-q", el).setSelectionRange(q.length, q.length); };
+      $(".d2a-tab", el).onclick = () => { tab = "lanes"; render(); };
+      for (const b of $$(".d2a-p", el)) b.onclick = () => { prov = b.dataset.p; render(); };
+      for (const b of $$(".d2a-rm", el)) b.onclick = () => { picked.delete(b.dataset.id); render(); };
+      for (const r of $$(".d2a-row", el)) r.onclick = () => {
+        const id = r.dataset.id;
+        if (picked.has(id)) picked.delete(id); else if (picked.size < 4) picked.add(id);
+        render();
+      };
+    }
+    render();
+  })();
+})();
+
+// =========================================================================
+// D3: Desktop Markdown CodeBlock drops lang + backtick links
+// =========================================================================
+(() => {
+  let sample = "sql";
+  const SAMPLES = {
+    sql: {
+      label: "sql",
+      before: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>sql</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;">SELECT id, email\nFROM users\nWHERE active = <span class="tok-kw">true</span>\nORDER BY created_at DESC;</pre></div><div class="log-line bad">✗ SELECT, FROM, WHERE, ORDER BY get zero syntax highlighting (only “true” matches generic KW).</div>`,
+      after: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>sql</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;"><span class="tok-kw">SELECT</span> id, email\n<span class="tok-kw">FROM</span> users\n<span class="tok-kw">WHERE</span> active = <span class="tok-kw">true</span>\n<span class="tok-kw">ORDER</span> <span class="tok-kw">BY</span> created_at DESC;</pre></div><div class="log-line ok">✓ Passing <code>lang</code> activates the SQL keyword &amp; <code>--</code> comment rules already built into <code>markdown.tsx</code>.</div>`,
+    },
+    md: {
+      label: "md",
+      before: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>md</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;"><span class="tok-com"># Release notes</span>\nUse <span class="tok-kw">for</span> <span class="tok-kw">in</span> <span class="tok-kw">if</span> you want a <span class="tok-kw">new</span> build.</pre></div><div class="log-line bad">✗ Heading # turns into an italic comment; English words “for”, “in”, “if”, “new” turn blue!</div>`,
+      after: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>md</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;"># Release notes\nUse for in if you want a new build.</pre></div><div class="log-line ok">✓ <code>lang === "md"</code> stays completely plain as intended.</div>`,
+    },
+    yaml: {
+      label: "yaml",
+      before: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>yaml</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;">name: Build <span class="tok-kw">from</span> scratch <span class="tok-kw">in</span> CI\nenabled: <span class="tok-kw">true</span>  <span class="tok-com"># run nightly</span></pre></div><div class="log-line bad">✗ Prose values highlight “from” and “in” as code keywords.</div>`,
+      after: `<div class="mini-box" style="padding:0;overflow:hidden;"><div style="padding:4px 10px;border-bottom:1px solid var(--line-soft);font-size:11px;color:var(--faint);display:flex;justify-content:space-between;"><span>yaml</span><span>Copy</span></div><pre class="mono" style="margin:0;padding:10px 12px;overflow:auto;">name: Build from scratch in CI\nenabled: <span class="tok-kw">true</span>  <span class="tok-com"># run nightly</span></pre></div><div class="log-line ok">✓ Data files (YAML/JSON/TOML) highlight only literals &amp; comments.</div>`,
+    },
+    link: {
+      label: "backtick link",
+      before: `<div class="mini-box prose" style="font-size:15px;">Updated <a href="javascript:void(0)" style="color:var(--accent-ink);text-decoration:underline;">\`src/calc.py\`</a> and verified <a href="javascript:void(0)" style="color:var(--accent-ink);text-decoration:underline;">https://en.wikipedia.org/wiki/Rust_(lang</a>).</div><div class="log-line bad">✗ Literal backticks inside link text + balanced parentheses break URLs.</div>`,
+      after: `<div class="mini-box prose" style="font-size:15px;">Updated <a href="javascript:void(0)" style="color:var(--accent-ink);text-decoration:underline;"><code style="background:var(--field);padding:1px 4px;border-radius:4px;">src/calc.py</code></a> and verified <a href="javascript:void(0)" style="color:var(--accent-ink);text-decoration:underline;">https://en.wikipedia.org/wiki/Rust_(lang)</a>.</div><div class="log-line ok">✓ Link label passes through <code>inline()</code> so code spans render cleanly; balanced parens preserved.</div>`,
+    },
+  };
+  function renderBoth() {
+    for (const [sel, side] of [["#d3-before","before"],["#d3-after","after"]]) {
+      const el = $(sel);
+      el.innerHTML = `
+        <div class="seg" style="align-self:flex-start;">
+          ${Object.entries(SAMPLES).map(([k, v]) => `<button class="${sample===k?"on":""}" data-k="${k}">${v.label}</button>`).join("")}
+        </div>
+        ${SAMPLES[sample][side]}`;
+      for (const b of $$("button", el)) b.onclick = () => { sample = b.dataset.k; renderBoth(); };
+    }
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// D4: ReviewView drag-select + Cmd+K Esc wipe + scope mutations
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let scope = "branch", palette = false, closed = false, commentLine = false, comments = 2, armed = false, note = "";
+    function render() {
+      if (closed) {
+        el.innerHTML = `
+          <div class="mini-win" style="padding:18px;text-align:center;">
+            <div class="log-line bad" style="margin-bottom:10px;">✗ ReviewView was closed when you pressed Esc in ⌘K — your 2 unsent comments were lost!</div>
+            <button class="btn-quiet d4-reopen">Reopen ReviewView</button>
+          </div>`;
+        $(".d4-reopen", el).onclick = () => { closed = false; comments = 2; render(); };
+        return;
+      }
+      const canMutate = !fixed || scope === "uncommitted";
+      el.innerHTML = `
+        <div class="mini-win" style="position:relative;">
+          <div class="mini-hdr" style="flex-wrap:wrap;">
+            <strong>Review</strong>
+            <div class="seg">${["uncommitted","branch","turn"].map((s) => `<button class="d4-s ${scope===s?"on":""}" data-s="${s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join("")}</div>
+            <span style="margin-left:auto;font-size:11.5px;color:var(--accent-ink)">${comments} comments</span>
+            <button class="btn-quiet d4-pal" style="padding:2px 7px;font-size:11px;">Open ⌘K</button>
+          </div>
+          <div style="padding:6px 10px;background:var(--field);border-bottom:1px solid var(--line-soft);display:flex;align-items:center;gap:6px;font-size:11.5px;">
+            <span class="mono" style="flex:1;">src/calc.py</span>
+            ${canMutate ? `<button class="btn-quiet d4-stage" style="padding:1px 7px;font-size:11px;">Stage</button><button class="btn-quiet d4-rev" style="padding:1px 7px;font-size:11px;color:var(--bad)">${armed ? "Click again to revert" : "Revert"}</button>` : `<span style="color:var(--faint);font-size:11px;">Read-only on ${scope} scope</span>`}
+          </div>
+          <div style="padding:4px 0;">
+            <div class="crow del d4-line" style="cursor:pointer;"><span class="gn">2</span><span class="gs">−</span><span class="gc">    return a - b  # drag-select this text to test!</span></div>
+            <div class="crow add d4-line" style="cursor:pointer;"><span class="gn">2</span><span class="gs">+</span><span class="gc">    return a + b</span></div>
+            ${commentLine ? `<div style="margin:6px 10px;padding:8px;border:1px solid var(--accent);border-radius:7px;background:var(--card);font-size:12px;">
+              <div style="color:${fixed ? "var(--ok)" : "var(--bad)"};margin-bottom:4px;">${fixed ? "Comment editor opened on clean click" : "✗ Comment box popped up while you were trying to drag-select!"}</div>
+              <button class="btn-quiet d4-close-c" style="padding:2px 7px;font-size:11px;">Close</button>
+            </div>` : ""}
+          </div>
+          ${palette ? `<div style="position:absolute;inset:0;background:var(--scrim);display:grid;place-items:center;padding:12px;">
+            <div class="mini-pop" style="width:280px;padding:10px 12px;">
+              <div style="font-size:12.5px;font-weight:500;margin-bottom:6px;">Command Palette (⌘K)</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">Press Esc to dismiss palette:</div>
+              <button class="btn-accent d4-esc">Simulate Esc</button>
+            </div>
+          </div>` : ""}
+        </div>
+        ${note ? `<div class="log-line ${note.startsWith("✓") ? "ok" : "bad"}">${escHtml(note)}</div>` : ""}`;
+      for (const b of $$(".d4-s", el)) b.onclick = () => { scope = b.dataset.s; armed = false; note = ""; render(); };
+      $(".d4-pal", el).onclick = () => { palette = true; render(); };
+      const escBtn = $(".d4-esc", el);
+      if (escBtn) escBtn.onclick = () => {
+        palette = false;
+        if (!fixed) closed = true;
+        else note = "✓ Esc stopped at Palette; ReviewView & your 2 comments stay intact.";
+        render();
+      };
+      for (const l of $$(".d4-line", el)) l.onclick = () => {
+        const sel = window.getSelection()?.toString() || "";
+        if (fixed && sel.length > 0) { note = `✓ Selected “${sel.slice(0, 26)}” cleanly without opening comment box.`; render(); return; }
+        commentLine = true;
+        note = (!fixed && sel.length > 0) ? "✗ Drag-select fired onClick and opened the comment box!" : "";
+        render();
+      };
+      const cc = $(".d4-close-c", el);
+      if (cc) cc.onclick = () => { commentLine = false; render(); };
+      const rev = $(".d4-rev", el);
+      if (rev) rev.onclick = () => {
+        if (!fixed) { note = scope === "uncommitted" ? "✗ Hunk reverted immediately on 1 click (no confirmation!)." : "✗ git apply failed silently on Branch scope (error swallowed)."; render(); }
+        else if (!armed) { armed = true; render(); }
+        else { armed = false; note = "✓ Reverted hunk after 2-click confirmation (errors surface via toast)."; render(); }
+      };
+      const stg = $(".d4-stage", el);
+      if (stg) stg.onclick = () => { note = !fixed && scope !== "uncommitted" ? "✗ Stage clicked on Branch diff — failed silently!" : "✓ Staged hunk cleanly."; render(); };
+    }
+    render();
+  }
+  mount($("#d4-before"), false);
+  mount($("#d4-after"), true);
+})();
+
+// =========================================================================
+// D5: Setup Change buttons -> wrong Settings tab
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let tab = null;
+    function render() {
+      el.innerHTML = `
+        <div class="mini-win">
+          <div class="mini-hdr"><strong>Set up tazuna</strong>${tab ? `<span style="margin-left:auto;font-size:11.5px;color:${tab.ok ? "var(--ok)" : "var(--bad)"}">Opened → ${escHtml(tab.name)}</span>` : ""}</div>
+          <div style="padding:6px 12px;font-size:12.5px;">
+            <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line-soft);">
+              <div style="flex:1;"><div style="font-weight:500;">Who may see your code</div><div style="font-size:11.5px;color:var(--faint);">Trusted providers only</div></div>
+              <button class="btn-quiet d5-btn" data-want="Privacy and routing">Change</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding:7px 0;">
+              <div style="flex:1;"><div style="font-weight:500;">Quick chat from anywhere</div><div style="font-size:11.5px;color:var(--faint);">⌥Space brings tazuna up</div></div>
+              <button class="btn-quiet d5-btn" data-want="Quick chat">Change</button>
+            </div>
+          </div>
+        </div>
+        ${tab ? `<div class="log-line ${tab.ok ? "ok" : "bad"}">${tab.ok ? `✓ Settings opened directly to “${tab.name}”.` : `✗ Opened Settings → “Providers” instead of “${tab.want}”!`}</div>` : ""}`;
+      for (const b of $$(".d5-btn", el)) b.onclick = () => {
+        const want = b.dataset.want;
+        tab = fixed ? { name: want, want, ok: true } : { name: "Providers", want, ok: false };
+        render();
+      };
+    }
+    render();
+  }
+  mount($("#d5-before"), false);
+  mount($("#d5-after"), true);
+})();
+
+// =========================================================================
+// D6: ModelPicker 5,210 models + Favorites/Recents + Provider chips
+// =========================================================================
+(() => {
+  // Before
+  (() => {
+    const el = $("#d6-before");
+    el.innerHTML = `
+      <div class="mini-pop">
+        <div style="padding:7px 11px;border-bottom:1px solid var(--line-soft);color:var(--faint);font-size:12.5px;">🔍 Search models and providers</div>
+        <div style="padding:6px 11px;font-size:12px;">
+          <div style="font-weight:600;color:var(--muted);padding:3px 0;">Current <span class="sep-v"></span>Claude</div>
+          <div style="display:flex;padding:4px 0;"><span>✓ Opus 5.5</span><span style="margin-left:auto;color:var(--faint);font-size:11px;">on your plan</span></div>
+          <div style="font-weight:600;color:var(--muted);padding:6px 0 3px;">OpenRouter <span style="font-weight:400;color:var(--faint)">(278 rows…)</span></div>
+          <div style="display:flex;padding:3px 0;color:var(--ink-2);"><span>Llama 3.1 8B</span><span style="margin-left:auto;color:var(--faint);font-size:11px;">0.05 / 0.08</span></div>
+          <div style="display:flex;padding:3px 0;color:var(--ink-2);"><span>Mistral Nemo</span><span style="margin-left:auto;color:var(--faint);font-size:11px;">0.04 / 0.04</span></div>
+          <div style="padding:6px 0 2px;font-size:11.5px;color:var(--warn);">4,901 more models: type to search them</div>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Devin, DeepSeek, SubRouter &amp; OmniRoute are completely invisible past the 300-row cap unless you type them every time.</div>`;
+  })();
+
+  // After
+  (() => {
+    const el = $("#d6-after");
+    const CATALOG = [
+      { id:"opus", name:"Opus 5.5", prov:"Claude", price:"on your plan", free:false, score:"8.6" },
+      { id:"swe21", name:"SWE-2.1 Medium", prov:"Devin", price:"free", free:true, score:"8.1" },
+      { id:"ds", name:"DeepSeek V4.1 Flash", prov:"SubRouter", price:"0.07 / 0.28", free:false, score:"8.3" },
+      { id:"luna", name:"GPT-6 Luna", prov:"OpenRouter", price:"0.15 / 0.6", free:false, score:"7.8" },
+      { id:"qwen", name:"Qwen 3.8 Flash", prov:"OmniRoute", price:"free", free:true, score:"7.4" },
+    ];
+    let pinned = new Set(["opus", "swe21"]), filter = "All", current = "opus";
+    function render() {
+      const shown = CATALOG.filter((m) => filter === "All" ? true : filter === "Free" ? m.free : m.prov === filter);
+      el.innerHTML = `
+        <div class="mini-pop">
+          <div style="padding:7px 11px;border-bottom:1px solid var(--line-soft);display:flex;gap:6px;align-items:center;">
+            <span style="color:var(--faint);font-size:12px;">🔍 Search 5,210 models…</span>
+          </div>
+          <div style="padding:6px 10px;border-bottom:1px solid var(--line-soft);display:flex;gap:4px;flex-wrap:wrap;">
+            ${["All","Free","Claude","Devin","SubRouter","OmniRoute","OpenRouter"].map((f) => `<button class="chip d6-f ${filter===f?"on":""}" data-f="${f}">${f}</button>`).join("")}
+          </div>
+          <div style="padding:6px 10px;font-size:12px;">
+            ${filter === "All" && pinned.size ? `<div style="font-size:11px;font-weight:600;color:var(--muted);padding:2px 0 4px;">Pinned &amp; Recent</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+                ${CATALOG.filter((m) => pinned.has(m.id)).map((m) => `<button class="btn-quiet d6-pick" data-id="${m.id}" style="padding:2px 8px;font-size:11.5px;border-color:${current===m.id?"var(--accent)":"var(--line-strong)"}">${current===m.id?"✓ ":""}${m.name} <span style="color:${m.free?"var(--ok)":"var(--faint)"}">${m.free?"free":m.prov}</span></button>`).join("")}
+              </div>` : ""}
+            ${shown.map((m) => `<div style="display:flex;align-items:center;gap:6px;padding:4px 4px;border-radius:6px;" class="d6-row">
+              <button class="d6-star" data-id="${m.id}" title="Pin model" style="color:${pinned.has(m.id)?"var(--warn)":"var(--faint)"};font-size:13px;">${pinned.has(m.id)?"★":"☆"}</button>
+              <button class="d6-pick" data-id="${m.id}" style="flex:1;text-align:left;display:flex;align-items:center;gap:6px;">
+                <span style="color:var(--ink);font-weight:${current===m.id?600:400}">${m.name}</span>
+                <span style="font-size:11px;color:var(--faint)">${m.prov}</span>
+                <span style="margin-left:auto;font-size:11px;color:var(--faint)" class="tabnums">${m.score}</span>
+                <span style="width:76px;text-align:right;font-size:11px;color:${m.free?"var(--ok)":"var(--muted)"}" class="tabnums">${m.price}</span>
+              </button>
+            </div>`).join("")}
+          </div>
+        </div>
+        <div class="log-line ok">✓ Every provider reachable in 1 click, favorites pinned at top, single unified tooltip per row.</div>`;
+      for (const b of $$(".d6-f", el)) b.onclick = () => { filter = b.dataset.f; render(); };
+      for (const b of $$(".d6-star", el)) b.onclick = () => { const id = b.dataset.id; if (pinned.has(id)) pinned.delete(id); else pinned.add(id); render(); };
+      for (const b of $$(".d6-pick", el)) b.onclick = () => { current = b.dataset.id; render(); };
+    }
+    render();
+  })();
+})();
+
+// =========================================================================
+// D7: FindBar stuck open on Escape after clicking transcript
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let open = true, focusedOn = "findbar", replyStopped = false;
+    function render() {
+      el.innerHTML = `
+        <div class="mini-win" style="position:relative;padding:12px;">
+          ${open ? `<div class="mini-pop" style="display:flex;align-items:center;gap:8px;padding:4px 8px;margin-bottom:10px;border-color:${focusedOn==="findbar"?"var(--accent)":"var(--line-strong)"}">
+            <span style="font-size:12px;">🔍 <strong style="color:var(--ink)">calc</strong></span>
+            <span style="margin-left:auto;font-size:11px;color:var(--faint)" class="tabnums">1 of 4</span>
+            <span style="font-size:11px;color:var(--muted)">${focusedOn==="findbar"?"(focused)":"(blurred)"}</span>
+          </div>` : `<div class="log-line ok" style="margin-bottom:10px;">✓ FindBar closed cleanly; highlights cleared.</div>`}
+          <div class="prose d7-tr" style="padding:8px 10px;border-radius:7px;background:var(--card);border:1px solid ${focusedOn==="transcript"?"var(--accent)":"var(--line-soft)"};cursor:pointer;font-size:14px;">
+            Fixed <mark style="background:color-mix(in srgb, var(--warn) 48%, transparent);color:var(--ink);padding:0 2px;border-radius:2px;">calc</mark>.py so <code>add()</code> sums both arguments. <span style="font-size:11px;font-family:var(--ui);color:var(--faint)">(click to focus transcript)</span>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:6px;align-items:center;">
+            <button class="btn-accent d7-esc">Press Esc</button>
+            <button class="btn-quiet d7-reopen">Reset</button>
+            <span style="font-size:11.5px;color:var(--faint);margin-left:auto;">Focus: <strong>${focusedOn}</strong></span>
+          </div>
+        </div>
+        ${replyStopped ? `<div class="log-line bad">✗ FindBar stayed stuck open AND Esc fell through to stop the running reply!</div>` : ""}`;
+      $(".d7-tr", el).onclick = () => { focusedOn = "transcript"; replyStopped = false; render(); };
+      $(".d7-esc", el).onclick = () => {
+        if (!fixed && focusedOn === "transcript") { replyStopped = true; }
+        else { open = false; replyStopped = false; }
+        render();
+      };
+      $(".d7-reopen", el).onclick = () => { open = true; focusedOn = "findbar"; replyStopped = false; render(); };
+    }
+    render();
+  }
+  mount($("#d7-before"), false);
+  mount($("#d7-after"), true);
+})();
+
+// =========================================================================
+// D8: Composer Shift+Tab contradiction + silent completion vanish
+// =========================================================================
+(() => {
+  const MODES = ["Auto", "Ask", "Edits", "Review", "Plan", "Full"];
+  function mount(el, fixed) {
+    let numPos = "above", modeIdx = 0, focus = "textarea", val = "/xyz";
+    function render() {
+      const strip = `<div style="display:flex;gap:10px;padding:4px 10px;font-size:11.5px;color:var(--muted);background:color-mix(in srgb, var(--field) 45%, var(--card));${numPos==="above"?"border-bottom":"border-top"}:1px solid var(--line);">
+        <span>12k / 200k</span><span>$0.04</span><span style="margin-left:auto;padding:0 4px;border-radius:4px;${focus==="speed"?"outline:2px solid var(--accent);color:var(--ink)":""}">63 t/s</span>
+      </div>`;
+      const showNoMatch = fixed && (val.startsWith("/") || val.startsWith("@")) && val.length > 1;
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:11.5px;color:var(--faint)">Numbers strip:</span>
+          <div class="seg"><button class="d8-pos ${numPos==="under"?"on":""}" data-p="under">Under box</button><button class="d8-pos ${numPos==="above"?"on":""}" data-p="above">Above box</button></div>
+          <button class="btn-quiet d8-stab">Press ⇧Tab</button>
+          ${fixed ? `<button class="btn-quiet d8-chord">Press ⌘⇧M</button>` : ""}
+        </div>
+        <div class="mini-win" style="overflow:visible;">
+          ${showNoMatch ? `<div class="mini-pop" style="margin:6px 10px 0;padding:6px 10px;font-size:12px;color:var(--faint);">No ${val.startsWith("/")?"command":"file"} matches <code style="color:var(--ink)">${escHtml(val)}</code></div>` : ""}
+          ${numPos === "above" ? strip : ""}
+          <div style="padding:8px 10px;">
+            <input class="mini-input d8-in" value="${escHtml(val)}" style="border-color:${focus==="textarea"?"var(--accent)":"var(--line-strong)"}" placeholder="Type /xyz or @xyz" />
+            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11.5px;color:var(--muted);">
+              <span style="padding:1px 7px;border-radius:999px;border:1px solid var(--line-strong);color:${MODES[modeIdx]==="Full"?"var(--warn)":"var(--ink-2)"}">🛡 ${MODES[modeIdx]}</span>
+              <span style="margin-left:auto;color:var(--faint)">Focus: <strong>${focus}</strong></span>
+            </div>
+          </div>
+          ${numPos === "under" ? strip : ""}
+        </div>
+        <div class="log-line ${fixed ? "ok" : (numPos === "above" ? "bad" : "warn")}">
+          ${fixed ? "✓ ⇧Tab always moves keyboard focus cleanly; ⌘⇧M always cycles mode regardless of strip position; unmatched / or @ says so." :
+            numPos === "above" ? "✗ With Numbers Above, ⇧Tab focused “63 t/s” and NEVER cycled mode! Also /xyz vanished silently." :
+            "⚠ With Numbers Under, ⇧Tab cycled mode but trapped reverse keyboard Tab navigation; /xyz vanished silently."}
+        </div>`;
+      for (const b of $$(".d8-pos", el)) b.onclick = () => { numPos = b.dataset.p; focus = "textarea"; render(); };
+      $(".d8-stab", el).onclick = () => {
+        if (fixed) { focus = focus === "textarea" ? "speed" : "textarea"; }
+        else if (numPos === "above") { focus = "speed"; }
+        else { modeIdx = (modeIdx + 1) % MODES.length; focus = "textarea"; }
+        render();
+      };
+      const ch = $(".d8-chord", el);
+      if (ch) ch.onclick = () => { modeIdx = (modeIdx + 1) % MODES.length; render(); };
+      const inp = $(".d8-in", el);
+      inp.oninput = (e) => { val = e.target.value; render(); $(".d8-in", el).focus(); $(".d8-in", el).setSelectionRange(val.length, val.length); };
+    }
+    render();
+  }
+  mount($("#d8-before"), false);
+  mount($("#d8-after"), true);
+})();
+
+// =========================================================================
+// D9: SideChat & AgentPanel narrow window + Stop while typing
+// =========================================================================
+(() => {
+  let w = 1050, draft = "also check tests";
+  function renderBoth() {
+    for (const [sel, fixed] of [["#d9-before", false],["#d9-after", true]]) {
+      const el = $(sel);
+      const sidebarW = w < 1000 ? 0 : 248;
+      const sideW = 380;
+      const floats = fixed && w < 1372;
+      const mainW = floats ? w - sidebarW - 16 : Math.max(180, w - sidebarW - sideW - 16);
+      const scale = 0.36;
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;">
+          <span style="color:var(--faint)">Window:</span>
+          <input type="range" min="900" max="1500" step="10" value="${w}" class="d9-rng" style="flex:1;accent-color:var(--accent);" />
+          <span class="tabnums" style="width:52px;text-align:right;">${w}px</span>
+        </div>
+        <div style="position:relative;height:132px;border:1px solid var(--line);border-radius:8px;background:var(--desk);display:flex;gap:4px;padding:5px;overflow:hidden;">
+          ${sidebarW ? `<div style="width:${Math.round(sidebarW*scale)}px;background:var(--sidebar);border-radius:5px;padding:5px;font-size:10px;color:var(--faint);flex:none;">Sidebar<br>${sidebarW}px</div>` : ""}
+          <div style="flex:1;min-width:0;background:var(--main);border-radius:6px;border:1px solid ${mainW < 500 ? "var(--bad)" : "var(--line)"};padding:6px;font-size:11px;">
+            <div style="font-weight:600;color:${mainW < 500 ? "var(--bad)" : "var(--ink)"}">&lt;main&gt; ${mainW}px</div>
+            <div style="font-size:10.5px;color:var(--muted);margin-top:3px;">${mainW < 500 ? "Crushed! Prose wraps to ~24 chars; pills clip." : "Full calm reading column untouched."}</div>
+          </div>
+          <div style="${floats ? "position:absolute;right:8px;top:8px;bottom:8px;box-shadow:var(--shadow-pop);background:var(--pop);border:1px solid var(--line-strong);" : "background:var(--main);border:1px solid var(--line);"}width:${Math.round(sideW*scale)}px;border-radius:6px;padding:6px;display:flex;flex-direction:column;font-size:10.5px;">
+            <div style="display:flex;justify-content:space-between;font-weight:500;"><span>Side chat</span><span style="color:var(--faint)">${floats ? `floating<span class="sep-v"></span>Esc` : "docked"}</span></div>
+            <div style="flex:1;color:var(--live-ink);font-size:10px;margin-top:4px;">● Working…</div>
+            <div style="display:flex;gap:3px;align-items:center;border-top:1px solid var(--line-soft);padding-top:4px;">
+              <input class="d9-txt" value="${escHtml(draft)}" placeholder="Type…" style="min-width:0;flex:1;font-size:10px;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:2px 4px;color:var(--ink);" />
+              ${fixed ? `<span title="Stop stays visible!" style="width:18px;height:18px;border-radius:999px;background:var(--ink);color:var(--canvas);display:grid;place-items:center;font-size:9px;">■</span><span style="width:18px;height:18px;border-radius:999px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:10px;">↑</span>`
+              : draft.trim() ? `<span style="width:18px;height:18px;border-radius:999px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:10px;">↑</span>` : `<span style="width:18px;height:18px;border-radius:999px;background:var(--ink);color:var(--canvas);display:grid;place-items:center;font-size:9px;">■</span>`}
+            </div>
+          </div>
+        </div>
+        <div class="log-line ${fixed ? "ok" : "bad"}">${fixed ? `✓ SideChat/AgentPanel float cleanly below 1372px (main stays ${mainW}px); Stop stays visible while typing.` : `✗ Main crushed to ${mainW}px; typing in SideChat hid the Stop button!`}</div>`;
+      $(".d9-rng", el).oninput = (e) => { w = Number(e.target.value); renderBoth(); };
+      $(".d9-txt", el).oninput = (e) => { draft = e.target.value; renderBoth(); };
+    }
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// P1: Sidebar 58px title jump on hover
+// =========================================================================
+(() => {
+  const ROWS = [
+    ["Fix flaky retry backoff in engine", "tazuna", "4m"],
+    ["Review PR #1476 diff line numbers", "tazuna", "2h"],
+    ["Compare DeepSeek V4.1 vs SWE-2.1", "chat", "Yesterday"],
+  ];
+  $("#p1-before").innerHTML = `
+    <div class="sb-demo">
+      ${ROWS.map(([t, p, w]) => `<div class="sb-row sb-row-old">
+        <div class="body"><span class="t">${t}</span><span class="sub"><span>${p}</span><span class="when">${w}</span></span></div>
+        <div class="acts"><button class="sb-ico" title="Rename">✎</button><button class="sb-ico" title="Remove">🗑</button></div>
+      </div>`).join("")}
+    </div>
+    <div class="log-line bad">Hover any row above — watch the title violently chop ~9 characters (-58px)!</div>`;
+  $("#p1-after").innerHTML = `
+    <div class="sb-demo">
+      ${ROWS.map(([t, p, w]) => `<div class="sb-row sb-row-new">
+        <div class="body"><span class="t">${t}</span><span class="sub"><span>${p}</span><span class="when">${w}</span></span></div>
+        <div class="acts"><button class="sb-ico" title="Rename">✎</button><button class="sb-ico" title="Remove">🗑</button></div>
+      </div>`).join("")}
+    </div>
+    <div class="log-line ok">✓ 0px title jump — actions glide in over a soft hover-colored gradient mask.</div>`;
+})();
+
+// =========================================================================
+// P2: Keep torn-paper receipt sacred (remove from snackbars)
+// =========================================================================
+(() => {
+  let msg = "Removed “Fix flaky retry backoff”";
+  function renderBoth() {
+    const btns = `<div style="display:flex;gap:5px;flex-wrap:wrap;">
+      ${[["Path copied","Path copied"],["Removed “Fix flaky retry backoff”","Removed + Undo"],["Update 0.3.9 ready","Update"]].map(([m, l]) => `<button class="btn-quiet p2-m" data-m="${escHtml(m)}" style="padding:2px 8px;font-size:11px;">${l}</button>`).join("")}
+    </div>`;
+    $("#p2-before").innerHTML = `
+      ${btns}
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:center;padding:8px 0;">
+        <div class="mini-pop" style="width:300px;padding:8px 11px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;"><span>Downloading 0.3.9</span><span style="color:var(--faint)" class="tabnums">3.4 / 6.1 MB</span></div>
+          <div style="height:4px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden;"><div style="width:55%;height:100%;background:var(--live);"></div></div>
+        </div>
+        <div class="tz-slip-wrap" style="width:300px;">
+          <div class="tz-slip" style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
+            <span style="color:var(--live)">ⓘ</span><span style="flex:1;">${escHtml(msg)}</span>
+            ${msg.includes("Removed") ? `<button class="btn-accent" style="padding:2px 8px;font-size:11.5px;">Undo</button>` : ""}
+            <span style="color:var(--faint)">×</span>
+          </div>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Torn paper sits right under a flat rounded toast, looks top-heavy, and dilutes the Receipt signature.</div>`;
+    $("#p2-after").innerHTML = `
+      ${btns}
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:center;padding:8px 0;">
+        <div class="mini-pop" style="width:300px;padding:8px 11px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;"><span>Downloading 0.3.9</span><span style="color:var(--faint)" class="tabnums">3.4 / 6.1 MB</span></div>
+          <div style="height:4px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden;"><div style="width:55%;height:100%;background:var(--live);"></div></div>
+        </div>
+        <div class="mini-pop" style="width:300px;padding:8px 11px;display:flex;align-items:center;gap:8px;font-size:12.5px;">
+          <span style="color:var(--live)">ⓘ</span><span style="flex:1;">${escHtml(msg)}</span>
+          ${msg.includes("Removed") ? `<button class="btn-accent" style="padding:2px 8px;font-size:11.5px;">Undo</button>` : ""}
+          <span style="color:var(--faint)">×</span>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Cohesive <code>tz-float</code> snackbars vertically centered; torn paper stays iconic &amp; exclusive to Receipts.</div>`;
+    for (const b of $$(".p2-m")) b.onclick = () => { msg = b.dataset.m; renderBoth(); };
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// P3: Five quiet polish fixes (tooltip bg, PopMenu fade, ModelServers, Colophon, 24px)
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let menuOpen = true, show24 = false;
+    function render() {
+      el.innerHTML = `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button class="btn-quiet p3-m" style="padding:2px 8px;font-size:11.5px;">${menuOpen ? "Close PopMenu (watch exit)" : "Reopen PopMenu"}</button>
+          <button class="btn-quiet p3-24" style="padding:2px 8px;font-size:11.5px;">${show24 ? "Hide" : "Show"} 24px WCAG box</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="mini-box" style="position:relative;padding:10px;">
+            <div style="font-size:11px;color:var(--faint);margin-bottom:6px;">Tooltip over card (Dark mode)</div>
+            <div style="padding:5px 8px;border-radius:6px;border:1px solid var(--line-strong);background:${fixed ? "var(--pop)" : "var(--card)"};box-shadow:var(--shadow-pop);font-size:11.5px;color:var(--ink-2);">
+              ${fixed ? "bg: var(--pop) #2e2c27 — lifts cleanly" : "bg: var(--card) #282622 — blends into card"}
+            </div>
+            <div style="margin-top:8px;height:52px;position:relative;">
+              ${menuOpen ? `<div class="mini-pop p3-pop" style="padding:5px 8px;font-size:11.5px;"><div>Open in Finder</div><div>Copy path</div></div>` : `<div style="font-size:11px;color:var(--faint);padding-top:10px;">${fixed ? "Faded out smoothly (110ms)" : "Snapped gone (0ms — outside #root)"}</div>`}
+            </div>
+          </div>
+          <div class="mini-box" style="padding:10px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:12px;font-weight:500;">${fixed ? "Add model server" : "Add model server"}</span>
+              ${fixed ? `<button style="width:24px;height:24px;border-radius:5px;border:${show24?"1px solid var(--ok)":"0"};display:grid;place-items:center;color:var(--muted);">×</button>` : `<span style="font-size:10.5px;color:var(--bad);">no × button</span>`}
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">${fixed ? "tazuna fetches levels per model." : "No reply from <strong style='color:var(--bad)'>Tazuna</strong>."}</div>
+            ${fixed ? `<div class="chk" style="padding:2px 0;"><span class="chk-box on">✓</span><span style="font-size:11.5px;">Refresh model list (CheckRow)</span></div>` : `<label style="display:flex;align-items:center;gap:6px;font-size:11.5px;"><input type="checkbox" checked /> Refresh list (raw browser box)</label>`}
+            <div style="border-top:1px solid var(--line-soft);padding-top:5px;display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:11.5px;color:var(--faint);${fixed ? "font-weight:500;" : "text-transform:uppercase;letter-spacing:0.08em;color:var(--bad);"}">Colophon</span>
+              <span style="display:inline-grid;place-items:center;width:${fixed?24:20}px;height:${fixed?24:20}px;border-radius:5px;border:1px solid ${show24?(fixed?"var(--ok)":"var(--bad)"):"var(--line)"};font-size:11px;">↻</span>
+            </div>
+          </div>
+        </div>`;
+      $(".p3-m", el).onclick = () => {
+        if (menuOpen && fixed) {
+          const pop = $(".p3-pop", el);
+          if (pop) pop.classList.add("demo-fade-out");
+          setTimeout(() => { menuOpen = false; render(); }, 150);
+        } else { menuOpen = !menuOpen; render(); }
+      };
+      $(".p3-24", el).onclick = () => { show24 = !show24; render(); };
+    }
+    render();
+  }
+  mount($("#p3-before"), false);
+  mount($("#p3-after"), true);
+})();
+
+// =========================================================================
+// U1: ReviewView Viewed checkmarks + j/k hunk nav
+// =========================================================================
+(() => {
+  const FILES = [
+    { path:"src/calc.py", add:2, del:1, hunk:"@@ -1,4 +1,5 @@", line:"return a + b" },
+    { path:"src/parser.ts", add:14, del:3, hunk:"@@ -42,8 +42,19 @@", line:"export function parse(src: string)" },
+    { path:"tests/calc.test.py", add:9, del:0, hunk:"@@ -0,0 +1,9 @@", line:"assert add(2, 3) == 5" },
+  ];
+  $("#u1-before").innerHTML = `
+    <div class="mini-win">
+      <div class="mini-hdr"><strong>Review</strong><span style="margin-left:auto;font-size:11px;color:var(--faint)">3 files<span class="sep-v"></span>all expanded</span></div>
+      <div style="display:grid;grid-template-columns:135px 1fr;">
+        <div style="border-right:1px solid var(--line-soft);padding:6px;font-size:11.5px;">
+          ${FILES.map((f,i) => `<div style="padding:4px 6px;border-radius:5px;background:${i===0?"var(--selected)":"transparent"};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${f.path.split("/").pop()}</div>`).join("")}
+        </div>
+        <div style="padding:6px 8px;display:flex;flex-direction:column;gap:6px;">
+          ${FILES.map((f) => `<div style="border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:11px;">
+            <div style="padding:3px 7px;background:var(--field);" class="mono">${f.path}</div>
+            <div class="crow add"><span class="gs">+</span><span class="gc">${f.line}</span></div>
+          </div>`).join("")}
+        </div>
+      </div>
+    </div>`;
+
+  const el = $("#u1-after");
+  let viewed = new Set(), hunkIdx = 0;
+  function render() {
+    el.innerHTML = `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <strong>Review</strong>
+          <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--live-soft);color:var(--live-ink)" class="tabnums">${viewed.size}/${FILES.length} viewed</span>
+          <span style="margin-left:auto;display:flex;gap:4px;">
+            <button class="btn-quiet u1-prev" style="padding:1px 7px;font-size:11px;">k Prev hunk</button>
+            <button class="btn-quiet u1-next" style="padding:1px 7px;font-size:11px;">j Next hunk</button>
+          </span>
+        </div>
+        <div style="display:grid;grid-template-columns:145px 1fr;">
+          <div style="border-right:1px solid var(--line-soft);padding:6px;font-size:11.5px;">
+            ${FILES.map((f,i) => `<div style="display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:5px;background:${i===hunkIdx?"var(--selected)":"transparent"};opacity:${viewed.has(f.path)?.55:1};">
+              <span style="color:${viewed.has(f.path)?"var(--ok)":"var(--faint)"}">${viewed.has(f.path)?"✓":"•"}</span>
+              <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${f.path.split("/").pop()}</span>
+            </div>`).join("")}
+          </div>
+          <div style="padding:6px 8px;display:flex;flex-direction:column;gap:6px;">
+            ${FILES.map((f,i) => {
+              const v = viewed.has(f.path);
+              return `<div style="border:1px solid ${i===hunkIdx?"var(--accent)":"var(--line)"};border-radius:6px;overflow:hidden;font-size:11px;">
+                <div style="padding:3px 7px;background:var(--field);display:flex;align-items:center;gap:6px;">
+                  <span class="mono" style="flex:1;opacity:${v?.6:1}">${f.path}</span>
+                  <button class="u1-v" data-p="${f.path}" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:${v?"var(--ok)":"var(--muted)"}">
+                    <span class="chk-box ${v?"on":""}" style="width:12px;height:12px;font-size:9px;">${v?"✓":""}</span>Viewed
+                  </button>
+                </div>
+                ${v ? "" : `<div class="crow add"><span class="gs">+</span><span class="gc">${f.line}</span></div>`}
+              </div>`;
+            }).join("")}
+          </div>
+        </div>
+      </div>`;
+    for (const b of $$(".u1-v", el)) b.onclick = () => { const p = b.dataset.p; if (viewed.has(p)) viewed.delete(p); else viewed.add(p); render(); };
+    $(".u1-next", el).onclick = () => { hunkIdx = (hunkIdx + 1) % FILES.length; render(); };
+    $(".u1-prev", el).onclick = () => { hunkIdx = (hunkIdx + FILES.length - 1) % FILES.length; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// U2: Drag-and-drop overlay on Composer
+// =========================================================================
+(() => {
+  let drag = true;
+  function renderBoth() {
+    for (const [sel, fixed] of [["#u2-before", false],["#u2-after", true]]) {
+      const el = $(sel);
+      el.innerHTML = `
+        <button class="btn-quiet u2-tog" style="align-self:flex-start;">${drag ? "Stop simulating file drag" : "Simulate dragging screenshot.png over window"}</button>
+        <div class="drop-zone mini-box" style="padding:12px 14px;">
+          <div style="color:var(--faint);font-size:13px;padding-bottom:14px;">/ for commands, @ for files</div>
+          <div style="display:flex;gap:8px;font-size:11.5px;color:var(--muted);">
+            <span>🛡 Auto</span><span>⚡ SWE-2.1 Medium</span>
+            <span style="margin-left:auto;width:26px;height:26px;border-radius:999px;background:var(--field);display:grid;place-items:center;">↑</span>
+          </div>
+          ${fixed && drag ? `<div class="drop-scrim">📎 Drop files or images to attach to this message</div>` : ""}
+        </div>
+        <div class="log-line ${fixed ? "ok" : "warn"}">${fixed ? (drag ? "✓ Clear, calm drop zone confirms files will attach." : "Idle composer untouched.") : (drag ? "⚠ Dragging screenshot.png over window shows zero visual indication." : "Idle composer.")}</div>`;
+      $(".u2-tog", el).onclick = () => { drag = !drag; renderBoth(); };
+    }
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// U3: First-class Worktrees & Parallel Lanes strip
+// =========================================================================
+(() => {
+  $("#u3-before").innerHTML = `
+    <div class="mini-win">
+      <div class="mini-hdr">
+        <span style="color:var(--muted)">📁 tazuna</span><span style="padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11px;">wt-a9c2</span>
+        <span style="color:var(--faint)">/</span><span>Refactor retry loop</span>
+      </div>
+      <div style="padding:16px 14px;color:var(--muted);font-size:12.5px;">
+        3 Best-of-N lanes are running in parallel, but nothing in the header tells you their status or lets you compare them — you must remember <code>⌘K → Compare the lanes</code>.
+      </div>
+    </div>`;
+
+  const el = $("#u3-after");
+  const LANES = [
+    { name:"Opus 5.5", state:"Done", cost:"$0.31", tone:"var(--ok)" },
+    { name:"DeepSeek V4.1", state:"Working…", cost:"", tone:"var(--live)" },
+    { name:"SWE-2.1", state:"Done", cost:"free", tone:"var(--ok)" },
+  ];
+  let cur = 0, pop = false;
+  function render() {
+    el.innerHTML = `
+      <div class="mini-win" style="overflow:visible;">
+        <div class="mini-hdr" style="position:relative;">
+          <span style="color:var(--muted)">📁 tazuna</span>
+          <span style="color:var(--faint)">/</span><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Refactor retry loop</span>
+          <button class="btn-quiet u3-pill" style="display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:11.5px;border-color:color-mix(in srgb, var(--live) 45%, var(--line-strong));">
+            <span style="width:6px;height:6px;border-radius:999px;background:var(--live);"></span>
+            <span>3 lanes<span class="sep-v"></span>2 done</span>▾
+          </button>
+          ${pop ? `<div class="mini-pop" style="position:absolute;right:10px;top:38px;width:265px;z-index:5;padding:4px 0;">
+            ${LANES.map((l,i) => `<button class="u3-l" data-i="${i}" style="width:100%;display:flex;align-items:center;gap:7px;padding:6px 10px;text-align:left;background:${cur===i?"var(--selected)":"transparent"};font-size:12px;">
+              <span style="width:6px;height:6px;border-radius:999px;background:${l.tone}"></span>
+              <span style="flex:1;">${l.name}</span><span style="font-size:11px;color:var(--faint)" class="tabnums">${l.state}${l.cost ? `<span class="sep-v"></span>${l.cost}` : ""}</span>
+            </button>`).join("")}
+            <div style="border-top:1px solid var(--line-soft);margin-top:3px;padding:6px 10px;font-size:12px;color:var(--accent-ink);font-weight:500;">Compare all 3 lanes →</div>
+          </div>` : ""}
+        </div>
+        <div style="padding:16px 14px;font-size:12.5px;color:var(--ink-2);">
+          Viewing lane: <strong>${LANES[cur].name}</strong> (<span style="color:${LANES[cur].tone}">${LANES[cur].state}</span>${LANES[cur].cost ? `<span class="sep-v"></span>${LANES[cur].cost}` : ""}). Appears only while parallel lanes or worktrees exist.
+        </div>
+      </div>`;
+    $(".u3-pill", el).onclick = () => { pop = !pop; render(); };
+    for (const b of $$(".u3-l", el)) b.onclick = () => { cur = Number(b.dataset.i); pop = false; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D10: Clickable pasted image preview lightbox in Composer
+// =========================================================================
+(() => {
+  // Inline SVG miniature mimicking a pasted Settings screenshot (no external image needed!)
+  const PREVIEW_SVG = `<svg viewBox="0 0 360 210" width="100%" style="display:block;border-radius:7px;border:1px solid var(--line-strong);background:var(--main);">
+    <rect x="0" y="0" width="96" height="210" fill="var(--sidebar)"/>
+    <line x1="96" y1="0" x2="96" y2="210" stroke="var(--line-soft)"/>
+    <text x="12" y="22" fill="var(--ink)" font-size="10" font-weight="600" font-family="system-ui">Settings</text>
+    <rect x="8" y="32" width="80" height="16" rx="4" fill="var(--selected)"/>
+    <text x="14" y="43" fill="var(--ink)" font-size="8.5" font-family="system-ui">Appearance</text>
+    <text x="14" y="61" fill="var(--muted)" font-size="8.5" font-family="system-ui">Providers</text>
+    <text x="14" y="77" fill="var(--muted)" font-size="8.5" font-family="system-ui">Privacy &amp; spend</text>
+    <text x="14" y="93" fill="var(--muted)" font-size="8.5" font-family="system-ui">Tools &amp; plugins</text>
+    <text x="14" y="109" fill="var(--muted)" font-size="8.5" font-family="system-ui">About</text>
+    <text x="112" y="24" fill="var(--ink)" font-size="10.5" font-weight="600" font-family="system-ui">Appearance</text>
+    <line x1="96" y1="34" x2="360" y2="34" stroke="var(--line-soft)"/>
+    <rect x="112" y="48" width="232" height="142" rx="6" fill="var(--card)" stroke="var(--line)"/>
+    <text x="124" y="68" fill="var(--ink)" font-size="9" font-family="system-ui">Theme</text>
+    <rect x="242" y="57" width="90" height="16" rx="4" fill="var(--field)"/>
+    <rect x="298" y="59" width="32" height="12" rx="3" fill="var(--card)" stroke="var(--line-strong)"/>
+    <line x1="112" y1="84" x2="344" y2="84" stroke="var(--line-soft)"/>
+    <text x="124" y="104" fill="var(--ink)" font-size="9" font-family="system-ui">Accent</text>
+    <circle cx="256" cy="100" r="5" fill="#7fb0d0" stroke="var(--ink)" stroke-width="1.5"/>
+    <circle cx="272" cy="100" r="5" fill="#8f9bf0"/>
+    <circle cx="288" cy="100" r="5" fill="#6cc3a0"/>
+    <circle cx="304" cy="100" r="5" fill="#e3b25f"/>
+    <circle cx="320" cy="100" r="5" fill="#ec8fae"/>
+    <line x1="112" y1="120" x2="344" y2="120" stroke="var(--line-soft)"/>
+    <text x="124" y="140" fill="var(--ink)" font-size="9" font-family="system-ui">Answers</text>
+    <rect x="260" y="129" width="72" height="16" rx="4" fill="var(--field)"/>
+    <line x1="112" y1="156" x2="344" y2="156" stroke="var(--line-soft)"/>
+    <text x="124" y="176" fill="var(--ink)" font-size="9" font-family="system-ui">Live stats</text>
+    <rect x="282" y="165" width="50" height="16" rx="4" fill="var(--field)"/>
+  </svg>`;
+  const THUMB_SVG = `<svg viewBox="0 0 28 28" width="28" height="28" style="display:block;border-radius:5px;border:1px solid var(--line);background:var(--main);flex:none;"><rect width="9" height="28" fill="var(--sidebar)"/><rect x="11" y="6" width="14" height="16" rx="2" fill="var(--card)" stroke="var(--line-strong)"/><circle cx="15" cy="12" r="2" fill="var(--live)"/><circle cx="20" cy="12" r="2" fill="var(--ok)"/></svg>`;
+
+  // Before
+  (() => {
+    const el = $("#d10-before");
+    let clicked = false;
+    function render() {
+      el.innerHTML = `
+        <div class="mini-box" style="padding:10px 12px;">
+          <div style="margin-bottom:8px;">
+            <span class="d10b-chip" title="/tmp/paste-1796817986.png" style="display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 3px;border-radius:8px;border:1px solid var(--line);background:var(--field);font-size:12px;color:var(--ink-2);cursor:default;">
+              ${THUMB_SVG}
+              <span>paste-1796817986.png</span>
+              <span style="color:var(--faint);padding:0 2px;">×</span>
+            </span>
+          </div>
+          <div style="font-size:13px;color:var(--ink);padding-bottom:10px;">maybe the settings can be updated better? see the image.</div>
+          <div style="display:flex;align-items:center;font-size:11.5px;color:var(--muted);"><span>🛡 Auto</span><span style="margin-left:auto;width:26px;height:26px;border-radius:999px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;">↑</span></div>
+        </div>
+        <div class="log-line ${clicked ? "bad" : "warn"}">${clicked ? "✗ Clicking the thumbnail did nothing! No way to verify what screenshot you pasted before sending." : "Click the pasted image chip above — it is a non-interactive <span>."}</div>`;
+      $(".d10b-chip", el).onclick = () => { clicked = true; render(); };
+    }
+    render();
+  })();
+
+  // After
+  (() => {
+    const el = $("#d10-after");
+    let open = false, removed = false;
+    const onEsc = (e) => { if (e.key === "Escape" && open) { open = false; render(); } };
+    window.addEventListener("keydown", onEsc);
+    function render() {
+      const oldModal = document.getElementById("d10-lightbox-portal");
+      if (oldModal) oldModal.remove();
+      el.innerHTML = `
+        <div class="mini-box" style="padding:10px 12px;">
+          ${!removed ? `<div style="margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;gap:2px;padding:3px 4px 3px 3px;border-radius:8px;border:1px solid var(--line-strong);background:var(--field);font-size:12px;color:var(--ink-2);">
+              <button class="d10a-open" title="Click to preview image" style="display:inline-flex;align-items:center;gap:7px;padding-right:4px;border-radius:6px;">
+                <span style="position:relative;display:inline-flex;">${THUMB_SVG}</span>
+                <span style="text-align:left;"><span style="display:block;color:var(--ink);line-height:1.2;">paste-1796817986.png</span><span style="display:block;font-size:10.5px;color:var(--faint);" class="tabnums">1720 × 1240<span class="sep-v"></span>preview</span></span>
+              </button>
+              <button class="d10a-rm" title="Remove attachment" style="width:22px;height:22px;border-radius:5px;display:grid;place-items:center;color:var(--faint);">×</button>
+            </span>
+          </div>` : `<div style="margin-bottom:8px;"><button class="btn-quiet d10a-restore" style="padding:2px 8px;font-size:11px;">Re-attach screenshot</button></div>`}
+          <div style="font-size:13px;color:var(--ink);padding-bottom:10px;">maybe the settings can be updated better? see the image.</div>
+          <div style="display:flex;align-items:center;font-size:11.5px;color:var(--muted);"><span>🛡 Auto</span><span style="margin-left:auto;width:26px;height:26px;border-radius:999px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;">↑</span></div>
+        </div>
+        <div class="log-line ok">${removed ? "Removed attachment right from the preview." : "Click the thumbnail chip to open the full frosted-scrim preview lightbox (Esc or click outside closes)."}</div>`;
+      if (open) {
+        const portal = document.createElement("div");
+        portal.id = "d10-lightbox-portal";
+        portal.style.cssText = "position:fixed;inset:0;z-index:90;background:var(--scrim);backdrop-filter:blur(5px);display:grid;place-items:center;padding:24px;";
+        portal.innerHTML = `
+          <div class="mini-pop d10a-dialog" style="width:min(560px, 92vw);padding:14px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:12.5px;">
+              <span class="mono" style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);">paste-1796817986.png</span>
+              <span style="font-size:11.5px;color:var(--faint);" class="tabnums">1720 × 1240</span>
+              <button class="d10a-close" title="Close (Esc)" style="width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--muted);">×</button>
+            </div>
+            ${PREVIEW_SVG}
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;">
+              <button class="btn-quiet d10a-rm2" style="color:var(--bad);">Remove attachment</button>
+              <button class="btn-accent d10a-close2">Done</button>
+            </div>
+          </div>`;
+        portal.onclick = (e) => { if (e.target === portal) { open = false; render(); } };
+        $(".d10a-close", portal).onclick = () => { open = false; render(); };
+        $(".d10a-close2", portal).onclick = () => { open = false; render(); };
+        $(".d10a-rm2", portal).onclick = () => { removed = true; open = false; render(); };
+        document.body.appendChild(portal);
+      }
+      const op = $(".d10a-open", el); if (op) op.onclick = () => { open = true; render(); };
+      const rm = $(".d10a-rm", el); if (rm) rm.onclick = () => { removed = true; open = false; render(); };
+      const res = $(".d10a-restore", el); if (res) res.onclick = () => { removed = false; render(); };
+    }
+    render();
+  })();
+})();
+
+// =========================================================================
+// U4: Settings Information Architecture (9 uneven tabs -> 6 frontier-par tabs)
+// =========================================================================
+(() => {
+  const OLD_TABS = [
+    ["Appearance", "7 rows: Theme, Accent, Text size, Answers, Stats, Numbers, Live stats"],
+    ["Providers", "Claude, Keys, 70 More providers + awkwardly buried Auto-compact & Reasoning"],
+    ["Privacy and routing", "Only 2 rows: Who may see your code + Answer general questions as a chat"],
+    ["Paid API spend", "Literally 1 row: Cap per 24 hours ($) — empty space below"],
+    ["Tools from MCP servers", "Wordy tab name; MCP toggle, server list, add form"],
+    ["After each turn", "Literally 1 row: project hook (or an empty tab in plain chat!)"],
+    ["Quick chat", "Literally 1 row: global shortcut input"],
+    ["Panels and plugins", "User panels/plugins, gallery, safe mode"],
+    ["About", "Colophon, Version & Updates, Release notes"],
+  ];
+  const NEW_TABS = [
+    ["⚙", "General", [
+      ["Behavior & routing", ["Answer general questions as a chat (switch)", "Auto-compact threshold (Default / 50–90%)", "Send earlier reasoning back as text"]],
+      ["Quick chat", ["Global shortcut (⌥Space)"]],
+      ["Project hook", ["After-turn command (e.g. cargo fmt) for current project"]],
+    ]],
+    ["◐", "Appearance", [
+      ["Look & typography", ["Theme (System / Light / Dark)", "Accent swatches (Ai, Indigo, Jade, Amber, Rose, Graphite)", "Text size, Answers (Serif / Sans)"]],
+      ["Live telemetry", ["Stats layout (Tiles / Rows)", "Conversation numbers position", "Live 60fps stats (On / Off)"]],
+    ]],
+    ["◈", "Providers", [
+      ["Accounts & keys", ["Claude subscription", "Signed-in accounts & API keys + Usage tracking"]],
+      ["Local & custom", ["Model servers (discoverable here too, not only ModelPicker footer)", "Browse 70+ providers"]],
+    ]],
+    ["🛡", "Privacy & spend", [
+      ["Data policy", ["Who may see your code (Trusted only / Any provider)"]],
+      ["Spend guardrails", ["24-hour paid API cap ($1.00)", "Open Usage & Spending dashboard (⌘⇧U) →"]],
+    ]],
+    ["⌘", "Tools & plugins", [
+      ["MCP servers", ["Use in this conversation (switch)", "Installed servers + Add URL or command"]],
+      ["Panels & plugins", ["Sandboxed panels & window plugins", "Add from file, Browse gallery, Safe mode"]],
+    ]],
+    ["手", "About", [
+      ["Colophon", ["Editorial typography & Stroke Order mark"]],
+      ["Updates", ["Version 0.3.8, Check for updates, Release notes"]],
+    ]],
+  ];
+
+  // Before (9 tabs)
+  (() => {
+    const el = $("#u4-before");
+    let cur = 3; // start on "Paid API spend" (1-row orphan!) so user sees immediately
+    function render() {
+      const [name, desc] = OLD_TABS[cur];
+      const orphan = [3, 5, 6].includes(cur);
+      el.innerHTML = `
+        <div class="mini-win" style="display:grid;grid-template-columns:158px 1fr;min-height:245px;">
+          <div style="background:var(--sidebar);border-right:1px solid var(--line-soft);padding:8px 6px;display:flex;flex-direction:column;gap:1px;">
+            <div style="font-size:12px;font-weight:600;padding:2px 8px 6px;">Settings</div>
+            ${OLD_TABS.map(([t], i) => `<button class="u4b-t" data-i="${i}" style="text-align:left;padding:4px 7px;border-radius:5px;font-size:11.5px;background:${i===cur?"var(--selected)":"transparent"};color:${i===cur?"var(--ink)":"var(--ink-2)"};font-weight:${i===cur?500:400};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(t)}</button>`).join("")}
+          </div>
+          <div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-weight:600;font-size:13px;border-bottom:1px solid var(--line-soft);padding-bottom:6px;">${escHtml(name)}</div>
+            <div class="mini-box" style="padding:9px 11px;font-size:12px;color:var(--ink-2);">${escHtml(desc)}</div>
+            ${orphan ? `<div class="log-line bad" style="margin-top:auto;">✗ Orphan tab: an entire top-level category for 1 single input field.</div>` : `<div style="margin-top:auto;font-size:11.5px;color:var(--faint);">Click “Paid API spend”, “After each turn”, or “Quick chat” to see the 1-row orphan tabs.</div>`}
+          </div>
+        </div>`;
+      for (const b of $$(".u4b-t", el)) b.onclick = () => { cur = Number(b.dataset.i); render(); };
+    }
+    render();
+  })();
+
+  // After (6 tabs)
+  (() => {
+    const el = $("#u4-after");
+    let cur = 0;
+    function render() {
+      const [, name, groups] = NEW_TABS[cur];
+      el.innerHTML = `
+        <div class="mini-win" style="display:grid;grid-template-columns:150px 1fr;min-height:245px;">
+          <div style="background:var(--sidebar);border-right:1px solid var(--line-soft);padding:8px 6px;display:flex;flex-direction:column;gap:2px;">
+            <div style="font-size:12px;font-weight:600;padding:2px 8px 6px;">Settings</div>
+            ${NEW_TABS.map(([ico, t], i) => `<button class="u4a-t" data-i="${i}" style="display:flex;align-items:center;gap:7px;text-align:left;padding:5px 8px;border-radius:6px;font-size:12px;background:${i===cur?"var(--selected)":"transparent"};color:${i===cur?"var(--ink)":"var(--ink-2)"};font-weight:${i===cur?500:400};">
+              <span style="width:14px;text-align:center;font-size:12px;color:${i===cur?"var(--accent-ink)":"var(--faint)"};">${ico}</span>
+              <span>${escHtml(t)}</span>
+            </button>`).join("")}
+          </div>
+          <div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow:auto;">
+            <div style="font-weight:600;font-size:13px;border-bottom:1px solid var(--line-soft);padding-bottom:6px;">${escHtml(name)}</div>
+            ${groups.map(([g, rows]) => `<div>
+              <div style="font-size:11px;font-weight:500;color:var(--faint);margin-bottom:4px;">${escHtml(g)}</div>
+              <div class="mini-box" style="padding:0;overflow:hidden;">
+                ${rows.map((r, ri) => `<div style="padding:5px 9px;font-size:11.5px;color:var(--ink-2);${ri ? "border-top:1px solid var(--line-soft);" : ""}">${escHtml(r)}</div>`).join("")}
+              </div>
+            </div>`).join("")}
+          </div>
+        </div>
+        <div class="log-line ok">✓ 6 crisp, balanced frontier-par sections (zero 1-row orphan tabs; /mcp, /hook, /data still deep-link directly).</div>`;
+      for (const b of $$(".u4a-t", el)) b.onclick = () => { cur = Number(b.dataset.i); render(); };
+    }
+    render();
+  })();
+})();
+
+// =========================================================================
+// C1: CLI Brand Accent Drift (Indigo -> Ai) + Naming / Cost / Cache
+// =========================================================================
+(() => {
+  $("#c1-before").innerHTML = `
+    <div class="term"><span class="t-faint"><i>tazuna</i></span>                                      <span class="t-dim">Swe 2.1 Medium</span>    <span style="color:var(--ink-2)">≈$0</span>   <span class="t-dim">59% cached</span>
+
+ <span class="t-old-acc">▐</span><span class="t-mark-old">手</span><span class="t-old-acc">▌</span> <b>tazuna</b> <span class="t-faint">0.3.7</span>
+      <span style="color:var(--ink-2)">~/tazuna</span>  <span class="t-faint">on</span> main
+
+<span class="t-old-acc">▎ </span><span class="t-surf">Read src/calc.py and fix add()                                        </span>
+
+<span class="t-old-acc">手</span> <b>Working</b>  <span class="t-faint">4 s   thinking</span>
+<span class="t-faint">Designs: 2 cockpit · 3 zen   (leftover middle dot in --help)</span></div>
+    <div class="log-line bad">✗ Accent is old Indigo (<code>#8f9bf0</code>/<code>#3d4aa8</code>); <code>Swe 2.1</code> lowercase; <code>≈$0</code> on free model; integer <code>59%</code>.</div>`;
+
+  $("#c1-after").innerHTML = `
+    <div class="term"><span class="t-faint"><i>tazuna</i></span>                                     <span class="t-dim">SWE-2.1 Medium</span>   <span class="t-ok">free</span>   <span class="t-dim">59.2% cached</span>
+
+ <span class="t-new-acc">▐</span><span class="t-mark-new">手</span><span class="t-new-acc">▌</span> <b>tazuna</b> <span class="t-faint">0.3.8</span>
+      <span style="color:var(--ink-2)">~/tazuna</span>  <span class="t-faint">on</span> main
+
+<span class="t-new-acc">▎ </span><span class="t-surf">Read src/calc.py and fix add()                                        </span>
+
+<span class="t-new-acc">手</span> <b>Working</b>  <span class="t-faint">4 s   thinking</span>
+<span class="t-faint">Designs: 2 cockpit, 3 zen</span></div>
+    <div class="log-line ok">✓ Matches Desktop Ai (<code>#7fb0d0</code>/<code>#1d5f86</code>), <code>SWE-2.1</code>, <code>free</code>, tenths <code>59.2%</code>, no middle dot.</div>`;
+})();
+
+// =========================================================================
+// C2: Zen empty composer (cursor, /vim, cold cache) + narrow multi-line
+// =========================================================================
+(() => {
+  let mode = "vim";
+  function renderBoth() {
+    const controls = `<div class="seg" style="align-self:flex-start;">
+      ${[["vim","/vim NORMAL (empty)"],["cold","Cold cache (empty)"],["narrow","Narrow 48-col draft"]].map(([k, l]) => `<button class="c2-m ${mode===k?"on":""}" data-m="${k}">${l}</button>`).join("")}
+    </div>`;
+    const beforeScreen = mode === "vim"
+      ? `<span class="t-faint">· vim mode on: esc for normal mode, i/a/o to type</span>\n\n<span class="t-faint">────────────────────────────────────────────────────────</span>\n <span class="t-old-acc">›</span> <span class="t-faint"><i>/ for commands, @ for files</i></span>               <span class="t-ok">auto</span>   <span class="t-dim">ready</span>`
+      : mode === "cold"
+      ? `<span class="t-faint">(Claude 5m cache expired — 514k tokens will re-read)</span>\n\n<span class="t-faint">────────────────────────────────────────────────────────</span>\n <span class="t-old-acc">›</span> <span class="t-faint"><i>/ for commands, @ for files</i></span>               <span class="t-ok">auto</span>   <span class="t-dim">ready</span>`
+      : `<span class="t-faint">────────────────────────────────────────────</span>\n <span class="t-old-acc">›</span> hello this is a test      <span class="t-faint">(17 cols wasted)</span>\n   draft in zen<span class="t-old-acc">▍</span>              <span class="t-warn"> full </span>  <span class="t-dim">ready</span>`;
+    const afterScreen = mode === "vim"
+      ? `<span class="t-faint">· vim mode on: esc for normal mode, i/a/o to type</span>\n\n<span class="t-faint">────────────────────────────────────────────────────────</span>\n <span class="t-new-acc">› ▍</span><span class="t-faint">/ for commands, @ for files</span>  <span class="t-new-acc">[NORMAL]</span>  <span class="t-ok">auto</span>   <span class="t-dim">ready</span>`
+      : mode === "cold"
+      ? `<span class="t-faint">(Claude 5m cache expired — 514k tokens will re-read)</span>\n\n<span class="t-faint">────────────────────────────────────────────────────────</span>\n <span class="t-new-acc">› ▍</span><span class="t-warn">[cache cold: next re-reads 514k]</span>       <span class="t-ok">auto</span>   <span class="t-dim">ready</span>`
+      : `<span class="t-faint">────────────────────────────────────────────</span>\n <span class="t-new-acc">›</span> hello this is a test draft in zen narrow\n   width<span class="t-new-acc">▍</span>                     <span class="t-warn"> full </span>  <span class="t-dim">ready</span>`;
+    $("#c2-before").innerHTML = `${controls}<div class="term">${beforeScreen}</div><div class="log-line bad">${mode==="vim"?"✗ No cursor ▍ and zero [NORMAL]/[INSERT] indicator in Zen!":mode==="cold"?"✗ Cold-cache warning silently dropped in Zen!":"✗ Upper rows squished to avoid status on the last row."}</div>`;
+    $("#c2-after").innerHTML = `${controls}<div class="term">${afterScreen}</div><div class="log-line ok">${mode==="vim"?"✓ Cursor ▍ + [NORMAL] mode always visible.":mode==="cold"?"✓ Amber cold-cache warning shown before you press Enter.":"✓ Upper lines use the full column; only the final row reserves status room."}</div>`;
+    for (const b of $$(".c2-m")) b.onclick = () => { mode = b.dataset.m; renderBoth(); };
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// C3: CLI markdown **`code`** bold bleed + syntax + [read #1]
+// =========================================================================
+(() => {
+  let exp = true;
+  function renderBoth() {
+    const btn = `<button class="btn-quiet c3-t" style="align-self:flex-start;">${exp ? "Fold steps (Ctrl+O)" : "Expand steps (Ctrl+O)"}</button>`;
+    $("#c3-before").innerHTML = `${btn}<div class="term">${exp ? `<span class="t-ok">✓</span> <b>read  </b> <span class="t-dim">src/calc.py   6 lines  ▾</span>
+    <span class="t-faint">▎</span> <span class="t-dim">[read #1]</span>
+    <span class="t-faint">▎</span> <span class="t-dim">def add(a: int, b: int) -> int:</span>
+    <span class="t-faint">▎</span> <span class="t-dim">    return a - b  # bug!</span>\n\n` : ""}<span class="t-old-acc">▍</span><b>Fixed add() in calc.py</b>
+
+<span class="t-field">src/calc.py</span> <b>now returns the sum of the two arguments.</b>
+
+<span class="t-field"> <span class="t-faint">python</span>                                       </span>
+<span class="t-field"> def add(a, b): return a + b  # fixed         </span></div>
+<div class="log-line bad">✗ Rest of sentence after <code>**\`src/calc.py\`**</code> turned <b>bold</b>! Raw <code>[read #1]</code> leaked; code block flat monochrome.</div>`;
+
+    $("#c3-after").innerHTML = `${btn}<div class="term">${exp ? `<span class="t-ok">✓</span> <b>read  </b> <span class="t-dim">src/calc.py   6 lines  ▾</span>
+    <span class="t-faint"> 1</span>  <span class="tok-kw">def</span> add(a: int, b: int) -> int:
+    <span class="t-faint"> 2</span>      <span class="tok-kw">return</span> a - b  <span class="tok-com"># bug!</span>\n\n` : ""}<span class="t-new-acc">▍</span><b>Fixed add() in calc.py</b>
+
+<b><span class="t-field">src/calc.py</span></b> now returns the sum of the two arguments.
+
+<span class="t-field"> <span class="t-faint">python</span>                                       </span>
+<span class="t-field"> <span class="tok-kw">def</span> add(a, b): <span class="tok-kw">return</span> a + b  <span class="tok-com"># fixed</span>         </span></div>
+<div class="log-line ok">✓ Proper bold+code nesting, 4-token syntax tint matching Desktop, clean numbered read gutter (no <code>[read #1]</code>).</div>`;
+    for (const b of $$(".c3-t")) b.onclick = () => { exp = !exp; renderBoth(); };
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// C4: CLI Paste leaks into composer & clicks bleed through /model
+// =========================================================================
+(() => {
+  function mount(el, fixed) {
+    let modal = "model", filter = "", composer = "", usageOpened = false, log = "";
+    function render() {
+      el.innerHTML = `
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <button class="btn-quiet c4-paste" style="padding:2px 8px;font-size:11.5px;">Paste “swe-2-1”</button>
+          <button class="btn-quiet c4-click" style="padding:2px 8px;font-size:11.5px;">Click dimmed Cost panel</button>
+          <button class="btn-quiet c4-esc" style="padding:2px 8px;font-size:11.5px;">Press Esc</button>
+          <button class="btn-quiet c4-rst" style="padding:2px 8px;font-size:11.5px;">Reset</button>
+        </div>
+        <div class="term">${modal === "model" ? `<span class="t-faint">${fixed ? "╭" : "┌"} model ─────────────────────────────────── ${filter ? "2" : "319"} models ${fixed ? "─╮" : "─┐"}</span>
+<span class="t-faint">│</span> ${filter ? `<span class="t-new-acc">›</span> ${escHtml(filter)}<span class="t-new-acc">▍</span>` : `<span class="t-faint">Devin (type or paste to search)</span>`}                   <span class="t-faint">│</span>
+<span class="t-faint">│</span> <span class="${fixed ? "t-pick-new" : "t-pick-old"}">› SWE-2.1 Medium                     free       </span> <span class="t-faint">│</span>
+<span class="t-faint">${fixed ? "╰" : "└"} ↑↓ move   enter chooses   esc closes ─────────────${fixed ? "╯" : "┘"}</span>`
+: modal === "usage" ? `<span class="t-err">┌ usage  your accounts ────────────────────────────┐</span>
+<span class="t-err">│ Surprise! Clicked Cost panel bled through /model │</span>
+<span class="t-err">└ esc closes ──────────────────────────────────────┘</span>`
+: `<span class="t-dim">(transcript visible — /model closed)</span>`}
+<span class="t-faint">────────────────────────────────────────────────────</span>
+ <span class="${fixed ? "t-new-acc" : "t-old-acc"}">›</span> ${composer ? `${escHtml(composer)}<span class="${fixed ? "t-new-acc" : "t-old-acc"}">▍</span>` : `<span class="t-faint">/ for commands, @ for files</span>`}</div>
+        ${log ? `<div class="log-line ${log.startsWith("✓") ? "ok" : "bad"}">${escHtml(log)}</div>` : ""}`;
+      $(".c4-paste", el).onclick = () => {
+        if (modal !== "model") return;
+        if (fixed) { filter += "swe-2-1"; log = "✓ Pasted straight into /model search filter!"; }
+        else { composer += "swe-2-1"; log = "✗ Ignored by /model — leaked into hidden composer behind modal! Press Esc to see."; }
+        render();
+      };
+      $(".c4-click", el).onclick = () => {
+        if (modal !== "model") return;
+        if (fixed) { modal = null; log = "✓ Outside click cleanly closed /model without hitting panels behind it."; }
+        else { usageOpened = true; log = "✗ Click bled through dimmed backdrop and opened /usage BEHIND /model! Press Esc to see."; }
+        render();
+      };
+      $(".c4-esc", el).onclick = () => {
+        if (modal === "model") { modal = usageOpened ? "usage" : null; usageOpened = false; }
+        else modal = null;
+        render();
+      };
+      $(".c4-rst", el).onclick = () => { modal = "model"; filter = ""; composer = ""; usageOpened = false; log = ""; render(); };
+    }
+    render();
+  }
+  mount($("#c4-before"), false);
+  mount($("#c4-after"), true);
+})();
+
+// =========================================================================
+// C5: Done all-green +1 -1, square-in-rounded, stable list scroll
+// =========================================================================
+(() => {
+  const ROWS = ["SWE-2.1 Medium","SWE-2 High","SWE-2 Flash","Claude Opus 5.5","Claude Sonnet 5.5","GPT-6.2 Astra","GPT-6 Sol","DeepSeek V4.1","Kimi K3.1 Pro"];
+  const H = 4;
+  function mount(el, fixed) {
+    let sel = 5, top = 2;
+    function render() {
+      const first = fixed ? top : Math.max(0, sel - (H - 1));
+      const slice = ROWS.slice(first, first + H);
+      el.innerHTML = `
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button class="btn-quiet c5-up" style="padding:2px 9px;">↑ Up</button>
+          <button class="btn-quiet c5-dn" style="padding:2px 9px;">↓ Down</button>
+          <span style="font-size:11.5px;color:var(--faint);margin-left:auto;">Selected #${sel+1}<span class="sep-v"></span>top row #${first+1}</span>
+        </div>
+        <div class="term"><span class="t-faint">╭ transcript ─────────────────────────────────────────╮</span>
+<span class="t-faint">│</span> ${fixed ? "╭" : "┌"} model ───────────────────────────── 319 models ${fixed ? "─╮" : "─┐"} <span class="t-faint">│</span>
+<span class="t-faint">│</span> │  <span class="t-faint">model                  $/M${fixed ? "               " : "  bench  AA    "}</span>│ <span class="t-faint">│</span>
+${slice.map((r, i) => {
+  const idx = first + i, on = idx === sel;
+  const line = `${on ? "›" : " "} ${r.padEnd(23)} free`.padEnd(46);
+  return `<span class="t-faint">│</span> │ ${on ? `<span class="${fixed ? "t-pick-new" : "t-pick-old"}">${line}</span>` : line}│ <span class="t-faint">│</span>`;
+}).join("\n")}
+<span class="t-faint">│</span> ${fixed ? "╰ ↑↓ PgUp/Dn   enter chooses   esc closes ──────────╯" : "└ ↑↓ move   enter chooses   esc closes ─────────────┘"} <span class="t-faint">│</span>
+<span class="t-faint">│</span> <span class="t-ok"><b>✓ Done</b></span>  <span class="t-dim">9.8 s  ${fixed ? "free" : "$0"}</span>   src/calc.py ${fixed ? `<span class="t-ok">+1</span> <span class="t-err">−1</span>` : `<span class="t-ok">+1 −1</span>`}     <span class="t-faint">│</span>
+<span class="t-faint">╰─────────────────────────────────────────────────────╯</span></div>
+        <div class="log-line ${fixed ? "ok" : "bad"}">${fixed ? "✓ Cursor moves smoothly inside viewport; −1 is red; rounded border; empty bench/AA omitted." : "✗ Every ↑ tap shifts the whole list; −1 is green; square box inside rounded Cockpit; empty bench/AA."}</div>`;
+      $(".c5-up", el).onclick = () => { sel = Math.max(0, sel - 1); if (sel < top) top = sel; render(); };
+      $(".c5-dn", el).onclick = () => { sel = Math.min(ROWS.length - 1, sel + 1); if (sel >= top + H) top = sel - H + 1; render(); };
+    }
+    render();
+  }
+  mount($("#c5-before"), false);
+  mount($("#c5-after"), true);
+})();
+
+// =========================================================================
+// C6: CLI Power Parity — inline /diff, searchable /resume, thinking text
+// =========================================================================
+(() => {
+  let tab = "diff", rq = "retry";
+  const SESS = ["8m ago   Fix flaky retry backoff in engine", "2h ago   Add Devin SWE-2.1 protobuf wire", "1d ago   Review PR #1476 diff gutters", "3d ago   Retry banner countdown clock"];
+  function renderBoth() {
+    const seg = `<div class="seg" style="align-self:flex-start;">
+      ${[["diff","Inline /diff"],["resume","Searchable /resume"],["think","Thinking text"]].map(([k,l]) => `<button class="c6-t ${tab===k?"on":""}" data-k="${k}">${l}</button>`).join("")}
+    </div>`;
+    if (tab === "diff") {
+      $("#c6-before").innerHTML = `${seg}<div class="term"><span class="t-faint">┌ 1 file changed  +1 −1 ─────────────────────── 1/1 ─┐</span>
+<span class="t-faint">│</span><span class="t-pick-old">› src/calc.py          </span> <span class="t-ok">+1</span> <span class="t-err">−1</span> <span class="t-ok">▮▮▮▮▮▮</span><span class="t-err">▮▮▮▮▮▮</span>        <span class="t-faint">│</span>
+<span class="t-faint">└ ↑↓ move   enter opens it in your editor   esc ─────┘</span></div>
+<div class="log-line bad">✗ Cannot inspect diffs in the terminal — Enter forces you out into $EDITOR.</div>`;
+      $("#c6-after").innerHTML = `${seg}<div class="term"><span class="t-faint">╭ 1 file changed  +1 −1 ─────────────────────── 1/1 ─╮</span>
+<span class="t-faint">│</span><span class="t-pick-new">› src/calc.py    </span> <span class="t-ok">+1</span> <span class="t-err">−1</span> <span class="t-faint">│</span> <span class="t-faint">@@ -1,3 +1,3 @@</span>            <span class="t-faint">│</span>
+<span class="t-faint">│</span>                       <span class="t-faint">│</span> <span class="t-faint">1 1</span>  def add(a, b):        <span class="t-faint">│</span>
+<span class="t-faint">│</span>                       <span class="t-faint">│</span> <span class="t-err">2  -   return a - b</span>        <span class="t-faint">│</span>
+<span class="t-faint">│</span>                       <span class="t-faint">│</span> <span class="t-ok">  2+   return a + b</span>        <span class="t-faint">│</span>
+<span class="t-faint">╰ ↑↓ files  j/k scroll  o editor  esc closes ────────╯</span></div>
+<div class="log-line ok">✓ Instant split inline diff preview; press <code>o</code> only when you actually want your editor.</div>`;
+    } else if (tab === "resume") {
+      const hits = SESS.filter((s) => s.toLowerCase().includes(rq.toLowerCase()));
+      $("#c6-before").innerHTML = `${seg}<div class="term"><span class="t-faint">┌ resume a conversation ────────────────────── 1/54 ─┐</span>
+<span class="t-faint">│</span> <span class="t-faint">(no search — press ↓ 54 times to find an old chat)</span> <span class="t-faint">│</span>
+<span class="t-faint">│</span><span class="t-pick-old">› 8m ago   Fix flaky retry backoff in engine        </span><span class="t-faint">│</span>
+<span class="t-faint">│</span>  2h ago   Add Devin SWE-2.1 protobuf wire          <span class="t-faint">│</span>
+<span class="t-faint">└ ↑↓ move  enter opens  r renames  d removes  esc ───┘</span></div>`;
+      $("#c6-after").innerHTML = `${seg}<input class="mini-input c6-rq" value="${escHtml(rq)}" placeholder="Type to filter /resume…" /><div class="term"><span class="t-faint">╭ resume a conversation ────────────────────── ${hits.length}/54 ─╮</span>
+<span class="t-faint">│</span> <span class="t-new-acc">›</span> ${escHtml(rq)}<span class="t-new-acc">▍</span>                                            <span class="t-faint">│</span>
+${(hits.length ? hits : ["(no conversation matches)"]).map((s,i) => `<span class="t-faint">│</span>${i===0 && hits.length ? `<span class="t-pick-new">› ${s.padEnd(49)}</span>` : `  ${s.padEnd(49)}`}<span class="t-faint">│</span>`).join("\n")}
+<span class="t-faint">╰ type to filter  ↑↓ PgUp/Dn  enter opens  esc ──────╯</span></div>`;
+      const inp = $(".c6-rq");
+      if (inp) inp.oninput = (e) => { rq = e.target.value; renderBoth(); $(".c6-rq").focus(); $(".c6-rq").setSelectionRange(rq.length, rq.length); };
+    } else {
+      $("#c6-before").innerHTML = `${seg}<div class="term"><span class="t-faint">⌁</span> <span class="t-dim"><i>thinking</i></span>   <span class="t-faint">~142 tok</span>
+<span class="t-faint">(even after Ctrl+O or click, reasoning text is never shown)</span></div>`;
+      $("#c6-after").innerHTML = `${seg}<div class="term"><span class="t-new-acc">⌁</span> <span class="t-dim"><i>thinking</i></span>   <span class="t-faint">~142 tok  ▾</span>
+    <span class="t-faint">▎</span> <span class="t-dim">Looking at src/calc.py:2, add() subtracts b from a</span>
+    <span class="t-faint">▎</span> <span class="t-dim">instead of adding. I will patch line 2 and verify.</span></div>`;
+    }
+    for (const b of $$(".c6-t")) b.onclick = () => { tab = b.dataset.k; renderBoth(); };
+  }
+  renderBoth();
+})();
+
+// =========================================================================
+// C7: Terminal Logo — Generic 手 Kanji -> Pixel-Exact Half-Block Stroke Order Mark
+// =========================================================================
+(() => {
+  // Exact 4 strokes from desktop/app-icon.svg (grid x=2..12, y=3..12 -> 11 cols x 5 rows)
+  const STROKES = [
+    [[8,4],[9,4],[10,4],[5,5],[6,5],[7,5]], // 1. crown
+    [[5,7],[6,7],[7,7]],                     // 2. first bar
+    [[4,9],[5,9],[6,9],[7,9]],               // 3. second bar
+    [[9,6],[9,7],[9,8],[9,9],[9,10],[9,11],[8,11],[7,11],[6,11]], // 4. hook
+  ];
+  function renderTile(litStrokes, guide = false) {
+    const lit = new Set(), all = new Set();
+    STROKES.forEach((st, idx) => st.forEach(([x, y]) => { all.add(`${x},${y}`); if (idx < litStrokes) lit.add(`${x},${y}`); }));
+    const rows = [];
+    for (let y = 3; y <= 11; y += 2) {
+      let row = "";
+      for (let x = 2; x <= 12; x++) {
+        const k1 = `${x},${y}`, k2 = `${x},${y+1}`;
+        const t = lit.has(k1), b = lit.has(k2);
+        const gt = guide && !t && all.has(k1), gb = guide && !b && all.has(k2);
+        // exact warm ink tile (#2a2824) + warm paper strokes (#ece8df); faint guide (#524e47) during draw animation
+        if (t && b) row += `<span style="background:#2a2824;color:#ece8df;">█</span>`;
+        else if (t && gb) row += `<span style="background:#524e47;color:#ece8df;">▀</span>`;
+        else if (gt && b) row += `<span style="background:#524e47;color:#ece8df;">▄</span>`;
+        else if (t) row += `<span style="background:#2a2824;color:#ece8df;">▀</span>`;
+        else if (b) row += `<span style="background:#2a2824;color:#ece8df;">▄</span>`;
+        else if (gt && gb) row += `<span style="background:#2a2824;color:#4f4b44;">█</span>`;
+        else if (gt) row += `<span style="background:#2a2824;color:#4f4b44;">▀</span>`;
+        else if (gb) row += `<span style="background:#2a2824;color:#4f4b44;">▄</span>`;
+        else row += `<span style="background:#2a2824;color:#2a2824;"> </span>`;
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  $("#c7-before").innerHTML = `
+    <div style="font-size:11.5px;color:var(--faint);">Welcome screen, Cockpit header, Working row &amp; exit recap:</div>
+    <div class="term"><span class="t-faint">Welcome:</span>
+ <span class="t-old-acc">▐</span><span class="t-mark-old">手</span><span class="t-old-acc">▌</span> <b>tazuna</b> <span class="t-faint">0.3.7</span>
+      <span style="color:var(--ink-2)">~/tazuna</span>  <span class="t-faint">on</span> main
+      <span class="t-faint">lean profile   /keys for every key</span>
+
+<span class="t-faint">Cockpit header:</span>
+ <span class="t-field"><span class="t-old-acc"><b> 手 </b></span><b>tazuna </b></span>                                 <span class="t-dim">ready   Opus 5.5</span>
+
+<span class="t-faint">Working row &amp; exit recap:</span>
+ <span class="t-old-acc"><b>手</b></span> <b>Working</b>  <span class="t-faint">4 s   thinking</span>
+ <span class="t-dim">手 tazuna   2 turns   1 file changed +1 −1   $0   9 s</span></div>
+    <div class="log-line bad">✗ Generic OS CJK font <code>手</code> looks nothing like the Stroke Order pixel mark and uses garish Indigo.</div>`;
+
+  const el = $("#c7-after");
+  let inlineMode = "no-kanji", strokesShown = 4, timer = null;
+  function render() {
+    const tile = renderTile(strokesShown, strokesShown < 4);
+    const info = [
+      `  <b>tazuna</b> <span class="t-faint">0.3.8</span>`,
+      `  <span style="color:var(--ink-2)">~/tazuna</span>  <span class="t-faint">on</span> main`,
+      ``,
+      `  <span class="t-faint">lean profile   2 tracked files</span>`,
+      `  <span class="t-faint">/keys for every key</span>`,
+    ];
+    const welcomeLines = tile.map((t, i) => `  ${t}${info[i]}`).join("\n");
+    const hdr = inlineMode === "no-kanji"
+      ? ` <span style="background:#2a2824;color:#ece8df;"><b> tazuna </b></span>                                    <span class="t-dim">ready   Opus 5.5</span>`
+      : ` <span style="background:#2a2824;color:#ece8df;"><b> 手 </b></span><b> tazuna</b>                                 <span class="t-dim">ready   Opus 5.5</span>`;
+    const work = inlineMode === "no-kanji"
+      ? ` <span class="t-new-acc"><b>⠹</b></span> <b>Working</b>  <span class="t-faint">4 s   thinking</span>\n <span class="t-dim">tazuna   2 turns   1 file changed</span> <span class="t-ok">+1</span> <span class="t-err">−1</span>   <span class="t-ok">free</span>   <span class="t-dim">9 s</span>`
+      : ` <span style="background:#2a2824;color:#ece8df;">手</span> <b>Working</b>  <span class="t-faint">4 s   thinking</span>\n <span style="background:#2a2824;color:#ece8df;">手</span> <span class="t-dim">tazuna   2 turns   1 file changed</span> <span class="t-ok">+1</span> <span class="t-err">−1</span>   <span class="t-ok">free</span>   <span class="t-dim">9 s</span>`;
+    el.innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button class="btn-quiet c7-play" style="padding:2px 9px;font-size:11.5px;">▶ Play stroke order</button>
+        <div class="seg">
+          <button class="c7-opt ${inlineMode==="no-kanji"?"on":""}" data-m="no-kanji">Inline: Zero kanji (recommended)</button>
+          <button class="c7-opt ${inlineMode==="tile"?"on":""}" data-m="tile">Inline: Warm-ink 手 tile</button>
+        </div>
+      </div>
+      <div class="term" style="line-height:1.15;"><span class="t-faint">Welcome (exact 11×5 half-block Stroke Order tile):</span>
+${welcomeLines}
+
+<span class="t-faint">Cockpit header (1 row):</span>
+${hdr}
+
+<span class="t-faint">Working row &amp; exit recap (1 row):</span>
+${work}</div>
+      <div class="log-line ok">${inlineMode === "no-kanji" ? "✓ True pixel-exact Stroke Order logo on Welcome (works on every terminal, SSH &amp; tmux); zero generic kanji anywhere inline." : "✓ True Stroke Order logo on Welcome + matching paper-on-warm-ink shorthand tile on 1-row spots."}</div>`;
+    $(".c7-play", el).onclick = () => {
+      clearInterval(timer);
+      strokesShown = 0;
+      render();
+      timer = setInterval(() => {
+        strokesShown++;
+        render();
+        if (strokesShown >= 4) { clearInterval(timer); timer = null; }
+      }, 280);
+    };
+    for (const b of $$(".c7-opt", el)) b.onclick = () => { inlineMode = b.dataset.m; render(); };
+  }
+  render();
+})();
+</script>
+</body>
+</html>

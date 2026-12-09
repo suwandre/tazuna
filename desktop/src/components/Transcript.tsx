@@ -584,7 +584,7 @@ function CopyAnswer({ text }: { text: string }) {
     setDone(true); setTimeout(() => setDone(false), 1500);
   };
   return (
-    <button onClick={copy} title="Copy the answer (markdown)" className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink">
+    <button onClick={copy} title="Copy the answer (markdown)" className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 hover:bg-hover hover:text-ink">
       {done ? <Check size={12} strokeWidth={1.75} className="text-ok" /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}
     </button>
   );

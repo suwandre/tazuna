@@ -10,9 +10,9 @@ import { dialogShell } from "./Controls";
 export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => void; plain?: boolean }) {
   const dialog = useDialog();
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
   }, [onClose]);
   const lines = diff.text.split("\n");
   const body = plain ? lines : lines.slice(Math.max(0, lines.findIndex((l) => l.startsWith("@@"))));
@@ -22,7 +22,7 @@ export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => 
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Changes" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} w-full! max-w-[min(860px,calc(100vw-5rem))]!`}>
         <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5">
           <span className="flex-1 truncate font-mono text-[12.5px] text-ink">{diff.path}</span>
-          <button onClick={onClose} title="Close (Esc)" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <pre className="overflow-auto py-2 font-mono text-[12px] leading-[1.55] select-text">
           {diff.text.trim() === "" ? <div className="px-4 text-faint">No text diff (a binary file, or nothing left to compare).</div>

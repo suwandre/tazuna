@@ -284,7 +284,7 @@ function Detail({ s, f, now, onBack, onRead, onStop, onTranscript, plan, cwd, fo
       {prompt && <div className="border-t border-line pb-3 pt-2.5">
         <button onClick={() => setWhole(!whole)} aria-expanded={whole} className="mb-1.5 flex min-h-5 items-center gap-1.5 text-[11.5px] font-medium text-faint hover:text-ink">
           <ChevronRight size={12} strokeWidth={1.5} className={`transition-transform duration-150 ${whole ? "rotate-90" : ""}`} />Prompt</button>
-        <div onClick={() => setWhole(!whole)} className="cursor-default select-text whitespace-pre-wrap rounded-lg bg-field px-[11px] py-2 text-[12.5px] leading-[1.5] text-ink"><span className={whole ? "" : "line-clamp-2"}>{prompt}</span></div>
+        <div onClick={() => { if (!window.getSelection()?.toString()) setWhole(!whole); }} className="cursor-default select-text whitespace-pre-wrap rounded-lg bg-field px-[11px] py-2 text-[12.5px] leading-[1.5] text-ink"><span className={whole ? "" : "line-clamp-2"}>{prompt}</span></div>
       </div>}
       <div className="border-t border-line pb-3 pt-2.5">
         {run ? <>

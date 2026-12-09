@@ -50,7 +50,7 @@ export function ClaudeButtons({ s, check, checking }: { s: ClaudeSetup | undefin
 // and none needed now ("choose later"). Shown once; Cmd-K "Set up tazuna" brings it back.
 export const SETUP = "tazuna.setup";
 
-export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose: () => void }) {
+export function Setup({ onSettings, onClose }: { onSettings: (tab?: string) => void; onClose: () => void }) {
   const dialog = useDialog();
   const [st, setSt] = useState<Settings | null>(null);
   const [claude, check, checking] = useClaude();
@@ -59,9 +59,9 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
   useEffect(() => {
     const offs = [core.onSettings(setSt)];
     core.settings().catch(() => {});
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
-    window.addEventListener("keydown", esc);
-    return () => { offs.forEach((o) => o.then((f) => f())); window.removeEventListener("keydown", esc); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close.current(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => { offs.forEach((o) => o.then((f) => f())); window.removeEventListener("keydown", esc, true); };
   }, []);
   // at the first start it opens before the conversation's core runs, which drops the ask ("that conversation is not
   // running"): asked again each second until the answer comes, so saved keys are seen (review 16: "need an API key" with
@@ -93,7 +93,7 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
           <span className="text-ink"><Mark size={28} motion="write" /></span>
           <span className="flex-1"><span className="block font-prose text-[19px] leading-tight text-ink">Welcome to tazuna</span>
             <span className="block text-[12px] text-muted">{ready ? "You're set. The rest can wait." : "One model is all it takes to start."}</span></span>
-          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="overflow-auto px-5 py-2">
           <div className="py-2 text-[12.5px] text-muted">Everything here can wait. {keysOf("⌘K")} › Set up tazuna brings this back.</div>
@@ -104,16 +104,16 @@ export function Setup({ onSettings, onClose }: { onSettings: () => void; onClose
             // a model server on this machine has no key: said as running (it read "Keys saved for LM Studio")
             keys.length ? <>{[keyed.length ? `Keys saved for ${keyed.map((p) => p.name).join(", ")}` : "", local.length ? `${local.map((p) => p.name).join(", ")} running on this machine` : ""].filter(Boolean).join("; ")}.</>
               : <>Sign in with Devin, ChatGPT or Copilot, or add a key for DeepSeek, Mistral, OpenRouter and others. Several have free models.</>,
-            <button onClick={onSettings} className={button}>{keys.length ? "Providers" : "Add a provider"}</button>)}
+            <button onClick={() => onSettings("Providers")} className={button}>{keys.length ? "Providers" : "Add a provider"}</button>)}
           {row(st ? true : undefined, "Who may see your code",
             st?.data_any ? "Any provider, for this session." : "Trusted providers only: the ones you saved a key for and the trusted list. Code never goes elsewhere unless you allow it.",
-            <button onClick={onSettings} className={button}>Change</button>)}
+            <button onClick={() => onSettings("Privacy & spend")} className={button}>Change</button>)}
           {row(!!hotkey, "Quick chat from anywhere", hotkey ? <><span className="font-mono">{hotkey}</span> brings tazuna up with a new chat.</> : "Off.",
-            <button onClick={onSettings} className={button}>Change</button>)}
+            <button onClick={() => onSettings("General")} className={button}>Change</button>)}
         </div>
         <div className="flex justify-end gap-2 border-t border-line-soft px-5 py-3">
           {ready ? <button onClick={onClose} className={accentButton}>Start</button>
-            : <><button onClick={onClose} className={quietButton}>Later</button><button autoFocus onClick={onSettings} className={accentButton}>Add a provider</button></>}
+            : <><button onClick={onClose} className={quietButton}>Later</button><button autoFocus onClick={() => onSettings("Providers")} className={accentButton}>Add a provider</button></>}
         </div>
       </div>
     </div>

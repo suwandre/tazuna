@@ -15,8 +15,13 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // the two clocks went (the status at the bottom says what runs), and the plan wrapped onto a second row at 120
     // columns (design review 9). A row that does not fit puts the plan under it, as before.
     let gap = || Span::raw("   ");
-    let mut right = vec![Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.dim)), Span::styled(format!(" {}", s.effort), st(th.faint)), gap(),
-        Span::styled(cost_str(s), st(th.ink2))];
+    let mut right = vec![Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.dim))];
+    if !s.effort.is_empty() {
+        right.push(Span::styled(format!(" {}", s.effort), st(th.faint)));
+    }
+    let cost_at = right.len() + 2;
+    let cost_text = cost_str(s);
+    right.extend([gap(), Span::styled(cost_text.clone(), st(if cost_text == "free" { th.ok } else { th.ink2 }))]);
     let mut extra: Vec<Span> = plan_spans(s, th).map(|p| [vec![Span::styled("Claude ", st(th.dim))], p].concat()).unwrap_or_default();
     if let Some(b) = balance_str(s) {
         extra.extend([Span::raw(if extra.is_empty() { "" } else { "   " }), Span::styled(b, st(th.dim))]);
@@ -26,16 +31,16 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         right.push(gap());
         right.append(&mut extra);
     }
-    // after the cost, the share of this session's input read from the cache, as the window says it (design review 14,
-    // D11): 100 only when all of it was, else at most 99 and at least 1 (types.ts pct1). The first part to go where the
-    // row is short, before the plan wraps under it, and gone while the plan is under it. None before anything is read
-    // from a cache: no input yet, or a provider that reports no cache.
+    // after the cost, the share of this session's input read from the cache to a tenth of a percent (matching Desktop pct1/pctText)
     let u = &s.usage;
     if u.cache_read > 0 && (one_row || extra.is_empty()) {
-        let pct = if u.cache_read >= u.total_in() { 100 } else { ((u.cache_hit() * 100.0).round() as u64).clamp(1, 99) };
-        let cached = [gap(), Span::styled(format!("{pct}% cached"), st(th.dim))];
+        let pct_str = if u.cache_read >= u.total_in() { "100".to_string() } else {
+            let p = ((u.cache_hit() * 1000.0).round() / 10.0).clamp(0.1, 99.9);
+            if (p.fract()).abs() < 0.05 { format!("{p:.0}") } else { format!("{p:.1}") }
+        };
+        let cached = [gap(), Span::styled(format!("{pct_str}% cached"), st(th.dim))];
         if Line::from([right.clone(), cached.to_vec()].concat()).width() + "tazuna".len() + 4 <= w as usize {
-            right.splice(4..4, cached);
+            right.splice(cost_at..cost_at, cached);
         }
     }
     if !v.live {
@@ -86,15 +91,32 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     }
     pill.push(Span::raw(if v.live { "  " } else { "" }));
     let status = Line::from(if alone { vec![] } else { [vec![Span::styled(note, st(th.ok))], pill, rest].concat() });
-    let text_w = (col.width + shift).saturating_sub(if alone { 0 } else { status.width() as u16 + 2 });
+    // in narrow windows while typing, put status on its own row under the draft so upper lines use the full column
+    let status_below = typing && !alone && (col.width + shift) < status.width() as u16 + 34;
+    let text_w = if alone || status_below { col.width + shift } else { (col.width + shift).saturating_sub(status.width() as u16 + 2) };
     // as many rows of the draft as leave the header, three rows of transcript and the completions' row on screen
-    let fixed = 8 + u16::from(!(one_row || extra.is_empty()));
+    let fixed = 8 + u16::from(!(one_row || extra.is_empty())) + u16::from(status_below);
     let rows = if typing || v.asking.is_some() {
         composer_rows_in(v, th, "›", "", text_w, (col.height.saturating_sub(fixed) as usize).clamp(1, 6))
     } else {
-        vec![Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(placeholder_fit(PLACEHOLDER, (text_w as usize).saturating_sub(3)), st(th.faint).add_modifier(Modifier::ITALIC))])]
+        // empty Zen composer shows cursor ▍, vim [NORMAL]/[INSERT], and cold-cache warning too
+        let mut sp = vec![Span::styled(" › ", st(th.accent)), Span::styled("▍", st(th.accent))];
+        let mut extras = vec![];
+        if !v.vim.is_empty() {
+            extras.push(Span::styled(format!("  [{}]", v.vim), st(th.accent)));
+        }
+        if v.cold > 0 {
+            extras.push(Span::styled(format!("  [cache cold: next re-reads {}]", human(v.cold)), st(th.warn)));
+        }
+        let used = 4 + Line::from(extras.clone()).width();
+        let ph = placeholder_fit(PLACEHOLDER, (text_w as usize).saturating_sub(used));
+        if !ph.is_empty() {
+            sp.push(Span::styled(ph, st(th.faint).add_modifier(Modifier::ITALIC)));
+        }
+        sp.extend(extras);
+        vec![Line::from(sp)]
     };
-    let [top, under, air, body, _, rule, input] = Layout::vertical([
+    let [top, under, air, body, _, rule, input, status_row] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(if one_row || extra.is_empty() { 0 } else { 1 }),
         Constraint::Length(1), // air under the header: the transcript's first line touched it
@@ -102,6 +124,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(rows.len() as u16),
+        Constraint::Length(u16::from(status_below)),
     ])
     .areas(col);
     let text = Rect { x: input.x - shift, width: text_w, ..input };
@@ -118,7 +141,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
 
     f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), st(th.border))), rule);
     f.render_widget(Paragraph::new(rows), text);
-    split_row(f, Rect { y: input.bottom().saturating_sub(1), height: 1, ..input }, Line::default(), status, None);
+    let status_area = if status_below { status_row } else { Rect { y: input.bottom().saturating_sub(1), height: 1, ..input } };
+    split_row(f, status_area, Line::default(), status, None);
 
     Areas { pulse: top, last_block, transcript: body, rows: trows, links: vec![], files: None, top_line, composer: typing.then_some(text), ..Default::default() }
 }

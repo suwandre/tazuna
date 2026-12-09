@@ -1,7 +1,8 @@
+import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { core, type ModelServer } from "../lib/tazuna";
 import { useDialog } from "../lib/dialog";
-import { accentButton, dialogShell, quietButton } from "./Controls";
+import { CheckRow, accentButton, dialogShell, quietButton } from "./Controls";
 import { Parts } from "./Sep";
 
 let request = 0;
@@ -46,15 +47,22 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
       clearTimeout(waiting.current.timer); waiting.current = null;
       setBusy(false); setNotice({ ok: false, text });
     };
-    waiting.current = { req, remove: target != null, timer: setTimeout(() => fail("No reply from Tazuna. Check the saved servers before trying again."), 15000) };
+    waiting.current = { req, remove: target != null, timer: setTimeout(() => fail("No reply from tazuna. Check the saved servers before trying again."), 15000) };
     setBusy(true); setNotice(null);
     const work = target != null ? core.removeModelServer(tid, req, target) : core.saveModelServer(tid, req, {
       name, url, key: clearKey ? "" : key.trim() || undefined,
       model: model.trim() || (!editing || refresh ? "" : undefined),
       efforts: efforts.trim() ? efforts.split(",").map((e) => e.trim()) : [],
     });
-    work.catch(() => fail("Could not send the request to Tazuna."));
+    work.catch(() => fail("Could not send the request to tazuna."));
   };
+  const closeRef = useRef(onClose), busyRef = useRef(busy);
+  closeRef.current = onClose; busyRef.current = busy;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busyRef.current) { e.preventDefault(); e.stopPropagation(); closeRef.current(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
   const reset = (s: ModelServer | null) => {
     setEditing(s); setName(s?.name ?? ""); setUrl(s?.url ?? ""); setKey(""); setModel(""); setRefresh(false);
     setEfforts(s?.efforts?.join(", ") ?? ""); setClearKey(false); setNotice(null); setRemove(null);
@@ -62,9 +70,11 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
   return (
     <div onMouseDown={() => { if (!busy) onClose(); }} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-6">
       <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby="model-server-title" tabIndex={-1}
-        onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.stopPropagation(); onClose(); } }}
         onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (name.trim() && url.trim()) run(); }} className={dialogShell(600)}>
-        <div id="model-server-title" className="border-b border-line-soft px-5 py-3 font-medium">{editing ? "Edit model server" : "Add model server"}</div>
+        <div className="flex items-center border-b border-line-soft px-5 py-3">
+          <span id="model-server-title" className="flex-1 font-medium">{editing ? "Edit model server" : "Add model server"}</span>
+          <button type="button" disabled={busy} onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover disabled:opacity-40"><X size={15} strokeWidth={1.5} /></button>
+        </div>
         <div className="min-h-0 space-y-3 overflow-auto px-5 py-4 text-[12.5px]">
           <p className="text-muted">Use an OpenAI-compatible server on this device or at an address this device can reach. If you pick one of its models, your prompts and any project context go to that server.</p>
           <fieldset disabled={busy} className="space-y-2.5">
@@ -72,10 +82,10 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
             <label className="block">API base URL<input required maxLength={2048} readOnly={!!editing} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:8080/v1" spellCheck={false} autoCapitalize="none" className={field} /></label>
             {url.trim().startsWith("http://") && <p className="text-warn">HTTP doesn’t encrypt prompts or credentials. Use it only on this device or a trusted private network.</p>}
             <label className="block">API key (optional)<input type="password" autoComplete="off" disabled={clearKey} value={key} maxLength={8192} onChange={(e) => setKey(e.target.value)} placeholder={editing?.has_key ? "Leave blank to keep the saved key" : "Only if the server requires one"} className={field} /></label>
-            {editing?.has_key && <label className="flex items-center gap-2"><input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} />Remove the saved key</label>}
+            {editing?.has_key && <div className="-mx-2"><CheckRow on={clearKey} disabled={busy} onChange={() => setClearKey(!clearKey)}><span>Remove the saved key</span></CheckRow></div>}
             <label className="block">Model ID (optional)<input value={model} onChange={(e) => setModel(e.target.value)} placeholder={editing && !refresh ? "Leave blank to keep the saved model list" : "Leave blank to fetch the server’s model list"} maxLength={512} spellCheck={false} autoCapitalize="none" className={field} /></label>
-            {editing && !model.trim() && <label className="flex items-center gap-2"><input type="checkbox" checked={refresh} onChange={(e) => setRefresh(e.target.checked)} />Refresh the model list</label>}
-            <p className="text-faint">Effort levels are detected separately for each model when Tazuna fetches the list.</p>
+            {editing && !model.trim() && <div className="-mx-2"><CheckRow on={refresh} disabled={busy} onChange={() => setRefresh(!refresh)}><span>Refresh the model list</span></CheckRow></div>}
+            <p className="text-faint">Effort levels are detected separately for each model when tazuna fetches the list.</p>
             <details>
               <summary className="cursor-pointer text-muted">Advanced{efforts.trim() ? " (effort fallback set)" : ""}</summary>
               <label className="mt-2 block">Effort fallback (optional)<input value={efforts} onChange={(e) => setEfforts(e.target.value)} placeholder="low, high" maxLength={100} spellCheck={false} autoCapitalize="none" aria-describedby="model-server-effort-help" className={field} /></label>

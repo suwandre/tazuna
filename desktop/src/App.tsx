@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronDown, Copy, Folder, FolderOpen, FolderPlus, GitBranch, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, type Completions } from "./components/Composer";
@@ -12,7 +12,7 @@ import { SettingsView, TAB } from "./components/SettingsView";
 import { SideChat } from "./components/SideChat";
 import { UsageView } from "./components/UsageView";
 import { PrView } from "./components/PrView";
-import { BestOfStart, LanesView, type Lane, type Lanes } from "./components/BestOf";
+import { BestOfStart, LanesView, laneStats, type Lane, type Lanes } from "./components/BestOf";
 import { Toaster } from "./components/Toaster";
 import { SETUP, Setup } from "./components/Setup";
 import { prChip, type Pr } from "./lib/pr";
@@ -57,7 +57,7 @@ const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type UsageSource, type View } from "./lib/tazuna";
 import { listen } from "@tauri-apps/api/event";
-import { MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
+import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
 
@@ -1181,15 +1181,15 @@ export default function App() {
   const windowCommands: Record<string, [string, () => void]> = inTauri ? {
     new: ["A fresh conversation", () => open(folder)],
     resume: ["Continue an earlier conversation", () => find("resume")],
-    mcp: ["Your MCP servers for every model", () => settingsAt("Tools from MCP servers")],
+    mcp: ["Your MCP servers for every model", () => settingsAt("Tools & plugins")],
     login: ["Save a provider's API key", () => settingsAt("Providers")],
-    data: ["Which providers may see your code", () => settingsAt("Privacy and routing")],
-    route: ["Whether general questions may go to a chat", () => settingsAt("Privacy and routing")],
+    data: ["Which providers may see your code", () => settingsAt("Privacy & spend")],
+    route: ["Whether general questions may go to a chat", () => settingsAt("General")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
     ...(folder ? {
       diff: ["Review the uncommitted changes", () => setReviewing({ scope: "uncommitted" })],
-      hook: ["A command of yours after each turn that changed files", () => settingsAt("After each turn")],
+      hook: ["A command of yours after each turn that changed files", () => settingsAt("General")],
     } satisfies Record<string, [string, () => void]> : {}),
   } : {};
   const modelRestore = view?.model_restore;
@@ -1237,8 +1237,7 @@ export default function App() {
             ) : editing ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
                 <span className="flex-1">Editing an earlier message: sending it goes back to before it, and the messages after it leave the conversation. <span className="text-faint">Esc cancels.</span>
-                  {editing.files > 0 && <label className="mt-1 flex items-center gap-2 text-ink"><input type="checkbox" checked={editing.keep} onChange={(e) => setEditing({ ...editing, keep: e.target.checked })} />
-                    Also put back the {editing.files} file{editing.files === 1 ? "" : "s"} tazuna changed since</label>}</span>
+                  {editing.files > 0 && <div className="-mx-2 mt-1"><CheckRow on={editing.keep} onChange={() => setEditing({ ...editing, keep: !editing.keep })}><span className="text-ink">Also put back the {editing.files} file{editing.files === 1 ? "" : "s"} tazuna changed since</span></CheckRow></div>}</span>
                 <button onClick={() => { setEditing(null); setDraft({ text: "", n: Date.now() }); }} className={quietButton}>Cancel</button>
               </div>
             ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
@@ -1281,8 +1280,8 @@ export default function App() {
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
     onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
-    // a new conversation in its folder, its box holding the earlier one as the message's "Continues from" chip
-    onContinue={inTauri ? (t, p) => open(p?.path ?? home ?? null, undefined, { then: () => setDraft({ text: "", append: true, earlier: { id: t.id, title: t.title }, n: Date.now() }) }) : undefined}
+    // a new conversation in its folder (null for a plain chat, never home), holding the earlier one as a chip
+    onContinue={inTauri ? (t, p) => open(p?.path ?? null, undefined, { then: () => setDraft({ text: "", append: true, earlier: { id: t.id, title: t.title }, n: Date.now() }) }) : undefined}
     onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over
@@ -1311,7 +1310,8 @@ export default function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-desk">
     <div data-tauri-drag-region className="grid min-h-0 flex-1 overflow-hidden"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
-      style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen && !col.over ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
+      // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
+      style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
@@ -1335,6 +1335,7 @@ export default function App() {
             {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
             {view && more && <span className="min-w-0 truncate text-[12px] font-normal text-faint" aria-hidden="true">— {more}</span>}</div>
           <div className="flex flex-none items-center gap-1.5">
+            {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
               side: inTauri && view?.session_id ? () => (side ? closeSide(active) : openSide(active)) : undefined, sideOpen: !!side,
@@ -1452,15 +1453,21 @@ export default function App() {
           {!fresh && !failed && composer}
         </div>
       </main>
-      {agentHere ? <div className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
-        : side ? <SideChat key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
+        : side && !col.over ? <SideChat key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />
         : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
+      {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
+      {agentHere && col.over && !reviewing && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+          title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
+      {!agentHere && side && col.over && !reviewing && <SideChat over key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
@@ -1478,10 +1485,11 @@ export default function App() {
       {showPr && inTauri && <PrView pr={pr ?? null} worktree={inWorktree} onClose={() => setShowPr(false)} onRefresh={() => core.prIn(active).catch(() => {})}
         onSend={(text) => { setShowPr(false); say(text); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
       {overlay === "usage" && inTauri && <UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} />}
-      {overlay === "setup" && inTauri && <Setup onSettings={() => { localStorage.setItem(SETUP, "1"); localStorage.setItem("tazuna.settings.tab", "Providers"); setOverlay("settings"); }}
+      {overlay === "setup" && inTauri && <Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
         onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} />}
-      {overlay === "settings" && inTauri && <SettingsView onClose={() => setOverlay(null)} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+      {overlay === "settings" && inTauri && <SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+        onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
         onEnable={(w, on) => widgets.enable(w.id, w.print!, on).then(reloadWidgets).catch((e) => console.error(e))}
         onRemove={(id) => widgets.remove(id).then(reloadWidgets).catch(() => {})} onChanged={reloadWidgets} />}
     </div>
@@ -1693,6 +1701,40 @@ function PanelChip() {
 // the cost moved to the status bar (desktop 0.1.71): CostChip stays exported for a plugin that wants it in the header
 slots.register({ id: "header.panel", slot: "header.actions", order: 50, source: "tazuna", render: PanelChip });
 export { BranchChip, CostChip, ModelChip, PrChip, ReviewChip };
+
+/** Quiet header switcher when Best-of-N lanes are active: live status dot, 1-click switch, and jump to Compare. */
+function LanesChip({ lanes, views, activeTid, onSwitch, onCompare }: {
+  lanes: Lanes; views: Record<string, View | null | undefined>; activeTid: string; onSwitch: (tid: string) => void; onCompare: () => void;
+}) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
+  const stats = lanes.lanes.map((l) => ({ l, s: laneStats(l.tid ? views[l.tid] : null) }));
+  const done = stats.filter((x) => x.s && !x.s.running).length, running = stats.length - done;
+  return <>
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}
+      aria-haspopup="menu" aria-expanded={!!at} title="Active Best-of-N lanes: switch or compare"
+      className="flex h-7 flex-none items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--live)_45%,var(--line-strong))] px-2.5 text-[12px] text-ink-2 hover:bg-hover hover:text-ink">
+      <span className={`size-1.5 rounded-full ${running > 0 ? "bg-live" : "bg-ok"}`} aria-hidden="true" />
+      <Parts items={[`${stats.length} lanes`, `${done} done`]} />
+      <ChevronDown size={12} strokeWidth={1.5} className="text-faint" />
+    </button>
+    {at && <PopMenu at={at} label="Active lanes" anchor={button.current} onClose={() => setAt(null)}>
+      {stats.map(({ l, s }, i) => (
+        <button key={i} role="menuitem" disabled={!l.tid} onClick={() => { setAt(null); if (l.tid) onSwitch(l.tid); }}
+          className={`${menuItem} ${l.tid === activeTid ? "bg-selected font-medium" : ""}`}>
+          <span className={`size-1.5 flex-none rounded-full ${!s || s.running ? "bg-live" : s.error ? "bg-bad" : "bg-ok"}`} aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{modelLabel(l.model.model)}</span>
+          <span className="flex-none text-[11.5px] tabular-nums text-faint">
+            {!s ? "starting…" : s.running ? "working…" : s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)}
+          </span>
+        </button>
+      ))}
+      <MenuRule />
+      <button role="menuitem" onClick={() => { setAt(null); onCompare(); }} className={`${menuItem} font-medium text-accent-ink`}>
+        <Columns3 size={14} strokeWidth={1.5} className="flex-none" />Compare all {stats.length} lanes
+      </button>
+    </PopMenu>}
+  </>;
+}
 
 /** A send the core refused, as a notice over the box (design review 14: raw red text with backticks and a CLI hint): Claude
  * Code missing in words with its install page, any other refusal in its own words made readable; "Choose another model"

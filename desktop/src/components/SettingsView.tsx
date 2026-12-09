@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, ExternalLink, LoaderCircle, RefreshCw, Search, X } from "lucide-react";
+import { Blocks, Check, ChevronRight, Copy, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
@@ -13,6 +13,7 @@ import { Parts } from "./Sep";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { PICK_MODEL } from "./Composer";
+import { openUsage } from "./Rail";
 import { Mark } from "./Mark";
 
 // Settings: provider keys (saved by tazuna, never shown again), the data policy for this session, the router. The
@@ -29,6 +30,28 @@ type PluginProps = {
 // in a 720 px dialog, with nothing to say where you were; design review 8). The last one open comes back.
 export const TAB = "tazuna.settings.tab";
 const TabCtx = createContext("");
+
+const SETTINGS_TABS = [
+  ["General", SlidersHorizontal],
+  ["Appearance", Palette],
+  ["Providers", KeyRound],
+  ["Privacy & spend", Shield],
+  ["Tools & plugins", Blocks],
+  ["About", Info],
+] as const;
+
+/** Maps earlier 9-tab names kept in localStorage to the 6 consolidated sections. */
+function normalizeTab(raw: string | null): string {
+  switch (raw) {
+    case "General": case "Quick chat": case "After each turn": return "General";
+    case "Appearance": return "Appearance";
+    case "Providers": return "Providers";
+    case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
+    case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
+    case "About": return "About";
+    default: return "Appearance";
+  }
+}
 
 /** A saved key's outcome in the window's words: the core's line names the keys file and the trusted list, which read as a
  * log ("logged in to Mortera: key saved in /Users/…/keys.json (readable by you only); mortera.cloud may see the code now
@@ -48,15 +71,17 @@ export function keySaid(text: string): string {
 const ENV_ONLY = "key in this terminal only";
 const keyState = (k: string) => (k === ENV_ONLY ? "key from the environment only, not saved" : k);
 
-export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat }: { onClose: () => void;
+export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers }: { onClose: () => void;
   /** opened from a plain chat: what is a project's alone (the command after each turn) says so, with no home-folder command */
   chat?: boolean;
   /** opened on this provider (the model picker's "No key yet"): its row in view, its key field open */
-  focus?: string | null } & PluginProps) {
+  focus?: string | null;
+  /** opens the local model servers manager from Settings → Providers */
+  onModelServers?: () => void } & PluginProps) {
   const [st, setSt] = useState<Settings | null>(null);
   // Claude Code: the first of your providers, signed in or how to sign in (core C1; Settings had no row for it)
   const [claude, checkClaude, checkingClaude] = useClaude();
-  const [tab, setTabNow] = useState(() => localStorage.getItem(TAB) || "Appearance");
+  const [tab, setTabNow] = useState(() => normalizeTab(localStorage.getItem(TAB)));
   const setTab = (t: string) => { localStorage.setItem(TAB, t); setTabNow(t); };
   // how the window looks (lib/chrome.ts keeps and applies it)
   const [looks, setLooks] = useState(() => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
@@ -189,9 +214,13 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
     refresh();
     core.mcp().catch(() => {});
     core.hook().catch(() => {});
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
-    window.addEventListener("keydown", esc);
-    return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus")) return;
+      e.preventDefault(); e.stopPropagation(); close.current();
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
   }, []);
   // `key` given: what to send whatever the field holds ("" for Mistral's "Yes": keep the key it has); how it went comes
   // back as a `signin` line for the row
@@ -290,17 +319,20 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} h-[620px] flex-row!`}>
-        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-px border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
+        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
           <div className="px-2.5 pb-2.5 pt-px font-medium">Settings</div>
-          {["Appearance", "Providers", "Privacy and routing", "Paid API spend", "Tools from MCP servers", ...(hook ? ["After each turn"] : []), "Quick chat", "Panels and plugins", "About"].map((t) => (
+          {SETTINGS_TABS.map(([t, Icon]) => (
             <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
-              className={`rounded-md px-2.5 py-[5px] text-left text-[13px] ${t === tab ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>{t}</button>
+              className={`flex items-center gap-2 rounded-md px-2.5 py-[6px] text-left text-[13px] ${t === tab ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>
+              <Icon size={14} strokeWidth={1.5} className={`flex-none ${t === tab ? "text-accent-ink" : "text-faint"}`} aria-hidden="true" />
+              <span>{t}</span>
+            </button>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center border-b border-line-soft py-2.5 pl-6 pr-4">
           <span className="flex-1 font-medium">{tab}</span>
-          <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="rounded p-1 text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+          <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
@@ -335,10 +367,57 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           </Section>
           {!st && tab !== "Appearance" && <div className="text-[12.5px] text-faint">Loading…</div>}
           {st && <>
+            {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
+            <Section title="General" label="Behavior and routing">
+              <Row title="Answer general questions as a chat" note="Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.">
+                <Switch label="Answer general questions as a chat" on={st.route} onChange={(on) => core.setRoute(on).then(refresh)} />
+              </Row>
+              {st.autocompact !== undefined && <Row title="Auto-compact" note="Summarise older turns automatically once context reaches this share of the window.">
+                {compactAt != null ? <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />
+                  : compactNote && <span role="status" className="text-[12px] text-bad">Not saved</span>}
+                <Segmented label="Auto-compact" value={compactAt ?? compactSaid(st.autocompact)}
+                  options={[["default", "Default"], ["50", "50%"], ["70", "70%"], ["80", "80%"], ["90", "90%"]]}
+                  onChange={(v) => { compactAsk.current = compactLast.current = v; setCompactAt(v); setCompactNote(false);
+                    core.setAutocompact(v === "default" ? null : Number(v)).then(refresh, () => { if (compactAsk.current === v) compactEnd(false); }); }} />
+              </Row>}
+              {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note="Faster and cheaper; slightly less thorough.">
+                <Switch label="Send earlier reasoning back as text" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
+              </Row>}
+            </Section>
+
+            <Section title="General" label="Quick chat">
+              <Row title="Global shortcut" note={hotkeyNote || "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
+                <input value={keysNow} onChange={(e) => setKeysNow(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
+                  placeholder="none" spellCheck={false} className={`w-40 ${input}`} />
+                <button onClick={saveHotkey} className={button}>Save</button>
+              </Row>
+            </Section>
+
+            {hook && (
+              <Section title="General" label="Project hook" note={chat ? <>A command of yours for a project, such as a formatter, run after each turn that changed files at no token cost.</>
+                : <>Runs in <span className="font-mono">{hook.cwd}</span> after each turn that changed files, at no token cost. Kept in your settings, never the repository's.</>}>
+                {chat ? <div className="px-4 py-3 text-[12.5px] text-muted">For projects only: open a project, then set its command here.</div> : <>
+                <div className="flex items-center gap-2 px-4 py-3">
+                  <input value={hookCmd ?? hook.after_turn ?? ""} onChange={(e) => setHookCmd(e.target.value)} placeholder="none, e.g. cargo fmt" aria-label="Command after each turn"
+                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && hookCmd != null) core.hook(hookCmd.trim()).then(() => setHookCmd(null)); }} className={`min-w-0 flex-1 ${input}`} />
+                  <button disabled={hookCmd == null} onClick={() => core.hook(hookCmd!.trim()).then(() => setHookCmd(null))} className={button}>Save</button>
+                </div>
+                {hook.note && <div className="px-4 py-2.5 text-[12px] text-bad">{hook.note}</div>}
+                </>}
+              </Section>
+            )}
+
             <Section title="Providers" label="Yours" note="Claude runs on your subscription; other providers take a key or a sign-in.">
               <Row title="Claude" note={<ClaudeNote s={claude} />}><ClaudeButtons s={claude} check={checkClaude} checking={checkingClaude} /></Row>
               {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: sign in or add one below.</div>}
             </Section>
+            {onModelServers && (
+              <Section title="Providers" label="Local and custom servers">
+                <Row title="OpenAI-compatible model servers" note="Connect Ollama, llama.cpp, LM Studio, vLLM, or a server on your network.">
+                  <button onClick={onModelServers} className={button}>Manage servers…</button>
+                </Row>
+              </Section>
+            )}
             <Section title="Providers" label={<button onClick={() => setMore(!more)} aria-expanded={more} className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:text-ink">
               <ChevronRight size={14} strokeWidth={1.5} className={`text-faint transition-transform ${more ? "rotate-90" : ""}`} />More providers<span className="font-normal text-faint">{others.length}</span></button>}>
               {more && <>
@@ -351,28 +430,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 {!found.length && <div className="px-4 py-2.5 text-[12.5px] text-faint">No provider matches.</div>}
               </>}
             </Section>
-            {/* tuning, not a provider: below the list a newcomer came for (review 20: the first thing "Add a key" showed was
-                Auto-compact and the reasoning switch, beside "No keys yet") */}
-            {(st.autocompact !== undefined || st.reasoning_as_text !== undefined) && <Section title="Providers" label="Advanced">
-              {/* where a conversation compacts by itself: on Claude a percent of its auto-compact window
-                  (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, which only lowers Claude's own threshold), on the own loop of the model's
-                  window (90% by default, 2026-11-27); a core before it has no such setting */}
-              {st.autocompact !== undefined && <Row title="Auto-compact">
-                {compactAt != null ? <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />
-                  : compactNote && <span role="status" className="text-[12px] text-bad">Not saved</span>}
-                <Segmented label="Auto-compact" value={compactAt ?? compactSaid(st.autocompact)}
-                  options={[["default", "Default"], ["50", "50%"], ["70", "70%"], ["80", "80%"], ["90", "90%"]]}
-                  onChange={(v) => { compactAsk.current = compactLast.current = v; setCompactAt(v); setCompactNote(false);
-                    core.setAutocompact(v === "default" ? null : Number(v)).then(refresh, () => { if (compactAsk.current === v) compactEnd(false); }); }} />
-              </Row>}
-              {/* the own loop: where a provider strips the reasoning sent back as a field, it goes back as text (on: auto, the
-                  core finds such providers; 2026-12-02, Caffeine: -57% time, -33% cost, judge 6.42 against 6.79) */}
-              {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note="Faster and cheaper; slightly less thorough.">
-                <Switch label="Send earlier reasoning back as text" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
-              </Row>}
-            </Section>}
 
-            <Section title="Privacy and routing" note="Where your code may go in this session, and what answers a question.">
+            <Section title="Privacy & spend" label="Data policy" note="Control which providers are allowed to see your repository.">
               <Row title="Who may see your code" note={st.data_any ? "Any provider, for this session: the picker may use providers off the trusted list, which may store your code or train on it."
                 : "Trusted providers only: the ones you saved a key for, and the ones on your trusted list."}>
                 <Segmented label="Who may see your code" value={st.data_any || askAny ? "any" : "trusted"} options={[["trusted", "Trusted only"], ["any", "Any provider"]]}
@@ -385,20 +444,20 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                   <button onClick={() => setAskAny(false)} className={quietButton}>Cancel</button>
                 </div>
               )}
-              <Row title="Answer general questions as a chat" note="Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.">
-                <Switch label="Answer general questions as a chat" on={st.route} onChange={(on) => core.setRoute(on).then(refresh)} />
-              </Row>
             </Section>
 
-            <Section title="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
+            <Section title="Privacy & spend" label="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
               <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">${(st.spent_24h ?? 0).toFixed(2)}</span>. Empty: no cap.</>}>
                 <span className="text-ink-2">$</span>
                 <input value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => setCap(e.target.value)} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input}`} />
                 <button disabled={cap == null || (cap.trim() !== "" && !(Number(cap) >= 0))} onClick={() => core.setSpendCap(cap!.trim() === "" ? null : Number(cap)).then(() => { setCap(null); refresh(); })} className={button}>Save</button>
               </Row>
+              <Row title="Usage and spending" note="Live quotas, credits, cache savings, and cost by day and model.">
+                <button onClick={() => { onClose(); openUsage(); }} className={button}>Open Usage</button>
+              </Row>
             </Section>
 
-            <Section title="Tools from MCP servers" note={<>Servers for every model, from tazuna's list. A server runs its command on this machine: add only ones you trust.</>}>
+            <Section title="Tools & plugins" label="MCP servers" note={<>Servers for every model, from tazuna's list. A server runs its command on this machine: add only ones you trust.</>}>
               {mcp ? <>
                 <Row title="Use them in this conversation" note={`Remembered for new conversations.${mcp.claude ? " On Claude, your claude.ai connectors come too." : ""} Their tools take room in every request.`}>
                   <Switch label="Use MCP servers in this conversation" on={mcp.on} onChange={(on) => core.mcpOn(on)} />
@@ -413,7 +472,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                       <button onClick={() => { setMcpState((all) => ({ ...all, [m.name]: { text: "connecting…" } })); core.mcpCheck(m.name); }} className={button}>Check</button>
                       {/^https?:/.test(m.target) && <button onClick={() => { setMcpState((all) => ({ ...all, [m.name]: { text: "logging in…" } })); core.mcpCheck(m.name, true); }}
                         title="Log in again in the browser" className={button}>Log in</button>}
-                      <button onClick={() => core.mcpRemove(m.name)} aria-label={`Remove ${m.name}`} title="Remove" className="rounded p-1 text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
+                      <button onClick={() => core.mcpRemove(m.name)} aria-label={`Remove ${m.name}`} title="Remove" className="grid size-6 place-items-center rounded text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
                     </Row>
                   );
                 })}
@@ -426,32 +485,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
               </> : <div className="px-4 py-2.5 text-[12.5px] text-faint">Loading…</div>}
             </Section>
 
-            {hook && (
-              <Section title="After each turn" note={chat ? <>A command of yours for a project, such as a formatter, run after each turn that changed files.
-                It runs at no token cost: the model never sees it, and only a failure shows.</>
-                : <>A command of yours for <span className="font-mono">{hook.cwd}</span>, such as a formatter. It runs there at no token cost: the model
-                never sees it, and only a failure shows. Kept in your settings, never the repository's.</>}>
-                {/* a chat runs in the home folder: no command for it (it offered one "for /private/tmp/…/home", design review 14) */}
-                {chat ? <div className="px-4 py-3 text-[12.5px] text-muted">For projects only: open a project, then set its command here.</div> : <>
-                <div className="flex items-center gap-2 px-4 py-3">
-                  <input value={hookCmd ?? hook.after_turn ?? ""} onChange={(e) => setHookCmd(e.target.value)} placeholder="none, e.g. cargo fmt" aria-label="Command after each turn"
-                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && hookCmd != null) core.hook(hookCmd.trim()).then(() => setHookCmd(null)); }} className={`min-w-0 flex-1 ${input}`} />
-                  <button disabled={hookCmd == null} onClick={() => core.hook(hookCmd!.trim()).then(() => setHookCmd(null))} className={button}>Save</button>
-                </div>
-                {hook.note && <div className="px-4 py-2.5 text-[12px] text-bad">{hook.note}</div>}
-                </>}
-              </Section>
-            )}
-
-            <Section title="Quick chat">
-              <Row title="Shortcut" note={hotkeyNote || "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
-                <input value={keysNow} onChange={(e) => setKeysNow(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
-                  placeholder="none" spellCheck={false} className={`w-40 ${input}`} />
-                <button onClick={saveHotkey} className={button}>Save</button>
-              </Row>
-            </Section>
-
-            <Section title="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can change any part of the window and send the agent
+            <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can change any part of the window and send the agent
               messages, so enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
               {items.length === 0 && <div className="px-4 py-2.5 text-[12.5px] text-faint">No panels or plugins yet.</div>}
               {items.map((w) => (
@@ -716,7 +750,7 @@ function Colophon({ version, core: coreVersion }: { version: string | null | und
         </div>
       </div>
       <div className="mt-5 rounded-lg border border-line bg-card px-4">
-        <div className="pt-2.5 pb-1 text-[11.5px] font-medium uppercase tracking-[0.08em] text-faint">Colophon</div>
+        <div className="pt-2.5 pb-1 text-[11.5px] font-medium text-faint">Colophon</div>
         <div className={face}><span className="font-prose text-[19px] text-ink">A spacious answer</span><span className="flex-none text-[12px] text-muted">Answers in Source Serif 4</span></div>
         <div className={face}><span className="text-[15px] text-ink">The window around it</span><span className="flex-none text-[12px] text-muted">Interface in the system sans</span></div>
         <div className={face}><span className="font-mono text-[14px] text-ink">brew_time("sencha", 2)</span><span className="flex-none text-[12px] text-muted">Code in Geist Mono</span></div>

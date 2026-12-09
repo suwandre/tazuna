@@ -295,7 +295,7 @@ export function Step({ t, solo }: { t: ToolStep;
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} className="text-[11.5px]" /> : t.target && <span className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} className="text-[11.5px]" /> : t.target && <span title={t.target} className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex items-center text-faint"><Sep />{t.detail}</span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep />stopped</span>}

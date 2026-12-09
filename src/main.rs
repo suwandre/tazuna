@@ -82,7 +82,7 @@
 //!   tazuna mcp   # the lean tool server (claude starts it; not for direct use)
 //!   tazuna engine   # tazuna's own agent loop (--provider starts it; not for direct use)
 //!
-//! Designs: 2 cockpit · 3 zen (ctrl-t switches). Without --design: the one last chosen with ctrl-t, else zen. 1 (aurora)
+//! Designs: 2 cockpit, 3 zen (ctrl-t switches). Without --design: the one last chosen with ctrl-t, else zen. 1 (aurora)
 //! and 4 (timeline) are gone since 0.1.193: they open zen.
 //! Live sessions are saved to
 //! ~/.local/share/tazuna/sessions/ and replay like any recording.
@@ -4419,6 +4419,7 @@ fn run_live(
     // ones removed (d) while it is open, with where they stood, for u
     let mut resume_pick: Option<(Vec<Earlier>, usize)> = None;
     let mut resume_name: Option<String> = None;
+    let mut resume_filter: Option<String> = None;
     let mut resume_gone: Vec<(usize, Earlier)> = vec![];
     // what /login and /model last drew from: their rows are built again only when it changes (each frame, some 3,000 rows
     // and 70 providers kept a core ~45% busy while /model was open, review 11)
@@ -4538,7 +4539,11 @@ fn run_live(
         }
         v.tasks = (tasks_open && viewing.is_none()).then(|| ui::TasksPanel { selected: task_sel, rows: live.bg.iter().map(row).collect() });
         v.vim = if !vim { "" } else if normal { "NORMAL" } else { "INSERT" };
-        v.sessions = resume_pick.as_ref().map(|(l, i)| ui::SessionsPanel { rows: l.iter().map(Earlier::row).collect(), selected: *i, rename: resume_name.clone(), gone: resume_gone.len() });
+        v.sessions = resume_pick.as_ref().map(|(l, i)| {
+            let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let shown: Vec<String> = l.iter().filter(|e| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).map(Earlier::row).collect();
+            ui::SessionsPanel { rows: shown, selected: *i, rename: resume_name.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len() }
+        });
         v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
         let login_now = login.as_ref().map(|lp| (lp.sel, lp.form.clone(), lp.opened, lp.filter.clone()));
         if login_now != login_drawn {
@@ -4782,17 +4787,90 @@ fn run_live(
             }
             Event::Paste(text) => {
                 chosen = None;
-                if login.as_ref().is_none_or(|l| l.form.is_none()) && paste_own_copy(&mut ed, &mut own_copy, &text, |t| { let _ = platform::copy_text(t); }) {
+                let clean = text.trim();
+                // route paste into whichever modal input is active, never leaking into the hidden composer
+                if let Some(lp) = login.as_mut() {
+                    if let Some(typed) = lp.form.as_mut() {
+                        typed.push_str(clean);
+                    } else {
+                        lp.filter.push_str(clean);
+                        lp.sel = login_shown(&lp.filter).first().copied().unwrap_or(lp.sel);
+                    }
+                    continue;
+                }
+                if let Some(pk) = pick.as_mut() {
+                    if pk.effort_at.is_none() {
+                        if !pk.in_models { (pk.in_models, pk.psel) = (true, 0); }
+                        pk.filter.push_str(clean);
+                        pk.sel = 0;
+                    }
+                    continue;
+                }
+                if resume_pick.is_some() {
+                    if let Some(name) = resume_name.as_mut() {
+                        name.push_str(&clean.replace('\n', " "));
+                    } else {
+                        let f = resume_filter.get_or_insert_with(String::new);
+                        f.push_str(&clean.replace('\n', " "));
+                        if let Some((_, i)) = resume_pick.as_mut() { *i = 0; }
+                    }
+                    continue;
+                }
+                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() {
+                    continue;
+                }
+                if paste_own_copy(&mut ed, &mut own_copy, &text, |t| { let _ = platform::copy_text(t); }) {
                     continue;
                 }
                 own_copy = None;
-                match login.as_mut().and_then(|l| l.form.as_mut()) {
-                    Some(typed) => typed.push_str(text.trim()),
-                    None => ed.insert(&paste_text(&text, || paste_image().ok(), platform::clipboard_file)),
-                }
+                ed.insert(&paste_text(&text, || paste_image().ok(), platform::clipboard_file));
                 continue;
             }
             Event::Mouse(m) => {
+                // gate mouse events while a modal overlay is open so clicks/scrolls/hovers never bleed into dimmed panels behind it
+                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some();
+                if modal_open {
+                    v.hover = None;
+                    v.hover_call = None;
+                    if over_link {
+                        over_link = false;
+                        use std::io::Write;
+                        let _ = write!(std::io::stdout(), "\x1b]22;default\x1b\\");
+                        let _ = std::io::stdout().flush();
+                    }
+                    match m.kind {
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                            let down = matches!(m.kind, MouseEventKind::ScrollDown);
+                            if let Some(pk) = pick.as_mut() {
+                                if pk.effort_at.is_none() {
+                                    if !pk.in_models {
+                                        let n = models::providers(&pk.cs).len();
+                                        pk.psel = if down { (pk.psel + 3).min(n) } else { pk.psel.saturating_sub(3) };
+                                    } else {
+                                        let rows = shown(&pk.cs, &pk.filter, pk.group().as_deref());
+                                        pk.sel = if down { (pk.sel + 3).min(rows.len().saturating_sub(1)) } else { pk.sel.saturating_sub(3) };
+                                    }
+                                }
+                            } else if let Some(lp) = login.as_mut() {
+                                if lp.form.is_none() {
+                                    let sh = login_shown(&lp.filter);
+                                    let at = sh.iter().position(|&x| x == lp.sel).unwrap_or(0);
+                                    let to = if down { (at + 3).min(sh.len().saturating_sub(1)) } else { at.saturating_sub(3) };
+                                    lp.sel = sh.get(to).copied().unwrap_or(lp.sel);
+                                }
+                            } else if let Some((list, i)) = resume_pick.as_mut() {
+                                let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
+                                let n = list.iter().filter(|e| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).count();
+                                *i = if down { (*i + 3).min(n.saturating_sub(1)) } else { i.saturating_sub(3) };
+                            } else if let Some(i) = rewind_sel.as_mut() {
+                                let last = live.checkpoints.len().saturating_sub(1);
+                                *i = if down { (*i + 3).min(last) } else { i.saturating_sub(3) };
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 match m.kind {
                     // in the composer: the cursor goes under the click, and a drag from there selects typed text
                     MouseEventKind::Down(MouseButton::Left) if let Some(i) = composer_area
@@ -4929,17 +5007,27 @@ fn run_live(
                             let _ = std::io::stdout().flush();
                         }
                     }
+                    k if v.diff.is_some() => {
+                        if let Some(p) = v.diff.as_mut() {
+                            match k {
+                                MouseEventKind::ScrollUp => p.scroll = p.scroll.saturating_sub(3),
+                                MouseEventKind::ScrollDown => p.scroll = (p.scroll + 3).min(p.diff.len().saturating_sub(1)),
+                                _ => {}
+                            }
+                        }
+                    }
                     k if v.list.is_some() => {
                         if let Some(l) = v.list.as_mut() {
-                            // shift+wheel scrolls sideways (terminals like VS Code's send no sideways wheel at all)
+                            // shift+wheel scrolls sideways, clamped to the widest row
                             let shift = m.modifiers.contains(KeyModifiers::SHIFT);
+                            let hmax = l.rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0).saturating_sub(10);
                             match k {
                                 MouseEventKind::ScrollUp if shift => l.hscroll = l.hscroll.saturating_sub(6),
-                                MouseEventKind::ScrollDown if shift => l.hscroll += 6,
+                                MouseEventKind::ScrollDown if shift => l.hscroll = (l.hscroll + 6).min(hmax),
                                 MouseEventKind::ScrollUp => l.scroll = l.scroll.saturating_sub(3),
                                 MouseEventKind::ScrollDown => l.scroll = (l.scroll + 3).min(l.rows.len().saturating_sub(1)),
                                 MouseEventKind::ScrollLeft => l.hscroll = l.hscroll.saturating_sub(6),
-                                MouseEventKind::ScrollRight => l.hscroll += 6,
+                                MouseEventKind::ScrollRight => l.hscroll = (l.hscroll + 6).min(hmax),
                                 _ => {}
                             }
                         }
@@ -5001,6 +5089,7 @@ fn run_live(
                 (Some(typed), KeyCode::Backspace) => {
                     typed.pop();
                 }
+                (Some(typed), KeyCode::Char('u')) if ctrl => typed.clear(),
                 (Some(typed), KeyCode::Char(c)) if !ctrl => typed.push(c),
                 (Some(typed), KeyCode::Enter) => {
                     let l = &models::LOGINS[lp.sel - 1];
@@ -5013,10 +5102,18 @@ fn run_live(
                         Err(e) => s.apply(&json!({"type": "harness_info", "text": format!("{e:#}")}), live.elapsed_ms()),
                     }
                 }
-                (None, KeyCode::Up | KeyCode::Down) => {
+                (None, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End) => {
                     let shown = login_shown(&lp.filter);
                     let at = shown.iter().position(|&i| i == lp.sel).unwrap_or(0);
-                    let to = if key.code == KeyCode::Up { at.saturating_sub(1) } else { (at + 1).min(shown.len().saturating_sub(1)) };
+                    let last = shown.len().saturating_sub(1);
+                    let to = match key.code {
+                        KeyCode::Up => at.saturating_sub(1),
+                        KeyCode::Down => (at + 1).min(last),
+                        KeyCode::PageUp => at.saturating_sub(12),
+                        KeyCode::PageDown => (at + 12).min(last),
+                        KeyCode::Home => 0,
+                        _ => last,
+                    };
                     lp.sel = shown.get(to).copied().unwrap_or(lp.sel);
                 }
                 // type to search: the first match is picked; backspace edits, esc clears the search before it closes
@@ -5084,8 +5181,15 @@ fn run_live(
                 let n = models::providers(&pk.cs).len();
                 let mut close = false;
                 match key.code {
-                    KeyCode::Up | KeyCode::Down => {
-                        pk.psel = if key.code == KeyCode::Up { pk.psel.saturating_sub(1) } else { (pk.psel + 1).min(n) };
+                    KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
+                        pk.psel = match key.code {
+                            KeyCode::Up => pk.psel.saturating_sub(1),
+                            KeyCode::Down => (pk.psel + 1).min(n),
+                            KeyCode::PageUp => pk.psel.saturating_sub(12),
+                            KeyCode::PageDown => (pk.psel + 12).min(n),
+                            KeyCode::Home => 0,
+                            _ => n,
+                        };
                         pk.sel = shown(&pk.cs, "", pk.group().as_deref()).iter().position(|&i| pk.cs[i].model == live.model).unwrap_or(0);
                     }
                     KeyCode::Enter | KeyCode::Right | KeyCode::Tab => pk.in_models = true,
@@ -5107,16 +5211,25 @@ fn run_live(
                 let Picker { cs, sel, eff, prov, filter, in_models, effort_at, .. } = pk;
                 let rows = shown(cs, filter, group.as_deref());
                 let at = rows.get(*sel).copied();
+                let last = rows.len().saturating_sub(1);
                 match key.code {
                     KeyCode::Up => *sel = sel.saturating_sub(1),
-                    KeyCode::Down => *sel = (*sel + 1).min(rows.len().saturating_sub(1)),
+                    KeyCode::Down => *sel = (*sel + 1).min(last),
+                    KeyCode::PageUp => *sel = sel.saturating_sub(15),
+                    KeyCode::PageDown => *sel = (*sel + 15).min(last),
+                    KeyCode::Home => *sel = 0,
+                    KeyCode::End => *sel = last,
                     KeyCode::Left => *in_models = false,
                     // tab: the next checked provider pinned (after the last, any of them again); shift-tab: back
                     KeyCode::Tab => if let Some(i) = at { prov[i] = (prov[i] + 1) % (cs[i].pins.len() + 1) },
                     KeyCode::BackTab => if let Some(i) = at { prov[i] = (prov[i] + cs[i].pins.len()) % (cs[i].pins.len() + 1) },
-                    KeyCode::Backspace if filter.is_empty() => *in_models = false,
-                    KeyCode::Backspace => {
+                    // Backspace edits the filter without kicking back to the providers pane on an extra tap (← returns there)
+                    KeyCode::Backspace if !filter.is_empty() => {
                         filter.pop();
+                        *sel = 0;
+                    }
+                    KeyCode::Char('u') if ctrl => {
+                        filter.clear();
                         *sel = 0;
                     }
                     KeyCode::Char(c) if !ctrl => {
@@ -5160,38 +5273,46 @@ fn run_live(
             }
             continue;
         }
-        // the /diff view owns the keyboard while open
+        // the /diff view owns the keyboard while open: ↑↓ switches files, j/k or PgUp/PgDn scrolls the inline diff, o/Enter opens in editor
         if let (Some(p), false) = (v.diff.as_mut(), stop_key) {
             let last = v.changed.len().saturating_sub(1);
-            let page = 20;
+            let dmax = p.diff.len().saturating_sub(1);
             match key.code {
                 KeyCode::Up | KeyCode::Down => {
                     p.selected = if key.code == KeyCode::Up { p.selected.saturating_sub(1) } else { (p.selected + 1).min(last) };
                     p.diff = v.changed.get(p.selected).map(diff_of).unwrap_or_default();
                     p.scroll = 0;
                 }
+                KeyCode::Char('j') => p.scroll = (p.scroll + 1).min(dmax),
+                KeyCode::Char('k') => p.scroll = p.scroll.saturating_sub(1),
+                KeyCode::PageDown | KeyCode::Char(' ') => p.scroll = (p.scroll + 15).min(dmax),
+                KeyCode::PageUp => p.scroll = p.scroll.saturating_sub(15),
+                KeyCode::Home => p.scroll = 0,
+                KeyCode::End => p.scroll = dmax,
                 KeyCode::Enter | KeyCode::Char('o') => {
                     if let Some(c) = v.changed.get(p.selected) {
                         v.toast = Some((open_file(&c.path, ui::first_change(&p.diff)), Instant::now()));
                     }
-                }
-                KeyCode::PageDown | KeyCode::Char(' ') | KeyCode::PageUp => {
-                    p.selected = if key.code == KeyCode::PageUp { p.selected.saturating_sub(page) } else { (p.selected + page).min(last) };
-                    p.diff = v.changed.get(p.selected).map(diff_of).unwrap_or_default();
                 }
                 KeyCode::Esc | KeyCode::Char('q') => v.diff = None,
                 _ => {}
             }
             continue;
         }
-        // the /resume picker owns the keyboard while open
+        // the /resume picker owns the keyboard while open (supports `/` type-to-filter, PgUp/PgDn, Home/End)
         if let (Some((list, i)), false) = (resume_pick.as_mut(), stop_key) {
+            let filtered_idx = |list: &[Earlier], filter: &Option<String>| -> Vec<usize> {
+                let q = filter.as_deref().unwrap_or_default().to_ascii_lowercase();
+                list.iter().enumerate().filter(|(_, e)| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).map(|(k, _)| k).collect()
+            };
+            let matches = filtered_idx(list, &resume_filter);
+            let real_at = matches.get(*i).copied();
             // a new name being typed (r): the keys are its letters until enter or esc
             if let Some(name) = resume_name.as_mut() {
                 match key.code {
                     KeyCode::Enter => {
                         let name: String = resume_name.take().unwrap_or_default().trim().chars().take(120).collect();
-                        if let Some(e) = list.get_mut(*i).filter(|_| !name.is_empty()) {
+                        if let Some(e) = real_at.and_then(|k| list.get_mut(k)).filter(|_| !name.is_empty()) {
                             match labels::dir().and_then(|b| name_conversation(&b, &e.id, "title", json!(name))) {
                                 Ok(()) => (e.first, e.named) = (name, true),
                                 Err(err) => v.toast = Some((format!("not renamed: {err:#}"), Instant::now())),
@@ -5206,22 +5327,61 @@ fn run_live(
                 }
                 continue;
             }
+            // active `/` search filter: typing narrows the list, Esc clears the search first
+            if let Some(q) = resume_filter.as_mut() {
+                let last = matches.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Up => *i = i.saturating_sub(1),
+                    KeyCode::Down => *i = (*i + 1).min(last),
+                    KeyCode::PageUp => *i = i.saturating_sub(12),
+                    KeyCode::PageDown => *i = (*i + 12).min(last),
+                    KeyCode::Home => *i = 0,
+                    KeyCode::End => *i = last,
+                    KeyCode::Backspace => {
+                        if q.pop().is_none() { resume_filter = None; }
+                        *i = 0;
+                    }
+                    KeyCode::Char('u') if ctrl => { q.clear(); *i = 0; }
+                    KeyCode::Esc => { resume_filter = None; *i = 0; }
+                    KeyCode::Enter => {
+                        let (list, _) = resume_pick.take().expect("open");
+                        resume_filter = None;
+                        resume_gone.clear();
+                        if let Some(e) = real_at.and_then(|k| list.get(k)) {
+                            new_conversation(live, &mut s, &mut v, Some(e));
+                            git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                            v.changed.clear();
+                            ctx_hint = 0;
+                        }
+                    }
+                    KeyCode::Char(c) if !ctrl && !alt => { q.push(c); *i = 0; }
+                    _ => {}
+                }
+                continue;
+            }
+            let last = list.len().saturating_sub(1);
             match key.code {
                 KeyCode::Up => *i = i.saturating_sub(1),
-                KeyCode::Down => *i = (*i + 1).min(list.len().saturating_sub(1)),
+                KeyCode::Down => *i = (*i + 1).min(last),
+                KeyCode::PageUp => *i = i.saturating_sub(12),
+                KeyCode::PageDown => *i = (*i + 12).min(last),
+                KeyCode::Home => *i = 0,
+                KeyCode::End => *i = last,
+                KeyCode::Char('/') if !ctrl => { resume_filter = Some(String::new()); *i = 0; }
                 KeyCode::Enter => {
                     let (list, i) = resume_pick.take().expect("open");
+                    resume_filter = None;
                     resume_gone.clear();
                     if let Some(e) = list.get(i) {
                         new_conversation(live, &mut s, &mut v, Some(e));
-                                git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
-                                v.changed.clear();
+                        git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                        v.changed.clear();
                         ctx_hint = 0;
                     }
                 }
-                // a new conversation with a summary of the selected one in front of the next message (recap.rs)
                 KeyCode::Char('c') if !ctrl && *i < list.len() => {
                     let (list, i) = resume_pick.take().expect("open");
+                    resume_filter = None;
                     resume_gone.clear();
                     let e = &list[i];
                     match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id)) {
@@ -5237,9 +5397,7 @@ fn run_live(
                         Err(err) => v.toast = Some((format!("{err:#}"), Instant::now())),
                     }
                 }
-                // rename and remove, as the window's sidebar does (review 18); the name the user gave it to start from
                 KeyCode::Char('r') if !ctrl && *i < list.len() => resume_name = Some(if list[*i].named { list[*i].first.clone() } else { String::new() }),
-                // off the lists, its recording kept; u puts it back while the list is open
                 KeyCode::Char('d') | KeyCode::Delete if !ctrl && *i < list.len() => {
                     let e = list.remove(*i);
                     match labels::dir().and_then(|b| name_conversation(&b, &e.id, "hidden", json!(true))) {
@@ -5258,7 +5416,6 @@ fn run_live(
                     let (at, e) = resume_gone.pop().expect("one removed");
                     match labels::dir().and_then(|b| name_conversation(&b, &e.id, "hidden", json!(false))) {
                         Ok(()) => {
-                            // the note says so, not "removed" still beside the row back in the list
                             v.toast = Some((format!("put back “{}”", session::shown(e.first.lines().next().unwrap_or_default(), 40)), Instant::now()));
                             let at = at.min(list.len());
                             list.insert(at, e);
@@ -5272,6 +5429,7 @@ fn run_live(
                 }
                 KeyCode::Esc => {
                     resume_pick = None;
+                    resume_filter = None;
                     resume_gone.clear();
                 }
                 _ => {}
@@ -5281,14 +5439,12 @@ fn run_live(
         if let (Some(i), false) = (rewind_sel, stop_key) {
             let last = live.checkpoints.len().saturating_sub(1);
             let choice = match key.code {
-                KeyCode::Up => {
-                    rewind_sel = Some(i.saturating_sub(1));
-                    None
-                }
-                KeyCode::Down => {
-                    rewind_sel = Some((i + 1).min(last));
-                    None
-                }
+                KeyCode::Up => { rewind_sel = Some(i.saturating_sub(1)); None }
+                KeyCode::Down => { rewind_sel = Some((i + 1).min(last)); None }
+                KeyCode::PageUp => { rewind_sel = Some(i.saturating_sub(12)); None }
+                KeyCode::PageDown => { rewind_sel = Some((i + 12).min(last)); None }
+                KeyCode::Home => { rewind_sel = Some(0); None }
+                KeyCode::End => { rewind_sel = Some(last); None }
                 KeyCode::Enter => Some((true, true)),
                 KeyCode::Char('f') => Some((true, false)),
                 KeyCode::Char('c') => Some((false, true)),
@@ -6010,7 +6166,7 @@ fn run_live(
                 if text == "/resume" || text.starts_with("/resume ") {
                     let list = sessions_of(&labels::dir()?, &std::env::current_dir()?);
                     match text["/resume".len()..].trim() {
-                        "" => (resume_pick, resume_name, resume_gone) = (Some((list, 0)), None, vec![]),
+                        "" => (resume_pick, resume_name, resume_filter, resume_gone) = (Some((list, 0)), None, None, vec![]),
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));

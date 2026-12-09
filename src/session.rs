@@ -4064,8 +4064,8 @@ mod tests {
             (d["run_cost"].clone(), d["estimate"].clone(), d["plan"].clone(), crate::ui::cost_str(&s))
         };
         assert_eq!(devin(json!([4.0, 0.2, 20.0]), true, 0.078), (json!(0.078), Value::Null, json!(true), "$0.08 on Devin plan".to_string()));
-        // (the header's "≈$0": a $0 total after tokens reads as a stopped turn, as for every free model)
-        assert_eq!(devin(json!([0, 0, 0]), false, 0.0), (json!(0.0), Value::Null, json!(false), "≈$0".to_string()));
+        // a free promotion model shows "free" in the header instead of "≈$0"
+        assert_eq!(devin(json!([0, 0, 0]), false, 0.0), (json!(0.0), Value::Null, json!(false), "free".to_string()));
         // an unpriced plan before its first result: the plan, not "≈$0"
         let mut k = Session::new("", "high");
         k.apply(&json!({"type": "system", "subtype": "init", "model": "kimi-k3", "price_per_m": [0, 0, 0], "provider": "Kimi Code", "plan": true}), 0.0);

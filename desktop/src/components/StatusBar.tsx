@@ -154,7 +154,7 @@ function Version({ version }: { version: string }) {
     if (r === "none") setTimeout(() => setSaid((s) => (s === "none" ? null : s)), 4000);
   };
   const newer = up.version && up.version !== version;
-  const base = "flex flex-none items-center gap-1.5 rounded px-1 -mx-1 hover:bg-hover";
+  const base = "flex h-6 flex-none items-center gap-1.5 rounded px-1.5 -mx-1 hover:bg-hover";
   if (up.installing) return <span className="flex flex-none items-center gap-1.5 text-faint"><LoaderCircle size={11} strokeWidth={2} className="animate-spin" aria-hidden="true" />updating</span>;
   if (newer) return <button onClick={() => checkUpdate(true)} title={`tazuna desktop ${up.version} is out: see what changed and install`} className={`${base} font-medium text-accent-ink`}>
     <ArrowUpCircle size={12} strokeWidth={1.75} aria-hidden="true" />Update to {up.version}</button>;
@@ -189,7 +189,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
   /** every account (lib/health.ts) and the conversation's own among them */
   accounts?: Item[]; here?: Item[] }) {
   const item = "flex flex-none items-center gap-1.5";
-  const button = `${item} rounded px-1 -mx-1 hover:bg-hover hover:text-ink`;
+  const button = `${item} h-6 rounded px-1.5 -mx-1 hover:bg-hover hover:text-ink`;
   const b = "font-medium text-ink-2";
   // the other accounts that need you, the stopped ones first (health.ts urgent): the badge names the first, counts the rest
   const others = accounts.filter((i) => !here.includes(i) && (i.level === "low" || i.level === "out")).sort(urgent);
@@ -212,7 +212,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
       {onRefresh && (
         <button onClick={() => !refreshing && onRefresh()} aria-disabled={refreshing} aria-label="Refresh usage"
           title={refreshing ? "Reading your accounts…" : `Refresh usage${readAt ? ` (read ${ago(readAt)})` : ""}`}
-          className="-ml-2.5 grid size-5 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink">
+          className="-ml-2 grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink">
           <RefreshCw size={11} strokeWidth={2} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />
         </button>
       )}

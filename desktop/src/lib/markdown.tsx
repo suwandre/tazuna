@@ -16,7 +16,9 @@ const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "
 // "$k$" are math, "$5 per month, or $12" stays money and `echo $HOME/$USER` text. Never over a code span's backtick: code
 // comes first. Bold, italic, struck text and a link's words may run over a line's end (one paragraph is read whole).
 const TEX = String.raw`\$\$[^$\n\`]+?\$\$|\$(?![\s$])[^$\n\`]*?(?<![\s\\])\$(?!\w)`;
-const INLINE = new RegExp(String.raw`(\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])`);
+const URL_MD = String.raw`https?:\/\/(?:[^\s()]+|\([^\s()]*\))+`;
+const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
+const INLINE = new RegExp(String.raw`(\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${URL_MD}\)|${URL_BARE})`);
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
@@ -45,9 +47,10 @@ function inline(text: string): ReactNode[] {
     // nothing loads from the network
     const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
     if (img) return <span key={i} className="text-muted">{img[1] || img[2]}</span>;
-    const md = p.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+    const md = p.match(/^\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)$/);
     const url = md ? md[2] : /^https?:\/\//.test(p) ? p : null;
-    if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? md[1] : p}</a>;
+    // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
+    if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1]) : p}</a>;
     return p;
   });
 }
@@ -108,17 +111,31 @@ export function code(line: string, key: number, newline = true, lang?: string | 
   return <span key={key}>{out}{newline && "\n"}</span>;
 }
 
+// a fenced code block's info string ("python", "typescript", "text", "markdown") mapped to `code`'s language id
+const FENCE_LANG: Record<string, string> = {
+  python: "py", typescript: "ts", javascript: "js", rust: "rs", golang: "go", shell: "sh", console: "sh", terminal: "sh",
+  "c++": "cpp", csharp: "cs", "c#": "cs", ruby: "rb", kotlin: "kt", markdown: "md", text: "text", plain: "text", plaintext: "text",
+  diff: "text", patch: "text", log: "text",
+};
+export function fenceLang(raw?: string | null): string | null {
+  const l = (raw ?? "").trim().toLowerCase();
+  if (!l) return null;
+  if (FENCE_LANG[l]) return FENCE_LANG[l];
+  return EXT[l] ?? null;
+}
+
 const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 
 /** A fenced block: its language and a copy button over it (until desktop 0.1.74 a bare box). */
 function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
   const [done, setDone] = useState(false);
   const copy = () => { navigator.clipboard?.writeText(lines.join("\n")).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }, () => {}); };
+  const norm = fenceLang(lang);
   return (
     <div className="code-block">
       <div className="code-head"><span>{lang || "code"}</span>
         <button onClick={copy} title="Copy the code">{done ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}</button></div>
-      <pre><code>{lines.map((l, i) => code(l, i))}</code></pre>
+      <pre><code>{lines.map((l, i) => code(l, i, true, norm))}</code></pre>
     </div>
   );
 }
@@ -259,6 +276,10 @@ export async function demo() {
     ["$$x$$ and more", (h) => h.includes('displaystyle="true"') && h.includes("and more")],
     ["~~ a ~~ and ~~b~~", (h) => h.includes("~~ a ~~") && h.includes("<del>b</del>")],
     ["| File | Lines |\n|---|--:|\n| `a/very/long/path/that/keeps/going/src/components/SomethingVeryLong.tsx` | +2 −1 |", (h) => h.includes('white-space:nowrap">+2 −1') && !h.includes('nowrap"><code')],
+    // review 23 (D3): fenced blocks respect their language, links render inline code, balanced parens in URLs stay intact
+    ["See [`calc.py`](https://example.com) and https://en.wikipedia.org/wiki/Rust_(lang).", (h) => h.includes('><code>calc.py</code></a>') && h.includes('href="https://en.wikipedia.org/wiki/Rust_(lang)"')],
+    ["```sql\nSELECT id FROM users WHERE active = true;\n```", (h) => h.includes('tok-keyword">SELECT') && h.includes('tok-keyword">FROM') && h.includes('tok-keyword">WHERE')],
+    ["```md\n# Title\nUse for in if\n```", (h) => !h.includes("tok-comment") && !h.includes("tok-keyword")],
   ];
   for (const [t, ok] of cases) if (!ok(md(t))) throw new Error(`markdown: ${JSON.stringify(t)}\n${md(t)}`);
   // a step's code by its file's language: each its own comment marks, SQL's keywords in any case, markdown plain

@@ -1,9 +1,15 @@
-import { Check, Columns3, Plus, Search } from "lucide-react";
+import { Check, Columns3, Plus, Search, Star } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
 import { Segmented } from "./Controls";
 import { Sep } from "./Sep";
+
+const PINNED_KEY = "tazuna.pinned-models";
+const RECENT_KEY = "tazuna.recent-models";
+const choiceKey = (c: Pick<ModelChoice, "model" | "url" | "key_env" | "label">) => `${c.model}|${c.url ?? ""}|${c.key_env ?? ""}|${c.label ?? ""}`;
+const readKeys = (k: string): string[] => { try { const v = JSON.parse(localStorage.getItem(k) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
+const writeKeys = (k: string, xs: string[]) => { try { localStorage.setItem(k, JSON.stringify(xs)); } catch { /* ignore */ } };
 
 // The model picker over the composer: the terminal's /model catalog, grouped by provider. With nothing typed it lists the
 // models usable now; typing searches all of them, and a row that needs a key or trust says what to do.
@@ -125,9 +131,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
    * MonoCode and DeepSeek Harness have it) */
   efforts?: string[]; effort?: string; onEffort?: (e: string) => void }) {
   const [q, setQ] = useState("");
+  const [prov, setProv] = useState("All");
+  const [pinned, setPinned] = useState<string[]>(() => readKeys(PINNED_KEY));
+  const [recents, setRecents] = useState<string[]>(() => readKeys(RECENT_KEY));
   // a search's rows that cannot run, shown after a click on the line that counts them (a new search folds them again)
   const [showOff, setShowOff] = useState(false);
-  useEffect(() => setShowOff(false), [q]);
+  useEffect(() => setShowOff(false), [q, prov]);
   const [seenPending, setSeenPending] = useState<Set<string>>(() => new Set());
   const box = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -137,12 +146,17 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   // search field went from y 207 to 72 to 318 (design review 14); the list scrolls inside. Below the box its top is fixed
   // anyway, and it is as tall as what it lists
   const above = place.side.startsWith("bottom") && place.style.maxHeight != null;
-  // the fade and the room under the last row only while the list scrolls (an empty band under it otherwise)
-  const [scrolls, setScrolls] = useState(false);
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (el) setScrolls(el.scrollHeight - parseFloat(getComputedStyle(el).paddingBottom) > el.clientHeight - 4);
-  });
+  const pick = (c: ModelChoice) => {
+    const k = choiceKey(c);
+    const next = [k, ...recents.filter((x) => x !== k)].slice(0, 6);
+    setRecents(next); writeKeys(RECENT_KEY, next);
+    onPick(c);
+  };
+  const togglePin = (c: ModelChoice) => {
+    const k = choiceKey(c);
+    const next = pinned.includes(k) ? pinned.filter((x) => x !== k) : [k, ...pinned].slice(0, 12);
+    setPinned(next); writeKeys(PINNED_KEY, next);
+  };
   // the keyboard through the rows (design review 13: only a click picked): Enter in the search takes the first row that
   // can be taken (a "no key" row opens Settings; nothing typed: the current model stays, the picker shuts), ArrowDown goes
   // to it, the arrows, Home and End between rows, ArrowUp from the first back to the search; Enter or Space on a row is
@@ -163,46 +177,57 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   };
   useEffect(() => {
     const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) onClose(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    // capture + stopPropagation: closing the picker never leaks Escape to a floating work panel or Stop
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
     document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+    window.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
   useEffect(() => {
     const pending = models?.catalogs?.filter(({ state }) => state !== "ready").map(({ provider }) => provider);
     if (pending?.length) setSeenPending((seen) => pending.every((p) => seen.has(p)) ? seen : new Set([...seen, ...pending]));
   }, [models?.catalogs]);
+  // providers with at least one runnable model, for quick filtering on large catalogs
+  const providers = useMemo(() => {
+    const all = models?.choices ?? [], seen = new Set<string>();
+    let anyFree = false;
+    for (const c of all) if (!c.why_not) { seen.add(c.provider); if (isFree(c)) anyFree = true; }
+    return ["All", ...(anyFree ? ["Free"] : []), ...seen];
+  }, [models]);
+  const quick = useMemo(() => {
+    if (q.trim() || prov !== "All" || !models) return [];
+    const usable = new Map(models.choices.filter((c) => !c.why_not).map((c) => [choiceKey(c), c]));
+    const ids = [...new Set([...pinned, ...recents])];
+    return ids.map((k) => usable.get(k)).filter((c): c is ModelChoice => !!c).slice(0, 6);
+  }, [models, q, prov, pinned, recents]);
   const { groups, hidden, folded } = useMemo(() => {
     const all = models?.choices ?? [], f = q.trim().toLowerCase();
     // the conversation's own row, first: the one the core marks, else (it marks none that cannot run) its model's, Claude's
     // where several providers have it
-    // where several providers have it (one that runs before one that needs a key)
     const same = () => { const name = modelLabel(current), s = all.filter((c) => c.model === current || modelLabel(c.model) === name); return s.find((c) => c.provider === "Claude") ?? s.find((c) => !c.why_not) ?? s[0]; };
     const cur = all.find((c) => c.current) ?? (current ? same() : undefined);
+    const inProv = (c: ModelChoice) => prov === "All" || (prov === "Free" ? isFree(c) : c.provider === prov);
     // "free" finds a model priced at nothing too, not only one named "(free)" (review 16: HY4 Flash and ERNIE on Mortera
     // were missed)
     const found = (c: ModelChoice) => matchesWords(f, [modelLabel(c.model), c.label, c.model, c.place, c.provider, isFree(c) ? "free" : ""].join(" "));
-    // searching, the rows that run come first (stable: the core's order within each), and a provider's rows that cannot run
-    // form a group of their own after them all (Qwen4 Max on a signed-in plan sat under five keyless providers' rows; a
-    // provider with both, SubRouter's "not on your key", kept its disabled rows above the next provider's runnable ones)
-    // a provider named in the search comes first: "devin" listed OmniRoute's "Devin CLI" rows (their place says it) and the
-    // 300 shown ended before Devin's own (review 16); then a model's levels in order, Low to Max, the Fast ones after
     const words = f.split(/\s+/).filter(Boolean), named = (c: ModelChoice) => words.filter((w) => c.provider.toLowerCase().includes(w)).length;
-    const matched = (f ? all.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : all.filter((c) => !c.why_not)).filter((c) => c !== cur);
-    // a search with a row that runs folds the ones that cannot into one line after them (review 18: "ernie" listed one row
-    // that ran over eight "Add a key in Settings" rows of six providers); with none that runs they show, to say where to
-    // get one
+    const pool = all.filter(inProv);
+    const matched = (f ? pool.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : pool.filter((c) => !c.why_not)).filter((c) => c !== cur);
     const off = matched.filter((c) => c.why_not).length, fold = !!f && off > 0 && off < matched.length && !showOff;
     const rows = fold ? matched.filter((c) => !c.why_not) : matched;
-    const groups = new Map<string, ModelChoice[]>(cur && (!f || found(cur)) ? [["Current", [cur]]] : []);
-    // nothing typed: the free models that run now first, best scored first (review 16: a new user with a free key saw
-    // Mortera's 97 rows in catalog order, its free ones far down); they stay under their provider too
-    if (!f) { const free = rows.filter(isFree).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
+    const groups = new Map<string, ModelChoice[]>(cur && inProv(cur) && (!f || found(cur)) ? [["Current", [cur]]] : []);
+    // nothing typed and unfiltered: the free models that run now first, best scored first
+    if (!f && prov === "All") { const free = rows.filter(isFree).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
     for (const c of rows.slice(0, 300)) { const k = c.why_not ? `${c.provider}\u0000off` : c.provider; groups.set(k, [...(groups.get(k) ?? []), c]); }
     for (const [k, g] of groups) if (k !== "Current" && k !== FREE) groups.set(k, byLevel(g));
-    // (nothing typed: the runnable rows past 300 are counted too)
-    return { groups: [...groups], hidden: f ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300), folded: fold ? off : 0 };
-  }, [models, q, current, showOff]);
+    return { groups: [...groups], hidden: f || prov !== "All" ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300), folded: fold ? off : 0 };
+  }, [models, q, prov, current, showOff]);
+  // the fade and the room under the last row only while the list scrolls (measured only when contents or height change)
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (el) setScrolls(el.scrollHeight - parseFloat(getComputedStyle(el).paddingBottom) > el.clientHeight - 4);
+  }, [groups.length, hidden, folded, above, prov, quick.length]);
   // the score column only where a row has one (a "Score" header stood over an empty column, design review 12)
   const scored = groups.some(([, rows]) => rows.some((c) => c.bench));
   const query = q.trim().toLowerCase();
@@ -219,6 +244,14 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         <Search size={14} strokeWidth={1.5} />
         <input ref={search} autoFocus aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
       </div>
+      {providers.length > 2 && (
+        <div role="tablist" aria-label="Filter by provider" className="flex flex-none gap-1 overflow-x-auto border-b border-line-soft px-2.5 py-1.5 [scrollbar-width:none]">
+          {providers.map((p) => (
+            <button key={p} type="button" role="tab" aria-selected={prov === p} onClick={() => setProv(p)}
+              className={`flex-none rounded-full border px-2.5 py-0.5 text-[11.5px] ${prov === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{unDot(p)}</button>
+          ))}
+        </div>
+      )}
       {efforts.length > 1 && onEffort && (
         <div className="border-b border-line-soft px-3 py-2 text-[12px]">
           <div className="flex items-center gap-2">
@@ -232,12 +265,26 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       {/* scroll room under the sticky column heads and over the bottom fade (22 px; the last row needs the room under it
           too): a row reached by the keyboard is not under either */}
       <div ref={list} className={`scroll-pt-7 overflow-auto ${above ? "min-h-0 flex-1" : ""} ${scrolls ? "tz-scrollfade scroll-pb-6 pb-6!" : "pb-1.5"}`}>
+        {quick.length > 0 && (
+          <div className="border-b border-line-soft px-3 py-2">
+            <div className="mb-1.5 text-[11px] font-medium text-faint">Pinned &amp; recent</div>
+            <div className="flex flex-wrap gap-1.5">
+              {quick.map((c) => (
+                <button key={choiceKey(c)} type="button" onClick={() => pick(c)} title={`${c.model}, ${unDot(c.provider)}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] ${c.current ? "border-accent/50 bg-selected font-medium text-ink" : "border-line bg-card text-ink-2 hover:bg-hover hover:text-ink"}`}>
+                  <span>{modelLabel(c.model)}</span>
+                  <span className={isFree(c) ? "text-ok" : "text-faint"}>{isFree(c) ? "free" : unDot(c.provider)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56") */}
         {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] px-3 pb-0.5 pt-1.5 text-[11px] text-faint">
           <span className="flex-1" />{scored && <span className="w-[64px] text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
           <span className="w-[160px] text-right" title="dollars per million tokens: input / output">$ per M, in / out</span></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
-        {models && query && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
+        {models && (query || prov !== "All") && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
         {groups.map(([key, rows], gi) => { const provider = key === "Current" || key === FREE ? key : rows[0].provider;
           // its terms under its first group alone (a provider's rows that cannot run may follow as a second group)
           const caution = groups.findIndex(([k, r]) => k !== "Current" && k !== FREE && r[0].provider === provider) === gi ? models?.cautions?.[provider] : undefined; return (
@@ -245,23 +292,31 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{unDot(rows[0].provider)}</> : provider === FREE ? <>Free<Sep /><span className="font-normal">runs now</span></> : unDot(provider)}</div>
             {/* its terms once, under its name: in the warning colour only where the account may be at risk or it may refuse tazuna */}
             {caution?.note && <div className={`px-3 pb-0.5 text-[11.5px] ${caution.warn ? "text-warn" : "text-faint"}`}>{unDot(caution.note)}</div>}
-            {rows.map((c) => { const toKey = c.no_key && onKey; return (
-              <button key={`${key}|${c.model}|${c.url}|${c.key_env}|${c.label}`} data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : onPick(c))}
-                title={toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not ?? c.place ?? "")}
-                className="flex w-full items-center gap-2 px-3 py-[5px] text-left outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
-                <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>
-                <span className="min-w-0 flex-1">
-                  {/* its name, not its id ("GPT-6.2 Sol", not "gpt-6.2-sol · subrouter"); the group names the provider */}
-                  <span className={`block truncate ${c.why_not ? "text-faint" : "text-ink"}`} title={c.model}>{modelLabel(c.model)}</span>
-                  {/* the group names the provider: a row's second line only says why it cannot run (it repeated "api.mistral.ai") */}
-                  {/* no key: the desktop's own way to one (the core's words name the terminal's /login) */}
-                  {/* (not installed: said on the right, the install page in its tooltip) */}
-                  {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not)}</span>}
-                  {key === FREE && <span className="block truncate text-[11.5px] text-faint">{unDot(c.provider)}</span>}
-                </span>
-                {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint" title="tazuna bench: judge score (runs)">{c.bench}</span>}
-                <span className="w-[160px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-muted" title={c.model_server ? c.url ?? undefined : c.price === "plan" && c.why_not ? c.why_not : c.price.includes("/") ? "$ per million tokens: input / output" : undefined}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
-              </button>
+            {rows.map((c) => {
+              const toKey = c.no_key && onKey, ck = choiceKey(c), isPin = pinned.includes(ck);
+              // one unified calm tooltip per row (avoids 3 nested competing tooltips flickering horizontally)
+              const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]
+                : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price)} per M tokens` : ""].filter(Boolean).join(", ");
+              return (
+              <div key={`${key}|${ck}`} className="group flex items-center hover:bg-hover">
+                <button data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : pick(c))} title={rowTip}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pl-3 pr-2 text-left outline-offset-[-2px] hover:bg-transparent focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
+                  <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate ${c.why_not ? "text-faint" : "text-ink"}`}>{modelLabel(c.model)}</span>
+                    {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not)}</span>}
+                    {key === FREE && <span className="block truncate text-[11.5px] text-faint">{unDot(c.provider)}</span>}
+                  </span>
+                  {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint">{c.bench}</span>}
+                  <span className={`w-[136px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${isFree(c) && !c.why_not ? "text-ok" : "text-muted"}`}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
+                </button>
+                {!c.why_not && (
+                  <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${modelLabel(c.model)}` : `Pin ${modelLabel(c.model)}`} title={isPin ? "Unpin" : "Pin to top"}
+                    className={`mr-1.5 grid size-6 flex-none place-items-center rounded hover:bg-card ${isPin ? "text-warn" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
+                    <Star size={12} strokeWidth={1.75} fill={isPin ? "currentColor" : "none"} />
+                  </button>
+                )}
+              </div>
             ); })}
           </div>
         ); })}
@@ -321,10 +376,10 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
   };
   useEffect(() => {
     const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) onClose(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
     document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+    window.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
   return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-1 shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
 }

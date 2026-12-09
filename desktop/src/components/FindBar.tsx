@@ -111,6 +111,19 @@ export function FindBar() {
     const to = back.current?.isConnected ? back.current : document.querySelector<HTMLElement>("textarea[aria-label=Message]");
     requestAnimationFrame(() => to?.focus());
   };
+  // Esc closes FindBar even after clicking into the transcript (unless a modal/menu sits above it)
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=listbox], .tz-pop:not([role=search]):not(.tz-out)")) return;
+      e.preventDefault(); e.stopPropagation(); closeRef.current();
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [open]);
   useEffect(() => () => clear(), []);
   if (!open) return null;
   const btn = "grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink disabled:opacity-40";

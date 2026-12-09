@@ -169,7 +169,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
       <div className="flex h-7 min-w-0 flex-none items-center gap-1">
         {/* the arrows, Home and End move between sessions, Delete (⌘⌫ on a Mac) closes the chosen one (Esc takes back its
             question) */}
-        <div role="tablist" aria-label="Terminals" data-esc-own={sure != null || undefined} className="flex min-w-0 items-center gap-1"
+        <div role="tablist" aria-label="Terminals" data-esc-own={sure != null || undefined} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
           onKeyDown={(e) => {
             if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) { e.preventDefault(); if (t.on != null) shut(t.on); }
             else if (e.key === "Escape" && sure != null) { e.preventDefault(); e.stopPropagation(); setSure(null); }

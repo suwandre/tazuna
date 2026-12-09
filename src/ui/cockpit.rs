@@ -36,10 +36,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     if !v.live { draw_replay_metadata(f, metadata, v, th); }
     let (glyph, label, color) = activity(s, v, th);
 
-    let left = Line::from(vec![
-        Span::styled(" 手 ", Style::new().fg(th.accent).bg(th.field).add_modifier(Modifier::BOLD)),
-        Span::styled("tazuna ", Style::new().fg(th.text).bg(th.field).add_modifier(Modifier::BOLD)),
-    ]);
+    // warm-ink wordmark badge matching Desktop's Mark palette (zero generic CJK kanji inline)
+    let left = Line::from(mark(th));
     // a terminal under 110 columns (80x24, macOS Terminal's own size) has no room for the instrument column: the
     // transcript gets the width and the header the cost (until 0.1.180 the column took half of 80 and answers wrapped at 38)
     let narrow = body.width < 110;
@@ -117,19 +115,19 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // Reclaim genuinely empty rows before the layout compresses the chart and pace summary. In a live rail with
     // several tool types, reserving absent cache-life and second-account rows clipped both the zero axis and TTFT.
     // Keep the usual spacing when there is room, and never remove a populated cache/account row.
-    let crowded = !s.turn_usage.is_empty() && side.height < 5 + 6 + 9 + 5 + tools_height + 3;
+    let crowded = !s.turn_usage.is_empty() && side.height < 5 + 6 + 9 + 5 + tools_height + 4;
     let context_rows = if crowded && cache_life.is_none() { 3 } else { 4 };
     let cost_rows = if crowded && accounts.1.width() == 0 { 2 } else { 3 };
+    // leave at least 1 changed filename visible inside files at 120×34 when files changed
+    let files_min = if !v.changed.is_empty() { 4 } else { 3 };
+    let tokens_h = if s.turn_usage.is_empty() { 3 } else if crowded && !v.changed.is_empty() && side.height < 5 + (context_rows + 2) + 9 + (cost_rows + 2) + tools_height + files_min { 8 } else { 9 };
     let [p_session, p_context, p_tokens, p_cost, p_tools, p_files] = Layout::vertical([
         Constraint::Length(5),
         Constraint::Length(context_rows + 2),
-        // the tokens chart once there are calls: before the first, one line (an empty chart with a lone "0" read as broken)
-        Constraint::Length(if s.turn_usage.is_empty() { 3 } else { 9 }),
+        Constraint::Length(tokens_h),
         Constraint::Length(cost_rows + 2),
-        // Give the pace summary its extra row instead of leaving a blank row below the tools. The chart keeps its
-        // height (and zero axis label) even when the rail has to compress at 120×34.
         Constraint::Length(tools_height),
-        Constraint::Min(3),
+        Constraint::Min(files_min),
     ])
     .areas(side);
 

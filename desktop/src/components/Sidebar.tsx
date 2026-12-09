@@ -19,9 +19,9 @@ function Kbd({ children, always }: { children: string; always?: boolean }) {
 
 /** A row that holds buttons of its own (rename, close) cannot be a button itself: it acts as one, for the keyboard and the
  * pointer (a hand, Enter and Space), as the window's other buttons do. */
-/** A row's own buttons (rename, close): there with the pointer on the row or the keyboard's focus on it or in them. Out of
- * the row's flow and unseen otherwise, not `display: none`: Tab has to find them (WebKit's and Chromium's Tab both lost a
- * button that only showed while its row had the focus, and a row clicked with the mouse kept them; design review 11). */
+/** A row's own buttons (rename, close): overlaid on the right edge with a feathered gradient mask so hovering never
+ * reflows or clips the title horizontally (0px jump), while remaining Tab-reachable in the DOM. */
+const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity duration-120 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto";
 const reach = "absolute opacity-0 pointer-events-none group-hover:static group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:static group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto";
 const press = (go?: () => void) => ({
   role: "button", tabIndex: go ? 0 : -1, "aria-disabled": !go || undefined,
@@ -144,23 +144,17 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, open
   return (
     <>
     <a ref={row} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""}`}>
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""}`}>
       {sub && <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />}
       {twoLines ? (
         <span className="min-w-0 flex-1">
-          {/* where it ran and when, under its title: the model left the row (design review 9: "DeepSeek V4.1 Flas…" took
-              the title's room on every row); it is in the conversation and the palette */}
           <span className="flex items-center gap-1.5 text-ink">{dot}<span data-tip-text className="truncate">{t.title}</span></span>
-          <span className="flex gap-2 text-[11.5px] text-faint"><Parts className="truncate" items={[place, t.twin]} /><span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
+          <span className="flex gap-2 text-[11.5px] text-faint"><Parts className="truncate" items={[place, t.twin]} /><span className="ml-auto flex-none tabular-nums group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span></span>
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
-          {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span>}</span>}
-      {onRename && <span className={`${reach} flex flex-none gap-0.5 focus-within:static focus-within:opacity-100 focus-within:pointer-events-auto`}>
+          {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span>}</span>}
+      {onRename && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover" : "via-hover to-hover"}`}>
         <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
-        {/* one meaning per glyph: a saved row's button always removes it. Until review 18 it closed the conversation instead
-            whenever more than one was open (same ×, other tooltip), and a new one opened in its place while the row stayed:
-            "deleting a chat opens New conversation and the old one still exists" (the user, 2026-12-07). Close is in the
-            row's menu */}
         <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><Trash2 size={12} strokeWidth={1.5} /></button>
       </span>}
     </a>
@@ -305,8 +299,9 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const idle = open.length > 1 ? open.filter((o) => (o.state === "idle" || o.state === "stopped") && !o.blank && !(o.id && shown.has(o.id))) : [];
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
-  // rows slide to where they go (a conversation that starts working lifts into Working), not a jump cut: each row's top is
-  // kept by its conversation's id, and a row that moved animates from the old one (design review 10)
+  // rows slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed to list
+  // membership/order so streaming updates don't force synchronous layout reads every frame
+  const flipKey = [...needs, ...working, ...idle].map((o) => `${o.state}:${o.id ?? o.tid}`).join(",") + "|" + recent.map(({ t }) => t.id).join(",");
   const listRef = useRef<HTMLDivElement>(null), tops = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const box = listRef.current;
@@ -318,7 +313,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       if (!still && was !== undefined && Math.abs(was - top) > 1) el.animate([{ transform: `translateY(${was - top}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
     }
     tops.current = next;
-  });
+  }, [flipKey]);
   return (
     // the column's whole width, whatever its rows: with a short list it shrank to them and left a strip of the window's
     // background between it and the conversation (desktop 0.1.75)
@@ -373,10 +368,10 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
             {/* the chevron's stroke on the other rows' text edge (it sat 4 px in from it, design review 14) */}
             {p.threads.length > 0 ? (
               <button onClick={() => setFold((f) => ({ ...f, [key]: !shown }))} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} ${p.name}'s conversations`}
-                className="rounded p-1 text-faint hover:bg-hover hover:text-ink">
+                className="grid size-6 place-items-center rounded text-faint hover:bg-hover hover:text-ink">
                 <ChevronRight size={14} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
               </button>
-            ) : <span className="w-[22px]" />}
+            ) : <span className="w-6" />}
             <button disabled={!onOpenProject} onClick={() => onOpenProject?.(p)} title={onOpenProject ? tilde(p.path ?? p.name, home) : "Available in the desktop app"}
               className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-1 pr-[9px] text-left enabled:hover:bg-hover disabled:cursor-default disabled:text-muted">
               <span className="flex-1 truncate">{p.name}</span>

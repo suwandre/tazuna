@@ -75,13 +75,15 @@ export function installTooltips() {
  * place for every menu and dialog, however it was closed. */
 export function installExits() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const root = document.getElementById("root");
+  const root = document.body;
   if (!root) return;
   new MutationObserver((records) => {
     for (const r of records) for (const n of r.removedNodes) {
-      // still there: React's development mode takes a new element out and puts it back once
-      if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop") || n.classList.contains("tz-out")) continue;
+      // still there: React's development mode takes a new element out and puts it back once; skip tooltips
+      if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop") || n.classList.contains("tz-out") || n.classList.contains("tz-tip")) continue;
       const ghost = n.cloneNode(true) as HTMLElement;
+      ghost.removeAttribute("id");
+      ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
       ghost.classList.add("tz-out");
       ghost.inert = true;
       ghost.setAttribute("aria-hidden", "true");

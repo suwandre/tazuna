@@ -125,8 +125,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
           not fit */}
       <div className="mt-5 flex gap-4 text-[11.5px] text-faint [@media(max-height:720px)]:hidden">
         {/* Search's key is on the sidebar's search field already */}
-        {/* no Mode in a chat: nothing there asks for permission (its pill went too, design review 10) */}
-        {([...(place ? [["Mode", "⇧Tab"]] : []), ["Shortcuts", "⌘/"]] as const).map(([what, keys]) => (
+        {([["Mode", "⌘⇧M"], ["Shortcuts", "⌘/"]] as const).map(([what, keys]) => (
           <span key={what}>{what} <kbd className="ml-1 rounded-[5px] border border-line px-[5px] font-mono text-[11px]">{keysOf(keys)}</kbd></span>
         ))}
       </div>
