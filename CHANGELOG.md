@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.7 (2026-12-09): a chat that stops on its next step again carries on again
+
+The desktop app 0.3.8 carries this core.
+
+- **The carry-on nudge comes again after each stall that followed work.** 0.3.5 nudged a chat that ended on what it does
+  next once a turn. Muse Ember took it, worked on for 90 s, and stopped the same way again ("Building that now."), and
+  the turn ended there. Now each such stop gets the nudge as long as the model called a tool since the one before, up to
+  five a turn: a model that only announces cannot loop.
+
+What is sent changes only for chats that stop like that again: one more call each time. Headless runs and benchmarks
+are unchanged: no token metric moves.
+
 ## 0.3.6 (2026-12-09): no middle dots, and a plan's models run without a price
 
 Nothing changes in what runs, what is spent or what is sent.

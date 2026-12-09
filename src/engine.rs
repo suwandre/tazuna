@@ -1743,7 +1743,8 @@ impl Loop {
         }
         let ((began, start), mut turns, mut usage) = (self.task, 0, [0u64; 3]);
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
-        let (mut nudges, mut answered, mut acted) = (0, String::new(), false);
+        // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
+        let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
         let (mut green, mut told) = (None, false);
         // experiment (TAZUNA_BASELINE): what already fails on the last commit, found while the agent starts reading; told
         // once, with the first test run after it is known (verify.rs suite_baseline)
@@ -2157,13 +2158,18 @@ impl Loop {
                 // TAZUNA_NO_NUDGE: a phased benchmark's plan-only first turn (plan, implement, verify as three messages) is
                 // meant to change nothing (2026-12-03)
                 // a chat (not headless) that used tools and stopped on what it does next ("Writing the driver now.", Muse
-                // Ember on CheaperInference, 2026-12-08) gets one nudge of its own: the turn had ended there
-                let stalled = !headless() && acted && nudges == 0 && announces(&text);
-                if nudges < 2 && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
+                // Ember on CheaperInference, 2026-12-08) is nudged to carry on: the turn had ended there. Again after each
+                // stall that followed real work (a tool call since the nudge before), up to five a turn: Muse stopped twice
+                // in one turn, 90 s apart, and one nudge left it at the second (2026-12-09)
+                let stalled = !headless() && acted && carry_ons < 5 && announces(&text);
+                if (nudges < 2 || stalled) && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
                     && (text.trim().is_empty() || (headless() && !repo_changed()) || stalled) {
                     nudges += 1;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
+                    }
+                    if stalled {
+                        (carry_ons, acted) = (carry_ons + 1, false);
                     }
                     let nudge = if stalled { CARRY_ON } else { NUDGE };
                     self.msgs.push(json!({"role": "user", "content": nudge}));
@@ -6771,6 +6777,21 @@ session: "s".into(),
             assert!(result["result"].as_str().unwrap().ends_with(shown), "{result}");
             assert!(!ev.iter().any(|e| e["type"] == "assistant" && e["message"]["content"][0]["text"] == "DONE"), "DONE stays off the screen");
         }
+        // a second stall after more work gets a second nudge; one with no work since the nudge ends the turn
+        let events = Rc::new(RefCell::new(vec![]));
+        let mut l = asking_loop("bypassPermissions", &dir, events.clone(), None);
+        let replies = RefCell::new(VecDeque::from([write.clone(), say("Writing the driver now."), write.clone(), say("Building that now."),
+            say("Running it now."), say("unreachable")]));
+        let sent = Rc::new(RefCell::new(0));
+        let s2 = sent.clone();
+        l.call = Box::new(move |_: &Value| {
+            *s2.borrow_mut() += 1;
+            Ok(replies.borrow_mut().pop_front().unwrap())
+        });
+        let (_tx, rx) = std::sync::mpsc::channel();
+        l.run(&json!("tour the app"), false, &rx);
+        assert_eq!(*sent.borrow(), 5, "two nudges, each after work; the stall right after a nudge ends it");
+        assert_eq!(events.borrow().iter().filter(|e| e["type"] == "user" && e["message"]["content"][0]["text"] == CARRY_ON).count(), 2);
         // no tool used in the run: an answer that ends on a colon is no stopped step
         let mut l = asking_loop("bypassPermissions", &dir, Rc::new(RefCell::new(vec![])), None);
         let n = Rc::new(RefCell::new(0));
