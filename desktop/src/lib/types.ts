@@ -65,7 +65,7 @@ export function demoBilling() {
  * tokens (the receipt's line); `subCalls`: its subagents' model calls, in `cost` but not in `calls`. `cost` null: no amount
  * can be told; `estimate`: it is tazuna's at list prices (nobody reported one); `uncounted`: tries the provider may have
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
-export type Meta = { cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
+export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
    * the own loop's own compaction mid-turn). Its receipt says what the cost went into */

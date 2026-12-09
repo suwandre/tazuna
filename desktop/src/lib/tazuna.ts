@@ -52,6 +52,8 @@ export type ViewBlock =
       /** this reply's own share of the totals (core 0.1.183; before, only the totals); null: no amount can be told (a stopped
        * turn on a model without list prices in the core), and none is in the totals */
       run_cost?: number | null; run_usage?: Usage;
+      /** when the reply ended, Unix ms (core 0.3.8) */
+      ended_at?: number;
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;

@@ -818,6 +818,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
         // ids here if a recording with several conversations reads warm after `-c`
         let last = last_call_in(&r, &p, None);
         s.replaying = true;
+        s.replay_base = recording_start(&p);
         for (t, e) in r.events() {
             s.apply(e, *t);
             live.heard_before(e); // a chat's answers from the agent that its next message carries
@@ -859,6 +860,11 @@ fn save_reasoning_as_text(file: &std::path::Path, value: &serde_json::Value) -> 
 /// process's, not a conversation's: what came after (plan readings, chat answers, a later conversation after /new, the
 /// resume's own notice) was written 30-250 minutes later in real ones, and the file's time read a cold cache as warm. A
 /// subagent's calls and a router chat answer's are not the conversation's cache.
+/// When a recording's process started, Unix ms: the seconds its file name begins with ("1796813512-tazuna-38061.jsonl").
+fn recording_start(path: &std::path::Path) -> Option<f64> {
+    Some(path.file_name()?.to_str()?.split('-').next()?.parse::<f64>().ok()? * 1000.0)
+}
+
 fn last_call_in(r: &Replay, path: &std::path::Path, ids: Option<&[String]>) -> Option<f64> {
     let main_start = |e: &serde_json::Value| e["type"] == "stream_event" && e["event"]["type"] == "message_start" && !e["parent_tool_use_id"].is_string() && e["tazuna_chat"] != true;
     let events = r.events();
@@ -868,7 +874,7 @@ fn last_call_in(r: &Replay, path: &std::path::Path, ids: Option<&[String]>) -> O
     };
     let last = parts.iter().flatten().rev().find(|(_, e)| main_start(e))?;
     let i = events.iter().position(|x| std::ptr::eq(x, *last))?;
-    r.walls[i].or_else(|| Some(path.file_name()?.to_str()?.split('-').next()?.parse::<f64>().ok()? * 1000.0 + last.0))
+    r.walls[i].or_else(|| Some(recording_start(path)? + last.0))
 }
 
 /// What the terminal says as tazuna ends: how to come back to the conversation, for the first of `ids` (the session's,
@@ -4170,6 +4176,7 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
         for p in &e.recordings {
             if let Ok(r) = Replay::load(p, true) {
                 last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
+                s.replay_base = recording_start(p);
                 for part in conversation(r.events(), &e.ids) {
                     for (t, ev) in &part {
                         s.apply(ev, *t);

@@ -16,6 +16,19 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.8 (2026-12-09): reasoning in think tags streams as thinking, and each reply says when it ended
+
+The desktop app 0.3.9 carries this core. Nothing changes in what runs, what is spent or what is sent.
+
+- **Reasoning a reply writes inside `<think>…</think>` shows as a thinking row while it streams.** Gemini 4 Neon on a
+  Devin sign-in sometimes puts its steps in its text that way; the engine moved them to the reasoning only once the call
+  ended, and the window kept what had streamed, tags and all. From `<think>` on the words go to a live thinking row (a tag
+  split across chunks too), and the reasoning after the call fills the same row.
+- **Each reply's receipt says when it ended** ("12:59pm", "Dec 8, 12:59pm" on another day; the full time on hover). A
+  conversation opened again keeps its replies' own times, from its recordings.
+
+No prompt, tool or routing change: no token metric moves.
+
 ## 0.3.7 (2026-12-09): a chat that stops on its next step again carries on again
 
 The desktop app 0.3.8 carries this core.

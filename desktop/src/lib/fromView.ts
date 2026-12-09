@@ -294,7 +294,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       const mine = pending.splice(0, n).map(({ block: _, ...c }) => c), unknown = mine.filter((c) => c.cost == null).length;
       // a turn that compacted the conversation: all it did (a /compact: no words, no steps), or beside its work
       const worked = current().prose.length > 0 || (current().tools ?? []).some((t) => t.kind !== "thinking");
-      current().meta = { cost: b.run_cost === undefined ? b.cost : b.run_cost, tokens: total, in: read, cached: u.cache_read, out: u.output, cachedPct: read ? pct1(u.cache_read, read) : undefined, secs: b.secs,
+      current().meta = { cost: b.run_cost === undefined ? b.cost : b.run_cost, tokens: total, in: read, cached: u.cache_read, out: u.output, cachedPct: read ? pct1(u.cache_read, read) : undefined, secs: b.secs, endedAt: b.ended_at,
         calls: mine.length ? mine : undefined,
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false

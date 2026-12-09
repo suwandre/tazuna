@@ -190,6 +190,8 @@ pub struct Summary {
     pub changes: Vec<FileChange>,
     /// It compacted the conversation (claude's /compact or its own mid-turn, the own loop's): some or all of its cost went there.
     pub compaction: bool,
+    /// When it ended, Unix ms (None: not known, a recording without its start in its name).
+    pub ended_at: Option<f64>,
 }
 
 /// How one run was paid, fixed when it ended: a receipt under an answer says this, not what the conversation's model of
@@ -457,6 +459,8 @@ pub struct Session {
     /// A conversation is being read back from its recordings (main.rs restart_session): its subagents' transcripts are read
     /// when the window shows one (`read_sub`), not all of them before the first view.
     pub replaying: bool,
+    /// The recording being read back started at this Unix ms (its file name), so its replies keep their own end times.
+    pub replay_base: Option<f64>,
     call_est: f64,
     /// The call in flight's input as its message_start says it (Claude's does; the own loop's says nothing): its live numbers.
     call_in: Option<Usage>,
@@ -469,6 +473,8 @@ pub struct Session {
     /// it is left out, as the estimates count the same thinking (129 of 1,011 recorded calls counted both).
     call_think_text: f64,
     call_thought: bool,
+    /// The live text opened `<think>`: its words go to a thinking row until `</think>` (`think_tags`).
+    tag_think: bool,
     /// A router chat answer's call while it streams beside the agent's (`Flight`).
     chat_call: Flight,
     /// How many pieces the call in flight has streamed (a speed needs a few, not one handed over at the end).
@@ -631,6 +637,7 @@ impl Session {
             sub_events: Default::default(),
             subs: vec![],
             replaying: false,
+            replay_base: None,
             waiting_note: None,
             check_at: None,
             compacting: None,
@@ -642,6 +649,7 @@ impl Session {
             retry_from: None,
             call_think_text: 0.0,
             call_thought: false,
+            tag_think: false,
             chat_call: Flight::default(),
             call_deltas: 0,
             call_thinking: vec![],
@@ -856,6 +864,9 @@ impl Session {
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
+                if let Some(t) = d.ended_at {
+                    v["ended_at"] = json!(t.round() as u64);
+                }
                 if d.routed_chat {
                     v["routed_chat"] = json!(true);
                 }
@@ -1044,7 +1055,7 @@ impl Session {
         let n = |k: &str| u[k].as_u64().unwrap_or(0);
         self.call_in = u["input_tokens"].is_u64().then(|| Usage { input: n("input_tokens"), cache_write: n("cache_creation_input_tokens"), cache_read: n("cache_read_input_tokens"), output: 0 });
         self.set_epoch(self.now_ms);
-        (self.retry_from, self.call_think_text, self.call_thought) = (None, 0.0, false);
+        (self.retry_from, self.call_think_text, self.call_thought, self.tag_think) = (None, 0.0, false, false);
     }
 
     pub fn call_time(&self, row: usize) -> Option<&CallTime> {
@@ -1143,7 +1154,9 @@ impl Session {
         let changes = self.run_changes();
         // a router chat's own answer compacted nothing of the agent's
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes, compaction }));
+        // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
+        let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes, compaction, ended_at }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1342,6 +1355,35 @@ impl Session {
         let tokens = (thought.chars().count() / 4) as u64;
         self.blocks[i] = Block::Thinking { tokens, live: false, exact: false, text: thought };
         self.call_thinking.push(i);
+        let answer = Block::Text { text: rest, live: true };
+        if i + 1 == self.blocks.len() {
+            self.push(answer);
+        } else {
+            self.blocks.insert(i + 1, answer);
+        }
+    }
+
+    /// Reasoning a reply writes into its text, `<think>…</think>` first (Gemini 4 Neon on a Devin sign-in, 2026-12-09: the
+    /// tags and the steps stood in the answer, since the engine moves them to the reasoning only once the call ends). From
+    /// `<think>` on the words go to a live thinking row; at `</think>` it ends and the rest is the answer.
+    fn think_tags(&mut self) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        if !self.tag_think {
+            let Some(i) = self.blocks.iter().rposition(|b| matches!(b, Block::Text { live: true, .. })) else { return };
+            let Block::Text { text, .. } = &self.blocks[i] else { return };
+            let Some(rest) = text.trim_start().strip_prefix(OPEN) else { return };
+            let rest = rest.to_string();
+            self.blocks[i] = Block::Thinking { tokens: (rest.chars().count() / 4) as u64, live: true, exact: false, text: rest };
+            self.call_thinking.push(i);
+            self.tag_think = true;
+        }
+        let Some(i) = self.blocks.iter().rposition(|b| matches!(b, Block::Thinking { live: true, .. })) else { return };
+        let Block::Thinking { text, .. } = &self.blocks[i] else { return };
+        let Some(at) = text.find(CLOSE) else { return };
+        let (thought, rest) = (text[..at].trim().to_string(), text[at + CLOSE.len()..].trim_start().to_string());
+        self.blocks[i] = Block::Thinking { tokens: (thought.chars().count() / 4) as u64, live: false, exact: false, text: thought };
+        self.tag_think = false;
         let answer = Block::Text { text: rest, live: true };
         if i + 1 == self.blocks.len() {
             self.push(answer);
@@ -2181,10 +2223,16 @@ impl Session {
                     let t = d["thinking"].as_str().map_or(0, str::len) as f64 / 4.0;
                     (self.call_est, self.call_think_text) = (self.call_est + t, self.call_think_text + t);
                 }
-                if let (Some("text_delta"), Some(Block::Text { text, .. })) = (d["type"].as_str(), self.live_block()) {
+                if d["type"] == "text_delta" && self.tag_think
+                    && let Some(Block::Thinking { text, tokens, .. }) = self.live_block()
+                {
+                    text.push_str(d["text"].as_str().unwrap_or_default());
+                    *tokens = (text.chars().count() / 4) as u64;
+                } else if let (Some("text_delta"), Some(Block::Text { text, .. })) = (d["type"].as_str(), self.live_block()) {
                     text.push_str(d["text"].as_str().unwrap_or_default());
                 }
                 if d["type"] == "text_delta" && self.own_loop(false) {
+                    self.think_tags();
                     self.orphan_think();
                 }
                 // the own loop's reasoning as it streams (a local model's, DeepSeek's): its row takes the words and counts
@@ -2928,6 +2976,50 @@ mod tests {
         c.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})), 1.0);
         c.apply(&think("Summarising."), 2.0);
         assert_eq!(rows(&c), [(String::new(), 0, true)]);
+    }
+
+    /// Each reply's receipt says when it ended: the wall clock as it ends, or, read back, its recording's start plus its time.
+    #[test]
+    fn a_reply_keeps_when_it_ended() {
+        let ended = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().rfind(|b| b["kind"] == "done").map(|b| b["ended_at"].clone());
+        let result = json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.0, "num_turns": 1});
+        let mut live = Session::new("", "high");
+        live.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        live.apply(&result, 5_000.0);
+        let at = ended(&live).unwrap().as_f64().unwrap();
+        assert!((at - wall_ms()).abs() < 5_000.0, "{at}");
+        let mut read = Session::new("", "high");
+        (read.replaying, read.replay_base) = (true, Some(1_796_000_000_000.0));
+        read.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        read.apply(&result, 5_000.0);
+        read.replaying = false;
+        assert_eq!(ended(&read), Some(json!(1_796_000_005_000u64)));
+    }
+
+    #[test]
+    fn reasoning_written_in_think_tags_streams_as_a_thinking_row() {
+        // Gemini 4 Neon on a Devin sign-in (2026-12-09): the reply's text opens with <think>, its steps, </think>, then the
+        // answer; the tag may come split across deltas. The reasoning event after the call is the same row, once.
+        let mut s = Session::new("", "high");
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let say = |t: &str| ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}));
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "gemini-4-neon-xhigh"}), 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "open it"}), 0.0);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 1.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 2.0);
+        s.apply(&say("<thi"), 3.0);
+        s.apply(&say("nk>**Fulfilling User Request**\n\nI'm ready to open it."), 4.0);
+        let rows = |s: &Session| s.blocks.iter().filter_map(|b| match b {
+            Block::Thinking { text, live, .. } => Some(format!("thinking({live}) {text}")),
+            Block::Text { text, .. } if !text.is_empty() => Some(text.clone()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(rows(&s), ["thinking(true) **Fulfilling User Request**\n\nI'm ready to open it."], "no tag on screen while it thinks");
+        s.apply(&say("\n\n</think>\n\nOpened it"), 5.0);
+        s.apply(&say(" in your browser."), 6.0);
+        s.apply(&ev(json!({"type": "content_block_stop"})), 7.0);
+        s.apply(&json!({"type": "reasoning", "text": "**Fulfilling User Request**\n\nI'm ready to open it.\n\n"}), 8.0);
+        assert_eq!(rows(&s), ["thinking(false) **Fulfilling User Request**\n\nI'm ready to open it.\n\n", "Opened it in your browser."]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ import { FindBar } from "./FindBar";
 import { attachments, generated, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
+import { timeName } from "../lib/usage";
 import { quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
@@ -650,6 +651,8 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           {/* (nothing cached, a conversation's first call: no "(0% cached)") */}
           {a.in ? <><Sep /><span>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</span><Sep /><span>{tok(a.out ?? 0)} out</span></> : null}
           <Sep />{dur(a.secs)}
+          {/* when it ended, on the app's one clock, its date where not today (the user, 2026-12-09) */}
+          {a.endedAt != null && <><Sep /><time dateTime={new Date(a.endedAt).toISOString()} title={new Date(a.endedAt).toLocaleString()}>{timeName(a.endedAt / 1000)}</time></>}
           {/* compacted by itself mid-turn: part of the cost went there */}
           {a.compaction === "also" && <><Sep />includes compacting</>}
         </button>
