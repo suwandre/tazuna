@@ -66,6 +66,11 @@ const FIELDS_RULE: &str = " Keep existing types and their fields too, exported o
 /// 61 tokens (a Qwen tokenizer), 297 characters.
 const SITES_RULE: &str = " Before your first edit, list in that plan every place in the package and its sibling packages that handles the same case (grep the whole repository, filtering no package out) and every case the request implies (nesting, each backend, command or format it names, error paths); then cover them all.";
 
+/// Experiment (TAZUNA_KEEP_TESTS, 2026-12-08, for an A/B): DeepSeek runs changed what existing tests check to fit their
+/// change, in 4 of 6 runs on k6-run-once and hugo-template-return (round fh: a default-options JSON test given the new
+/// field, an issue's regression test rewritten to keep its old assertion); GPT-6.1 Sol did it on caddy-retry (2026-10-28).
+const KEEP_TESTS_RULE: &str = "\n- Do not change what an existing test checks (its inputs, expected output or assertions) to make it pass, unless the request asks for that change in behavior: when one fails, fix your code.";
+
 /// The own loop's API and plan rules, each with its experiment when switched on; off, the bytes are as before. `kept`: the
 /// model's reasoning goes back and reaches it (`PLAN_RULE_KEPT`).
 fn own_rules(api_scope: bool, fields: bool, sites: bool, kept: bool) -> String {
@@ -2855,6 +2860,9 @@ impl Live {
             let mut prompt = self.mid_prompt().replace("Use Grep/Glob to search.", search);
             let on = |k: &str| std::env::var_os(k).is_some();
             prompt.push_str(&own_rules(on("TAZUNA_API_SCOPE"), on("TAZUNA_FIELDS_RULE"), on("TAZUNA_SITES_RULE"), crate::engine::reasoning_reaches_model(&url, &self.model)));
+            if on("TAZUNA_KEEP_TESTS") {
+                prompt.push_str(KEEP_TESTS_RULE);
+            }
             // experiment (TAZUNA_OWN_TEST_FOCUS): covering tests while working, and the changed packages' suites once by the
             // model before it finishes. The own loop's test runs still took 17-38 min of a hugo run (2026-11-11); the
             // rule below, which leaves the wider run to verify, ran faster and lost 0.83 judge (v1127)
@@ -3847,7 +3855,7 @@ mod tests {
         assert!(kept("https://api.mistral.ai/v1", "mistral-small-2603") && kept("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017"));
         assert!(kept("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", "qwen4-max"), "Qwen Cloud's field reaches the model");
         assert!(!kept("https://api.deepseek.com/v1", "deepseek-chat") && !kept("https://subrouter.ai/v1", "deepseek-v4.1-flash-1017") && !kept("https://api.mistral.ai.evil.test/v1", "m"));
-        assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320, "short: sent on every call");
+        assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320 && KEEP_TESTS_RULE.len() < 220, "short: sent on every call");
     }
 
     #[test]

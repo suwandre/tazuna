@@ -311,6 +311,18 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-09: an existing-tests rule (TAZUNA_KEEP_TESTS: "do not change what an existing test checks to make it pass")
+  is not kept. Round fh had tazuna edit existing tests to fit its change in 4 of 6 DeepSeek runs on k6 and
+  hugo-template-return. A/B, 6 tasks x 2 on the Qwen plan: judge 5.96 vs 5.62 (noise), its tests score 3.29 vs 3.75,
+  hidden 35/48 vs 38/48; the edits fell from 5 runs to 3 but one run still rewrote a regression test, another left the
+  failing test instead of its cause. The cause is the design (a CLI-only flag in public options, a change that breaks
+  existing syntax), the test edit its symptom. The switch stays, off.
+- 2026-12-08: tazuna vs Microsoft Freehand (freehand-ai 0.1.3, one bash tool, ~200-word prompt), both on DeepSeek V4.1
+  Flash (Qwen plan, 6 tasks x 3): hidden 61/72 vs 57/72, judge 6.31 vs 5.83 (noise), tazuna ~1.7x faster with ~40% less
+  input. Freehand led on hugo (6.00 vs 5.08) by cleaner designs and on k6; tazuna on prometheus and terraform. On GPT-6
+  Luna (ChatGPT Go, 4 tasks x 1, stopped at the plan's limit) level: 16/20 each, judge 5.00 vs 5.25. The Mac jail was
+  found open (other tasks' module caches, Freehand's shared sessions, TMPDIR spill folders, bench-homes logs): 4 runs
+  were rerun after run.py closed all of bench-homes but the run's own HOME.
 - 2026-12-08: design review 20 (out/review-20) applied at the user's go-ahead in 0.3.1, with its before/after page. No
   middle dot as a separator in any text tazuna shows, the window's or the terminal's (the user: "AI slop"): words, a
   comma, or the window's thin rule. The window and the model picker are done; the terminal's (about 200 lines in src/ui
