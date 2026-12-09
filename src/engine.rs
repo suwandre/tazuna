@@ -4187,7 +4187,11 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     if let Some(n) = crate::models::listed_window(m) {
         let _ = LISTED_WINDOW.set(n);
     }
-    let (p, openai) = parse_price(m).map_err(|_| missing_price(url, model))?;
+    // a plan's list names no price: the plan pays, as for a sign-in (connect_sign_in), and the cap counts nothing
+    let (p, openai) = match parse_price(m) {
+        Err(_) if crate::models::plan_pays_at(url) => ((0.0, 0.0, 0.0), false),
+        r => r.map_err(|_| missing_price(url, model))?,
+    };
     Ok((p, api(openai)))
 }
 

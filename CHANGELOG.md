@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.3.6 (2026-12-09): no middle dots, and a plan's models run without a price
+
+Nothing changes in what runs, what is spent or what is sent.
+
+- **No middle dot as a separator in anything tazuna says.** The terminal, the CLI, the core's notices and the model
+  picker's labels now use words, commas and parentheses ("HTTP 429: busy, trying again in 8s", "deepseek-v4.1-flash-1017
+  (fast)", "Claude subscription", "SubRouter, 3 providers"); key hints are spaced ("↑↓ move   enter uses it   esc
+  closes"). The desktop app did this in 0.3.1. Conversations recorded before still read: the parsers take both forms.
+- **A plan's models run headless without `--price`.** Qwen Cloud's Token Plan lists its models with no price, and a
+  `--run` on it stopped at once ("lists … without a price, which the spend cap needs"). Where every provider tazuna
+  knows at an address is a plan, the plan pays: price 0, as for a sign-in, and the cap counts nothing.
+
+No prompt, tool or routing change: no token metric moves.
+
 ## 0.3.5 (2026-12-08): a chat that stops on its next step carries on
 
 The desktop app 0.3.5 carries this core.

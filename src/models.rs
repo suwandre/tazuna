@@ -1560,6 +1560,15 @@ pub fn login_of(c: &Choice) -> Option<&'static Login> {
 
 /// The provider whose API and key these are: by URL and key variable (MiniMax Plan and MiniMax share a URL, Fire Pass and
 /// Fireworks), else by URL alone.
+/// Whether the plan pays at `url`: every provider tazuna knows there is a plan (Qwen Cloud's Token Plan). Its model list
+/// names no prices, and a headless run on it was refused for the spend cap's sake until 0.3.6 (the bench passed
+/// `--price 0,0,0`).
+pub fn plan_pays_at(url: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    let mut at = LOGINS.iter().filter(|l| l.url == url).peekable();
+    at.peek().is_some() && at.all(|l| l.plan)
+}
+
 fn login_at(url: &str, var: &str) -> Option<&'static Login> {
     let url = url.trim_end_matches('/');
     LOGINS.iter().find(|l| l.url == url && l.vars.contains(&var)).or_else(|| LOGINS.iter().find(|l| l.url == url))
@@ -2461,6 +2470,15 @@ pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plan's address runs with no price listed (the plan pays); an address that is not all plans, or unknown, does not.
+    #[test]
+    fn the_plan_pays_where_every_provider_there_is_a_plan() {
+        assert!(plan_pays_at("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/"));
+        let paid = LOGINS.iter().find(|l| !l.plan).unwrap();
+        assert!(!plan_pays_at(paid.url), "{}", paid.url);
+        assert!(!plan_pays_at("https://example.invalid/v1"));
+    }
 
     /// A second variable that is always set, standing in for a key beside PATH: HOME on Unix, USERPROFILE on Windows, which
     /// has no HOME on GitHub's runners (the tests that used HOME failed there, 2026-11-08).
