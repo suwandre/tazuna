@@ -3641,7 +3641,7 @@ fn retry(why: &str, wait: Duration) {
     eprintln!("model call failed ({why}); retrying in {secs}s");
     if to_ui() {
         let why: String = why.chars().take(200).collect();
-        emit(&json!({"type": "system", "subtype": "call_retry", "message": format!("{why} · trying again in {secs}s")}));
+        emit(&json!({"type": "system", "subtype": "call_retry", "message": format!("{why}, trying again in {secs}s")}));
     }
     pause(wait);
 }

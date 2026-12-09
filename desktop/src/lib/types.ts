@@ -76,8 +76,8 @@ export const pct = (part: number, whole: number) => (part >= whole ? 100 : Math.
  * for anything from 98.5 to 99.9): "99.8%", only all of it "100%", never rounded up to it ("99.9%" at most short of all). */
 export const pct1 = (part: number, whole: number) => (part >= whole ? 100 : Math.min(99.9, Math.round((1000 * part) / whole) / 10));
 /** A share as written: always one decimal ("86.0", beside "85.3" a bare "86" read as never changed), only none and all whole ("0", "100"). */
-/** A text from the core or claude with its " · " joins as commas ("Claude · subscription" is "Claude, subscription"): the
- * terminal's way, not the window's (the user, 2026-11-27: middle dots read as AI slop). A part that ends a sentence starts
+/** A text from claude, or from the core before 0.3.7 (a recording), with its " · " joins as commas ("Claude · subscription"
+ * is "Claude, subscription"; the core says it without them since): the terminal's way, not the window's (the user, 2026-11-27: middle dots read as AI slop). A part that ends a sentence starts
  * the next one: "risk. On your plan", never "risk., on your plan" (core ui commas, the user, 2026-12-01). */
 export const unDot = (s: string) => s.replace(/([.!?]?)\s+·\s+(.?)/g, (_, end: string, next: string) => (end ? `${end} ${next.toUpperCase()}` : `, ${next}`));
 export const pctText = (n: number) => (n <= 0 ? "0" : n >= 100 ? "100" : n.toFixed(1));
@@ -220,7 +220,7 @@ export function matchesWords(typed: string, shown: string): boolean {
   return typed.toLowerCase().split(/\s+/).filter(Boolean).every((w) => both.includes(w));
 }
 export function demoSearch() {
-  const row = `${modelLabel("deepseek-v4.1-flash-1017")} deepseek-v4.1-flash-1017 deepseek-v4.1-flash-1017 SubRouter · kriora SubRouter`;
+  const row = `${modelLabel("deepseek-v4.1-flash-1017")} deepseek-v4.1-flash-1017 deepseek-v4.1-flash-1017 SubRouter (kriora) SubRouter`;
   const yes = ["", "deepseek v4.1", "DeepSeek V4.1", "deepseek-v4.1", "flash deepseek", "v4.1 1017", "  v4.1   flash ", "subrouter flash"], no = ["deepseek v4.2", "pro deepseek", "openrouter"];
   const bad = [...yes.filter((q) => !matchesWords(q, row)), ...no.filter((q) => matchesWords(q, row)).map((q) => `${q} (matched)`)];
   if (bad.length) throw new Error(`search: ${bad.join(", ")}`);

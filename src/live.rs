@@ -1418,7 +1418,7 @@ impl Live {
         // an id that ends in its level (OmniRoute's agy/gemini-4-argon-high) is said without it: "… argon at high"
         let shown = model.strip_suffix(&format!("-{effort}")).unwrap_or(&model).to_string();
         // a model without effort levels runs at none (its effort is empty)
-        let level = if effort.is_empty() { String::new() } else { format!(" · {effort}") };
+        let level = if effort.is_empty() { String::new() } else { format!(" ({effort})") };
         let short = crate::ui::model_short(&shown);
         let text = if goes_on {
             format!("model: {short}{level} from here on (the conversation goes on; its cache is rebuilt once)")
@@ -2070,7 +2070,7 @@ impl Live {
         // its subagents went too (the Session's list says so, `poll` sends it on)
         let end = self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()}));
         self.outbox.push(end);
-        self.record(json!({"type": "harness_notice", "text": format!("{why} · send a message to continue"), "error": false}))
+        self.record(json!({"type": "harness_notice", "text": format!("{why}, send a message to continue"), "error": false}))
     }
 
     /// Events that arrived since the last call, timestamped and recorded.
@@ -2394,7 +2394,7 @@ impl Live {
                         Some(why) => why.to_string(),
                         None => format!("{} exited ({}){}", if self.provider.is_some() { "the model's process" } else { "claude" },
                             code.map_or("signal".into(), |c| format!("code {c}")),
-                            if tail.is_empty() { String::new() } else { format!(": {}", tail.join(" · ")) }),
+                            if tail.is_empty() { String::new() } else { format!(": {}", tail.join("; ")) }),
                     };
                     out.push(self.record(json!({"type": "harness_notice", "text": text, "error": code != Some(0)})));
                 }
@@ -4744,7 +4744,7 @@ mod tests {
             live.heard_before(&e);
         }
         let (_, e) = live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
-        assert_eq!(e["text"], "model: Opus 5.5 · high: the conversation continues on Opus 5.5");
+        assert_eq!(e["text"], "model: Opus 5.5 (high): the conversation continues on Opus 5.5");
         live.send("and a limerick?").unwrap();
         stub::started(&dir);
         assert!(stub::sent(&dir, "Earlier in this chat you were asked: what is a haiku?\nYou answered: A short poem."));

@@ -121,7 +121,7 @@ pub(super) fn choices(l: &super::Login, list: &Value, md: &str, file: &Value, tr
         let price = rates(list, id, m).map(|(i, o, c)| (i, o, Some(c)));
         let mut row = super::login_row(l, id, price, efforts, file, trusted);
         if !list["tiered_pricing"][id].is_null() && !row.price.is_empty() {
-            row.note.push_str(" · priced at its base context tier: long prompts cost more");
+            row.note = crate::ui::said_together([row.note.as_str(), "priced at its base context tier: long prompts cost more"]);
         }
         row
     }).collect()

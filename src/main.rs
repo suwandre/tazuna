@@ -1446,7 +1446,7 @@ fn kept_keys(live: &live::Live) -> String {
     keys.extend(live.provider.as_ref().map(|p| p.1.clone()).filter(|k| !k.is_empty() && !keys.contains(k) && models::sign_in_of(k).is_none()));
     // sign-ins: their tokens never enter an environment; what is stored, by name
     let stored = oauth::stored();
-    let signed = if stored.is_empty() { String::new() } else { format!(" · signed in: {}", stored.join(", ")) };
+    let signed = if stored.is_empty() { String::new() } else { format!("; signed in: {}", stored.join(", ")) };
     if keys.is_empty() {
         return format!("the agent's commands see every key (TAZUNA_KEEP_KEYS){signed}");
     }
@@ -2558,11 +2558,11 @@ fn app_server(a: &Args) -> Result<()> {
                             let text = match (cmd["policy"].as_str(), cmd["confirm"] == true) {
                                 (Some("trusted"), _) => {
                                     live.data_any = false;
-                                    "data: trusted · only providers on the trusted list may see the code".to_string()
+                                    "data: trusted, only providers on the trusted list may see the code".to_string()
                                 }
                                 (Some("any"), true) => {
                                     live.data_any = true;
-                                    "data: any · for this session the model picker may use providers off the trusted list".to_string()
+                                    "data: any, for this session the model picker may use providers off the trusted list".to_string()
                                 }
                                 _ => "data: trusted, or any with confirm".to_string(),
                             };
@@ -3003,7 +3003,7 @@ fn agent_session(s: &Session, t: &live::BgTask, terminal: bool) -> Session {
     let mut a = Session::new("", "");
     let what = if t.agent.is_empty() { "agent".to_string() } else { format!("{} agent", t.agent) };
     if terminal {
-        a.apply(&json!({"type": "harness_info", "text": format!("{what} · {} · esc back to the list", t.description)}), 0.0);
+        a.apply(&json!({"type": "harness_info", "text": format!("{what}: {}, esc back to the list", t.description)}), 0.0);
     }
     let (mut last, mut start) = (0.0, None);
     let file = sub_file(s, t);
@@ -3384,7 +3384,7 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
         // auto asks only about a destructive command: say which rule it met. Once only: "a" approved a force push for the
         // whole session, defeating auto's guard (design review 13); the window hides Always for it (`once` in its asking)
         match r["risky"].as_str() {
-            Some(why) => format!("once only · auto asks: {}", session::shown(why, 120)),
+            Some(why) => format!("once only, auto asks: {}", session::shown(why, 120)),
             None => format!("always = {}", if matches!(tool.as_str(), "Bash" | "bash" | "PowerShell") { "this command" } else { "this tool" }),
         }
     };
@@ -3525,7 +3525,7 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
         _ => ui::plain(&ui::tool_summary(t, s)),
     })).collect();
     ui::ListPanel {
-        title: format!("{name} ×{} · {} in all · {} a call · longest {}", calls.len(), ui::tenths(total), ui::tenths(total / secs.len().max(1) as f64), ui::tenths(longest)),
+        title: format!("{name} ×{}   {} in all   {} a call   longest {}", calls.len(), ui::tenths(total), ui::tenths(total / secs.len().max(1) as f64), ui::tenths(longest)),
         head: format!("{:>3}  {:>7}     what", "#", "took"),
         rows,
         scroll: 0,
@@ -3540,7 +3540,7 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
 
 /// Every model call (a click on the tokens panel): what it sent and read from cache, what it wrote, its first token
 /// and its speed.
-const ACCOUNTS: &str = "usage · your accounts";
+const ACCOUNTS: &str = "usage   your accounts";
 
 /// A command's answer as a panel of rows (/keys, /mcp): a heading per part, rows in columns, nothing cut.
 fn info_panel(title: &str, rows: Vec<(String, ui::Tone)>) -> ui::ListPanel {
@@ -3625,7 +3625,7 @@ fn changelog_panel(entries: &[serde_json::Value]) -> ui::ListPanel {
     let rows: Vec<(String, ui::Tone)> = entries.iter().map(|e| (format!("{:<9}{}", e["version"].as_str().unwrap_or_default(), e["title"].as_str().unwrap_or_default()), ui::Tone::Plain)).collect();
     let details = entries.iter().map(|e| e["notes"].as_str().filter(|n| !n.is_empty()).map(String::from)).collect();
     ui::ListPanel {
-        title: format!("changelog · tazuna {} · click a version for its notes", env!("CARGO_PKG_VERSION")),
+        title: format!("changelog   tazuna {}   click a version for its notes", env!("CARGO_PKG_VERSION")),
         head: String::new(),
         links: vec![None; rows.len()],
         rows,
@@ -3647,7 +3647,7 @@ fn model_calls(s: &Session) -> ui::ListPanel {
         (format!("{:>4}  {:>8}  {:>8}  {:>7}  {:>6}  {:>6}  {:>6}", i + 1, ui::human(u.input + u.cache_write), ui::human(u.cache_read), ui::human(u.output), first, rate, e2e), ui::Tone::Plain)
     }).collect();
     ui::ListPanel {
-        title: format!("model calls · {}", s.turn_usage.len()),
+        title: format!("model calls   {}", s.turn_usage.len()),
         // "new in": what the call added (written into the cache, or sent uncached); one column, it was twice (new in
         // and cache writes showed the same numbers on Claude)
         head: format!("{:>4}  {:>8}  {:>8}  {:>7}  {:>6}  {:>6}  {:>6}", "#", "new in", "cached", "out", "first", "t/s", "e2e"),
@@ -4646,7 +4646,7 @@ fn run_live(
                     let on = e["ok"] == true && live.connectors && live.idle();
                     let hint = match (e["ok"] == true, live.connectors) {
                         (false, _) => "",
-                        (true, false) => " · /mcp on to use it",
+                        (true, false) => " (/mcp on to use it)",
                         (true, true) if on => "",
                         (true, true) => " (joins after this run: /mcp on)",
                     };
@@ -5594,7 +5594,7 @@ fn run_live(
                             apply_mode(live, &mut s, m);
                         }
                         None => {
-                            let msg = format!("mode: {} · /mode auto (asks only before destructive commands), full (never asks), ask, edits, review or plan", s.mode);
+                            let msg = format!("mode: {}, /mode auto (asks only before destructive commands), full (never asks), ask, edits, review or plan", s.mode);
                             s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
                         }
                     }
@@ -5692,7 +5692,7 @@ fn run_live(
                         "off" => route_on = false,
                         _ => {}
                     }
-                    s.apply(&json!({"type": "harness_info", "text": format!("route: {} · general questions inside a project are answered as a chat when on (/route on, /route off; /agent TEXT always goes to the agent)", if route_on { "on" } else { "off" })}), at);
+                    s.apply(&json!({"type": "harness_info", "text": format!("route: {}, general questions inside a project are answered as a chat when on (/route on, /route off; /agent TEXT always goes to the agent)", if route_on { "on" } else { "off" })}), at);
                     continue;
                 }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of
@@ -5701,17 +5701,17 @@ fn run_live(
                     let (cmd, arg) = text.split_once(' ').map_or((text.as_str(), ""), |(c, a)| (c, a.trim()));
                     let at = live.elapsed_ms();
                     let text = match (cmd, arg) {
-                        ("/explorer", "") => Err(format!("explorer: {} · /explorer on (haiku), off, or a model", live.explorer.as_deref().unwrap_or("off"))),
+                        ("/explorer", "") => Err(format!("explorer: {}, /explorer on (haiku), off, or a model", live.explorer.as_deref().unwrap_or("off"))),
                         ("/explorer", "off") => { live.explorer = None; Ok("explorer off: the main model does its own searching".to_string()) }
                         ("/explorer", m) => {
                             let m = if m == "on" { "haiku" } else { m };
                             live.explorer = Some(m.to_string());
                             Ok(format!("explorer on: broad searches go to a {m} subagent (repo profile on claude)"))
                         }
-                        ("/verify", "") => Err(format!("verify: {} · /verify on, off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" })),
+                        ("/verify", "") => Err(format!("verify: {}, /verify on or off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" })),
                         ("/verify", "off") => { live.verify = verify::Mode::Off; Ok("verify off: tazuna no longer runs the tests after a change".to_string()) }
                         ("/verify", "on") => { live.verify = verify::Mode::Auto; Ok("verify on: tazuna runs the changed packages' tests after a change and sends back failures".to_string()) }
-                        ("/review", "") => Err(format!("review: self-review {}, reviewer {} · /review on, off, or a reviewer model",
+                        ("/review", "") => Err(format!("review: self-review {}, reviewer {}; /review on, off, or a reviewer model",
                             if live.self_review { "on" } else { "off" }, live.review_model.as_ref().map_or("none", |r| r.0.as_str()))),
                         ("/review", "off") => { live.self_review = false; live.review_model = None; Ok("review off: no self-review turn, no reviewer".to_string()) }
                         ("/review", "on") => { live.self_review = true; Ok("review on: one self-review turn at the end of each run".to_string()) }
@@ -5733,16 +5733,16 @@ fn run_live(
                     let at = live.elapsed_ms();
                     let info = match text["/data".len()..].trim() {
                         // where else data goes: a hand-off turn's web search (engine.rs `tool_list`) sends its query alone
-                        "" => format!("data: {} · /data trusted (only providers on the trusted list) or /data any · a web search in a turn handed \
-                            to the agent sends its query to Exa (own loop) or Anthropic (Claude) · {}", if live.data_any { "any" } else { "trusted" }, kept_keys(live)),
+                        "" => format!("data: {}, /data trusted (only providers on the trusted list) or /data any; a web search in a turn handed \
+                            to the agent sends its query to Exa (own loop) or Anthropic (Claude); {}", if live.data_any { "any" } else { "trusted" }, kept_keys(live)),
                         "trusted" => {
                             live.data_any = false;
                             let untrusted = live.provider.as_ref().is_some_and(|p| check_data(&p.0, false).is_err());
-                            format!("data: trusted · only providers on the trusted list may see the code{}", if untrusted { ". The model in use is not on it: nothing is sent until you switch with /model" } else { "" })
+                            format!("data: trusted, only providers on the trusted list may see the code{}", if untrusted { ". The model in use is not on it: nothing is sent until you switch with /model" } else { "" })
                         }
                         "any" => "/data any lets the code go to providers off the trusted list, which may store it or train on it. \
                             For a work repo that may not be allowed. Type /data any confirm to allow it for this session.".to_string(),
-                        "any confirm" => { live.data_any = true; "data: any · for this session /model may pick providers off the trusted list".to_string() }
+                        "any confirm" => { live.data_any = true; "data: any, for this session /model may pick providers off the trusted list".to_string() }
                         other => format!("/data {other}: trusted or any"),
                     };
                     s.apply(&json!({"type": "harness_info", "text": info}), at);
@@ -5781,7 +5781,7 @@ fn run_live(
                     }
                     live.review_model = get("--review-model").map(|m| (m, "medium".into()));
                     done.push(match &live.review_model { Some(r) => format!("reviewer {}", r.0), None => "no reviewer".into() });
-                    s.apply(&json!({"type": "harness_info", "text": format!("preset {name}: {}", done.join(" · "))}), at);
+                    s.apply(&json!({"type": "harness_info", "text": format!("preset {name}: {}", done.join(", "))}), at);
                     continue;
                 }
                 // /profile NAME (repo, repo-lean, lean, chat) and /chat (a plain chat, or back to the profile before it): as
@@ -5805,7 +5805,7 @@ fn run_live(
                         }
                     };
                     let Some(p) = want else {
-                        s.apply(&json!({"type": "harness_info", "text": format!("profile: {} · /profile repo | repo-lean | lean | chat · /chat for a plain chat and back", live.profile.name())}), at);
+                        s.apply(&json!({"type": "harness_info", "text": format!("profile: {}, /profile repo | repo-lean | lean | chat, /chat for a plain chat and back", live.profile.name())}), at);
                         continue;
                     };
                     // the repo and repo-lean profiles load the repo's settings, hooks and skills, which can run code: the trust
@@ -6745,13 +6745,13 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
         // a checked SubRouter model on the user's own key: its providers are the key's, not the checked ones
         models::State::Ready if c.route.as_ref().is_some_and(|r| r.1 == "SUBROUTER_API_KEY") && !models::key_is_managed() =>
             live.switch(models::resolve(c, &effort), effort, c.route.clone()).map(|(t, e)| {
-                let text = format!("{} · on your own SubRouter key, whose settings choose the providers (tazuna subrouter \
+                let text = format!("{}, on your own SubRouter key, whose settings choose the providers (tazuna subrouter \
                     --apply pins the checked ones on it; --manage makes a key with them)", e["text"].as_str().unwrap_or_default());
                 (t, json!({"type": "harness_switch", "model": e["model"], "effort": e["effort"], "text": text}))
             }),
         models::State::Ready => live.switch(models::resolve(c, &effort), effort, c.route.clone()),
         models::State::Unchecked => live.switch(models::resolve(c, &effort), effort, c.route.clone()).map(|(t, e)| {
-            let text = format!("{} · unchecked route: SubRouter picks the provider, so cache, price and quality are unknown \
+            let text = format!("{}, unchecked route: SubRouter picks the provider, so cache, price and quality are unknown \
                 (bench/routes.py refresh {} checks it)", e["text"].as_str().unwrap_or_default(), c.model);
             (t, json!({"type": "harness_switch", "model": e["model"], "effort": e["effort"], "text": text}))
         }),
@@ -6902,9 +6902,9 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
     let shown = login_shown(&lp.filter);
     ui::LoginPanel {
         filter: lp.filter.clone(),
-        rows: std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed · Claude Code is at claude.com/claude-code" }
-                else if accounts::claude_logged_in() == Some(false) { "not signed in · `claude auth login` in a terminal" }
-                else { "subscription · the claude CLI's own login" }.to_string(), String::new()))
+        rows: std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed: Claude Code is at claude.com/claude-code" }
+                else if accounts::claude_logged_in() == Some(false) { "not signed in: `claude auth login` in a terminal" }
+                else { "subscription (the claude CLI's own login)" }.to_string(), String::new()))
             .chain(models::LOGINS.iter().map(|l| {
                 let src = models::key_source(l.vars);
                 // its host is on the provider's page: the line fits 80 columns beside the longest name
@@ -6912,7 +6912,7 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                     (true, _) if !l.sign_in().is_empty() => "not signed in".to_string(),
                     (true, _) => "not logged in".to_string(),
                     (false, true) => src.to_string(),
-                    (false, false) => format!("{src} · not trusted yet"),
+                    (false, false) => format!("{src}, not trusted yet"),
                 };
                 (l.name.to_string(), state, l.note.to_string())
             }))
@@ -6965,15 +6965,15 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
         // a provider whose terms put the account at risk says so on its row (2026-11-22)
         let note = is.first().and_then(|&i| models::login_of(&cs[i])).map_or("", |l| l.note);
         let why = if ok { String::new() } else { is.first().and_then(|&i| models::why_not(&cs[i])).unwrap_or_default() };
-        (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · "))
+        (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
     }));
     ui::ModelsPanel {
         rows: shown(cs, filter, group.as_deref()).into_iter().map(|i| {
             let c = &models::pinned(&cs[i], prov[i]);
             // All models: each row says whose it is (one model can be on SubRouter and on Mortera)
-            // a label that ends in its provider ("Codestral 2508 · mistral") says it once, as the provider
+            // a label that ends in its provider ("Codestral 2508 (mistral)") says it once, as the provider
             let whose = models::provider_of(c);
-            let label = c.label.rsplit_once(" · ").filter(|(_, last)| last.eq_ignore_ascii_case(&whose)).map_or(c.label.as_str(), |(name, _)| name);
+            let label = models::label_tail(&c.label).filter(|(_, last)| last.eq_ignore_ascii_case(&whose)).map_or(c.label.as_str(), |(name, _)| name);
             let provider = if group.is_none() && whose != "Claude" && whose != "SubRouter" { whose.clone() } else { String::new() };
             ui::ModelRow { label: ui::pretty_label(label), provider, place: c.place.clone(), price: ui::even_price(&c.price), note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
@@ -6986,10 +6986,10 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
         in_models: *in_models,
         effort: effort_at.map(|i| (cs[i].label.clone(), cs[i].efforts.clone(), eff[i],
             match (*confirm, *effort_only) {
-                (true, true) => "enter again to switch · esc closes",
-                (true, false) => "enter again to switch · esc models",
-                (false, true) => "↑↓ move · enter uses it · esc closes",
-                (false, false) => "↑↓ move · enter uses it · esc models",
+                (true, true) => "enter again to switch   esc closes",
+                (true, false) => "enter again to switch   esc models",
+                (false, true) => "↑↓ move   enter uses it   esc closes",
+                (false, false) => "↑↓ move   enter uses it   esc models",
             }, note)),
     }
 }
@@ -7259,7 +7259,7 @@ mod tests {
             (100, json!({"type": "harness_user", "text": "answer"})),
             (200, stream(json!({"type": "message_start", "tazuna_request_start": true}))),
             (450, text()),
-            (800, json!({"type": "system", "subtype": "call_retry", "message": "stream cut · trying again in 2s"})),
+            (800, json!({"type": "system", "subtype": "call_retry", "message": "stream cut, trying again in 2s"})),
             (4_100, text()),
             (5_100, stream(json!({"type": "message_delta", "usage": {"input_tokens": 1000, "output_tokens": 20}}))),
             (5_101, json!({"type": "result", "subtype": "success"})),
@@ -7549,7 +7549,7 @@ mod tests {
     #[test]
     fn claude_not_signed_in_is_a_signed_out_row_and_says_how_to_sign_in() {
         let live = crate::live::Live::new("claude-opus-5-5", "medium").unwrap();
-        let opus = models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude · subscription".into(),
+        let opus = models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude subscription".into(),
             efforts: vec!["high".into()], price: "plan".into(), note: String::new(), stale: false, state: models::State::NoKey, bench: String::new(), aa: String::new(), pins: vec![] };
         let (rows, _) = super::app_models(std::slice::from_ref(&opus), &live, true);
         assert_eq!((rows[0]["why_not"].as_str(), rows[0]["no_key"].as_bool(), rows[0]["label"].as_str()), (Some("not signed in"), Some(true), Some("Opus 5.5")), "{}", rows[0]);
@@ -7560,7 +7560,7 @@ mod tests {
 
     #[test]
     fn a_chat_answers_retries_and_waits_show_but_not_its_start() {
-        assert!(super::chat_shows(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: slow down · trying again in 2s"})));
+        assert!(super::chat_shows(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: slow down, trying again in 2s"})));
         assert!(super::chat_shows(&json!({"type": "system", "subtype": "call_waiting", "message": "the provider is still processing"})));
         assert!(!super::chat_shows(&json!({"type": "system", "subtype": "init", "model": "x"})));
         assert!(super::chat_shows(&json!({"type": "result", "result": "hi"})));
@@ -7589,7 +7589,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "harness_user", "text": "tell me a story"}), 0.0);
         s.apply(&json!({"type": "stream_event", "tazuna_chat": true, "event": {"type": "message_start"}}), 1.0);
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "tazuna_chat": true, "message": "HTTP 503: down · trying again in 30s"}), 2.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "tazuna_chat": true, "message": "HTTP 503: down, trying again in 30s"}), 2.0);
         let run = super::ChatRun::new();
         let late = json!({"type": "tazuna_chat_event", "chat_id": run.id, "e": {"type": "result", "subtype": "success"}});
         let mut cmd = crate::platform::shell("exec sleep 60", &[]);
@@ -7721,7 +7721,7 @@ mod tests {
         let c = models::Choice { model: "gpt-4.1".into(), label: "gpt-4.1".into(), route: Some(("https://api.openai.com/v1".into(), "OPENAI_API_KEY".into(), "2,0.5,8".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let (_, e) = super::apply_choice(&mut live, &c, None).unwrap().unwrap();
-        assert_eq!((live.effort.as_str(), e["text"].as_str().unwrap_or_default().contains(" · :")), ("", false), "{e}");
+        assert_eq!((live.effort.as_str(), e["text"].as_str().unwrap_or_default().contains(" ():")), ("", false), "{e}");
         // picked again: nothing changes, no "effort:  for the rest of the session" (design review 14); the terminal says
         // "already on gpt-4.1", the window's restore of a saved pick says nothing
         assert!(super::apply_choice(&mut live, &c, None).unwrap().is_none());
@@ -8494,7 +8494,7 @@ not json"#;
     fn without_claude_its_rows_say_it_is_not_installed() {
         crate::accounts::NO_CLAUDE.set(true);
         let live = crate::live::Live::new("claude-opus-5-5", "medium").unwrap();
-        let opus = models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude · subscription".into(),
+        let opus = models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude subscription".into(),
             efforts: vec!["high".into()], price: "plan".into(), note: String::new(), stale: false, state: models::State::NoKey, bench: String::new(), aa: String::new(), pins: vec![] };
         assert_eq!(models::why_not(&opus).as_deref(), Some(models::CLAUDE_NOT_INSTALLED));
         let (rows, _) = super::app_models(std::slice::from_ref(&opus), &live, true);
@@ -8560,7 +8560,7 @@ not json"#;
         let mut req = json!({"request_id": "p", "request": {"subtype": "can_use_tool", "tool_name": "mcp__lean__bash", "input": {"command": "df -h"}}});
         assert_eq!(question(&req), "bash: df -h  (always = this command)");
         req["request"]["risky"] = json!("rm outside the project: ~/x");
-        assert_eq!(question(&req), "bash: df -h  (once only · auto asks: rm outside the project: ~/x)", "why auto asks, and no always for it");
+        assert_eq!(question(&req), "bash: df -h  (once only, auto asks: rm outside the project: ~/x)", "why auto asks, and no always for it");
         assert!(question_parts(&req).2.starts_with("once only"), "the window's asking gets once: true");
         assert_eq!(super::asking_view(&req)["risky"], true, "the window knows a destructive command from the field");
         assert_eq!(super::asking_view(&req)["risky_why"], "rm outside the project: ~/x", "and the rule it met");

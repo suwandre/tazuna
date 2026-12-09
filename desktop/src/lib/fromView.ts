@@ -8,11 +8,12 @@ import { generated, median, paidTo, pct1, usd, writing, type Call, type Message,
 /** Words before a later step that are an aside, not an answer: one short paragraph, no code block, table or list. */
 export const interim = (text: string) => { const t = text.trim(); return t.length <= 280 && !/\n\s*\n/.test(t) && !/^\s*(```|\||[-*+]\s|\d+[.)]\s|#)/m.test(t); };
 
-/** A provider's error as its message alone: "provider · provider error in stream: {\"message\":\"[404]: … not found.\", …}"
- * (cut at 300 characters, so not always JSON) is "[404]: … not found.". The terminal reads it the same way (src/ui/mod.rs). */
+/** A provider's error as its message alone: "provider error in stream: {\"message\":\"[404]: … not found.\", …}"
+ * (cut at 300 characters, so not always JSON) is "[404]: … not found.". The terminal reads it the same way (src/ui/mod.rs).
+ * A retry's ", trying again in 2s" goes; text from before 0.3.7 had " · " there and before the message. */
 export function readableError(text: string): string {
   const m = text.match(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  const msg = m ? m[1].replace(/\\n/g, " ").replace(/\\(.)/g, "$1") : text.replace(/^[\w ]+ · /, "").replace(/ · trying again in \d+\s*s$/, "");
+  const msg = m ? m[1].replace(/\\n/g, " ").replace(/\\(.)/g, "$1") : text.replace(/^[\w ]+ · /, "").replace(/(?:,| ·) trying again in \d+(?:\.\d+)?\s*s$/, "");
   // "[404]: Antigravity upstream error (404): …" says its code twice: the first goes (design review 9; src/ui/mod.rs too);
   // the provider's error codes ("(rate_limit_exceeded, rate_limit_error)") are for the raw reply, and it starts with a
   // capital (design review 14)

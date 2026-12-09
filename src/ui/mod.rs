@@ -697,7 +697,7 @@ fn overlay(f: &mut Frame, th: &Theme, area: Rect, title: &str, count: &str, keys
     use ratatui::widgets::{Block, Borders, Clear};
     f.render_widget(Clear, area);
     let room = (area.width as usize).saturating_sub(4);
-    let (name, more) = title.split_once(" · ").unwrap_or((title, ""));
+    let (name, more) = title.split_once("   ").unwrap_or((title, ""));
     // the count only where the title's name fits whole beside it
     let count = if name.width() + count.width() + 4 <= room { count } else { "" };
     let left = room.saturating_sub(if count.is_empty() { 0 } else { count.width() + 4 });
@@ -708,11 +708,11 @@ fn overlay(f: &mut Frame, th: &Theme, area: Rect, title: &str, count: &str, keys
     if !count.is_empty() {
         block = block.title_top(Line::from(vec![Span::styled(format!(" {count} "), st(th.faint)), Span::styled("─", st(th.border))]).right_aligned());
     }
-    let keys = match keys.rsplit_once(" · ").filter(|(_, last)| last.starts_with("esc ")) {
-        // the way out is said last and always: at 40 columns "↑↓ move · enter runs" left no room for it
-        Some((first, esc)) if esc.width() <= room => [whole_hints(first, room.saturating_sub(esc.width() + 3)), esc.to_string()].into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join(" · "),
+    let keys = match keys.rsplit_once("   ").filter(|(_, last)| last.starts_with("esc ")) {
+        // the way out is said last and always: at 40 columns "↑↓ move   enter runs" left no room for it
+        Some((first, esc)) if esc.width() <= room => [whole_hints(first, room.saturating_sub(esc.width() + 3)), esc.to_string()].into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join("   "),
         _ => whole_hints(keys, room),
-    }.replace(" · ", "   ");
+    };
     if !keys.is_empty() {
         block = block.title_bottom(Line::from(Span::styled(format!(" {keys} "), st(th.faint))));
     }
@@ -747,7 +747,7 @@ fn draw_menu(f: &mut Frame, v: &View, th: &Theme, over: Rect) {
     let sel = v.menu_sel.min(v.menu.len().saturating_sub(1));
     let count = if none { String::new() } else { format!("{}/{}", sel + 1, v.menu.len()) };
     // esc clears the draft, and the menu goes with it ("esc closes" promised the draft would stay, design review 11)
-    let inner = overlay(f, th, area, "commands", &count, if none { "esc clears" } else { "↑↓ move · enter runs · tab fills in · esc clears" });
+    let inner = overlay(f, th, area, "commands", &count, if none { "esc clears" } else { "↑↓ move   enter runs   tab fills in   esc clears" });
     let w = inner.width as usize;
     if none {
         // the menu just went when nothing matched, as if the box had stopped completing (design review 11)
@@ -784,12 +784,12 @@ fn draw_menu(f: &mut Frame, v: &View, th: &Theme, over: Rect) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// The hints of `keys` (apart by " · ") that fit whole in `room` columns, from the first on: a row cut at the edge read
+/// The hints of `keys` (apart by three spaces) that fit whole in `room` columns, from the first on: a row cut at the edge read
 /// "enter ch" and "tab provi" (design review 11).
 fn whole_hints(keys: &str, room: usize) -> String {
     let mut out = String::new();
-    for k in keys.split(" · ") {
-        let next = if out.is_empty() { k.to_string() } else { format!("{out} · {k}") };
+    for k in keys.split("   ") {
+        let next = if out.is_empty() { k.to_string() } else { format!("{out}   {k}") };
         if next.trim_end().width() > room {
             break;
         }
@@ -873,7 +873,7 @@ fn draw_list(f: &mut Frame, p: &ListPanel, th: &Theme, clock_ms: f64, band: Rect
     // stood over every list)
     let cut_row = p.hscroll > 0 || p.rows.iter().enumerate().any(|(i, r)| !wraps(i) && fit(&r.0).width() > width);
     let keys = ["↑↓ scroll", if p.details.iter().any(Option::is_some) { "click unfolds a row" } else { "" }, if cut_row { "←→ sideways" } else { "" }, "esc closes"]
-        .into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join(" · ");
+        .into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join("   ");
     let inner = overlay(f, th, area, &p.title, "", &keys);
     let inner = Rect { x: inner.x + 1, width: inner.width.saturating_sub(2), ..inner };
     let room = inner.height as usize;
@@ -1077,7 +1077,7 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
     // it, the selected task's output, in the band's height
     let area = if p.rows.is_empty() { overlay_area(band, 1, false) } else { band };
     let count = if p.rows.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
-    let inner = overlay(f, th, area, "background tasks", &count, if p.rows.is_empty() { "esc closes" } else { "↑↓ move · enter opens an agent · x stops · esc closes" });
+    let inner = overlay(f, th, area, "background tasks", &count, if p.rows.is_empty() { "esc closes" } else { "↑↓ move   enter opens an agent   x stops   esc closes" });
     let mut lines: Vec<Line<'static>> = Vec::new();
     if p.rows.is_empty() {
         lines.push(Line::from(Span::styled(" no background task in this conversation yet", st(th.faint))));
@@ -1141,7 +1141,7 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
     }).collect();
     let area = overlay_area(band, files.len().max(1), false);
     let count = if files.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(files.len() - 1) + 1, files.len()) };
-    let inner = overlay(f, th, area, &format!("{} changed · +{add} −{del}", files_n(files.len())), &count, "↑↓ move · enter opens it in your editor · esc closes");
+    let inner = overlay(f, th, area, &format!("{} changed   +{add} −{del}", files_n(files.len())), &count, "↑↓ move   enter opens it in your editor   esc closes");
     // the selected file stays in view
     let first = (p.selected + 1).saturating_sub(inner.height as usize);
     // the bars go where they would leave the names no room (40 columns showed "…" for every file)
@@ -1208,11 +1208,11 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
     // remove and rename where the window has them (review 18: the list could only open one); a removal can be taken back
     // while the list is open, so u comes right after the way in
     let keys = match (&p.rename, p.rows.is_empty(), p.gone > 0) {
-        (Some(_), ..) => "enter saves the name · esc keeps the old one",
-        (None, true, true) => "u puts it back · esc closes",
+        (Some(_), ..) => "enter saves the name   esc keeps the old one",
+        (None, true, true) => "u puts it back   esc closes",
         (None, true, false) => "esc closes",
-        (None, false, true) => "↑↓ move · enter opens · c new from it · u puts it back · r renames · d removes · esc closes",
-        (None, false, false) => "↑↓ move · enter opens · c new from it · r renames · d removes · esc closes",
+        (None, false, true) => "↑↓ move   enter opens   c new from it   u puts it back   r renames   d removes   esc closes",
+        (None, false, false) => "↑↓ move   enter opens   c new from it   r renames   d removes   esc closes",
     };
     let inner = overlay(f, th, area, "resume a conversation", &count, keys);
     let room = inner.height.saturating_sub(about.len() as u16 + 1) as usize;
@@ -1263,10 +1263,10 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             lines.extend(wrapped(&format!("{} will see the code of the sessions you run on it, so signing in also puts {} on your trusted providers. \
                 The tokens stay in ~/.config/tazuna/logins/, readable by you only, never in the environment the agent's commands see.", fm.name, fm.host), th.dim));
             let keys = match (fm.confirm, fm.has.starts_with("signed in"), fm.other) {
-                (true, ..) => "enter: I understand, sign in · esc back",
-                (false, true, true) => "enter signs in again · a another account · s signs out · esc",
-                (false, true, false) => "enter signs in again · s signs out · esc back",
-                (false, false, _) => "enter signs in · esc back",
+                (true, ..) => "enter: I understand, sign in   esc back",
+                (false, true, true) => "enter signs in again   a another account   s signs out   esc",
+                (false, true, false) => "enter signs in again   s signs out   esc back",
+                (false, false, _) => "enter signs in   esc back",
             };
             (format!("sign in to {}", fm.name), keys, lines)
         }
@@ -1304,7 +1304,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             } else if fm.has.starts_with("key in the environment") {
                 lines.extend(wrapped(&format!("{} is set in your environment, and it wins over a key saved here.", fm.var), th.dim));
             }
-            (format!("log in to {}", fm.name), "enter saves the key · esc cancels", lines)
+            (format!("log in to {}", fm.name), "enter saves the key   esc cancels", lines)
         }
         None => {
             let mut lines = wrapped("Log in to a provider to use its models in /model: an API key (the provider's page opens in your browser to make one), or for ChatGPT, GitHub Copilot, SuperGrok, Gemini CLI and Antigravity a sign-in.", th.faint);
@@ -1337,7 +1337,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                 lines.push(Line::from(""));
                 lines.extend(note);
             }
-            ("login".to_string(), if p.filter.is_empty() { "type to search · ↑↓ move · enter logs in · esc closes" } else { "↑↓ move · enter logs in · esc clears the search" }, lines)
+            ("login".to_string(), if p.filter.is_empty() { "type to search   ↑↓ move   enter logs in   esc closes" } else { "↑↓ move   enter logs in   esc clears the search" }, lines)
         }
     };
     let inner = overlay(f, th, overlay_area(band, lines.len(), false), &title, "", keys);
@@ -1347,7 +1347,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
 fn draw_rewind(f: &mut Frame, p: &RewindPanel, th: &Theme, band: Rect) {
     let area = overlay_area(band, p.items.len().max(1) + 2, false);
     let count = if p.items.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(p.items.len() - 1) + 1, p.items.len()) };
-    let inner = overlay(f, th, area, "rewind to before", &count, "↑↓ move · enter files + conversation · f files · c conversation · esc closes");
+    let inner = overlay(f, th, area, "rewind to before", &count, "↑↓ move   enter files + conversation   f files   c conversation   esc closes");
     let room = inner.height.saturating_sub(2) as usize;
     let first = p.selected.saturating_sub(room.saturating_sub(1));
     let mut lines: Vec<Line<'static>> = vec![Line::from(Span::styled(" Undo the chosen message and everything after it.", st(th.faint))), Line::from("")];
@@ -1433,11 +1433,11 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         k
     } else if !p.filter.is_empty() {
         // esc empties the search first (it said "esc closes", design review 11)
-        "↑↓ move · enter chooses · ← providers · tab pins a provider · esc clears the search"
+        "↑↓ move   enter chooses   ← providers   tab pins a provider   esc clears the search"
     } else if p.in_models || !two {
-        "↑↓ move · enter chooses · ← providers · tab pins a provider · type to search · esc closes"
+        "↑↓ move   enter chooses   ← providers   tab pins a provider   type to search   esc closes"
     } else {
-        "↑↓ providers · → its models · type to search · esc closes"
+        "↑↓ providers   → its models   type to search   esc closes"
     };
     // the band's width and height while it is open: filtering does not make it jump
     let body = overlay(f, th, band, "model", &format!("{} model{}", p.rows.len(), if p.rows.len() == 1 { "" } else { "s" }), keys);
@@ -1486,7 +1486,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         let terms = if gok && p.group > 0 { gwhy.clone() } else { String::new() };
         [(gname.clone(), th.text), (state, if gok || p.group == 0 { th.dim } else { th.warn }), (terms, th.warn)].into_iter().filter(|(t, _)| !t.is_empty())
             // a provider's reasons (why it cannot be picked, its terms) a line each: as one wrapped row two sentences ran together
-            .flat_map(|(t, c)| t.split(" · ").flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
+            .flat_map(|(t, c)| t.split('\n').flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
     } else {
         p.rows.get(p.selected).map(|r| {
             // "free", "free until Dec 9", "via OmniRoute" as they are; only a price pair in dollars
@@ -1553,7 +1553,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         return;
     }
     let mut lines: Vec<Line<'static>> = vec![search, cols(" ", "model", "", "$/M in / out", "bench", "AA", st(th.faint), false)];
-    // "deepseek-v4.1-flash-1017 · fast" as "deepseek-v4.1-flash-1017, fast", as pretty_label joins them
+    // a label from before 0.3.7 ("deepseek-v4.1-flash-1017 · fast") with a comma for its dot
     let labels: Vec<String> = p.rows.iter().skip(first).take(room).map(|r| commas(&r.label)).collect();
     let shown: Vec<(&str, &str)> = p.rows.iter().skip(first).take(room).zip(&labels).map(|(r, l)| (l.as_str(), r.provider.as_str())).collect();
     for ((i, r), (name, prov)) in p.rows.iter().enumerate().skip(first).take(room).zip(model_cells(&shown, lw)) {
@@ -1817,8 +1817,8 @@ pub fn readable_notice(text: &str) -> Option<String> {
             c => msg.push(c),
         }
     }
-    // a retry's notice already starts "provider · "
-    let before = before.strip_suffix("provider · ").unwrap_or(before);
+    // a retry's notice already starts "provider: " (" · " before 0.3.7)
+    let before = before.strip_suffix("provider: ").or_else(|| before.strip_suffix("provider · ")).unwrap_or(before);
     let msg = without_repeated_code(msg.trim());
     (!msg.is_empty()).then(|| format!("{before}provider error: {msg}"))
 }
@@ -2029,22 +2029,26 @@ pub fn pretty_model(id: &str) -> String {
 }
 
 /// A model switch said as 0.1.181 says it, for recordings made before: "model: claude-fable-5-2 at high for the rest of
-/// the session (…)" is "model: Fable 5.2 · high from here on (…)".
+/// the session (…)" is "model: Fable 5.2 (high) from here on (…)".
 pub fn model_notice(text: &str) -> Option<String> {
     let rest = text.strip_prefix("model: ")?;
     let (model, after) = rest.split_once(" at ")?;
     let (effort, tail) = after.split_once(" for the rest of the session").or_else(|| after.split_once(": "))?;
     let tail = tail.trim_start_matches(':').trim();
-    Some(format!("model: {} · {effort}{}{}", model_short(model), if after.contains(" for the rest of the session") { " from here on" } else { ":" },
+    Some(format!("model: {} ({effort}){}{}", model_short(model), if after.contains(" for the rest of the session") { " from here on" } else { ":" },
         if tail.is_empty() { String::new() } else { format!(" {tail}") }))
 }
 
-/// A /model row's label by name: "deepseek-v4.1-flash-1017 · fast" is "DeepSeek V4.1 Flash 1017, fast"; a label that is
-/// already a name ("Opus 5.5") stays (design review 7: the desktop's picker named them, the terminal's showed ids).
+/// A /model row's label by name: "deepseek-v4.1-flash-1017 (fast)" is "DeepSeek V4.1 Flash 1017 (fast)"; a label that is
+/// already a name ("Opus 5.5", "Gemini 4 Argon (no thinking)") stays (design review 7: the desktop's picker named them,
+/// the terminal's showed ids).
 pub fn pretty_label(label: &str) -> String {
-    let (name, rest) = label.split_once(" · ").unwrap_or((label, ""));
-    let n = if name.contains(' ') { name.to_string() } else { pretty_model(name) };
-    if rest.is_empty() { n } else { format!("{n}, {rest}") }
+    let (name, rest) = crate::models::label_tail(label).unwrap_or((label, ""));
+    if name.contains(' ') {
+        return label.to_string();
+    }
+    let n = pretty_model(name);
+    if rest.is_empty() { n } else { format!("{n} ({rest})") }
 }
 
 /// "$ per M in / out" said evenly, as the desktop's picker: "0.017 / 0.068" for "0.0169 / 0.0677", "free" for "0 / 0".
@@ -2070,14 +2074,15 @@ pub fn even_price(p: &str) -> String {
 /// session::CLAUDE_NOT_SIGNED_IN as the terminal says it: no Settings page, no Retry button.
 const CLAUDE_NOT_SIGNED_IN: &str = "Claude Code isn't signed in. Run `claude auth login` in a terminal, then send your message again.";
 
-/// The lane's notice at a session's start, said plainly: "lane default: opus-5-5 medium · repo profile (…)" is "started
-/// on Opus 5.5 · medium · repo profile (…)" (it read as a debug line at the top of every recording, design review 5).
+/// The lane's notice at a session's start, said plainly: "lane default: opus-5-5 medium, repo profile (…)" is "started
+/// on Opus 5.5 (medium), repo profile (…)" (it read as a debug line at the top of every recording, design review 5).
+/// Recordings before 0.3.7 joined its parts with " · ".
 pub fn lane_notice(text: &str) -> Option<String> {
     let rest = text.strip_prefix("lane ")?.split_once(": ")?.1;
-    let (model_effort, profile) = rest.split_once(" · ").unwrap_or((rest, ""));
+    let (model_effort, profile) = rest.split_once(" · ").or_else(|| rest.split_once(", ")).unwrap_or((rest, ""));
     let (model, effort) = model_effort.rsplit_once(' ').unwrap_or((model_effort, ""));
-    Some(format!("started on {}{}{}", model_short(model), if effort.is_empty() { String::new() } else { format!(" · {effort}") },
-        if profile.is_empty() { String::new() } else { format!(" · {profile}") }))
+    Some(format!("started on {}{}{}", model_short(model), if effort.is_empty() { String::new() } else { format!(" ({effort})") },
+        if profile.is_empty() { String::new() } else { format!(", {}", profile.replace(" · ", ", ")) }))
 }
 
 /// Files the agent touched, most recent first: tool paths plus file-looking words in shell commands.
@@ -2194,7 +2199,7 @@ fn same_run(a: &Tool, b: &Tool, cwd: &str) -> bool {
 /// (a user found the raw `{"url":...}` rows hard to read, 2026-11-05).
 pub fn fetch_label(t: &Tool) -> String {
     let url = t.input["url"].as_str().unwrap_or_default();
-    let title = t.result.as_deref().and_then(|r| r.lines().next()).and_then(|l| l.split_once(" · \"")).and_then(|(_, r)| r.split_once("\", HTTP")).map(|(t, _)| t.to_string());
+    let title = t.result.as_deref().and_then(|r| r.lines().next()).and_then(|l| l.split_once(" titled \"").or_else(|| l.split_once(" · \""))).and_then(|(_, r)| r.split_once("\", HTTP")).map(|(t, _)| t.to_string());
     title.unwrap_or_else(|| {
         let bare = url.split_once("://").map_or(url, |(_, r)| r);
         let bare = bare.split(['?', '#']).next().unwrap_or(bare).trim_end_matches('/');
@@ -3602,19 +3607,25 @@ fn whole(s: &str) -> String {
     s.replace(' ', "\u{a0}")
 }
 
-/// Text tazuna builds (a title, a provider's state), shown on one row: its " · " joins as the terminal's spacing (the
-/// user, 2026-11-27: middle dots read as AI slop). Its width stays, so columns hold. Not for a command, a message or a
-/// provider's own words, which are shown as they are, nor for text wrapped by words (`commas`).
+/// Text tazuna built before 0.3.7 (a title, a provider's state, in a recording), shown on one row: its " · " joins as the
+/// terminal's spacing (the user, 2026-11-27: middle dots read as AI slop). Its width stays, so columns hold. Not for a
+/// command, a message or a provider's own words, which are shown as they are, nor for text wrapped by words (`commas`).
 fn undot(t: &str) -> String {
     t.replace(" · ", "   ")
 }
 
 /// The same for text wrapped by words: its joins as commas, as the window's unDot (a wrap keeps one space between words,
-/// so the spacing ran two parts together). A part that ends a sentence starts the next one ("…at your own risk., on your
-/// Devin subscription" in /model, the user, 2026-12-01).
+/// so the spacing ran two parts together). Text from before 0.3.7 and claude's own words still have them.
 pub(crate) fn commas(t: &str) -> String {
+    said_together(t.split(" · "))
+}
+
+/// Parts of one line said as a sentence: apart by commas, and a part that ends a sentence starts the next one ("…at your
+/// own risk., on your Devin subscription" in /model, the user, 2026-12-01). Empty parts are left out. No middle dots
+/// (the user, 2026-11-27: they read as AI slop).
+pub fn said_together<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let mut out = String::new();
-    for (i, part) in t.split(" · ").enumerate() {
+    for (i, part) in parts.into_iter().filter(|p| !p.is_empty()).enumerate() {
         if i == 0 {
             out.push_str(part);
         } else if out.ends_with(['.', '!', '?']) {
@@ -3630,12 +3641,12 @@ pub(crate) fn commas(t: &str) -> String {
     out
 }
 
-const REPLAY_KEYS: &str = "tab design · space pause · ←/→ speed · ↑/↓ scroll · e expand · q quit";
+const REPLAY_KEYS: &str = "tab design   space pause   ←/→ speed   ↑/↓ scroll   e expand   q quit";
 
-/// As many whole key hints (apart by " · " in `keys`) as fit in `room` columns, most used first, shown apart by spacing;
+/// As many whole key hints (apart by three spaces in `keys`) as fit in `room` columns, most used first, shown apart by spacing;
 /// "/keys all" ends them when some are left out.
 fn fitted_keys(keys: &str, room: usize) -> String {
-    let all: Vec<&str> = keys.split(" · ").collect();
+    let all: Vec<&str> = keys.split("   ").collect();
     let mut shown: Vec<&str> = vec![];
     for (i, k) in all.iter().enumerate() {
         let more = if i + 1 < all.len() { "   /keys all".width() } else { 0 };
@@ -3689,7 +3700,7 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
             let used: usize = spans.iter().map(|s| s.content.width()).sum::<usize>() + 3;
             // two hints and the way to the rest: seven of them read as a manual in the message box (design review 4); no
             // "@ files", which the placeholder says
-            let keys = if v.live { fitted_keys("shift-tab mode · ctrl-v image · /keys all", (width as usize).saturating_sub(used)) } else { undot(REPLAY_KEYS) };
+            let keys = if v.live { fitted_keys("shift-tab mode   ctrl-v image   /keys all", (width as usize).saturating_sub(used)) } else { REPLAY_KEYS.to_string() };
             spans.push(Span::styled(format!("   {keys}"), st(th.faint)));
         }
     }
@@ -3848,7 +3859,8 @@ fn reason(note: &str) -> String {
     if note.starts_with("always = ") {
         return String::new();
     }
-    if let Some(why) = note.strip_prefix("once only · auto asks: ") {
+    // "once only · auto asks: " before 0.3.7
+    if let Some(why) = note.strip_prefix("once only, auto asks: ").or_else(|| note.strip_prefix("once only · auto asks: ")) {
         // risky.rs words its rules "CMD: WHAT": "dd: a disk or system tool", "rm outside the project: /x" stays as it is
         return match why.split_once(": ") {
             Some((cmd, rest)) if rest.starts_with("a ") => format!("{cmd} is {rest}"),
@@ -4159,7 +4171,8 @@ mod tests {
 
     #[test]
     fn model_rows_read_as_names_and_even_prices() {
-        assert_eq!(super::pretty_label("deepseek-v4.1-flash-1017 · fast"), "DeepSeek V4.1 Flash 1017, fast");
+        assert_eq!(super::pretty_label("deepseek-v4.1-flash-1017 (fast)"), "DeepSeek V4.1 Flash 1017 (fast)");
+        assert_eq!(super::pretty_label("Gemini 4 Argon (no thinking)"), "Gemini 4 Argon (no thinking)");
         assert_eq!(super::pretty_label("Opus 5.5"), "Opus 5.5");
         assert_eq!([super::even_price("0.0169 / 0.0677"), super::even_price("0 / 0"), super::even_price("1.4 / 4.4"), super::even_price("0.15 / 0.6"), super::even_price("plan")],
             ["0.017 / 0.068", "free", "1.4 / 4.4", "0.15 / 0.6", "plan"].map(String::from));
@@ -4185,16 +4198,19 @@ mod tests {
         assert_eq!([super::model_short("claude-opus-5-5"), super::model_short("fable-5-2"), super::model_short("claude-haiku-4-5-20251001"), super::model_short("gpt-6.2-sol")],
             ["Opus 5.5", "Fable 5.2", "Haiku 4.5", "GPT-6.2 Sol"].map(String::from));
         assert_eq!(super::model_notice("model: claude-fable-5-2 at high for the rest of the session (the conversation goes on; its cache is rebuilt once)").as_deref(),
-            Some("model: Fable 5.2 · high from here on (the conversation goes on; its cache is rebuilt once)"));
-        assert_eq!(super::lane_notice("lane default: opus-5-5 medium · repo profile (4150 tracked files)").as_deref(), Some("started on Opus 5.5 · medium · repo profile (4150 tracked files)"));
+            Some("model: Fable 5.2 (high) from here on (the conversation goes on; its cache is rebuilt once)"));
+        assert_eq!(super::lane_notice("lane default: opus-5-5 medium, repo profile (4150 tracked files)").as_deref(), Some("started on Opus 5.5 (medium), repo profile (4150 tracked files)"));
+        assert_eq!(super::lane_notice("lane default: opus-5-5 medium · repo profile (4150 tracked files)").as_deref(), Some("started on Opus 5.5 (medium), repo profile (4150 tracked files)"), "a recording from before 0.3.7");
     }
 
     #[test]
     fn readable_notice_takes_the_message() {
-        let raw = r#"provider · provider error in stream: {"message":"[404]: Antigravity upstream error (404): Requested entity was not found.","type":"invalid_request_error","code"#;
+        let old = r#"provider · provider error in stream: {"message":"[404]: x"#;
+        assert_eq!(super::readable_notice(old).as_deref(), Some("provider error: [404]: x"), "a recording from before 0.3.7");
+        let raw = r#"provider: provider error in stream: {"message":"[404]: Antigravity upstream error (404): Requested entity was not found.","type":"invalid_request_error","code"#;
         assert_eq!(super::readable_notice(raw).as_deref(), Some("provider error: Antigravity upstream error (404): Requested entity was not found."));
         assert_eq!(super::without_repeated_code("[429]: slow down"), "[429]: slow down", "a code said once stays");
-        assert_eq!(super::readable_notice("route · HTTP 403: refused"), None);
+        assert_eq!(super::readable_notice("route: HTTP 403: refused"), None);
     }
 
     use super::*;
@@ -4376,14 +4392,14 @@ mod tests {
 
     #[test]
     fn model_picker_shows_rows_effort_and_why_not() {
-        let row = |label: &str, state: u8, stale: bool| ModelRow { label: label.into(), provider: String::new(), place: "SubRouter · kriora, shared-openai-pro-50, shared-openai-pro-52".into(),
-            price: "0.0387 / 0.194".into(), note: "cached 81% · checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(),
+        let row = |label: &str, state: u8, stale: bool| ModelRow { label: label.into(), provider: String::new(), place: "SubRouter (kriora, shared-openai-pro-50, shared-openai-pro-52)".into(),
+            price: "0.0387 / 0.194".into(), note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(),
             state, why: match state {
                 1 => "no key: set the environment variable SUBROUTER_API_KEY before starting tazuna".into(),
                 2 => "not trusted: the code would go to subrouter.ai; add the line subrouter.ai to ~/.config/tazuna/trusted-providers".into(),
                 _ => String::new(),
             }, stale, current: false };
-        let mut p = ModelsPanel { rows: vec![row("Opus 5.5", 0, false), row("deepseek-v4.1-flash-1017 · fast", 1, false), row("gpt-6.1-sol", 2, true), row("gpt-6-luna", 0, true)], selected: 0, filter: String::new(),
+        let mut p = ModelsPanel { rows: vec![row("Opus 5.5", 0, false), row("deepseek-v4.1-flash-1017 (fast)", 1, false), row("gpt-6.1-sol", 2, true), row("gpt-6-luna", 0, true)], selected: 0, filter: String::new(),
             groups: vec![("All models".into(), 4, true, String::new()), ("SubRouter".into(), 4, true, String::new())], group: 1, in_models: true, effort: None };
         let draw = |p: &ModelsPanel, w: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 24)).unwrap();
@@ -4399,7 +4415,7 @@ mod tests {
             assert_eq!(rows.len(), 4, "{w}: {lines:#?}");
             let at: Vec<usize> = rows.iter().map(|l| l[..l.find("0.0387 / 0.194").unwrap_or_else(|| panic!("{w}: price cut: {l}"))].chars().count()).collect();
             assert!(at.windows(2).all(|x| x[0] == x[1]), "{w}: {rows:?}");
-            assert!(rows[1].contains(", fast"), "{w}: {}", rows[1]);
+            assert!(rows[1].contains("(fast)"), "{w}: {}", rows[1]);
             // the judge's score and AA's index as two numbers to the right, under their own heads; the runs are in the details
             let head = lines.iter().find(|l| l.contains("$/M in / out")).unwrap();
             assert!(head.contains("bench") && head.trim_end_matches(['│', ' ']).ends_with("AA"), "{w}: {head}");
@@ -4447,11 +4463,11 @@ mod tests {
         // effort is not on the model rows: ← → move between the panes, and a model chosen gets its effort after
         let text = draw(&p, 120).concat();
         assert!(!text.contains("‹") && text.contains("← providers") && text.contains("enter chooses") && text.contains("esc closes") && text.contains("4 models"), "{text}");
-        p.effort = Some(("deepseek-v4.1-flash-1017".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort · enter use · esc models", String::new()));
+        p.effort = Some(("deepseek-v4.1-flash-1017".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort   enter use   esc models", String::new()));
         let text = draw(&p, 120).join("\n");
         assert!(text.contains("deepseek-v4.1-flash-1017   effort") && text.contains("› max") && text.contains("  high") && text.contains("esc models"), "{text}");
         // a Claude switch in a long conversation shows its price under the levels, and asks for a second enter
-        p.effort = Some(("Opus 5.5".into(), vec!["medium".into(), "high".into()], 1, "enter again to switch · esc models",
+        p.effort = Some(("Opus 5.5".into(), vec!["medium".into(), "high".into()], 1, "enter again to switch   esc models",
             "Enter again to switch: the next message re-reads ~514k tokens without the cache (≈ $4.11 of plan usage).".into()));
         let text = draw(&p, 120).join(" ");
         assert!(text.contains("Enter again to switch: the next") && text.contains("enter again to switch   esc models"), "{text}");
@@ -4496,7 +4512,7 @@ mod tests {
     #[test]
     fn login_lists_providers_then_a_page_that_asks_for_the_key() {
         let row = |n: &str, s: &str| (n.to_string(), s.to_string(), String::new());
-        let mut p = LoginPanel { filter: String::new(), rows: vec![row("Claude", "subscription · the claude CLI's own login"), row("SubRouter", "logged in"),
+        let mut p = LoginPanel { filter: String::new(), rows: vec![row("Claude", "subscription (the claude CLI's own login)"), row("SubRouter", "logged in"),
             row("Mortera", "not logged in")], selected: 2, form: None };
         let draw = |p: &LoginPanel, w: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
@@ -4507,9 +4523,9 @@ mod tests {
         let list = draw(&p, 100).join("\n");
         assert!(list.contains("› Mortera") && list.contains("not logged in") && list.contains("↑↓ move   enter logs in   esc closes"), "{list}");
         // 80 columns with 0.1.196's longest names: a state whole beside the longest name (it lost "trusted yet", review 11)
-        let mut wide = LoginPanel { filter: String::new(), rows: vec![row("Alibaba Model Studio China", "key in this terminal only · not trusted yet"), row("DeepSeek", "logged in")],
+        let mut wide = LoginPanel { filter: String::new(), rows: vec![row("Alibaba Model Studio China", "key in this terminal only, not trusted yet"), row("DeepSeek", "logged in")],
             selected: 1, form: None };
-        assert!(draw(&wide, 80).join("\n").contains("Alibaba Model Studio China  key in this terminal only   not trusted yet"), "{}", draw(&wide, 80).join("\n"));
+        assert!(draw(&wide, 80).join("\n").contains("Alibaba Model Studio China  key in this terminal only, not trusted yet"), "{}", draw(&wide, 80).join("\n"));
         wide.rows[0].1 = "x".repeat(200);
         assert!(draw(&wide, 80).join("\n").contains("xxx…"), "longer still: cut with …");
         p.form = Some(LoginForm { name: "Mortera".into(), page: "https://mortera.cloud".into(), opened: true, place: "your Mortera dashboard".into(),
@@ -4713,19 +4729,19 @@ mod tests {
             let b = term.backend().buffer().clone();
             ((0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>(), inner)
         };
-        let (rows, inner) = draw(60, 5, "commands", "3/28", "↑↓ move · enter runs · tab fills in · esc closes");
+        let (rows, inner) = draw(60, 5, "commands", "3/28", "↑↓ move   enter runs   tab fills in   esc closes");
         assert_eq!(rows[0], format!("┌ commands {} 3/28 ─┐", "─".repeat(41)));
         assert_eq!(rows[4], format!("└ ↑↓ move   enter runs   tab fills in   esc closes {}┘", "─".repeat(8)));
         assert_eq!(inner, Rect::new(1, 1, 58, 3));
         // narrow: the keys that fit whole and always the way out, the count gone before the title is cut
-        let (rows, _) = draw(24, 3, "resume a conversation", "12/138", "↑↓ move · enter opens · esc closes");
+        let (rows, _) = draw(24, 3, "resume a conversation", "12/138", "↑↓ move   enter opens   esc closes");
         assert_eq!(rows[0], "┌ resume a conversati… ┐");
         assert_eq!(rows[2], "└ ↑↓ move   esc closes ┘");
-        assert_eq!(draw(16, 3, "model", "", "↑↓ move · enter chooses · esc closes").0[2], "└ esc closes ──┘");
+        assert_eq!(draw(16, 3, "model", "", "↑↓ move   enter chooses   esc closes").0[2], "└ esc closes ──┘");
         // what follows " · " in a title is said after it, quietly; nothing breaks when there is no room at all
-        assert!(draw(60, 3, "usage · your accounts", "", "").0[0].starts_with("┌ usage  your accounts ─"));
+        assert!(draw(60, 3, "usage   your accounts", "", "").0[0].starts_with("┌ usage  your accounts ─"));
         for (w, h) in [(1, 1), (2, 2), (3, 1), (5, 3)] {
-            draw(w, h, "model", "824 models", "↑↓ move · esc closes");
+            draw(w, h, "model", "824 models", "↑↓ move   esc closes");
         }
         // an overlay's place: from the band's top as many rows as fit; a completion menu at its bottom
         let band = Rect::new(9, 2, 92, 20);
@@ -4882,8 +4898,8 @@ mod tests {
 
     #[test]
     fn key_hints_fit_whole_and_point_to_the_rest() {
-        assert_eq!(fitted_keys("a · bb · cc", 100), "a   bb   cc");
-        assert_eq!(fitted_keys("a · bb · cc", 16), "a   /keys all", "never a hint cut in half");
+        assert_eq!(fitted_keys("a   bb   cc", 100), "a   bb   cc");
+        assert_eq!(fitted_keys("a   bb   cc", 16), "a   /keys all", "never a hint cut in half");
         let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let line: String = composer_line(&v, Design::Cockpit.theme(), "›", PLACEHOLDER, 90).spans.iter().map(|s| s.content.to_string()).collect();
         assert!(line.width() <= 90 && line.ends_with("/keys all"), "{line}");
@@ -5119,7 +5135,7 @@ mod tests {
         v.asking = None;
         on(&mut s, serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 2.0);
         for (at, wait) in [(1000.0, 2), (3000.0, 8)] {
-            on(&mut s, serde_json::json!({"type": "system", "subtype": "call_retry", "message": format!("HTTP 429: Rate limit reached (rate_limit_error) · trying again in {wait}s")}), at);
+            on(&mut s, serde_json::json!({"type": "system", "subtype": "call_retry", "message": format!("HTTP 429: Rate limit reached (rate_limit_error), trying again in {wait}s")}), at);
         }
         v.clock_ms = 5000.0;
         assert_eq!(activity(&s, &v, th), (spinner(5000.0), "retrying in 6 s".to_string(), th.err));
@@ -5170,7 +5186,7 @@ mod tests {
         assert_eq!((l.to_string(), r.to_string()), (" 手 ".to_string(), "ready   ≈$0   Mock Model  medium ".to_string()));
         let (l, _) = fit_row(line(&[" READY ", " T0 ", " CTX 0 ", " CACHE 0% "]), line(&[" 00:01 "]), 28);
         assert_eq!(l.to_string(), " READY  T0  CTX 0 ");
-        assert_eq!(whole_hints("↑↓ model · ← providers · tab provider pin · enter choose · esc close", 50), "↑↓ model · ← providers · tab provider pin");
+        assert_eq!(whole_hints("↑↓ model   ← providers   tab provider pin   enter choose   esc close", 50), "↑↓ model   ← providers   tab provider pin");
         // a reply running: how long it has worked on the working row, the key that stops it in the status; with a draft
         // the first esc clears the draft, and the status says that instead
         let mut w = Session::new("", "medium");
@@ -5340,7 +5356,8 @@ mod tests {
     #[test]
     fn fetch_rows_show_a_title_link_and_scroll_sideways() {
         let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None };
-        assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
         let mut p = ListPanel { title: "fetch".into(), head: "  #   took     what".into(), rows: vec![(format!("{:>3}  {:>7}  {}  {}", 1, "0.5s", "✓", "Crypto prices today"), Tone::Plain)], scroll: 0,
             links: vec![Some("https://x.com/a".into())], link_from: 17, hscroll: 0, details: vec![None], open: Default::default(), pending: false };
@@ -5417,7 +5434,7 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("answer with an empty box")) && rows.last().unwrap().contains("explain closures"), "{rows:#?}");
         assert_eq!(composer_height(&v, 42) as usize, rows.len() + 2, "the box holds the question and the draft");
         // auto's reason wraps whole at any width: it was cut at the edge at 100 columns (design review 13)
-        let q = "bash: git push --force origin main  (once only · auto asks: git push --force: rewrites the remote's history)";
+        let q = "bash: git push --force origin main  (once only, auto asks: git push --force: rewrites the remote's history)";
         for outer in [100u16, 80, 60] {
             let v = View { asking: Some(q.into()), ..live_view() };
             let rows = asking_rows(q, Design::Cockpit.theme(), outer - 2, false, false);
@@ -5448,7 +5465,7 @@ mod tests {
             let screen = rows_of(&frame(&idle, &View { design: Design::Zen, ..v }, outer, 24).0).join("\n");
             assert!(screen.contains("answer with an empty box") && screen.contains("n decline"), "zen {outer}: {screen}");
         }
-        assert_eq!((reason("once only · auto asks: dd: a disk or system tool"), reason("once only · auto asks: rm outside the project: /x"), reason("once only: outside the project")),
+        assert_eq!((reason("once only, auto asks: dd: a disk or system tool"), reason("once only · auto asks: rm outside the project: /x"), reason("once only: outside the project")),
             ("dd is a disk or system tool".into(), "rm outside the project: /x".into(), "outside the project".into()));
     }
 
@@ -6055,29 +6072,29 @@ mod tests {
             rows_of(term.backend().buffer())
         };
         // a tool's calls: the title spaced, the command as it ran
-        let p = ListPanel { title: "bash ×1 · 0.4 s in all · 0.4 s a call · longest 0.4 s".into(), head: String::new(), rows: vec![("  1    0.4 s  ✓  echo 'a · b'".into(), Tone::Plain)],
+        let p = ListPanel { title: "bash ×1   0.4 s in all   0.4 s a call   longest 0.4 s".into(), head: String::new(), rows: vec![("  1    0.4 s  ✓  echo 'a · b'".into(), Tone::Plain)],
             scroll: 0, links: vec![None], link_from: 17, hscroll: 0, details: vec![Some("echo 'a · b'".into())], open: [0].into(), pending: false };
         let rows = screen(100, 12, &|f| { draw_list(f, &p, th, 0.0, f.area()); });
         assert!(rows[0].contains("0.4 s in all   0.4 s a call") && !rows[0].contains('·') && rows.iter().filter(|r| r.contains("echo 'a · b'")).count() == 2, "{}", rows.join("\n"));
         // /login: a provider's note wrapped with commas
-        let p = LoginPanel { filter: String::new(), rows: vec![("Kimi".into(), "not logged in".into(), "its terms bar other harnesses · use at your own risk".into())], selected: 0, form: None };
+        let p = LoginPanel { filter: String::new(), rows: vec![("Kimi".into(), "not logged in".into(), "its terms bar other harnesses, use at your own risk".into())], selected: 0, form: None };
         let rows = screen(60, 20, &|f| draw_login(f, &p, th, f.area())).join("\n");
         assert!(rows.contains("its terms bar other harnesses, use at your own risk") && !rows.contains('·'), "{rows}");
         // a question's reason, wrapped with commas
-        let text: Vec<String> = asking_rows("bash: ls  (once only: outside the project · the agent asked twice)", th, 98, false, false).iter().map(|l| l.to_string()).collect();
+        let text: Vec<String> = asking_rows("bash: ls  (once only: outside the project, the agent asked twice)", th, 98, false, false).iter().map(|l| l.to_string()).collect();
         assert_eq!(text[1], "   outside the project, the agent asked twice");
         // /model: the details with commas, the effort step's label too, the provider's reasons a line each
-        let row = ModelRow { label: "deepseek-v4.1-flash-1017 · fast".into(), provider: String::new(), place: "SubRouter · kriora".into(), price: "0.0387 / 0.194".into(),
-            note: "cached 81% · checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(), state: 0, current: false, stale: false, why: String::new() };
+        let row = ModelRow { label: "deepseek-v4.1-flash-1017 (fast)".into(), provider: String::new(), place: "SubRouter (kriora)".into(), price: "0.0387 / 0.194".into(),
+            note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(), state: 0, current: false, stale: false, why: String::new() };
         let mut p = ModelsPanel { rows: vec![row], selected: 0, filter: String::new(), groups: vec![("All models".into(), 1, true, String::new()), ("SubRouter".into(), 1, true, String::new())],
             group: 1, in_models: true, effort: None };
         let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
-        assert!(text.contains("deepseek-v4.1-flash-1017, fast, $0.0387 / $0.194 per M tokens (in / out), bench 6.8 (308), AA 32") && text.contains("SubRouter, kriora")
+        assert!(text.contains("deepseek-v4.1-flash-1017 (fast), $0.0387 / $0.194 per M tokens (in / out), bench 6.8 (308), AA 32") && text.contains("SubRouter (kriora)")
             && text.contains("cached 81%, checked today") && !text.contains('·'), "{text}");
         // a warning that ends a sentence starts the next part ("…own risk., on your Devin subscription", the user,
         // 2026-12-01); a promotion's price said as it is, not in dollars
         let devin = ModelRow { label: "SWE-2.1".into(), provider: String::new(), place: "Devin".into(), price: "free until Dec 9".into(),
-            note: "Cognition may suspend the account. Use at your own risk. · on your Devin subscription · not checked yet: effort levels, cache and quality not measured".into(),
+            note: "Cognition may suspend the account. Use at your own risk. On your Devin subscription, not checked yet: effort levels, cache and quality not measured".into(),
             bench: String::new(), aa: String::new(), state: 0, current: false, stale: false, why: String::new() };
         let mut d = ModelsPanel { rows: vec![devin], selected: 0, filter: String::new(), groups: p.groups.clone(), group: 1, in_models: true, effort: None };
         let text = screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n");
@@ -6086,10 +6103,10 @@ mod tests {
         d.rows[0].price = "5 / 25".into();
         assert!(screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n").contains("SWE-2.1, $5 / $25 per M tokens (in / out)"));
         assert_eq!(commas("a! · b · c? · d. · e"), "a! B, c? D. E");
-        p.effort = Some(("deepseek-v4.1-flash-1017 · fast".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort · enter use · esc models", String::new()));
+        p.effort = Some(("deepseek-v4.1-flash-1017 (fast)".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort   enter use   esc models", String::new()));
         let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
-        assert!(text.contains("deepseek-v4.1-flash-1017, fast   effort") && !text.contains('·'), "{text}");
-        (p.effort, p.in_models, p.groups[1]) = (None, false, ("Kimi".into(), 1, false, "no KIMI_API_KEY in this terminal · its terms bar other harnesses".into()));
+        assert!(text.contains("deepseek-v4.1-flash-1017 (fast)   effort") && !text.contains('·'), "{text}");
+        (p.effort, p.in_models, p.groups[1]) = (None, false, ("Kimi".into(), 1, false, "no KIMI_API_KEY in this terminal\nits terms bar other harnesses".into()));
         let rows = screen(120, 30, &|f| draw_models(f, &p, th, f.area()));
         let at = rows.iter().position(|r| r.contains("no KIMI_API_KEY in this terminal")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
         assert!(rows[at + 1].contains("its terms bar other harnesses") && !rows.concat().contains('·'), "{}", rows.join("\n"));

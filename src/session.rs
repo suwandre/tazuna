@@ -1480,11 +1480,11 @@ impl Session {
                 }
                 self.push(Block::Notice { text: "── context compacted: earlier turns are now a summary ──".into(), error: false, ended: false });
             }
-            // a refused call that is tried again ("HTTP 429: … · trying again in 8s"): the block of the call's earlier
-            // tries is updated, a first try starts one
+            // a refused call that is tried again ("HTTP 429: …, trying again in 8s"; " · trying again in" before 0.3.7):
+            // the block of the call's earlier tries is updated, a first try starts one
             (Some("system"), Some("call_retry")) if e["message"].is_string() => {
                 let msg = s(&e["message"]);
-                let (raw, secs) = msg.rsplit_once(" · trying again in ").map_or((msg.as_str(), 0.0), |(w, t)| (w, t.trim_end_matches('s').parse().unwrap_or(0.0)));
+                let (raw, secs) = msg.rsplit_once(", trying again in ").or_else(|| msg.rsplit_once(" · trying again in ")).map_or((msg.as_str(), 0.0), |(w, t)| (w, t.trim_end_matches('s').parse().unwrap_or(0.0)));
                 let (why, raw, next_ms) = (retry_words(raw), shown(raw, 4000), Some(at_ms + secs * 1000.0));
                 self.set_epoch(at_ms);
                 // the call's next try: its time to first token counts from there
@@ -1528,11 +1528,11 @@ impl Session {
                 let msg = s(&e["message"]);
                 let plain = failure_reason(&msg);
                 let text = if plain != msg.trim().chars().take(200).collect::<String>() {
-                    format!("{} · {plain} ({})", msg.split(": HTTP").next().unwrap_or_default(), msg.trim())
+                    format!("{}, {plain} ({})", msg.split(": HTTP").next().unwrap_or_default(), msg.trim())
                 } else {
                     msg
                 };
-                self.push(Block::Notice { text: format!("{what} · {}", shown(&text, 4000)), error: false, ended: false });
+                self.push(Block::Notice { text: format!("{what}: {}", shown(&text, 4000)), error: false, ended: false });
             }
             (Some("harness_user"), _) if e["queued"] == true => self.queued.push_back(s(&e["text"])),
             (Some("harness_user"), _) => {
@@ -1655,7 +1655,7 @@ impl Session {
                 self.push(Block::Notice { text, error: false, ended: false });
             }
             (Some("harness_verify_cancel"), _) => {
-                self.push(Block::Notice { text: "verification cancelled · the run ends when the tests return".into(), error: false, ended: false });
+                self.push(Block::Notice { text: "verification cancelled, the run ends when the tests return".into(), error: false, ended: false });
                 self.activity = Activity::Ready;
                 self.verify_cancelled = true;
             }
@@ -1770,7 +1770,7 @@ impl Session {
                 }
                 let line = s(&e["text"]);
                 if !line.is_empty() {
-                    let line = if at == last { line } else { format!("{line} · {}", shown(&q, 60)) };
+                    let line = if at == last { line } else { format!("{line}: {}", shown(&q, 60)) };
                     self.push(Block::Notice { text: line, error: false, ended: false });
                 }
                 self.clock_on(at_ms);
@@ -2375,16 +2375,16 @@ impl Session {
     }
 }
 
-/// The router's line at a session's start: "lane small: sonnet-5-5 medium · lean profile (tiny repo, 5 tracked files) ·
+/// The router's line at a session's start: "lane small: sonnet-5-5 medium, lean profile (tiny repo, 5 tracked files),
 /// escalates to Opus 5.5 high if tests fail" (the terminal says it as "started on …", ui::lane_notice).
 #[inline(never)]
 fn lane_text(e: &Value) -> String {
     let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let up = e["escalate"].as_str().map_or(String::new(), |x| {
         let (m, effort) = x.split_once(' ').map_or((x, String::new()), |(m, e)| (m, format!(" {e}")));
-        format!(" · escalates to {}{effort} if tests fail", crate::ui::model_short(m))
+        format!(", escalates to {}{effort} if tests fail", crate::ui::model_short(m))
     });
-    let profile = e["profile"].as_str().filter(|p| !p.is_empty()).map_or(String::new(), |p| format!(" · {p} profile"));
+    let profile = e["profile"].as_str().filter(|p| !p.is_empty()).map_or(String::new(), |p| format!(", {p} profile"));
     format!("lane {}: {} {}{profile} ({}){up}", s(&e["lane"]), s(&e["model"]).trim_start_matches("claude-"), s(&e["effort"]), s(&e["reason"]))
 }
 
@@ -2498,7 +2498,7 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
         s.apply(&json!({"type": "stream_event", "event": {"type": "message_start", "tazuna_request_start": true}}), 1000.0);
         s.apply(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "par"}}}), 1500.0);
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "stream cut · trying again in 8s"}), 2000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "stream cut, trying again in 8s"}), 2000.0);
         assert!(s.first_token.is_none(), "the failed try's first token is gone");
         s.apply(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}}}), 13000.0);
         assert_eq!(s.first_token, Some(13000.0));
@@ -2736,7 +2736,7 @@ mod tests {
         let errors: Vec<bool> = s.blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t.error) } else { None }).collect();
         assert_eq!(errors, [true, false], "the exit code on the output's last line decides");
         // the last try fails too: the retry block carries the end, no second error under it
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 503: down · trying again in 2s"}), 3.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 503: down, trying again in 2s"}), 3.0);
         s.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "[provider error: HTTP 503: down]"}), 4.0);
         let n = s.blocks.len();
         let (Block::Retry(r), Block::Done(d)) = (&s.blocks[n - 2], &s.blocks[n - 1]) else { panic!() };
@@ -2768,8 +2768,8 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
         let wall = |s: &Session| s.view()["blocks"].as_array().unwrap().last().cloned().unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 30s"}), 1500.0);
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 60s"}), 2000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 30s"}), 1500.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 60s"}), 2000.0);
         let b = wall(&s);
         assert_eq!((b["kind"].as_str(), b["error"].as_bool(), b["text"].as_str(), b["tries"].as_u64()),
             (Some("notice"), Some(false), Some("the provider is rate limiting this model: 2 tries failed, trying again (HTTP 429: busy)"), Some(2)));
@@ -2785,8 +2785,9 @@ mod tests {
     fn a_message_waiting_its_turn_is_queued_until_it_goes() {
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "harness_user", "text": "first"}), 0.0);
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 8s"}), 1000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 8s"}), 1000.0);
         s.apply(&json!({"type": "harness_user", "text": "second", "queued": true}), 2000.0);
+        // as a recording from before 0.3.7 says it
         s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 8s"}), 9000.0);
         // not a message of the transcript yet, and the retries stay one block (it was split in two by the message: the line
         // twice after esc, design review 14)
@@ -2846,10 +2847,10 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "system", "subtype": "conversation_moved", "message": "responses_source_unavailable"}), 1.0);
         let Block::Notice { text, .. } = s.blocks.last().unwrap() else { panic!() };
-        assert_eq!(text, "conversation moved to another pool, without its reasoning · responses_source_unavailable");
+        assert_eq!(text, "conversation moved to another pool, without its reasoning: responses_source_unavailable");
         // a call tried again is said, not hidden behind "waiting for first token": one block for all its tries
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 30s"}), 1.5);
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy · trying again in 60s"}), 2000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 30s"}), 1.5);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 60s"}), 2000.0);
         let Block::Retry(r) = s.blocks.last().unwrap() else { panic!() };
         assert_eq!((r.why.as_str(), r.raw.as_str(), r.tries, r.next_ms), ("the provider is rate limiting this model", "HTTP 429: busy", 2, Some(62_000.0)));
         assert_eq!(s.retry_in(52_000.0), Some(10.0));
@@ -3003,7 +3004,7 @@ mod tests {
         o.apply(&json!({"type": "system", "subtype": "init", "model": "deepseek-v4.1-flash", "price_per_m": [0.3, 0.03, 1.2]}), 0.0);
         o.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 10.0);
         // refused and tried again 8 s later: no live numbers while it waits, and its time to first token from the try that answers
-        o.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: slow down · trying again in 8s"}), 20.0);
+        o.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: slow down, trying again in 8s"}), 20.0);
         assert!(o.view()["live"].is_null(), "waiting to retry");
         o.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 8100.0);
         o.apply(&delta(json!({"type": "text_delta", "text": "x".repeat(400)})), 8300.0);
@@ -3283,7 +3284,7 @@ mod tests {
         call(&mut s, 406_000.0, 600_000);
         s.epoch_ms -= 3_600_000.0; // as if the wall clock had been an hour behind this clock before the sleep
         let before = until(&s).unwrap();
-        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 529: overloaded · trying again in 2s"}), 410_000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 529: overloaded, trying again in 2s"}), 410_000.0);
         assert!((until(&s).unwrap() - before).abs() < 2.0, "{before} moved to {:?}", until(&s));
         // a stopped call after an effort change wrote the cache all the same: warm again
         s.apply(&json!({"type": "harness_effort", "effort": "max", "text": "effort: max"}), 420_000.0);
@@ -3515,12 +3516,12 @@ mod tests {
         let mut s = Session::new("", "");
         s.apply(&json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 5 tracked files",
             "profile": "lean", "escalate": "claude-opus-5-5 high"}), 0.0);
-        assert!(matches!(&s.blocks[0], Block::Notice { text, .. } if text.ends_with("· escalates to Opus 5.5 high if tests fail")));
+        assert!(matches!(&s.blocks[0], Block::Notice { text, .. } if text.ends_with(", escalates to Opus 5.5 high if tests fail")));
         s.apply(&json!({"type": "harness_switch", "model": "mock-coder-7b", "effort": "", "text": "model: Mock Coder 7B from here on"}), 1.0);
         let Block::Notice { text, .. } = &s.blocks[0] else { panic!() };
-        assert_eq!(crate::ui::lane_notice(text).as_deref(), Some("started on Mock Coder 7B · lean profile (tiny repo, 5 tracked files)"), "{text}");
+        assert_eq!(crate::ui::lane_notice(text).as_deref(), Some("started on Mock Coder 7B, lean profile (tiny repo, 5 tracked files)"), "{text}");
         // a switch that carries the conversation: a line where it continues, in the window
-        s.apply(&json!({"type": "harness_switch", "model": "claude-opus-5-5", "effort": "high", "text": "model: Opus 5.5 · high: the conversation continues on Opus 5.5"}), 2.0);
+        s.apply(&json!({"type": "harness_switch", "model": "claude-opus-5-5", "effort": "high", "text": "model: Opus 5.5 (high): the conversation continues on Opus 5.5"}), 2.0);
         assert_eq!(s.view()["blocks"][2]["text"], "── continued on Opus 5.5 ──");
     }
 
@@ -3720,7 +3721,7 @@ mod tests {
         call(&mut s, 3_605_100.0);
         assert_eq!(s.working_for(3_610_000.0), 4_900.0);
         // a hard stop (no result): the run ends there, and the next message counts from itself, not from the killed one
-        s.apply(&json!({"type": "harness_notice", "text": "stopped · send a message to continue", "error": false}), 3_611_000.0);
+        s.apply(&json!({"type": "harness_notice", "text": "stopped, send a message to continue", "error": false}), 3_611_000.0);
         let worked = s.busy(3_611_000.0);
         assert_eq!((s.working_for(3_700_000.0), s.busy(3_700_000.0)), (0.0, worked), "nothing runs after the stop");
         s.apply(&json!({"type": "harness_user", "text": "d"}), 3_900_000.0);
@@ -3808,7 +3809,7 @@ mod tests {
         paid_call(&mut s, 4.0, 1000, 0, 10, 0.1);
         s.apply(&json!({"type": "stream_event", "event": {"type": "message_start"}}), 6.0);
         s.apply(&json!({"type": "harness_interrupt"}), 7.0);
-        s.apply(&json!({"type": "harness_notice", "text": "stopped · send a message to continue", "error": false}), 8.0);
+        s.apply(&json!({"type": "harness_notice", "text": "stopped, send a message to continue", "error": false}), 8.0);
         assert!((s.cost() - 1.1).abs() < 1e-9, "the stopped run's spend stays in the conversation's total: {}", s.cost());
         s.apply(&json!({"type": "harness_user", "text": "b"}), 10.0);
         paid_call(&mut s, 11.0, 1000, 0, 10, 0.1);
@@ -3830,7 +3831,7 @@ mod tests {
         m.apply(&json!({"type": "system", "subtype": "init", "model": "glm-5.3", "price_per_m": [1.0, 0.1, 2.0], "provider": "SubRouter"}), 0.0);
         m.apply(&json!({"type": "harness_user", "text": "a"}), 1.0);
         paid_call(&mut m, 2.0, 1000, 0, 10, 1.0);
-        m.apply(&json!({"type": "harness_notice", "text": "stopped · send a message to continue", "error": false}), 4.0);
+        m.apply(&json!({"type": "harness_notice", "text": "stopped, send a message to continue", "error": false}), 4.0);
         m.apply(&json!({"type": "harness_switch", "model": "claude-opus-5-5", "effort": "high", "text": "model: Opus"}), 5.0);
         m.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "apiKeySource": "none"}), 6.0);
         m.apply(&json!({"type": "harness_user", "text": "b"}), 7.0);

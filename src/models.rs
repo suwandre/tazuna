@@ -98,7 +98,7 @@ pub fn pinned(c: &Choice, i: usize) -> Choice {
     let mut c = c.clone();
     let Some(p) = i.checked_sub(1).and_then(|i| c.pins.get(i)).cloned() else {
         if !c.pins.is_empty() {
-            c.place.push_str(" · tab: pin one");
+            c.place.push_str(", tab pins one");
         }
         return c;
     };
@@ -106,8 +106,8 @@ pub fn pinned(c: &Choice, i: usize) -> Choice {
         r.1 = p.key_env.clone();
         r.2 = route_price(p.price.0, p.price.1, None);
     }
-    c.label = format!("{} · {}", c.label, p.provider);
-    c.place = format!("SubRouter · {} only (pinned; tab: next)", p.provider);
+    c.label = format!("{} ({})", c.label, p.provider);
+    c.place = format!("SubRouter, {} only (pinned; tab: next)", p.provider);
     c.price = format!("{} / {}", per_m(p.price.0), per_m(p.price.1));
     c.state = p.state;
     c
@@ -180,6 +180,12 @@ pub fn key_models(var: &str) -> Option<std::collections::HashSet<String>> {
     (!ms.is_empty()).then_some(ms)
 }
 
+/// A label's last part in parentheses: "gpt-6.1-sol (kriora)" is ("gpt-6.1-sol", "kriora"), a second route's
+/// "deepseek-v4.1-flash-1017 (fast)" ("deepseek-v4.1-flash-1017", "fast").
+pub fn label_tail(label: &str) -> Option<(&str, &str)> {
+    label.strip_suffix(')')?.rsplit_once(" (")
+}
+
 /// The provider a row belongs to in `/model`'s first level (OMP-style: providers, then their models): Claude for the
 /// subscription, else the route's host by its name.
 pub fn provider_of(c: &Choice) -> String {
@@ -199,7 +205,7 @@ pub fn provider_of(c: &Choice) -> String {
         None => "Claude".into(),
         // a machine of the user's (an address, not a name): the route's own name for it ("qwen3.8-flash-next@pc": pc)
         Some(r) if matches!(host_of(&r.0), "localhost") || host_of(&r.0).parse::<std::net::IpAddr>().is_ok() => {
-            c.label.rsplit_once(" · ").map_or(host_of(&r.0).to_string(), |(_, n)| n.to_string())
+            label_tail(&c.label).map_or(host_of(&r.0).to_string(), |(_, n)| n.to_string())
         }
         Some(r) => provider_name(&r.0, &r.1),
     }
@@ -358,9 +364,9 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     let on_key = |var: &str, model: &str| keys.get(var).is_none_or(|ms| ms.contains(model));
     // who chose the providers behind SUBROUTER_API_KEY: tazuna (its managed key) or the user (their own key)
     let key_note = if key_is_managed() {
-        " · on tazuna's managed key"
+        "on tazuna's managed key"
     } else {
-        " · your own key decides the providers: tazuna subrouter --apply pins these on it, --manage makes a key with them"
+        "your own key decides the providers: tazuna subrouter --apply pins these on it, --manage makes a key with them"
     };
     // claude not installed, or installed and not signed in: its rows as a sign-in's are when signed out (why_not says what
     // to do)
@@ -369,7 +375,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
         model: m.to_string(),
         label: l.to_string(),
         route: None,
-        place: "Claude · subscription".into(),
+        place: "Claude subscription".into(),
         efforts: LEVELS.iter().map(|e| e.to_string()).collect(),
         price: "plan".into(),
         note: String::new(),
@@ -400,14 +406,14 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
         let Some(var) = r["key_env"].as_str().or((host == "subrouter.ai").then_some("SUBROUTER_API_KEY")) else { continue };
         // a second route for one model ("deepseek-v4.1-flash-1017@fast": another provider set) names its model
         let model = r["model"].as_str().map(String::from).unwrap_or_else(|| name.clone());
-        let label = name.split_once('@').map_or(name.clone(), |(m, v)| format!("{m} · {v}"));
+        let label = name.split_once('@').map_or(name.clone(), |(m, v)| format!("{m} ({v})"));
         let (input, output) = (r["price"][0].as_f64().unwrap_or(0.0), r["price"][1].as_f64().unwrap_or(0.0));
         let days = now.saturating_sub(r["vetted_at"].as_u64().unwrap_or(0)) / 86_400;
         let providers: Vec<&str> = r["providers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         // the picker offers only the levels that differ (a user saw "medium" and "xhigh" for DeepSeek, which acts at
         // either as at high, 2026-11-06); a route that lists none ignores the effort
         let distinct: Vec<&str> = r["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let levels = if distinct.is_empty() { " · effort is ignored".to_string() } else { String::new() };
+        let levels = if distinct.is_empty() { "effort is ignored" } else { "" };
         let state_of = |var: &str| if key(var).is_none() {
             State::NoKey
         } else if !trusted(host) {
@@ -433,7 +439,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             label,
             route: Some((url.to_string(), var.to_string(), route_price(input, output, r["price"][2].as_f64()))),
             // another host (Mistral's API on a Vibe-plan key, 2026-11-07) is named by its host, not as SubRouter
-            place: if host == "subrouter.ai" { format!("SubRouter · {}", providers.join(", ")) } else { host.to_string() },
+            place: if host != "subrouter.ai" { host.to_string() } else if providers.is_empty() { "SubRouter".into() } else { format!("SubRouter ({})", providers.join(", ")) },
             // only the levels that differ (DeepSeek: off, high, max); a route that names none offers them all
             efforts: if distinct.is_empty() { LEVELS.iter().map(|e| e.to_string()).collect() } else { distinct.iter().map(|e| e.to_string()).collect() },
             price: if plan { "plan".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
@@ -441,11 +447,12 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             note: if r["unchecked"] == true {
                 format!("not checked yet: prices from {}'s list; effort levels, cache and quality not measured", r["via"].as_str().unwrap_or(host))
             } else {
-                format!("cached {}% · checked {}{levels}{}", r["cached"].as_u64().unwrap_or(0), match days {
+                let checked = match days {
                     0 => "today".to_string(),
                     1 => "yesterday".to_string(),
                     d => format!("{d} days ago"),
-                }, if shipped { key_note } else { "" })
+                };
+                crate::ui::said_together([format!("cached {}%", r["cached"].as_u64().unwrap_or(0)).as_str(), &format!("checked {checked}"), levels, if shipped { key_note } else { "" }])
             },
             // the built-in list is as old as the release, and `tazuna upgrade` renews it
             stale: days > STALE_DAYS && !builtin,
@@ -531,7 +538,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             model: model.clone(),
             label: model.clone(),
             route: Some(("https://subrouter.ai/v1".into(), key.into(), route_price(input, output, None))),
-            place: format!("SubRouter · {} providers", c["providers"].as_u64().unwrap_or(0)),
+            place: format!("SubRouter, {} providers", c["providers"].as_u64().unwrap_or(0)),
             efforts: claude_efforts(model).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
             price: format!("{} / {}", per_m(input), per_m(output)),
             note: "unchecked: SubRouter picks the provider (the price is the cheapest one's)".into(),
@@ -576,7 +583,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     for l in LOGINS.iter().filter(|l| !l.sign_in().is_empty()) {
         // not signed in, ChatGPT's plan use declined, or no list yet: one greyed row that says which
         if let Some(why) = crate::oauth::why_not(l) {
-            out.push(Choice { model: format!("{}-models", l.sign_in()), label: format!("{}'s models", l.name), note: format!("{} · {why}", l.note),
+            out.push(Choice { model: format!("{}-models", l.sign_in()), label: format!("{}'s models", l.name), note: crate::ui::said_together([l.note, why.as_str()]),
                 state: State::NoKey, ..login_row(l, "", None, vec![], &file, &trusted) });
             continue;
         }
@@ -698,7 +705,7 @@ fn kenari_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -
         let efforts = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
         Some((free, Choice {
             model: id.to_string(),
-            label: m["name"].as_str().filter(|n| !n.is_empty() && *n != id).map_or(id.to_string(), |n| format!("{n} · {id}")),
+            label: m["name"].as_str().filter(|n| !n.is_empty() && *n != id).map_or(id.to_string(), |n| format!("{n} ({id})")),
             route: Some(("https://kenari.id/v1".into(), "KENARI_API_KEY".into(), route_price(input, output, usd("cache_read")))),
             place: "Kenari".into(),
             efforts,
@@ -871,7 +878,7 @@ fn omniroute_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool
             label: if combo { format!("auto: {name}") } else { format!("{}{}", display_name(name), if no_think { " (no thinking)" } else { "" }) },
             model,
             route: Some((OMNIROUTE.into(), "OMNIROUTE_API_KEY".into(), route_price(0.0, 0.0, None))),
-            place: format!("OmniRoute · {source}"),
+            place: format!("OmniRoute ({source})"),
             efforts: if levelled { tiers } else { vec![] },
             price: "via OmniRoute".into(),
             note: if sub {
@@ -921,7 +928,7 @@ fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             model: id.to_string(),
             label: id.to_string(),
             route: Some(("https://api.cheaperinference.com/v1".into(), "CHEAPER_INFERENCE_API_KEY".into(), route_price(input, output, usd("cache_read_input_per_million")))),
-            place: format!("Cheaper Inference · {}", m["provider"].as_str().unwrap_or("")).trim_end_matches(" · ").to_string(),
+            place: m["provider"].as_str().filter(|p| !p.is_empty()).map_or("Cheaper Inference".into(), |p| format!("Cheaper Inference ({p})")),
             efforts: claude_efforts(id).unwrap_or_else(|| if m["capabilities"]["reasoning"] == true { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] }),
             price: if free { "free".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
             note: "not checked yet: prices from Cheaper Inference's list; effort levels, cache and quality not measured".into(),
@@ -1404,7 +1411,7 @@ fn login_row(l: &Login, id: &str, price: Option<(f64, f64, Option<f64>)>, effort
         place: l.name.to_string(),
         efforts,
         price: shown,
-        note: [l.note, &what, &checked].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · "),
+        note: crate::ui::said_together([l.note, &what, &checked]),
         stale: false,
         state: if key(var).is_none() {
             State::NoKey
@@ -2537,7 +2544,7 @@ mod tests {
         let none = modelsdev_choices("=alibaba-coding-plan\nqwen-coder\t0\t0\t\t\n", &serde_json::json!({}), &|_: &str| true);
         assert!(!none.is_empty() && none.iter().all(|c| c.price == "plan" && c.route.as_ref().unwrap().2 == "0,0,0"), "{none:?}");
         assert!(plan.note.starts_with("Alibaba allows the Coding Plan only for interactive use"), "{}", plan.note);
-        assert_eq!(login_of(plan).map(|l| l.note), Some(plan.note.split(" · ").next().unwrap()));
+        assert!(login_of(plan).is_some_and(|l| plan.note.starts_with(l.note)), "{}", plan.note);
         let n = LOGINS.iter().filter(|l| matches!(l.source, Source::ModelsDev(_))).count();
         assert_eq!(rows.iter().filter(|c| c.model == "plain").count(), n - 1, "every models.dev provider but DeepSeek's own fixture");
     }
@@ -2821,7 +2828,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
         assert_eq!((r.model.as_str(), r.place.as_str(), r.route.as_ref().unwrap().2.as_str()), ("router", "Caffeine", "0.2,0.05,0.5"));
-        assert!(!r.price.is_empty() && !r.note.contains("no price listed"), "{} · {}", r.price, r.note);
+        assert!(!r.price.is_empty() && !r.note.contains("no price listed"), "{} {}", r.price, r.note);
         assert!(matches!(r.state, State::NoKey | State::Untrusted), "not trusted until the user says so: {:?}", r.state);
     }
 
@@ -3038,7 +3045,7 @@ mod tests {
         assert!(cs.iter().all(|c| c.route.as_ref().is_none_or(|r| !host_of(&r.0).starts_with(|ch: char| ch.is_ascii_digit()) && host_of(&r.0) != "localhost")));
         // the subscription's rows as they were: Claude's models on the claude CLI, nothing else without a route
         let sub: Vec<&Choice> = cs.iter().filter(|c| c.route.is_none()).collect();
-        assert!(sub.iter().map(|c| c.model.as_str()).eq(CLAUDE.iter().map(|(m, _)| *m)) && sub.iter().all(|c| c.place == "Claude · subscription" && c.price == "plan"));
+        assert!(sub.iter().map(|c| c.model.as_str()).eq(CLAUDE.iter().map(|(m, _)| *m)) && sub.iter().all(|c| c.place == "Claude subscription" && c.price == "plan"));
         // SubRouter's other models once each (one spelling: the list has "claude-opus-5.5" beside "claude-opus-5-5"), its
         // Claude among them as SubRouter's rows (2026-11-30)
         let rest: Vec<&Choice> = cs.iter().filter(|c| c.note.starts_with("unchecked")).collect();
@@ -3069,7 +3076,7 @@ mod tests {
         // a `claude-` id would reach only on Chat Completions (it goes on Messages)
         assert_eq!(cs.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["gpt-x", "claude-opus-5.5", "deepseek-v4-flash-0731", "glm-5.3", "claude-haiku-5.5"]);
         let opus = &cs[1];
-        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter · 3 providers", "5 / 25", 5, "SubRouter"));
+        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter, 3 providers", "5 / 25", 5, "SubRouter"));
         assert_eq!(opus.efforts[start_effort(opus, "claude-opus-5-5", "high")], "medium", "the subscription's Opus is another row");
         assert_eq!(cs[0].state, State::Ready, "a key not looked up is not held against a model");
         let keys = |ms: &[&str]| KeyModels::from([("PATH".to_string(), ms.iter().map(|m| m.to_string()).collect())]);
@@ -3092,7 +3099,7 @@ mod tests {
     }
 
     fn catalog_claude_row() -> Choice {
-        Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude · subscription".into(), efforts: vec![],
+        Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: "Claude subscription".into(), efforts: vec![],
                  price: "plan".into(), note: String::new(), stale: false, state: State::Ready, bench: String::new(), aa: String::new(), pins: vec![] }
     }
 
@@ -3132,7 +3139,7 @@ mod tests {
             {"id": "agy/gpt-oss-120b-medium", "owned_by": "agy"}]});
         let rows = omniroute_choices(&levels, &serde_json::json!({}), &|_: &str| true);
         let argon = rows.iter().find(|c| c.model == "agy/gemini-4-argon").unwrap();
-        assert_eq!((argon.label.as_str(), argon.place.as_str(), argon.efforts.join(",")), ("Gemini 4 Argon", "OmniRoute · Antigravity CLI", "low,medium,high".into()));
+        assert_eq!((argon.label.as_str(), argon.place.as_str(), argon.efforts.join(",")), ("Gemini 4 Argon", "OmniRoute (Antigravity CLI)", "low,medium,high".into()));
         assert_eq!((resolve(argon, "high").as_str(), same_model(argon, "agy/gemini-4-argon-low"), same_model(argon, "agy/gemini-4-argonx")), ("agy/gemini-4-argon-high", true, false));
         assert_eq!(rows.iter().filter(|c| c.label == "Claude Opus 5.5").count(), 1, "cc/ and claude/ are one route");
         let gpt = rows.iter().find(|c| c.label == "GPT OSS 120B").unwrap();
@@ -3144,7 +3151,7 @@ mod tests {
             "text models with tools, Claude's too, and a new version of one; no family with tools, no row");
         let r = &rows[1];
         assert_eq!((r.route.as_ref().unwrap().0.as_str(), r.route.as_ref().unwrap().2.as_str()), ("https://api.cheaperinference.com/v1", "0.15,0.003,0.6"));
-        assert_eq!((r.place.as_str(), r.efforts.len(), rows[2].price.as_str(), rows[2].efforts.len()), ("Cheaper Inference · DeepSeek", 5, "free", 0));
+        assert_eq!((r.place.as_str(), r.efforts.len(), rows[2].price.as_str(), rows[2].efforts.len()), ("Cheaper Inference (DeepSeek)", 5, "free", 0));
         // Claude on its key: its price, Claude's levels where the list names none, its place
         let c = &rows[0];
         assert_eq!((c.route.as_ref().unwrap().2.as_str(), c.price.as_str(), c.efforts.len(), provider_of(c).as_str()), ("5,0.5,25", "5 / 25", 5, "Cheaper Inference"));
@@ -3272,14 +3279,14 @@ mod tests {
         let c: Vec<Choice> = catalog(&f, |h| h == "subrouter.ai", &KeyModels::new(), now).into_iter()
             .filter(|c| c.place != "Mortera" && login_of(c).is_none_or(|l| l.source == Source::Own)).collect();
         assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-                   ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 · fast", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
+                   ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 (fast)", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
                    "routed models once; then every chat model, scored ones first (no image or video model)");
         assert_eq!((c[6].bench.as_str(), c[6].aa.as_str(), c[6].price.as_str()), ("6.6 (51)", "54", "0.0387 / 0.194"));
         assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "0.1 / 0.4"));
         assert_eq!([0.01296, 0.02206, 1.17647, 0.003, 12.5, 120.0].map(per_m), ["0.013", "0.0221", "1.18", "0.003", "12.5", "120"]);
         let c: Vec<Choice> = c.into_iter().filter(|c| c.label != "glm-5.3").collect();
-        assert_eq!((c[5].model.as_str(), c[5].place.as_str()), ("deepseek-v4.1-flash-1017", "SubRouter · lingai"));
-        let c: Vec<Choice> = c.into_iter().filter(|c| !c.label.ends_with("fast")).collect();
+        assert_eq!((c[5].model.as_str(), c[5].place.as_str()), ("deepseek-v4.1-flash-1017", "SubRouter (lingai)"));
+        let c: Vec<Choice> = c.into_iter().filter(|c| !c.label.ends_with("(fast)")).collect();
         assert!(c[0].route.is_none() && c[0].state == State::Ready);
         assert_eq!(c[4].state, State::NoKey, "no key in the environment");
         assert_eq!((c[5].state, c[5].stale), (State::Ready, true), "key set (PATH stands in), host trusted, checked 9 days ago");
@@ -3291,9 +3298,9 @@ mod tests {
         assert_eq!(c[0].efforts[start_effort(&c[0], "claude-opus-5-5", "xhigh")], "xhigh");
         // pinning: the cheapest provider first, its own key and price; a pinned key that is not set says so
         assert_eq!(c[5].pins.iter().map(|p| p.provider.as_str()).collect::<Vec<_>>(), ["kriora", "shared-openai-pro-50"]);
-        assert!(pinned(&c[5], 0).place.ends_with("tab: pin one") && pinned(&c[5], 0).route == c[5].route);
+        assert!(pinned(&c[5], 0).place.ends_with("tab pins one") && pinned(&c[5], 0).route == c[5].route);
         let k = pinned(&c[5], 1);
-        assert_eq!((k.label.as_str(), k.route.as_ref().unwrap().1.as_str(), k.state), ("gpt-6.1-sol · kriora", SET, State::Ready));
+        assert_eq!((k.label.as_str(), k.route.as_ref().unwrap().1.as_str(), k.state), ("gpt-6.1-sol (kriora)", SET, State::Ready));
         let s = pinned(&c[5], 2);
         assert_eq!((s.price.as_str(), s.route.as_ref().unwrap().2.as_str(), s.state), ("0.05 / 0.25", "0.05,0.005,0.25", State::NoKey));
         assert_eq!(pinned(&c[4], 1).label, c[4].label, "no pins: the route as it is");
