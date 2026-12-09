@@ -71,6 +71,12 @@ const SITES_RULE: &str = " Before your first edit, list in that plan every place
 /// field, an issue's regression test rewritten to keep its old assertion); GPT-6.1 Sol did it on caddy-retry (2026-10-28).
 const KEEP_TESTS_RULE: &str = "\n- Do not change what an existing test checks (its inputs, expected output or assertions) to make it pass, unless the request asks for that change in behavior: when one fails, fix your code.";
 
+/// Experiment (TAZUNA_DESIGN_RULE, 2026-12-09, for an A/B): round fh lost to Freehand where tazuna took the first working
+/// shortcut: fabricated `_index.md` paths and a reach into the page tree's internals on hugo-section-slug (Freehand walked
+/// Parent links, as Hugo does), a CLI-only `--once` put into k6's public lib.Options. ROADMAP 2026-12-09: a test rule
+/// treated the symptom.
+const DESIGN_RULE: &str = "\n- Before your first edit, find how the code already handles the nearest similar case (a sibling feature, an existing helper, the parent or layer it uses) and build on that; name it in your plan. Avoid workarounds: fabricated inputs, reaching into internals, or widening public types for a local need.";
+
 /// The own loop's API and plan rules, each with its experiment when switched on; off, the bytes are as before. `kept`: the
 /// model's reasoning goes back and reaches it (`PLAN_RULE_KEPT`).
 fn own_rules(api_scope: bool, fields: bool, sites: bool, kept: bool) -> String {
@@ -2863,6 +2869,9 @@ impl Live {
             if on("TAZUNA_KEEP_TESTS") {
                 prompt.push_str(KEEP_TESTS_RULE);
             }
+            if on("TAZUNA_DESIGN_RULE") {
+                prompt.push_str(DESIGN_RULE);
+            }
             // experiment (TAZUNA_OWN_TEST_FOCUS): covering tests while working, and the changed packages' suites once by the
             // model before it finishes. The own loop's test runs still took 17-38 min of a hugo run (2026-11-11); the
             // rule below, which leaves the wider run to verify, ran faster and lost 0.83 judge (v1127)
@@ -3855,7 +3864,7 @@ mod tests {
         assert!(kept("https://api.mistral.ai/v1", "mistral-small-2603") && kept("https://api.mistral.ai/v1", "deepseek-v4-1-flash-1017"));
         assert!(kept("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", "qwen4-max"), "Qwen Cloud's field reaches the model");
         assert!(!kept("https://api.deepseek.com/v1", "deepseek-chat") && !kept("https://subrouter.ai/v1", "deepseek-v4.1-flash-1017") && !kept("https://api.mistral.ai.evil.test/v1", "m"));
-        assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320 && KEEP_TESTS_RULE.len() < 220, "short: sent on every call");
+        assert!(FIELDS_RULE.len() < 200 && SITES_RULE.len() < 320 && KEEP_TESTS_RULE.len() < 220 && DESIGN_RULE.len() < 340, "short: sent on every call");
     }
 
     #[test]

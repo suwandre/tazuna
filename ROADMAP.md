@@ -311,6 +311,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-09: a design rule (TAZUNA_DESIGN_RULE: "build on how the code already handles the nearest similar case; no
+  fabricated inputs, reaching into internals or widening public types") is not kept. A/B on 0.3.6, 6 tasks x 2, DeepSeek
+  V4.1 Flash high on the Qwen plan: judge 5.92 vs 5.96, code quality 3.29 vs 3.21, hidden 36/48 vs 38/48, 34% slower and
+  23% more input. Better on k6 (6.75 vs 5.50) and prometheus, worse on caddy, terraform and hugo. A prompt line does not
+  move the design choices round fh found; both experiments' switches stay, off.
 - 2026-12-09: an existing-tests rule (TAZUNA_KEEP_TESTS: "do not change what an existing test checks to make it pass")
   is not kept. Round fh had tazuna edit existing tests to fit its change in 4 of 6 DeepSeek runs on k6 and
   hugo-template-return. A/B, 6 tasks x 2 on the Qwen plan: judge 5.96 vs 5.62 (noise), its tests score 3.29 vs 3.75,
