@@ -1,8 +1,8 @@
-import { Check, Columns3, Plus, Search, Star } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Columns3, Plus, Search, Star } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
-import { Segmented } from "./Controls";
+import { rovingKeys, Segmented } from "./Controls";
 import { Sep } from "./Sep";
 
 const PINNED_KEY = "tazuna.pinned-models";
@@ -73,8 +73,62 @@ export function price(p: string): string {
   return n.map((x) => (x === 0 ? "0" : x >= 1 ? String(+x.toFixed(2)) : String(+x.toPrecision(2)))).join(" / ");
 }
 
-/** A model priced at nothing (its "$ per M in / out" both 0). */
-export const isFree = (c: Pick<ModelChoice, "price">) => price(c.price) === "free";
+/** A model priced at nothing ("0 / 0", "free", or a free promotion "free until …"; review 24, D8). */
+export const isFree = (c: Pick<ModelChoice, "price">) => {
+  const p = price(c.price).toLowerCase();
+  return p === "free" || p.startsWith("free ");
+};
+
+/** Horizontal provider chip bar with feathered overflow edges, ‹/› scroll chevrons and arrow-key tablist navigation
+ * (review 24, D8: 15 providers overflowed by 757–877 px with a hidden scrollbar and zero scroll cues). */
+export function ProviderTabs({ providers, value, onChange, className = "" }: { providers: string[]; value: string; onChange: (p: string) => void; className?: string }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const sync = () => {
+    const el = bar.current;
+    if (!el) return;
+    setEdges({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  };
+  useLayoutEffect(sync, [providers.length]);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const at = Math.max(0, providers.indexOf(value));
+  const mask = edges.left && edges.right
+    ? "[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)]"
+    : edges.right ? "[mask-image:linear-gradient(to_right,#000_calc(100%-20px),transparent)]"
+    : edges.left ? "[mask-image:linear-gradient(to_right,transparent,#000_20px)]" : "";
+  const scrollBy = (dx: number) => bar.current?.scrollBy({ left: dx, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  return (
+    <div className={`flex flex-none items-center gap-0.5 ${className}`}>
+      {edges.left && (
+        <button type="button" tabIndex={-1} aria-label="Scroll providers left" onClick={() => scrollBy(-160)}
+          className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronLeft size={13} strokeWidth={1.75} /></button>
+      )}
+      <div ref={bar} role="tablist" aria-label="Filter by provider" onScroll={sync}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+            rovingKeys(e, providers, at, onChange);
+            requestAnimationFrame(() => bar.current?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+          }
+        }}
+        className={`flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] ${mask}`}>
+        {providers.map((p, i) => (
+          <button key={p} type="button" role="tab" aria-selected={value === p} tabIndex={i === at ? 0 : -1} onClick={() => onChange(p)}
+            className={`flex-none whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] ${value === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{unDot(p)}</button>
+        ))}
+      </div>
+      {edges.right && (
+        <button type="button" tabIndex={-1} aria-label="Scroll providers right" onClick={() => scrollBy(160)}
+          className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronRight size={13} strokeWidth={1.75} /></button>
+      )}
+    </div>
+  );
+}
 /** Its tazuna bench score, for ordering (none: 0). */
 const score = (c: ModelChoice) => parseFloat(c.bench ?? "") || 0;
 const LEVEL: Record<string, number> = { minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6 };
@@ -244,14 +298,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         <Search size={14} strokeWidth={1.5} />
         <input ref={search} autoFocus aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
       </div>
-      {providers.length > 2 && (
-        <div role="tablist" aria-label="Filter by provider" className="flex flex-none gap-1 overflow-x-auto border-b border-line-soft px-2.5 py-1.5 [scrollbar-width:none]">
-          {providers.map((p) => (
-            <button key={p} type="button" role="tab" aria-selected={prov === p} onClick={() => setProv(p)}
-              className={`flex-none rounded-full border px-2.5 py-0.5 text-[11.5px] ${prov === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{unDot(p)}</button>
-          ))}
-        </div>
-      )}
+      {providers.length > 2 && <ProviderTabs providers={providers} value={prov} onChange={setProv} className="border-b border-line-soft px-2 py-1.5" />}
       {efforts.length > 1 && onEffort && (
         <div className="border-b border-line-soft px-3 py-2 text-[12px]">
           <div className="flex items-center gap-2">
@@ -279,10 +326,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             </div>
           </div>
         )}
-        {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56") */}
-        {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] px-3 pb-0.5 pt-1.5 text-[11px] text-faint">
-          <span className="flex-1" />{scored && <span className="w-[64px] text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
-          <span className="w-[160px] text-right" title="dollars per million tokens: input / output">$ per M, in / out</span></div>}
+        {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56");
+            padding + spacer match the row button (pr-2) + pin column (w-6 mr-1.5) so header, enabled, and disabled rows align 0 px */}
+        {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] pb-0.5 pl-3 pr-0 pt-1.5 text-[11px] text-faint">
+          <span className="flex-1" />{scored && <span className="w-[64px] flex-none text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
+          <span className="w-[136px] flex-none pr-2 text-right" title="dollars per million tokens: input / output">$ per M, in / out</span>
+          <span className="mr-1.5 w-6 flex-none" aria-hidden="true" /></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && (query || prov !== "All") && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
         {groups.map(([key, rows], gi) => { const provider = key === "Current" || key === FREE ? key : rows[0].provider;
@@ -310,12 +359,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint">{c.bench}</span>}
                   <span className={`w-[136px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${isFree(c) && !c.why_not ? "text-ok" : "text-muted"}`}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
                 </button>
-                {!c.why_not && (
+                {!c.why_not ? (
                   <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${modelLabel(c.model)}` : `Pin ${modelLabel(c.model)}`} title={isPin ? "Unpin" : "Pin to top"}
                     className={`mr-1.5 grid size-6 flex-none place-items-center rounded hover:bg-card ${isPin ? "text-warn" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
                     <Star size={12} strokeWidth={1.75} fill={isPin ? "currentColor" : "none"} />
                   </button>
-                )}
+                ) : <span className="mr-1.5 w-6 flex-none" aria-hidden="true" />}
               </div>
             ); })}
           </div>

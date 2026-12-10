@@ -154,6 +154,46 @@ pub fn terminal_background() -> Probe {
     }
 }
 
+/// Fast kitty-keyboard-protocol check (150 ms cap on Unix instead of crossterm's hardcoded 2,000 ms timeout; review 24, C1).
+/// Terminals that answer DA1 (`\x1b[?...c`) resolve in <5 ms; silent PTYs / screen / old tmux wait at most 150 ms.
+#[cfg(unix)]
+pub fn keyboard_enhancement_fast() -> bool {
+    use std::io::Write;
+    let ready = |ms: i32| {
+        let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd on stdin
+        unsafe { libc::poll(&mut p, 1, ms) > 0 && p.revents & libc::POLLIN != 0 }
+    };
+    // SAFETY: plain libc calls on stdin; raw mode is already enabled by caller
+    unsafe {
+        if libc::isatty(0) != 1 || libc::isatty(1) != 1 || ready(0) {
+            return false;
+        }
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"\x1b[?u\x1b[c").and_then(|_| out.flush());
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        let mut got = Vec::new();
+        while !attributes_answered(&got) {
+            let left = end.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
+            if left <= 0 || !ready(left) { break; }
+            let mut buf = [0u8; 256];
+            match libc::read(0, buf.as_mut_ptr().cast(), buf.len()) {
+                n if n > 0 => got.extend_from_slice(&buf[..n as usize]),
+                _ => break,
+            }
+        }
+        // kitty protocol reply is ESC [ ? <flags> u
+        got.windows(3).enumerate().filter(|(_, w)| w == b"\x1b[?").any(|(i, _)| {
+            got[i + 3..].iter().position(|b| !b.is_ascii_digit()).is_some_and(|k| k > 0 && got[i + 3 + k] == b'u')
+        })
+    }
+}
+
+#[cfg(not(unix))]
+pub fn keyboard_enhancement_fast() -> bool {
+    ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+}
+
 #[cfg(not(unix))]
 pub fn terminal_background() -> Probe {
     Probe::default()
@@ -261,6 +301,18 @@ impl Design {
     /// light`, on the terminal's own background with `--theme terminal`.
     pub fn theme(self) -> &'static Theme {
         TERMINAL.get().unwrap_or(if LIGHT_ON.load(std::sync::atomic::Ordering::Relaxed) { &LIGHT } else { &DARK })
+    }
+
+    /// `--design zen|cockpit` (and `2|3` as compatibility aliases; `1`/`4` still map to zen with a note).
+    pub fn from_arg(s: &str) -> Option<(Design, Option<&'static str>)> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "cockpit" => Some((Design::Cockpit, None)),
+            "zen" => Some((Design::Zen, None)),
+            other => {
+                let n: usize = other.parse().ok()?;
+                Some((Design::from_number(n)?, Design::gone(n)))
+            }
+        }
     }
 
     /// `--design N`, a replay's digit and the saved choice. The numbers are the ones scripts know from the four designs:
@@ -609,14 +661,46 @@ pub struct ListPanel {
     pub pending: bool,
 }
 
-/// `/diff` (or a click on the files panel): the changed files, the selected one's diff, how far it is scrolled.
+/// `/diff` (or a click on the files panel): the changed files, the selected one's diff, how far it is scrolled,
+/// whether generated caches/build output are shown (`g`), and whether long diff lines wrap (`w`).
 pub struct DiffPanel {
     pub selected: usize,
     pub diff: Vec<String>,
     pub scroll: usize,
+    pub show_gen: bool,
+    pub wrap: bool,
+}
+
+// Terminal height of the current frame, so `welcome()` drops to a compact badge on short screens (< 22 rows)
+// without decapitating the 11×5 Stroke Order mark (review 24, C7).
+thread_local! { static SCREEN_HEIGHT: std::cell::Cell<u16> = const { std::cell::Cell::new(40) }; }
+
+/// Whether `path` is build output or a cache that should fold out of `/diff` and Cockpit `files` by default
+/// (matches Desktop `generated()` in `desktop/src/lib/types.ts`).
+pub fn is_generated(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let segs: Vec<&str> = p.split('/').collect();
+    if segs.iter().any(|s| matches!(*s, "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" | "node_modules" | ".next" | ".vite" | ".turbo" | ".cache" | ".DS_Store")) {
+        return true;
+    }
+    let lower = p.to_ascii_lowercase();
+    lower.ends_with(".pyc") || lower.ends_with(".pyo") || lower.ends_with(".o") || lower.ends_with(".class") || lower.ends_with(".tsbuildinfo")
+}
+
+/// Cache hit share to a tenth of a percent (matching Desktop `pct1`/`pctText`), never rounding <100% up to 100%.
+pub fn pct_tenths(part: u64, whole: u64) -> String {
+    if whole == 0 || part == 0 {
+        return "0".into();
+    }
+    if part >= whole {
+        return "100".into();
+    }
+    let p = (((part as f64 / whole as f64) * 1000.0).round() / 10.0).clamp(0.1, 99.9);
+    if p.fract().abs() < 0.05 { format!("{p:.0}") } else { format!("{p:.1}") }
 }
 
 pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
+    SCREEN_HEIGHT.set(f.area().height);
     let th = v.design.theme();
     f.render_widget(ratatui::widgets::Block::new().style(Style::new().bg(th.canvas)), f.area());
     let areas = match v.design {
@@ -1144,85 +1228,217 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
     rows
 }
 
-/// /rewind: the messages sent so far; the chosen one and everything after it can be undone.
-/// The files this conversation changed beside the selected one's diff (added lines green, removed red, hunks in the
-/// accent), scrollable.
+/// The files this conversation changed beside the selected one's diff (line numbers, syntax tinting, word-level marks,
+/// wrapping, and scroll counter). Filters generated caches/build output by default (`g` toggles), keeps split mode
+/// stable even on binary files, omits `+0`/`−0`, and fits height to content instead of leaving 20 blank rows (review 24, C2).
 fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect) -> Vec<(Rect, usize)> {
-    // Split inline diff preview when wide enough: file list on the left, selected file's colored diff on the right;
-    // narrow terminals keep the compact file list. Enter / o still opens the file in $EDITOR at its first changed line.
-    let (add, del) = files.iter().fold((0, 0), |(a, d), c| (a + c.added, d + c.removed));
-    let most = files.iter().map(|c| c.added + c.removed).max().unwrap_or(1).max(1);
     let cwd = std::env::current_dir().unwrap_or_default();
-    let rows: Vec<(String, String, String, bool)> = files.iter().map(|c| {
-        let gone = c.diff.is_some() && !cwd.join(&c.path).exists();
-        (plain(&c.path), format!("+{}", c.added), format!("−{}", c.removed), gone)
-    }).collect();
-    let split = band.width >= 76 && !p.diff.is_empty();
-    let area = if split { band } else { overlay_area(band, files.len().max(1), false) };
-    let count = if files.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(files.len() - 1) + 1, files.len()) };
-    let keys = if split { "↑↓ files   j/k scroll diff   o editor   esc closes" } else { "↑↓ move   enter opens it in your editor   esc closes" };
-    let inner = overlay(f, th, area, &format!("{} changed   +{add} −{del}", files_n(files.len())), &count, keys);
-    let left_w = if split { (inner.width as usize * 2 / 5).clamp(26, 42) as u16 } else { inner.width };
-    let left_area = Rect { width: left_w, ..inner };
-    let first = stable_first(4, p.selected, files.len(), left_area.height as usize);
+    let real_idx: Vec<usize> = files.iter().enumerate().filter(|(_, c)| !is_generated(&c.path)).map(|(i, _)| i).collect();
+    let gen_n = files.len() - real_idx.len();
+    let vis_idx: Vec<usize> = if p.show_gen || real_idx.is_empty() { (0..files.len()).collect() } else { real_idx };
+    let (add, del) = vis_idx.iter().map(|&i| &files[i]).fold((0, 0), |(a, d), c| (a + c.added, d + c.removed));
+    let most = vis_idx.iter().map(|&i| files[i].added + files[i].removed).max().unwrap_or(1).max(1);
+    let sel_vis = vis_idx.iter().position(|&i| i == p.selected).unwrap_or(0);
+    let sel_file = vis_idx.get(sel_vis).and_then(|&i| files.get(i));
+    let split = band.width >= 76;
+
+    // pre-render right diff rows so overlay height fits content (never 21 blank rows on a 3-line edit)
+    let left_w = if split { (band.width.saturating_sub(2) as usize * 2 / 5).clamp(24, 40) as u16 } else { band.width.saturating_sub(2) };
+    let rw = if split { band.width.saturating_sub(left_w + 4) as usize } else { 0 };
+    let diff_lines = if split { render_diff_preview(&p.diff, sel_file.map(|c| c.path.as_str()).unwrap_or(""), th, rw.max(10), p.wrap) } else { vec![] };
+    let list_rows = vis_idx.len().max(1) + usize::from(gen_n > 0 && !p.show_gen && !vis_idx.is_empty());
+    let want_rows = if split { list_rows.max(diff_lines.len()).clamp(4, band.height.saturating_sub(2) as usize) } else { list_rows };
+    let area = overlay_area(band, want_rows, false);
+
+    let mut counts_title = String::new();
+    if add > 0 { counts_title.push_str(&format!("+{add}")); }
+    if del > 0 { if !counts_title.is_empty() { counts_title.push(' '); } counts_title.push_str(&format!("−{del}")); }
+    let title = if counts_title.is_empty() { format!("{} changed", files_n(vis_idx.len())) } else { format!("{} changed   {counts_title}", files_n(vis_idx.len())) };
+    let inner_h = area.height.saturating_sub(2) as usize;
+    let max_scroll = diff_lines.len().saturating_sub(inner_h);
+    let scroll_at = p.scroll.min(max_scroll);
+    let count = if vis_idx.is_empty() {
+        String::new()
+    } else if split && !diff_lines.is_empty() {
+        let end = (scroll_at + inner_h).min(diff_lines.len());
+        format!("{}/{}   {}-{}/{}", sel_vis + 1, vis_idx.len(), scroll_at + 1, end, diff_lines.len())
+    } else {
+        format!("{}/{}", sel_vis + 1, vis_idx.len())
+    };
+    let keys = match (split, gen_n > 0) {
+        (true, true) => "↑↓ files   j/k scroll   w wrap   g generated   o editor   esc closes",
+        (true, false) => "↑↓ files   j/k scroll   w wrap   o editor   esc closes",
+        (false, true) => "↑↓ move   g generated   enter opens in editor   esc closes",
+        (false, false) => "↑↓ move   enter opens it in your editor   esc closes",
+    };
+    let inner = overlay(f, th, area, &title, &count, keys);
+    let left_area = Rect { width: left_w.min(inner.width), ..inner };
+    let show_gen_hint = gen_n > 0 && !p.show_gen && !vis_idx.is_empty();
+    let list_room = (left_area.height as usize).saturating_sub(usize::from(show_gen_hint)).max(1);
+    let first = stable_first(4, sel_vis, vis_idx.len(), list_room);
     let bars = !split && left_area.width >= 60;
-    let max_counts = if split { rows.iter().map(|(_, a, d, _)| a.width() + d.width() + 2).max().unwrap_or(8) } else { 0 };
-    let room = (left_area.width as usize).saturating_sub(if bars { 34 } else if split { max_counts + 2 } else { 22 }).max(6);
+    let fmt_counts = |c: &Changed| -> (String, String) {
+        (if c.added > 0 { format!("+{}", c.added) } else { String::new() },
+         if c.removed > 0 { format!("−{}", c.removed) } else { String::new() })
+    };
+    let max_counts = if split { vis_idx.iter().map(|&i| { let (a, d) = fmt_counts(&files[i]); a.width() + d.width() + usize::from(!a.is_empty()) + usize::from(!d.is_empty()) }).max().unwrap_or(0) } else { 0 };
+    let room = (left_area.width as usize).saturating_sub(if bars { 32 } else if split { max_counts + 3 } else { 20 }).max(6);
     let mut hits = vec![];
-    let lines: Vec<Line> = rows.iter().enumerate().skip(first).take(left_area.height as usize).map(|(i, (path, a, d, gone))| {
-        let y = left_area.y + (i - first) as u16;
+    let mut lines: Vec<Line> = vis_idx.iter().enumerate().skip(first).take(list_room).map(|(vi, &fi)| {
+        let c = &files[fi];
+        let y = left_area.y + (vi - first) as u16;
         let r = Rect::new(left_area.x, y, left_area.width, 1);
-        hits.push((r, i));
+        hits.push((r, fi));
         let hover = mouse.is_some_and(|(x, my)| r.contains(ratatui::layout::Position::new(x, my)));
-        let name = if path.width() > room { format!("…{}", path.chars().rev().take(room.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { path.clone() };
-        let c = &files[i];
+        let path = plain(&c.path);
+        let gone = c.diff.is_some() && !cwd.join(&c.path).exists();
+        let name = if path.width() > room { format!("…{}", path.chars().rev().take(room.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { path };
+        let (a, d) = fmt_counts(c);
         let (ba, bd) = ((c.added as f64 / most as f64 * 12.0).ceil() as usize, (c.removed as f64 / most as f64 * 12.0).ceil() as usize);
-        let on = i == p.selected;
+        let on = vi == sel_vis;
         let base = if hover && !on { Style::new().bg(th.surface) } else { Style::new() };
         let mut l = vec![
             Span::styled(if on { "› " } else { "  " }, if on { picked(th) } else { st(th.accent) }),
             Span::styled(format!("{name:<room$}"), if on { picked(th) } else if hover { st(th.accent).add_modifier(Modifier::UNDERLINED) } else { st(th.text) }),
-            Span::styled(if split { format!(" {a}") } else { format!(" {a:>6}") }, st(th.ok)),
-            Span::styled(if split { format!(" {d}") } else { format!(" {d:>6} ") }, st(th.err)),
         ];
+        if !a.is_empty() { l.push(Span::styled(if split { format!(" {a}") } else { format!(" {a:>6}") }, st(th.ok))); }
+        if !d.is_empty() { l.push(Span::styled(if split { format!(" {d}") } else { format!(" {d:>6}") }, st(th.err))); }
         if bars {
+            l.push(Span::raw(" "));
             l.push(Span::styled("▮".repeat(ba.min(12)), st(th.ok)));
             l.push(Span::styled("▮".repeat(bd.min(12 - ba.min(12))), st(th.err)));
         }
-        if *gone {
+        if gone {
             l.push(Span::styled(" gone", st(th.faint)));
         }
         Line::from(l).style(base)
     }).collect();
+    if show_gen_hint {
+        lines.push(Line::from(Span::styled(format!("  +{gen_n} generated (g to show)"), st(th.faint))));
+    }
     f.render_widget(Paragraph::new(lines), left_area);
     if split {
         let sep_x = left_area.right();
         let sep: Vec<Line<'static>> = (0..inner.height).map(|_| Line::from(Span::styled("│", st(th.border)))).collect();
         f.render_widget(Paragraph::new(sep), Rect::new(sep_x, inner.y, 1, inner.height));
         let right = Rect::new(sep_x + 2, inner.y, inner.width.saturating_sub(left_w + 2), inner.height);
-        let rw = right.width as usize;
-        let start = p.diff.iter().position(|l| l.starts_with("@@")).unwrap_or(0);
-        let body = &p.diff[start..];
-        let max_scroll = body.len().saturating_sub(right.height as usize);
-        let dlines: Vec<Line<'static>> = body.iter().skip(p.scroll.min(max_scroll)).take(right.height as usize).map(|raw| {
-            let clean = plain(raw).replace('\t', "    ");
-            let text = ellipsis(&clean, rw);
-            let pad = " ".repeat(rw.saturating_sub(text.width()));
-            if raw.starts_with('+') && !raw.starts_with("+++") {
-                let bg = lerp(th.bg, th.ok, 0.16);
-                Line::from(Span::styled(format!("{text}{pad}"), st(th.ok).bg(bg)))
-            } else if raw.starts_with('-') && !raw.starts_with("---") {
-                let bg = lerp(th.bg, th.err, 0.16);
-                Line::from(Span::styled(format!("{text}{pad}"), st(th.err).bg(bg)))
-            } else if raw.starts_with("@@") {
-                Line::from(Span::styled(text, st(th.accent)))
-            } else {
-                Line::from(Span::styled(text, st(th.dim)))
-            }
-        }).collect();
-        f.render_widget(Paragraph::new(dlines), right);
+        if diff_lines.is_empty() {
+            f.render_widget(Paragraph::new(Line::from(Span::styled("binary file or no text diff", st(th.faint)))), right);
+        } else {
+            let slice: Vec<Line<'static>> = diff_lines.into_iter().skip(scroll_at).take(right.height as usize).collect();
+            f.render_widget(Paragraph::new(slice), right);
+        }
     }
     hits
+}
+
+/// Renders unified diff lines for `/diff`'s right pane with line numbers, syntax tinting, word-level change marks,
+/// and optional line wrapping (matching `diff_rows` and Desktop `CodeRow`).
+fn render_diff_preview(diff: &[String], path: &str, th: &Theme, rw: usize, do_wrap: bool) -> Vec<Line<'static>> {
+    if diff.is_empty() {
+        return vec![];
+    }
+    let start = diff.iter().position(|l| l.starts_with("@@")).unwrap_or(0);
+    let body = &diff[start..];
+    let lang = path.rsplit('.').next().and_then(code_lang_of);
+    // first pass: attach (old_line, new_line, kind, text)
+    let mut parsed: Vec<(Option<usize>, Option<usize>, char, String)> = Vec::with_capacity(body.len());
+    let (mut old_n, mut new_n) = (0usize, 0usize);
+    for raw in body {
+        if let Some(h) = raw.strip_prefix("@@ ") {
+            old_n = h.split_whitespace().find_map(|p| p.strip_prefix('-')).and_then(|p| p.split(',').next()?.parse().ok()).unwrap_or(0);
+            new_n = h.split_whitespace().find_map(|p| p.strip_prefix('+')).and_then(|p| p.split(',').next()?.parse().ok()).unwrap_or(0);
+            parsed.push((None, None, '@', plain(raw)));
+        } else if let Some(rest) = raw.strip_prefix('+') && !raw.starts_with("+++") {
+            let n = (new_n > 0).then_some(new_n);
+            if new_n > 0 { new_n += 1; }
+            parsed.push((None, n, '+', plain(rest).replace('\t', "    ")));
+        } else if let Some(rest) = raw.strip_prefix('-') && !raw.starts_with("---") {
+            let o = (old_n > 0).then_some(old_n);
+            if old_n > 0 { old_n += 1; }
+            parsed.push((o, None, '-', plain(rest).replace('\t', "    ")));
+        } else {
+            let rest = raw.strip_prefix(' ').unwrap_or(raw);
+            let o = (old_n > 0).then_some(old_n);
+            let n = (new_n > 0).then_some(new_n);
+            if old_n > 0 { old_n += 1; }
+            if new_n > 0 { new_n += 1; }
+            parsed.push((o, n, ' ', plain(rest).replace('\t', "    ")));
+        }
+    }
+    // pair adjacent -/+ runs for word-level diff marks
+    let mut marks: Vec<Option<(usize, usize)>> = vec![None; parsed.len()];
+    let mut idx = 0;
+    while idx < parsed.len() {
+        if parsed[idx].2 == '-' {
+            let d0 = idx;
+            while idx < parsed.len() && parsed[idx].2 == '-' { idx += 1; }
+            let a0 = idx;
+            while idx < parsed.len() && parsed[idx].2 == '+' { idx += 1; }
+            let pairs = (a0 - d0).min(idx - a0);
+            for k in 0..pairs {
+                if let Some(m) = changed_span(&parsed[d0 + k].3, &parsed[a0 + k].3) { marks[d0 + k] = Some(m); }
+                if let Some(m) = changed_span(&parsed[a0 + k].3, &parsed[d0 + k].3) { marks[a0 + k] = Some(m); }
+            }
+        } else {
+            idx += 1;
+        }
+    }
+    let has_nums = parsed.iter().any(|r| r.0.is_some() || r.1.is_some());
+    let nw = parsed.iter().flat_map(|r| [r.0, r.1]).flatten().max().map_or(0, |m| m.to_string().len());
+    let cell = |x: Option<usize>| x.map_or(String::new(), |x| x.to_string());
+    let mut out = Vec::new();
+    for (i, (a, b, kind, text)) in parsed.into_iter().enumerate() {
+        if kind == '@' {
+            out.push(Line::from(Span::styled(ellipsis(&text, rw), st(th.accent))));
+            continue;
+        }
+        let (fg, band) = match kind {
+            '+' => (th.ok, Some(lerp(th.bg, th.ok, 0.16))),
+            '-' => (th.err, Some(lerp(th.bg, th.err, 0.16))),
+            _ => (th.dim, None),
+        };
+        let on = |s: Style| band.map_or(s, |c| s.bg(c));
+        let gut = if has_nums { format!("{:>nw$} {:>nw$} ", cell(a), cell(b)) } else { String::new() };
+        let sign = match kind { '-' => "− ", '+' => "+ ", _ => "  " };
+        let mut spans = vec![Span::styled(gut.clone(), on(st(th.faint))), Span::styled(sign, on(st(fg)))];
+        if let Some((x, y)) = marks[i] {
+            let chars: Vec<char> = text.chars().collect();
+            let (x, y) = (x.min(chars.len()), y.min(chars.len()));
+            let pre: String = chars[..x].iter().collect();
+            let mid: String = chars[x..y].iter().collect();
+            let post: String = chars[y..].iter().collect();
+            if !pre.is_empty() { spans.extend(tint_code(&pre, lang, th, on(st(th.ink2)))); }
+            if !mid.is_empty() { spans.push(Span::styled(mid, st(th.text).bg(lerp(th.bg, fg, 0.38)))); }
+            if !post.is_empty() { spans.extend(tint_code(&post, lang, th, on(st(th.ink2)))); }
+        } else if band.is_some() || lang.is_some() {
+            spans.extend(tint_code(&text, lang, th, on(st(if band.is_some() { th.ink2 } else { th.dim }))));
+        } else {
+            spans.push(Span::styled(text, st(th.dim)));
+        }
+        let cont = [Span::styled(" ".repeat(gut.width() + 2), on(Style::new()))];
+        let rows = if do_wrap {
+            wrap(Line::from(spans), rw.max(8), &cont)
+        } else {
+            let mut l = Line::from(spans);
+            let mut cut_spans = Vec::new();
+            let mut rem = rw;
+            for sp in l.spans.drain(..) {
+                let sw = sp.content.width();
+                if sw <= rem { rem -= sw; cut_spans.push(sp); }
+                else if rem > 0 { cut_spans.push(Span::styled(ellipsis(&sp.content, rem), sp.style)); break; }
+                else { break; }
+            }
+            vec![Line::from(cut_spans)]
+        };
+        for mut l in rows {
+            if let Some(c) = band {
+                l.spans.push(Span::styled(" ".repeat(rw.saturating_sub(l.width())), Style::new().bg(c)));
+            }
+            out.push(l);
+        }
+    }
+    out
 }
 
 /// The new-file line where a diff's first change is (its first added line; a deletion: where it was), for opening the
@@ -1356,7 +1572,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             (format!("log in to {}", fm.name), "enter saves the key   esc cancels", lines)
         }
         None => {
-            let mut lines = wrapped("Log in to a provider to use its models in /model: an API key (the provider's page opens in your browser to make one), or for ChatGPT, GitHub Copilot, SuperGrok, Gemini CLI and Antigravity a sign-in.", th.faint);
+            let mut lines = wrapped("Log in to a provider to use its models in /model: an API key (the provider's page opens in your browser to make one), or for ChatGPT, Devin, GitHub Copilot, SuperGrok, Gemini CLI and Antigravity a sign-in.", th.faint);
             lines.push(Line::from(""));
             // the search, as /model's: what was typed, or how to start one
             lines.push(if p.filter.is_empty() {
@@ -1368,8 +1584,9 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             lines.push(Line::from(""));
             let nw = p.rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
             // the rows that fit (some 70 providers since 0.1.196), the selected one in view, its terms' line under them
-            let note = p.rows.get(p.selected).map(|r| wrapped(&r.2, th.warn)).unwrap_or_default();
-            let room = (band.height as usize).saturating_sub(lines.len() + 3 + note.len() + usize::from(!note.is_empty())).max(3);
+            let note = p.rows.get(p.selected).filter(|r| !r.2.is_empty()).map(|r| wrapped(&r.2, th.warn)).unwrap_or_default();
+            let avail = (band.height as usize).saturating_sub(lines.len() + 2 + note.len() + usize::from(!note.is_empty())).max(3);
+            let room = if p.rows.len() > avail { avail.saturating_sub(1).max(2) } else { avail };
             let first = stable_first(3, p.selected, p.rows.len(), room);
             for (i, (name, state, _)) in p.rows.iter().enumerate().skip(first).take(room) {
                 let on = i == p.selected;
@@ -1377,10 +1594,21 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                 let ok = !state.contains("not ");
                 let row = format!("{mark} {name:<nw$}  ");
                 let left = row.chars().count();
-                lines.push(Line::from(vec![
-                    Span::styled(row, if on { picked(th) } else { st(th.text) }),
-                    Span::styled(ellipsis(&undot(state), iw.saturating_sub(left)), st(if ok { th.ok } else { th.faint })),
-                ]));
+                let st_txt = ellipsis(&undot(state), iw.saturating_sub(left));
+                if on {
+                    let full = format!("{row}{st_txt}");
+                    let pad = " ".repeat(iw.saturating_sub(full.width()));
+                    lines.push(Line::from(Span::styled(format!("{full}{pad}"), picked(th))));
+                } else {
+                    lines.push(Line::from(vec![
+                        Span::styled(row, st(th.text)),
+                        Span::styled(st_txt, st(if ok { th.ok } else { th.faint })),
+                    ]));
+                }
+            }
+            let below = p.rows.len().saturating_sub(first + room);
+            if below > 0 {
+                lines.push(Line::from(Span::styled(format!("  ↓ {below} more providers (type to search)"), st(th.faint))));
             }
             if !note.is_empty() {
                 lines.push(Line::from(""));
@@ -1499,8 +1727,8 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         let first = stable_first(0, p.group, total, room);
         for (i, (name, n, ok, _)) in p.groups.iter().enumerate().skip(first).take(room) {
             let mark = if i == p.group { "›" } else { " " };
-            let dot = if i == 0 { "◆" } else if *ok { "●" } else { "○" };
-            let count = format!(" {n}");
+            let dot = if i == 0 { "◆" } else if name == "Pinned & recent" { "★" } else if *ok { "●" } else { "○" };
+            let count = format!("  {n}");
             let room = gw.saturating_sub(4 + count.len());
             let label = ellipsis(name, room);
             let text = format!("{mark}{dot} {label:<room$}{count}");
@@ -1584,12 +1812,25 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     } else {
         Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(cut(p.filter.clone()), st(th.text)), Span::styled("▍", st(th.accent))])
     };
-    // a model chosen: the right pane picks its effort
+    // a model chosen: the right pane picks its effort (with Desktop's measured bench hints per level; review 24, C6)
     if let Some((label, levels, at, _, note)) = &p.effort {
+        let hint = |l: &str| match l.to_ascii_lowercase().as_str() {
+            "default" => "Use the provider's default",
+            "none" | "off" => "No thinking: coding runs often go wrong",
+            "minimal" | "low" => "Much faster, less thorough",
+            "max" => "Slowest and dearest, rarely better",
+            _ => "",
+        };
+        let lw = levels.iter().map(|l| l.len()).max().unwrap_or(6);
         let mut lines = vec![Line::from(vec![Span::styled(cut(commas(label)), st(th.text).add_modifier(Modifier::BOLD)), Span::styled("   effort", st(th.faint))]), Line::from("")];
         for (i, l) in levels.iter().enumerate() {
+            let h = hint(l);
             let style = if i == *at { picked(th) } else { st(th.text) };
-            lines.push(Line::from(Span::styled(cut(format!("{} {l} ", if i == *at { "›" } else { " " })), style)));
+            let h_style = if i == *at { style.remove_modifier(Modifier::BOLD) } else if matches!(l.as_str(), "none" | "off" | "max") { st(th.warn) } else { st(th.faint) };
+            let head = format!("{} {l:<lw$}", if i == *at { "›" } else { " " });
+            let tail = if h.is_empty() { String::new() } else { format!("  {}", ellipsis(h, iw.saturating_sub(head.width() + 2))) };
+            let pad = if i == *at { " ".repeat(iw.saturating_sub(head.width() + tail.width())) } else { String::new() };
+            lines.push(Line::from(vec![Span::styled(head, style), Span::styled(tail, h_style), Span::styled(pad, style)]));
         }
         lines.push(Line::from(""));
         lines.extend(wrap_words("A higher level thinks longer and costs more. /effort changes it later; the conversation goes on.", iw)
@@ -1934,6 +2175,28 @@ pub fn account_rows(s: &Session, th: &Theme) -> (Line<'static>, Line<'static>) {
     (first, second)
 }
 
+/// Compact spans for Zen's header showing ONLY the active conversation's provider quota/balance (matching Cockpit's
+/// `account_rows` first line: Devin shows Devin's weekly %, Qwen shows Qwen Plan, Claude shows 5h/wk; never Claude +
+/// SubRouter while running on another provider; review 24, C4).
+pub fn active_account_spans(s: &Session, th: &Theme) -> Vec<Span<'static>> {
+    let on_claude = s.provider.is_none() && s.price_m.is_none();
+    if on_claude {
+        return plan_spans(s, th).map(|p| [vec![Span::styled("Claude ", st(th.dim))], p].concat()).unwrap_or_default();
+    }
+    if let Some(p) = &s.provider {
+        if let Some((_, Some(left), needs)) = s.credits.iter().find(|(n, ..)| n == p) {
+            return vec![Span::styled(format!("{p} "), st(th.dim)), Span::styled(left.clone(), st(if *needs { th.warn } else { th.dim }))];
+        }
+        if p == "SubRouter" && let Some(b) = balance_str(s) {
+            return vec![Span::styled(b, st(th.dim))];
+        }
+        if crate::models::LOGINS.iter().any(|l| l.name == p && l.plan) {
+            return vec![Span::styled(p.clone(), st(th.dim))];
+        }
+    }
+    vec![]
+}
+
 /// "SubRouter $8.82 left", where a SubRouter key is set.
 pub fn balance_str(s: &Session) -> Option<String> {
     s.balance.map(|b| format!("SubRouter {} left", usd(b)))
@@ -2099,7 +2362,13 @@ pub fn model_notice(text: &str) -> Option<String> {
 pub fn pretty_label(label: &str) -> String {
     let (name, rest) = crate::models::label_tail(label).unwrap_or((label, ""));
     if name.contains(' ') {
-        return label.to_string();
+        // normalize "SWE-2.1 Medium" -> "SWE 2.1 Medium" so /model picker matches session header (pretty_model)
+        let norm = if name.starts_with("SWE-") && name.as_bytes().get(4).is_some_and(u8::is_ascii_digit) {
+            format!("SWE {}", &name[4..])
+        } else {
+            name.to_string()
+        };
+        return if rest.is_empty() { norm } else { format!("{norm} ({rest})") };
     }
     let n = pretty_model(name);
     if rest.is_empty() { n } else { format!("{n} ({rest})") }
@@ -2593,11 +2862,12 @@ pub fn mark(_th: &Theme) -> Vec<Span<'static>> {
 }
 
 /// The first screen of a live session: the pixel-exact 11×5 Stroke Order logo tile beside tazuna's version, folder &
-/// branch, and start facts (falling back to compact text on ultra-narrow screens under 36 columns).
+/// branch, and start facts (falling back to compact 1-row badge on ultra-narrow screens < 36 cols or short screens < 22 rows
+/// so row 1 of the mark is never decapitated by scroll; review 24, C7).
 fn welcome(s: &Session, th: &Theme, width: usize) -> Vec<Line<'static>> {
     let dir = std::env::current_dir().unwrap_or_default();
     let cwd = tilde(&dir, crate::platform::home().as_deref());
-    let wide = width >= 36;
+    let wide = width >= 36 && SCREEN_HEIGHT.get() >= 22;
     let room = width.saturating_sub(if wide { 15 } else { 2 });
     let cwd = ellipsis(&cwd, room);
     let branch = branch_of(&dir).filter(|b| cwd.width() + 6 + b.width() <= room);
@@ -2608,7 +2878,10 @@ fn welcome(s: &Session, th: &Theme, width: usize) -> Vec<Line<'static>> {
     let head = vec![Span::styled("tazuna", st(th.text).add_modifier(Modifier::BOLD)), Span::styled(format!(" {}", env!("CARGO_PKG_VERSION")), st(th.faint))];
     let facts = vec![Span::styled(start_facts(s, room), st(th.faint))];
     if !wide {
-        return vec![Line::from([vec![Span::raw(" ")], head].concat()), Line::from([vec![Span::raw(" ")], place].concat()), Line::default(), Line::from([vec![Span::raw(" ")], facts].concat())];
+        let mut top = vec![Span::raw(" ")];
+        top.extend(mark(th));
+        top.push(Span::styled(format!(" {}", env!("CARGO_PKG_VERSION")), st(th.faint)));
+        return vec![Line::from(top), Line::from([vec![Span::raw(" ")], place].concat()), Line::from([vec![Span::raw(" ")], facts].concat())];
     }
     let tile = logo_tile();
     let row = |i: usize, right: Vec<Span<'static>>| Line::from([vec![Span::raw(" "), tile[i].clone(), Span::raw("  ")], right].concat());
@@ -2924,11 +3197,31 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 first.push(Span::styled(format!("  {}", whole(&format!("+{} more", files.len() - SHOWN))), st(th.faint)));
             }
             if !files.is_empty() && !v.expand_all {
-                first.push(Span::styled(format!("   {}", whole(if v.live { "ctrl-o diffs" } else { "e diffs" })), st(th.faint)));
+                first.push(Span::styled(format!("   {}", whole(if v.live { "ctrl-o steps" } else { "e steps" })), st(th.faint)));
             } else if files.is_empty() && !open {
                 first.push(Span::styled(FOLD_SHUT, st(th.faint)));
             }
             let mut out = vec![(Line::from(first), vec![Span::raw("  ")])];
+            // Zen quiet mini-receipt line under completed turns matching Desktop's receipt bar (review 24, S5)
+            if o.group_tools && !open {
+                let ru = &d.run_usage;
+                let rin = ru.total_in();
+                if rin > 0 || ru.output > 0 {
+                    let mut rec = vec![Span::styled("  ", st(th.faint))];
+                    if rin > 0 {
+                        rec.push(Span::styled(format!("{} in", human(rin)), st(th.faint)));
+                        if ru.cache_read > 0 {
+                            rec.push(Span::styled(format!(" ({}% cached)", pct_tenths(ru.cache_read, rin)), st(th.faint)));
+                        }
+                        rec.push(Span::styled("   ", st(th.faint)));
+                    }
+                    rec.push(Span::styled(format!("{} out", human(ru.output)), st(th.faint)));
+                    if v.live {
+                        rec.push(Span::styled("   /copy", st(th.faint)));
+                    }
+                    out.push((Line::from(rec), vec![Span::raw("  ")]));
+                }
+            }
             if open {
                 // rows of whole facts, the separator between two on a row only: it wrapped as "· 424" / "tok/s end to end"
                 // (design review 13), then with a "·" left at a row's end (14)
@@ -2972,20 +3265,37 @@ fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixe
     out
 }
 
-/// Your message, the same in both designs: an accent bar down its side and upright text in the second ink, on a band
-/// (`transcript`). Zen set it in dim italics, which read as a note from the model, and cockpit under a "│ you" label
-/// (design review 13, desktop/mockups/v10.html T2). A long one shows its first PROMPT_LINES lines until it is opened (a
-/// click on it, or ctrl+o for every block).
-fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Vec<Prefixed> {
-    let md = markdown(p, th, width.saturating_sub(4));
-    let keep = if open { md.len() } else { PROMPT_LINES };
-    let more = md.len().saturating_sub(keep);
+/// Your message, the same in both designs: an accent bar down its side and literal upright text in the second ink,
+/// on a band (`transcript`). Rendered literally (like Desktop's `UserMessage`) so pasted `# comments`, `---` rules,
+/// and ```` ```python ```` fences are never mangled or stripped (review 24, C5).
+fn prompt_lines(p: &str, th: &Theme, open: bool, _width: usize, live: bool) -> Vec<Prefixed> {
+    let raw_lines: Vec<&str> = if p.is_empty() { vec![""] } else { p.lines().collect() };
+    let keep = if open { raw_lines.len() } else { PROMPT_LINES };
+    let more = raw_lines.len().saturating_sub(keep);
     let fold_hint = if live { "click to show" } else { "e to expand" };
     let bar = || Span::styled(BAR, st(th.accent));
-    let mut out: Vec<Prefixed> = md.into_iter().take(keep).map(|(l, mut cont)| {
-        let ink = l.spans.into_iter().map(|sp| if sp.style.fg == Some(th.text) { Span::styled(sp.content, sp.style.fg(th.ink2)) } else { sp });
-        cont.insert(0, bar());
-        (Line::from([vec![bar()], ink.collect()].concat()), cont)
+    let mut out: Vec<Prefixed> = raw_lines.into_iter().take(keep).map(|line| {
+        let mut spans = vec![bar()];
+        // highlight single non-empty `inline code` spans gently without ever stripping `` or ``` fences
+        let mut rest = line;
+        while !rest.is_empty() {
+            if let Some(pos) = rest.find('`') {
+                let run = rest[pos..].bytes().take_while(|&b| b == b'`').count();
+                if run == 1 && let Some(end) = rest[pos + 1..].find('`') && end > 0 && rest[pos + 1 + end..].bytes().take_while(|&b| b == b'`').count() == 1 {
+                    if pos > 0 { spans.push(Span::styled(rest[..pos].to_string(), st(th.ink2))); }
+                    spans.push(Span::styled(rest[pos + 1..pos + 1 + end].to_string(), Style::new().fg(th.text).bg(th.field)));
+                    rest = &rest[pos + 2 + end..];
+                    continue;
+                }
+                let take = pos + run;
+                spans.push(Span::styled(rest[..take].to_string(), st(th.ink2)));
+                rest = &rest[take..];
+            } else {
+                spans.push(Span::styled(rest.to_string(), st(th.ink2)));
+                break;
+            }
+        }
+        (Line::from(spans), vec![bar()])
     }).collect();
     if more > 0 {
         out.push((Line::from(vec![bar(), Span::styled(format!("… {more} more lines, {fold_hint}"), st(th.faint))]), vec![bar()]));
@@ -3192,6 +3502,10 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, wi
     if said_no > 0 && ran > 0 {
         spans.push(Span::styled(format!("   {}", whole(&format!("{said_no} declined"))), st(th.faint)));
     }
+    // show ▸ chevron on folded Zen tool group so users see it opens on click or ctrl-o (review 24, C5)
+    if !busy && waits.is_none() {
+        spans.push(Span::styled(FOLD_SHUT, st(th.faint)));
+    }
     let mut out = vec![(Line::from(spans), vec![Span::raw("  ")])];
     if waits.is_some() && ran == 0 && thought == 0 && said_no == 0 {
         out.clear(); // nothing ran before the question
@@ -3236,8 +3550,16 @@ fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
             if in_code {
                 let tag = lang.trim().split_whitespace().next().unwrap_or_default();
                 code_lang = (!tag.is_empty()).then_some(tag);
+                // subtle framed top rule over labelled code fences (review 24, C5)
                 if let Some(l) = code_lang {
-                    out.extend(code_rows(l, 0, st(th.faint), None, th, width));
+                    let label = format!(" {l} ");
+                    let rule_w = width.max(4);
+                    let tail = "─".repeat(rule_w.saturating_sub(2 + label.width()));
+                    out.push((Line::from(vec![
+                        Span::styled("──", st(th.border)),
+                        Span::styled(label, st(th.faint)),
+                        Span::styled(tail, st(th.border)),
+                    ]), vec![]));
                 }
             } else {
                 code_lang = None;
@@ -3282,8 +3604,8 @@ fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
             let level = 1 + h.bytes().take_while(|&b| b == b'#').count();
             let title = h.trim_start_matches('#').trim().to_string();
             let (mark, style) = match level {
-                1 => ("▍", st(th.text).add_modifier(Modifier::BOLD)),
-                2 => ("▎", st(th.text).add_modifier(Modifier::BOLD)),
+                1 => ("▍ ", st(th.text).add_modifier(Modifier::BOLD)),
+                2 => ("▎ ", st(th.text).add_modifier(Modifier::BOLD)),
                 _ => ("", st(th.ink2).add_modifier(Modifier::BOLD)),
             };
             let mut spans = vec![];
@@ -3291,7 +3613,7 @@ fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
                 spans.push(Span::styled(mark, st(th.accent)));
             }
             spans.push(Span::styled(title, style));
-            out.push((Line::from(spans), vec![Span::raw(if mark.is_empty() { "" } else { " " })]));
+            out.push((Line::from(spans), vec![Span::raw(if mark.is_empty() { "" } else { "  " })]));
         } else if let Some((num, item)) = t.split_once(". ").filter(|(n, _)| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())) {
             let indent = " ".repeat(raw.len() - t.len());
             let mut spans = vec![Span::raw(indent.clone()), Span::styled(format!("{num}. "), st(th.dim))];
@@ -4695,7 +5017,7 @@ mod tests {
             group: 60, in_models: true, effort: None };
         let lines = draw(&many, 80);
         assert!(lines.iter().any(|l| l.contains("Qwen3 Coder Plus 2025 09 ")), "the name whole at 80 columns: {lines:#?}");
-        assert!(lines.iter().any(|l| l.contains("›○ Alibaba Mod… 120")) && !lines.iter().any(|l| l.contains("All models")), "the selected provider in view, its count kept: {lines:#?}");
+        assert!(lines.iter().any(|l| l.contains("›○ Alibaba Mo…  120")) && !lines.iter().any(|l| l.contains("All models")), "the selected provider in view, its count kept: {lines:#?}");
         // with a search typed, esc empties it first, and the hint says that
         assert!(draw(&two, 80).concat().contains("esc closes"));
         two.filter = "deepseek v4.1".into();
@@ -4833,18 +5155,19 @@ mod tests {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
             term.draw(|f| { draw(f, &s, &v); }).unwrap();
             let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-            // the cockpit's sidebar cut "SubRouter $8.82 left" to "$8" when it shared the plan's line (2026-11-02); since
-            // 0.1.207 its cost box names the account in use (Claude here) and SubRouter only when it is in use or low
-            let want = if d == Design::Cockpit { text.contains("5h 12%") } else { text.contains("SubRouter $8.82 left") && text.contains("5h 12%") };
+            // both designs show the account in use (Claude here), never unrelated provider balances on Claude
+            let want = text.contains("5h 12%");
             assert!(want, "design {}", d as u8);
         }
-        // on SubRouter, the cockpit says its balance whole
+        // on SubRouter, both Cockpit and Zen show SubRouter's balance whole
         (s.provider, s.price_m, s.credits) = (Some("SubRouter".into()), Some((0.1, 0.01, 0.4)), vec![("SubRouter".into(), Some("$8.82 left".into()), false)]);
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
-        term.draw(|f| { draw(f, &s, &v); }).unwrap();
-        let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(text.contains("SubRouter $8.82 left"), "{text}");
+        for d in [Design::Cockpit, Design::Zen] {
+            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
+            term.draw(|f| { draw(f, &s, &v); }).unwrap();
+            let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+            assert!(text.contains("SubRouter $8.82 left"), "design {}: {text}", d as u8);
+        }
     }
 
     #[test]
@@ -4899,9 +5222,9 @@ mod tests {
         let md = "```rust\nfn main() {\n    println!(\"a long line that has to wrap because the column is narrow\");\n}\n```\n\n---\n\n> quoted";
         let rows = markdown(md, th, 40);
         let code: Vec<&Line> = rows.iter().map(|(l, _)| l).filter(|l| !l.spans.is_empty() && l.spans.iter().all(|s| s.style.bg == Some(th.field))).collect();
-        assert!(code.len() >= 5 && code.iter().all(|l| l.width() == 40), "every row of the block is the column's width: {:?}", code.iter().map(|l| l.width()).collect::<Vec<_>>());
-        assert_eq!(code[0].spans.iter().map(|s| s.content.to_string()).collect::<String>().trim(), "rust", "its language on the first row");
+        assert!(code.len() >= 4 && code.iter().all(|l| l.width() == 40), "every row of the block is the column's width: {:?}", code.iter().map(|l| l.width()).collect::<Vec<_>>());
         let text: Vec<String> = rows.iter().map(|(l, _)| l.spans.iter().map(|s| s.content.to_string()).collect()).collect();
+        assert!(text.iter().any(|l| l.starts_with("── rust ──")), "framed language header over the code block: {text:#?}");
         assert!(text.contains(&"─".repeat(40)) && text.iter().any(|l| l == "▎ quoted"), "a rule across the column, a quote behind the bar: {text:#?}");
     }
 
@@ -4962,8 +5285,11 @@ mod tests {
         apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 3 tracked files", "profile": "lean"}), 0.0);
         assert_eq!([start_facts(&s, 52), start_facts(&s, 50), start_facts(&s, 21), start_facts(&s, 10)],
             ["lean profile   3 tracked files   /keys for every key", "lean profile   /keys for every key", "/keys for every key", "/keys for…"]);
-        let rows = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 60, 20).0);
-        assert!(rows.iter().any(|r| r.contains("lean profile   /keys for every key")) && rows.iter().any(|r| r.contains("▄▄▄")) && rows.iter().any(|r| r.contains("▀▀▀▀")), "the welcome at 60 columns: {rows:#?}");
+        let rows = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 60, 24).0);
+        assert!(rows.iter().any(|r| r.contains("lean profile   /keys for every key")) && rows.iter().any(|r| r.contains("▄▄▄")) && rows.iter().any(|r| r.contains("▀▀▀▀")), "the welcome at 60x24: {rows:#?}");
+        // short screen (< 22 rows): drops to compact badge so the 11x5 logo is never decapitated
+        let short = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 60, 20).0);
+        assert!(short.iter().any(|r| r.contains("tazuna")) && !short.iter().any(|r| r.contains("▄▄▄")), "compact badge at 60x20: {short:#?}");
     }
 
     #[test]
@@ -5134,13 +5460,13 @@ mod tests {
         };
         let t = text(&v);
         assert!(t.contains("12 files +186 −66") && t.contains("click: diffs") && t.contains("more"), "a total, the files that fit, the rest counted");
-        v.diff = Some(DiffPanel { selected: 1, diff: vec!["@@ -1,3 +1,4 @@".into(), "-old line".into(), "+new line".into()], scroll: 0 });
+        v.diff = Some(DiffPanel { selected: 1, diff: vec!["@@ -1,3 +1,4 @@".into(), "-old line".into(), "+new line".into()], scroll: 0, show_gen: false, wrap: true });
         let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(first_change(&d(&["diff --git a/x b/x", "@@ -10,6 +10,7 @@ fn x()", " a", " b", "+c", " d"])), 12, "the first added line");
         assert_eq!(first_change(&d(&["@@ -3,3 +3,2 @@", " a", "-b", " c"])), 4, "a deletion: where it was");
         assert_eq!(first_change(&d(&["+++ new.txt (new file)", "+a"])), 1, "a new file: its top");
         let t = text(&v);
-        assert!(t.contains("╭ 12 files changed  +186 −66 ─") && t.contains(" 2/12 ─╮") && t.contains("+new line") && t.contains("› ") , "split inline diff preview shows selected file and its diff");
+        assert!(t.contains("╭ 12 files changed  +186 −66 ─") && t.contains(" 2/12   1-3/3 ─╮") && t.contains("+ new line") && t.contains("› "), "split inline diff preview shows selected file and its diff: {t}");
     }
 
     #[test]
@@ -5630,7 +5956,7 @@ mod tests {
     #[test]
     fn the_diff_view_lists_files_and_long_notices_open() {
         let files = vec![Changed { path: "tazuna/examples/studio.rs".into(), added: 868, removed: 0, diff: None }, Changed { path: "src/a.rs".into(), added: 3, removed: 2, diff: None }];
-        let p = DiffPanel { selected: 0, diff: vec!["+//! a line of code".into()], scroll: 0 };
+        let p = DiffPanel { selected: 0, diff: vec!["+//! a line of code".into()], scroll: 0, show_gen: false, wrap: true };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut hits = vec![];
         term.draw(|f| { hits = draw_diff(f, &files, &p, Design::Cockpit.theme(), None, f.area()); }).unwrap();
@@ -5946,7 +6272,7 @@ mod tests {
             let at = rows.iter().position(|r| r.contains("✓ Done")).unwrap();
             let change: Vec<&str> = rows[at..].iter().map(|r| r.trim()).take_while(|r| !r.is_empty()).collect();
             assert!(change[0].starts_with("✓ Done  2.0 s  $0   main.rs +2 −1  NOTES.md +3"), "{w}: {screen}");
-            for item in ["src/components/settings/appearance.rs +1 −1", "config.rs rewritten", "+2 more", "ctrl-o diffs"] {
+            for item in ["src/components/settings/appearance.rs +1 −1", "config.rs rewritten", "+2 more", "ctrl-o steps"] {
                 assert!(change.iter().any(|r| r.contains(item)), "{w}: {item} whole: {change:#?}");
             }
             assert!(screen.contains("1 failed") && !change[0].ends_with('▸'), "{w}: {screen}");
@@ -6038,9 +6364,9 @@ mod tests {
             let row = |t: &str| rows.iter().position(|r| r.contains(t)).unwrap_or_else(|| panic!("{w}: no {t:?} in {screen}")) as u16;
             let y = row("The lookup is constant: t_lookup = Θ(1)");
             assert!(b[(area.x + 24, y)].modifier.contains(Modifier::ITALIC) && !b[(area.x, y)].modifier.contains(Modifier::ITALIC), "{w}: the maths in italics");
-            let head = row("▎Section 2");
+            let head = row("▎ Section 2");
             assert!(rows[head as usize - 1].trim().is_empty() && rows[head as usize - 2].contains("Section 2 follows."), "{w}: air above the heading: {screen}");
-            assert!(b[(area.x, head)].fg == th.accent && b[(area.x + 1, head)].fg == th.text && b[(area.x + 1, head)].modifier.contains(Modifier::BOLD), "{w}");
+            assert!(b[(area.x, head)].fg == th.accent && b[(area.x + 2, head)].fg == th.text && b[(area.x + 2, head)].modifier.contains(Modifier::BOLD), "{w}");
             assert!(b[(area.x, row("n × m ≤ k → ∞"))].modifier.contains(Modifier::ITALIC), "{w}: a display formula without its fences");
             for kept in ["$5 and $10;", "$HOME/$USER,", "α ≥ β", "$\\frac{a}{b}$."] {
                 assert!(screen.contains(kept), "{w}: {kept}: {screen}");
@@ -6287,12 +6613,12 @@ mod tests {
         s.limits = Some((1.0, 33.0));
         let rows = rows_of(&top(&s, 100));
         assert!(rows[0].contains("87% cached   Claude 5h 1%  wk 33%"), "{}", rows[0]);
+        // cache share stays protected on row 0 while plan wraps onto row 1 when both don't fit on one line
         let rows = rows_of(&top(&s, 66));
-        assert!(rows[0].contains("wk 33%") && !rows[0].contains("cached") && rows[1].trim().is_empty(), "the share goes before the plan wraps: {rows:#?}");
-        // the plan wrapped under the row (52 to 60 columns here): no share on the row above it either
+        assert!(rows[0].contains("87% cached") && rows[1].contains("wk 33%"), "cache share protected before wrapping plan: {rows:#?}");
         for w in 56..=60 {
             let rows = rows_of(&top(&s, w));
-            assert!(rows[1].contains("wk 33%") && !rows[0].contains("cached") && !rows[1].contains("cached"), "{w}: {rows:#?}");
+            assert!(rows[1].contains("wk 33%"), "{w}: {rows:#?}");
         }
         // 100 only when all of it was read from the cache, else to a tenth of a percent matching Desktop (pct1/pctText)
         s.limits = None;
@@ -6429,7 +6755,7 @@ mod tests {
             Usage { input: 100, cache_write: 2_000, cache_read: 58_000, output: 0 }];
         (s.context, s.context_window, s.cache_ttl_ms, s.last_call_ms) = (120_000, Some(200_000), Some(300_000.0), Some(0.0));
         let rows = rows_of(&frame(&s, &View { clock_ms: 400_000.0, ..live_view() }, 120, 34).0);
-        for want in ["cache read  71.0k 87%   last 97%", "cache write 9.5k   1 miss", "cache (5m)  cold, re-reads 120.0k  │"] {
+        for want in ["cache read  71.0k 86.9%   last 97%", "cache write 9.5k   1 miss", "cache (5m)  cold, re-reads 120.0k  │"] {
             assert!(rows.iter().any(|r| r.contains(want)), "{want}: {}", rows.join("\n"));
         }
         assert!(!rows.concat().contains('·'), "{}", rows.join("\n"));

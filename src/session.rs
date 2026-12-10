@@ -587,7 +587,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 31] = ["add-dir", "agent", "good", "bad", "boss", "changelog", "chat", "create", "data", "diff", "effort", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 33] = ["add-dir", "agent", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1913,7 +1913,8 @@ impl Session {
                     (lane["model"], lane["effort"], lane["escalate"]) = (e["model"].clone(), e["effort"].clone(), Value::Null);
                     *text = lane_text(&lane);
                 }
-                (self.provider, self.price_m) = (None, None); // the next process says its own
+                self.provider = e["provider"].as_str().map(String::from);
+                self.price_m = if e["free"] == true { Some((0.0, 0.0, 0.0)) } else { None };
                 (self.context_window, self.context_window_full) = (None, None); // the next model reports its own
                 // claude going on with another Claude model (`goes_on`) writes its cache anew: cold from here, its life kept
                 // (the part vanished, just when the next message re-reads the most); to or from the own loop, none known

@@ -1,0 +1,1772 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tazuna 0.4.0 — Deep UI/UX Review 24: Interactive Before &amp; After (Desktop + CLI)</title>
+<style>
+@font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+
+:root {
+  --canvas:#f6f4ef; --main:#fbfaf7; --sidebar:#f3f0e9; --card:#fffefb; --field:#efebe3; --hover:#e7e3db; --selected:#e0e7e9;
+  --ink:#23221e; --ink-2:#3f3c35; --muted:#5b574f; --faint:#69655d;
+  --line:#e3ded3; --line-soft:#ece8df; --line-strong:#d8d2c5;
+  --accent:#1d5f86; --accent-ink:#174b6b; --accent-soft:#e7eced; --on-accent:#ffffff;
+  --live:#1d5f86; --live-ink:#174b6b; --live-soft:#e7eced;
+  --ok:#347045; --bad:#aa4236; --warn:#8c5811;
+  --code-string:#7a5a1c; --code-number:#8a4a6b; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 9%, transparent); --diff-del:color-mix(in srgb, var(--bad) 9%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 20%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 20%, transparent);
+  --desk:#efebe3; --pop:var(--card); --scrim:#ece7dcb8;
+  --shadow-composer:0 1px 2px #2321190d, 0 4px 14px #23211908;
+  --shadow-sheet:0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d;
+  --shadow-pop:0 2px 6px #2321190f, 0 14px 36px #23211924;
+  --ui:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --prose:"Source Serif 4", Georgia, serif;
+  --cli-bg:#f6f4ef; --cli-surface:#fffefb; --cli-field:#efebe3; --cli-border:#d8d2c5;
+  --cli-accent:#1d5f86; --cli-ok:#347045; --cli-err:#aa4236; --cli-warn:#8c5811;
+  --os-tip-bg:#f5f4e8; --os-tip-fg:#1d1d1b; --os-tip-bd:#bdb9a8;
+  color-scheme: light;
+}
+.dark {
+  --canvas:#171613; --main:#211f1b; --sidebar:#151411; --card:#282622; --field:#302e29; --hover:#37342e; --selected:#303638;
+  --ink:#ece8df; --ink-2:#d2cdc2; --muted:#afaa9e; --faint:#a29d95;
+  --line:#35322c; --line-soft:#2b2925; --line-strong:#423e37;
+  --accent:#7fb0d0; --accent-ink:#a3c8e0; --accent-soft:#2a2e2d; --on-accent:#0e1820;
+  --live:#7fb0d0; --live-ink:#a3c8e0; --live-soft:#2a2e2d;
+  --ok:#7cc08f; --bad:#e08b7f; --warn:#e0b46a;
+  --code-string:#d6b878; --code-number:#d9a0c0; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 10%, transparent); --diff-del:color-mix(in srgb, var(--bad) 10%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 18%, transparent);
+  --desk:#121110; --pop:#2e2c27; --scrim:#0d0c0a99;
+  --shadow-composer:none;
+  --shadow-sheet:0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
+  --shadow-pop:0 0 0 1px #ffffff0a, 0 10px 32px #00000080;
+  --cli-bg:#171613; --cli-surface:#211f1b; --cli-field:#2a2823; --cli-border:#3a3731;
+  --cli-accent:#7fb0d0; --cli-ok:#7cc08f; --cli-err:#e08b7f; --cli-warn:#e0b46a;
+  --os-tip-bg:#2f2f31; --os-tip-fg:#f0f0f0; --os-tip-bd:#545458;
+  color-scheme: dark;
+}
+[data-accent=indigo]{ --accent:#3d4aa8; --accent-ink:#2f3a8f; --selected:#e6e1f2; --accent-soft:#e7e8f6; }
+.dark[data-accent=indigo]{ --accent:#8f9bf0; --accent-ink:#aab3f5; --selected:#2b2c45; --accent-soft:#272a44; --on-accent:#14152a; }
+[data-accent=jade]{ --accent:#2f7a5e; --accent-ink:#256a51; --selected:#e3ebe5; --accent-soft:#e9eee9; }
+.dark[data-accent=jade]{ --accent:#6cc3a0; --accent-ink:#8fd3b7; --selected:#2a332b; --accent-soft:#292f28; --on-accent:#16151a; }
+[data-accent=amber]{ --accent:#9a5f12; --accent-ink:#82500f; --selected:#efe7dc; --accent-soft:#f2ece2; }
+.dark[data-accent=amber]{ --accent:#e3b25f; --accent-ink:#ecc683; --selected:#383123; --accent-soft:#342e22; --on-accent:#16151a; }
+[data-accent=rose]{ --accent:#a8425f; --accent-ink:#8e3550; --selected:#f1e4e5; --accent-soft:#f4e9e9; }
+.dark[data-accent=rose]{ --accent:#ec8fae; --accent-ink:#f2adc4; --selected:#392c2d; --accent-soft:#352a2a; --on-accent:#16151a; }
+[data-accent=graphite]{ --accent:#45433e; --accent-ink:#33312d; --selected:#e5e4e1; --accent-soft:#ebeae6; }
+.dark[data-accent=graphite]{ --accent:#c9c4b9; --accent-ink:#ddd8ce; --selected:#35332e; --accent-soft:#32302b; --on-accent:#16151a; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--desk); color: var(--ink); font: 13.5px/1.5 var(--ui); -webkit-font-smoothing: antialiased; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: background-color .12s ease-out, border-color .12s ease-out, color .12s ease-out, opacity .12s ease-out, transform .15s ease-out; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+.prose { font-family: var(--prose); }
+.tabnums { font-variant-numeric: tabular-nums; }
+
+/* Shell */
+.app { display: grid; grid-template-columns: 276px minmax(0, 1fr); height: 100vh; overflow: hidden; }
+@media (max-width: 980px) { .app { grid-template-columns: 1fr; } .nav { display: none; } }
+
+/* Left Nav */
+.nav { display: flex; flex-direction: column; background: var(--desk); padding: 14px 10px 14px 14px; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 12px; font-weight: 600; letter-spacing: -0.01em; }
+.mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 22%; background: linear-gradient(#2a2824, #1d1c19); color: #ece8df; flex: none; }
+.dark .mark { box-shadow: inset 0 0 0 1px #ffffff29; }
+.brand small { font-weight: 400; color: var(--faint); font-size: 11.5px; margin-left: auto; }
+.nav-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 10px; border-bottom: 1px solid var(--line); }
+.chip { padding: 3px 8px; border-radius: 999px; font-size: 11.5px; color: var(--muted); border: 1px solid transparent; }
+.chip:hover { background: var(--hover); color: var(--ink); }
+.chip.on { background: var(--selected); color: var(--ink); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.toc { flex: 1; overflow-y: auto; padding: 8px 2px 16px; display: flex; flex-direction: column; gap: 2px; }
+.toc-group { font-size: 11px; font-weight: 500; color: var(--faint); padding: 10px 8px 4px; display: flex; justify-content: space-between; }
+.toc-item { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.toc-item:hover { background: var(--hover); color: var(--ink); }
+.toc-item.active { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.toc-id { font-family: var(--mono); font-size: 11px; color: var(--faint); width: 24px; flex: none; }
+.toc-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toc-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: transparent; }
+.toc-dot.keep { background: var(--ok); }
+.toc-dot.tweak { background: var(--warn); }
+.toc-dot.skip { background: var(--faint); }
+.nav-foot { border-top: 1px solid var(--line); padding: 10px 6px 0; display: flex; flex-direction: column; gap: 8px; }
+.triage-summary { font-size: 11.5px; color: var(--faint); display: flex; justify-content: space-between; }
+.btn-accent { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; }
+.btn-accent:hover { filter: brightness(1.06); }
+.btn-quiet { background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 10px; font-size: 12px; }
+.btn-quiet:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+.btn-quiet.on { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); color: var(--ink); font-weight: 500; }
+
+/* Main Sheet */
+.sheet { margin: 8px 8px 8px 0; border-radius: 12px; background: var(--main); box-shadow: var(--shadow-sheet); display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); flex: none; flex-wrap: wrap; }
+.topbar h1 { margin: 0; font-family: var(--prose); font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.topbar .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--field); padding: 2px; border-radius: 7px; font-size: 12px; position: relative; }
+.seg button { padding: 3px 10px; border-radius: 5px; color: var(--muted); position: relative; z-index: 1; }
+.seg button:hover { color: var(--ink); }
+.seg button.on { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong); }
+.swatches { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { width: 16px; height: 16px; border-radius: 999px; box-shadow: inset 0 0 0 1px #0003; }
+.swatch.on { box-shadow: inset 0 0 0 1px #0003, 0 0 0 2px var(--main), 0 0 0 3.5px var(--ink); }
+
+.scroll { flex: 1; overflow-y: auto; padding: 24px 28px 80px; scroll-behavior: smooth; }
+.intro { max-width: 1140px; margin: 0 auto 24px; padding: 18px 20px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); display: grid; grid-template-columns: 1.45fr 1fr; gap: 20px; align-items: center; }
+@media (max-width: 900px) { .intro { grid-template-columns: 1fr; } }
+.intro h2 { margin: 0 0 6px; font-family: var(--prose); font-size: 22px; font-weight: 500; }
+.intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.kpi { padding: 10px 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--main); }
+.kpi .n { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi .l { font-size: 11px; color: var(--faint); }
+
+/* Section & Cards */
+.sec-head { max-width: 1140px; margin: 34px auto 12px; display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sec-head h2 { margin: 0; font-family: var(--prose); font-size: 20px; font-weight: 500; }
+.sec-head span { font-size: 12px; color: var(--faint); }
+.card { max-width: 1140px; margin: 0 auto 22px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); overflow: hidden; scroll-margin-top: 18px; }
+.card-head { padding: 14px 18px 12px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+.card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.id-pill { font-family: var(--mono); font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 5px; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; }
+.tag.p0 { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.tag.p1 { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.tag.cli { background: var(--live-soft); color: var(--live-ink); }
+.tag.standout { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.tag.user { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-ink); }
+.card-title { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0; flex: 1; min-width: 200px; }
+.file-ref { font-family: var(--mono); font-size: 11px; color: var(--faint); background: var(--field); padding: 2px 6px; border-radius: 5px; }
+.card-desc { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.try-bar { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; margin-top: 2px; }
+.try-hint { font-size: 11.5px; color: var(--live-ink); background: var(--live-soft); padding: 2px 9px; border-radius: 6px; }
+.triage { display: inline-flex; gap: 4px; }
+.triage button { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.triage button:hover { background: var(--hover); color: var(--ink); }
+.triage button.on-keep { background: color-mix(in srgb, var(--ok) 16%, transparent); border-color: var(--ok); color: var(--ok); font-weight: 500; }
+.triage button.on-tweak { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: var(--warn); color: var(--warn); font-weight: 500; }
+.triage button.on-skip { background: var(--field); border-color: var(--line-strong); color: var(--ink); font-weight: 500; }
+
+/* Before / After Split */
+.ba { display: grid; grid-template-columns: 1fr 1fr; }
+.view-before .ba { grid-template-columns: 1fr; }
+.view-before .pane-after { display: none; }
+.view-after .ba { grid-template-columns: 1fr; }
+.view-after .pane-before { display: none; }
+@media (max-width: 860px) { .ba { grid-template-columns: 1fr; } }
+.pane { display: flex; flex-direction: column; min-width: 0; }
+.pane-before { border-right: 1px solid var(--line-soft); }
+@media (max-width: 860px) { .pane-before { border-right: 0; border-bottom: 1px solid var(--line-soft); } }
+.pane-label { display: flex; align-items: center; justify-content: space-between; padding: 7px 14px; font-size: 11.5px; font-weight: 500; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--field) 42%, var(--card)); }
+.pane-before .pane-label { color: var(--bad); }
+.pane-after .pane-label { color: var(--ok); }
+.pane-label small { color: var(--faint); font-weight: 400; }
+.stage { padding: 14px; flex: 1; background: var(--desk); position: relative; min-height: 175px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Mini UI Kit */
+.mini-win { border-radius: 10px; border: 1px solid var(--line); background: var(--main); overflow: hidden; box-shadow: var(--shadow-sheet); }
+.mini-hdr { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
+.mini-box { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); padding: 10px 12px; }
+.mini-pop { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--pop); box-shadow: var(--shadow-pop); overflow: hidden; }
+.mini-input { width: 100%; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 6px; padding: 5px 8px; font: 12.5px var(--ui); outline: none; }
+.mini-input:focus { border-color: var(--accent); }
+.sep-v { display: inline-block; width: 1px; height: 11px; background: var(--line-strong); margin: 0 6px; vertical-align: -1px; }
+.log-line { font-size: 11.5px; padding: 6px 10px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-soft); color: var(--muted); }
+.log-line.bad { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--card)); }
+.log-line.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--card)); }
+.log-line.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+.kbd { display: inline-block; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; font-family: var(--mono); font-size: 11px; color: var(--faint); background: var(--card); }
+
+/* Tooltip simulations */
+.tz-tip-sim { position: absolute; z-index: 5; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--pop); color: var(--ink-2); font-size: 11.5px; line-height: 1.4; box-shadow: var(--shadow-pop); pointer-events: none; white-space: nowrap; }
+.os-tip-sim { position: absolute; z-index: 8; padding: 3px 7px; border-radius: 3px; border: 1px solid var(--os-tip-bd); background: var(--os-tip-bg); color: var(--os-tip-fg); font: 11px -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 2px 8px #00000045; pointer-events: none; max-width: 270px; }
+
+/* Code / Diff Rows */
+.code-box { border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow: hidden; }
+.crow { display: flex; align-items: stretch; padding: 0 8px 0 0; position: relative; }
+.crow.add { background: var(--diff-add); }
+.crow.del { background: var(--diff-del); }
+.crow .g { width: 28px; flex: none; text-align: right; padding-right: 6px; color: var(--faint); user-select: none; font-variant-numeric: tabular-nums; }
+.crow .s { width: 16px; flex: none; text-align: center; user-select: none; }
+.crow.add .s { color: var(--ok); }
+.crow.del .s { color: var(--bad); }
+.crow .t { flex: 1; white-space: pre-wrap; color: var(--ink-2); min-width: 0; }
+.crow mark.ma { background: var(--diff-add-word); color: var(--ink); border-radius: 2px; }
+.crow mark.md { background: var(--diff-del-word); color: var(--ink); border-radius: 2px; }
+.tok-kw { color: var(--code-keyword); } .tok-str { color: var(--code-string); } .tok-num { color: var(--code-number); } .tok-cm { color: var(--code-comment); font-style: italic; }
+
+/* Live Thinking Box */
+.think-box { margin-top: 6px; border-radius: 6px; background: var(--field); padding: 8px 10px; font-family: var(--prose); font-size: 12.5px; line-height: 1.5; color: var(--ink-2); white-space: pre-wrap; }
+.think-bad-mask { max-height: calc(16px + 5 * 18.75px); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; -webkit-mask-image: linear-gradient(to bottom, transparent calc(8px + 18.75px), #000 calc(8px + 41.25px)); mask-image: linear-gradient(to bottom, transparent calc(8px + 18.75px), #000 calc(8px + 41.25px)); }
+.think-good-mask { max-height: calc(16px + 5 * 18.75px); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.think-good-mask.overflowing { -webkit-mask-image: linear-gradient(to bottom, transparent 4px, #000 28px); mask-image: linear-gradient(to bottom, transparent 4px, #000 28px); }
+
+/* Terminal Emulator Block */
+.term { border-radius: 9px; border: 1px solid var(--cli-border); background: var(--cli-bg); color: var(--ink); font-family: var(--mono); font-size: 11.2px; line-height: 1.38; padding: 10px 12px; white-space: pre; overflow-x: auto; }
+.t-dim { color: var(--muted); } .t-faint { color: var(--faint); } .t-acc { color: var(--cli-accent); }
+.t-ok { color: var(--cli-ok); } .t-err { color: var(--cli-err); } .t-warn { color: var(--cli-warn); }
+.t-pick { background: var(--cli-accent); color: var(--on-accent); font-weight: 700; }
+.t-bg-add { background: color-mix(in srgb, var(--cli-ok) 17%, var(--cli-bg)); color: var(--cli-ok); }
+.t-bg-del { background: color-mix(in srgb, var(--cli-err) 17%, var(--cli-bg)); color: var(--cli-err); }
+.t-bg-add-w { background: color-mix(in srgb, var(--cli-ok) 38%, var(--cli-bg)); color: var(--ink); }
+.t-bg-del-w { background: color-mix(in srgb, var(--cli-err) 38%, var(--cli-bg)); color: var(--ink); }
+.t-field { background: var(--cli-field); }
+.t-surf { background: var(--cli-surface); }
+
+/* Torn Receipt Slip */
+.slip-wrap { filter: drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 2px 4px #23211922); }
+.slip { background: var(--card); padding: 11px 14px 19px; border-radius: 6px 6px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2);
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+
+/* Paper grain option for S4 */
+.desk-grain { position: relative; }
+.desk-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.04; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+/* Sliding segmented thumb for S4 */
+.seg-slide { display: inline-flex; position: relative; background: var(--field); padding: 2px; border-radius: 7px; font-size: 12px; }
+.seg-slide .thumb { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; background: var(--card); box-shadow: 0 0 0 1px var(--line-strong); transition: left .22s cubic-bezier(0.2, 0, 0, 1), width .22s cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }
+.seg-slide button { position: relative; z-index: 1; padding: 3px 11px; border-radius: 5px; color: var(--muted); }
+.seg-slide button.on { color: var(--ink); font-weight: 500; }
+
+/* Shimmer */
+@keyframes tz-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+.shimmer { background: linear-gradient(90deg, var(--muted) 40%, var(--live-ink) 50%, var(--muted) 60%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-shimmer 1.8s linear infinite; }
+
+/* Hit target visualizer */
+.hit-box { display: inline-grid; place-items: center; position: relative; }
+.hit-outline { outline: 1.5px dashed var(--bad); outline-offset: 0; }
+.hit-outline.ok { outline-color: var(--ok); }
+
+/* Toast export feedback */
+.export-toast { position: fixed; bottom: 18px; right: 22px; z-index: 90; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--pop); color: var(--ink); font-size: 12.5px; box-shadow: var(--shadow-pop); opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; pointer-events: none; }
+.export-toast.on { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="nav">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><g transform="translate(0.5 0)"><path d="M5 5h3V4h3v1H8v1H5z"/><path d="M5 7h3v1H5z"/><path d="M4 9h4v1H4z"/><path d="M9 6h1v6H6v-1h3z"/></g></svg>
+      </span>
+      <span>tazuna</span>
+      <small>review 24</small>
+    </div>
+    <div class="nav-filters" id="nav-filters">
+      <button class="chip on" data-f="all">All (24)</button>
+      <button class="chip" data-f="dp0">Desktop P0 (7)</button>
+      <button class="chip" data-f="dp1">Desktop P1 (4)</button>
+      <button class="chip" data-f="cli">CLI (7)</button>
+      <button class="chip" data-f="standout">Standout (6)</button>
+    </div>
+    <nav class="toc" id="toc"></nav>
+    <div class="nav-foot">
+      <div class="triage-summary" id="triage-summary">
+        <span>0 triaged of 24</span>
+        <span class="tabnums">0 keep · 0 tweak · 0 skip</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn-accent" id="btn-export" style="flex:1;">Copy decisions</button>
+        <button class="btn-quiet" id="btn-keep-all" title="Mark all Keep">All keep</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="sheet">
+    <header class="topbar">
+      <h1>Review 24: Desktop &amp; CLI Before / After</h1>
+      <div class="spacer"></div>
+      <div class="seg" id="view-seg" role="radiogroup" aria-label="Comparison layout">
+        <button class="on" data-v="both">Side by side</button>
+        <button data-v="before">Before</button>
+        <button data-v="after">After</button>
+      </div>
+      <div class="seg" id="theme-seg" role="radiogroup" aria-label="Theme">
+        <button class="on" data-t="dark">Dark</button>
+        <button data-t="light">Light</button>
+      </div>
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="Accent">
+        <button class="swatch on" data-a="ai" title="Ai" style="background:#1d5f86"></button>
+        <button class="swatch" data-a="indigo" title="Indigo" style="background:#3d4aa8"></button>
+        <button class="swatch" data-a="jade" title="Jade" style="background:#2f7a5e"></button>
+        <button class="swatch" data-a="amber" title="Amber" style="background:#9a5f12"></button>
+        <button class="swatch" data-a="rose" title="Rose" style="background:#a8425f"></button>
+        <button class="swatch" data-a="graphite" title="Graphite" style="background:#45433e"></button>
+      </div>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <section class="intro">
+        <div>
+          <h2>Every finding &amp; proposal from Review 24, live and interactive</h2>
+          <p>Each card below reproduces an actual bug observed live on <b>tazuna 0.4.0</b> (Desktop Playwright + real CLI PTY + Devin SWE 2.1 / Qwen Cloud DeepSeek live runs) or prototypes a standout UX upgrade. Click, hover, type, and press keys inside both panes, then triage each item with <b>Keep / Tweak / Skip</b> and copy your decisions.</p>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="n" style="color:var(--bad)">7</div><div class="l">Desktop P0 bugs</div></div>
+          <div class="kpi"><div class="n" style="color:var(--warn)">4</div><div class="l">Desktop P1 fixes</div></div>
+          <div class="kpi"><div class="n" style="color:var(--live-ink)">7</div><div class="l">CLI P0/P1 fixes</div></div>
+          <div class="kpi"><div class="n" style="color:var(--ok)">6</div><div class="l">Standout additions</div></div>
+        </div>
+      </section>
+
+      <div id="cards-root"></div>
+    </div>
+  </main>
+</div>
+<div class="export-toast" id="export-toast"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const SECTIONS = [
+  { id: "dp0", title: "Desktop — P0 Critical Bugs & Data-Loss Fixes", sub: "Reproduced live on 0.4.0; includes your nested-tooltip catch" },
+  { id: "dp1", title: "Desktop — P1 Catalog, Alignment & Polish", sub: "15-provider overflow, column drift, live plan cost, WCAG targets" },
+  { id: "cli", title: "CLI / Terminal — P0 & P1 Fixes (Zen + Cockpit)", sub: "2s blank hang, /diff, Cockpit files, Zen header, prompts & parity" },
+  { id: "standout", title: "Standout UX & Signature Craft Additions", sub: "High-leverage features that make tazuna unmistakable vs. rivals" },
+];
+
+const ITEMS = [
+  // Desktop P0
+  { id: "D1", sec: "dp0", sev: "p0", user: true, title: "Nested tooltips collide with native OS tooltip (Receipt time + 6 spots)", file: "chrome.ts · Transcript.tsx", desc: "Removing title only from <time> leaves the parent <button title> intact, so macOS WKWebView draws the native receipt explanation directly on top of the custom .tz-tip timestamp. Stashing ancestor titles inside installTooltips() fixes all 7 spots at once.", tryHint: "Hover over 12:49pm, 1 retried, or Sidebar Rename in both panes" },
+  { id: "D2", sec: "dp0", sev: "p0", title: "Live streaming thinking is invisible on line 1–2 & takes 2 clicks to expand", file: "Step.tsx:303, 325", desc: "The top fade mask (transparent calc(8px+1lh) → #000 calc(8px+2.2lh)) runs even before overflow, hiding 100% of line 1 in an empty grey box. Clicking once hides the preview instead of expanding it.", tryHint: "Click ▶ Stream tokens or drag the line slider; try clicking the Thinking row" },
+  { id: "D3", sec: "dp0", sev: "p0", title: "ReviewView: Esc drops comments, dblclick opens editor, quote overwrite & Viewed scope", file: "ReviewView.tsx", desc: "Esc silently destroys unsent comments; double-clicking a word pops open the comment box; commenting on -line/+line 42 overwrites the first; Viewed persists across scopes; j/k lacks active hunk highlight.", tryHint: "Double-click a word, press j/k, switch Scope, and press Esc with unsent comments" },
+  { id: "D4", sec: "dp0", sev: "p0", title: "⌘F inside ReviewView pops Transcript's FindBar on top of the diff", file: "FindBar.tsx · ReviewView.tsx", desc: "Transcript's FindBar (z-20) rises visibly over ReviewView (z-10) and highlights matches in the invisible chat underneath instead of searching the open diff.", tryHint: "Click ⌘F (Find) inside ReviewView in both panes" },
+  { id: "D5", sec: "dp0", sev: "p0", title: "Side Chat: single Esc destroys conversation & textarea stuck at 2 rows", file: "SideChat.tsx:24, 45", desc: "A reflexive Esc while focused in an idle Side Chat immediately kills the forked session with zero confirmation. Meanwhile, typing >2 lines scrolls inside a fixed 2-row box.", tryHint: "Type multiple lines in Side Chat and click Simulate Esc" },
+  { id: "D6", sec: "dp0", sev: "p0", title: "Fading exit ghosts swallow rapid double-Esc within 130 ms", file: "chrome.ts:75–85", desc: "installExits() clones closed menus/dialogs and leaves role='menu' / inner role='dialog' in the DOM for 130 ms, blocking the second Esc press.", tryHint: "Click 'Rapid double-Esc (50 ms)' on Usage + Range menu" },
+  { id: "D7", sec: "dp0", sev: "p0", title: "⌘↵ bypasses paid-API confirmation & stalled call draws duplicate Working rows", file: "App.tsx:1179 · Transcript.tsx:133", desc: "Pressing ⌘↵ while busy skips the first-time paid-model confirmation bar; and a >30s stall after Step 1 renders two Stroke Order marks and two ticking clocks simultaneously.", tryHint: "Switch between Paid ⌘↵ and Stalled Call #2 scenarios" },
+
+  // Desktop P1
+  { id: "D8", sec: "dp1", sev: "p1", title: "ModelPicker & BestOfStart: 877 px hidden chip overflow, +30 px price drift & 'free until'", file: "ModelPicker.tsx · BestOf.tsx", desc: "15 provider chips overflow silently with no scroll cues; $ per M header sits +26 px right and disabled rows shift +30 px right; 'free until Dec 15' fails isFree().", tryHint: "Scroll/click ‹ › on provider chips and toggle 'free' vs 'grok' search" },
+  { id: "D9", sec: "dp1", sev: "p1", title: "Live streaming on non-priced plans shows '– so far' & '0%' on 1M windows", file: "Stats.tsx · fromView.ts", desc: "On Qwen Cloud Token Plan / Mistral Vibe, ConvNumbers displays '– so far' for the entire stream before snapping to 'not billed', and 1.2k/1M displays '0%' instead of '<1%'.", tryHint: "Click ▶ Stream on Qwen Token Plan to watch the live composer strip" },
+  { id: "D10", sec: "dp1", sev: "p1", title: "Sidebar keyboard-focus overlay patch & WCAG 24 px hit targets", file: "Sidebar.tsx · Controls.tsx · SettingsView.tsx", desc: "Tabbing to an inactive sidebar row paints a --hover patch onto a transparent --desk row; Swatches (20px), key links (22px), and Terminal × (18px) miss 24px targets.", tryHint: "Toggle Keyboard Focus on Sidebar row and Show 24 px Target Boxes" },
+  { id: "D11", sec: "dp1", sev: "p1", title: "5 Desktop polish discrepancies: DiffView, LanesView, Settings, ⌘/ & StatusBar", file: "DiffView · BestOf · Settings · Palette · StatusBar", desc: "Unifies DiffView on CodeRow, fixes LanesView inline truncate, adds Settings save feedback + scoped Esc, completes ⌘/ shortcuts, and keeps version visible under 1100 px.", tryHint: "Switch tabs across all 5 polish items" },
+
+  // CLI
+  { id: "C1", sec: "cli", sev: "p0", title: "2.0-second pitch-black startup hang on silent PTYs", file: "src/main.rs:734–738", desc: "ratatui::init() enters alt-screen before supports_keyboard_enhancement(), which blocks 2,000 ms on terminals that already left probe.unanswered=true.", tryHint: "Click ▶ Replay startup timeline to watch real measured timing" },
+  { id: "C2", sec: "cli", sev: "p0", title: "/diff: unfiltered .pyc breaks split mode, 21 empty rows & truncated 59-char lines", file: "src/ui/mod.rs:1157–1228", desc: "Opening /diff after pytest puts binary .pyc on row 1 (disabling split mode until arrowing down), then stretches 21 blank rows and cuts off code at 52 cols with no line numbers or word marks.", tryHint: "Use ↑/↓ to move files, toggle Wrap / Generated files in After" },
+  { id: "C3", sec: "cli", sev: "p1", title: "Cockpit files panel shows '+3 more' with 0 filenames, .pyc +0 −0 & 'free $0/call'", file: "src/ui/cockpit.rs:161, 231, 256", desc: "At 120×34 Cockpit files hides all filenames behind '+3 more'; at 130×38 only .pyc shows; cost shows white 'free  $0/call'; cache uses integer 67% instead of 67.4%.", tryHint: "Switch terminal size 120×34 vs 130×38 to compare the Cockpit rail" },
+  { id: "C4", sec: "cli", sev: "p1", title: "Zen header shows Claude/SubRouter while on Devin, evicts '67.4% cached' & shows '≈$0'", file: "src/ui/zen.rs:26–44", desc: "Running on Devin SWE 2.1 still puts Claude 5h/wk & SubRouter in Zen's header, evicting the conversation's own 67.4% cached by 1 char, and displays ≈$0 before turn 1.", tryHint: "Switch active provider (Devin / Claude / Qwen) and width (120 / 80 cols)" },
+  { id: "C5", sec: "cli", sev: "p1", title: "CLI transcript: eaten backticks in prompts, ▍Summary collision, bare fences & Zen chevron", file: "src/ui/mod.rs:2927, 2982, 3234, 3282", desc: "Full markdown() on user prompts eats backticks; ▍Summary has no space; code fences lack a header rule; Zen tool fold lacks ▸; Done says 'ctrl-o diffs' instead of steps / /diff.", tryHint: "Toggle 'Expand steps (ctrl-o)' and compare prompt, heading, fence & Done line" },
+  { id: "C6", sec: "cli", sev: "p1", title: "/model parity (sorted levels, Pinned/Recent, Free, effort hints) & /login /usage polish", file: "src/ui/mod.rs:1360–1560", desc: "Syncs CLI /model ordering, hyphens, Pinned/Recent, Free filter & effort hints with Desktop; adds ↓ more count, full-row highlight & Devin to /login; removes 'Settings' from CLI /usage.", tryHint: "Switch between /model, /model effort, and /login overlays" },
+  { id: "C7", sec: "cli", sev: "p1", title: "64×20 narrow Zen decapitates Stroke Order mark & grouped --help (--design zen|cockpit)", file: "src/ui/mod.rs:2597 · src/main.rs", desc: "At 64×20, row 1 of the 11×5 logo scrolls off-screen; tazuna --help dumps 60 ungrouped flags with dead '--design 2|3' numbering.", tryHint: "Switch between 64×20 Narrow Zen and tazuna --help" },
+
+  // Standout Additions
+  { id: "S1", sec: "standout", sev: "standout", title: "Desktop: Clickable file paths → Quick File Peek sheet", file: "Step.tsx · markdown.tsx", desc: "Clicking any PathLabel or inline `src/engine.rs:912` slides open a crisp read-only CodeRow sheet centered on that line with 'Open in editor' — zero Alt-Tabbing to inspect context.", tryHint: "Click `src/engine.rs:912` or `Edited calc.py` in the After pane" },
+  { id: "S2", sec: "standout", sev: "standout", title: "Desktop: Fork from here, editable queued messages & composer ↑/↓ history", file: "Transcript.tsx · Composer.tsx", desc: "Non-destructive 'Fork from here' beside Edit, cancel/edit individual queued messages without stopping a running reply, and ↑/↓ prompt history recall like the CLI.", tryHint: "Hover the user message, edit/remove a queued item, and press ↑ in the composer" },
+  { id: "S3", sec: "standout", sev: "standout", title: "Desktop: Active Context Inspector & full-text message search in ⌘K", file: "App.tsx · Palette.tsx", desc: "Click the folder header's Context pill to verify loaded CLAUDE.md, MCP tools, hooks & dirs; switch ⌘K to Messages mode to search across conversation bodies, not just titles.", tryHint: "Click Context in header and type 'token' in ⌘K Messages search" },
+  { id: "S4", sec: "standout", sev: "standout", title: "Tactile Paper-on-Desk grain, smooth WorkFold completion glide & sliding Segmented thumb", file: "styles.css · Controls.tsx · Transcript.tsx", desc: "Micro-level stationery craft: subtle 1.5% fiber texture on --desk against smooth --main paper, 180ms completion fold instead of a hard cut, and sliding active Segmented thumb.", tryHint: "Toggle Desk grain, click ▶ Finish reply, and click the Segmented tabs" },
+  { id: "S5", sec: "standout", sev: "standout", title: "Signature Torn Receipt upgrade (Cache-Saved bar + Copy) & CLI Zen mini-receipt + /copy", file: "Receipt.tsx · src/ui/zen.rs", desc: "Elevates tazuna's most memorable artifact with a visual cache-savings bar & one-click Copy receipt on Desktop, plus a quiet Zen receipt line and /copy in the terminal.", tryHint: "Toggle Desktop Receipt Slip vs CLI Zen + /copy" },
+  { id: "S6", sec: "standout", sev: "standout", title: "Flagship Best-of-N inline diff compare & seamless CLI ↔ Desktop session handoff", file: "BestOf.tsx · App.tsx · src/live.rs", desc: "Expand lanes directly inside Best-of-N to compare free SWE 2.1 vs Opus 5.5 patches & receipts side by side, plus 'Open in CLI' / '/desktop' handoff over shared sessions.", tryHint: "Expand lanes in Best-of-N and try the CLI ↔ Desktop handoff buttons" },
+];
+
+// Triage persistence
+const STORE_KEY = "tazuna.review24.triage";
+let triage = {};
+try { triage = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch {}
+const saveTriage = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(triage)); } catch {} };
+
+let activeFilter = "all";
+const root = $("#cards-root"), toc = $("#toc");
+
+function buildSkeleton() {
+  root.innerHTML = "";
+  toc.innerHTML = "";
+  for (const sec of SECTIONS) {
+    const items = ITEMS.filter(x => x.sec === sec.id);
+    // TOC group
+    const tg = document.createElement("div");
+    tg.className = "toc-group";
+    tg.dataset.sec = sec.id;
+    tg.innerHTML = `<span>${sec.title.split(" — ")[0]}</span><span>${items.length}</span>`;
+    toc.appendChild(tg);
+    for (const it of items) {
+      const btn = document.createElement("button");
+      btn.className = "toc-item";
+      btn.dataset.id = it.id;
+      btn.dataset.sec = sec.id;
+      btn.innerHTML = `<span class="toc-id">${escHtml(it.id)}</span><span class="toc-title">${escHtml(it.title)}</span><span class="toc-dot ${triage[it.id]||""}" data-dot="${escHtml(it.id)}"></span>`;
+      btn.onclick = () => {
+        if (activeFilter !== "all" && activeFilter !== it.sec) setFilter("all");
+        $(`#card-${it.id}`).scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      toc.appendChild(btn);
+    }
+
+    // Section heading
+    const sh = document.createElement("div");
+    sh.className = "sec-head";
+    sh.dataset.sec = sec.id;
+    sh.innerHTML = `<h2>${sec.title}</h2><span>${sec.sub}</span>`;
+    root.appendChild(sh);
+
+    for (const it of items) {
+      const c = document.createElement("article");
+      c.className = "card";
+      c.id = `card-${it.id}`;
+      c.dataset.sec = sec.id;
+      const sevTag = it.sev === "p0" ? `<span class="tag p0">P0 bug</span>`
+        : it.sev === "p1" ? `<span class="tag p1">P1 fix</span>`
+        : `<span class="tag standout">Standout</span>`;
+      const userTag = it.user ? `<span class="tag user">You flagged</span>` : "";
+      const cliTag = it.sec === "cli" ? `<span class="tag cli">CLI</span>` : "";
+      c.innerHTML = `
+        <div class="card-head">
+          <div class="card-top">
+            <span class="id-pill">${escHtml(it.id)}</span>
+            ${sevTag}${cliTag}${userTag}
+            <h3 class="card-title">${escHtml(it.title)}</h3>
+            <span class="file-ref">${escHtml(it.file)}</span>
+          </div>
+          <p class="card-desc">${escHtml(it.desc)}</p>
+          <div class="try-bar">
+            <span class="try-hint">Try it: ${escHtml(it.tryHint)}</span>
+            <div class="triage" data-triage="${escHtml(it.id)}">
+              <button data-v="keep" class="${triage[it.id]==="keep"?"on-keep":""}">Keep</button>
+              <button data-v="tweak" class="${triage[it.id]==="tweak"?"on-tweak":""}">Tweak</button>
+              <button data-v="skip" class="${triage[it.id]==="skip"?"on-skip":""}">Skip</button>
+            </div>
+          </div>
+        </div>
+        <div class="ba">
+          <div class="pane pane-before">
+            <div class="pane-label"><span>Before (0.4.0 today)</span><small id="${it.id.toLowerCase()}-bnote"></small></div>
+            <div class="stage" id="${it.id.toLowerCase()}-before"></div>
+          </div>
+          <div class="pane pane-after">
+            <div class="pane-label"><span>After (proposed)</span><small id="${it.id.toLowerCase()}-anote"></small></div>
+            <div class="stage" id="${it.id.toLowerCase()}-after"></div>
+          </div>
+        </div>`;
+      root.appendChild(c);
+    }
+  }
+  updateTriageUI();
+  for (const grp of $$("[data-triage]")) {
+    const id = grp.dataset.triage;
+    for (const b of $$("button", grp)) {
+      b.onclick = () => {
+        triage[id] = triage[id] === b.dataset.v ? undefined : b.dataset.v;
+        if (!triage[id]) delete triage[id];
+        saveTriage();
+        for (const x of $$("button", grp)) x.className = triage[id] === x.dataset.v ? `on-${x.dataset.v}` : "";
+        const dot = $(`[data-dot="${id}"]`);
+        if (dot) dot.className = `toc-dot ${triage[id] || ""}`;
+        updateTriageUI();
+      };
+    }
+  }
+}
+
+function updateTriageUI() {
+  const vals = Object.values(triage);
+  const keep = vals.filter(v => v === "keep").length;
+  const tweak = vals.filter(v => v === "tweak").length;
+  const skip = vals.filter(v => v === "skip").length;
+  $("#triage-summary").innerHTML = `<span>${vals.length} triaged of ${ITEMS.length}</span><span class="tabnums">${keep} keep · ${tweak} tweak · ${skip} skip</span>`;
+}
+
+function setFilter(f) {
+  activeFilter = f;
+  for (const c of $$("#nav-filters .chip")) c.classList.toggle("on", c.dataset.f === f);
+  for (const el of $$("[data-sec]")) el.style.display = (f === "all" || el.dataset.sec === f) ? "" : "none";
+}
+
+function showToast(msg) {
+  const t = $("#export-toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => t.classList.remove("on"), 2200);
+}
+
+buildSkeleton();
+
+// Topbar & Nav controls
+for (const c of $$("#nav-filters .chip")) c.onclick = () => setFilter(c.dataset.f);
+for (const b of $$("#view-seg button")) b.onclick = () => {
+  for (const x of $$("#view-seg button")) x.classList.toggle("on", x === b);
+  document.body.classList.remove("view-before", "view-after");
+  if (b.dataset.v !== "both") document.body.classList.add(`view-${b.dataset.v}`);
+};
+for (const b of $$("#theme-seg button")) b.onclick = () => {
+  for (const x of $$("#theme-seg button")) x.classList.toggle("on", x === b);
+  document.documentElement.classList.toggle("dark", b.dataset.t === "dark");
+};
+for (const s of $$("#swatches .swatch")) s.onclick = () => {
+  for (const x of $$("#swatches .swatch")) x.classList.toggle("on", x === s);
+  if (s.dataset.a === "ai") delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent = s.dataset.a;
+};
+$("#btn-keep-all").onclick = () => {
+  for (const it of ITEMS) triage[it.id] = "keep";
+  saveTriage();
+  for (const it of ITEMS) {
+    const grp = $(`[data-triage="${it.id}"]`);
+    if (grp) for (const x of $$("button", grp)) x.className = x.dataset.v === "keep" ? "on-keep" : "";
+    const dot = $(`[data-dot="${it.id}"]`);
+    if (dot) dot.className = "toc-dot keep";
+  }
+  updateTriageUI();
+  showToast("Marked all 24 items Keep");
+};
+$("#btn-export").onclick = () => {
+  const lines = ["# Review 24 Decisions", ""];
+  for (const it of ITEMS) lines.push(`- [${(triage[it.id] || "undecided").toUpperCase()}] ${it.id}: ${it.title}`);
+  const out = lines.join("\n");
+  navigator.clipboard?.writeText(out).then(() => showToast("Copied triage decisions to clipboard"), () => showToast("Ready in console"));
+  console.log(out);
+};
+
+// Scroll spy in TOC
+const scroller = $("#scroll");
+scroller.addEventListener("scroll", () => {
+  const top = scroller.getBoundingClientRect().top + 80;
+  let active = ITEMS[0].id;
+  for (const it of ITEMS) {
+    const el = $(`#card-${it.id}`);
+    if (el && el.style.display !== "none" && el.getBoundingClientRect().top <= top) active = it.id;
+  }
+  for (const b of $$(".toc-item")) b.classList.toggle("active", b.dataset.id === active);
+}, { passive: true });
+
+// =========================================================================
+// D1: Nested Tooltips Collision (Receipt <time>, WorkFold retried, Sidebar)
+// =========================================================================
+(() => {
+  const spots = [
+    { k: "receipt", label: "Receipt time", outer: "The receipt: every model call of this reply and what it cost", inner: "12/10/2026, 12:49:10 PM", html: (cls) => `
+      <div class="mini-box" style="padding:10px 12px;">
+        <div class="prose" style="font-size:14px;margin-bottom:8px;">Fixed the empty-list bug in <code>average()</code>.</div>
+        <button class="${cls}-outer" style="display:inline-flex;align-items:center;gap:0;padding:3px 7px;border-radius:6px;font-size:12px;color:var(--faint);background:var(--hover);">
+          <span style="margin-right:5px;">▸</span><b style="color:var(--muted);font-weight:500;">not billed</b><span class="sep-v"></span>2.2k in (35.0% cached)<span class="sep-v"></span>22 s<span class="sep-v"></span>
+          <span class="${cls}-inner" style="padding:1px 4px;border-radius:4px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--ink);font-weight:500;">12:49pm</span>
+        </button>
+      </div>` },
+    { k: "fold", label: "WorkFold retried", outer: "Show each step", inner: "A step failed and a later run of it passed", html: (cls) => `
+      <div class="mini-box" style="padding:10px 12px;">
+        <button class="${cls}-outer" style="display:inline-flex;align-items:center;padding:3px 7px;border-radius:6px;font-size:12px;color:var(--muted);background:var(--hover);">
+          <span style="margin-right:5px;">▸</span>Worked 14 s<span class="sep-v"></span>ran 2 commands<span class="sep-v"></span>
+          <span class="${cls}-inner" style="padding:1px 4px;border-radius:4px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--ink);">1 retried</span>
+        </button>
+      </div>` },
+    { k: "side", label: "Sidebar row", outer: "Fix the empty-list bug in calc.py so test_calc.py passes", inner: "Rename", html: (cls) => `
+      <div class="mini-box" style="padding:8px 10px;">
+        <div class="${cls}-outer" style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--hover);">
+          <span style="flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Fix the empty-list bug in calc.py</span>
+          <span class="${cls}-inner" style="padding:2px 6px;border-radius:4px;font-size:11.5px;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--ink);">✎ Rename</span>
+        </div>
+      </div>` },
+  ];
+  let cur = "receipt", hovB = "inner", hovA = "inner";
+  function render() {
+    const sp = spots.find(s => s.k === cur);
+    const tabs = (cls) => `<div style="display:flex;gap:4px;flex-wrap:wrap;">${spots.map(s => `<button class="btn-quiet ${cls}-tab ${cur===s.k?"on":""}" data-k="${s.k}" style="padding:2px 8px;font-size:11.5px;">${s.label}</button>`).join("")}</div>`;
+
+    $("#d1-before").innerHTML = `${tabs("d1b")}
+      <div style="position:relative;padding-bottom:58px;">
+        ${sp.html("d1b")}
+        ${hovB === "inner" ? `
+          <div class="tz-tip-sim" style="left:165px;top:62px;">${sp.inner}</div>
+          <div class="os-tip-sim" style="left:138px;top:56px;">${sp.outer}</div>
+        ` : hovB === "outer" ? `<div class="tz-tip-sim" style="left:28px;top:62px;">${sp.outer}</div>` : ""}
+      </div>
+      <div class="log-line bad">✗ Hovering <code>${sp.label}</code> removes child <code>title</code>, so macOS WKWebView climbs to parent <code>[title]</code> and draws the OS tooltip <b>directly over</b> <code>${sp.inner}</code>.</div>`;
+
+    $("#d1-after").innerHTML = `${tabs("d1a")}
+      <div style="position:relative;padding-bottom:58px;">
+        ${sp.html("d1a")}
+        ${hovA === "inner" ? `
+          <div class="tz-tip-sim" style="left:165px;top:62px;">${sp.inner}</div>
+        ` : hovA === "outer" ? `<div class="tz-tip-sim" style="left:28px;top:62px;">${sp.outer}</div>` : ""}
+      </div>
+      <div class="log-line ok">✓ <code>installTooltips()</code> stashes all ancestor <code>[title]</code> attrs while hovering a nested element, restoring them in <code>hide()</code>. Only <code>${sp.inner}</code> shows.</div>`;
+
+    for (const b of $$(".d1b-tab, .d1a-tab")) b.onclick = () => { cur = b.dataset.k; hovB = "inner"; hovA = "inner"; render(); };
+    const bi = $(".d1b-inner"), bo = $(".d1b-outer"), ai = $(".d1a-inner"), ao = $(".d1a-outer");
+    if (bi) bi.onmouseenter = (e) => { e.stopPropagation(); hovB = "inner"; render(); };
+    if (bo) bo.onmouseenter = () => { hovB = "outer"; render(); };
+    if (ai) ai.onmouseenter = (e) => { e.stopPropagation(); hovA = "inner"; render(); };
+    if (ao) ao.onmouseenter = () => { hovA = "outer"; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D2: Live Streaming Thinking Fade Mask & 1-Click Expand
+// =========================================================================
+(() => {
+  const LINES = [
+    "Let me inspect calc.py and check all edge cases for average() and clamp().",
+    "First, average([]) divides total by len(nums) = 0, raising ZeroDivisionError.",
+    "Second, what if nums contains float('nan') or float('inf')? sum() propagates NaN silently.",
+    "Third, in clamp(value, lo, hi), what if the caller passes lo > hi or negative bounds?",
+    "If lo > hi, value < lo returns lo even when value > hi — we should document or guard it.",
+    "Finally, let's keep the answer to 4 crisp bullets without editing any files.",
+  ];
+  let n = 1, timer = null, bClicks = 0, aExpanded = false;
+  function render() {
+    const txt = LINES.slice(0, n).join("\n");
+    const bHidden = bClicks % 2 === 1;
+    const bOpen = bClicks >= 2 && bClicks % 2 === 0;
+    const bStatus = n === 1 ? "✗ Line 1 (33 px tall) lies 100% inside the transparent mask (0..25.25 px) — looks like an empty grey box!"
+      : n === 2 ? "✗ Line 1 is completely invisible; line 2 is half-faded (0%→83% opacity)."
+      : bHidden ? "✗ Clicking the live row hid the thought instead of expanding it (requires a 2nd click to read full text)."
+      : "✗ Top fade only looks normal once ≥3 lines arrive, and clicking hides first.";
+
+    $("#d2-before").innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button class="btn-quiet d2-stream" style="padding:2px 8px;font-size:11.5px;">▶ Stream 1→6 lines</button>
+        <label style="font-size:11.5px;color:var(--faint);display:flex;align-items:center;gap:6px;">Lines: <input type="range" class="d2-rng" min="1" max="6" value="${n}" style="width:90px;"><b class="tabnums" style="color:var(--ink)">${n}</b></label>
+      </div>
+      <div class="mini-box">
+        <button class="d2b-row" style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);">
+          <span style="color:var(--live)">◉</span> <span class="shimmer" style="font-weight:500;">Thinking</span>
+          <span class="tabnums" style="color:var(--faint);font-size:11.5px;">~${n*18} tokens</span>
+          <span style="color:var(--faint);">${bHidden ? "▸" : "▾"}</span>
+        </button>
+        ${bHidden ? "" : bOpen ? `<div class="think-box" style="max-height:130px;overflow:auto;">${txt}</div>` : `<div class="think-box think-bad-mask"><div>${txt}</div></div>`}
+      </div>
+      <div class="log-line bad">${bStatus}</div>`;
+
+    $("#d2-after").innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button class="btn-quiet d2-stream" style="padding:2px 8px;font-size:11.5px;">▶ Stream 1→6 lines</button>
+        <span style="font-size:11.5px;color:var(--faint);">Click row to toggle ${aExpanded ? "compact preview" : "full scrollable"}</span>
+      </div>
+      <div class="mini-box">
+        <button class="d2a-row" style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);">
+          <span style="color:var(--live)">◉</span> <span class="shimmer" style="font-weight:500;">Thinking</span>
+          <span class="tabnums" style="color:var(--faint);font-size:11.5px;">~${n*18} tokens</span>
+          <span style="color:var(--faint);">${aExpanded ? "▾ full" : "▾"}</span>
+        </button>
+        ${aExpanded
+          ? `<div class="think-box" style="max-height:140px;overflow:auto;">${txt}</div>`
+          : `<div class="think-box think-good-mask ${n > 4 ? "overflowing" : ""}"><div>${txt}</div></div>`}
+      </div>
+      <div class="log-line ok">${aExpanded ? "✓ 1 click immediately expanded to full scrollable view." : n <= 4 ? `✓ All ${n} line${n===1?"":"s"} render at 100% contrast — top fade activates only when content actually overflows 5 lines.` : "✓ Exceeds 5 lines: gentle top fade now signals earlier thought above while bottom lines stay crisp."}</div>`;
+
+    for (const b of $$(".d2-stream")) b.onclick = () => {
+      clearInterval(timer); n = 1; bClicks = 0; aExpanded = false; render();
+      timer = setInterval(() => { n++; render(); if (n >= 6) { clearInterval(timer); timer = null; } }, 650);
+    };
+    const rng = $(".d2-rng");
+    if (rng) rng.oninput = () => { clearInterval(timer); n = Number(rng.value); render(); };
+    $(".d2b-row").onclick = () => { bClicks++; render(); };
+    $(".d2a-row").onclick = () => { aExpanded = !aExpanded; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D3: ReviewView (Esc comment loss, dblclick, quote overwrite, Viewed scope, j/k)
+// =========================================================================
+(() => {
+  let bScope = "uncommitted", bViewed = false, bComments = [{ line: 42, quote: "-old", text: "Keep fallback check" }], bEditor = null, bClosed = false, bMsg = "";
+  let aScope = "uncommitted", aViewed = { uncommitted: false, branch: false }, aComments = [{ line: 42, quote: "-old", text: "Keep fallback check" }], aEditor = null, aHunk = 0, aBanner = "", aClosed = false;
+
+  function render() {
+    $("#d3-before").innerHTML = bClosed ? `
+      <div class="mini-win" style="padding:18px;text-align:center;">
+        <div style="color:var(--muted);margin-bottom:8px;">Back in conversation — <b>ReviewView closed immediately on Esc.</b></div>
+        <button class="btn-quiet d3b-reopen">Reopen ReviewView</button>
+      </div>
+      <div class="log-line bad">✗ All unsent review comments were silently destroyed with zero confirmation or recovery!</div>` : `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <button class="btn-quiet d3b-esc" style="padding:2px 7px;font-size:11.5px;">Esc (close)</button>
+          <div class="seg"><button class="d3b-sc ${bScope==="uncommitted"?"on":""}" data-s="uncommitted">Uncommitted</button><button class="d3b-sc ${bScope==="branch"?"on":""}" data-s="branch">Branch</button></div>
+          <span style="flex:1"></span>
+          <button class="btn-quiet d3b-vw ${bViewed?"on":""}" style="padding:2px 7px;font-size:11.5px;">${bViewed?"✓ ":""}Viewed</button>
+          ${bComments.length ? `<span class="btn-accent" style="padding:2px 7px;font-size:11.5px;">Send ${bComments.length}</span>` : ""}
+        </div>
+        <div style="padding:10px;">
+          ${bViewed ? `<div style="font-size:12px;color:var(--faint);padding:6px 4px;">calc.py collapsed as Viewed (even after switching to ${bScope}!)</div>` : `
+          <div class="code-box">
+            <div class="crow del d3b-l" data-q="-old" style="cursor:pointer;"><span class="g">42</span><span class="s">−</span><span class="t">    <span class="tok-kw">return</span> total / <mark class="md">len(nums)</mark></span></div>
+            ${bComments.filter(c=>c.quote==="-old").map(c=>`<div style="padding:4px 10px 4px 44px;font-size:11.5px;background:var(--main);border-top:1px solid var(--line-soft);color:var(--ink-2);">You: ${c.text}</div>`).join("")}
+            <div class="crow add d3b-l" data-q="+new" style="cursor:pointer;"><span class="g">42</span><span class="s">+</span><span class="t">    <span class="tok-kw">return</span> total / <mark class="ma">len(nums) if nums else 0.0</mark></span></div>
+            ${bComments.filter(c=>c.quote==="+new").map(c=>`<div style="padding:4px 10px 4px 44px;font-size:11.5px;background:var(--main);border-top:1px solid var(--line-soft);color:var(--ink-2);">You: ${c.text}</div>`).join("")}
+            ${bEditor ? `<div style="padding:6px 10px;background:var(--main);border-top:1px solid var(--accent);display:flex;gap:6px;"><input class="mini-input d3b-in" value="Comment on ${bEditor}" /><button class="btn-quiet d3b-save">Add</button></div>` : ""}
+          </div>`}
+        </div>
+      </div>
+      <div class="log-line bad">${bMsg || "✗ Try double-clicking a word (pops editor), adding a comment on +42 (overwrites −42!), switching to Branch while Viewed, or pressing Esc."}</div>`;
+
+    const av = aViewed[aScope];
+    $("#d3-after").innerHTML = aClosed ? `
+      <div class="mini-win" style="padding:18px;text-align:center;">
+        <div style="color:var(--ink-2);margin-bottom:8px;">Returned to conversation — <b>${aComments.length} unsent comment${aComments.length===1?"":"s"} preserved</b> in draft!</div>
+        <button class="btn-quiet d3a-reopen">Reopen ReviewView (comments still there)</button>
+      </div>
+      <div class="log-line ok">✓ Comments survive closing &amp; reopening; zero accidental data loss.</div>` : `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <button class="btn-quiet d3a-esc" style="padding:2px 7px;font-size:11.5px;">Esc</button>
+          <div class="seg"><button class="d3a-sc ${aScope==="uncommitted"?"on":""}" data-s="uncommitted">Uncommitted</button><button class="d3a-sc ${aScope==="branch"?"on":""}" data-s="branch">Branch</button></div>
+          <button class="btn-quiet d3a-jk" style="padding:2px 7px;font-size:11.5px;">j/k hunk (${aHunk+1}/2)</button>
+          <span style="flex:1"></span>
+          <button class="btn-quiet d3a-vw ${av?"on":""}" style="padding:2px 7px;font-size:11.5px;">${av?"✓ ":""}Viewed</button>
+          ${aComments.length ? `<span class="btn-accent" style="padding:2px 7px;font-size:11.5px;">Send ${aComments.length}</span>` : ""}
+        </div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+          ${av ? `<div style="font-size:12px;color:var(--faint);padding:6px 4px;">calc.py marked Viewed for <b>${aScope}</b> only (Branch stays unreviewed).</div>` : `
+          <div class="code-box" style="${aHunk===0?"box-shadow:inset 2.5px 0 0 var(--accent);":""}">
+            <div class="crow del"><button class="d3a-add" data-q="-old" title="Comment on −42" style="width:20px;color:var(--accent);font-weight:700;">+</button><span class="g">42</span><span class="s">−</span><span class="t" style="user-select:text;">    <span class="tok-kw">return</span> total / <mark class="md">len(nums)</mark></span></div>
+            ${aComments.filter(c=>c.quote==="-old").map(c=>`<div style="padding:4px 10px 4px 52px;font-size:11.5px;background:var(--main);border-top:1px solid var(--line-soft);color:var(--ink-2);">You: ${c.text}</div>`).join("")}
+            <div class="crow add"><button class="d3a-add" data-q="+new" title="Comment on +42" style="width:20px;color:var(--accent);font-weight:700;">+</button><span class="g">42</span><span class="s">+</span><span class="t" style="user-select:text;">    <span class="tok-kw">return</span> total / <mark class="ma">len(nums) if nums else 0.0</mark></span></div>
+            ${aComments.filter(c=>c.quote==="+new").map(c=>`<div style="padding:4px 10px 4px 52px;font-size:11.5px;background:var(--main);border-top:1px solid var(--line-soft);color:var(--ink-2);">You: ${c.text}</div>`).join("")}
+            ${aEditor ? `<div style="padding:6px 10px;background:var(--main);border-top:1px solid var(--accent);display:flex;gap:6px;"><input class="mini-input d3a-in" value="Also check NaN on ${aEditor}" /><button class="btn-accent d3a-save">Add</button></div>` : ""}
+          </div>
+          <div class="code-box" style="padding:4px 10px;color:var(--faint);font-size:11.5px;${aHunk===1?"box-shadow:inset 2.5px 0 0 var(--accent);color:var(--ink);":""}">@@ -10,4 +10,5 @@ def clamp(value, lo, hi) ${aHunk===1?"← active hunk (j/k)":""}</div>`}
+        </div>
+      </div>
+      <div class="log-line ok">${aBanner || "✓ Gutter + button keeps double-click text selection free; (path,line,quote) keeps both comments; Viewed resets per scope; active hunk highlighted."}</div>`;
+
+    // Wire Before
+    if ($(".d3b-reopen")) $(".d3b-reopen").onclick = () => { bClosed = false; bComments = []; bMsg = "✗ Reopened: previous comments are gone forever."; render(); };
+    if ($(".d3b-esc")) $(".d3b-esc").onclick = () => { bClosed = true; bComments = []; render(); };
+    if ($(".d3b-vw")) $(".d3b-vw").onclick = () => { bViewed = !bViewed; render(); };
+    for (const b of $$(".d3b-sc")) b.onclick = () => { bScope = b.dataset.s; bMsg = bViewed ? "✗ Bug: calc.py stayed collapsed as Viewed in " + bScope + "!" : ""; render(); };
+    for (const l of $$(".d3b-l")) l.onclick = () => { bEditor = l.dataset.q; bMsg = "✗ Click #1 of double-click immediately popped open the comment editor!"; render(); };
+    if ($(".d3b-save")) $(".d3b-save").onclick = () => {
+      const val = $(".d3b-in").value;
+      bComments = bComments.filter(c => c.line !== 42); // actual bug: forgets quote!
+      bComments.push({ line: 42, quote: bEditor, text: val });
+      bEditor = null; bMsg = "✗ Overwrote your comment on the other line 42 because keep() ignored quote!"; render();
+    };
+    // Wire After
+    if ($(".d3a-reopen")) $(".d3a-reopen").onclick = () => { aClosed = false; aBanner = "✓ Restored all " + aComments.length + " unsent draft comment(s)."; render(); };
+    if ($(".d3a-esc")) $(".d3a-esc").onclick = () => { aClosed = true; render(); };
+    if ($(".d3a-vw")) $(".d3a-vw").onclick = () => { aViewed[aScope] = !aViewed[aScope]; render(); };
+    for (const b of $$(".d3a-sc")) b.onclick = () => { aScope = b.dataset.s; aBanner = `✓ Viewed state tracked independently for ${aScope}.`; render(); };
+    if ($(".d3a-jk")) $(".d3a-jk").onclick = () => { aHunk = (aHunk + 1) % 2; aBanner = `✓ Stepped to hunk ${aHunk+1}/2 with crisp left accent rail.`; render(); };
+    for (const b of $$(".d3a-add")) b.onclick = () => { aEditor = b.dataset.q; render(); };
+    if ($(".d3a-save")) $(".d3a-save").onclick = () => {
+      const val = $(".d3a-in").value;
+      aComments = aComments.filter(c => !(c.line === 42 && c.quote === aEditor));
+      aComments.push({ line: 42, quote: aEditor, text: val });
+      aEditor = null; aBanner = `✓ Saved both −42 and +42 comments independently (${aComments.length} total).`; render();
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// D4: ⌘F FindBar inside ReviewView
+// =========================================================================
+(() => {
+  let bFind = true, aFind = true;
+  function render() {
+    $("#d4-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d4b-f">Toggle ⌘F</button></div>
+      <div class="mini-win" style="position:relative;min-height:135px;">
+        <div class="mini-hdr"><span>‹ Conversation</span><span class="sep-v"></span><b>Review</b><span style="flex:1"></span><span class="seg"><button class="on">Unified</button><button>Split</button></span></div>
+        ${bFind ? `<div class="mini-pop" style="position:absolute;right:10px;top:38px;z-index:20;padding:4px 8px;display:flex;align-items:center;gap:6px;font-size:12px;border-color:var(--bad);">
+          <span>🔍</span><span style="color:var(--ink);">average</span><span class="tabnums" style="color:var(--faint);">1 of 9</span><span style="font-size:10.5px;color:var(--bad);">(hidden chat!)</span>
+        </div>` : ""}
+        <div style="padding:10px;">
+          <div class="code-box">
+            <div class="crow"><span class="g">1</span><span class="s"> </span><span class="t">def average(nums):</span></div>
+            <div class="crow add"><span class="g">5</span><span class="s">+</span><span class="t">    return sum(nums) / len(nums) if nums else 0.0</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Transcript's FindBar (z-20) floats over ReviewView (z-10) and counts matches in the invisible chat behind it. Zero diff lines highlight.</div>`;
+
+    $("#d4-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d4a-f">Toggle ⌘F</button></div>
+      <div class="mini-win" style="position:relative;min-height:135px;">
+        <div class="mini-hdr"><span>‹ Conversation</span><span class="sep-v"></span><b>Review</b><span style="flex:1"></span><span class="seg"><button class="on">Unified</button><button>Split</button></span></div>
+        ${aFind ? `<div class="mini-pop" style="position:absolute;right:10px;top:40px;z-index:20;padding:4px 8px;display:flex;align-items:center;gap:6px;font-size:12px;">
+          <span>🔍</span><span style="color:var(--ink);">average</span><span class="tabnums" style="color:var(--ok);">1 of 1 in diff</span><span>↑ ↓ ×</span>
+        </div>` : ""}
+        <div style="padding:10px;">
+          <div class="code-box">
+            <div class="crow"><span class="g">1</span><span class="s"> </span><span class="t">def <mark style="background:color-mix(in srgb,var(--warn) 55%,transparent);color:var(--ink);border-radius:2px;">average</mark>(nums):</span></div>
+            <div class="crow add"><span class="g">5</span><span class="s">+</span><span class="t">    return sum(nums) / len(nums) if nums else 0.0</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="log-line ok">✓ ⌘F inside ReviewView searches the visible diff hunks directly and suppresses the hidden Transcript FindBar underneath.</div>`;
+    $(".d4b-f").onclick = () => { bFind = !bFind; render(); };
+    $(".d4a-f").onclick = () => { aFind = !aFind; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D5: Side Chat — Accidental Single-Esc Kill & Fixed 2-Row Textarea
+// =========================================================================
+(() => {
+  let bAlive = true, aState = "open", text = "Why did step 2 use pytest instead of unittest?\nAnd should we also handle NaN values\nin average() before shipping?\nLet me know.";
+  function render() {
+    $("#d5-before").innerHTML = bAlive ? `
+      <div class="mini-win">
+        <div class="mini-hdr"><b>Side chat</b><span style="font-size:11.5px;color:var(--faint);">4 messages · knows this conversation</span><span style="flex:1"></span><button class="btn-quiet d5b-esc" style="padding:1px 7px;font-size:11px;">Simulate Esc</button></div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:12px;background:var(--field);padding:6px 8px;border-radius:6px;">Why did verify run pytest?</div>
+          <div class="prose" style="font-size:13px;color:var(--ink-2);">The auto-detector spotted <code>test_calc.py</code> and picked pytest.</div>
+          <textarea rows="2" class="mini-input" style="resize:none;">${text}</textarea>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Locked at <code>rows=2</code> (text clipped/scrolling), and one reflexive <code>Esc</code> kills the whole forked session immediately.</div>` : `
+      <div class="mini-win" style="padding:22px;text-align:center;">
+        <div style="color:var(--bad);font-weight:500;margin-bottom:8px;">Side chat destroyed on single Esc!</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Forked core stopped &amp; hidden. 4 messages permanently gone.</div>
+        <button class="btn-quiet d5b-reset">Reset demo</button>
+      </div>`;
+
+    $("#d5-after").innerHTML = aState === "closed" ? `
+      <div class="mini-win" style="padding:20px;text-align:center;">
+        <div style="color:var(--ink-2);margin-bottom:8px;">Closed intentionally after 2nd Esc confirmation.</div>
+        <button class="btn-quiet d5a-reset">Reopen demo</button>
+      </div>` : `
+      <div class="mini-win">
+        <div class="mini-hdr"><b>Side chat</b><span style="font-size:11.5px;color:var(--faint);">4 messages</span><span style="flex:1"></span><button class="btn-quiet d5a-esc" style="padding:1px 7px;font-size:11px;">${aState==="confirm"?"Esc again to close":"Simulate Esc"}</button></div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+          ${aState === "confirm" ? `<div class="log-line warn" style="display:flex;align-items:center;justify-content:space-between;"><span>Close side chat? Its 4 messages won't be saved.</span><span style="display:flex;gap:4px;"><button class="btn-quiet d5a-stay" style="padding:1px 7px;font-size:11px;">Keep open</button><button class="btn-quiet d5a-kill" style="padding:1px 7px;font-size:11px;color:var(--bad);">Close</button></span></div>` : ""}
+          <div style="font-size:12px;background:var(--field);padding:6px 8px;border-radius:6px;">Why did verify run pytest?</div>
+          <textarea rows="4" class="mini-input" style="resize:none;max-height:140px;">${text}</textarea>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Auto-grows up to 6 lines like the main composer; <code>Esc</code> asks once when the side chat has history instead of wiping it.</div>`;
+
+    if ($(".d5b-esc")) $(".d5b-esc").onclick = () => { bAlive = false; render(); };
+    if ($(".d5b-reset")) $(".d5b-reset").onclick = () => { bAlive = true; render(); };
+    if ($(".d5a-esc")) $(".d5a-esc").onclick = () => { aState = aState === "confirm" ? "closed" : "confirm"; render(); };
+    if ($(".d5a-stay")) $(".d5a-stay").onclick = () => { aState = "open"; render(); };
+    if ($(".d5a-kill")) $(".d5a-kill").onclick = () => { aState = "closed"; render(); };
+    if ($(".d5a-reset")) $(".d5a-reset").onclick = () => { aState = "open"; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D6: Exit-Ghost Role Stripping (Rapid Double-Esc)
+// =========================================================================
+(() => {
+  let bStep = 0, aStep = 0;
+  function render() {
+    $("#d6-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d6b-run">▶ Rapid double-Esc (50 ms)</button><button class="btn-quiet d6b-rst">Reset</button></div>
+      <div class="mini-win" style="padding:10px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;"><b>Usage dialog</b><span class="tag ${bStep===2?"p0":"cli"}">${bStep===0?"Open + Range menu open":bStep===1?"t=0ms: Esc #1 closed menu (ghost fading 130ms)":"t=50ms: Esc #2 SWALLOWED! Usage still open"}</span></div>
+        <div class="mono" style="font-size:11px;padding:6px 8px;border-radius:6px;background:var(--field);color:var(--muted);">
+          ${bStep===0 ? `&lt;div role="menu"&gt;Last 30 days…&lt;/div&gt;` : bStep===1 ? `&lt;div class="tz-out" <span style="color:var(--bad);font-weight:700;">role="menu"</span>&gt; (fading ghost still matches [role=menu]!)` : `querySelector("[role=menu]") → <span style="color:var(--bad);font-weight:700;">MATCHED GHOST</span> → return;`}
+        </div>
+      </div>
+      <div class="log-line bad">✗ Verified live: pressing Esc twice at 50 ms leaves Usage stuck open (<code>usageStillOpen = 1</code>).</div>`;
+
+    $("#d6-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d6a-run">▶ Rapid double-Esc (50 ms)</button><button class="btn-quiet d6a-rst">Reset</button></div>
+      <div class="mini-win" style="padding:10px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;"><b>${aStep===2?"Usage dialog closed ✓":"Usage dialog"}</b><span class="tag ${aStep===2?"standout":"cli"}">${aStep===0?"Open + Range menu open":aStep===1?"t=0ms: Esc #1 closed menu (ghost has no role)":"t=50ms: Esc #2 closed Usage cleanly!"}</span></div>
+        <div class="mono" style="font-size:11px;padding:6px 8px;border-radius:6px;background:var(--field);color:var(--muted);">
+          ${aStep===0 ? `&lt;div role="menu"&gt;Last 30 days…&lt;/div&gt;` : aStep===1 ? `ghost.querySelectorAll("[role]").forEach(el =&gt; el.removeAttribute("role"))` : `querySelector("[role=menu]") → <span style="color:var(--ok);font-weight:700;">null</span> → close Usage`}
+        </div>
+      </div>
+      <div class="log-line ok">✓ Stripping <code>[role]</code> from exit clones lets rapid double-Esc step cleanly through menu → dialog → stop.</div>`;
+
+    $(".d6b-run").onclick = () => { bStep = 1; render(); setTimeout(() => { bStep = 2; render(); }, 450); };
+    $(".d6b-rst").onclick = () => { bStep = 0; render(); };
+    $(".d6a-run").onclick = () => { aStep = 1; render(); setTimeout(() => { aStep = 2; render(); }, 450); };
+    $(".d6a-rst").onclick = () => { aStep = 0; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D7: Paid-API Guard on ⌘↵ & Stalled-Call Duplicate Working Row
+// =========================================================================
+(() => {
+  let mode = "stall";
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-m ${mode==="stall"?"on":""}" data-m="stall">Stalled call #2 (&gt;30s)</button><button class="${cls}-m ${mode==="paid"?"on":""}" data-m="paid">⌘↵ on unconfirmed paid API</button></div>`;
+    if (mode === "stall") {
+      $("#d7-before").innerHTML = `${sw("d7b")}
+        <div class="mini-box" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);">▾ <span class="mark" style="width:16px;height:16px;font-size:10px;">手</span> <span class="shimmer" style="font-weight:500;">Working</span> <span class="tabnums">48 s</span> <span class="sep-v"></span> read 1 file</div>
+          <div style="margin-left:10px;border-left:1px solid var(--line);padding-left:10px;font-size:12px;color:var(--faint);">✓ Read calc.py  0.1 s</div>
+          <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;border-top:1px dashed var(--bad);padding-top:6px;">
+            <span class="mark" style="width:16px;height:16px;font-size:10px;">手</span> <span style="color:var(--warn);font-weight:500;">waiting for Devin</span><span style="color:var(--faint);">, no output for 34 s</span>
+            <span style="color:var(--muted);text-decoration:underline;margin-left:4px;">Stop</span> <span style="color:var(--muted);text-decoration:underline;">Change model</span>
+          </div>
+        </div>
+        <div class="log-line bad">✗ Two Stroke Order marks and two different ticking clocks (48 s vs 34 s) render simultaneously because <code>stalled</code> bypasses <code>!folded</code>.</div>`;
+      $("#d7-after").innerHTML = `${sw("d7a")}
+        <div class="mini-box" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;flex-wrap:wrap;">▾ <span class="mark" style="width:16px;height:16px;font-size:10px;">手</span> <span style="color:var(--warn);font-weight:500;">Waiting for Devin</span><span style="color:var(--faint);">, no output for 34 s</span><span class="sep-v"></span><span style="color:var(--faint);">read 1 file</span>
+            <button class="btn-quiet" style="padding:1px 6px;font-size:11px;margin-left:auto;">Stop</button> <button class="btn-quiet" style="padding:1px 6px;font-size:11px;">Change model</button>
+          </div>
+          <div style="margin-left:10px;border-left:1px solid var(--line);padding-left:10px;font-size:12px;color:var(--faint);">✓ Read calc.py  0.1 s</div>
+        </div>
+        <div class="log-line ok">✓ Single live status row: stalled state replaces "Working" inside the fold with one mark, one clock, and inline Stop / Change model.</div>`;
+    } else {
+      $("#d7-before").innerHTML = `${sw("d7b")}
+        <div class="mini-box">
+          <div style="font-size:12px;color:var(--faint);margin-bottom:6px;">Model switched to <b>DeepSeek V4 Pro (OpenRouter, paid)</b> — never confirmed</div>
+          <div style="padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--bad) 10%,var(--card));color:var(--bad);font-size:12px;">⌘↵ pressed → immediately interrupted &amp; sent to paid API with ZERO confirmation!</div>
+        </div>
+        <div class="log-line bad">✗ <code>onSendNow</code> calls <code>hold + sendHeldNow</code> directly, bypassing <code>paidAsk</code>.</div>`;
+      $("#d7-after").innerHTML = `${sw("d7a")}
+        <div class="mini-box">
+          <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;border:1px solid var(--line-strong);background:var(--main);font-size:12px;">
+            <span style="flex:1;">This goes to <b>DeepSeek V4 Pro</b> on OpenRouter, a paid API (~$0.008/msg).</span>
+            <button class="btn-accent" style="padding:2px 8px;font-size:11.5px;">Send now</button>
+            <button class="btn-quiet" style="padding:2px 8px;font-size:11.5px;">Cancel</button>
+          </div>
+        </div>
+        <div class="log-line ok">✓ ⌘↵ routes through the same <code>paidAsk</code> confirmation before interrupting &amp; spending.</div>`;
+    }
+    for (const b of $$(".d7b-m, .d7a-m")) b.onclick = () => { mode = b.dataset.m; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D8: ModelPicker — 15-Provider Overflow, Price Alignment & 'free until'
+// =========================================================================
+(() => {
+  const PROVS = ["All", "Free", "Claude", "Devin", "Qwen Cloud Token Plan", "Mistral Vibe", "SubRouter", "OpenRouter", "TokenRouter", "Mortera", "Cheaper Inference", "OmniRoute", "This Mac", "ChatGPT", "Caffeine"];
+  let q = "free", prov = "All", scrollX = 0;
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-q ${q==="free"?"on":""}" data-q="free">Search: "free"</button><button class="${cls}-q ${q==="grok"?"on":""}" data-q="grok">Search: "grok" (mixed enabled/disabled)</button></div>`;
+
+    const rowsBefore = q === "free" ? `
+      <div style="display:flex;padding:5px 12px 5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;">SWE 2.1 Medium <span style="color:var(--faint);font-size:11px;">Devin</span></span>
+        <span style="width:120px;text-align:right;color:var(--ok);font-size:11.5px;">free</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--warn);">★</span>
+      </div>
+      <div style="display:flex;padding:5px 12px 5px 12px;font-size:12px;align-items:center;background:color-mix(in srgb,var(--bad) 7%,transparent);">
+        <span style="flex:1;">Muse Ember 1.1 <span style="color:var(--faint);font-size:11px;">Cheaper Inference</span></span>
+        <span style="width:120px;text-align:right;color:var(--muted);font-size:11.5px;">free until Dec 15</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--faint);">☆</span>
+      </div>` : `
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;">Grok 4.6 <span style="color:var(--faint);font-size:11px;">SubRouter</span></span>
+        <span style="width:120px;text-align:right;color:var(--muted);font-size:11.5px;">0.19 / 0.49</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--faint);">☆</span>
+      </div>
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;background:color-mix(in srgb,var(--bad) 7%,transparent);">
+        <span style="flex:1;color:var(--faint);">Grok 4.5 <span style="font-size:11px;">Add a key in Settings</span></span>
+        <span style="width:120px;text-align:right;color:var(--muted);font-size:11.5px;">2.45 / 7.36</span>
+        <!-- missing 30px star column -> shifts +30px right! -->
+      </div>`;
+
+    const rowsAfter = q === "free" ? `
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;">SWE 2.1 Medium <span style="color:var(--faint);font-size:11px;">Devin</span></span>
+        <span style="width:120px;text-align:right;color:var(--ok);font-size:11.5px;">free</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--warn);">★</span>
+      </div>
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;">Muse Ember 1.1 <span style="color:var(--faint);font-size:11px;">Cheaper Inference</span></span>
+        <span style="width:120px;text-align:right;color:var(--ok);font-size:11.5px;">free until Dec 15</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--faint);">☆</span>
+      </div>` : `
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;">Grok 4.6 <span style="color:var(--faint);font-size:11px;">SubRouter</span></span>
+        <span style="width:120px;text-align:right;color:var(--muted);font-size:11.5px;">0.19 / 0.49</span>
+        <span style="width:24px;margin-left:6px;text-align:center;color:var(--faint);">☆</span>
+      </div>
+      <div style="display:flex;padding:5px 12px;font-size:12px;align-items:center;">
+        <span style="flex:1;color:var(--faint);">Grok 4.5 <span style="font-size:11px;">Add a key in Settings</span></span>
+        <span style="width:120px;text-align:right;color:var(--muted);font-size:11.5px;">2.45 / 7.36</span>
+        <span style="width:24px;margin-left:6px;flex:none;"></span>
+      </div>`;
+
+    $("#d8-before").innerHTML = `${sw("d8b")}
+      <div class="mini-pop">
+        <div style="display:flex;gap:4px;overflow:hidden;padding:6px 10px;border-bottom:1px solid var(--line-soft);white-space:nowrap;">
+          ${PROVS.map(p => `<span style="padding:1px 8px;border-radius:999px;font-size:11px;${p==="All"?"background:var(--selected);color:var(--ink);font-weight:500;":"color:var(--muted);"}">${p}</span>`).join("")}
+        </div>
+        <div style="display:flex;padding:4px 12px;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line-soft);">
+          <span style="flex:1;"></span><span style="width:150px;text-align:right;border-right:1.5px dashed var(--bad);padding-right:2px;">$ per M, in / out (+26px)</span>
+        </div>
+        ${rowsBefore}
+      </div>
+      <div class="log-line bad">${q==="free" ? "✗ 10 providers clipped off-screen with zero fade/arrows; 'free until Dec 15' fails isFree() (not green, excluded from Free tab); header +26 px off." : "✗ Disabled row omits the 30 px star column, shifting '2.45 / 7.36' +30 px right of '0.19 / 0.49'."}</div>`;
+
+    $("#d8-after").innerHTML = `${sw("d8a")}
+      <div class="mini-pop">
+        <div style="display:flex;align-items:center;border-bottom:1px solid var(--line-soft);padding:5px 4px;gap:2px;">
+          <button class="d8a-left" style="width:22px;height:22px;border-radius:5px;color:var(--muted);flex:none;" title="Scroll left">‹</button>
+          <div class="d8a-bar" style="display:flex;gap:4px;overflow-x:auto;white-space:nowrap;flex:1;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,transparent, #000 14px, #000 calc(100% - 18px), transparent);">
+            ${PROVS.map(p => `<button class="d8a-p" data-p="${p}" style="padding:1px 8px;border-radius:999px;font-size:11px;${prov===p?"background:var(--selected);color:var(--ink);font-weight:500;":"color:var(--muted);"}">${p}</button>`).join("")}
+          </div>
+          <button class="d8a-right" style="width:22px;height:22px;border-radius:5px;color:var(--muted);flex:none;" title="Scroll right">›</button>
+        </div>
+        <div style="display:flex;padding:4px 12px;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line-soft);">
+          <span style="flex:1;"></span><span style="width:120px;text-align:right;">$ per M, in / out</span><span style="width:30px;flex:none;"></span>
+        </div>
+        ${rowsAfter}
+      </div>
+      <div class="log-line ok">${q==="free" ? "✓ Feathered scroll bar + ‹ › chevrons reveal all 15 providers; startsWith('free') colors promo models green &amp; includes them in Free." : "✓ 30 px spacer on disabled rows + aligned header lock every price column vertically to the pixel."}</div>`;
+
+    for (const b of $$(".d8b-q, .d8a-q")) b.onclick = () => { q = b.dataset.q; render(); };
+    for (const b of $$(".d8a-p")) b.onclick = () => { prov = b.dataset.p; render(); };
+    const bar = $(".d8a-bar");
+    if (bar) {
+      bar.scrollLeft = scrollX;
+      $(".d8a-left").onclick = () => { bar.scrollBy({ left: -140, behavior: "smooth" }); setTimeout(() => scrollX = bar.scrollLeft, 250); };
+      $(".d8a-right").onclick = () => { bar.scrollBy({ left: 140, behavior: "smooth" }); setTimeout(() => scrollX = bar.scrollLeft, 250); };
+    }
+  }
+  render();
+})();
+
+// =========================================================================
+// D9: Live Streaming Plan Cost ('– so far') & '<1%' Context
+// =========================================================================
+(() => {
+  let state = "streaming", timer = null;
+  function render() {
+    const live = state === "streaming";
+    $("#d9-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d9-sim">▶ Simulate 2s stream</button><span style="font-size:11.5px;color:var(--faint);align-self:center;">State: <b>${live?"Streaming (call 1)":"Reply finished"}</b></span></div>
+      <div class="mini-box" style="padding:0;overflow:hidden;">
+        <div style="padding:10px 12px;font-size:12.5px;color:var(--faint);">Type your next message…</div>
+        <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--field) 40%,var(--card));font-size:12px;color:var(--muted);" class="tabnums">
+          <span>◎ <b style="color:var(--ink)">1.2k</b> of 1M <span style="display:inline-block;width:36px;height:5px;border-radius:3px;background:var(--line-strong);vertical-align:1px;"></span> <b style="color:var(--bad)">0%</b></span>
+          <span class="sep-v"></span>
+          ${live ? `<span style="color:var(--bad);font-weight:600;">– so far</span>` : `<span><b style="color:var(--ink)">not billed</b> (Qwen Cloud Token Plan)</span>`}
+          <span class="sep-v"></span>
+          <span>⚡ <b style="color:var(--ink)">${live?"29":"43"}</b> t/s</span>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Streaming on a plan without reference prices shows <code>– so far</code> (looks broken!) then jumps layout at completion; 1.2k/1M reads <code>0%</code>.</div>`;
+
+    $("#d9-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet d9-sim">▶ Simulate 2s stream</button><span style="font-size:11.5px;color:var(--faint);align-self:center;">State: <b>${live?"Streaming (call 1)":"Reply finished"}</b></span></div>
+      <div class="mini-box" style="padding:0;overflow:hidden;">
+        <div style="padding:10px 12px;font-size:12.5px;color:var(--faint);">Type your next message…</div>
+        <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--field) 40%,var(--card));font-size:12px;color:var(--muted);" class="tabnums">
+          <span>◎ <b style="color:var(--ink)">1.2k</b> of 1M <span style="display:inline-block;width:36px;height:5px;border-radius:3px;background:var(--line-strong);vertical-align:1px;overflow:hidden;"><i style="display:block;width:2px;height:100%;background:var(--live);"></i></span> <b style="color:var(--ink)">&lt;1%</b></span>
+          <span class="sep-v"></span>
+          <span><b style="color:${live?"var(--muted)":"var(--ink)"}">not billed</b> (Qwen Cloud Token Plan)</span>
+          <span class="sep-v"></span>
+          <span>⚡ <b style="color:${live?"var(--muted)":"var(--ink)"}">${live?"29":"43"}</b> t/s</span>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Shows <code>not billed (Qwen Cloud Token Plan)</code> immediately from frame 1 (zero layout snap!) and <code>&lt;1%</code> with a 2 px sliver bar when context &gt; 0.</div>`;
+
+    for (const b of $$(".d9-sim")) b.onclick = () => {
+      clearTimeout(timer); state = "streaming"; render();
+      timer = setTimeout(() => { state = "done"; render(); }, 1800);
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// D10: Sidebar Keyboard Focus Patch & 24px WCAG Hit Targets
+// =========================================================================
+(() => {
+  let focused = true, showBoxes = true;
+  function render() {
+    const ctl = (cls) => `<div style="display:flex;gap:6px;"><button class="btn-quiet ${cls}-f ${focused?"on":""}">Tab focus on row</button><button class="btn-quiet ${cls}-b ${showBoxes?"on":""}">Show 24 px boxes</button></div>`;
+    $("#d10-before").innerHTML = `${ctl("d10b")}
+      <div class="mini-box" style="background:var(--desk);padding:8px;">
+        <div style="position:relative;display:flex;align-items:center;padding:6px 9px;border-radius:6px;${focused?"outline:2px solid var(--accent);outline-offset:1px;":""}">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Fix retry banner in Desktop app</div>
+            <div style="font-size:11px;color:var(--faint);">tazuna</div>
+          </div>
+          ${focused ? `<div style="position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;gap:3px;padding-left:22px;background:linear-gradient(to right,transparent,var(--hover) 45%,var(--hover));border-radius:4px;">
+            <span style="width:24px;height:24px;display:grid;place-items:center;color:var(--faint);">✎</span><span style="width:24px;height:24px;display:grid;place-items:center;color:var(--faint);">🗑</span>
+          </div>` : ""}
+        </div>
+      </div>
+      <div class="mini-box" style="display:flex;align-items:center;gap:14px;font-size:12px;">
+        <span>Swatches: <span class="hit-box ${showBoxes?"hit-outline":""}" style="width:20px;height:20px;"><i style="width:20px;height:20px;border-radius:99px;background:var(--accent);display:block;"></i></span> <b style="color:var(--bad)">20×20</b></span>
+        <span>Key link: <span class="hit-box ${showBoxes?"hit-outline":""}" style="width:22px;height:22px;">↗</span> <b style="color:var(--bad)">22×22</b></span>
+        <span>Term ×: <span class="hit-box ${showBoxes?"hit-outline":""}" style="width:18px;height:18px;">×</span> <b style="color:var(--bad)">18×18</b></span>
+      </div>
+      <div class="log-line bad">✗ Focused inactive row has transparent bg under a <code>--hover</code> gradient patch; 3 control families miss WCAG 24 px.</div>`;
+
+    $("#d10-after").innerHTML = `${ctl("d10a")}
+      <div class="mini-box" style="background:var(--desk);padding:8px;">
+        <div style="position:relative;display:flex;align-items:center;padding:6px 9px;border-radius:6px;${focused?"background:var(--hover);outline:2px solid var(--accent);outline-offset:1px;":""}">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Fix retry banner in Desktop app</div>
+            <div style="font-size:11px;color:var(--faint);">tazuna</div>
+          </div>
+          ${focused ? `<div style="position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;gap:3px;padding-left:22px;background:linear-gradient(to right,transparent,var(--hover) 45%,var(--hover));border-radius:4px;">
+            <span style="width:24px;height:24px;display:grid;place-items:center;color:var(--ink-2);">✎</span><span style="width:24px;height:24px;display:grid;place-items:center;color:var(--ink-2);">🗑</span>
+          </div>` : ""}
+        </div>
+      </div>
+      <div class="mini-box" style="display:flex;align-items:center;gap:14px;font-size:12px;">
+        <span>Swatches: <span class="hit-box ${showBoxes?"hit-outline ok":""}" style="width:24px;height:24px;"><i style="width:18px;height:18px;border-radius:99px;background:var(--accent);display:block;"></i></span> <b style="color:var(--ok)">24×24</b></span>
+        <span>Key link: <span class="hit-box ${showBoxes?"hit-outline ok":""}" style="width:24px;height:24px;">↗</span> <b style="color:var(--ok)">24×24</b></span>
+        <span>Term ×: <span class="hit-box ${showBoxes?"hit-outline ok":""}" style="width:24px;height:24px;">×</span> <b style="color:var(--ok)">24×24</b></span>
+      </div>
+      <div class="log-line ok">✓ Focus-visible gives the whole row <code>--hover</code> seamlessly; all interactive targets hit ≥24×24 px while keeping crisp icon geometry.</div>`;
+
+    for (const b of $$(".d10b-f, .d10a-f")) b.onclick = () => { focused = !focused; render(); };
+    for (const b of $$(".d10b-b, .d10a-b")) b.onclick = () => { showBoxes = !showBoxes; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D11: 5 Desktop Polish Fixes (DiffView, LanesView, Settings, ⌘/, StatusBar)
+// =========================================================================
+(() => {
+  const TABS = [
+    ["diff", "DiffView"],
+    ["lanes", "LanesView"],
+    ["settings", "Settings"],
+    ["keys", "⌘/ Sheet"],
+    ["bar", "StatusBar"],
+  ];
+  let tab = "diff", saved = false;
+  function render() {
+    const bar = (cls) => `<div class="seg" style="flex-wrap:wrap;">${TABS.map(([k, l]) => `<button class="${cls}-t ${tab===k?"on":""}" data-k="${k}">${l}</button>`).join("")}</div>`;
+    let bHtml = "", aHtml = "";
+    if (tab === "diff") {
+      bHtml = `<div class="mini-box mono" style="padding:8px;font-size:11.5px;">
+        <div style="background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);padding:1px 6px;">-return total / len(nums)</div>
+        <div style="background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);padding:1px 6px;">+return total / len(nums) if nums else 0.0</div>
+      </div><div class="log-line bad">✗ Raw green/red &lt;pre&gt; — no line numbers, no syntax tint, no word marks, copies +/- signs.</div>`;
+      aHtml = `<div class="code-box">
+        <div class="crow del"><span class="g">5</span><span class="s">−</span><span class="t"><span class="tok-kw">return</span> total / <mark class="md">len(nums)</mark></span></div>
+        <div class="crow add"><span class="g">5</span><span class="s">+</span><span class="t"><span class="tok-kw">return</span> total / <mark class="ma">len(nums) if nums else 0.0</mark></span></div>
+      </div><div class="log-line ok">✓ Unified on <code>CodeRow</code>: gutter numbers, syntax colors, word marks, clean copy.</div>`;
+    } else if (tab === "lanes") {
+      bHtml = `<div class="mini-win"><div class="mini-hdr" style="align-items:flex-start;">
+        <span><b>Lanes</b> <span style="font-size:12px;color:var(--muted);">| Fix the empty-list bug in calc.py and add comprehensive unit tests covering NaN, Inf, and inverted clamp bounds</span></span><span>×</span>
+      </div></div><div class="log-line bad">✗ Inline <code>&lt;span class="truncate"&gt;</code> never truncates; wraps header into 3 lines.</div>`;
+      aHtml = `<div class="mini-win"><div class="mini-hdr">
+        <span style="font-weight:600;flex:none;">Lanes</span><span class="sep-v"></span><span style="min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted);">Fix the empty-list bug in calc.py and add comprehensive unit tests…</span><span style="flex:none;">×</span>
+      </div></div><div class="log-line ok">✓ Flex container truncates cleanly on 1 line with full task on hover.</div>`;
+    } else if (tab === "settings") {
+      bHtml = `<div class="mini-box" style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
+        <span style="flex:1;">Cap per 24 hours</span><span>$</span><input class="mini-input" value="5" style="width:60px;"/><button class="btn-quiet" disabled style="opacity:.4;">Save</button>
+      </div><div class="log-line bad">✗ Clicking Save silently disables the button with zero confirmation; Esc closes all of Settings even while reading plugin code.</div>`;
+      aHtml = `<div class="mini-box" style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
+        <span style="flex:1;">Cap per 24 hours ${saved?`<span style="color:var(--ok);font-size:11.5px;margin-left:6px;">✓ Saved</span>`:""}</span><span>$</span><input class="mini-input" value="5" style="width:60px;"/><button class="btn-quiet d11-sv">Save</button>
+      </div><div class="log-line ok">✓ Inline "✓ Saved" confirmation (click Save!) + Esc steps out of plugin code review / provider search before closing Settings.</div>`;
+    } else if (tab === "keys") {
+      bHtml = `<div class="mini-box" style="font-size:12px;display:flex;flex-direction:column;gap:4px;color:var(--muted);">
+        <div style="display:flex;justify-content:space-between;"><span>Send</span><span class="kbd">Enter</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Next permission mode</span><span class="kbd">⌘⇧M</span></div>
+        <div style="color:var(--bad);font-size:11.5px;margin-top:4px;">Missing: ⌘↵ (send now), ⌘W (close terminal), F6 (leave terminal), j/k (Review hunks)</div>
+      </div>`;
+      aHtml = `<div class="mini-box" style="font-size:12px;display:flex;flex-direction:column;gap:4px;color:var(--ink-2);">
+        <div style="display:flex;justify-content:space-between;"><span>Send now while replying</span><span class="kbd">⌘↵</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Step hunks in Review</span><span class="kbd">j / k</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Close terminal tab / Leave terminal</span><span><span class="kbd">⌘W</span> <span class="kbd">F6</span></span></div>
+      </div><div class="log-line ok">✓ Complete shortcut sheet covering every real gesture in the app.</div>`;
+    } else {
+      bHtml = `<div class="mini-box" style="padding:5px 10px;background:var(--desk);display:flex;align-items:center;font-size:11.5px;color:var(--muted);">
+        <span>● Claude 5h ▬ 14% · wk ▬ 48%</span><span style="flex:1"></span><span style="color:var(--bad);font-style:italic;">(empty at 960 px — version hidden!)</span>
+      </div><div class="log-line bad">✗ <code>max-[1100px]:hidden</code> hides <code>tazuna 0.4.0</code> even when Conversation numbers are under the box, leaving half the bar blank.</div>`;
+      aHtml = `<div class="mini-box" style="padding:5px 10px;background:var(--desk);display:flex;align-items:center;font-size:11.5px;color:var(--muted);">
+        <span>● Claude 5h ▬ 14% · wk ▬ 48%</span><span style="flex:1"></span><span style="color:var(--faint);">tazuna 0.4.0</span>
+      </div><div class="log-line ok">✓ Keeps clickable version visible down to 720 px when numbers live in the composer strip.</div>`;
+    }
+    $("#d11-before").innerHTML = `${bar("d11b")}${bHtml}`;
+    $("#d11-after").innerHTML = `${bar("d11a")}${aHtml}`;
+    for (const b of $$(".d11b-t, .d11a-t")) b.onclick = () => { tab = b.dataset.k; render(); };
+    if ($(".d11-sv")) $(".d11-sv").onclick = () => { saved = true; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C1: 2.0-Second Pitch-Black Startup Hang on Silent PTYs
+// =========================================================================
+(() => {
+  let t = 2200, timer = null;
+  function render() {
+    const bPainted = t >= 2150;
+    const aPainted = t >= 150;
+    $("#c1-before").innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;"><button class="btn-quiet c1-play">▶ Replay startup (0 → 2.2 s)</button><span class="tabnums" style="font-size:12px;color:var(--faint);">${t} ms</span></div>
+      <div class="term" style="min-height:92px;">${bPainted ? `<span class="t-faint">tazuna               Sonnet 5.5 medium  ≈$0</span>
+     <span style="background:#2a2824;color:#ece8df;">  ▄▄▄  </span>  <b>tazuna</b> <span class="t-faint">0.4.0</span>
+     <span style="background:#2a2824;color:#ece8df;">▀▀▀ ▄  </span>  ~/sandbox  on main` : `<span class="t-faint">\n       [ pitch-black alt-screen — blocked in\n         supports_keyboard_enhancement() for 2,075 ms ]</span>`}</div>
+      <div class="log-line bad">✗ Real PTY measurement: alt-screen at 74 ms, Frame 1 delayed until <b>2,150 ms</b> because DA1 is queried again even when <code>probe.unanswered == true</code>.</div>`;
+
+    $("#c1-after").innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;"><button class="btn-quiet c1-play">▶ Replay startup (0 → 2.2 s)</button><span class="tabnums" style="font-size:12px;color:var(--ok);">${Math.min(t, 150)} ms → painted!</span></div>
+      <div class="term" style="min-height:92px;">${aPainted ? `<span class="t-faint">tazuna               Sonnet 5.5 medium  ≈$0</span>
+     <span style="background:#2a2824;color:#ece8df;">  ▄▄▄  </span>  <b>tazuna</b> <span class="t-faint">0.4.0</span>
+     <span style="background:#2a2824;color:#ece8df;">▀▀▀ ▄  </span>  ~/sandbox  on main` : `<span class="t-faint">\n       [ probing OSC 11… ]</span>`}</div>
+      <div class="log-line ok">✓ Skipping redundant keyboard-enhancement query when <code>probe.unanswered</code> paints Frame 1 at <b>~150 ms</b> (14× faster on tmux / SSH / silent PTYs).</div>`;
+
+    for (const b of $$(".c1-play")) b.onclick = () => {
+      clearInterval(timer); t = 0; render();
+      timer = setInterval(() => { t += 100; render(); if (t >= 2200) { clearInterval(timer); timer = null; } }, 75);
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// C2: /diff Overlay (Filter .pyc, Stable Split, Real diff_rows)
+// =========================================================================
+(() => {
+  let bIdx = 0, showGen = false, wrapOn = true;
+  function render() {
+    const bSplit = bIdx === 2;
+    const bTerm = !bSplit ? `╭ 3 files changed  <span class="t-ok">+1</span> <span class="t-err">−1</span> ────────────────────────── ${bIdx+1}/3 ─╮
+│${bIdx===0?`<span class="t-pick">› __pycache__/calc.cpython-314.pyc          </span>`:`  __pycache__/calc.cpython-314.pyc          `} <span class="t-ok">+0</span>  <span class="t-err">−0</span>  │
+│${bIdx===1?`<span class="t-pick">› __pycache__/test_calc.cpython-314.pyc     </span>`:`  __pycache__/test_calc.cpython-314.pyc     `} <span class="t-ok">+0</span>  <span class="t-err">−0</span>  │
+│  calc.py                                    <span class="t-ok">+1</span>  <span class="t-err">−1</span> ▮▮▮│
+╰ ↑↓ move   enter opens in editor   esc closes ─────────╯`
+    : `╭ 3 files changed  <span class="t-ok">+1</span> <span class="t-err">−1</span> ────────────────────────── 3/3 ─╮
+│  __pycache__/calc… <span class="t-ok">+0</span> <span class="t-err">−0</span>│ <span class="t-acc">@@ edit @@</span>                  │
+│  __pycache__/test… <span class="t-ok">+0</span> <span class="t-err">−0</span>│ <span class="t-bg-del">-    return total / len(n…</span>  │
+│<span class="t-pick">› calc.py           </span><span class="t-ok">+1</span> <span class="t-err">−1</span>│ <span class="t-bg-add">+    return total / len(n…</span>  │
+│                         │ <span class="t-faint">(… 18 empty blank rows …)</span>   │
+│                         │                             │
+╰ ↑↓ files   j/k scroll diff   o editor   esc closes ───╯`;
+
+    const aDiff = wrapOn
+      ? `│<span class="t-pick">› calc.py        </span><span class="t-ok">+1</span> <span class="t-err">−1</span>│ <span class="t-faint">4 4</span>   total += n            │
+│${showGen?` <span class="t-faint">__pycache__/… (bin)</span>  `:` <span class="t-faint">+2 generated (g)</span>     `}│ <span class="t-bg-del">5   - return total / <span class="t-bg-del-w">len(n</span></span>  │
+│                      │ <span class="t-bg-del">      <span class="t-bg-del-w">ums)  # crashes</span></span>       │
+│                      │ <span class="t-bg-add">  5 + return total / <span class="t-bg-add-w">len(n</span></span>  │
+│                      │ <span class="t-bg-add">      <span class="t-bg-add-w">ums) if nums else 0.0</span></span> │
+│                      │ <span class="t-faint">6 6</span>                         │`
+      : `│<span class="t-pick">› calc.py        </span><span class="t-ok">+1</span> <span class="t-err">−1</span>│ <span class="t-faint">4 4</span>   total += n            │
+│${showGen?` <span class="t-faint">__pycache__/… (bin)</span>  `:` <span class="t-faint">+2 generated (g)</span>     `}│ <span class="t-bg-del">5   - return total / len(…</span>  │
+│                      │ <span class="t-bg-add">  5 + return total / len(…</span>  │
+│                      │ <span class="t-faint">6 6</span>  <span class="t-faint">h/l pan →</span>              │`;
+
+    $("#c2-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet c2b-dn">↓ Next file (row ${bIdx+1}/3)</button></div>
+      <div class="term">${bTerm}</div>
+      <div class="log-line bad">${!bSplit ? "✗ Opens on binary <code>.pyc</code> → <code>split=false</code>! No preview visible until arrowing to row 3, where height jumps 5→27 rows." : "✗ Height jumped to 27 rows (21 blank!), truncated 59-char code line, no line numbers, no word marks."}</div>`;
+
+    $("#c2-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet c2a-w ${wrapOn?"on":""}">Wrap lines</button><button class="btn-quiet c2a-g ${showGen?"on":""}">g: ${showGen?"Hide":"Show"} generated</button></div>
+      <div class="term">╭ 1 file changed  <span class="t-ok">+1</span> <span class="t-err">−1</span> ────────────────── 1/1 · 1-6/6 ─╮
+${aDiff}
+╰ ↑↓ files   j/k scroll   s/r stage/revert   g gen   esc ╯</div>
+      <div class="log-line ok">✓ Generated <code>.pyc</code> folded by default; opens immediately in content-fitted split mode using <code>diff_rows</code> (line numbers, context, word marks, wrap).</div>`;
+
+    $(".c2b-dn").onclick = () => { bIdx = (bIdx + 1) % 3; render(); };
+    $(".c2a-w").onclick = () => { wrapOn = !wrapOn; render(); };
+    $(".c2a-g").onclick = () => { showGen = !showGen; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C3: Cockpit Rail (files +3 more / .pyc / +0 -0, free $0/call, 67% vs 67.4%)
+// =========================================================================
+(() => {
+  let sz = "120x34";
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-s ${sz==="120x34"?"on":""}" data-s="120x34">120×34</button><button class="${cls}-s ${sz==="130x38"?"on":""}" data-s="130x38">130×38</button></div>`;
+    $("#c3-before").innerHTML = `${sw("c3b")}
+      <div class="term">╭ context ─────────────────────────╮
+│ context     1.4k / 262.1k ────── │
+│ cache read  3.2k <span class="t-err">67%</span>   last 90%  │
+╰──────────────────────────────────╯
+╭ cost   click: all accounts ──────╮
+│ <b>free</b>   <span class="t-err">$0/call</span>                   │
+│ Devin 58% used                   │
+╰──────────────────────────────────╯
+╭ files ───────────────────────────╮
+│ 3 files <span class="t-ok">+1</span> <span class="t-err">−1</span>  click: diffs      │
+${sz==="120x34" ? `│ <span class="t-err">+3 more</span>                          │` : `│ <span class="t-dim">…ache__/calc.cpython-314.pyc</span> <span class="t-ok">+0</span> <span class="t-err">−0</span>│
+│ <span class="t-faint">+2 more</span>                          │`}
+╰──────────────────────────────────╯</div>
+      <div class="log-line bad">✗ ${sz==="120x34"?"Shows <b>zero filenames</b> (+3 more)":"Shows only <code>.pyc +0 −0</code> while hiding <code>calc.py</code>"}; white <code>free  $0/call</code>; integer <code>67%</code>.</div>`;
+
+    $("#c3-after").innerHTML = `${sw("c3a")}
+      <div class="term">╭ context ─────────────────────────╮
+│ context     1.4k / 262.1k ────── │
+│ cache read  3.2k <span class="t-ok">67.4%</span>  last 90% │
+╰──────────────────────────────────╯
+╭ cost   click: all accounts ──────╮
+│ <span class="t-ok"><b>free</b></span>                             │
+│ Devin 58% used                   │
+╰──────────────────────────────────╯
+╭ files ───────────────────────────╮
+│ 1 file <span class="t-ok">+1</span> <span class="t-err">−1</span>  <span class="t-faint">click: diffs</span>       │
+│ <span class="t-dim">calc.py</span>                     <span class="t-ok">+1</span> <span class="t-err">−1</span> │
+${sz==="130x38" ? `│ <span class="t-faint">+2 generated</span>                     │\n` : ""}╰──────────────────────────────────╯</div>
+      <div class="log-line ok">✓ Filters generated files so <code>calc.py</code> is always visible (zero <code>+0</code>/<code>−0</code>), green <code>free</code> without <code>$0/call</code>, and tenths <code>67.4%</code> synced with Zen &amp; Desktop.</div>`;
+    for (const b of $$(".c3b-s, .c3a-s")) b.onclick = () => { sz = b.dataset.s; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C4: Zen Header (Active Provider, 'free' Pre-Turn, Protect '67.4% cached')
+// =========================================================================
+(() => {
+  let prov = "devin", phase = "done";
+  function render() {
+    const ctl = (cls) => `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div class="seg"><button class="${cls}-p ${prov==="devin"?"on":""}" data-p="devin">Devin SWE 2.1</button><button class="${cls}-p ${prov==="claude"?"on":""}" data-p="claude">Claude Opus 5.5</button><button class="${cls}-p ${prov==="qwen"?"on":""}" data-p="qwen">Qwen Plan</button></div>
+      <div class="seg"><button class="${cls}-ph ${phase==="before"?"on":""}" data-ph="before">Before turn 1</button><button class="${cls}-ph ${phase==="done"?"on":""}" data-ph="done">After turn 1</button></div>
+    </div>`;
+
+    const bHdr = prov === "devin"
+      ? (phase === "before"
+          ? `<i>tazuna</i>        SWE 2.1 Medium   <span class="t-err">≈$0</span>   <span class="t-warn">Claude 5h 14%  wk 48%   SubRouter $0.48</span>`
+          : `<i>tazuna</i>        SWE 2.1 Medium   <span class="t-ok">free</span>  <span class="t-warn">Claude 5h 14%  wk 48%   SubRouter $0.48</span>`)
+      : prov === "qwen"
+      ? `<i>tazuna</i>        DeepSeek V4 Pro  <span class="t-err">≈$0</span>   <span class="t-warn">Claude 5h 14%  wk 48%   SubRouter $0.48</span>`
+      : `<i>tazuna</i>        Opus 5.5 med     $0.14  Claude 5h 14%  wk 48%   SubRouter $0.48`;
+
+    const aHdr = prov === "devin"
+      ? (phase === "before"
+          ? `<i>tazuna</i>                                     SWE 2.1 Medium   <span class="t-ok">free</span>   Devin wk 58%`
+          : `<i>tazuna</i>                    SWE 2.1 Medium   <span class="t-ok">free</span>   <span class="t-acc">67.4% cached</span>   Devin wk 58%`)
+      : prov === "qwen"
+      ? (phase === "before"
+          ? `<i>tazuna</i>                              DeepSeek V4 Pro  <span class="t-dim">on plan</span>   Qwen Token Plan`
+          : `<i>tazuna</i>                DeepSeek V4 Pro  <span class="t-dim">on plan</span>   <span class="t-acc">35.0% cached</span>   Qwen Plan`)
+      : `<i>tazuna</i>           Opus 5.5 med   $0.14   <span class="t-acc">94.2% cached</span>   Claude 5h 14%  wk 48%`;
+
+    $("#c4-before").innerHTML = `${ctl("c4b")}
+      <div class="term">${bHdr}</div>
+      <div class="log-line bad">${prov==="devin" ? (phase==="before"?"✗ Says <code>≈$0</code> instead of <code>free</code>; shows Claude + SubRouter while running on Devin!":"✗ Irrelevant Claude/SubRouter quotas evict <code>67.4% cached</code> by 1 character on 120 cols!") : "✗ Hardcoded Claude + SubRouter quotas crowd out the conversation's own cache share."}</div>`;
+
+    $("#c4-after").innerHTML = `${ctl("c4a")}
+      <div class="term">${aHdr}</div>
+      <div class="log-line ok">✓ Shows only the active provider's quota, says <code>free</code> / <code>on plan</code> before turn 1, and prioritizes <code>67.4% cached</code> over secondary account balances.</div>`;
+
+    for (const b of $$(".c4b-p, .c4a-p")) b.onclick = () => { prov = b.dataset.p; render(); };
+    for (const b of $$(".c4b-ph, .c4a-ph")) b.onclick = () => { phase = b.dataset.ph; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C5: CLI Transcript (Backticks, ▍Summary, Code Fence, Zen ▸, ctrl-o)
+// =========================================================================
+(() => {
+  let exp = false;
+  function render() {
+    $("#c5-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet c5-e">${exp?"Fold steps":"Simulate ctrl-o"}</button></div>
+      <div class="term"><span class="t-acc">▎</span> reply with a # Summary and a 2-line <span class="t-err">\`python</span> snippet.
+
+<span class="t-faint">⌁ ran 3 tools   bash ×2  edit ×1   33 lines   thought ~26 tok</span>${exp?"\n  ✓ bash cat calc.py  0.1 s\n  ✓ edit calc.py +1 −1":""}
+
+<span class="t-acc">▍</span><b>Summary</b>
+
+<span class="t-field"> <span class="t-faint">python</span>                                      </span>
+<span class="t-field"> <span class="tok-kw">def</span> average(nums):                          </span>
+
+<span class="t-ok">✓</span> Done  22 s  <span class="t-ok">free</span>   calc.py <span class="t-ok">+1</span> <span class="t-err">−1</span>   <span class="t-err">ctrl-o diffs</span></div>
+      <div class="log-line bad">✗ Ate 2 backticks from prompt; no <code>▸</code> on Zen fold; <code>▍Summary</code> touches bar; no rule under <code>python</code>; <code>ctrl-o diffs</code> contradicts <code>/keys</code>.</div>`;
+
+    $("#c5-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet c5-e">${exp?"Fold steps":"Simulate ctrl-o"}</button></div>
+      <div class="term"><span class="t-acc">▎</span> reply with a # Summary and a 2-line <span class="t-ok">\`\`\`python</span> snippet.
+
+<span class="t-dim">⌁ ran 3 tools   bash ×2  edit ×1   33 lines   thought ~26 tok  <span class="t-acc">${exp?"▾":"▸"}</span></span>${exp?"\n  <span class='t-ok'>✓</span> bash cat calc.py  0.1 s\n  <span class='t-ok'>✓</span> edit calc.py <span class='t-ok'>+1</span> <span class='t-err'>−1</span>":""}
+
+<span class="t-acc">▍</span> <b>Summary</b>
+
+<span class="t-faint">── python ───────────────────────────────────</span>
+<span class="t-field"> <span class="tok-kw">def</span> average(nums):                          </span>
+
+<span class="t-ok">✓</span> Done  22 s  <span class="t-ok">free</span>   calc.py <span class="t-ok">+1</span> <span class="t-err">−1</span>   <span class="t-dim">ctrl-o steps   /diff</span></div>
+      <div class="log-line ok">✓ Literal prompt keeps <code>\`\`\`python</code>; Zen fold shows <code>▸</code>; crisp <code>▍ Summary</code> gap; clean code-fence rule; accurate <code>ctrl-o steps · /diff</code> hints.</div>`;
+
+    for (const b of $$(".c5-e")) b.onclick = () => { exp = !exp; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C6: /model Parity & /login /usage Polish
+// =========================================================================
+(() => {
+  let tab = "model";
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-t ${tab==="model"?"on":""}" data-t="model">/model list</button><button class="${cls}-t ${tab==="effort"?"on":""}" data-t="effort">/model effort</button><button class="${cls}-t ${tab==="login"?"on":""}" data-t="login">/login &amp; /usage</button></div>`;
+    let b = "", a = "";
+    if (tab === "model") {
+      b = `<div class="term">╭ model ─────────────────────────────────────── 12 models ─╮
+│ <span class="t-ok">●</span> This Mac (127.0.0.1:808<span class="t-err">… 1</span>│ › swe-2-1▍                 │
+│ <span class="t-ok">●</span> Devin                  319│<span class="t-pick">› SWE-2.1 Medium Devin free</span>│
+│                             │  SWE 2.1 Devin        free │
+│                             │  <span class="t-err">SWE-2.1 Low</span> Devin    free │
+│                             │  SWE-2.1 High Devin   free │
+╰ ↑↓ move   enter chooses ─────────────────────────────────╯</div>
+      <div class="log-line bad">✗ Effort variants unsorted (Medium, default, Low, High); mixed <code>SWE-2.1</code> vs <code>SWE 2.1</code>; crushed count <code>808… 1</code>; no Pinned/Free filter.</div>`;
+      a = `<div class="term">╭ model ─────────────────────────────────────── 12 models ─╮
+│ <span class="t-acc">★</span> Pinned &amp; recent         4 │ › swe-2-1▍   <span class="t-ok">[f: free only]</span>│
+│ <span class="t-ok">●</span> Free (runs now)        14 │  SWE 2.1 Low     Devin <span class="t-ok">free</span>│
+│ <span class="t-ok">●</span> This Mac (127.0.0.…    1 │<span class="t-pick">› SWE 2.1 Medium  Devin free</span>│
+│ <span class="t-ok">●</span> Devin                 319 │  SWE 2.1 High    Devin <span class="t-ok">free</span>│
+│                             │  SWE 2.1 XHigh   Devin <span class="t-ok">free</span>│
+╰ ↑↓ move   p pin   f free   enter chooses   esc closes ───╯</div>
+      <div class="log-line ok">✓ Matches Desktop: sorted <code>Low→Max</code>, consistent <code>SWE 2.1</code> naming, Pinned &amp; Free groups, padded count gap.</div>`;
+    } else if (tab === "effort") {
+      b = `<div class="term"><b>Opus 5.5</b>   <span class="t-faint">effort</span>
+  low
+<span class="t-pick">› medium </span>
+  high
+  max
+<span class="t-faint">A higher level thinks longer and costs more.</span></div>
+      <div class="log-line bad">✗ Generic one-liner gives no bench guidance on what <code>none</code>/<code>low</code>/<code>max</code> cost or sacrifice.</div>`;
+      a = `<div class="term"><b>Opus 5.5</b>   <span class="t-faint">effort</span>
+  low     <span class="t-faint">Much faster, less thorough</span>
+<span class="t-pick">› medium  Best price to performance (current)</span>
+  high
+  max     <span class="t-warn">Slowest and dearest, rarely better</span></div>
+      <div class="log-line ok">✓ Syncs Desktop's measured <code>EFFORT_HINT</code> guidance and marks current level.</div>`;
+    } else {
+      b = `<div class="term">╭ login ───────────────────────────────────────────────────╮
+│ …for ChatGPT, Copilot, SuperGrok, Gemini CLI &amp; Antigrav. │
+│<span class="t-pick">› SubRouter        </span> <span class="t-ok">logged in</span>                            │
+│  Anthropic         <span class="t-faint">not logged in</span>                         │
+│ <span class="t-faint">(2 blank lines — looks like only 16 providers exist!)</span>   │
+╰ type to search   ↑↓ move   enter logs in   esc closes ───╯
+<span class="t-faint">/usage: not tracked: Mistral (<span class="t-err">Settings</span>, or /usage track)</span></div>
+      <div class="log-line bad">✗ Half-row selection highlight; no <code>↓ 64 more</code> scroll cue; omits Devin; CLI <code>/usage</code> mentions nonexistent "Settings".</div>`;
+      a = `<div class="term">╭ login ───────────────────────────────────────────────────╮
+│ …for ChatGPT, Devin, Copilot, Gemini CLI &amp; others.       │
+│<span class="t-pick">› SubRouter         logged in                             </span>│
+│  Anthropic         <span class="t-faint">not logged in</span>                         │
+│  <span class="t-faint">↓ 64 more providers (type to search)</span>                    │
+╰ type to search   ↑↓ move   enter logs in   esc closes ───╯
+<span class="t-faint">/usage: not tracked: Mistral (/usage track &lt;provider&gt;)</span></div>
+      <div class="log-line ok">✓ Full-row highlight, explicit <code>↓ 64 more</code> indicator, mentions Devin, CLI-accurate <code>/usage</code> wording.</div>`;
+    }
+    $("#c6-before").innerHTML = `${sw("c6b")}${b}`;
+    $("#c6-after").innerHTML = `${sw("c6a")}${a}`;
+    for (const b of $$(".c6b-t, .c6a-t")) b.onclick = () => { tab = b.dataset.t; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C7: 64×20 Logo Safe-Area & Grouped --help (--design zen|cockpit)
+// =========================================================================
+(() => {
+  let tab = "narrow";
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-t ${tab==="narrow"?"on":""}" data-t="narrow">64×20 Narrow Zen</button><button class="${cls}-t ${tab==="help"?"on":""}" data-t="help">tazuna --help</button></div>`;
+    if (tab === "narrow") {
+      $("#c7-before").innerHTML = `${sw("c7b")}
+        <div class="term">  tazuna                          SWE 2.1 Medium   ≈$0
+            <span class="t-faint">↑ 1 line above (wheel or PgUp)</span>
+     <span style="background:#2a2824;color:#ece8df;">▀▀▀ ▄  </span>  /tmp/sandbox  on main   <span class="t-err">← crown clipped!</span>
+     <span style="background:#2a2824;color:#ece8df;">▀▀▀ █  </span>
+    <span style="background:#2a2824;color:#ece8df;">▀▀▀▀ █  </span>  lean profile  /keys</div>
+        <div class="log-line bad">✗ At 20 rows tall, row 1 of the 11×5 Stroke Order tile (<code>▄▄▄</code>) gets scrolled off the top.</div>`;
+      $("#c7-after").innerHTML = `${sw("c7a")}
+        <div class="term">  tazuna                          SWE 2.1 Medium  <span class="t-ok">free</span>
+
+  <span style="background:#2a2824;color:#ece8df;"><b> tazuna </b></span> <span class="t-faint">0.4.0</span>  ~/sandbox  <span class="t-faint">on</span> main
+  <span class="t-faint">lean profile   /keys for every key</span></div>
+        <div class="log-line ok">✓ Drops cleanly to the compact 1-row warm-ink badge when terminal height &lt; 22 rows — never decapitates the mark.</div>`;
+    } else {
+      $("#c7-before").innerHTML = `${sw("c7b")}
+        <div class="term">tazuna [--model M] [--effort E] <span class="t-err">[--design 2|3]</span>
+       [--verify ...] [--theme ...] [--bash-cap N]
+       [--explorer ...] [--advisor ...] [--boss ...]
+       [--rtk] [--batch-calls] [--boss-pick] ... (60 flags!)
+<span class="t-faint">Designs: 2 cockpit, 3 zen. 1 (aurora) &amp; 4 gone.</span></div>
+        <div class="log-line bad">✗ 60 ungrouped flags including benchmark knobs; exposes dead numbering <code>--design 2|3</code>.</div>`;
+      $("#c7-after").innerHTML = `${sw("c7a")}
+        <div class="term"><b>Everyday</b>
+  tazuna [--model M] [--effort E] <span class="t-ok">[--design zen|cockpit]</span>
+         [--theme auto|light|dark|terminal] [-c | --resume ID]
+<b>Models &amp; Providers</b>
+  --provider URL   --preset NAME   --data trusted|any   --pick
+<b>Workflow &amp; Sessions</b>
+  --verify CMD   --run FILE   --loop   --log   upgrade
+<span class="t-faint">Run tazuna --help-all for benchmark &amp; experiment flags.</span></div>
+        <div class="log-line ok">✓ Scannable 3-group help with named <code>--design zen|cockpit</code> (2/3 kept as silent aliases).</div>`;
+    }
+    for (const b of $$(".c7b-t, .c7a-t")) b.onclick = () => { tab = b.dataset.t; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S1: Standout — Clickable File Paths → Quick File Peek Sheet
+// =========================================================================
+(() => {
+  let peek = true;
+  function render() {
+    $("#s1-before").innerHTML = `
+      <div class="mini-win" style="padding:12px;">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">✓ Edited <span class="mono" style="color:var(--ink);">src/engine.rs</span> <span style="color:var(--faint);">0.1 s</span></div>
+        <div class="prose" style="font-size:14px;">Added <code>output_capped()</code> in <code>src/engine.rs:915</code> so capped reasoning turns stop without retrying.</div>
+      </div>
+      <div class="log-line bad">✗ Clicking <code>src/engine.rs:915</code> does nothing — you have to Alt-Tab to VS Code/Zed just to check surrounding lines.</div>`;
+
+    $("#s1-after").innerHTML = `
+      <div class="mini-win" style="display:grid;grid-template-columns:${peek?"1fr 1.15fr":"1fr"};">
+        <div style="padding:12px;${peek?"border-right:1px solid var(--line-soft);":""}">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">✓ Edited <button class="s1-go mono" style="color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px;">src/engine.rs</button> <span style="color:var(--faint);">0.1 s</span></div>
+          <div class="prose" style="font-size:14px;">Added <code>output_capped()</code> in <button class="s1-go mono" style="background:var(--field);padding:1px 4px;border-radius:4px;color:var(--accent-ink);text-decoration:underline;">src/engine.rs:915</button> so capped turns stop cleanly.</div>
+        </div>
+        ${peek ? `<div style="background:var(--card);display:flex;flex-direction:column;">
+          <div style="display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line-soft);font-size:11.5px;">
+            <span class="mono" style="flex:1;color:var(--ink);font-weight:500;">src/engine.rs:915</span>
+            <button class="btn-quiet" style="padding:1px 6px;font-size:11px;">Open in Zed</button>
+            <button class="s1-x" style="width:22px;height:22px;color:var(--muted);">×</button>
+          </div>
+          <div style="padding:4px 0;font-family:var(--mono);font-size:11px;line-height:1.5;">
+            <div class="crow"><span class="g">914</span><span class="t"><span class="tok-cm">// stop if output budget hit</span></span></div>
+            <div class="crow" style="background:color-mix(in srgb,var(--accent) 14%,transparent);"><span class="g" style="color:var(--accent-ink);font-weight:600;">915</span><span class="t"><span class="tok-kw">fn</span> output_capped(reply: &amp;Value) -&gt; bool {</span></div>
+            <div class="crow"><span class="g">916</span><span class="t">    <span class="tok-kw">match</span> api { Api::Chat =&gt; … }</span></div>
+          </div>
+        </div>` : ""}
+      </div>
+      <div class="log-line ok">✓ Click any file path or <code>file:line</code> to peek read-only context in-place using <code>CodeRow</code> + 1-click Open in editor.</div>`;
+
+    for (const b of $$(".s1-go")) b.onclick = () => { peek = true; render(); };
+    if ($(".s1-x")) $(".s1-x").onclick = () => { peek = false; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S2: Standout — Fork From Here, Editable Queue & Prompt History
+// =========================================================================
+(() => {
+  let queue = ["Also add type hints to calc.py", "Run ruff check after"];
+  const hist = ["Fix the empty-list bug in calc.py", "Explain how this repo is organized", "Review my uncommitted changes"];
+  let hi = -1, forked = false, draft = "";
+  function render() {
+    $("#s2-before").innerHTML = `
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div style="background:var(--field);padding:6px 10px;border-radius:7px;box-shadow:inset 2px 0 0 var(--accent);font-size:12.5px;">Refactor the parser to stream chunks</div>
+          <span title="Edit (rewinds)" style="color:var(--faint);font-size:12px;">✎</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--faint);">Queued: "Also add type hints to calc.py" · <span style="text-decoration:underline;">Send now</span> <span style="color:var(--bad);">(can't cancel/edit individually!)</span></div>
+        <div class="mini-box" style="padding:6px 10px;font-size:12px;color:var(--faint);">Pressing ↑ in empty composer does nothing</div>
+      </div>
+      <div class="log-line bad">✗ Edit is destructive only; queued messages can't be edited/removed individually; no ↑/↓ prompt history.</div>`;
+
+    $("#s2-after").innerHTML = `
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div style="background:var(--field);padding:6px 10px;border-radius:7px;box-shadow:inset 2px 0 0 var(--accent);font-size:12.5px;">Refactor the parser to stream chunks</div>
+          <button class="btn-quiet" style="padding:1px 7px;font-size:11px;">✎ Edit</button>
+          <button class="btn-quiet s2-fork ${forked?"on":""}" style="padding:1px 7px;font-size:11px;">⑂ Fork from here</button>
+        </div>
+        ${forked ? `<div class="log-line ok" style="padding:4px 8px;">⑂ Created sibling conversation at turn 2 — original thread stays untouched!</div>` : ""}
+        ${queue.map((q, i) => `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;padding:4px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);">
+          <span style="flex:1;color:var(--ink-2);">Queued: ${q}</span>
+          <button class="s2-ed" data-i="${i}" style="color:var(--accent-ink);">Edit</button>
+          <button class="s2-rm" data-i="${i}" style="color:var(--bad);">Remove</button>
+        </div>`).join("")}
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input class="mini-input s2-in" value="${draft}" placeholder="Empty box: press ↑ for previous prompts" />
+          <button class="btn-quiet s2-up" style="padding:4px 8px;flex:none;">↑ History</button>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Non-destructive Fork, per-item queue Edit/Remove without stopping the reply, and instant ↑ prompt recall.</div>`;
+
+    $(".s2-fork").onclick = () => { forked = !forked; render(); };
+    for (const b of $$(".s2-rm")) b.onclick = () => { queue.splice(Number(b.dataset.i), 1); render(); };
+    for (const b of $$(".s2-ed")) b.onclick = () => { draft = queue.splice(Number(b.dataset.i), 1)[0]; render(); };
+    $(".s2-up").onclick = () => { hi = (hi + 1) % hist.length; draft = hist[hi]; render(); };
+    $(".s2-in").oninput = (e) => { draft = e.target.value; };
+    $(".s2-in").onkeydown = (e) => { if (e.key === "ArrowUp") { e.preventDefault(); hi = (hi + 1) % hist.length; draft = hist[hi]; render(); } };
+  }
+  render();
+})();
+
+// =========================================================================
+// S3: Standout — Active Context Inspector & Full-Text ⌘K Search
+// =========================================================================
+(() => {
+  let ctxOpen = true, scope = "msgs", q = "token";
+  function render() {
+    $("#s3-before").innerHTML = `
+      <div class="mini-win">
+        <div class="mini-hdr"><span>📁 tazuna</span><span style="border:1px solid var(--line);border-radius:99px;padding:0 7px;font-size:11px;">main</span><span class="sep-v"></span><span style="color:var(--faint);">Review fixes</span></div>
+        <div style="padding:10px;">
+          <div class="mini-pop" style="padding:8px 10px;font-size:12px;">
+            <div style="color:var(--faint);border-bottom:1px solid var(--line-soft);padding-bottom:5px;margin-bottom:6px;">⌘K: <b>token</b> (searches titles only)</div>
+            <div style="color:var(--faint);">Nothing matches — even though 6 chats discussed "output token limit".</div>
+          </div>
+        </div>
+      </div>
+      <div class="log-line bad">✗ No way to verify which CLAUDE.md / MCP servers / hooks loaded; ⌘K misses anything not in the conversation title.</div>`;
+
+    $("#s3-after").innerHTML = `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <span>📁 tazuna</span><span style="border:1px solid var(--line);border-radius:99px;padding:0 7px;font-size:11px;">main</span>
+          <button class="btn-quiet s3-ctx ${ctxOpen?"on":""}" style="padding:1px 7px;font-size:11px;border-radius:99px;">Context · 4</button>
+          <span style="flex:1"></span>
+        </div>
+        ${ctxOpen ? `<div style="padding:7px 12px;background:var(--card);border-bottom:1px solid var(--line-soft);font-size:11.5px;display:flex;flex-wrap:wrap;gap:6px;color:var(--muted);">
+          <span style="padding:1px 7px;border-radius:5px;background:var(--field);">📄 CLAUDE.md (1.2 KB)</span>
+          <span style="padding:1px 7px;border-radius:5px;background:var(--field);">🔌 MCP: playwright (on)</span>
+          <span style="padding:1px 7px;border-radius:5px;background:var(--field);">⚙ Hook: cargo fmt</span>
+          <span style="padding:1px 7px;border-radius:5px;background:var(--field);">📁 +1 added dir</span>
+        </div>` : ""}
+        <div style="padding:10px;">
+          <div class="mini-pop" style="padding:8px 10px;font-size:12px;">
+            <div style="display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line-soft);padding-bottom:6px;margin-bottom:6px;">
+              <input class="mini-input s3-q" value="${q}" style="padding:2px 6px;font-size:12px;" />
+              <div class="seg" style="flex:none;"><button class="s3-sc ${scope==="all"?"on":""}" data-s="all">All</button><button class="s3-sc ${scope==="msgs"?"on":""}" data-s="msgs">Messages</button></div>
+            </div>
+            <div style="padding:4px 6px;border-radius:5px;background:var(--selected);">
+              <div style="font-weight:500;">Fix capped reasoning turns <span style="color:var(--faint);font-weight:400;font-size:11px;">· tazuna · 2h ago</span></div>
+              <div style="font-size:11.5px;color:var(--muted);">…stopped early after hitting the output <mark style="background:var(--accent-soft);color:var(--ink);">token</mark> limit in engine.rs…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Instant transparency into loaded agent context + full-text snippet search across past sessions.</div>`;
+
+    $(".s3-ctx").onclick = () => { ctxOpen = !ctxOpen; render(); };
+    for (const b of $$(".s3-sc")) b.onclick = () => { scope = b.dataset.s; render(); };
+    $(".s3-q").oninput = (e) => { q = e.target.value; };
+  }
+  render();
+})();
+
+// =========================================================================
+// S4: Standout — Tactile Desk Grain, Smooth Fold Glide & Sliding Segmented
+// =========================================================================
+(() => {
+  let grain = true, segIdx = 0, bOpen = true, aOpen = true;
+  function render() {
+    $("#s4-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-quiet s4b-fin">▶ ${bOpen?"Finish reply (hard cut)":"Reset working"}</button></div>
+      <div class="mini-win" style="padding:12px;display:flex;flex-direction:column;gap:8px;">
+        <div class="seg"><button class="s4b-s ${segIdx===0?"on":""}" data-i="0">Work</button><button class="s4b-s ${segIdx===1?"on":""}" data-i="1">Terminal</button><button class="s4b-s ${segIdx===2?"on":""}" data-i="2">Subagents</button></div>
+        <div style="font-size:12.5px;color:var(--muted);">${bOpen ? "▾ Working 12 s · read 2 files" : "▸ Worked 12 s · read 2 files"}</div>
+        ${bOpen ? `<div style="border-left:1px solid var(--line);padding-left:10px;font-size:12px;color:var(--faint);">✓ Read calc.py  0.1 s<br>✓ Read test_calc.py  0.1 s</div>` : ""}
+      </div>
+      <div class="log-line bad">✗ Flat desk surface; Segmented thumb teleports; WorkFold vanishes in a single jarring frame when a reply ends.</div>`;
+
+    $("#s4-after").innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-quiet s4a-fin">▶ ${aOpen?"Finish reply (180ms glide)":"Reset working"}</button>
+        <button class="btn-quiet s4a-gr ${grain?"on":""}">Desk grain: ${grain?"On":"Off"}</button>
+      </div>
+      <div class="${grain?"desk-grain":""}" style="padding:10px;border-radius:10px;background:var(--desk);border:1px solid var(--line-soft);">
+        <div class="mini-win" style="padding:12px;display:flex;flex-direction:column;gap:8px;">
+          <div class="seg-slide" id="s4-seg">
+            <span class="thumb" id="s4-thumb"></span>
+            <button class="s4a-s ${segIdx===0?"on":""}" data-i="0">Work</button>
+            <button class="s4a-s ${segIdx===1?"on":""}" data-i="1">Terminal</button>
+            <button class="s4a-s ${segIdx===2?"on":""}" data-i="2">Subagents</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--muted);">${aOpen ? "▾ Working 12 s · read 2 files" : "▸ Worked 12 s · read 2 files"}</div>
+          <div style="overflow:hidden;transition:max-height .22s cubic-bezier(.2,0,0,1), opacity .18s ease-out;max-height:${aOpen?"52px":"0px"};opacity:${aOpen?"1":"0"};border-left:1px solid var(--line);padding-left:10px;font-size:12px;color:var(--faint);">✓ Read calc.py  0.1 s<br>✓ Read test_calc.py  0.1 s</div>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Subtle paper-grain desk contrast + smooth sliding Segmented thumb + 180 ms completion fold glide (honors reduced-motion).</div>`;
+
+    // Position sliding thumb
+    requestAnimationFrame(() => {
+      const seg = $("#s4-seg"), th = $("#s4-thumb"), on = seg?.querySelector("button.on");
+      if (seg && th && on) { th.style.left = `${on.offsetLeft}px`; th.style.width = `${on.offsetWidth}px`; }
+    });
+    $(".s4b-fin").onclick = () => { bOpen = !bOpen; render(); };
+    $(".s4a-fin").onclick = () => { aOpen = !aOpen; render(); };
+    $(".s4a-gr").onclick = () => { grain = !grain; render(); };
+    for (const b of $$(".s4b-s, .s4a-s")) b.onclick = () => { segIdx = Number(b.dataset.i); render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S5: Standout — Torn Receipt Upgrade (Cache-Saved Bar + Copy) & CLI Zen Receipt + /copy
+// =========================================================================
+(() => {
+  let mode = "desktop", copied = false;
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls}-m ${mode==="desktop"?"on":""}" data-m="desktop">Desktop Receipt</button><button class="${cls}-m ${mode==="cli"?"on":""}" data-m="cli">CLI Zen + /copy</button></div>`;
+    if (mode === "desktop") {
+      $("#s5-before").innerHTML = `${sw("s5b")}
+        <div class="slip-wrap"><div class="slip">
+          <div style="display:flex;justify-content:space-between;font-weight:500;color:var(--ink);margin-bottom:6px;"><span>Receipt</span><span style="color:var(--faint);font-weight:400;">4 model calls</span></div>
+          <div style="display:flex;justify-content:space-between;border-top:1px dashed var(--line-strong);padding-top:6px;"><span>Paid to SubRouter</span><b style="color:var(--ink);">$0.0068</b></div>
+          <div style="display:flex;justify-content:space-between;color:var(--faint);"><span>The same without the cache</span><span>$0.142</span></div>
+        </div></div>
+        <div class="log-line bad">✗ Cache savings buried as faint text; no one-click way to copy the itemized receipt for PRs/reports.</div>`;
+      $("#s5-after").innerHTML = `${sw("s5a")}
+        <div class="slip-wrap"><div class="slip">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-weight:500;color:var(--ink);margin-bottom:6px;"><span>Receipt · 4 calls</span><button class="btn-quiet s5-cp" style="padding:1px 7px;font-size:11px;">${copied?"✓ Copied":"Copy receipt"}</button></div>
+          <div style="display:flex;justify-content:space-between;border-top:1px dashed var(--line-strong);padding-top:6px;"><span>Paid to SubRouter</span><b style="color:var(--ink);">$0.0068</b></div>
+          <div style="margin-top:6px;">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;"><span style="color:var(--ok);font-weight:500;">Saved $0.135 with 95.2% cache</span><span style="color:var(--faint);">$0.142 uncached</span></div>
+            <div style="height:5px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:4px;display:flex;"><i style="width:4.8%;background:var(--live);"></i><i style="width:95.2%;background:color-mix(in srgb,var(--ok) 45%,transparent);"></i></div>
+          </div>
+        </div></div>
+        <div class="log-line ok">✓ Visual cache-efficiency bar makes tazuna's core metric-maxxing win tangible on every turn + 1-click Copy receipt.</div>`;
+    } else {
+      $("#s5-before").innerHTML = `${sw("s5b")}
+        <div class="term">Fixed average() to return 0.0 on empty input.
+<span class="t-ok">✓</span> Done  22 s  <span class="t-ok">free</span>   calc.py <span class="t-ok">+1</span> <span class="t-err">−1</span>
+<span class="t-faint">(Must mouse-drag across wrapped lines to copy answer!)</span></div>
+        <div class="log-line bad">✗ Zen shows no per-reply token/cache receipt line, and copying a reply or code block requires error-prone mouse dragging.</div>`;
+      $("#s5-after").innerHTML = `${sw("s5a")}
+        <div class="term">Fixed average() to return 0.0 on empty input.
+<span class="t-faint">free   2.2k in (67.4% cached)   396 out   22 s   12:49pm</span>
+<span class="t-ok">✓</span> Done   calc.py <span class="t-ok">+1</span> <span class="t-err">−1</span>   <span class="t-dim">/diff   /copy</span>
+<span class="t-ok">› /copy code</span>  <span class="t-faint">→ copied python block (2 lines) to clipboard</span></div>
+        <div class="log-line ok">✓ Quiet Zen mini-receipt matches Desktop's signature line, and <code>/copy</code> / <code>/copy code</code> eliminates terminal drag-copy pain.</div>`;
+    }
+    for (const b of $$(".s5b-m, .s5a-m")) b.onclick = () => { mode = b.dataset.m; render(); };
+    if ($(".s5-cp")) $(".s5-cp").onclick = () => { copied = true; render(); setTimeout(() => { copied = false; render(); }, 1500); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S6: Standout — Best-of-N Inline Diff Compare & CLI ↔ Desktop Handoff
+// =========================================================================
+(() => {
+  let diffOpen = true, handoff = "";
+  function render() {
+    $("#s6-before").innerHTML = `
+      <div class="mini-win" style="padding:10px 12px;font-size:12px;">
+        <div style="font-weight:600;margin-bottom:6px;">Lanes (table only)</div>
+        <div style="display:grid;grid-template-columns:1.2fr .7fr .7fr .7fr;gap:6px;padding:4px 0;border-bottom:1px solid var(--line-soft);"><span>SWE 2.1 Medium</span><span style="color:var(--ok);">free</span><span>passed</span><span>[Open]</span></div>
+        <div style="display:grid;grid-template-columns:1.2fr .7fr .7fr .7fr;gap:6px;padding:4px 0;"><span>Opus 5.5</span><span>$0.19</span><span>passed</span><span>[Open]</span></div>
+      </div>
+      <div class="log-line bad">✗ Must click Open on each lane one-by-one to see their actual patches; no 1-click CLI ↔ Desktop session handoff.</div>`;
+
+    $("#s6-after").innerHTML = `
+      <div class="mini-win" style="padding:10px 12px;font-size:12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <b style="flex:1;">Lanes · Compare patches</b>
+          <button class="btn-quiet s6-d ${diffOpen?"on":""}" style="padding:1px 7px;font-size:11px;">${diffOpen?"Hide":"Compare"} diffs</button>
+        </div>
+        ${diffOpen ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <div class="code-box"><div style="padding:3px 7px;background:var(--field);font-size:11px;display:flex;justify-content:space-between;"><b>SWE 2.1</b><span style="color:var(--ok);">free · ✓ 3/3</span></div><div class="crow add"><span class="s">+</span><span class="t">return sum(n)/len(n) if n else 0.0</span></div></div>
+          <div class="code-box"><div style="padding:3px 7px;background:var(--field);font-size:11px;display:flex;justify-content:space-between;"><b>Opus 5.5</b><span style="color:var(--muted);">$0.19 · ✓ 3/3</span></div><div class="crow add"><span class="s">+</span><span class="t">if not nums: return 0.0</span></div></div>
+        </div>` : ""}
+        <div style="display:flex;gap:6px;border-top:1px solid var(--line-soft);padding-top:7px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:11.5px;color:var(--faint);">Shared session handoff:</span>
+          <button class="btn-quiet s6-h" data-h="Opened Terminal running: tazuna --resume sess_9a4f" style="padding:2px 8px;font-size:11.5px;">Open in CLI ↗</button>
+          <button class="btn-quiet s6-h" data-h="CLI /desktop → focused tazuna Desktop on sess_9a4f" style="padding:2px 8px;font-size:11.5px;">CLI: /desktop ↗</button>
+        </div>
+        ${handoff ? `<div class="log-line ok" style="padding:4px 8px;">✓ ${handoff}</div>` : ""}
+      </div>
+      <div class="log-line ok">✓ Side-by-side Best-of-N patch comparison + seamless CLI ↔ Desktop session handoff turns both harnesses into one unified system.</div>`;
+
+    $(".s6-d").onclick = () => { diffOpen = !diffOpen; render(); };
+    for (const b of $$(".s6-h")) b.onclick = () => { handoff = b.dataset.h; render(); };
+  }
+  render();
+})();
+</script>
+</body>
+</html>

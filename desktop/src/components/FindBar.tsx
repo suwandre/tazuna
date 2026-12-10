@@ -30,7 +30,9 @@ export function fold(s: string) {
  * right: what is drawn in it is searched (folded steps and earlier messages not shown are not), matches marked, the current
  * one scrolled into the middle. Enter and the arrows go to the next one, Shift+Enter back, Esc closes and gives the focus
  * back to where it was. */
-export function FindBar() {
+export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find in this conversation", activeWhen }: {
+  rootSelector?: string; placeholder?: string; activeWhen?: () => boolean;
+} = {}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [n, setN] = useState(0);
@@ -41,15 +43,26 @@ export function FindBar() {
   // what had the focus when the bar opened: it goes back there on close (review 17: the body kept it)
   const back = useRef<HTMLElement | null>(null);
   atRef.current = at;
+  const activeRef = useRef(activeWhen);
+  activeRef.current = activeWhen;
   useEffect(() => {
-    const show = () => { if (!document.activeElement?.closest("[role=search]")) back.current = document.activeElement as HTMLElement | null; setOpen(true); requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); }); };
+    const allowed = () => activeRef.current ? activeRef.current() : (rootSelector !== "[data-find-root]" || !document.querySelector("section[aria-label='Review changes']"));
+    const show = () => {
+      if (!allowed()) return;
+      if (!document.activeElement?.closest("[role=search]")) back.current = document.activeElement as HTMLElement | null;
+      setOpen(true);
+      requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
+    };
     const key = (e: KeyboardEvent) => {
-      if (!menuKeys && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); show(); }
+      if (!menuKeys && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        if (!allowed()) return;
+        e.preventDefault(); show();
+      }
     };
     window.addEventListener(FIND, show);
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener(FIND, show); window.removeEventListener("keydown", key); };
-  }, []);
+  }, [rootSelector]);
   const clear = () => {
     if (marks) { CSS.highlights.delete("tz-find"); CSS.highlights.delete("tz-find-now"); }
     ranges.current = [];
@@ -64,7 +77,7 @@ export function FindBar() {
   };
   const search = (text: string, keep = false) => {
     clear();
-    const root = document.querySelector("[data-find-root]"), t = fold(text.trim()).out;
+    const root = document.querySelector(rootSelector), t = fold(text.trim()).out;
     if (!root || !t) { setN(0); setAt(0); return; }
     const found: Range[] = [];
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -99,13 +112,13 @@ export function FindBar() {
   useEffect(() => { if (open) search(q); }, [q, open]);
   // the conversation moves on while the bar is open (a reply streams): searched again, the place kept
   useEffect(() => {
-    const root = document.querySelector("[data-find-root]");
+    const root = document.querySelector(rootSelector);
     if (!open || !q.trim() || !root) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => search(q, true), 300); });
     mo.observe(root, { childList: true, subtree: true, characterData: true });
     return () => { mo.disconnect(); clearTimeout(t); };
-  }, [open, q]);
+  }, [open, q, rootSelector]);
   const close = () => {
     clear(); setOpen(false); setN(0);
     const to = back.current?.isConnected ? back.current : document.querySelector<HTMLElement>("textarea[aria-label=Message]");
@@ -128,9 +141,9 @@ export function FindBar() {
   if (!open) return null;
   const btn = "grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink disabled:opacity-40";
   return (
-    <div role="search" data-esc-own onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} className="tz-pop absolute right-5 top-3 z-20 flex items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2.5 pr-1 shadow-[var(--shadow-pop)]">
+    <div role="search" data-esc-own onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} className="tz-pop absolute right-5 top-3 z-30 flex items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2.5 pr-1 shadow-[var(--shadow-pop)]">
       <Search size={14} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
-      <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find in this conversation" placeholder="Find in this conversation"
+      <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label={placeholder} placeholder={placeholder}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); go(e.shiftKey ? at - 1 : at + 1); }
           else if (e.key === "ArrowUp") { e.preventDefault(); go(at - 1); }

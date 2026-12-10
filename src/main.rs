@@ -1,91 +1,27 @@
 //! tazuna: a lean terminal coding agent for any model: Claude through the official `claude` CLI, other models on its own loop.
 //!
-//!   tazuna [--model M] [--effort E] [--design 2|3] [--allow-non-git]   # live: drive claude in the current repo
-//!          (without --model/--effort the router picks: tiny repos Sonnet medium, escalating to Opus high if tests
-//!          fail; otherwise Opus medium)
-//!          [--verify "<cmd>" | --no-verify]   # after claude says done, tazuna runs the tests (auto-detected by default)
-//!          [--theme auto|light|dark|terminal]   # the screen's palette; auto (default): light or dark as the terminal's
-//!                                 # background (asked with OSC 11; dark where it does not say); terminal: the same on the
-//!                                 # terminal's own background, a surface only under panels and bands; a terminal that
-//!                                 # does not announce 24-bit colour (COLORTERM) gets the nearest of the 256
-//!          [--bash-cap N]   # shrink bash output longer than N chars (default 8000; 0 = off)
-//!          [--no-diagnostics]  # do not tell claude about type/compile errors right after its edits
-//!          [--self-review]  # finish rules in the prompt, and one self-review turn before verification
-//!          [-c | --continue | --resume <session-id>]   # pick up this repo's latest (or a given) session
-//!          [--explorer <model> | --no-explorer]   # a subagent on <model> (default haiku) reads and searches code for the main model
-//!          [--explorer MODEL@URL [--explorer-key-env VAR]]   # the reading goes to MODEL on an OpenAI-compatible API instead
-//!                                                          # (tazuna's own loop, read-only; the code leaves the machine,
-//!                                                          # so the host must be trusted or --data any)
-//!          [--advisor <model>]   # Claude Code's advisor: the main model can consult <model> when stuck
-//!          [--boss <model> | --no-boss]   # the main model only directs: explorer, implementer and tester subagents on
-//!                         # <model> do all reading, editing and test runs (a hook blocks those tools for the main model);
-//!                         # on by default (haiku) for --run on Opus on the claude path
-//!          [--tester <model>]   # a subagent on <model> runs tests and type checks and reports only the failures
-//!          [--repo-map]   # a map of the files that match the task, in front of the first message
-//!          [--cache-ttl 5m|1h]   # prompt cache lifetime (default: 5m for --run without boss mode, else 1h)
-//!          [--mode auto|full|ask|edits|plan]   # permissions: ask only before destructive commands (default: rm or
-//!                                         # chmod outside the project, force push, reset --hard, sudo, disk tools),
-//!                                         # never ask, ask before edits and commands, ask before commands only, or plan
-//!                                         # read-only first; shift-tab cycles them live
-//!          [--review-model M [--review-effort E]]  # an independent reviewer on model M checks the diff once
-//!          [--review-key-env VAR]  # with M as MODEL@URL: the reviewer on that provider's API, its key in VAR
-//!          [--review-only]   # with --run TASK-FILE and --review-model: review the uncommitted change here, verdict as JSON
-//!          [--escalate MODEL[:EFFORT]]   # when tests still fail, the fix rounds run on MODEL (with --provider: the cheap
-//!                                       # model's work is handed to MODEL on claude)
-//!          [--preset default|boss|max|reviewed|NAME]   # a bundle of model/effort per role; add your own in
-//!                                                     # ~/.config/tazuna/presets ("name: --flag value ...")
-//!          [--data trusted|any]   # trusted (default): --provider only for hosts in ~/.config/tazuna/trusted-providers;
-//!                                 # any: also providers that may store or use the code
-//!          [--provider URL [--key-env VAR]]   # tazuna's own loop on an OpenAI-compatible API instead of claude; --model
-//!                                             # is the provider's model id; key from VAR (default OPENAI_API_KEY);
-//!                                             # a task it fails goes to Opus 5.5 medium on claude (the cascade)
-//!          [--no-escalate]   # with --provider: no hand-over, the own loop's result stands
-//!          [--pick]   # open the model picker (/model) before the first message
-//!          [--repo-tools core|all]   # repo profile: Claude Code's coding tools only (core) or all of them (default)
-//!          [--rtk]   # claude's Bash commands through rtk (shortened output; rtk must be installed)
-//!          [--batch-calls]   # repo profile: claude told to make independent tool calls in one turn
-//!          [--search-tools]   # own loop: grep and glob tools (not through bash)
-//!          [--batch-own]   # own loop: independent tool calls in one response
-//!          [--subagents]   # own loop: an `agent` tool, subagents side by side (TAZUNA_SUBAGENTS=1 does the same)
-//!          [--history]   # claude reads the git history of files before changing them (where there is history)
-//!          [--lessons]   # the repo's review lessons (`tazuna lessons`, kept in ~/.local/share/tazuna/lessons) into the instructions
-//!          [--no-test-scope]   # claude may run whole test suites while working (default: only the tests covering its
-//!                              # change; verify runs the changed packages' tests at the end)
-//!          [--boss-effort LEVEL]   # boss mode's workers at LEVEL (default medium); /boss switches boss mode live
-//!          [--boss-pick]   # boss mode's lead picks each worker call's effort, and a Sonnet worker for hard changes
-//!          [--boss-escalate]   # boss mode: a Sonnet worker only redoes what the Haiku implementer got wrong
-//!          [--price IN,CACHED,OUT]   # own loop: USD per million tokens, for providers whose model list has no prices
-//!          [--max-minutes N]   # own loop: stop (or with --escalate, hand over) after N minutes per task; default: no
-//!                              # time limit, only the $1 cap per task (TAZUNA_MAX_USD; cheap models are slow but
-//!                              # cost cents)
-//!          [--profile repo|lean]   # repo (default when the repo has agent config): Claude Code's prompt and tools with
-//!                                  the repo's CLAUDE.md, settings, hooks, skills; lean: tazuna's ~30% cheaper cc-mid profile
-//!          [--trust] [--user-settings]   # trust the repo's hooks/skills without asking; also load your ~/.claude settings
-//!          [--mcp]   # MCP on: your servers (/mcp add, ~/.config/tazuna/mcp.json) for every model, on claude your
-//!                      claude.ai connectors too; /mcp on|off switches it inside a session and remembers the choice
-//!                      (--connectors: the same, its name before 0.1.80)
-//!          [--no-project-instructions]   # lean profile: don't add the repo's CLAUDE.md / AGENTS.md to the prompt
-//!   tazuna <recording.jsonl> [--design 2|3] [--speed 3] [--raw-timing]   # replay a recorded session
-//!   tazuna <recording.jsonl> --snapshot <events> [--design N] [--size 110x36]   # render one frame as text
-//!   tazuna upgrade [VERSION] [--wait] [--force]   # (or update) the newest release CI has built for this machine, or VERSION, in
-//!                              place of this binary; --wait waits for one still building; `tazuna --version` says which
-//!   tazuna rollback [VERSION]  # back to VERSION, or to the version the last upgrade came from
-//!   tazuna subrouter [--apply]   # each checked model's SubRouter providers, set on your one key (--apply: with the
-//!                                # account's access token in ~/.subrouter-account)
-//!   tazuna --run <prompt-file> [--then <file>]... [--model M] [--effort E]   # headless: one task (later messages
-//!                                                    with --then), prints claude's result JSON (benchmarks)
-//!   tazuna --loop [FLAGS]   # build TODO.md's open items one by one (fresh headless run each, with FLAGS, e.g.
-//!                           # --preset reviewed), commit each; in a session: /loop [PRESET|FLAGS], /loop stop
-//!   tazuna --log [N]   # the last N runs from the run log (~/.local/share/tazuna/runs.jsonl)
-//!   tazuna --verdict good|bad [--note "..."] [--id RUN]   # label a run (default: the latest); in the UI: /good, /bad
-//!   tazuna --label-git   # label older runs from git: kept (committed) or discarded
-//!   tazuna mcp   # the lean tool server (claude starts it; not for direct use)
-//!   tazuna engine   # tazuna's own agent loop (--provider starts it; not for direct use)
+//! Everyday:
+//!   tazuna [--model M] [--effort E] [--design zen|cockpit] [--theme auto|light|dark|terminal]
+//!          [-c | --continue | --resume <id>]   # pick up this repo's latest (or a given) session
+//!          [--mode auto|full|ask|edits|plan]   # permissions (shift-tab cycles live)
+//!          [--allow-non-git] [--pick]          # run outside git; open /model before first message
 //!
-//! Designs: 2 cockpit, 3 zen (ctrl-t switches). Without --design: the one last chosen with ctrl-t, else zen. 1 (aurora)
-//! and 4 (timeline) are gone since 0.1.193: they open zen.
-//! Live sessions are saved to
-//! ~/.local/share/tazuna/sessions/ and replay like any recording.
+//! Models & providers:
+//!   tazuna --provider URL [--key-env VAR] [--model M] [--data trusted|any]
+//!          [--preset default|boss|max|reviewed|NAME]   # bundle of model/effort per role
+//!          [--profile repo|lean] [--mcp] [--trust] [--user-settings]
+//!
+//! Workflow, sessions & utilities:
+//!   tazuna --verify "<cmd>" | --no-verify      # tests after edits (auto-detected by default)
+//!   tazuna --run <prompt-file> [--then F]...   # headless run (prints result JSON)
+//!   tazuna --loop [FLAGS]                      # build TODO.md items one by one
+//!   tazuna <recording.jsonl> [--design zen|cockpit] [--speed 3]   # replay a recorded session
+//!   tazuna --log [N] | --verdict good|bad | --label-git           # run log and outcome labels
+//!   tazuna upgrade [VERSION] | rollback [VERSION] | subrouter [--apply]
+//!
+//! Designs: zen (default) and cockpit (ctrl-t switches; 2 and 3 still work as aliases).
+//! Live sessions are saved to ~/.local/share/tazuna/sessions/ and replay like any recording.
+//! Run `tazuna --help-all` for all benchmark, subagent, and experiment flags.
 
 mod devin;
 mod diag;
@@ -135,7 +71,7 @@ use ratatui::{
             KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
         },
         execute,
-        terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement},
+        terminal::{disable_raw_mode, enable_raw_mode},
     },
 };
 use replay::Replay;
@@ -355,8 +291,8 @@ fn parse(argv: Vec<String>) -> Result<Args> {
             "--raw-timing" => a.raw_timing = true,
             "--snapshot" => a.snapshot = Some(val()?.parse()?),
             "--design" => {
-                let n: usize = val()?.parse()?;
-                (a.design, a.design_gone) = (Design::from_number(n).context("--design 2 (cockpit) or 3 (zen)")?, Design::gone(n));
+                let raw = val()?;
+                (a.design, a.design_gone) = Design::from_arg(&raw).context("--design zen|cockpit (or 2|3)")?;
             }
             "--theme" => a.theme = match val()?.as_str() {
                 t @ ("auto" | "light" | "dark" | "terminal") => t.into(),
@@ -480,6 +416,11 @@ fn parse(argv: Vec<String>) -> Result<Args> {
             }
             "-h" | "--help" => {
                 println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
+                std::process::exit(0);
+            }
+            "--help-all" => {
+                println!("{}\n\nAdvanced, subagent & benchmark flags:\n  --bash-cap N                  Shrink bash output over N chars (default 8000; 0 = off)\n  --no-diagnostics              Skip type/compile error feedback after edits\n  --self-review                 Run one self-review turn before verification\n  --explorer MODEL[@URL]        Subagent for repo reading/search (--no-explorer disables)\n  --advisor MODEL               Claude Code advisor consulted when stuck\n  --boss MODEL [--boss-effort E] [--boss-pick] [--boss-escalate] [--no-boss]\n  --tester MODEL                Subagent that runs tests and reports failures only\n  --review-model M [--review-effort E] [--review-key-env VAR] [--review-only]\n  --escalate MODEL[:EFFORT]     Fix-round or cascade hand-over model (--no-escalate disables)\n  --cache-ttl 5m|1h             Prompt cache lifetime\n  --repo-map | --history | --lessons | --no-test-scope | --no-project-instructions\n  --repo-tools core|all | --rtk | --batch-calls | --search-tools | --batch-own | --subagents\n  --price IN,CACHED,OUT | --max-minutes N | --no-route\n  --snapshot N [--size WxH] [--raw-timing] | mcp | engine",
+                    include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
                 std::process::exit(0);
             }
             _ if arg.starts_with("--") => bail!("unknown flag {arg}"),
@@ -727,15 +668,10 @@ fn main() -> Result<()> {
             let mut term = ratatui::init();
             // focus reports: a question asked while the terminal is in the background also says so as a notification
             execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange)?;
-            // terminals with the kitty keyboard protocol report Shift-Enter apart from Enter; Ctrl-J works everywhere. A
-            // background question the terminal left open (ui::Probe) may be answered now: its device attributes then reach
-            // this check before its own answer and read as "no", so a quick "no" is asked once more (a silent terminal
-            // takes the whole 2 s and is not asked twice)
-            let asked = Instant::now();
-            let mut enhanced = supports_keyboard_enhancement().unwrap_or(false);
-            if !enhanced && probe.unanswered && asked.elapsed() < Duration::from_millis(1500) {
-                enhanced = supports_keyboard_enhancement().unwrap_or(false);
-            }
+            // terminals with the kitty keyboard protocol report Shift-Enter apart from Enter; Ctrl-J works everywhere.
+            // Use `ui::keyboard_enhancement_fast()` (150 ms cap, 0 ms if `probe.unanswered`) instead of crossterm's
+            // hardcoded 2,000 ms timeout that left silent PTYs / tmux / SSH on a pitch-black screen (review 24, C1).
+            let enhanced = if probe.unanswered { false } else { ui::keyboard_enhancement_fast() };
             if enhanced {
                 execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
             }
@@ -1807,7 +1743,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 60] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 61] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2227,6 +2163,54 @@ fn app_server(a: &Args) -> Result<()> {
                                 let login = version.as_ref().and_then(|_| accounts::refresh_claude_login());
                                 let mut o = std::io::stdout().lock();
                                 let _ = writeln!(o, "{}", json!({"type": "setup", "claude": version, "claude_login": login}));
+                                let _ = o.flush();
+                            });
+                        }
+                        // full-text search across saved conversations in `dirs` (review 24, S3: ⌘K Messages mode)
+                        Some("search_sessions") => {
+                            let q = cmd["query"].as_str().unwrap_or_default().trim().to_string();
+                            let dirs: Vec<String> = cmd["dirs"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                            std::thread::spawn(move || {
+                                let mut hits = Vec::new();
+                                if q.len() >= 2 && let Ok(base) = labels::dir() {
+                                    let ql = q.to_ascii_lowercase();
+                                    for d in &dirs {
+                                        for row in sessions_of(&base, std::path::Path::new(d)).into_iter().take(60) {
+                                            if hits.len() >= 25 { break; }
+                                            let mut found: Option<String> = None;
+                                            'recs: for path in row.recordings.iter().rev() {
+                                                let Ok(text) = std::fs::read_to_string(path) else { continue };
+                                                for line in text.lines().take(2000) {
+                                                    if !line.to_ascii_lowercase().contains(&ql) { continue; }
+                                                    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+                                                    let ev = v.get("e").unwrap_or(&v);
+                                                    let cand = match ev["type"].as_str() {
+                                                        Some("harness_user") => ev["text"].as_str().map(str::to_string),
+                                                        Some("assistant") => ev["message"]["content"].as_array().map(|arr| arr.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" ")),
+                                                        Some("result") => ev["result"].as_str().map(str::to_string),
+                                                        _ => None,
+                                                    };
+                                                    if let Some(s) = cand && let Some(pos) = s.to_ascii_lowercase().find(&ql) {
+                                                        let bytes = s.as_bytes();
+                                                        let mut lo = pos.saturating_sub(42);
+                                                        while lo > 0 && !s.is_char_boundary(lo) { lo -= 1; }
+                                                        let mut hi = (pos + ql.len() + 68).min(bytes.len());
+                                                        while hi < bytes.len() && !s.is_char_boundary(hi) { hi += 1; }
+                                                        let snip = s[lo..hi].replace(['\n', '\r'], " ").trim().to_string();
+                                                        found = Some(format!("{}{}{}", if lo > 0 { "…" } else { "" }, snip, if hi < bytes.len() { "…" } else { "" }));
+                                                        break 'recs;
+                                                    }
+                                                }
+                                            }
+                                            if let Some(snippet) = found {
+                                                hits.push(json!({ "id": row.id, "dir": d, "title": row.first, "named": row.named, "snippet": snippet, "at": row.last_at }));
+                                            }
+                                        }
+                                    }
+                                    hits.sort_by(|a, b| b["at"].as_u64().cmp(&a["at"].as_u64()));
+                                }
+                                let mut o = std::io::stdout().lock();
+                                let _ = writeln!(o, "{}", json!({"type": "session_search", "query": q, "hits": hits}));
                                 let _ = o.flush();
                             });
                         }
@@ -3291,6 +3275,53 @@ fn scroll_mouse(v: &mut View, kind: MouseEventKind) {
     }
 }
 
+/// Extracts the last fenced code block from a markdown reply, for `/copy code` (review 24, S5).
+fn last_code_block(md: &str) -> Option<String> {
+    let mut in_block = false;
+    let mut cur = Vec::new();
+    let mut last = None;
+    for line in md.lines() {
+        if line.trim_start().starts_with("```") {
+            if in_block {
+                last = Some(cur.join("\n"));
+                cur.clear();
+            }
+            in_block = !in_block;
+        } else if in_block {
+            cur.push(line);
+        }
+    }
+    if in_block && !cur.is_empty() { last = Some(cur.join("\n")); }
+    last.filter(|s| !s.trim().is_empty())
+}
+
+/// Opens or focuses tazuna Desktop app (both share ~/.local/share/tazuna/sessions; review 24, S6).
+fn open_desktop_app() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        for app in ["tazuna", "tazuna desktop"] {
+            if std::process::Command::new("/usr/bin/open").args(["-a", app]).status().is_ok_and(|s| s.success()) {
+                return format!("opened {app}");
+            }
+        }
+        return "tazuna desktop app not found in /Applications".into();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if std::process::Command::new("tazuna-desktop").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+            return "opened tazuna desktop".into();
+        }
+        return "tazuna-desktop not found on PATH".into();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if std::process::Command::new("cmd").args(["/C", "start", "", "tazuna-desktop"]).status().is_ok_and(|s| s.success()) {
+            return "opened tazuna desktop".into();
+        }
+        return "tazuna desktop app not found".into();
+    }
+}
+
 /// Copies the agent's latest reply to the clipboard (selecting text is awkward while the app captures the mouse).
 fn copy_last_reply(s: &Session) -> Result<(usize, platform::Copied)> {
     let text = s.blocks.iter().rev().find_map(|b| if let session::Block::Text { text, .. } = b { Some(text.clone()) } else { None }).context("no reply yet")?;
@@ -3490,6 +3521,8 @@ fn conversation_changes(start: Option<&std::collections::BTreeMap<String, String
     let mut out = changed_since(start, &std::env::current_dir().unwrap_or_default());
     let git: Vec<String> = out.iter().map(|c| c.path.clone()).collect();
     out.extend(ui::written_by_tools(s, &git));
+    // non-generated files first so `/diff` and Cockpit `files` open on real edited code instead of `.pyc` caches (review 24, C2)
+    out.sort_by_key(|c| ui::is_generated(&c.path));
     out
 }
 
@@ -4959,9 +4992,10 @@ fn run_live(
                                 // a file in the diff view: select it and open it where its first change is
                                 let d = diff_of(&v.changed[i]);
                                 v.toast = Some((open_file(&v.changed[i].path, ui::first_change(&d)), Instant::now()));
-                                v.diff = Some(ui::DiffPanel { selected: i, diff: d, scroll: 0 });
+                                let (show_gen, wrap) = v.diff.as_ref().map_or((false, true), |p| (p.show_gen, p.wrap));
+                                v.diff = Some(ui::DiffPanel { selected: i, diff: d, scroll: 0, show_gen, wrap });
                             } else if files_area.is_some_and(|r| r.contains(pos)) && !v.changed.is_empty() {
-                                v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(&v.changed[0]), scroll: 0 });
+                                v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(&v.changed[0]), scroll: 0, show_gen: false, wrap: true });
                             } else if cost_area.is_some_and(|r| r.contains(pos)) && v.list.is_none() && v.diff.is_none() {
                                 // the cost box: every account, as /usage
                                 open_usage(&mut v, &status_tx);
@@ -5178,7 +5212,7 @@ fn run_live(
             } else if !pk.in_models {
                 // the left pane has the keys: ↑↓ providers (the right pane follows), → or enter into its models, typing
                 // searches them, esc closes
-                let n = models::providers(&pk.cs).len();
+                let n = pk.group_count().saturating_sub(1);
                 let mut close = false;
                 match key.code {
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
@@ -5273,19 +5307,37 @@ fn run_live(
             }
             continue;
         }
-        // the /diff view owns the keyboard while open: ↑↓ switches files, j/k or PgUp/PgDn scrolls the inline diff, o/Enter opens in editor
+        // the /diff view owns the keyboard while open: ↑↓ switches files, j/k or PgUp/PgDn scrolls, w toggles wrap,
+        // g toggles generated caches/build files, o/Enter opens in editor
         if let (Some(p), false) = (v.diff.as_mut(), stop_key) {
-            let last = v.changed.len().saturating_sub(1);
+            let real_idx: Vec<usize> = v.changed.iter().enumerate().filter(|(_, c)| !ui::is_generated(&c.path)).map(|(i, _)| i).collect();
+            let vis_idx: Vec<usize> = if p.show_gen || real_idx.is_empty() { (0..v.changed.len()).collect() } else { real_idx };
+            let cur_vis = vis_idx.iter().position(|&i| i == p.selected).unwrap_or(0);
+            let last = vis_idx.len().saturating_sub(1);
             let dmax = p.diff.len().saturating_sub(1);
             match key.code {
                 KeyCode::Up | KeyCode::Down => {
-                    p.selected = if key.code == KeyCode::Up { p.selected.saturating_sub(1) } else { (p.selected + 1).min(last) };
-                    p.diff = v.changed.get(p.selected).map(diff_of).unwrap_or_default();
-                    p.scroll = 0;
+                    let next_vis = if key.code == KeyCode::Up { cur_vis.saturating_sub(1) } else { (cur_vis + 1).min(last) };
+                    if let Some(&fi) = vis_idx.get(next_vis) {
+                        p.selected = fi;
+                        p.diff = v.changed.get(fi).map(diff_of).unwrap_or_default();
+                        p.scroll = 0;
+                    }
                 }
-                KeyCode::Char('j') => p.scroll = (p.scroll + 1).min(dmax),
+                KeyCode::Char('g') => {
+                    p.show_gen = !p.show_gen;
+                    let next_real: Vec<usize> = v.changed.iter().enumerate().filter(|(_, c)| !ui::is_generated(&c.path)).map(|(i, _)| i).collect();
+                    let next_vis: Vec<usize> = if p.show_gen || next_real.is_empty() { (0..v.changed.len()).collect() } else { next_real };
+                    if !next_vis.contains(&p.selected) && let Some(&fi) = next_vis.first() {
+                        p.selected = fi;
+                        p.diff = v.changed.get(fi).map(diff_of).unwrap_or_default();
+                        p.scroll = 0;
+                    }
+                }
+                KeyCode::Char('w') => { p.wrap = !p.wrap; p.scroll = 0; }
+                KeyCode::Char('j') => p.scroll = (p.scroll + 1).min(dmax.saturating_mul(3).max(dmax)),
                 KeyCode::Char('k') => p.scroll = p.scroll.saturating_sub(1),
-                KeyCode::PageDown | KeyCode::Char(' ') => p.scroll = (p.scroll + 15).min(dmax),
+                KeyCode::PageDown | KeyCode::Char(' ') => p.scroll = (p.scroll + 15).min(dmax.saturating_mul(3).max(dmax)),
                 KeyCode::PageUp => p.scroll = p.scroll.saturating_sub(15),
                 KeyCode::Home => p.scroll = 0,
                 KeyCode::End => p.scroll = dmax,
@@ -5665,7 +5717,7 @@ fn run_live(
                 if mouse {
                     let _ = execute!(std::io::stdout(), EnableMouseCapture);
                 }
-                if supports_keyboard_enhancement().unwrap_or(false) {
+                if ui::keyboard_enhancement_fast() {
                     let _ = execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
                 }
                 match edited {
@@ -6131,9 +6183,34 @@ fn run_live(
                 if text == "/diff" {
                     v.changed = conversation_changes(git_start.as_ref(), &s);
                     match v.changed.first() {
-                        Some(c) => v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(c), scroll: 0 }),
+                        Some(c) => v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(c), scroll: 0, show_gen: false, wrap: true }),
                         None => s.apply(&json!({"type": "harness_info", "text": "no file changed in this conversation yet"}), live.elapsed_ms()),
                     }
+                    continue;
+                }
+                // /copy [code]: copy the last reply (or its last fenced code block) to the clipboard (review 24, S5)
+                if text == "/copy" || text.starts_with("/copy ") {
+                    let arg = text["/copy".len()..].trim();
+                    let note_msg = if arg == "code" {
+                        let last = s.blocks.iter().rev().find_map(|b| if let session::Block::Text { text, .. } = b { Some(text.as_str()) } else { None });
+                        let code = last.and_then(last_code_block);
+                        match code {
+                            Some(block) => copy_note(&block),
+                            None => "no fenced code block in the last reply".into(),
+                        }
+                    } else {
+                        match copy_last_reply(&s) {
+                            Ok((n, _)) => format!("copied last reply ({n} chars)"),
+                            Err(e) => format!("could not copy: {e:#}"),
+                        }
+                    };
+                    v.toast = Some((note_msg, Instant::now()));
+                    continue;
+                }
+                // /desktop: open or focus tazuna Desktop app (shared sessions in ~/.local/share/tazuna/sessions; review 24, S6)
+                if text == "/desktop" {
+                    let msg = open_desktop_app();
+                    v.toast = Some((msg, Instant::now()));
                     continue;
                 }
                 // /create WHAT: a command, a skill or a tool made by the agent in a fresh conversation, checked, then turned on
@@ -6419,10 +6496,27 @@ struct Picker {
     confirm: bool,
 }
 
+const FREE_GROUP: &str = "Free (runs now)";
+
+fn choice_is_free(c: &models::Choice) -> bool {
+    let p = ui::even_price(&c.price).to_ascii_lowercase();
+    (p == "free" || p.starts_with("free ")) && matches!(c.state, models::State::Ready | models::State::Unchecked)
+}
+
 impl Picker {
-    /// The provider selected on the left (None: All models).
+    /// The left-pane group selected (None: All models, Some(FREE_GROUP): free usable models, else provider name).
     fn group(&self) -> Option<String> {
-        self.psel.checked_sub(1).and_then(|i| models::providers(&self.cs).get(i).map(|(n, _)| n.clone()))
+        let has_free = self.cs.iter().any(choice_is_free);
+        match (self.psel, has_free) {
+            (0, _) => None,
+            (1, true) => Some(FREE_GROUP.to_string()),
+            (i, true) => models::providers(&self.cs).get(i - 2).map(|(n, _)| n.clone()),
+            (i, false) => models::providers(&self.cs).get(i - 1).map(|(n, _)| n.clone()),
+        }
+    }
+
+    fn group_count(&self) -> usize {
+        1 + usize::from(self.cs.iter().any(choice_is_free)) + models::providers(&self.cs).len()
     }
 }
 
@@ -6919,7 +7013,18 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
             (t, json!({"type": "harness_switch", "model": e["model"], "effort": e["effort"], "text": text}))
         }),
     };
-    switched.map(Some)
+    let prov_name = c.route.is_some().then(|| models::provider_of(c));
+    let is_free = {
+        let p = ui::even_price(&c.price).to_ascii_lowercase();
+        p == "free" || p.starts_with("free ")
+    };
+    switched.map(|(t, mut e)| {
+        if let Some(obj) = e.as_object_mut() {
+            if let Some(p) = prov_name { obj.insert("provider".into(), json!(p)); }
+            if is_free { obj.insert("free".into(), json!(true)); }
+        }
+        Some((t, e))
+    })
 }
 
 fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
@@ -6934,7 +7039,8 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
     let here = |c: &models::Choice| models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
     let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| models::provider_of(&cs[i]));
-    let psel = models::providers(&cs).iter().position(|(n, _)| Some(n) == current.as_ref()).map_or(0, |i| i + 1);
+    let free_off = 1 + usize::from(cs.iter().any(choice_is_free));
+    let psel = models::providers(&cs).iter().position(|(n, _)| Some(n) == current.as_ref()).map_or(0, |i| i + free_off);
     let mut p = Picker { cs, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
     p.sel = shown(&p.cs, "", p.group().as_deref()).iter().position(|&i| p.cs[i].model == live.model).unwrap_or(0);
     Ok(p)
@@ -7121,8 +7227,12 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
     let Picker { cs, sel, eff, prov, filter, psel, in_models, effort_at, effort_only, confirm } = pk;
     let group = pk.group();
     let usable = |i: usize| matches!(cs[i].state, models::State::Ready | models::State::Unchecked);
-    // the left pane: All models, then each provider with how many models and whether any can be picked now
+    // the left pane: All models, Free (runs now) when any usable free model exists, then each provider
     let mut groups = vec![("All models".to_string(), cs.len(), true, String::new())];
+    let free_count = cs.iter().filter(|c| choice_is_free(c)).count();
+    if free_count > 0 {
+        groups.push((FREE_GROUP.to_string(), free_count, true, "Free models ready to run right now".into()));
+    }
     groups.extend(models::providers(cs).into_iter().map(|(name, is)| {
         let ok = is.iter().any(|&i| usable(i));
         // a provider whose terms put the account at risk says so on its row (2026-11-22)
@@ -7133,11 +7243,11 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
     ui::ModelsPanel {
         rows: shown(cs, filter, group.as_deref()).into_iter().map(|i| {
             let c = &models::pinned(&cs[i], prov[i]);
-            // All models: each row says whose it is (one model can be on SubRouter and on Mortera)
-            // a label that ends in its provider ("Codestral 2508 (mistral)") says it once, as the provider
+            // All models & Free: each row says whose it is (one model can be on SubRouter and on Mortera)
             let whose = models::provider_of(c);
             let label = models::label_tail(&c.label).filter(|(_, last)| last.eq_ignore_ascii_case(&whose)).map_or(c.label.as_str(), |(name, _)| name);
-            let provider = if group.is_none() && whose != "Claude" && whose != "SubRouter" { whose.clone() } else { String::new() };
+            let show_prov = group.is_none() || group.as_deref() == Some(FREE_GROUP);
+            let provider = if show_prov && whose != "Claude" && whose != "SubRouter" { whose.clone() } else { String::new() };
             ui::ModelRow { label: ui::pretty_label(label), provider, place: c.place.clone(), price: ui::even_price(&c.price), note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
                 why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)) }
@@ -7169,28 +7279,68 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
     let model = shown(&pk.cs, &pk.filter, group.as_deref()).get(pk.sel).map(|&i| pk.cs[i].model.clone());
     np.filter = std::mem::take(&mut pk.filter);
     np.in_models = pk.in_models;
-    np.psel = group.and_then(|g| models::providers(&np.cs).iter().position(|(n, _)| *n == g)).map_or(0, |i| i + 1);
+    let free_off = 1 + usize::from(np.cs.iter().any(choice_is_free));
+    np.psel = match group.as_deref() {
+        None => 0,
+        Some(FREE_GROUP) if free_off == 2 => 1,
+        Some(g) => models::providers(&np.cs).iter().position(|(n, _)| n == g).map_or(0, |i| i + free_off),
+    };
     let rows = shown(&np.cs, &np.filter, np.group().as_deref());
     np.sel = model.and_then(|m| rows.iter().position(|&i| np.cs[i].model == m)).unwrap_or(0);
     *pk = np;
 }
 
-/// The model rows on screen: the open provider's, or with no provider open every provider's, that match what was typed,
-/// as indices into the choices.
+/// The model rows on screen: the open provider's (or Free), or with no provider open every provider's, matching what
+/// was typed, with effort variants grouped & ordered Low → Medium → High → XHigh → Max (matching Desktop `byLevel`; review 24, C6).
 fn shown(cs: &[models::Choice], filter: &str, group: Option<&str>) -> Vec<usize> {
-    (0..cs.len())
-        .filter(|&i| group.is_none_or(|g| models::provider_of(&cs[i]) == g))
+    let mut idxs: Vec<usize> = (0..cs.len())
+        .filter(|&i| match group {
+            None => true,
+            Some(FREE_GROUP) => choice_is_free(&cs[i]),
+            Some(g) => models::provider_of(&cs[i]) == g,
+        })
         .filter(|&i| model_matches(&cs[i], filter))
-        .collect()
+        .collect();
+    // group & order effort variants (Low -> Medium -> High -> XHigh -> Max, then Fast variants) per base model
+    let level_key = |label: &str| -> (String, u8) {
+        let pretty = ui::pretty_label(label);
+        let words: Vec<&str> = pretty.split_whitespace().collect();
+        let fast = usize::from(words.last().is_some_and(|w| w.eq_ignore_ascii_case("fast")));
+        let lvl = words.len().checked_sub(1 + fast).and_then(|k| words.get(k)).map(|w| w.to_ascii_lowercase());
+        let rank: u8 = match lvl.as_deref() {
+            Some("none" | "off") => 1,
+            Some("minimal") => 2,
+            Some("low") => 3,
+            Some("medium") => 4,
+            Some("high") => 5,
+            Some("xhigh") => 6,
+            Some("max") => 7,
+            _ => 0,
+        };
+        if rank > 0 {
+            (words[..words.len() - 1 - fast].join(" "), (fast as u8) * 10 + rank)
+        } else {
+            (pretty, 0)
+        }
+    };
+    let mut first_pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let keys: Vec<(usize, String, u8, usize)> = idxs.iter().enumerate().map(|(pos, &i)| {
+        let (base, r) = level_key(&cs[i].label);
+        let fp = *first_pos.entry(base.clone()).or_insert(pos);
+        (fp, base, r, i)
+    }).collect();
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by_key(|&k| (keys[k].0, keys[k].2, k));
+    idxs = order.into_iter().map(|k| keys[k].3).collect();
+    idxs
 }
 
 /// Whether a /model row is what was typed, by what the row shows: every word typed (any case, in any order) is somewhere in
 /// its name as drawn, its label, its model id, its place or its provider, where `-`, `_`, `/` and `:` read as a space too.
-/// The whole text was one substring of the label or the place: "deepseek v4.1" found nothing in "deepseek-v4.1-flash-1017"
-/// rows drawn as "DeepSeek V4.1 Flash 1017" (2026-11-21).
 #[inline(never)]
 fn model_matches(c: &models::Choice, typed: &str) -> bool {
-    let hay = format!("{} {} {} {} {} {}", ui::pretty_label(&c.label), ui::pretty_model(&c.model), c.label, c.model, c.place, models::provider_of(c)).to_lowercase();
+    let free_tag = if choice_is_free(c) { " free" } else { "" };
+    let hay = format!("{} {} {} {} {} {}{}", ui::pretty_label(&c.label), ui::pretty_model(&c.model), c.label, c.model, c.place, models::provider_of(c), free_tag).to_lowercase();
     let hay = format!("{hay} {}", hay.replace(['-', '_', '/', ':'], " "));
     typed.to_lowercase().split_whitespace().all(|w| hay.contains(w))
 }

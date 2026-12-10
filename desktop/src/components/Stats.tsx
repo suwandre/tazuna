@@ -315,10 +315,10 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   // [its name, the tooltip, what it shows, its text: the row is fitted again when a text's length changes]
   const parts: [string, string, ReactNode, string][] = [];
   const full = !!u.contextMax && u.contextPct >= CONTEXT_WARN;
-  if (ctx > 0) parts.push(["context", `Context: ${tok(settled(core).context)}${cu.contextMax ? ` of ${windowSaid(cu)}, ${cu.contextPct}%` : ""}${live}`, <>
+  if (ctx > 0) parts.push(["context", `Context: ${tok(settled(core).context)}${cu.contextMax ? ` of ${windowSaid(cu)}, ${cu.contextPct === 0 ? "<1%" : `${cu.contextPct}%`}` : ""}${live}`, <>
     <Gauge size={14} strokeWidth={1.5} className="text-faint" /><Num hold={settle} est={est} className={`font-medium ${est ? "" : "text-ink"}`}>{tok(ctx)}</Num>
     {u.contextMax && <><span className="tz-n3 -ml-0.5">of {u.contextMax}</span><span className="h-[5px] w-10 flex-none overflow-hidden rounded-[3px] bg-line-strong">
-      <i className={`block h-full rounded-[3px] ${full ? "bg-warn" : "bg-live"}`} style={{ width: `${u.contextPct}%` }} /></span><Num hold={settle} className={full ? "text-warn" : ""}>{u.contextPct}%</Num></>}</>, `${tok(ctx)}${u.contextPct}`]);
+      <i className={`block h-full rounded-[3px] ${full ? "bg-warn" : "bg-live"}`} style={{ width: u.contextPct === 0 ? "2px" : `${u.contextPct}%` }} /></span><Num hold={settle} className={full ? "text-warn" : ""}>{u.contextPct === 0 ? "<1%" : `${u.contextPct}%`}</Num></>}</>, `${tok(ctx)}${u.contextPct === 0 ? "<1%" : `${u.contextPct}%`}`]);
   // compaction (Claude's own, or the own loop's), between replies (CompactButton draws it); "Compacting…" while one runs,
   // whatever started it: the box is in sight wherever the transcript is scrolled
   const running = !!core.compacting;

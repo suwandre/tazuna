@@ -1,10 +1,11 @@
-import { Check, ChevronDown, ChevronLeft, ChevronUp, MessageSquare, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronUp, MessageSquare, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { core, type Review } from "../lib/tazuna";
 import { numbered, parse, patchOf, patchOfFile, sideBySide, wordMarks, type FileDiff } from "../lib/unidiff";
 import { langOf } from "../lib/markdown";
 import { toast } from "../lib/toast";
 import { CodeRow } from "./DiffView";
+import { FindBar } from "./FindBar";
 import { Counts, Parts, Sep } from "./Sep";
 import { generated, keysOf } from "../lib/types";
 import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Controls";
@@ -14,52 +15,79 @@ type Comment = { path: string; line: number; text: string; quote: string };
 type Writing = { path: string; line: number; quote: string; text: string };
 
 const SPLIT = "tazuna.review.split";
+// unsent review comments preserved across accidental Esc/close while the window runs (review 24, D3)
+const draftComments = new Map<string, Comment[]>();
 
 // The review: a pane over the conversation (Esc goes back to it), not a dialog over the window, since desktop 0.1.94
 // (design review 9, variant A of mockups/v6.html). Every changed file one under another, the list on the left jumps to
 // one; the words that changed inside a line are marked; unified or split. Each piece, or a whole file, can be staged or
-// reverted in the work tree (on uncommitted changes); a click on a line leaves a comment, and the comments go to the agent
-// together. Scopes: uncommitted, the branch against its base, one turn (from its change card).
-export function ReviewView({ start, turns, onClose, onSend }: {
+// reverted in the work tree (on uncommitted changes); a click on a line's gutter + button leaves a comment without
+// interfering with text selection, and the comments go to the agent together. Scopes: uncommitted, the branch against
+// its base, one turn (from its change card).
+export function ReviewView({ start, turns, onClose, onSend, draftKey = "default" }: {
   /** with `path`: that file in view once the diff is in (a change card's "Diff") */
-  start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void;
+  start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void; draftKey?: string;
 }) {
   const [scope, setScope] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
   const [sel, setSel] = useState<string | null>(start.path ?? null);
-  const [comments, setComments] = useState<Comment[]>([]);
+  const [comments, setCommentsNow] = useState<Comment[]>(() => draftComments.get(draftKey) ?? []);
+  const setComments = (next: Comment[]) => {
+    setCommentsNow(next);
+    if (next.length) draftComments.set(draftKey, next); else draftComments.delete(draftKey);
+  };
   const [writing, setWriting] = useState<Writing | null>(null);
   const [split, setSplitNow] = useState(() => localStorage.getItem(SPLIT) === "1");
   const setSplit = (on: boolean) => { localStorage.setItem(SPLIT, on ? "1" : "0"); setSplitNow(on); };
   // a whole file or hunk reverted takes a second click (its changes leave the work tree)
   const [armed, setArmed] = useState<string | null>(null);
   const [armedPiece, setArmedPiece] = useState<string | null>(null);
-  // per-file Viewed checkmarks (auto-collapses reviewed files)
-  const [viewed, setViewed] = useState<Set<string>>(() => new Set());
-  const toggleViewed = (path: string) => setViewed((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; });
-  const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({}), hunks = useRef<HTMLDivElement[]>([]);
+  // per-file Viewed checkmarks scoped to (scope, turn) so switching Uncommitted -> Branch never hides unreviewed files
+  const scopeKey = `${scope.scope}:${scope.turn ?? ""}`;
+  const [viewedByScope, setViewedByScope] = useState<Record<string, Set<string>>>({});
+  const viewed = viewedByScope[scopeKey] ?? new Set<string>();
+  const toggleViewed = (path: string) => setViewedByScope((prev) => {
+    const next = new Set(prev[scopeKey] ?? []);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return { ...prev, [scopeKey]: next };
+  });
+  const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({}), hunks = useRef<{ key: string; el: HTMLDivElement }[]>([]);
+  const [activeHunk, setActiveHunk] = useState<string | null>(null);
   const hunkAt = useRef(-1);
   const writingNow = useRef(writing);
   writingNow.current = writing;
+  const commentsNow = useRef(comments);
+  commentsNow.current = comments;
+  const closeWithNotice = () => {
+    const n = commentsNow.current.length;
+    if (n > 0) toast(`${n} unsent review comment${n === 1 ? "" : "s"} kept until you return to Review`, { key: "review-draft" });
+    onClose();
+  };
+  const closeRef = useRef(closeWithNotice);
+  closeRef.current = closeWithNotice;
   const load = () => core.review(scope.scope, scope.turn).catch(() => {});
   const stepHunk = (dir: 1 | -1) => {
-    const list = hunks.current.filter((el) => el?.isConnected);
+    const list = hunks.current.filter((h) => h.el?.isConnected);
     if (!list.length) return;
     hunkAt.current = hunkAt.current < 0 ? (dir > 0 ? 0 : list.length - 1) : (hunkAt.current + dir + list.length) % list.length;
-    list[hunkAt.current]?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const hit = list[hunkAt.current];
+    setActiveHunk(hit.key);
+    hit.el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   useEffect(() => {
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
     const off = core.onReview((r) => { if (r.scope === scope.scope && (r.turn ?? undefined) === scope.turn && !r.path) setReview(r); });
     load();
+    hunkAt.current = -1;
+    setActiveHunk(null);
     pane.current?.focus();
-    // Esc goes back to the conversation unless a dialog/menu or comment editor sits above it; j/k step between hunks
+    // Esc goes back to the conversation unless a dialog/menu, FindBar or comment editor sits above it; j/k step between hunks
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
-      const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)");
+      const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=search], .tz-pop:not(.tz-out)");
       if (e.key === "Escape" && !writingNow.current && !modalUp) {
-        onClose();
+        closeRef.current();
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus());
       } else if (!inField && !modalUp && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === "j") { e.preventDefault(); stepHunk(1); }
@@ -111,10 +139,12 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   const send = () => {
     const body = comments.map((c) => `- \`${c.path}\` line ${c.line}: ${c.text}\n  > ${c.quote.slice(1).trim()}`).join("\n");
     onSend(`Review comments on the changes; please address each:\n\n${body}`);
+    setComments([]);
     onClose();
   };
   const keep = (w: Writing) => {
-    const rest = comments.filter((x) => !(x.path === w.path && x.line === w.line));
+    // key by (path, line, quote) so commenting on deleted line N and added line N never overwrite each other
+    const rest = comments.filter((x) => !(x.path === w.path && x.line === w.line && x.quote === w.quote));
     setComments(w.text.trim() ? [...rest, { ...w, text: w.text.trim() }] : rest);
     setWriting(null);
   };
@@ -130,22 +160,26 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   const textButton = "rounded px-2 py-0.5 text-[12px] hover:bg-hover";
   hunks.current = [];
 
-  /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow); a click
-   * comments on it (never a drag-selection of code). */
+  /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow). Commenting
+   * lives on a dedicated 24 px gutter button so double-clicking or drag-selecting code never pops open an editor and
+   * keyboard users don't tab through hundreds of individual lines (review 24, D3). */
   const line = (f: FileDiff, i: number, marks: Map<number, [number, number]>, nums: ReturnType<typeof numbered>, num: "old" | "new" | "both", width: number) => {
     const l = nums[i], kind = l.line[0], at = l.new ?? l.old ?? 0;
     const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
-    const comment = (fromClick = false) => {
-      if (fromClick && window.getSelection()?.toString()) return;
+    const comment = () => {
       if (kind !== "\\") setWriting({ path: f.path, line: at, quote: l.line, text: c?.text ?? "" });
     };
     return (
       <CodeRow text={l.line.slice(1)} kind={kind} mark={marks.get(i)} language={langOf(f.path)} width={width}
         nums={num === "old" ? [l.old] : num === "new" ? [l.new] : [l.old, l.new]}
-        onClick={() => comment(true)} role="button" tabIndex={0} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}: ${l.line.slice(0, 80)}`}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); comment(false); } }}
-        className="group cursor-pointer hover:bg-hover">
-        <MessageSquare size={12} strokeWidth={1.5} className={`mr-2 mt-1 flex-none ${c ? "text-accent" : "invisible text-faint group-hover:visible group-focus-visible:visible"}`} />
+        className="group items-center hover:bg-hover/60">
+        {kind !== "\\" && (
+          <button type="button" onClick={comment} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}`}
+            title={c ? "Edit comment" : `Comment on line ${at}`}
+            className={`mr-1.5 grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-accent ${c ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
+            {c ? <MessageSquare size={12} strokeWidth={1.75} /> : <Plus size={13} strokeWidth={2} />}
+          </button>
+        )}
       </CodeRow>
     );
   };
@@ -183,10 +217,10 @@ export function ReviewView({ start, turns, onClose, onSend }: {
   };
 
   return (
-    <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter absolute inset-0 z-10 flex min-h-0 flex-col bg-main outline-none">
+    <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
       {/* on the conversation's header's row (a drag region as it is), clear of the traffic lights in a narrow window */}
       <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
-        <button onClick={onClose} title="Back to the conversation (Esc)" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
+        <button onClick={closeWithNotice} title="Back to the conversation (Esc)" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
           <ChevronLeft size={14} strokeWidth={1.5} />Conversation<kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint">Esc</kbd></button>
         <span className="h-4 w-px bg-line-strong" aria-hidden="true" />
         <span className="font-medium">Review</span>
@@ -231,7 +265,9 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             className="mt-1 flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] text-faint hover:bg-hover hover:text-ink">
             <span>{gen.length} generated file{gen.length === 1 ? "" : "s"}</span><span className="text-accent-ink">{showGen ? "Hide" : "Show"}</span></button>}
         </nav>
-        <div ref={scroller} onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" />
+        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
           {listed.map((f) => {
             const isViewed = viewed.has(f.path);
             return (
@@ -256,8 +292,9 @@ export function ReviewView({ start, turns, onClose, onSend }: {
                 // the numbers' column as wide as the piece's last number (4.5 digits at the least: the review's 40 px)
                 const nums = numbered(p), rows = sideBySide(p), marks = wordMarks(p), w = Math.max(4.5, String(Math.max(p.oldStart, p.newStart) + p.lines.length).length);
                 const pkey = `${f.path}\0${k}`;
+                const isHunk = activeHunk === pkey;
                 return (
-                  <div key={`${k}:${p.header}`} ref={(el) => { if (el) hunks.current.push(el); }} className={k > 0 ? "border-t border-line" : ""}>
+                  <div key={`${k}:${p.header}`} ref={(el) => { if (el) hunks.current.push({ key: pkey, el }); }} className={`${k > 0 ? "border-t border-line" : ""} ${isHunk ? "shadow-[inset_2.5px_0_0_var(--accent)]" : ""}`}>
                     <div className="flex items-center gap-2 border-b border-line-soft bg-accent-soft/40 px-3 py-1">
                       <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">{p.header}</span>
                       {canMutate && <>
@@ -285,6 +322,7 @@ export function ReviewView({ start, turns, onClose, onSend }: {
             </div>
             );
           })}
+        </div>
         </div>
       </div>
     </section>

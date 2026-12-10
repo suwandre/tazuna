@@ -172,7 +172,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // the session's share, and the last call's (what Claude Code's cache meters show: one call after a short exchange
     // reads ~99%, the whole session less, since every call writes what is new once)
     let last = s.last_call_hit().map_or(String::new(), |h| format!("   last {:.0}%", h * 100.0));
-    gauge(f, g2, s.usage.cache_hit(), &format!("{:<12}{} {:.0}%{last}", "cache read", human(s.usage.cache_read), s.usage.cache_hit() * 100.0), if misses == 0 { th.accent } else { th.warn }, th);
+    let hit_str = if s.usage.cache_read > 0 { format!("{}%", pct_tenths(s.usage.cache_read, s.usage.total_in())) } else { "0%".into() };
+    gauge(f, g2, s.usage.cache_hit(), &format!("{:<12}{} {hit_str}{last}", "cache read", human(s.usage.cache_read)), if misses == 0 { th.accent } else { th.warn }, th);
     f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{:<12}", "cache write"), st(th.text)), Span::styled(human(s.usage.cache_write), st(th.text)), Span::styled(miss, st(th.warn))])), g3);
     // how long the cache stays warm: after that the next call writes the whole context again
     if let Some((left, ttl)) = cache_life {
@@ -289,9 +290,15 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let a = b.inner(p_cost).inner(Margin { horizontal: 1, vertical: 0 });
     f.render_widget(b, p_cost);
     let per_turn = if s.turns > 0 { s.cost() / s.turns as f64 } else { 0.0 };
+    let cost_text = cost_str(s);
+    let is_free = cost_text == "free";
+    let mut cost_line = vec![Span::styled(cost_text.clone(), st(if is_free { th.ok } else { th.text }).add_modifier(Modifier::BOLD))];
+    if !is_free && !cost_text.starts_with("on ") {
+        cost_line.push(Span::styled(format!("   {}/call", usd(per_turn)), st(th.dim)));
+    }
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(vec![Span::styled(cost_str(s), st(th.text).add_modifier(Modifier::BOLD)), Span::styled(format!("   {}/call", usd(per_turn)), st(th.dim))]),
+            Line::from(cost_line),
             // the account in use, then another only when it needs you, each on a line of its own (on one line the sidebar
             // cut a balance to "$8", 2026-11-02); every account a click away (/usage)
             accounts.0,
@@ -337,27 +344,40 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     f.render_widget(Paragraph::new(rows), a);
 
     // files: what this conversation changed (git) as a total and the files that fit, each with its counts; a click
-    // here (or /diff) opens all of them with their diffs. Outside git: the files its tools named.
+    // here (or /diff) opens all of them with their diffs. Filters generated caches/build output first so real edited
+    // files are never buried behind .pyc, omits +0/−0, and keeps at least 1 real filename visible (review 24, C3).
     let b = hot_panel("files", th, under_mouse(v, p_files) && !v.changed.is_empty());
     let a = b.inner(p_files).inner(Margin { horizontal: 1, vertical: 0 });
     f.render_widget(b, p_files);
     let rows: Vec<Line> = if !v.changed.is_empty() {
-        let (add, del) = v.changed.iter().fold((0, 0), |(x, y), c| (x + c.added, y + c.removed));
-        let mut rows = vec![Line::from(vec![
-            Span::styled(format!("{} ", files_n(v.changed.len())), st(th.text)),
-            Span::styled(format!("+{add} "), st(th.ok)),
-            Span::styled(format!("−{del}"), st(th.err)),
-            Span::styled("  click: diffs", st(th.faint)),
-        ])];
+        let real: Vec<&Changed> = v.changed.iter().filter(|c| !is_generated(&c.path)).collect();
+        let gen_n = v.changed.len() - real.len();
+        let listed: Vec<&Changed> = if real.is_empty() { v.changed.iter().collect() } else { real };
+        let (add, del) = listed.iter().fold((0, 0), |(x, y), c| (x + c.added, y + c.removed));
+        let mut head = vec![Span::styled(format!("{} ", files_n(listed.len())), st(th.text))];
+        if add > 0 { head.push(Span::styled(format!("+{add} "), st(th.ok))); }
+        if del > 0 { head.push(Span::styled(format!("−{del} "), st(th.err))); }
+        head.push(Span::styled(" click: diffs", st(th.faint)));
+        let mut rows = vec![Line::from(head)];
         let room = (a.height as usize).saturating_sub(1);
-        let shown = if v.changed.len() > room { room.saturating_sub(1) } else { room };
-        for c in v.changed.iter().take(shown) {
-            let counts = format!(" +{} −{}", c.added, c.removed);
-            let path = fit_path(&super::plain(&c.path), (a.width as usize).saturating_sub(counts.width()));
-            rows.push(Line::from(vec![Span::styled(path, st(th.dim)), Span::styled(format!(" +{}", c.added), st(th.ok)), Span::styled(format!(" −{}", c.removed), st(th.err))]));
+        // keep at least 1 filename visible whenever room >= 1 (never "+3 more" with zero filenames!)
+        let shown = if listed.len() <= room { listed.len() } else if room <= 1 { room } else { room - 1 };
+        for c in listed.iter().take(shown) {
+            let mut spans = vec![];
+            let mut counts_w = 0usize;
+            if c.added > 0 { counts_w += format!(" +{}", c.added).width(); }
+            if c.removed > 0 { counts_w += format!(" −{}", c.removed).width(); }
+            let path = fit_path(&super::plain(&c.path), (a.width as usize).saturating_sub(counts_w));
+            spans.push(Span::styled(path, st(th.dim)));
+            if c.added > 0 { spans.push(Span::styled(format!(" +{}", c.added), st(th.ok))); }
+            if c.removed > 0 { spans.push(Span::styled(format!(" −{}", c.removed), st(th.err))); }
+            rows.push(Line::from(spans));
         }
-        if v.changed.len() > shown {
-            rows.push(Line::from(Span::styled(format!("+{} more", v.changed.len() - shown), st(th.faint))));
+        let extra_files = listed.len().saturating_sub(shown);
+        if extra_files > 0 && rows.len() < a.height as usize {
+            rows.push(Line::from(Span::styled(format!("+{extra_files} more"), st(th.faint))));
+        } else if gen_n > 0 && !v.changed.iter().all(|c| is_generated(&c.path)) && rows.len() < a.height as usize {
+            rows.push(Line::from(Span::styled(format!("+{gen_n} generated"), st(th.faint))));
         }
         rows
     } else {

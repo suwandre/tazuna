@@ -1,8 +1,9 @@
 import { ArrowUp, Square, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messages as viewMessages, replyOut } from "../lib/fromView";
 import type { View } from "../lib/tazuna";
 import { Approval } from "./Approval";
+import { quietButton } from "./Controls";
 import { Transcript } from "./Transcript";
 
 /** A side chat beside the conversation (docs/DESKTOP.md 0.2): a fork of it on the same model, so it knows everything said
@@ -12,22 +13,42 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
   /** narrow window: floats over the conversation instead of crushing the reading column */ over?: boolean;
 }) {
   const [text, setText] = useState("");
+  const [confirmClose, setConfirmClose] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
   const busy = !!view && !["Ready", "Done"].includes(view.activity);
   // nothing goes to it until its core says plan mode (it set that with the fork; a failed fork is not sent to)
   const ready = view?.mode === "plan";
   const messages = view ? viewMessages(view) : [];
-  const send = () => { const t = text.trim(); if (t && ready) { onSend(t); setText(""); } };
+  const hasHistory = messages.length > 0;
+  const send = () => { const t = text.trim(); if (t && ready) { onSend(t); setText(""); setConfirmClose(false); } };
+  // auto-grow textarea up to 6 lines (~140 px) instead of staying locked at rows={2} (review 24, D5)
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 40), 140)}px`;
+  }, [text]);
+  useEffect(() => {
+    if (!confirmClose) return;
+    const t = setTimeout(() => setConfirmClose(false), 5000);
+    return () => clearTimeout(t);
+  }, [confirmClose]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], .tz-pop:not([data-side]):not(.tz-out)")) return;
       const inside = (e.target as HTMLElement)?.closest?.("[data-side]");
       if (busy && inside) { e.preventDefault(); e.stopPropagation(); onStop(); }
-      else if (!busy && (inside || over)) { e.preventDefault(); e.stopPropagation(); onClose(); }
+      else if (!busy && (inside || over)) {
+        e.preventDefault(); e.stopPropagation();
+        // protect side chat history from reflexive single-Esc destruction: ask once, second Esc closes
+        if (hasHistory && !confirmClose) setConfirmClose(true);
+        else onClose();
+      }
     };
     window.addEventListener("keydown", esc, true);
     return () => window.removeEventListener("keydown", esc, true);
-  }, [busy, over, onClose, onStop]);
+  }, [busy, over, hasHistory, confirmClose, onClose, onStop]);
   return (
     <aside data-side aria-label="Side chat" className={over
       ? "tz-pop fixed bottom-9 right-4 top-[calc(48*var(--tz-pt)+8px)] z-30 flex w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-main"
@@ -39,6 +60,13 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
           <span className="truncate text-[12px] text-faint" title="Knows this conversation. Nothing here goes back to it, and it changes no files.">knows this conversation, changes nothing</span></span>
         <button onClick={onClose} title="Close the side chat (Esc)" aria-label="Close the side chat" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
       </div>
+      {confirmClose && (
+        <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/[0.08] px-3 py-2 text-[12px] text-ink-2">
+          <span className="min-w-0 flex-1">Close side chat? Its messages aren’t saved. Press Esc again or Close.</span>
+          <button onClick={() => setConfirmClose(false)} className={quietButton}>Keep</button>
+          <button onClick={onClose} className={`${quietButton} text-bad!`}>Close</button>
+        </div>
+      )}
       {messages.length === 0 && !busy && <div className="px-4 pt-4 text-[12.5px] text-faint">{!view ? "Starting…" : ready ? "Ask about the conversation: what it decided and why, what is left, what a step did." : "Not in plan mode, so nothing is sent."}</div>}
       <Transcript messages={messages} busy={busy} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
         since={view?.compacting ? view.compacting_since ?? undefined : undefined} out={busy ? replyOut(view) : 0} live={busy ? view?.live : null} jumps={false} />
@@ -46,9 +74,9 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
       {/* the box's bottom on the main box's line (both 22 px over the sheet's edge; design review 10) */}
       <div className="px-3 pb-[22px]">
         <div className="flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-accent">
-          <textarea rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask on the side…"
+          <textarea ref={box} rows={2} autoFocus value={text} onChange={(e) => { setText(e.target.value); if (confirmClose) setConfirmClose(false); }} placeholder="Ask on the side…"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-            className="min-w-0 flex-1 resize-none bg-transparent text-ink outline-none placeholder:text-faint" />
+            className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-ink outline-none placeholder:text-faint" />
           {/* Stop stays visible beside Send while typing during a busy reply */}
           {busy && <button onClick={onStop} title="Stop (Esc)" aria-label="Stop" className="grid size-[28px] flex-none place-items-center rounded-full bg-ink text-canvas"><Square size={11} strokeWidth={2} fill="currentColor" /></button>}
           {(!busy || text.trim()) && <button onClick={send} disabled={!text.trim() || !ready} title="Send (Enter)" aria-label="Send"

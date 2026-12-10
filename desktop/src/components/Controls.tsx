@@ -20,12 +20,30 @@ export function Segmented<T extends string>({ value, options, onChange, label, w
   tabs?: string;
 }) {
   const at = options.findIndex(([v]) => v === value);
+  const track = useRef<HTMLSpanElement>(null);
+  const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const measure = () => {
+    const el = track.current;
+    if (!el || at < 0) { setThumb(null); return; }
+    const btn = el.querySelectorAll<HTMLElement>("[role=radio], [role=tab]")[at];
+    if (!btn) { setThumb(null); return; }
+    setThumb({ left: btn.offsetLeft, top: btn.offsetTop, width: btn.offsetWidth, height: btn.offsetHeight });
+  };
+  useLayoutEffect(measure, [at, options.length, wrap]);
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [at, options.length]);
   const role = (v: T) => (tabs ? { role: "tab", "aria-selected": v === value, id: `${tabs}-tab-${v}`, "aria-controls": `${tabs}-${v}` } : { role: "radio", "aria-checked": v === value });
   return (
-    <span role={tabs ? "tablist" : "radiogroup"} aria-label={label} onKeyDown={(e) => rovingKeys(e, options.map(([v]) => v), at, (v) => onChange(v, true))} className={`inline-flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] ${wrap ? "flex-wrap" : ""}`}>
+    <span ref={track} role={tabs ? "tablist" : "radiogroup"} aria-label={label} onKeyDown={(e) => rovingKeys(e, options.map(([v]) => v), at, (v) => onChange(v, true))} className={`relative inline-flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] ${wrap ? "flex-wrap" : ""}`}>
+      {thumb && <span aria-hidden="true" className="tz-seg-thumb" style={{ left: thumb.left, top: thumb.top, width: thumb.width, height: thumb.height }} />}
       {options.map(([v, l], i) => (
         <button key={v} {...role(v)} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)}
-          className={`whitespace-nowrap rounded-[5px] px-[11px] py-[3px] ${v === value ? "bg-card font-medium text-ink shadow-[0_0_0_1px_var(--line-strong)]" : "text-muted hover:text-ink"}`}>{l}</button>
+          className={`relative z-[1] whitespace-nowrap rounded-[5px] px-[11px] py-[3px] hover:bg-transparent ${v === value ? "font-medium text-ink" : "text-muted hover:text-ink"} ${!thumb && v === value ? "bg-card shadow-[0_0_0_1px_var(--line-strong)]" : ""}`}>{l}</button>
       ))}
     </span>
   );
@@ -46,10 +64,13 @@ export function rovingKeys<T>(e: React.KeyboardEvent<HTMLElement>, options: read
 export function Swatches<T extends string>({ value, options, onChange, label }: { value: T; options: readonly T[]; onChange: (v: T) => void; label: string }) {
   const at = options.indexOf(value);
   return (
-    <span role="radiogroup" aria-label={label} onKeyDown={(e) => rovingKeys(e, options, at, onChange)} className="inline-flex flex-none gap-[9px]">
+    <span role="radiogroup" aria-label={label} onKeyDown={(e) => rovingKeys(e, options, at, onChange)} className="inline-flex flex-none gap-[5px]">
       {options.map((v, i) => (
-        <button key={v} role="radio" aria-checked={v === value} aria-label={v} title={v} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)} data-accent={v.toLowerCase()} style={{ background: "var(--accent)" }}
-          className={`size-5 rounded-full focus-visible:outline-offset-[5px] ${v === value ? "shadow-[inset_0_0_0_1px_#0003,0_0_0_2px_var(--card),0_0_0_4px_var(--ink)]" : "shadow-[inset_0_0_0_1px_#0003]"}`} />
+        <button key={v} role="radio" aria-checked={v === value} aria-label={v} title={v} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)} data-accent={v.toLowerCase()}
+          className="grid size-6 place-items-center rounded-full hover:bg-transparent focus-visible:outline-offset-[2px]">
+          <span aria-hidden="true" style={{ background: "var(--accent)" }}
+            className={`block size-[18px] rounded-full ${v === value ? "shadow-[inset_0_0_0_1px_#0003,0_0_0_2px_var(--card),0_0_0_4px_var(--ink)]" : "shadow-[inset_0_0_0_1px_#0003]"}`} />
+        </button>
       ))}
     </span>
   );

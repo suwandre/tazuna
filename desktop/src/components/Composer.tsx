@@ -98,6 +98,14 @@ try {
 export const PICK_MODEL = "tazuna-pick-model";
 const DRAFT_FILES = "tazuna.draft-files.";
 const DRAFT_FROM = "tazuna.draft-from.";
+const PROMPT_HISTORY = "tazuna.prompt-history";
+const readHistory = (): string[] => { try { const v = JSON.parse(localStorage.getItem(PROMPT_HISTORY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
+const pushHistory = (prompt: string) => {
+  const t = prompt.trim();
+  if (!t) return;
+  const old = readHistory().filter((x) => x !== t);
+  try { localStorage.setItem(PROMPT_HISTORY, JSON.stringify([...old.slice(-99), t])); } catch { /* ignore */ }
+};
 export const draftFiles = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(DRAFT_FILES + key) ?? "[]"); } catch { return []; } };
 export const saveDraftFiles = (key: string, files: string[]) => {
   if (files.length) localStorage.setItem(DRAFT_FILES + key, JSON.stringify(files)); else localStorage.removeItem(DRAFT_FILES + key);
@@ -163,6 +171,8 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   // visual drag-over affordance when files are dragged over the composer
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+  // ↑/↓ prompt history recall (review 24, S2: matches CLI Editor's history browsing)
+  const histIdx = useRef<number | null>(null), savedDraft = useRef("");
   // the menu over the box for the `/` or `@` word at the caret; Esc shuts it until the text changes
   const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
@@ -280,6 +290,8 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
     if (readOnly || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     const t = composed({ text, files });
     if (!t) return;
+    if (text.trim()) pushHistory(text);
+    histIdx.current = null;
     (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null);
   };
   const ready = !readOnly && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
@@ -319,7 +331,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { histIdx.current = null; setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-expanded={!!menu} aria-controls={menu ? "tz-complete" : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // A file copied in Finder brings its name as text too: the image alone goes in
@@ -341,6 +353,32 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
               if (n > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n); return; }
               if (n > 0 && (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) { e.preventDefault(); take(menu.items[sel] ?? menu.items[0]); return; }
               if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setShut(true); return; }
+            }
+            // ↑/↓ recalls previous sent prompts when at the top/bottom edge (review 24, S2)
+            if (!menu && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+              const ta = e.currentTarget, atStart = ta.selectionStart === 0 && ta.selectionEnd === 0, atEnd = ta.selectionStart === text.length && ta.selectionEnd === text.length;
+              const hist = readHistory();
+              if (e.key === "ArrowUp" && hist.length && (text === "" || (histIdx.current != null && atStart))) {
+                e.preventDefault();
+                if (histIdx.current == null) { savedDraft.current = text; histIdx.current = hist.length - 1; }
+                else if (histIdx.current > 0) histIdx.current--;
+                const next = hist[histIdx.current];
+                setText(next); setCaret(next.length);
+                requestAnimationFrame(() => ta.setSelectionRange(0, 0));
+                return;
+              }
+              if (e.key === "ArrowDown" && histIdx.current != null && (atEnd || atStart)) {
+                e.preventDefault();
+                if (histIdx.current + 1 < hist.length) {
+                  histIdx.current++;
+                  const next = hist[histIdx.current];
+                  setText(next); setCaret(next.length);
+                } else {
+                  histIdx.current = null;
+                  setText(savedDraft.current); setCaret(savedDraft.current.length);
+                }
+                return;
+              }
             }
             // Shift+Tab: to a question's buttons when one asks, else normal reverse keyboard navigation (⌘⇧M cycles mode)
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }

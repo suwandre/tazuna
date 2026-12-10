@@ -188,7 +188,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
                   <span className={`truncate ${asking ? "text-bad" : ""}`}>{asking ? (s.running ? "Stop and close?" : "Close this terminal?") : name_}</span></button>
                 {/* the pointer's way to close it; the keyboard's is Delete on the tab */}
                 {chosen && <button tabIndex={-1} aria-hidden="true" onClick={() => shut(s.id)} title="Close"
-                  className="mr-1 grid size-[18px] flex-none place-items-center rounded text-faint hover:text-ink"><X size={12} strokeWidth={1.75} /></button>}
+                  className="mr-0.5 grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={12} strokeWidth={1.75} /></button>}
               </span>
             );
           })}

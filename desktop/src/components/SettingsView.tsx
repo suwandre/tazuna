@@ -100,6 +100,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [keysNow, setKeysNow] = useState(() => localStorage.getItem(HOTKEY) ?? defaultHotkey);
   const [hotkeyNote, setHotkeyNote] = useState("");
   const [cap, setCap] = useState<string | null>(null);
+  const [capSaved, setCapSaved] = useState(false);
+  const [hookSaved, setHookSaved] = useState(false);
   // Claude's auto-compact: the last choice ("default", "80"), shown at once with a spinner until the settings come back with
   // it (an older reply does not end it; the newest click wins), a send that failed, or 6 s; then "Not saved" where it did not
   // take (the core says nothing else: a notice went to the conversation behind the dialog)
@@ -184,6 +186,9 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   // asked once when opened (the window re-renders on every streamed view, with a new onClose each time)
   const close = useRef(onClose);
   close.current = onClose;
+  // Escape steps out of inline sub-states (plugin code review, provider sign-in confirm, key field) before closing Settings
+  const subStateRef = useRef({ reading: false, confirming: false, keyFor: null as string | null });
+  subStateRef.current = { reading: !!reading, confirming: !!confirming, keyFor };
   useEffect(() => {
     const off = core.onSettings((x) => { setSt(x); const said = compactSaid(x.autocompact);
       if (said === compactLast.current) setCompactNote(false);
@@ -217,6 +222,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus")) return;
+      const st_ = subStateRef.current;
+      if (st_.reading) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
+      if (st_.confirming) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
+      if (st_.keyFor) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
@@ -291,7 +300,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
         // OpenAI's wording for its sign-in button; a warning to confirm first where the sign-in sends another app's identity
         : <button disabled={busy(p)} onClick={() => (p.warn && !p.confirmed ? setConfirming(p.name) : signIn(p))} data-sign-in={p.name}
           className={button}>{p.sign_in === "chatgpt" ? "Continue with ChatGPT" : "Sign in"}</button>}
-        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Open ${p.place}`} title={`Open ${p.place}`} className="rounded p-1 text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
+        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Open ${p.place}`} title={`Open ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
       {!p.local && !p.sign_in && <>
         {keyFor === p.name ? <>
@@ -312,7 +321,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           {p.key === ENV_ONLY && <button onClick={() => save(p.name, "")} title="Keep this key for every start, readable by you only" className={button}>Save it</button>}
           <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? "Replace key" : "Add key"}</button>
         </>}
-        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="rounded p-1 text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
+        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
     </Row>
   );
@@ -398,9 +407,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 : <>Runs in <span className="font-mono">{hook.cwd}</span> after each turn that changed files, at no token cost. Kept in your settings, never the repository's.</>}>
                 {chat ? <div className="px-4 py-3 text-[12.5px] text-muted">For projects only: open a project, then set its command here.</div> : <>
                 <div className="flex items-center gap-2 px-4 py-3">
-                  <input value={hookCmd ?? hook.after_turn ?? ""} onChange={(e) => setHookCmd(e.target.value)} placeholder="none, e.g. cargo fmt" aria-label="Command after each turn"
-                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && hookCmd != null) core.hook(hookCmd.trim()).then(() => setHookCmd(null)); }} className={`min-w-0 flex-1 ${input}`} />
-                  <button disabled={hookCmd == null} onClick={() => core.hook(hookCmd!.trim()).then(() => setHookCmd(null))} className={button}>Save</button>
+                  <input value={hookCmd ?? hook.after_turn ?? ""} onChange={(e) => { setHookCmd(e.target.value); setHookSaved(false); }} placeholder="none, e.g. cargo fmt" aria-label="Command after each turn"
+                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && hookCmd != null) core.hook(hookCmd.trim()).then(() => { setHookCmd(null); setHookSaved(true); setTimeout(() => setHookSaved(false), 2500); }); }} className={`min-w-0 flex-1 ${input}`} />
+                  {hookSaved && <span role="status" className="text-[12px] text-ok">Saved</span>}
+                  <button disabled={hookCmd == null} onClick={() => core.hook(hookCmd!.trim()).then(() => { setHookCmd(null); setHookSaved(true); setTimeout(() => setHookSaved(false), 2500); })} className={button}>Save</button>
                 </div>
                 {hook.note && <div className="px-4 py-2.5 text-[12px] text-bad">{hook.note}</div>}
                 </>}
@@ -448,9 +458,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
 
             <Section title="Privacy & spend" label="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
               <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">${(st.spent_24h ?? 0).toFixed(2)}</span>. Empty: no cap.</>}>
+                {capSaved && <span role="status" className="text-[12px] text-ok">Saved</span>}
                 <span className="text-ink-2">$</span>
-                <input value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => setCap(e.target.value)} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input}`} />
-                <button disabled={cap == null || (cap.trim() !== "" && !(Number(cap) >= 0))} onClick={() => core.setSpendCap(cap!.trim() === "" ? null : Number(cap)).then(() => { setCap(null); refresh(); })} className={button}>Save</button>
+                <input value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => { setCap(e.target.value); setCapSaved(false); }} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input}`} />
+                <button disabled={cap == null || (cap.trim() !== "" && !(Number(cap) >= 0))} onClick={() => core.setSpendCap(cap!.trim() === "" ? null : Number(cap)).then(() => { setCap(null); setCapSaved(true); setTimeout(() => setCapSaved(false), 2500); refresh(); })} className={button}>Save</button>
               </Row>
               <Row title="Usage and spending" note="Live quotas, credits, cache savings, and cost by day and model.">
                 <button onClick={() => { onClose(); openUsage(); }} className={button}>Open Usage</button>

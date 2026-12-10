@@ -10,11 +10,16 @@ export function installTooltips() {
   tip.setAttribute("role", "tooltip");
   document.body.appendChild(tip);
   let at: HTMLElement | null = null, text = "", timer = 0, named = false, said = false, pressed = false, quiet = false, armed = false;
+  // nested `[title]` ancestors stashed while hovering a child with its own title (e.g. receipt <time> inside <button>):
+  // without removing parent titles too, macOS WKWebView climbs up and draws the native OS tooltip directly over .tz-tip
+  let stashed: [HTMLElement, string][] = [];
   const hide = () => {
     clearTimeout(timer);
     tip.classList.remove("on");
     // back only if nothing set a new one meanwhile (React, when the title changed)
     if (at?.isConnected && !at.hasAttribute("title")) at.setAttribute("title", text);
+    for (const [anc, t] of stashed) if (anc.isConnected && !anc.hasAttribute("title")) anc.setAttribute("title", t);
+    stashed = [];
     if (named) at?.removeAttribute("aria-label");
     if (said) at?.removeAttribute("aria-description");
     at = null; named = false; said = false;
@@ -32,13 +37,21 @@ export function installTooltips() {
     tip.classList.add("on");
   };
   const over = (target: EventTarget | null, wait: number, byPointer: boolean) => {
+    const node = target as Node | null;
     const el = (target as Element | null)?.closest?.<HTMLElement>("[title]") ?? null;
-    if (el === at || (at && !el && at.contains(target as Node))) return;
+    // moving across child nodes (e.g. an <svg>) inside the active element must stay on `at`, unless a *descendant* inside `at`
+    // has its own [title] (otherwise `closest("[title]")` climbs past `at`, whose title was stripped, to a parent's title)
+    if (at && node && at.contains(node) && (!el || !at.contains(el))) return;
+    if (el === at) return;
     hide();
     const title = el?.getAttribute("title");
     if (!el || !title) return;
     at = el; text = title;
     el.removeAttribute("title");
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const pt = p.getAttribute("title");
+      if (pt != null) { stashed.push([p, pt]); p.removeAttribute("title"); }
+    }
     // a control with an icon alone has only its title for a name: it keeps one while the title is off (a screen reader
     // on the focused send button read nothing, design review 11); one with words of its own keeps the title as its
     // description
@@ -83,7 +96,10 @@ export function installExits() {
       if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop") || n.classList.contains("tz-out") || n.classList.contains("tz-tip")) continue;
       const ghost = n.cloneNode(true) as HTMLElement;
       ghost.removeAttribute("id");
+      ghost.removeAttribute("role");
       ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+      // strip roles on fading ghosts so rapid double-Esc (within 130 ms) never matches a closing [role=menu]/[role=dialog]
+      ghost.querySelectorAll("[role]").forEach((el) => el.removeAttribute("role"));
       ghost.classList.add("tz-out");
       ghost.inert = true;
       ghost.setAttribute("aria-hidden", "true");

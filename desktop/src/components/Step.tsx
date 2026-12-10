@@ -1,6 +1,6 @@
 import { Brain, Check, ChevronRight, Copy, LoaderCircle, Square, X } from "lucide-react";
 import { langOf, Markdown } from "../lib/markdown";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
 import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, type Row } from "../lib/steps";
@@ -20,9 +20,14 @@ const bare = (name: string) => name.replace(/^mcp__\w+?__/, "");
  * read whole, "~/" and all). */
 export function PathLabel({ path, cwd, className = "", wrap }: { path: string; cwd?: string | null; className?: string; wrap?: boolean }) {
   const { dir, name } = shortPath(path, cwd);
+  const peek = (e: React.MouseEvent) => {
+    if (!cwd || wrap || window.getSelection()?.toString()) return;
+    e.stopPropagation();
+    window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path } }));
+  };
   if (wrap) return <span title={path} className={`block break-all font-mono ${className}`}><span className="text-faint">{dir}</span><span className="text-ink">{name}</span></span>;
   return (
-    <span title={path} className={`flex min-w-0 font-mono ${className}`}>
+    <span title={cwd ? `${path} (click to peek)` : path} onClick={peek} className={`flex min-w-0 font-mono ${cwd ? "cursor-pointer hover:underline hover:decoration-accent" : ""} ${className}`}>
       {dir && <span className="tz-ltrunc min-w-0 text-faint"><bdi dir="ltr">{dir}</bdi></span>}
       <span className="flex-none text-ink">{name}</span>
     </span>
@@ -267,10 +272,15 @@ export function Step({ t, solo }: { t: ToolStep;
   solo?: boolean }) {
   // (not while it is still coming: its latest lines show under the row then, below)
   const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim() && !t.running);
-  // a live thought's latest lines show under it, its chevron down; a click hides them (the user, 2026-12-08: lines under a
-  // chevron that said "closed" read as a bug)
-  const [hush, setHush] = useState(false);
-  const tail = !open && !hush && t.kind === "thinking" && !!t.running && !!t.text?.trim();
+  // live thinking preview: 1 click expands straight to full scrollable box (never hides first), clicking again collapses back
+  const tail = !open && t.kind === "thinking" && !!t.running && !!t.text?.trim();
+  const tailRef = useRef<HTMLDivElement>(null);
+  const [tailOver, setTailOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = tailRef.current;
+    if (!tail || !el) { setTailOver(false); return; }
+    setTailOver(el.scrollHeight > el.clientHeight + 2);
+  }, [tail, t.text]);
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";
@@ -285,7 +295,7 @@ export function Step({ t, solo }: { t: ToolStep;
   return (
     <div className="text-[12.5px] text-muted">
       <div className="flex items-center gap-2">
-      <button disabled={!more} onClick={() => (tail ? setHush(true) : setOpen(!open))} aria-expanded={more ? open || tail : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
+      <button disabled={!more} onClick={() => setOpen(!open)} aria-expanded={more ? open || tail : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here) */}
         {thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
@@ -307,10 +317,9 @@ export function Step({ t, solo }: { t: ToolStep;
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       </div>
-      {/* a thought still coming: its latest lines under the row, the earlier ones fading out at the top, until it ends and
-          folds to "Thought ~N tokens" (the user, 2026-12-08: a local model's reasoning showed "Thinking" alone) */}
-      {/* (whole lines: the line the box's top edge cuts is in the clear part of the fade, the next one fades in) */}
-      {tail && <div aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end [mask-image:linear-gradient(to_bottom,transparent_calc(8px+1lh),#000_calc(8px+2.2lh))]`}><div>{t.text!.trimStart()}</div></div>}
+      {/* a thought still coming: its latest lines under the row; top fade activates ONLY once content overflows 5 lines
+          so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
+      {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div>{t.text!.trimStart()}</div></div>}
       {open && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
         {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}

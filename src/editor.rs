@@ -540,6 +540,8 @@ pub fn describe(cmd: &str) -> &'static str {
         "boss" => "A lead model directs Haiku workers (on, off, or a model)",
         "chat" => "A plain chat, or back to the profile before it",
         "changelog" => "What each tazuna version changed (click one for its notes)",
+        "copy" => "Copy the last reply to the clipboard (/copy code for its last code block)",
+        "desktop" => "Open this conversation in tazuna Desktop",
         "update" => "Install the newest tazuna (the next start runs it)",
         "create" => "Make a command, skill or tool for every model (enable, discard)",
         "hook" => "A command of yours after each turn that changed files, at no token cost (off)",

@@ -1,4 +1,4 @@
-import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, MessageSquarePlus, Pencil, Plus, Search, Settings, Trash2, X } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, MessageSquarePlus, Pencil, Plus, Search, Settings, SquareTerminal, Trash2, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
@@ -95,10 +95,12 @@ function FolderItems({ path, onReveal, close }: { path: string; onReveal?: (path
   </>;
 }
 
-function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, opened, onClose, noPlace, onReveal }: {
+function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOpenCli, opened, onClose, noPlace, onReveal }: {
   t: Thread; active: boolean; sub?: boolean; onClick?: () => void; onRename?: (title: string) => void; onHide?: () => void;
   /** a new conversation that starts with a summary of this one (core recap.rs) */
   onContinue?: () => void;
+  /** open this conversation in the terminal CLI (`tazuna --resume <id>`; review 24, S6) */
+  onOpenCli?: () => void;
   /** a project's folder in the file manager (the row's menu, design review 14) */
   onReveal?: (path: string) => void;
   /** open now with nothing to do: it stays under its day, marked, and × closes it (design review 10: it jumped into "Open") */
@@ -144,7 +146,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, open
   return (
     <>
     <a ref={row} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""}`}>
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""}`}>
       {sub && <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />}
       {twoLines ? (
         <span className="min-w-0 flex-1">
@@ -161,6 +163,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, open
     {/* beside the row, not in it: a click in the menu is not the row's */}
     {menu && <PopMenu at={menu} label={t.title} onClose={() => setMenu(null)}>
       {onContinue && <button role="menuitem" onClick={() => { setMenu(null); onContinue(); }} title="A new conversation; a summary of this one goes in front of your first message there" className={menuItem}><MessageSquarePlus size={14} strokeWidth={1.5} className="text-muted" />Continue in a new conversation</button>}
+      {onOpenCli && <button role="menuitem" onClick={() => { setMenu(null); onOpenCli(); }} title="Resume this conversation in your terminal CLI" className={menuItem}><SquareTerminal size={14} strokeWidth={1.5} className="text-muted" />Open in CLI</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setTitle(t.title); setMode("rename"); }} className={menuItem}><Pencil size={14} strokeWidth={1.5} className="text-muted" />Rename</button>
       {opened && onClose && <button role="menuitem" onClick={() => { setMenu(null); onClose(); }} className={menuItem}><X size={14} strokeWidth={1.5} className="text-muted" />Close</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setMode("hide"); }} className={menuItem}><Trash2 size={14} strokeWidth={1.5} className="text-muted" />Remove from the list</button>
@@ -243,7 +246,7 @@ function RemovedGroup({ rows, onRestore }: { rows: Thread[]; onRestore?: (t: Thr
 
 // in the Tauri window on macOS the title bar is an overlay: the traffic lights sit on the window's top row, beside the brand
 // (or the sheet's header, in a narrow window), moved there by tauri.conf.json's trafficLightPosition
-export const macOverlay = "__TAURI_INTERNALS__" in window && navigator.userAgent.includes("Mac");
+export const macOverlay = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && navigator.userAgent.includes("Mac");
 
 type Props = {
   chats: Thread[]; projects: Project[]; active: string; planLeft: string;
@@ -258,6 +261,8 @@ type Props = {
   onHide?: (t: Thread) => void;
   /** a new conversation in the row's folder that starts from a summary of it (`p`: its project; none: a chat) */
   onContinue?: (t: Thread, p?: Project) => void;
+  /** open this saved conversation in the terminal CLI (`tazuna --resume <id>`; review 24, S6) */
+  onOpenCli?: (t: Thread, p?: Project) => void;
   /** a project's folder in the file manager, from a row's menu */
   onReveal?: (path: string) => void;
   /** the conversations open now, each with its own core: working ones keep going while another is on screen */
@@ -278,7 +283,7 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onOpenCli, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -352,7 +357,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
             const o = idleOpen.get(t.id);
             return <ThreadRow key={t.id} t={t} active={o ? o.tid === activeTid : t.id === active} noPlace={samePlace} opened={!!o && open.length > 1}
               onClick={o ? () => onSwitch?.(o.tid) : onOpenThread && (() => onOpenThread(t, p))} onClose={o && (() => onClose?.(o.tid))}
-              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal} />;
+              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onOpenCli={onOpenCli && (() => onOpenCli(t, p))} onReveal={onReveal} />;
           })}
         </div>;
       })}

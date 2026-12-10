@@ -347,3 +347,15 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* find in the conversation (components/FindBar.tsx): every match, and the one gone to */
 ::highlight(tz-find) { background-color: color-mix(in srgb, var(--warn) 26%, transparent); }
 ::highlight(tz-find-now) { background-color: color-mix(in srgb, var(--warn) 58%, transparent); color: var(--ink); }
+
+/* tactile paper-on-desk fiber grain (review 24, S4): ultra-subtle inline SVG texture on the desk alone so the smooth
+   paper sheet (.bg-main) feels physical; zero network requests, disabled under reduced motion */
+.tz-desk-grain { position: relative; }
+.tz-desk-grain::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .028;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.dark .tz-desk-grain::before { opacity: .022; }
+@media (prefers-reduced-motion: reduce) { .tz-desk-grain::before { display: none; } }
+
+/* sliding active thumb for Segmented (review 24, S4) */
+.tz-seg-thumb { position: absolute; border-radius: 5px; background: var(--card); box-shadow: 0 0 0 1px var(--line-strong);
+  transition: left .18s cubic-bezier(0.2, 0, 0, 1), top .18s cubic-bezier(0.2, 0, 0, 1), width .18s cubic-bezier(0.2, 0, 0, 1), height .18s cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }

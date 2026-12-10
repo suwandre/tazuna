@@ -11,37 +11,30 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let w = full.width.saturating_sub(4).min(MAX_WIDTH);
     let col = Rect { x: full.x + (full.width - w) / 2, width: w, ..full };
 
-    // one quiet row: the model, the cost, then the plan's windows and SubRouter's balance where they fit beside them;
-    // the two clocks went (the status at the bottom says what runs), and the plan wrapped onto a second row at 120
-    // columns (design review 9). A row that does not fit puts the plan under it, as before.
+    // one quiet row: the model, the cost, the session's cache share (protected first so secondary accounts never evict
+    // it), then the active provider's own quota/balance (not hardcoded Claude + SubRouter when running on Devin/Qwen;
+    // review 24, C4). A narrow row puts the account info on the second line cleanly.
     let gap = || Span::raw("   ");
     let mut right = vec![Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.dim))];
     if !s.effort.is_empty() {
         right.push(Span::styled(format!(" {}", s.effort), st(th.faint)));
     }
-    let cost_at = right.len() + 2;
     let cost_text = cost_str(s);
     right.extend([gap(), Span::styled(cost_text.clone(), st(if cost_text == "free" { th.ok } else { th.ink2 }))]);
-    let mut extra: Vec<Span> = plan_spans(s, th).map(|p| [vec![Span::styled("Claude ", st(th.dim))], p].concat()).unwrap_or_default();
-    if let Some(b) = balance_str(s) {
-        extra.extend([Span::raw(if extra.is_empty() { "" } else { "   " }), Span::styled(b, st(th.dim))]);
+    // prioritize this session's cache share before provider quotas so background balances never evict it
+    let u = &s.usage;
+    if u.cache_read > 0 {
+        let pct_str = pct_tenths(u.cache_read, u.total_in());
+        let cached = [gap(), Span::styled(format!("{pct_str}% cached"), st(th.dim))];
+        if Line::from([right.clone(), cached.to_vec()].concat()).width() + "tazuna".len() + 4 <= w as usize {
+            right.extend(cached);
+        }
     }
+    let mut extra: Vec<Span> = active_account_spans(s, th);
     let one_row = Line::from([right.clone(), vec![gap()], extra.clone()].concat()).width() + "tazuna".len() + 4 <= w as usize;
     if one_row && !extra.is_empty() {
         right.push(gap());
         right.append(&mut extra);
-    }
-    // after the cost, the share of this session's input read from the cache to a tenth of a percent (matching Desktop pct1/pctText)
-    let u = &s.usage;
-    if u.cache_read > 0 && (one_row || extra.is_empty()) {
-        let pct_str = if u.cache_read >= u.total_in() { "100".to_string() } else {
-            let p = ((u.cache_hit() * 1000.0).round() / 10.0).clamp(0.1, 99.9);
-            if (p.fract()).abs() < 0.05 { format!("{p:.0}") } else { format!("{p:.1}") }
-        };
-        let cached = [gap(), Span::styled(format!("{pct_str}% cached"), st(th.dim))];
-        if Line::from([right.clone(), cached.to_vec()].concat()).width() + "tazuna".len() + 4 <= w as usize {
-            right.splice(cost_at..cost_at, cached);
-        }
     }
     if !v.live {
         let [top, under, metadata, _, body, footer] = Layout::vertical([

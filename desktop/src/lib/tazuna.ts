@@ -388,6 +388,14 @@ export const core = {
   openLink: (url: string) => invoke("open_link", { url }),
   /** a project's folder in the file manager ("files"), a terminal or an editor; without an app, the ids of those here */
   openIn: (path?: string, app?: string) => invoke<string[]>("open_in", { path, app }),
+  /** open this conversation in the user's terminal CLI (`tazuna --resume <id>`; review 24, S6) */
+  openCli: (path?: string | null, sessionId?: string | null) => invoke("open_cli", { path: path ?? undefined, sessionId: sessionId ?? undefined }),
+  /** read-only UTF-8 text file preview inside `cwd` for Quick File Peek (review 24, S1) */
+  readFile: (path: string, cwd?: string) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd }),
+  /** full-text search across saved conversations in `dirs` (review 24, S3) */
+  searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
+  onSessionSearch: (cb: (r: { query: string; hits: { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number }[] }) => void) =>
+    on<{ query: string; hits: { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number }[] }>("session_search", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),

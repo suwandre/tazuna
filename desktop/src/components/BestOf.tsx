@@ -1,11 +1,15 @@
-import { Search, X } from "lucide-react";
+import { Columns3, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useDialog } from "../lib/dialog";
-import type { ModelChoice, View } from "../lib/tazuna";
+import { core, inTauri, type ModelChoice, type Review, type View } from "../lib/tazuna";
 import { matchesWords, modelLabel, unDot, usd } from "../lib/types";
+import { langOf } from "../lib/markdown";
+import { numbered, parse, wordMarks } from "../lib/unidiff";
+import { CodeRow } from "./DiffView";
 import { Counts, Parts, Sep } from "./Sep";
 import { CheckRow, accentButton, dialogShell, quietButton } from "./Controls";
-import { isFree, price } from "./ModelPicker";
+import { isFree, price, ProviderTabs } from "./ModelPicker";
 import { dur } from "./Receipt";
 
 // Best-of-N (docs/DESKTOP.md 1.1): one task on several models, each in a worktree of its own, compared on cost, time,
@@ -77,14 +81,7 @@ export function BestOfStart({ choices, onStart, onClose }: { choices: ModelChoic
               className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint" />
             {q && <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="grid size-5 place-items-center rounded text-faint hover:text-ink"><X size={12} strokeWidth={1.75} /></button>}
           </div>
-          {providers.length > 2 && (
-            <div className="mt-2 flex flex-none gap-1 overflow-x-auto pb-1 [scrollbar-width:none]">
-              {providers.map((p) => (
-                <button key={p} type="button" onClick={() => setProv(p)}
-                  className={`flex-none rounded-full border px-2.5 py-0.5 text-[11.5px] ${prov === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{p}</button>
-              ))}
-            </div>
-          )}
+          {providers.length > 2 && <ProviderTabs providers={providers} value={prov} onChange={setProv} className="mt-2 pb-1" />}
           {picked.length > 0 && (
             <div className="mt-1.5 flex flex-none flex-wrap gap-1.5">
               {picked.map((pid) => {
@@ -145,22 +142,46 @@ export function laneStats(v: View | null | undefined) {
   };
 }
 
-/** The lanes side by side: open one, keep one (the others' worktrees and changes go, after a yes). */
+/** The lanes side by side: open one, compare their patches inline (review 24, S6), or keep one (the others' worktrees go). */
 export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
   lanes: Lanes; views: Record<string, View | null | undefined>; onOpen: (tid: string) => void; onKeep: (lane: Lane) => void; onClose: () => void;
 }) {
   const dialog = useDialog();
   useEscape(onClose);
   const [keep, setKeep] = useState<Lane | null>(null);
+  const [compare, setCompare] = useState(false);
+  const [diffs, setDiffs] = useState<Record<string, string>>({});
   const rows = lanes.lanes.map((l) => ({ l, s: laneStats(l.tid ? views[l.tid] : null) }));
   const cheapest = Math.min(...rows.filter((r) => r.s && !r.s.running).map((r) => r.s!.cost));
+  const laneTids = rows.map((r) => r.l.tid).filter((t): t is string => !!t);
+  useEffect(() => {
+    if (!compare || !inTauri || !laneTids.length) return;
+    const set = new Set(laneTids);
+    let stop: (() => void) | undefined;
+    listen<{ tid: string; msg: Review & { type?: string } }>("tazuna-view", (e) => {
+      const { tid, msg } = e.payload;
+      if (msg.type === "review" && msg.scope === "uncommitted" && !msg.path && set.has(tid)) {
+        setDiffs((d) => ({ ...d, [tid]: msg.text }));
+      }
+    }).then((u) => {
+      stop = u;
+      for (const tid of laneTids) core.opIn(tid, { op: "review", scope: "uncommitted" }).catch(() => {});
+    }).catch(() => {});
+    return () => { stop?.(); };
+  }, [compare, laneTids.join("|")]);
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Lanes" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
         className={dialogShell(860)}>
-        <div className="flex items-center border-b border-line-soft px-5 py-3">
-          <span className="min-w-0 flex-1"><span className="font-medium">Lanes</span> <span className="truncate text-[12px] text-muted"><Sep />{lanes.task}</span></span>
-          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+        <div className="flex items-center gap-2 border-b border-line-soft px-5 py-3">
+          <span className="flex min-w-0 flex-1 items-center"><span className="flex-none font-medium">Lanes</span><Sep /><span className="min-w-0 truncate text-[12px] text-muted" title={lanes.task}>{lanes.task}</span></span>
+          {laneTids.length > 0 && (
+            <button type="button" onClick={() => setCompare(!compare)} aria-pressed={compare}
+              className={`flex flex-none items-center gap-1.5 ${quietButton} ${compare ? "border-accent/60! bg-selected!" : ""}`}>
+              <Columns3 size={13} strokeWidth={1.5} />{compare ? "Hide diffs" : "Compare diffs"}
+            </button>
+          )}
+          <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="overflow-auto px-5 py-3">
           <table className="w-full border-collapse text-[12.5px] tabular-nums">
@@ -184,6 +205,37 @@ export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
               ))}
             </tbody>
           </table>
+          {compare && (
+            <div className="mt-4 grid grid-cols-1 gap-3 border-t border-line-soft pt-3 md:grid-cols-2">
+              {rows.map(({ l, s }, i) => {
+                const text = l.tid ? diffs[l.tid] : undefined;
+                const parsed = text ? parse(text) : [];
+                return (
+                  <div key={i} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-card">
+                    <div className="flex items-center gap-2 border-b border-line-soft bg-field px-3 py-1.5 text-[12px]">
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{modelLabel(l.model.model)}</span>
+                      {s && <span className={`flex-none tabular-nums ${s.cost === 0 && isFree(l.model) ? "text-ok" : "text-muted"}`}>{s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)}</span>}
+                    </div>
+                    <div className="max-h-72 overflow-auto py-1.5 font-mono text-[11px] leading-[1.5] select-text">
+                      {text === undefined ? <div className="px-3 py-1 text-faint">Loading diff…</div>
+                        : parsed.length === 0 ? <div className="px-3 py-1 text-faint">No uncommitted changes.</div>
+                        : parsed.slice(0, 6).map((f) => (
+                          <div key={f.path} className="mb-1.5 last:mb-0">
+                            <div className="px-2.5 pb-0.5 text-[11px] font-medium text-ink-2">{f.path}</div>
+                            {f.pieces.slice(0, 3).map((p, k) => {
+                              const nums = numbered(p), marks = wordMarks(p);
+                              return nums.slice(0, 40).map((row, j) => (
+                                <CodeRow key={`${k}:${j}`} text={row.line.slice(1)} kind={row.line[0]} mark={marks.get(j)} language={langOf(f.path)} nums={[row.new ?? row.old]} width={3} className="pl-1" />
+                              ));
+                            })}
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {keep && (
             <div role="alert" className="mt-3 flex items-center gap-2 rounded-md border border-line-strong px-3 py-2 text-[12.5px]">
               <span className="flex-1 text-ink-2">Keep {modelLabel(keep.model.model)}'s lane? The other lanes' worktrees go, with their uncommitted changes (their branches stay).</span>

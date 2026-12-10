@@ -143,7 +143,7 @@ export function ChatCost({ cost, turns, busy, className, title = "This conversat
  * one found (its dialog, as Settings' button); an update found by the hourly check shows here by itself, "update to
  * 0.1.86" in the accent, as VS Code and MonoCode show theirs. Until desktop 0.1.86 a line of text that did nothing (the
  * user: "should be clickable"). */
-function Version({ version }: { version: string }) {
+function Version({ version, compact }: { version: string; compact?: boolean }) {
   const up = useUpdate();
   const [said, setSaid] = useState<"checking" | "none" | "error" | null>(null);
   const check = async () => {
@@ -159,7 +159,7 @@ function Version({ version }: { version: string }) {
   if (newer) return <button onClick={() => checkUpdate(true)} title={`tazuna desktop ${up.version} is out: see what changed and install`} className={`${base} font-medium text-accent-ink`}>
     <ArrowUpCircle size={12} strokeWidth={1.75} aria-hidden="true" />Update to {up.version}</button>;
   return (
-    <button onClick={check} title="Check for updates" aria-live="polite" className={`${base} text-faint hover:text-ink max-[1100px]:hidden`}>
+    <button onClick={check} title="Check for updates" aria-live="polite" className={`${base} text-faint hover:text-ink ${compact ? "max-[1100px]:hidden" : "max-[720px]:hidden"}`}>
       {said === "checking" ? <><LoaderCircle size={11} strokeWidth={2} className="animate-spin" aria-hidden="true" />checking</>
         : said === "none" ? <><Check size={12} strokeWidth={2} className="text-ok" aria-hidden="true" />up to date</>
         : <>tazuna {version}</>}
@@ -249,7 +249,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
         {warm < 0 ? "cold" : <>warm <span className={warm < 1 ? "font-medium" : b}>{warm < 1 ? "<1m" : `${warm}m`}</span></>}</span>}
       {numbers && u.threadCost > 0 && (turns.length ? <ChatCost cost={u.threadCost} turns={turns} busy={busy} className={button}>this chat <span className={b}>{priceSaid(u.threadCost, turns.some((t) => t.estimate))}</span></ChatCost>
         : <button onClick={openUsage} title={`This conversation's cost${usd(u.threadCost) !== usdExact(u.threadCost) ? `, ${usdExact(u.threadCost)}` : ""}`} className={button}>this chat <span className={b}>{usd(u.threadCost)}</span></button>)}
-      {version && <Version version={version} />}
+      {version && <Version version={version} compact={numbers} />}
     </footer>
   );
 }

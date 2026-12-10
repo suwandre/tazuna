@@ -1500,7 +1500,7 @@ pub fn lines(v: &Value) -> Vec<(String, crate::ui::Tone, Option<String>)> {
             push("  no balance from their APIs: their page is a click away".into(), Dim, None);
         }
         if !untracked.is_empty() {
-            push(format!("  not tracked: {} (Settings, or /usage track <provider>)", untracked.join(", ")), Dim, None);
+            push(format!("  not tracked: {} (/usage track <provider>)", untracked.join(", ")), Dim, None);
         }
     }
     let accounts = v["omniroute"].as_array().cloned().unwrap_or_default();
@@ -2068,7 +2068,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // /usage: the untracked keyed providers in one line
         let shown = lines(&json!({"credits": [], "untracked": ["Caffeine", "Mistral Vibe"]}));
-        assert!(shown.iter().any(|l| l.0 == "  not tracked: Caffeine, Mistral Vibe (Settings, or /usage track <provider>)"), "{shown:?}");
+        assert!(shown.iter().any(|l| l.0 == "  not tracked: Caffeine, Mistral Vibe (/usage track <provider>)"), "{shown:?}");
     }
 
     #[cfg(unix)]

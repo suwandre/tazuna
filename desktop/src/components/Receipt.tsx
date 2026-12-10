@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
 import { median, modelLabel, paidTo, pct1, pctText, tenths, usd, usdExact, writing, type Billing, type Meta, type ToolStep } from "../lib/types";
 import { Mark } from "./Mark";
 
@@ -163,8 +164,36 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
       <Sum what={onYour(planOf(billing))} quiet>not billed</Sum>
     </> : paidTo(billing) ? <Sum what={`${cost === 0 && !meta.unknownCalls ? "Free on" : "Paid to"} ${paidTo(billing)}`} strong>{said}</Sum> : !rows && <Sum what="Total" strong>{said}</Sum>}
     {notes.map((n) => <div key={n} className="pt-px text-[11.5px] text-faint">{n}</div>)}
-    {cheaper && <><Rule /><Sum what="The same without the cache" quiet>{priceSaid(bare, meta.estimate)}</Sum></>}
+    {cheaper && (() => {
+      const saved = bare! - cost!, paidPct = Math.max(2, Math.min(98, (cost! / bare!) * 100));
+      return (
+        <>
+          <Rule />
+          <div className="pt-0.5">
+            <div className="flex justify-between gap-4 text-[12px]">
+              <span className="font-medium text-ok">Saved {priceSaid(saved, meta.estimate)} with cache</span>
+              <span className="text-faint">{priceSaid(bare, meta.estimate)} without cache</span>
+            </div>
+            <div aria-hidden="true" className="mt-1 flex h-[5px] overflow-hidden rounded-[3px] bg-field">
+              <i className="block h-full bg-live" style={{ width: `${paidPct}%` }} />
+              <i className="block h-full bg-[color-mix(in_srgb,var(--ok)_45%,transparent)]" style={{ width: `${100 - paidPct}%` }} />
+            </div>
+          </div>
+        </>
+      );
+    })()}
   </>;
+}
+
+/** One-click plain-text copy of the itemized receipt for PRs or cost reports (review 24, S5). */
+function CopyReceipt({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button type="button" onClick={() => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }, () => {})}
+      title="Copy itemized receipt" className="ml-2 inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-muted hover:bg-hover hover:text-ink">
+      {done ? <Check size={11} strokeWidth={2} className="text-ok" /> : <Copy size={11} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}
+    </button>
+  );
 }
 
 /** Why a reply's rows do not add up to its total: its subagents' calls are in the total and not among the rows (boss mode's
@@ -200,8 +229,14 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
   // where the summary call has no row of its own (claude streams none of it; the own loop's is its "Compaction" row)
   const compacted = meta.compaction === "also" && !calls.some((c) => c.role === "Compaction") ? "Compacting the conversation is in the total, not in the rows." : undefined;
   const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true) : undefined, compacted].filter(Boolean).join(" ") || undefined;
+  const copyText = [
+    `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
+    ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
+    `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, meta.estimate)}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
+  ].join("\n");
   return (
-    <Slip wide title={meta.compaction === "only" ? "Compacting the conversation" : "Receipt"} right={calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : undefined}>
+    <Slip wide title={meta.compaction === "only" ? "Compacting the conversation" : "Receipt"}
+      right={<span className="inline-flex items-center">{calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : ""}<CopyReceipt text={copyText} /></span>}>
       {calls.length > 0 ? (
         <table className="mt-2 w-full border-collapse">
           <thead><tr><th scope="col" className={`${th} w-full text-left`}>Call</th>

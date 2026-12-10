@@ -672,6 +672,12 @@ export function resetIn(at?: number | null, now = Date.now() / 1000): string {
 export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | undefined, busy: boolean): [string, string, string] | null {
   const plan = s.plans.map(planName).join(", ") || planName(null), money = (n: number) => `${s.about ? "about " : ""}${usd(n)}`;
   if (s.noMoney) return ["not billed", `(${plan})`, `On your ${plan}: it has no reference price, not billed`];
+  // live streaming on a non-priced coding plan (e.g. Qwen Cloud Token Plan, Mistral Vibe): show "not billed" right away
+  // instead of "– so far" before snapping at turn end (review 24, D9)
+  if (choice && choice.price === "plan" && choice.provider !== "Claude" && !s.cost && !s.done) {
+    const p = planName(choice.provider);
+    return ["not billed", `(${p})`, `On your ${p}: it has no reference price, not billed`];
+  }
   if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? "on this machine" : "", "Nothing paid"];
   if (busy) { const n = s.cost ?? s.done;
     return n && s.planNow ? [money(n), "at API prices, not billed", `On your ${plan}: what it would cost at API prices so far, not billed`] : [n ? money(n) : "–", "so far", "This conversation's cost so far"]; }

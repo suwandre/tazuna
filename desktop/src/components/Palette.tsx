@@ -1,8 +1,10 @@
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
-import { keysOf } from "../lib/types";
-import { dialogShell } from "./Controls";
+import { core, inTauri } from "../lib/tazuna";
+import { keysOf, shortTitle } from "../lib/types";
+import { dialogShell, Segmented } from "./Controls";
+import { age } from "./Sidebar";
 
 /** One thing the palette can do: shown under its group, found by its label and `keywords`. */
 export type Action = { id: string; group: string; label: string; hint?: string; keys?: string; keywords?: string; unavailable?: string; run: () => void };
@@ -39,9 +41,18 @@ export function demo() {
   console.log("palette ok");
 }
 
-export function Palette({ actions, onClose, query = "" }: { actions: Action[]; onClose: () => void; query?: string }) {
+type SearchHit = { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number };
+
+export function Palette({ actions, onClose, query = "", searchDirs = [], home, onOpenHit }: {
+  actions: Action[]; onClose: () => void; query?: string;
+  /** folders to scan when the user switches ⌘K to Messages full-text search (review 24, S3) */
+  searchDirs?: string[]; home?: string | null; onOpenHit?: (dir: string | null, id: string) => void;
+}) {
   const [q, setQ] = useState(query);
+  const [mode, setMode] = useState<"all" | "msgs">("all");
   const [sel, setSel] = useState(0);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const dialog = useDialog();
   const list = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => {
@@ -52,7 +63,20 @@ export function Palette({ actions, onClose, query = "" }: { actions: Action[]; o
     }
     return ranked(actions, q).slice(0, 60);
   }, [actions, q]);
-  useEffect(() => setSel(0), [q]);
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onSessionSearch((r) => { setHits(r.hits); setSearching(false); });
+    return () => { off.then((f) => f()); };
+  }, []);
+  useEffect(() => {
+    if (mode !== "msgs" || !inTauri || !searchDirs.length) return;
+    const trimmed = q.trim();
+    if (trimmed.length < 2) { setHits([]); setSearching(false); return; }
+    setSearching(true);
+    const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => setSearching(false)); }, 180);
+    return () => clearTimeout(t);
+  }, [mode, q, searchDirs.join("|")]);
+  useEffect(() => setSel(0), [q, mode, hits.length]);
   useEffect(() => { list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -62,45 +86,73 @@ export function Palette({ actions, onClose, query = "" }: { actions: Action[]; o
     return () => window.removeEventListener("keydown", esc, true);
   }, []);
   const move = (dir: 1 | -1) => {
-    if (!rows.length) return;
+    const len = mode === "msgs" ? hits.length : rows.length;
+    if (!len) return;
     setSel((s) => {
-      for (let step = 1; step <= rows.length; step++) {
-        const next = (s + dir * step + rows.length) % rows.length;
+      if (mode === "msgs") return (s + dir + len) % len;
+      for (let step = 1; step <= len; step++) {
+        const next = (s + dir * step + len) % len;
         if (!rows[next].unavailable) return next;
       }
       return s;
     });
   };
   const run = (a?: Action) => { if (!a || a.unavailable) return; onClose(); a.run(); };
+  const openHit = (h?: SearchHit) => { if (!h || !onOpenHit) return; onClose(); onOpenHit(h.dir === home ? null : h.dir, h.id); };
+  const placeName = (dir: string) => (dir === home ? "chat" : dir.split(/[\\/]/).filter(Boolean).pop() ?? dir);
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 flex justify-center bg-scrim pt-[12vh]">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
-        className="tz-dialog flex max-h-[60vh] w-[560px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
+        className="tz-dialog flex max-h-[60vh] w-[580px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
         <div className="flex items-center gap-2 border-b border-line-soft px-3.5 py-2.5 text-muted">
-          <Search size={15} strokeWidth={1.5} />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a command, a conversation or a model"
+          <Search size={15} strokeWidth={1.5} className="flex-none" />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)}
+            placeholder={mode === "msgs" ? "Search inside all past messages…" : "Type a command, a conversation or a model"}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
               else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
-              else if (e.key === "Enter") { e.preventDefault(); run(rows[sel]); }
+              else if (e.key === "Enter") { e.preventDefault(); if (mode === "msgs") openHit(hits[sel]); else run(rows[sel]); }
             }}
-            className="flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-faint" />
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-faint" />
+          {inTauri && onOpenHit && searchDirs.length > 0 && (
+            <Segmented label="Search scope" value={mode} options={[["all", "Commands"], ["msgs", "Messages"]]} onChange={(v) => setMode(v)} />
+          )}
         </div>
         <div ref={list} className="overflow-auto py-1">
-          {rows.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Nothing matches</div>}
-          {rows.map((a, i) => (
-            <div key={a.id}>
-              {(i === 0 || rows[i - 1].group !== a.group) && <div className="px-3.5 pb-0.5 pt-2 text-[11.5px] font-medium text-faint">{a.group}</div>}
-              <button data-i={i} disabled={!!a.unavailable} title={a.unavailable} onMouseMove={() => setSel(i)} onClick={() => run(a)}
-                className={`flex w-full items-center gap-3 px-3.5 py-[6px] text-left disabled:cursor-default disabled:text-muted ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
-                <span className="min-w-0 flex-1 truncate">{marked(a.label, q)}{(a.unavailable || a.hint) && <span className="ml-2 text-[12px] text-faint">{a.unavailable || a.hint}</span>}</span>
-                {a.keys && <kbd className="rounded-[5px] border border-line px-[5px] py-px font-mono text-[11px] text-faint">{keysOf(a.keys)}</kbd>}
-              </button>
-            </div>
-          ))}
+          {mode === "msgs" ? (
+            <>
+              {q.trim().length < 2 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Type at least 2 characters to search across all saved conversations.</div>}
+              {q.trim().length >= 2 && searching && hits.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Searching conversations…</div>}
+              {q.trim().length >= 2 && !searching && hits.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">No messages match “{q.trim()}”.</div>}
+              {hits.map((h, i) => (
+                <button key={`${h.dir}:${h.id}`} data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
+                  className={`flex w-full flex-col gap-0.5 px-3.5 py-2 text-left ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
+                  <span className="flex w-full items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{shortTitle(h.title, h.named) || "(no message)"}</span>
+                    <span className="flex-none text-[11.5px] tabular-nums text-faint">{placeName(h.dir)}, {age(h.at)}</span>
+                  </span>
+                  <span className="line-clamp-2 text-[12px] text-muted">{marked(h.snippet, q)}</span>
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              {rows.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Nothing matches</div>}
+              {rows.map((a, i) => (
+                <div key={a.id}>
+                  {(i === 0 || rows[i - 1].group !== a.group) && <div className="px-3.5 pb-0.5 pt-2 text-[11.5px] font-medium text-faint">{a.group}</div>}
+                  <button data-i={i} disabled={!!a.unavailable} title={a.unavailable} onMouseMove={() => setSel(i)} onClick={() => run(a)}
+                    className={`flex w-full items-center gap-3 px-3.5 py-[6px] text-left disabled:cursor-default disabled:text-muted ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
+                    <span className="min-w-0 flex-1 truncate">{marked(a.label, q)}{(a.unavailable || a.hint) && <span className="ml-2 text-[12px] text-faint">{a.unavailable || a.hint}</span>}</span>
+                    {a.keys && <kbd className="rounded-[5px] border border-line px-[5px] py-px font-mono text-[11px] text-faint">{keysOf(a.keys)}</kbd>}
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
         </div>
         <div className="flex gap-3.5 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint">
-          <span><kbd className="font-mono">↑↓</kbd> move</span><span><kbd className="font-mono">↵</kbd> run</span><span><kbd className="font-mono">esc</kbd> close</span>
+          <span><kbd className="font-mono">↑↓</kbd> move</span><span><kbd className="font-mono">↵</kbd> {mode === "msgs" ? "open" : "run"}</span><span><kbd className="font-mono">esc</kbd> close</span>
         </div>
       </div>
     </div>
@@ -108,9 +160,9 @@ export function Palette({ actions, onClose, query = "" }: { actions: Action[]; o
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in this conversation"], ["⌘,", "Settings"],
-  ["Enter", "Send"], ["⇧Enter", "New line"], ["Esc", "Stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
-  ["y / a / n", "Allow, always, decline a question"], ["⌘\\", "The work panel"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
+  ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in conversation or diff"], ["⌘,", "Settings"],
+  ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘↵", "Send now while a reply runs"], ["Esc", "Close overlay or stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
+  ["y / a / n", "Allow, always, decline a question"], ["j / k", "Next / previous hunk in Review"], ["⌘\\", "The work panel"], ["⌘W", "Close terminal tab or window"], ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
 ];
 
 /** Cmd-/: the keyboard shortcuts. */

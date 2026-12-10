@@ -1,12 +1,14 @@
 import { X } from "lucide-react";
-import { useEffect, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useMemo, type HTMLAttributes, type ReactNode } from "react";
 import type { Diff } from "../lib/tazuna";
-import { code } from "../lib/markdown";
+import { code, langOf } from "../lib/markdown";
+import { numbered, parse, wordMarks } from "../lib/unidiff";
 import { useDialog } from "../lib/dialog";
 import { dialogShell } from "./Controls";
 
 // One file's diff for a turn, over the transcript; Esc or a click outside closes it.
-/** `plain`: any text, shown as it is (a plugin's code), not as a diff. */
+// Uses shared CodeRow (line numbers, syntax tint, word marks, clean copy) matching Steps and Review (DESIGN.md; review 24, D11).
+/** `plain`: any text, shown as numbered syntax-coloured code (a plugin's code), not as a diff. */
 export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => void; plain?: boolean }) {
   const dialog = useDialog();
   useEffect(() => {
@@ -14,9 +16,9 @@ export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => 
     window.addEventListener("keydown", esc, true);
     return () => window.removeEventListener("keydown", esc, true);
   }, [onClose]);
-  const lines = diff.text.split("\n");
-  const body = plain ? lines : lines.slice(Math.max(0, lines.findIndex((l) => l.startsWith("@@"))));
-  const tone = (l: string) => plain ? "text-ink-2" : l.startsWith("+") ? "bg-ok/10 text-ok" : l.startsWith("-") ? "bg-bad/10 text-bad" : l.startsWith("@@") ? "text-faint" : "text-ink-2";
+  const lang = langOf(diff.path);
+  const parsed = useMemo(() => (plain ? [] : parse(diff.text)), [diff.text, plain]);
+  const plainLines = useMemo(() => (plain ? diff.text.split("\n") : []), [diff.text, plain]);
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-20 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Changes" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} w-full! max-w-[min(860px,calc(100vw-5rem))]!`}>
@@ -24,10 +26,26 @@ export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => 
           <span className="flex-1 truncate font-mono text-[12.5px] text-ink">{diff.path}</span>
           <button onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <pre className="overflow-auto py-2 font-mono text-[12px] leading-[1.55] select-text">
+        <div className="overflow-auto bg-card py-2 font-mono text-[12px] leading-[1.55] select-text">
           {diff.text.trim() === "" ? <div className="px-4 text-faint">No text diff (a binary file, or nothing left to compare).</div>
-            : body.map((l, i) => <div key={i} className={`px-4 ${tone(l)}`}>{l || " "}</div>)}
-        </pre>
+            : plain ? (() => {
+              const shown = plainLines.slice(0, MAX_ROWS), w = Math.max(3, String(plainLines.length).length);
+              return <>{shown.map((l, i) => <CodeRow key={i} text={l} language={lang} nums={[i + 1]} width={w} className="pl-2" />)}<More n={plainLines.length - shown.length} /></>;
+            })()
+            : parsed.length > 0 ? parsed.map((f, fi) => f.pieces.map((p, pi) => {
+              const nums = numbered(p), marks = wordMarks(p), w = Math.max(3.5, String(Math.max(p.oldStart, p.newStart) + p.lines.length).length);
+              return (
+                <div key={`${fi}:${pi}`} className={fi + pi > 0 ? "mt-1 border-t border-line-soft pt-1" : ""}>
+                  <div className="bg-accent-soft/40 px-4 py-0.5 text-[11.5px] text-faint">{p.header}</div>
+                  {nums.slice(0, MAX_ROWS).map((l, i) => (
+                    <CodeRow key={i} text={l.line.slice(1)} kind={l.line[0]} mark={marks.get(i)} language={langOf(f.path) ?? lang} nums={[l.old, l.new]} width={w} className="pl-2" />
+                  ))}
+                  <More n={nums.length - MAX_ROWS} />
+                </div>
+              );
+            }))
+            : diff.text.split("\n").slice(0, MAX_ROWS).map((l, i) => <CodeRow key={i} text={l} kind={l.startsWith("+") || l.startsWith("-") ? l[0] : " "} language={lang} className="pl-2" />)}
+        </div>
       </div>
     </div>
   );

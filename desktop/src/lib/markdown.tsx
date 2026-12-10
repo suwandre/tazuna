@@ -23,11 +23,20 @@ const INLINE = new RegExp(String.raw`(\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
 
-/** Inline code; a colour written as hex (`#4282aa`, `#fff`) gets a swatch of it before it (review 16: a crochet chart's
- * yarns were four hex codes and no colours). */
+/** Inline code; hex colours (`#4282aa`) get a colour swatch, and project file references (`src/engine.rs:915`)
+ * open Quick File Peek on click when running inside the desktop app (review 24, S1). */
+const FILE_REF = /^([A-Za-z0-9_./@-]+\.[A-Za-z0-9]{1,8})(?::(\d{1,6}))?$/;
 function inlineCode(t: string, key: number): ReactNode {
-  if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) return <code key={key}>{t}</code>;
-  return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) {
+    return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
+  }
+  const f = inTauri && !t.startsWith("http") && !t.includes("..") && FILE_REF.exec(t);
+  if (f && (f[1].includes("/") || langOf(f[1]))) {
+    const filePath = f[1], line = f[2] ? Number(f[2]) : undefined;
+    return <code key={key} onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: filePath, line } }))}
+      title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
+  }
+  return <code key={key}>{t}</code>;
 }
 
 function inline(text: string): ReactNode[] {

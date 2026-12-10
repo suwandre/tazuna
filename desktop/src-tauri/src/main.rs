@@ -753,6 +753,69 @@ async fn image_data(path: String, cwd: Option<String>) -> Result<String, String>
     Ok(format!("data:{mime};base64,{}", base64(&std::fs::read(&p).map_err(|e| e.to_string())?)))
 }
 
+/// Read-only text file preview for Quick File Peek (review 24, S1): strictly inside canonicalized `cwd`,
+/// capped at 512 KB, UTF-8 text only (never allows symlinks or `..` escaping the open project folder).
+#[tauri::command]
+async fn read_file(path: String, cwd: Option<String>) -> Result<serde_json::Value, String> {
+    let root_raw = cwd.ok_or("no project folder")?;
+    let root = std::fs::canonicalize(&root_raw).map_err(|e| e.to_string())?;
+    let p = std::path::Path::new(&path);
+    let joined = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
+    let real = std::fs::canonicalize(&joined).map_err(|e| e.to_string())?;
+    if !real.starts_with(&root) {
+        return Err("file is outside this project folder".into());
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    if meta.len() > 512 << 10 { return Err("file is larger than 512 KB".into()); }
+    let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
+    if bytes.contains(&0) { return Err("binary file".into()); }
+    let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
+    let rel = real.strip_prefix(&root).unwrap_or(&real).to_string_lossy().replace('\\', "/");
+    let lines = text.lines().count();
+    Ok(serde_json::json!({ "path": rel, "abs": real.to_string_lossy(), "text": text, "lines": lines }))
+}
+
+/// Opens the current conversation in the user's terminal running `tazuna --resume <id>` (review 24, S6).
+#[tauri::command]
+fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), String> {
+    let dir = path.map(std::path::PathBuf::from).unwrap_or_else(home_dir);
+    let real = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    if !real.is_dir() { return Err("folder does not exist".into()); }
+    if let Some(id) = session_id.as_deref() {
+        if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err("invalid session id".into());
+        }
+    }
+    let dir_s = real.to_string_lossy().into_owned();
+    let cmd_str = match session_id.as_deref() {
+        Some(id) => format!("cd '{}' && tazuna --resume '{}'", dir_s.replace('\'', "'\\''"), id),
+        None => format!("cd '{}' && tazuna", dir_s.replace('\'', "'\\''")),
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", cmd_str.replace('\\', "\\\\").replace('"', "\\\""));
+        Command::new("/usr/bin/osascript").args(["-e", &script]).status().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let (prog, _) = open_in_command("terminal").ok_or("no terminal found")?;
+        let mut c = Command::new(&prog);
+        c.current_dir(&real).args(["-e", "sh", "-lc", &cmd_str]);
+        if let Some(p) = absolute_path_var() { c.env("PATH", p); }
+        c.spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let (prog, _) = open_in_command("terminal").ok_or("no terminal found")?;
+        let args = match session_id.as_deref() {
+            Some(id) => vec!["/K".into(), format!("tazuna --resume {id}")],
+            None => vec!["/K".into(), "tazuna".into()],
+        };
+        Command::new(&prog).current_dir(&real).args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
 fn paste_bytes(body: &tauri::ipc::InvokeBody) -> Result<Cow<'_, [u8]>, String> {
     use tauri::ipc::InvokeBody::{Json, Raw};
 
@@ -846,7 +909,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text"))
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text"))
 }
 
 #[tauri::command]
@@ -1783,7 +1846,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
