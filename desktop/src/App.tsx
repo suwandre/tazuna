@@ -39,6 +39,7 @@ import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages a
 import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
 import { isFree } from "./components/ModelPicker";
 import { ModelServers } from "./components/ModelServers";
+import { MarkdownPeekCtx } from "./lib/markdown";
 import { dismiss, toast } from "./lib/toast";
 import { FIND } from "./components/FindBar";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
@@ -276,9 +277,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   /** A new conversation in a folder (null: a chat), or `resume` an earlier one: on screen at once, in a thread of its
    * own; an earlier conversation already open is shown, not opened twice. */
-  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; then?: (tid: string) => void } = {}) => {
+  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void } = {}) => {
     if (path && !opts.creator) setProjects((p) => { const next = [path, ...p.filter((x) => x !== path)].slice(0, 12); localStorage.setItem(RECENT, JSON.stringify(next)); return next; });
-    const already = !opts.creator && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
+    const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
       : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error);
     // an open one is reused; what was to follow its start (`then`) follows now
     if (already) { show(already.tid); opts.then?.(already.tid); return; }
@@ -291,10 +292,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     // randomUUID needs a secure page, which some WebKit builds do not count the app's own pages as
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: null, error: null, used: Date.now(), creator: opts.creator, resume } }));
-    // the one on screen goes when it is idle: it is in the lists, a click away (until desktop 0.1.77 each conversation opened
-    // stayed open with its own core, and four old ones looked through meant four "Open" rows and four processes)
+    // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
-    if (was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && (!was.view || (["Ready", "Done"].includes(was.view.activity) && !was.view.asking))) close(was.tid);
+    if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && (!was.view || (["Ready", "Done"].includes(was.view.activity) && !was.view.asking))) close(was.tid);
     show(tid);
     core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume); opts.then?.(tid); })
@@ -327,13 +327,14 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     return () => offs.forEach((p) => p.then((off) => off()));
   }, []);
   const pick = () => core.pickFolder().then((p) => p && open(p)).catch(() => {});
-  // Cmd-N a new chat, Cmd-O a folder
+  // Cmd-N a new chat, Cmd-O a folder (ignored inside .xterm on Windows/Linux and CapsLock-safe; review 25, X2 + X3)
   useEffect(() => {
     if (!inTauri) return;
     const key = (e: KeyboardEvent) => {
-      if (menuKeys || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
-      if (e.key === "n") { e.preventDefault(); open(null); }
-      if (e.key === "o") { e.preventDefault(); pick(); }
+      if (menuKeys || !(e.metaKey || e.ctrlKey) || e.shiftKey || (e.target as Element | null)?.closest?.(".xterm")) return;
+      const k = e.key.toLowerCase();
+      if (k === "n") { e.preventDefault(); open(null); }
+      if (k === "o") { e.preventDefault(); pick(); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -412,8 +413,13 @@ function useTheme() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     media.addEventListener("change", applyLooks);
-    // Cmd/Ctrl-Shift-L flips light and dark
-    const key = (e: KeyboardEvent) => { if (!menuKeys && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l") flip(); };
+    // Cmd/Ctrl-Shift-L flips light and dark (preventDefault + ignore inside .xterm on Win/Linux; review 25, X2 + X3)
+    const key = (e: KeyboardEvent) => {
+      if (!menuKeys && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l" && !(e.target as Element | null)?.closest?.(".xterm")) {
+        e.preventDefault();
+        flip();
+      }
+    };
     window.addEventListener("keydown", key);
     return () => { media.removeEventListener("change", applyLooks); window.removeEventListener("keydown", key); };
   }, []);
@@ -426,10 +432,13 @@ function useOverlay() {
   const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "settings" | "usage" | "setup" | null>(() => (inTauri && !localStorage.getItem(SETUP) ? "setup" : null));
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!menuKeys && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "u") { e.preventDefault(); if (inTauri) setOverlay((o) => (o === "usage" ? null : "usage")); }
-      if (menuKeys || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
-      if (e.key === "k") { e.preventDefault(); setOverlay((o) => (o === "palette" ? null : "palette")); }
-      if (e.key === "/") { e.preventDefault(); setOverlay((o) => (o === "shortcuts" ? null : "shortcuts")); }
+      if (menuKeys || !(e.metaKey || e.ctrlKey) || (e.target as Element | null)?.closest?.(".xterm")) return;
+      const k = e.key.toLowerCase();
+      if (e.shiftKey && k === "u") { e.preventDefault(); if (inTauri) setOverlay((o) => (o === "usage" ? null : "usage")); return; }
+      // Match "/" even when Shift is held on European keyboards (e.g. Shift+7 on DE/Nordic layouts; review 25, X3).
+      if (e.key === "/" || (!e.shiftKey && e.code === "Slash")) { e.preventDefault(); setOverlay((o) => (o === "shortcuts" ? null : "shortcuts")); return; }
+      if (e.shiftKey) return;
+      if (k === "k") { e.preventDefault(); setOverlay((o) => (o === "palette" ? null : "palette")); }
       if (e.key === ",") { e.preventDefault(); if (inTauri) setOverlay((o) => (o === "settings" ? null : "settings")); }
     };
     const usage = () => { if (inTauri) setOverlay("usage"); };
@@ -495,33 +504,30 @@ export default function App() {
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
   useEffect(() => setPeek(null), [active]);
-  // Active Context Inspector data (review 24, S3): reads MCP & Hook for the active project so the Context pill knows what's loaded
-  const [ctxMcp, setCtxMcp] = useState<{ on: boolean; count: number; names: string[] } | null>(null);
-  const [ctxHook, setCtxHook] = useState<string | null>(null);
+  // Active Context Inspector data keyed per thread so switching projects never bleeds MCP/hooks/instructions (review 25, S1).
+  type CtxInfo = { instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null };
+  const [ctxBy, setCtxBy] = useState<Record<string, CtxInfo>>({});
   useEffect(() => {
     if (!inTauri) return;
-    const o1 = core.onMcp((m) => setCtxMcp({ on: m.on, count: m.servers.length, names: m.servers.map((s) => s.name) }));
-    const o2 = core.onHook((h) => setCtxHook(h.after_turn));
-    return () => { o1.then((f) => f()); o2.then((f) => f()); };
+    const o = core.onContextInfo((c, tid) => setCtxBy((m) => ({ ...m, [tid]: c })));
+    return () => { o.then((f) => f()); };
   }, []);
   useEffect(() => {
     if (!inTauri || !folder || !view) return;
-    core.mcp().catch(() => {});
-    core.hook().catch(() => {});
+    core.contextInfo().catch(() => {});
     if (!complete[active]) core.complete().catch(() => {});
   }, [active, folder, !!view]);
-  /** Non-destructive Fork from here (review 24, S2): starts a sibling conversation forked from the current session,
-   * leaving the original conversation untouched. */
+  /** True non-destructive Fork from here (review 25, D1): uses dedicated `fork_branch` op that preserves the
+   * conversation's transcript up through checkpoint `e.cp` and keeps its permission mode (never forces side-chat Plan). */
   const forkFrom = (e: { cp: number; block: number }) => {
     const id = view?.session_id;
     if (!id || !view) return;
     const route = models?.choices.find((c) => c.current);
-    open(folder, undefined, { then: (tid) => {
-      core.opIn(tid, { op: "fork", id, model: view.model, effort: view.effort, mode: view.mode, url: route?.url ?? null, key_env: route?.key_env ?? null })
-        .then(() => { if (e.cp < (view.edit_points?.length ?? 0) - 1) return core.opIn(tid, { op: "rewind", cp: e.cp, files: false }); })
-        .catch(() => {});
+    open(folder, undefined, { keepActive: true, then: (tid) => {
+      core.opIn(tid, { op: "fork_branch", id, cp: e.cp, model: view.model, effort: view.effort, mode: view.mode, url: route?.url ?? null, key_env: route?.key_env ?? null })
+        .then(() => toast("Forked into a new conversation (original untouched)", { kind: "ok", key: "fork" }))
+        .catch((err) => toast(`Could not fork: ${err}`, { kind: "error", key: "fork" }));
     } });
-    toast("Forked into a new conversation (original untouched)", { kind: "ok", key: "fork" });
   };
   useEffect(() => setEditing(null), [active]);
   useEffect(watchUpdates, []);
@@ -787,7 +793,11 @@ export default function App() {
   // a side chat or a subagent's sheet has the column: the panel's key does nothing then (it flipped the hidden panel)
   const paneOwns = useRef(false);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); if (!paneOwns.current) toggleNow.current(); } };
+    const key = (e: KeyboardEvent) => {
+      // On Windows/Linux, Ctrl+\ is SIGQUIT in the integrated terminal (DESIGN.md; review 25, X2).
+      if (!menuKeys && (e.target as Element | null)?.closest?.(".xterm")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); if (!paneOwns.current) toggleNow.current(); }
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
@@ -808,7 +818,7 @@ export default function App() {
     branch: pr?.headRefName ?? pr?.branch, base: pr?.baseRefName,
     checks: checksOf(view),
     pr: pr ?? null, folder,
-    review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
+    review: inTauri && folder ? (path?: string) => setReviewing({ scope: "uncommitted", path }) : undefined,
     openPr: inTauri && folder ? () => setShowPr(true) : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
     view, active, statsAsk,
@@ -864,8 +874,8 @@ export default function App() {
         seenWorktrees.current.add(w.path);
         const model = laneQueue.current.shift(), ls = lanesRef.current;
         if (model && ls) {
-          // a lane: its model, auto mode (it works inside its own worktree), the task; then the next lane's worktree
-          open(w.path, undefined, { then: (tid) => {
+          // a lane: keepActive prevents open(lane2) from closing lane1 while its core is still booting (review 25, D5)
+          open(w.path, undefined, { keepActive: true, then: (tid) => {
             core.opIn(tid, { op: "model", model: model.model, url: model.url, key_env: model.key_env }).catch(() => {});
             core.modeIn(tid, "auto").catch(() => {});
             core.sendIn(tid, ls.task).catch(() => {});
@@ -1359,7 +1369,8 @@ export default function App() {
     // paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
     // the conversation (and a side chat or subagent beside it) is a smooth sheet on it
     <div className="tz-desk-grain flex h-screen flex-col overflow-hidden bg-desk">
-    <div data-tauri-drag-region className="grid min-h-0 flex-1 overflow-hidden"
+    {/* relative z-[1]: keeps the static Sidebar cleanly above .tz-desk-grain::before (review 25, P4) */}
+    <div data-tauri-drag-region className="relative z-[1] grid min-h-0 flex-1 overflow-hidden"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
       // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
       style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
@@ -1385,10 +1396,9 @@ export default function App() {
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
             {inTauri && folder && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}
-              files={(complete[active]?.files ?? []).filter((f) => /^(CLAUDE|AGENTS)\.md$/i.test(f) || /^(\.claude|\.tazuna)\//.test(f))}
-              mcp={ctxMcp} hook={ctxHook} home={home} onSettings={(tab) => settingsAt(tab)} />}
+              info={ctxBy[active] ?? null} home={home} onSettings={(tab) => settingsAt(tab)} />}
             {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
-            {view && more && <span className="min-w-0 truncate text-[12px] font-normal text-faint" aria-hidden="true">— {more}</span>}</div>
+            {view && more && <span title={firstAsked || title} className="min-w-0 truncate text-[12px] font-normal text-faint">— {more}</span>}</div>
           <div className="flex flex-none items-center gap-1.5">
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
@@ -1414,7 +1424,7 @@ export default function App() {
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? (text) => sendHeldNow(active, text) : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? (text) => sendHeldNow(active, text) : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
@@ -1428,10 +1438,10 @@ export default function App() {
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
-          waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider>}
+          waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
-        {reviewing && <ReviewView draftKey={active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
+        {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           onClose={() => setReviewing(null)} onSend={(text) => say(text)} />}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
@@ -1535,9 +1545,9 @@ export default function App() {
       {overlay === "palette" && <Palette actions={actions()} query={paletteQ}
         searchDirs={[home, ...projects].filter((d): d is string => !!d)} home={home}
         onOpenHit={inTauri ? (dir, id) => open(dir, id) : undefined} onClose={() => setOverlay(null)} />}
-      {peek && inTauri && folder && <FilePeek req={peek} cwd={folder}
+      {peek && inTauri && folder && <FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
         editor={openApps.find((a) => a !== "files" && a !== "terminal") ? APP_NAMES[openApps.find((a) => a !== "files" && a !== "terminal")!] : undefined}
-        onOpenEditor={(abs) => { const ed = openApps.find((a) => a !== "files" && a !== "terminal"); if (ed) core.openIn(abs.slice(0, Math.max(abs.lastIndexOf("/"), abs.lastIndexOf("\\"))) || folder, ed).catch(() => {}); }}
+        onOpenEditor={(abs, line) => { const ed = openApps.find((a) => a !== "files" && a !== "terminal"); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} />}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
@@ -1696,30 +1706,36 @@ function FolderPlace({ path, branch, apps, home, title, onTerminal, onOpenCli, d
   </>;
 }
 
-/** Active Context Inspector pill in a project header (review 24, S3): lets you verify in one click which
- * CLAUDE.md/AGENTS.md files, MCP servers, hooks, and added folders are actually loaded in this session. */
-function ContextChip({ profile, dirs, untrusted, files, mcp, hook, home, onSettings }: {
-  profile: string; dirs: string[]; untrusted?: string | null; files: string[];
-  mcp: { on: boolean; count: number; names: string[] } | null; hook: string | null; home: string | null;
-  onSettings: (tab: string) => void;
+/** Active Context Inspector pill in a project header (review 24 S3 + review 25 S1/P4): displays real core-loaded
+ * instruction files (including ~/.claude/CLAUDE.md and untracked/gitignored rules) + estimated token overhead. */
+function ContextChip({ profile, dirs, untrusted, info, home, onSettings }: {
+  profile: string; dirs: string[]; untrusted?: string | null;
+  info: { instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null } | null;
+  home: string | null; onSettings: (tab: string) => void;
 }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
-  const rules = files.filter((f) => /^(CLAUDE|AGENTS)\.md$/i.test(f));
-  const count = rules.length + (mcp?.on ? mcp.count : 0) + (hook ? 1 : 0) + dirs.length;
+  const rules = info?.instructions ?? [];
+  const mcpCount = info?.mcp_on ? info.mcp_servers.length : 0;
+  const count = rules.length + mcpCount + (info?.hook ? 1 : 0) + dirs.length;
+  const tokEst = (info?.instructions_tokens ?? 0) + (info?.mcp_tokens ?? 0);
+  const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
   return <>
     <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}
       aria-haspopup="menu" aria-expanded={!!at} title="Active session context: instructions, MCP servers, hooks and added folders"
-      className={`flex h-[22px] flex-none items-center gap-1 rounded-full border border-line px-2 text-[11.5px] font-normal max-[1120px]:hidden ${at ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}>
+      className={`flex h-6 flex-none items-center gap-1 rounded-full border border-line px-2 text-[11.5px] font-normal max-[1120px]:hidden ${at ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}>
       <Layers size={11} strokeWidth={1.75} className="flex-none text-faint" />
       <span>Context{count > 0 ? ` ${count}` : ""}</span>
     </button>
     {at && <PopMenu at={at} label="Active context" anchor={button.current} onClose={() => setAt(null)}>
-      <div className="px-3 pb-1 pt-1 text-[11.5px] font-medium text-faint">Session context</div>
+      <div className="flex items-center justify-between px-3 pb-1 pt-1 text-[11.5px] font-medium text-faint">
+        <span>Session context</span>
+        {tokEst > 0 && <span className="font-normal tabular-nums">~{fmtTok(tokEst)} tok</span>}
+      </div>
       <div className="px-3 py-1 text-[12px] text-ink-2">Profile: <span className="font-mono text-ink">{profile || "repo"}</span>{untrusted && <span className="ml-1.5 text-warn">(untrusted)</span>}</div>
-      <div className="px-3 py-1 text-[12px] text-ink-2">Instructions: {rules.length ? <span className="font-mono text-ink">{rules.join(", ")}</span> : <span className="text-faint">none found</span>}</div>
-      <div className="px-3 py-1 text-[12px] text-ink-2">MCP servers: {mcp?.on && mcp.count > 0 ? <span className="font-mono text-ink">{mcp.names.join(", ")}</span> : <span className="text-faint">{mcp?.on ? "none added" : "off"}</span>}</div>
-      <div className="px-3 py-1 text-[12px] text-ink-2">After-turn hook: {hook ? <span className="font-mono text-ink">{hook}</span> : <span className="text-faint">none</span>}</div>
-      {dirs.length > 0 && <div className="px-3 py-1 text-[12px] text-ink-2">Added folders: <span className="font-mono text-ink">{dirs.map((d) => tilde(d, home)).join(", ")}</span></div>}
+      <div className="break-words px-3 py-1 text-[12px] text-ink-2">Instructions: {rules.length ? <><span className="font-mono text-ink">{rules.map((r) => r.label).join(", ")}</span>{info?.instructions_tokens ? <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.instructions_tokens)} tok)</span> : null}</> : <span className="text-faint">none found</span>}</div>
+      <div className="break-words px-3 py-1 text-[12px] text-ink-2">MCP servers: {info?.mcp_on && info.mcp_servers.length > 0 ? <><span className="font-mono text-ink">{info.mcp_servers.join(", ")}</span>{info.mcp_tokens > 0 && <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.mcp_tokens)} tok)</span>}</> : <span className="text-faint">{info?.mcp_on ? "none added" : "off"}</span>}</div>
+      <div className="break-all px-3 py-1 text-[12px] text-ink-2">After-turn hook: {info?.hook ? <span className="font-mono text-ink">{info.hook}</span> : <span className="text-faint">none</span>}</div>
+      {dirs.length > 0 && <div className="break-words px-3 py-1 text-[12px] text-ink-2">Added folders: <span className="font-mono text-ink">{dirs.map((d) => tilde(d, home)).join(", ")}</span></div>}
       <MenuRule />
       <button role="menuitem" onClick={() => { setAt(null); onSettings("Tools & plugins"); }} className={menuItem}>Manage MCP &amp; plugins…</button>
       <button role="menuitem" onClick={() => { setAt(null); onSettings("General"); }} className={menuItem}>Configure project hook…</button>
@@ -1735,7 +1751,7 @@ function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | nu
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
   return <>
     <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at}
-      className={`flex h-[22px] flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal ${at ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover"}`}>
+      className={`flex h-6 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal ${at ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover"}`}>
       <Lock size={12} strokeWidth={1.75} className="flex-none text-faint" />Worktree only</button>
     {at && <PopMenu at={at} label="Worktree isolation" anchor={button.current} onClose={() => setAt(null)}>
       <div className="px-3 pt-1 text-[12px] text-muted">Claude refuses git and edits outside this worktree.</div>

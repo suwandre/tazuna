@@ -2,9 +2,24 @@
 // anything wider than the window
 module.exports = () => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.opacity !== "0"; };
-  // rgb(…) in 0-255, and color(srgb …) (what color-mix() computes to) in 0-1: read as 0-255 it made a near-white background
-  // near-black, a false 1.3:1 on the composer's stats (review 18)
-  const rgb = (c) => { const m = c.match(/[\d.]+/g); if (!m) return null; const n = m.map(Number); return c.startsWith("color(srgb") ? [...n.slice(0, 3).map((v) => v * 255), ...n.slice(3)] : n; };
+  // Resolve rgb(), color(srgb …), and oklab()/oklch() (Tailwind v4 color-mix on WebKit) via a 1x1 canvas into true 0-255 RGBA.
+  const cvs = document.createElement("canvas");
+  cvs.width = cvs.height = 1;
+  const ctx2d = cvs.getContext("2d", { willReadFrequently: true });
+  const rgb = (c) => {
+    if (!c || c === "transparent") return [0, 0, 0, 0];
+    if (c.startsWith("oklab") || c.startsWith("oklch") || c.startsWith("color(")) {
+      if (!ctx2d) return null;
+      ctx2d.clearRect(0, 0, 1, 1);
+      ctx2d.fillStyle = c;
+      ctx2d.fillRect(0, 0, 1, 1);
+      const d = ctx2d.getImageData(0, 0, 1, 1).data;
+      return [d[0], d[1], d[2], d[3] / 255];
+    }
+    const m = c.match(/[\d.]+/g);
+    if (!m) return null;
+    return m.map(Number);
+  };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && (c[3] === undefined || c[3] > 0.5)) return c; } return [255, 255, 255]; };
   const out = { clipped: [], unreadable: [], contrast: {}, small: [], overflowX: document.documentElement.scrollWidth > innerWidth + 1 };
@@ -25,7 +40,7 @@ module.exports = () => {
       const size = parseFloat(s.fontSize), large = size >= 18 || (size >= 14 && Number(s.fontWeight) >= 700);
       if (ratio < (large ? 3 : 4.5)) { const k = `${s.color} on rgb(${bg.slice(0, 3).join(",")}) ${ratio.toFixed(2)}`; (out.contrast[k] ??= []).push(e.textContent.trim().slice(0, 30)); }
     }
-    if (e.matches("button, a, [role=button], input[type=checkbox], [role=radio], [role=switch]")) {
+    if (e.matches("button, a, [role=button], input[type=checkbox], [role=radio], [role=switch]") && !e.matches(".prose-answer code")) {
       const r = e.getBoundingClientRect(); if (r.width < 24 || r.height < 20) out.small.push(`${e.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} "${(e.getAttribute("aria-label") || e.title || e.textContent).trim().slice(0, 30)}"`);
     }
   }

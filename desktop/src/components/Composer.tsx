@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { composed, type Earlier, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
+import { useDialog } from "../lib/dialog";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
 import { Slot } from "../lib/slots";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
@@ -58,9 +59,9 @@ type Props = {
   /** a pasted image saved as a file: its path (Cmd-V of a screenshot or of an image copied in Finder) */
   onPasteImage?: (f: File) => Promise<string>;
   onPasteClipboardImage?: () => Promise<string | null>;
-  /** files to attach (the native picker); dropped files come through onDrop */
+  /** files to attach (the native picker); dropped files and native drag hover state come through onDrop */
   onPickFiles?: () => Promise<string[]>;
-  onDrop?: (cb: (paths: string[]) => void) => Promise<() => void>;
+  onDrop?: (cb: (paths: string[]) => void, onHover?: (over: boolean) => void) => Promise<() => void>;
   /** text put in the box from outside ("edit from here"): set whenever `n` changes; `append`: after what is there (the
    * messages a Stop took back) */
   draft?: SendDraft & { n: number; append?: boolean };
@@ -265,7 +266,7 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
   const attach = (paths: string[]) => paths.length && setFiles((f) => [...new Set([...f, ...paths])]);
   useEffect(() => {
     if (!onDrop) return;
-    const off = onDrop(attach);
+    const off = onDrop(attach, setDragging);
     return () => { off.then((f) => f()); };
   }, [onDrop]);
   const nextMode = useCallback(() => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); }, [session.mode, onMode]);
@@ -354,28 +355,35 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
               if (n > 0 && (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) { e.preventDefault(); take(menu.items[sel] ?? menu.items[0]); return; }
               if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setShut(true); return; }
             }
-            // ↑/↓ recalls previous sent prompts when at the top/bottom edge (review 24, S2)
+            // ↑/↓ recalls previous sent prompts only when on the first/last line (review 24 S2 + review 25 D4:
+            // never wipe a recalled multi-line prompt when pressing ↓ to move to line 2)
             if (!menu && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-              const ta = e.currentTarget, atStart = ta.selectionStart === 0 && ta.selectionEnd === 0, atEnd = ta.selectionStart === text.length && ta.selectionEnd === text.length;
+              const ta = e.currentTarget, ss = ta.selectionStart, se = ta.selectionEnd;
+              const collapsed = ss === se;
+              const onFirstLine = collapsed && !text.slice(0, ss).includes("\n");
+              const onLastLine = collapsed && !text.slice(se).includes("\n");
               const hist = readHistory();
-              if (e.key === "ArrowUp" && hist.length && (text === "" || (histIdx.current != null && atStart))) {
+              if (e.key === "ArrowUp" && hist.length && onFirstLine && (text === "" || histIdx.current != null)) {
                 e.preventDefault();
                 if (histIdx.current == null) { savedDraft.current = text; histIdx.current = hist.length - 1; }
                 else if (histIdx.current > 0) histIdx.current--;
                 const next = hist[histIdx.current];
                 setText(next); setCaret(next.length);
-                requestAnimationFrame(() => ta.setSelectionRange(0, 0));
+                requestAnimationFrame(() => ta.setSelectionRange(next.length, next.length));
                 return;
               }
-              if (e.key === "ArrowDown" && histIdx.current != null && (atEnd || atStart)) {
+              if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === text.length) {
                 e.preventDefault();
                 if (histIdx.current + 1 < hist.length) {
                   histIdx.current++;
                   const next = hist[histIdx.current];
                   setText(next); setCaret(next.length);
+                  requestAnimationFrame(() => ta.setSelectionRange(next.length, next.length));
                 } else {
                   histIdx.current = null;
-                  setText(savedDraft.current); setCaret(savedDraft.current.length);
+                  const back = savedDraft.current;
+                  setText(back); setCaret(back.length);
+                  requestAnimationFrame(() => ta.setSelectionRange(back.length, back.length));
                 }
                 return;
               }
@@ -453,18 +461,43 @@ function CompleteMenu({ items, empty, sel, onHover, onPick }: { items: Pick[]; e
   );
 }
 
+/** Shared focus-trapped image preview lightbox used by both Composer attachment chips and Transcript attachments (review 25, P2). */
+export function ImageLightbox({ src, name, path, dim, onRemove, onClose }: {
+  src: string; name: string; path: string; dim?: [number, number] | null; onRemove?: () => void; onClose: () => void;
+}) {
+  const dialog = useDialog();
+  const [size, setSize] = useState<[number, number] | null>(dim ?? null);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [onClose]);
+  return createPortal(
+    <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-8">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
+        className="tz-dialog flex max-h-[90vh] max-w-[min(860px,calc(100vw-4rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-main">
+        <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-[12.5px]">
+          <span className="min-w-0 flex-1 truncate font-mono text-ink" title={path}>{name}</span>
+          {size && <span className="flex-none text-[11.5px] tabular-nums text-faint">{size[0]} × {size[1]}</span>}
+          <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-desk p-4">
+          <img src={src} alt={name} onLoad={(e) => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} className="max-h-[70vh] max-w-full rounded-md object-contain shadow-[var(--shadow-pop)]" />
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5">
+          {onRemove ? <button type="button" onClick={() => { onClose(); onRemove(); }} className={`${quietButton} text-bad!`}>Remove attachment</button> : <span className="truncate font-mono text-[11.5px] text-faint">{path}</span>}
+          <button type="button" autoFocus onClick={onClose} className={accentButton}>Done</button>
+        </div>
+      </div>
+    </div>, document.body);
+}
+
 /** An attachment: its name, a clickable thumbnail that opens a preview lightbox when it is an image, and a way to take it off. */
 function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: string) => Promise<string>; onRemove: () => void }) {
   const [src, setSrc] = useState<string>();
   const [dim, setDim] = useState<[number, number] | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => { if (IMAGE.test(path)) onImage?.(path).then(setSrc).catch(() => {}); }, [path]);
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); } };
-    window.addEventListener("keydown", esc, true);
-    return () => window.removeEventListener("keydown", esc, true);
-  }, [open]);
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   return (
     <>
@@ -486,24 +519,7 @@ function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: stri
         )}
         <button type="button" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove" className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
       </span>
-      {open && src && createPortal(
-        <div role="dialog" aria-modal="true" aria-label={name} onMouseDown={() => setOpen(false)}
-          className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-8">
-          <div onMouseDown={(e) => e.stopPropagation()} className="tz-dialog flex max-h-[90vh] max-w-[min(860px,calc(100vw-4rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-main">
-            <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-[12.5px]">
-              <span className="min-w-0 flex-1 truncate font-mono text-ink" title={path}>{name}</span>
-              {dim && <span className="flex-none text-[11.5px] tabular-nums text-faint">{dim[0]} × {dim[1]}</span>}
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
-            </div>
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-desk p-4">
-              <img src={src} alt={name} className="max-h-[70vh] max-w-full rounded-md object-contain shadow-[var(--shadow-pop)]" />
-            </div>
-            <div className="flex items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5">
-              <button type="button" onClick={() => { setOpen(false); onRemove(); }} className={`${quietButton} text-bad!`}>Remove attachment</button>
-              <button type="button" autoFocus onClick={() => setOpen(false)} className={accentButton}>Done</button>
-            </div>
-          </div>
-        </div>, document.body)}
+      {open && src && <ImageLightbox src={src} name={name} path={path} dim={dim} onRemove={onRemove} onClose={() => setOpen(false)} />}
     </>
   );
 }

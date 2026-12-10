@@ -74,14 +74,30 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     setActiveHunk(hit.key);
     hit.el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
+  const listedRef = useRef<FileDiff[]>([]);
+  const selRef = useRef<string | null>(null);
+  selRef.current = sel;
+  const toggleViewedRef = useRef(toggleViewed);
+  toggleViewedRef.current = toggleViewed;
+  const stepFile = (dir: 1 | -1) => {
+    const fs = listedRef.current;
+    if (!fs.length) return;
+    const idx = fs.findIndex((f) => f.path === selRef.current);
+    const next = fs[(idx < 0 ? 0 : idx + dir + fs.length) % fs.length];
+    setSel(next.path);
+    files_.current[next.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
   useEffect(() => {
+    // Clear stale diff on scope switch so Uncommitted never masquerades as Branch while loading (review 25, D7).
+    setReview(null);
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
     const off = core.onReview((r) => { if (r.scope === scope.scope && (r.turn ?? undefined) === scope.turn && !r.path) setReview(r); });
     load();
     hunkAt.current = -1;
     setActiveHunk(null);
     pane.current?.focus();
-    // Esc goes back to the conversation unless a dialog/menu, FindBar or comment editor sits above it; j/k step between hunks
+    // Esc goes back to the conversation unless a dialog/menu, FindBar or comment editor sits above it;
+    // j/k step hunks, [/] step files, v toggles Viewed on the active file (review 25, S2).
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
@@ -92,6 +108,12 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
       } else if (!inField && !modalUp && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === "j") { e.preventDefault(); stepHunk(1); }
         else if (e.key === "k") { e.preventDefault(); stepHunk(-1); }
+        else if (e.key === "]") { e.preventDefault(); stepFile(1); }
+        else if (e.key === "[") { e.preventDefault(); stepFile(-1); }
+        else if (e.key === "v") {
+          const cur = selRef.current ?? listedRef.current[0]?.path;
+          if (cur) { e.preventDefault(); toggleViewedRef.current(cur); }
+        }
       }
     };
     window.addEventListener("keydown", key);
@@ -104,6 +126,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const gen = useMemo(() => files.filter((f) => generated(f.path)), [files]);
   const [showGen, setShowGen] = useState(() => !!start.path && generated(start.path));
   const listed = showGen || gen.length === files.length ? files : files.filter((f) => !generated(f.path));
+  listedRef.current = listed;
   // a change card's "Diff" opens here at its file
   const [wanted, setWanted] = useState(start.path);
   useEffect(() => {
@@ -172,15 +195,14 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     return (
       <CodeRow text={l.line.slice(1)} kind={kind} mark={marks.get(i)} language={langOf(f.path)} width={width}
         nums={num === "old" ? [l.old] : num === "new" ? [l.new] : [l.old, l.new]}
-        className="group items-center hover:bg-hover/60">
-        {kind !== "\\" && (
+        before={kind !== "\\" ? (
           <button type="button" onClick={comment} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}`}
             title={c ? "Edit comment" : `Comment on line ${at}`}
-            className={`mr-1.5 grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-accent ${c ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
+            className={`ml-1 grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-accent ${c ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
             {c ? <MessageSquare size={12} strokeWidth={1.75} /> : <Plus size={13} strokeWidth={2} />}
           </button>
-        )}
-      </CodeRow>
+        ) : <span aria-hidden="true" className="ml-1 w-6 flex-none" />}
+        className="group items-center hover:bg-hover/60" />
     );
   };
   /** The comment kept on a line, or the editor while one is written, under that line. */
@@ -268,11 +290,12 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" />
         <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
+          {!review && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
           {listed.map((f) => {
             const isViewed = viewed.has(f.path);
             return (
-            <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 overflow-hidden rounded-lg border border-line bg-card">
-              <div className="flex items-center gap-2.5 border-b border-line bg-field px-3 py-2">
+            <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 rounded-lg border border-line bg-card">
+              <div className={`sticky top-0 z-10 flex items-center gap-2.5 border-b border-line bg-field px-3 py-2 ${isViewed ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
                 <span className={`min-w-0 truncate font-mono text-[12.5px] ${isViewed ? "text-muted" : "text-ink"}`}>{f.path}</span>
                 <Counts added={f.added} removed={f.removed} className="text-[12px]" />
                 <span className="flex-1" />

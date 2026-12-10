@@ -48,7 +48,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         Span::styled(format!("{glyph} {label}").trim_start().to_string(), st(color)),
         Span::styled("   ", st(th.faint)),
         Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.text)),
-        Span::styled(format!("  {} ", s.effort), st(th.dim)),
+        Span::styled(if s.effort.is_empty() { " ".into() } else { format!("  {} ", s.effort) }, st(th.dim)),
     ]].concat();
     // after the status (behind the full pill where it shows); before it, it read "≈$0● working" from 0.1.209 to 0.1.212
     if narrow {
@@ -292,8 +292,13 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let per_turn = if s.turns > 0 { s.cost() / s.turns as f64 } else { 0.0 };
     let cost_text = cost_str(s);
     let is_free = cost_text == "free";
-    let mut cost_line = vec![Span::styled(cost_text.clone(), st(if is_free { th.ok } else { th.text }).add_modifier(Modifier::BOLD))];
-    if !is_free && !cost_text.starts_with("on ") {
+    let idle_zero = s.turns == 0 && !is_free && !cost_text.starts_with("on ") && s.cost() == 0.0;
+    let mut cost_line = if idle_zero {
+        vec![Span::styled("no spend yet", st(th.faint))]
+    } else {
+        vec![Span::styled(cost_text.clone(), st(if is_free { th.ok } else { th.text }).add_modifier(Modifier::BOLD))]
+    };
+    if !idle_zero && !is_free && !cost_text.starts_with("on ") && s.turns > 0 {
         cost_line.push(Span::styled(format!("   {}/call", usd(per_turn)), st(th.dim)));
     }
     f.render_widget(

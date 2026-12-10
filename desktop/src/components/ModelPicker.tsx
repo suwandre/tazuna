@@ -136,8 +136,14 @@ const LEVEL: Record<string, number> = { minimal: 1, low: 2, medium: 3, high: 4, 
  * model where its first row was; rows without a level keep their place. */
 function byLevel(rows: ModelChoice[]): ModelChoice[] {
   const parts = (c: ModelChoice) => {
-    const words = modelLabel(c.model).split(" "), fast = words.at(-1) === "Fast" ? 1 : 0, lvl = words.at(-1 - fast)?.toLowerCase() ?? "";
-    return LEVEL[lvl] ? { base: words.slice(0, -1 - fast).join(" "), rank: fast * 10 + LEVEL[lvl] } : { base: modelLabel(c.model), rank: 0 };
+    const words = modelLabel(c.model).split(" ");
+    const lastW = words.at(-1)?.toLowerCase() ?? "";
+    const tier = lastW === "fast" ? 1 : lastW === "lightning" ? 2 : lastW === "priority" ? 3 : 0;
+    const tail = tier > 0 ? 1 : 0;
+    const lvl = words.at(-1 - tail)?.toLowerCase() ?? "";
+    if (LEVEL[lvl]) return { base: words.slice(0, -1 - tail).join(" "), rank: tier * 10 + LEVEL[lvl] };
+    if (tier > 0) return { base: words.slice(0, -1).join(" "), rank: tier * 10 };
+    return { base: modelLabel(c.model), rank: 0 };
   };
   const first = new Map<string, number>();
   rows.forEach((c, i) => { const b = parts(c).base; if (!first.has(b)) first.set(b, i); });
@@ -219,15 +225,17 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const rows = [...(box.current?.querySelectorAll<HTMLButtonElement>("button[data-row]:not(:disabled)") ?? [])];
     const inSearch = e.target === search.current, i = rows.indexOf(e.target as HTMLButtonElement);
+    const inTabs = !!(e.target as Element | null)?.closest?.("[role=tablist]");
     if (inSearch && e.key === "Enter" && !q.trim()) { e.preventDefault(); onClose(); return; }
-    if (!rows.length || (!inSearch && i < 0)) return;
+    if (!rows.length || (!inSearch && !inTabs && i < 0)) return;
     const go = (n: number) => { e.preventDefault(); const to = n < 0 ? search.current : rows[Math.min(n, rows.length - 1)]; to?.focus({ preventScroll: true }); to?.scrollIntoView({ block: "nearest" }); };
     // (Enter takes a model, never the footer's "Try on several models…")
     if (inSearch && e.key === "Enter") { e.preventDefault(); rows.find((r) => r.dataset.row !== "footer")?.click(); }
-    else if (e.key === "ArrowDown") go(inSearch ? 0 : i + 1);
-    else if (e.key === "ArrowUp" && !inSearch) go(i - 1);
-    else if (e.key === "Home" && !inSearch) go(0);
-    else if (e.key === "End" && !inSearch) go(rows.length - 1);
+    else if (e.key === "ArrowDown") go(inSearch || inTabs ? 0 : i + 1);
+    else if (e.key === "ArrowUp" && !inSearch && !inTabs) go(i - 1);
+    else if (e.key === "ArrowUp" && inTabs) { e.preventDefault(); search.current?.focus({ preventScroll: true }); }
+    else if (e.key === "Home" && !inSearch && !inTabs) go(0);
+    else if (e.key === "End" && !inSearch && !inTabs) go(rows.length - 1);
   };
   useEffect(() => {
     const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) onClose(); };
@@ -341,8 +349,15 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{provider === "Current" ? <>Current<Sep />{unDot(rows[0].provider)}</> : provider === FREE ? <>Free<Sep /><span className="font-normal">runs now</span></> : unDot(provider)}</div>
             {/* its terms once, under its name: in the warning colour only where the account may be at risk or it may refuse tazuna */}
             {caution?.note && <div className={`px-3 pb-0.5 text-[11.5px] ${caution.warn ? "text-warn" : "text-faint"}`}>{unDot(caution.note)}</div>}
-            {rows.map((c) => {
+            {(() => {
+              // Disambiguate rows in the same group that share a display label (e.g. OmniRoute multi-channel Sonnet 4.6; review 25, P3).
+              const labelCounts = new Map<string, number>();
+              for (const r of rows) { const n = modelLabel(r.model); labelCounts.set(n, (labelCounts.get(n) ?? 0) + 1); }
+              return rows.map((c) => {
               const toKey = c.no_key && onKey, ck = choiceKey(c), isPin = pinned.includes(ck);
+              const baseName = modelLabel(c.model);
+              const dup = (labelCounts.get(baseName) ?? 0) > 1;
+              const channel = dup ? (c.model.includes("/") ? c.model.split("/")[0] : c.label && c.label !== baseName ? c.label : c.model) : "";
               // one unified calm tooltip per row (avoids 3 nested competing tooltips flickering horizontally)
               const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]
                 : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price)} per M tokens` : ""].filter(Boolean).join(", ");
@@ -352,7 +367,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pl-3 pr-2 text-left outline-offset-[-2px] hover:bg-transparent focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
                   <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate ${c.why_not ? "text-faint" : "text-ink"}`}>{modelLabel(c.model)}</span>
+                    <span className={`block truncate ${c.why_not ? "text-faint" : "text-ink"}`}>{baseName}{channel && <span className="ml-1.5 font-mono text-[11px] font-normal text-faint">{channel}</span>}</span>
                     {c.why_not && !(!c.no_key && /not installed/i.test(c.why_not)) && <span className="block truncate text-[11.5px] text-faint">{c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not)}</span>}
                     {key === FREE && <span className="block truncate text-[11.5px] text-faint">{unDot(c.provider)}</span>}
                   </span>
@@ -360,13 +375,13 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                   <span className={`w-[136px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${isFree(c) && !c.why_not ? "text-ok" : "text-muted"}`}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
                 </button>
                 {!c.why_not ? (
-                  <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${modelLabel(c.model)}` : `Pin ${modelLabel(c.model)}`} title={isPin ? "Unpin" : "Pin to top"}
+                  <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${baseName}` : `Pin ${baseName}`} title={isPin ? "Unpin" : "Pin to top"}
                     className={`mr-1.5 grid size-6 flex-none place-items-center rounded hover:bg-card ${isPin ? "text-warn" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
                     <Star size={12} strokeWidth={1.75} fill={isPin ? "currentColor" : "none"} />
                   </button>
                 ) : <span className="mr-1.5 w-6 flex-none" aria-hidden="true" />}
               </div>
-            ); })}
+            ); }); })()}
           </div>
         ); })}
         {folded > 0 && <button type="button" data-row onClick={() => { setShowOff(true); search.current?.focus(); }} title="Models that need a key, a sign-in or an install first"

@@ -59,15 +59,29 @@ static INDEXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// `--theme terminal`: the palette on the terminal's own background, built once at start.
 static TERMINAL: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
 
-/// The theme, and whether colours go out as 24-bit: only where the terminal says so (COLORTERM truecolor or 24bit;
-/// macOS Terminal before 26 sets none and shows 24-bit colours wrong), else as the nearest of the 256. `theme` is
-/// `--theme`'s word; `bg` the background the terminal reported (`terminal_background`): auto and terminal take light or
-/// dark from it (design review 13: a light terminal opened in the dark palette until `--theme light`).
+/// True when the terminal is known to support 24-bit RGB colour: `COLORTERM=truecolor|24bit`, Windows Terminal
+/// (`WT_SESSION`), or modern terminals (`iTerm.app`, `WezTerm`, `ghostty`, `vscode`, `kitty`, `alacritty`).
+fn supports_truecolor() -> bool {
+    if matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) {
+        return true;
+    }
+    if std::env::var_os("WT_SESSION").is_some() {
+        return true;
+    }
+    matches!(
+        std::env::var("TERM_PROGRAM").as_deref(),
+        Ok("iTerm.app" | "WezTerm" | "ghostty" | "vscode" | "Hyper" | "Tabby" | "WarpTerminal")
+    )
+}
+
+/// The theme, and whether colours go out as 24-bit: where the terminal supports truecolor (COLORTERM, Windows Terminal's
+/// WT_SESSION, or modern TERM_PROGRAM), else as the nearest of the 256. `theme` is `--theme`'s word; `bg` the background
+/// the terminal reported (`terminal_background`): auto and terminal take light or dark from it.
 pub fn setup_colors(theme: &str, bg: Option<(u8, u8, u8)>) {
     use std::sync::atomic::Ordering::Relaxed;
     let light = light_for(theme, bg);
     LIGHT_ON.store(light, Relaxed);
-    INDEXED.store(!matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")), Relaxed);
+    INDEXED.store(!supports_truecolor(), Relaxed);
     if theme == "terminal" {
         let _ = TERMINAL.set(on_terminal(if light { &LIGHT } else { &DARK }, bg));
     }
@@ -194,7 +208,67 @@ pub fn keyboard_enhancement_fast() -> bool {
     ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn terminal_background() -> Probe {
+    use std::ffi::c_void;
+    use std::io::Write;
+    // Windows Terminal & modern ConPTY answer OSC 11 + DA1 when VT input/output is active.
+    if std::env::var_os("WT_SESSION").is_none() && std::env::var_os("TERM_PROGRAM").is_none() {
+        return Probe::default();
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetConsoleMode(h: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(h: *mut c_void, mode: u32) -> i32;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn ReadFile(h: *mut c_void, buf: *mut u8, len: u32, read: *mut u32, overlapped: *mut c_void) -> i32;
+    }
+    const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    const ENABLE_LINE_INPUT: u32 = 0x0002;
+    const ENABLE_ECHO_INPUT: u32 = 0x0004;
+    const WAIT_OBJECT_0: u32 = 0;
+    unsafe {
+        let hin = GetStdHandle(STD_INPUT_HANDLE);
+        let hout = GetStdHandle(STD_OUTPUT_HANDLE);
+        let (mut old_in, mut old_out) = (0u32, 0u32);
+        if GetConsoleMode(hin, &mut old_in) == 0 || GetConsoleMode(hout, &mut old_out) == 0 {
+            return Probe::default();
+        }
+        // Skip if keystrokes are already queued.
+        if WaitForSingleObject(hin, 0) == WAIT_OBJECT_0 {
+            return Probe::default();
+        }
+        let raw_in = (old_in & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
+        let _ = SetConsoleMode(hin, raw_in);
+        let _ = SetConsoleMode(hout, old_out | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"\x1b]11;?\x1b\\\x1b[c").and_then(|_| out.flush());
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        let (mut got, mut answered) = (Vec::new(), false);
+        while !answered {
+            let left = end.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+            if left == 0 || WaitForSingleObject(hin, left) != WAIT_OBJECT_0 {
+                break;
+            }
+            let mut buf = [0u8; 256];
+            let mut n = 0u32;
+            if ReadFile(hin, buf.as_mut_ptr(), buf.len() as u32, &mut n, std::ptr::null_mut()) == 0 || n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n as usize]);
+            answered = attributes_answered(&got);
+        }
+        let _ = SetConsoleMode(hin, old_in);
+        let _ = SetConsoleMode(hout, old_out);
+        Probe { unanswered: !answered, ..split_answers(&got) }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn terminal_background() -> Probe {
     Probe::default()
 }
@@ -614,6 +688,8 @@ pub struct Areas {
     pub list_rows: Vec<(Rect, usize)>,
     /// The open list's last scroll that still fills its panel: the caller holds the list's scroll to it.
     pub list_top: Option<usize>,
+    /// The open `/diff` preview's last scroll that still fills its right pane (prevents PgDn/j overshoot; review 25, C3).
+    pub diff_max_scroll: Option<usize>,
     /// ctrl-b's task rows: a click opens one.
     pub task_rows: Vec<(Rect, usize)>,
     /// Cockpit's pinned question over the stream, where it shows: the overlays still open over both.
@@ -759,7 +835,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
         draw_sessions(f, p, th, band);
     }
     if let Some(p) = &v.diff {
-        areas.diff_files = draw_diff(f, &v.changed, p, th, v.mouse, band);
+        let (hits, max_scroll) = draw_diff(f, &v.changed, p, th, v.mouse, band);
+        areas.diff_files = hits;
+        areas.diff_max_scroll = Some(max_scroll);
     }
     if let Some(p) = &v.models {
         draw_models(f, p, th, band);
@@ -808,7 +886,7 @@ fn overlay(f: &mut Frame, th: &Theme, area: Rect, title: &str, count: &str, keys
 /// Stable viewport scroll offset per list slot: moves the top only when `selected` reaches above or below the visible
 /// window, instead of shifting the whole list on every Up press.
 fn stable_first(slot: usize, selected: usize, len: usize, room: usize) -> usize {
-    thread_local! { static TOPS: std::cell::RefCell<[usize; 6]> = const { std::cell::RefCell::new([0; 6]) }; }
+    thread_local! { static TOPS: std::cell::RefCell<[usize; 8]> = const { std::cell::RefCell::new([0; 8]) }; }
     let room = room.max(1);
     TOPS.with(|t| {
         let mut tops = t.borrow_mut();
@@ -863,7 +941,7 @@ fn draw_menu(f: &mut Frame, v: &View, th: &Theme, over: Rect) {
     // the rows drawn: a command by its index, the heading as None
     let rows: Vec<Option<usize>> = (0..v.menu.len()).flat_map(|i| [(claude_at == Some(i)).then_some(None), Some(Some(i))]).flatten().collect();
     let at = rows.iter().position(|r| *r == Some(sel)).unwrap_or(0);
-    let first = at.saturating_sub(shown.saturating_sub(1));
+    let first = stable_first(6, at, rows.len(), shown);
     let name_w = v.menu.iter().map(|(c, _)| c.width()).max().unwrap_or(8).min(24) + 3;
     let lines: Vec<Line> = rows.iter().skip(first).take(shown).map(|r| {
         let Some(i) = *r else { return Line::from(Span::styled(" Claude", st(th.faint).add_modifier(Modifier::BOLD))) };
@@ -1191,9 +1269,9 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
     let (first, last) = if p.rows.len() <= list_room {
         (0, p.rows.len())
     } else {
-        let room = list_room - 2; // a line each for "↑ N earlier" and "↓ N more"
-        let first = p.selected.saturating_sub(room / 2).min(p.rows.len() - room);
-        (first, first + room)
+        let room = list_room.saturating_sub(2).max(1); // a line each for "↑ N earlier" and "↓ N more"
+        let first = stable_first(7, p.selected, p.rows.len(), room);
+        (first, (first + room).min(p.rows.len()))
     };
     if first > 0 {
         lines.push(Line::from(Span::styled(format!("  ↑ {first} earlier"), st(th.faint))));
@@ -1231,7 +1309,7 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
 /// The files this conversation changed beside the selected one's diff (line numbers, syntax tinting, word-level marks,
 /// wrapping, and scroll counter). Filters generated caches/build output by default (`g` toggles), keeps split mode
 /// stable even on binary files, omits `+0`/`−0`, and fits height to content instead of leaving 20 blank rows (review 24, C2).
-fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect) -> Vec<(Rect, usize)> {
+fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect) -> (Vec<(Rect, usize)>, usize) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let real_idx: Vec<usize> = files.iter().enumerate().filter(|(_, c)| !is_generated(&c.path)).map(|(i, _)| i).collect();
     let gen_n = files.len() - real_idx.len();
@@ -1329,7 +1407,7 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
             f.render_widget(Paragraph::new(slice), right);
         }
     }
-    hits
+    (hits, max_scroll)
 }
 
 /// Renders unified diff lines for `/diff`'s right pane with line numbers, syntax tinting, word-level change marks,
@@ -1489,18 +1567,47 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
     if p.rows.is_empty() {
         lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " no earlier conversation in this folder" }, st(th.faint))));
     }
+    let iw = (inner.width as usize).saturating_sub(2);
     for (i, row) in p.rows.iter().enumerate().skip(first).take(room) {
-        let (mark, style) = if i == p.selected { ("›", picked(th)) } else { (" ", st(th.text)) };
-        let row = match &p.rename {
-            Some(name) if i == p.selected => {
-                let w = (inner.width as usize).saturating_sub(12);
-                let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
-                format!("new name: {tail}▍")
+        let on = i == p.selected;
+        let mark = if on { "›" } else { " " };
+        let style = if on { picked(th) } else { st(th.text) };
+        if let Some(name) = &p.rename && on {
+            let w = iw.saturating_sub(14);
+            let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
+            let text = ellipsis(&format!("{mark} new name: {tail}▍"), iw);
+            let pad = " ".repeat(iw.saturating_sub(text.width()));
+            lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{text}{pad}"), style)]));
+            continue;
+        }
+        // Rows with tab-separated columns ("age\tmsgs\ttitle\tmodel") lay out into right-aligned tabular age/msgs and a
+        // pinned right-aligned model column so long prompts never clip the model off the screen (review 25, C5).
+        let parts: Vec<&str> = row.split('\t').collect();
+        if parts.len() == 4 && iw >= 32 {
+            let (age_s, cnt_s, title_s, model_s) = (parts[0], parts[1], plain(parts[2]).replace('\n', " ⏎ "), plain(parts[3]));
+            let model_w = if model_s.is_empty() { 0 } else { model_s.width().min(18) };
+            let head = format!("{mark} {:>4}  {:<6}  ", age_s, cnt_s);
+            let tail_reserve = if model_w > 0 { model_w + 2 } else { 0 };
+            let title_room = iw.saturating_sub(head.width() + tail_reserve).max(8);
+            let title_fit = ellipsis(&title_s, title_room);
+            let model_fit = if model_w > 0 { ellipsis(&model_s, model_w) } else { String::new() };
+            let gap = " ".repeat(iw.saturating_sub(head.width() + title_fit.width() + model_fit.width()));
+            if on {
+                lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{head}{title_fit}{gap}{model_fit}"), style)]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(head, st(th.faint)),
+                    Span::styled(title_fit, st(th.text)),
+                    Span::raw(gap),
+                    Span::styled(model_fit, st(th.dim)),
+                ]));
             }
-            _ => plain(row).replace('\n', " ⏎ "),
-        };
-        let text = ellipsis(&format!("{mark} {row}"), inner.width as usize);
-        lines.push(Line::from(Span::styled(format!("{text:<w$}", w = if i == p.selected { inner.width as usize } else { 0 }), style)));
+        } else {
+            let text = ellipsis(&format!("{mark} {}", plain(row).replace('\n', " ⏎ ")), iw);
+            let pad = if on { " ".repeat(iw.saturating_sub(text.width())) } else { String::new() };
+            lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{text}{pad}"), style)]));
+        }
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
@@ -2293,12 +2400,16 @@ pub fn pretty_model(id: &str) -> String {
     if let Some((fam, ver)) = bare.split_once('-') && ["opus", "sonnet", "haiku", "fable"].contains(&fam) {
         let v: Vec<&str> = ver.split(['-', '.']).take_while(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())).take(2).collect();
         if !v.is_empty() {
-            // a thinking variant (Antigravity's "claude-opus-4-6-thinking") and level/speed variants (Devin's "claude-opus-5-5-low-fast")
+            // a thinking variant (Antigravity's "claude-opus-4-6-thinking"), context suffix (-1m, -500k), and
+            // level/speed variants (Devin's "claude-opus-5-5-low-fast", "claude-sonnet-4-6-1m")
             let thinking = if ver.split('-').any(|p| p == "thinking") { " thinking" } else { "" };
-            let levels: Vec<String> = ver.split(['-', '_']).filter(|p| matches!(*p, "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "fast"))
+            let ctx: Vec<String> = ver.split(['-', '_']).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "1m" | "2m" | "500k" | "200k"))
+                .map(|w| w.to_ascii_uppercase()).collect();
+            let levels: Vec<String> = ver.split(['-', '_']).filter(|p| matches!(*p, "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "fast" | "lightning" | "priority"))
                 .map(|w| if w == "xhigh" { "XHigh".into() } else { format!("{}{}", w[..1].to_uppercase(), &w[1..]) }).collect();
+            let ctx_s = if ctx.is_empty() { String::new() } else { format!(" {}", ctx.join(" ")) };
             let lvl = if levels.is_empty() { String::new() } else { format!(" {}", levels.join(" ")) };
-            return format!("{}{} {}{thinking}{lvl}", fam[..1].to_uppercase(), &fam[1..], v.join("."));
+            return format!("{}{} {}{thinking}{ctx_s}{lvl}", fam[..1].to_uppercase(), &fam[1..], v.join("."));
         }
     }
     const BRAND: [(&str, &str); 23] = [("zai", "Z.ai"), ("swe", "SWE"), ("mimo", "MiMo"), ("deepseek", "DeepSeek"), ("gpt", "GPT"), ("glm", "GLM"), ("qwen", "Qwen"), ("gemini", "Gemini"), ("gemma", "Gemma"),
@@ -2330,6 +2441,7 @@ pub fn pretty_model(id: &str) -> String {
             && lower.chars().take_while(|c| c.is_ascii_alphabetic()).count() <= 3 && lower.chars().skip_while(|c| c.is_ascii_alphabetic()).next().is_some_and(|c| c.is_ascii_digit());
         let word = match brand {
             Some((b, name)) => format!("{name}{}", &w[b.len()..]),
+            None if lower == "xhigh" => "XHigh".into(),
             None if UPPER.contains(&lower.as_str()) || short_code => w.to_uppercase(),
             None if lower.starts_with('v') && digit(&lower[1..]) => format!("V{}", &w[1..]),
             None => { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
@@ -3223,6 +3335,37 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 }
             }
             if open {
+                // In Zen mode, unfolding `✓ Done` reveals a compact per-call mini-receipt table (matching Desktop AnswerSlip; review 25, S1)
+                if o.group_tools {
+                    let tcalls = s.turn_calls(i);
+                    if !tcalls.is_empty() {
+                        let wide = width >= 66;
+                        let head = if wide {
+                            format!("  {:>2}  {:<18} {:>6} {:>11} {:>5} {:>6} {:>6} {:>7}", "#", "Call", "In", "Cached", "Out", "TTFT", "Speed", "Price")
+                        } else {
+                            format!("  {:>2}  {:<14} {:>6} {:>5} {:>7}", "#", "Call", "In", "Out", "Price")
+                        };
+                        out.push((Line::from(Span::styled(ellipsis(&head, width), st(th.faint))), vec![Span::raw("  ")]));
+                        for (ci, tc) in tcalls.iter().enumerate().take(12) {
+                            let label_raw = if tc.role.is_empty() { model_short(&tc.model) } else { format!("{} {}", model_short(&tc.model), tc.role) };
+                            let price_s = tc.cost.map_or("–".into(), |c| if is_free && c == 0.0 { "free".into() } else { usd(c) });
+                            let row = if wide {
+                                let name = ellipsis(&label_raw, 18);
+                                let c_pct = if tc.total_in > 0 && tc.cached > 0 { format!("{} {}%", human(tc.cached), pct_tenths(tc.cached, tc.total_in)) } else { "–".into() };
+                                let ttft_s = tc.ttft_ms.map_or("–".into(), |ms| tenths(ms / 1000.0));
+                                let tps_s = tc.tps.map_or("–".into(), |r| format!("{r:.0}t/s"));
+                                format!("  {:>2}  {:<18} {:>6} {:>11} {:>5} {:>6} {:>6} {:>7}", ci + 1, name, human(tc.total_in), c_pct, human(tc.out), ttft_s, tps_s, price_s)
+                            } else {
+                                let name = ellipsis(&label_raw, 14);
+                                format!("  {:>2}  {:<14} {:>6} {:>5} {:>7}", ci + 1, name, human(tc.total_in), human(tc.out), price_s)
+                            };
+                            out.push((Line::from(Span::styled(ellipsis(&row, width), st(th.dim))), vec![Span::raw("  ")]));
+                        }
+                        if tcalls.len() > 12 {
+                            out.push((Line::from(Span::styled(format!("  … +{} more calls", tcalls.len() - 12), st(th.faint))), vec![Span::raw("  ")]));
+                        }
+                    }
+                }
                 // rows of whole facts, the separator between two on a row only: it wrapped as "· 424" / "tok/s end to end"
                 // (design review 13), then with a "·" left at a row's end (14)
                 for row in fact_rows("so far:", &facts, width.saturating_sub(2)) {
@@ -4266,11 +4409,12 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
         if let Some((t, _)) = &v.toast {
             spans.push(Span::styled(format!("   {t}"), st(th.ok)));
         } else {
-            let used: usize = spans.iter().map(|s| s.content.width()).sum::<usize>() + 3;
+            let used: usize = spans.iter().map(|s| s.content.width()).sum::<usize>() + 2;
             // two hints and the way to the rest: seven of them read as a manual in the message box (design review 4); no
             // "@ files", which the placeholder says
             let keys = if v.live { fitted_keys("shift-tab mode   ctrl-v image   /keys all", (width as usize).saturating_sub(used)) } else { REPLAY_KEYS.to_string() };
-            spans.push(Span::styled(format!("   {keys}"), st(th.faint)));
+            let sep = if v.live && spans.last().is_some_and(|s| s.content.ends_with(' ')) { "  " } else { "   " };
+            spans.push(Span::styled(format!("{sep}{keys}"), st(th.faint)));
         }
     }
     Line::from(spans)
@@ -5959,7 +6103,7 @@ mod tests {
         let p = DiffPanel { selected: 0, diff: vec!["+//! a line of code".into()], scroll: 0, show_gen: false, wrap: true };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut hits = vec![];
-        term.draw(|f| { hits = draw_diff(f, &files, &p, Design::Cockpit.theme(), None, f.area()); }).unwrap();
+        term.draw(|f| { hits = draw_diff(f, &files, &p, Design::Cockpit.theme(), None, f.area()).0; }).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("tazuna/examples/studio.rs") && text.contains("+868") && text.contains("a line of code"), "split inline diff preview at 120 cols");
         assert_eq!(hits.len(), 2);

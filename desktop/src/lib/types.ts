@@ -148,12 +148,13 @@ export function modelLabel(id?: string | null): string {
   const alias = m.match(/^~[\w.-]+\/(.+?)(-latest)?$/);
   if (alias) return `${modelLabel(alias[1])}${alias[2] ? " (latest)" : ""}`;
   const c = m.match(/^(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)(?:[-.](\d+))?/i);
-  // a thinking variant (Antigravity's "claude-opus-4-6-thinking") says so: it sat beside its plain sibling as the same name
-  // a level or a speed a route sells as a model of its own (Devin's "claude-opus-5-5-low-fast") says so: ten rows read
-  // "Opus 5.5", told apart only by a hover (review 16)
-  const levels = (c ? m.slice(c[0].length) : "").toLowerCase().split(/[-_]/).filter((w) => /^(minimal|low|medium|high|xhigh|max|fast)$/.test(w))
+  // a thinking variant (Antigravity's "claude-opus-4-6-thinking"), context size (-1m, -500k; review 25, P3), and
+  // level/speed variants (Devin's "claude-opus-5-5-low-fast", "claude-sonnet-4-6-1m")
+  const tail = c ? m.slice(c[0].length).toLowerCase().split(/[-_]/) : [];
+  const ctxTags = tail.filter((w) => /^(1m|2m|500k|200k)$/.test(w)).map((w) => w.toUpperCase());
+  const levels = tail.filter((w) => /^(minimal|low|medium|high|xhigh|max|fast|lightning|priority)$/.test(w))
     .map((w) => (w === "xhigh" ? "XHigh" : `${w[0].toUpperCase()}${w.slice(1)}`));
-  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1).toLowerCase()} ${c[2]}${c[3] ? `.${c[3]}` : ""}${/-thinking(?:-|$)/i.test(m) ? " thinking" : ""}${levels.length ? ` ${levels.join(" ")}` : ""}`;
+  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1).toLowerCase()} ${c[2]}${c[3] ? `.${c[3]}` : ""}${/-thinking(?:-|$)/i.test(m) ? " thinking" : ""}${ctxTags.length ? ` ${ctxTags.join(" ")}` : ""}${levels.length ? ` ${levels.join(" ")}` : ""}`;
   const route = m.includes("/") ? m.split("/")[0] : "";
   m = m.replace(/^[\w.-]+\//, "");
   const free = m.endsWith(":free");
@@ -166,7 +167,7 @@ export function modelLabel(id?: string | null): string {
     // a version split in two ("v4-1", "5-5", "qwen3-8") is one: "V4.1", "5.5", "Qwen3.8"
     if (/(^v?\d+(\.\d+)?$|[a-z]\d+$)/i.test(w) && /^\d$/.test(t[i + 1] ?? "") && !w.includes(".")) { w = `${w}.${t[i + 1]}`; i++; }
     const lower = w.toLowerCase(), brand = Object.keys(BRAND).find((b) => lower === b || (lower.startsWith(b) && /^\d/.test(lower.slice(b.length))));
-    let word = brand ? BRAND[brand] + w.slice(brand.length) : UPPER.has(lower) || /^[a-z]{0,3}\d[a-z0-9_]*$/i.test(w) && /[a-z]/i.test(w) && w.length <= 8 ? w.toUpperCase()
+    let word = brand ? BRAND[brand] + w.slice(brand.length) : lower === "xhigh" ? "XHigh" : UPPER.has(lower) || /^[a-z]{0,3}\d[a-z0-9_]*$/i.test(w) && /[a-z]/i.test(w) && w.length <= 8 ? w.toUpperCase()
       : /^v\d/i.test(w) ? `V${w.slice(1)}` : w[0].toUpperCase() + w.slice(1);
     if (out.length && HYPHENED.has(out[out.length - 1]) && /^\d/.test(word)) { out[out.length - 1] += `-${word}`; continue; }
     out.push(word);
@@ -176,6 +177,7 @@ export function modelLabel(id?: string | null): string {
 
 /** The cases of modelLabel, in one place for both apps: `npx tsx -e 'import("./src/lib/types.ts").then(m => m.demoModels())'`. */
 export const MODEL_NAMES: [string, string][] = [
+  ["claude-sonnet-4-6-1m", "Sonnet 4.6 1M"], ["claude-sonnet-4-6-thinking-1m", "Sonnet 4.6 thinking 1M"], ["gemini-4-neon-xhigh", "Gemini 4 Neon XHigh"],
   ["swe-2-1-medium", "SWE 2.1 Medium"], ["mimo-v2.6-flash:free", "MiMo V2.6 Flash (free)"], ["claude-opus-5-5-low-fast", "Opus 5.5 Low Fast"], ["claude-opus-5-5-xhigh", "Opus 5.5 XHigh"], ["claude-opus-5-5-medium", "Opus 5.5 Medium"], ["claude-opus-4-5-20251101", "Opus 4.5"],
   ["claude-opus-5-5", "Opus 5.5"], ["claude-haiku-4-5-20251001", "Haiku 4.5"], ["haiku", "Haiku"], ["claude-opus-4-6-thinking", "Opus 4.6 thinking"],
   ["claude-opus-4.6", "Opus 4.6"],

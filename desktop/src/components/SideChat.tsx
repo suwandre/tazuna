@@ -15,18 +15,25 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
   const [text, setText] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLTextAreaElement>(null);
   const busy = !!view && !["Ready", "Done"].includes(view.activity);
   // nothing goes to it until its core says plan mode (it set that with the fork; a failed fork is not sent to)
   const ready = view?.mode === "plan";
   const messages = view ? viewMessages(view) : [];
   const hasHistory = messages.length > 0;
   const send = () => { const t = text.trim(); if (t && ready) { onSend(t); setText(""); setConfirmClose(false); } };
-  // auto-grow textarea up to 6 lines (~140 px) instead of staying locked at rows={2} (review 24, D5)
+  const requestClose = () => {
+    if (hasHistory && !confirmClose) setConfirmClose(true);
+    else onClose();
+  };
+  // Measure height via off-flow mirror textarea so typing never collapses the live box or jiggles the transcript (review 25, P1).
   useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 40), 140)}px`;
+    const el = box.current, m = mirror.current;
+    if (!el || !m) return;
+    m.style.width = `${el.clientWidth}px`;
+    m.value = text;
+    const h = `${Math.min(Math.max(m.scrollHeight, 40), 140)}px`;
+    if (el.style.height !== h) el.style.height = h;
   }, [text]);
   useEffect(() => {
     if (!confirmClose) return;
@@ -58,7 +65,7 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
       <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2 border-b border-line-soft pl-4 pr-3">
         <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="flex-none font-medium">Side chat</span>
           <span className="truncate text-[12px] text-faint" title="Knows this conversation. Nothing here goes back to it, and it changes no files.">knows this conversation, changes nothing</span></span>
-        <button onClick={onClose} title="Close the side chat (Esc)" aria-label="Close the side chat" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
+        <button onClick={requestClose} title="Close the side chat (Esc)" aria-label="Close the side chat" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
       </div>
       {confirmClose && (
         <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/[0.08] px-3 py-2 text-[12px] text-ink-2">
@@ -73,7 +80,9 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over }: {
       {view?.asking && <Approval asking={view.asking} onAnswer={onAnswer} keys={false} cwd={view.cwd} />}
       {/* the box's bottom on the main box's line (both 22 px over the sheet's edge; design review 10) */}
       <div className="px-3 pb-[22px]">
-        <div className="flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-accent">
+        <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-accent">
+          <textarea ref={mirror} aria-hidden="true" tabIndex={-1} readOnly rows={2}
+            className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden" />
           <textarea ref={box} rows={2} autoFocus value={text} onChange={(e) => { setText(e.target.value); if (confirmClose) setConfirmClose(false); }} placeholder="Ask on the side…"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-ink outline-none placeholder:text-faint" />

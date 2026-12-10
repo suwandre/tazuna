@@ -1,9 +1,9 @@
 import { ArrowDown, CircleAlert, Check, ChevronRight, Copy, FileText, GitFork, Info, MessageCircle, Pencil, RotateCcw, Square, SquareTerminal } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
+import { ImageLightbox } from "./Composer";
 import { attachments, generated, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
@@ -338,10 +338,10 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
   retry?: number;
   stalled?: boolean; provider?: string; onStop?: () => void; onChangeModel?: () => void }) {
   const [open, setOpen] = useState<boolean | null>(null);
-  // smooth 180 ms completion glide when a live reply ends instead of a 1-frame hard cut (review 24, S4)
-  const [gliding, setGliding] = useState(false);
-  const wasLive = useRef(live);
-  const shown = open ?? (live || gliding);
+  // Keep body mounted across the live -> !live frame so the 180 ms completion glide actually animates before unmounting (review 25, P1).
+  const [kept, setKept] = useState(live);
+  if (live && !kept) setKept(true);
+  const shown = open ?? kept;
   // a reply that only thought (a chat answer): "Thought 6 s", not "Worked 6 s · thought it through" (review 16)
   const thoughtOnly = !live && tools.length > 0 && tools.every((t) => t.kind === "thinking");
   const what = thoughtOnly ? "" : workSummary(tools);
@@ -354,18 +354,15 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
   const took = secs == null ? "" : ` ${dur(secs)}`;
   const [body, toggle] = useFold(shown, setOpen);
   useLayoutEffect(() => {
-    const ended = wasLive.current && !live && open === null;
-    wasLive.current = live;
-    if (!ended || still()) return;
+    if (live || !kept || open !== null) return;
     const el = body.current;
-    if (!el) return;
-    setGliding(true);
+    if (!el || still()) { setKept(false); return; }
     el.style.overflow = "hidden";
     const a = el.animate([{ height: `${el.scrollHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }],
       { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
-    a.onfinish = () => setGliding(false);
+    a.onfinish = () => setKept(false);
     return () => { a.cancel(); };
-  }, [live, open]);
+  }, [live, kept, open]);
   return (
     <div className="mb-2.5">
       {/* no gap between the parts: each hairline has the same room on both sides (design review 14: 12 px before it, 6 after) */}
@@ -481,12 +478,13 @@ export function UserMessage({ message: m }: { message: Message }) {
           {said && <div className="inline-block max-w-full select-text rounded-lg bg-field px-3.5 py-2.5 text-ink shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]">
             {/* as typed or pasted: its line breaks and tabs kept (a pasted table or list ran together into one paragraph) */}
             <div className={`whitespace-pre-wrap break-words ${!all && long ? "line-clamp-6" : ""}`}>{inlineCode(said)}</div>
-            {long && <button onClick={() => setAll(!all)} className="mt-1 text-[12px] text-muted hover:text-ink">{all ? "Show less" : "Show all"}</button>}
+            {long && <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink">{all ? "Show less" : "Show all"}</button>}
           </div>}
           {files.length > 0 && <Attachments files={files} />}
           {m.earlier && <EarlierCard earlier={m.earlier} />}
         </div>
-        {onEdit && (busy || !m.edit) && <span aria-hidden="true" className="mt-1.5 w-[21px] flex-none" />}
+        {/* Reserve exact width of Edit + Fork buttons (50 px when both offered, 24 px when Edit alone) so long messages never reflow when busy ends (review 25, P1). */}
+        {onEdit && (busy || !m.edit) && <span aria-hidden="true" className={`mt-1.5 flex-none ${onFork ? "w-[50px]" : "w-6"}`} />}
         {m.edit && onEdit && !busy && (
           <span className="mt-1.5 flex flex-none items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
             <button onClick={() => onEdit(m.edit!, text)} title="Edit and send again from here: the conversation goes back to before this message" aria-label="Edit from here"
@@ -530,12 +528,6 @@ function Attachments({ files }: { files: string[] }) {
   const { onImage } = useTranscript();
   const [src, setSrc] = useState<Record<string, string>>({}), [big, setBig] = useState<string | null>(null);
   useEffect(() => { for (const f of files) if (onImage && IMAGE_FILE.test(f) && !src[f]) onImage(f).then((s) => setSrc((m) => ({ ...m, [f]: s }))).catch(() => {}); }, [files.join("|")]);
-  useEffect(() => {
-    if (!big) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setBig(null); } };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [big]);
   const name = (f: string) => f.slice(Math.max(f.lastIndexOf("/"), f.lastIndexOf("\\")) + 1);
   return (
     <>
@@ -552,12 +544,8 @@ function Attachments({ files }: { files: string[] }) {
           </span>
         ))}
       </div>
-      {/* over the whole window, not inside the scrolling transcript (which clipped it) */}
-      {big && src[big] && createPortal(
-        <div role="dialog" aria-modal="true" aria-label={name(big)} onClick={() => setBig(null)} className="tz-fade fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-scrim p-10">
-          <img src={src[big]} alt={name(big)} className="max-h-[85vh] max-w-full rounded-lg shadow-[var(--shadow-pop)]" />
-          <span className="max-w-full truncate text-[12px] text-ink-2">{big}</span>
-        </div>, document.body)}
+      {/* unified focus-trapped ImageLightbox matching Composer attachment preview (review 25, P2) */}
+      {big && src[big] && <ImageLightbox src={src[big]} name={name(big)} path={big} onClose={() => setBig(null)} />}
     </>
   );
 }

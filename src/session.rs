@@ -301,6 +301,18 @@ pub struct CallTime {
     pub total_ms: f64,
 }
 
+/// One model call in a finished turn, for CLI Zen's unfolded per-call receipt table (review 25, S1).
+pub struct TurnCall {
+    pub model: String,
+    pub role: &'static str,
+    pub total_in: u64,
+    pub cached: u64,
+    pub out: u64,
+    pub ttft_ms: Option<f64>,
+    pub tps: Option<f64>,
+    pub cost: Option<f64>,
+}
+
 /// (mean time to first token in ms, output tokens a second while writing, output tokens a second end to end) over
 /// `calls`; None where unknown. Writing: the output over the time after the first token, of the calls where that can be
 /// measured (`gen_ms` > 0). End to end: all output over all the calls' whole time, the wait included (how fast answers
@@ -1016,6 +1028,29 @@ impl Session {
                 v["plan"] = json!(true);
             }
             v
+        }).collect()
+    }
+
+    /// Model calls belonging to the turn ending at `done_block` (after the previous `Block::Done`), for CLI Zen's
+    /// expandable per-call receipt table (review 25, S1).
+    pub fn turn_calls(&self, done_block: usize) -> Vec<TurnCall> {
+        let from = self.blocks[..done_block].iter().rposition(|b| matches!(b, Block::Done(_))).map_or(0, |k| k + 1);
+        self.turn_usage.iter().zip(&self.call_blocks).enumerate().filter(|&(_, (_, &block))| block >= from && block <= done_block).map(|(i, (u, _))| {
+            let c = self.call_time(i);
+            let b = self.call_bill.get(i);
+            let price = b.map_or(self.price_m, |b| b.price);
+            let (charged, unreported) = (b.and_then(|b| b.cost), b.is_some_and(|b| b.unreported));
+            let cost = (!unreported).then(|| charged.unwrap_or_else(|| priced(u, price)));
+            TurnCall {
+                model: b.map(|b| b.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| self.model.clone()),
+                role: b.and_then(|b| b.role).unwrap_or(""),
+                total_in: u.total_in(),
+                cached: u.cache_read,
+                out: u.output,
+                ttft_ms: c.and_then(|c| c.ttft_ms),
+                tps: c.filter(|c| c.gen_ms > 0.0).map(|c| c.out as f64 / c.gen_ms * 1000.0),
+                cost,
+            }
         }).collect()
     }
 

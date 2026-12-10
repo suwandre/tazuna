@@ -62,9 +62,9 @@ export const MAX_ROWS = 1000;
  * words marked (`mark`: in ink, no syntax colours, on the stronger tint), and a wrapped line hanging under its own indent in
  * the code's column, never under the gutter. A + or − row is tinted whole (--diff-add, --diff-del). The gutter is drawn by
  * CSS (`tz-gut`): a copy takes the code alone. */
-export function CodeRow({ text, kind, nums, width = 3, mark, language, plain, className = "", children, ...rest }: {
+export function CodeRow({ text, kind, nums, width = 3, mark, language, plain, className = "", before, children, ...rest }: {
   text: string; kind?: string; nums?: (number | null)[]; width?: number; mark?: [number, number]; language?: string | null;
-  /** a note among the lines (a search's "--", a read's "[lines …]"): no colours */ plain?: boolean; children?: ReactNode;
+  /** a note among the lines (a search's "--", a read's "[lines …]"): no colours */ plain?: boolean; before?: ReactNode; children?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>) {
   const add = kind === "+", del = kind === "-", long = text.length > LONG, lang = long ? "text" : language;
   // an empty line is a <br>: its height, and one blank line in a copy (a space was copied; an empty cell was dropped)
@@ -75,6 +75,7 @@ export function CodeRow({ text, kind, nums, width = 3, mark, language, plain, cl
   const lead = (text.match(/^[ \t]*/)?.[0] ?? "").replace(/\t/g, "    ").length + 2;
   return (
     <div {...rest} className={`flex min-w-0 ${add ? "bg-diff-add" : del ? "bg-diff-del" : ""} ${className}`}>
+      {before}
       {nums?.map((n, i) => <span key={i} data-n={n ?? ""} className="tz-gut flex-none pr-2 text-right tabular-nums text-faint" style={{ width: `calc(${width}ch + 0.5rem)` }} />)}
       {kind != null && <span data-n={kind === " " ? "" : del ? "−" : kind} className={`tz-gut w-4 flex-none ${add ? "text-ok" : del ? "text-bad" : "text-faint"}`} />}
       <span className={`min-w-0 flex-1 whitespace-pre-wrap pr-3 [overflow-wrap:anywhere] [tab-size:4] ${plain ? "text-faint" : "text-ink-2"}`} style={{ paddingLeft: `${lead}ch`, textIndent: `-${lead}ch` }}>{body}</span>

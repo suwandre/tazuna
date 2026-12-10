@@ -46,7 +46,14 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
   const activeRef = useRef(activeWhen);
   activeRef.current = activeWhen;
   useEffect(() => {
-    const allowed = () => activeRef.current ? activeRef.current() : (rootSelector !== "[data-find-root]" || !document.querySelector("section[aria-label='Review changes']"));
+    const allowed = () => {
+      if (activeRef.current) return activeRef.current();
+      if (rootSelector === "[data-find-root]") {
+        if (document.querySelector("section[aria-label='Review changes'], [data-peek-dialog]")) return false;
+        if (document.activeElement?.closest(".xterm")) return false;
+      }
+      return true;
+    };
     const show = () => {
       if (!allowed()) return;
       if (!document.activeElement?.closest("[role=search]")) back.current = document.activeElement as HTMLElement | null;
@@ -55,6 +62,7 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     };
     const key = (e: KeyboardEvent) => {
       if (!menuKeys && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        if ((e.target as Element | null)?.closest?.(".xterm")) return;
         if (!allowed()) return;
         e.preventDefault(); show();
       }

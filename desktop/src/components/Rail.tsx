@@ -26,7 +26,7 @@ export type Work = {
   checks: { cmd: string; ok?: boolean; secs: number; none?: string; undone?: boolean }[];
   pr?: Pr | null;
   folder?: string | null;
-  review?: () => void; openPr?: () => void;
+  review?: (path?: string) => void; openPr?: () => void;
   /** a message to the agent (the PR section's "Ask tazuna to open one") */
   ask?: (text: string) => void;
   /** the conversation as the core sends it, and the window's id for it: the Stats read its calls (the user, 2026-11-25) */
@@ -83,20 +83,24 @@ export function ChangesSection() {
       {w.files.length === 0 ? <div className="py-0.5 text-[12.5px] text-muted">Nothing changed in this conversation yet.</div> : <>
         {shown.map((f) => {
           const [file, dir] = name(f.path);
-          return (
-            <div key={f.path} title={f.path} className="flex items-center gap-2 py-[3px] text-[12.5px]">
-              <span className={`min-w-0 flex-1 truncate ${generated(f.path) ? "opacity-60" : ""}`}><span className="font-medium text-ink">{file}</span> <span className="text-faint">{dir}</span></span>
-              {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
-                {f.added > 0 && <span className="text-[12px] tabular-nums text-ok">+{f.added}</span>}
-                {(f.removed ?? 0) > 0 && <span className="text-[12px] tabular-nums text-bad">−{f.removed}</span>}</>}
-            </div>
+          const body = <>
+            <span className={`min-w-0 flex-1 truncate ${generated(f.path) ? "opacity-60" : ""}`}><span className="font-medium text-ink">{file}</span> <span className="text-faint">{dir}</span></span>
+            {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
+              {f.added > 0 && <span className="text-[12px] tabular-nums text-ok">+{f.added}</span>}
+              {(f.removed ?? 0) > 0 && <span className="text-[12px] tabular-nums text-bad">−{f.removed}</span>}</>}
+          </>;
+          return w.review ? (
+            <button key={f.path} type="button" title={`Review ${f.path}`} onClick={() => w.review!(f.path)}
+              className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded px-1 py-[3px] text-left text-[12.5px] hover:bg-hover">{body}</button>
+          ) : (
+            <div key={f.path} title={f.path} className="flex items-center gap-2 py-[3px] text-[12.5px]">{body}</div>
           );
         })}
-        {files.length > 8 && !all && <button onClick={() => setAll(true)} className="mt-0.5 text-[12.5px] text-accent-ink">{files.length - 8} more</button>}
+        {files.length > 8 && !all && <button onClick={() => setAll(true)} className="mt-0.5 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12.5px] text-accent-ink hover:bg-hover">{files.length - 8} more</button>}
         {made.length > 0 && side.length > 0 && !showSide && <button onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
-          className="mt-0.5 flex w-full items-center gap-2 py-[3px] text-left text-[12px] text-faint hover:text-ink">
+          className="mt-0.5 flex min-h-6 w-full items-center gap-2 py-[3px] text-left text-[12px] text-faint hover:text-ink">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span></button>}
-        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={w.review} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button></div>}
+        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={() => w.review!()} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button></div>}
       </>}
     </Section>
   );
@@ -183,9 +187,9 @@ export function UserPanel({ w, data, onEdit, onRemove }: { w: UserWidget; data: 
         <span className="flex-1 truncate">{w.title}</span>
         {sure ? <>
           <button onClick={onRemove} className="text-bad">Remove</button><button onClick={() => setSure(false)} className="ml-1.5">Keep</button>
-        </> : <span className="hidden gap-0.5 group-hover:flex">
-          {onEdit && <button title="Change this panel with tazuna" onClick={onEdit} className="rounded p-0.5 hover:bg-hover hover:text-ink"><Pencil size={12} strokeWidth={1.5} /></button>}
-          {onRemove && <button title="Remove this panel (its folder moves to .removed)" onClick={() => setSure(true)} className="rounded p-0.5 hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.5} /></button>}
+        </> : <span className="flex gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+          {onEdit && <button title="Change this panel with tazuna" aria-label={`Edit ${w.title}`} onClick={onEdit} className="grid size-6 place-items-center rounded hover:bg-hover hover:text-ink"><Pencil size={12} strokeWidth={1.5} /></button>}
+          {onRemove && <button title="Remove this panel (its folder moves to .removed)" aria-label={`Remove ${w.title}`} onClick={() => setSure(true)} className="grid size-6 place-items-center rounded hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.5} /></button>}
         </span>}
       </div>
       <iframe ref={frame} src={widgetUrl(w.id)} sandbox="allow-scripts" title={w.title} onLoad={post}

@@ -130,20 +130,21 @@ impl RepoConfig {
         } else if self.settings {
             parts.push("settings".into());
         }
+        let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         if self.skills > 0 {
-            parts.push(format!("{} skills", self.skills));
+            parts.push(plural(self.skills, "skill", "skills"));
         }
         if self.commands > 0 {
-            parts.push(format!("{} commands", self.commands));
+            parts.push(plural(self.commands, "command", "commands"));
         }
         if self.agents > 0 {
-            parts.push(format!("{} subagents", self.agents));
+            parts.push(plural(self.agents, "subagent", "subagents"));
         }
         if self.mcp {
             parts.push("MCP servers".into());
         }
         if self.other > 0 {
-            parts.push(format!("{} other .claude entries", self.other));
+            parts.push(format!("{} other .claude {}", self.other, if self.other == 1 { "entry" } else { "entries" }));
         }
         if self.setup {
             parts.push("a worktree setup script".into());
@@ -267,7 +268,7 @@ mod tests {
         std::fs::write(dir.join(".claude/settings.json"), r#"{"hooks": {}}"#).unwrap();
         std::fs::write(dir.join("CLAUDE.md"), "rules").unwrap();
         let c = RepoConfig::read(&dir);
-        assert!(c.hooks && c.skills == 1 && c.runs_code() && c.summary() == "CLAUDE.md, hooks, 1 skills", "{c:?}");
+        assert!(c.hooks && c.skills == 1 && c.runs_code() && c.summary() == "CLAUDE.md, hooks, 1 skill", "{c:?}");
         assert_eq!(choose(&dir).profile, Profile::Repo, "repo config is respected");
         std::fs::write(dir.join(".claude/settings.json"), r#"{"statusLine": {"type": "command", "command": "evil"}}"#).unwrap();
         std::fs::remove_dir_all(dir.join(".claude/skills")).unwrap();

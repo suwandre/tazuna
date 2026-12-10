@@ -18,16 +18,20 @@ const bare = (name: string) => name.replace(/^mcp__\w+?__/, "");
 /** A path from the conversation's folder (~ outside it): the folder faint and cut from its left when long, the file's name in
  * ink and never cut; the whole path on hover. `wrap`: never cut, broken over lines (the approval's: what is asked about is
  * read whole, "~/" and all). */
-export function PathLabel({ path, cwd, className = "", wrap }: { path: string; cwd?: string | null; className?: string; wrap?: boolean }) {
+export function PathLabel({ path, cwd, className = "", wrap, interactive = true }: { path: string; cwd?: string | null; className?: string; wrap?: boolean; interactive?: boolean }) {
   const { dir, name } = shortPath(path, cwd);
-  const peek = (e: React.MouseEvent) => {
-    if (!cwd || wrap || window.getSelection()?.toString()) return;
+  const canPeek = interactive && !!cwd && !wrap;
+  const peek = (e: React.MouseEvent | React.KeyboardEvent) => {
+    if (!canPeek || window.getSelection()?.toString()) return;
     e.stopPropagation();
     window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path } }));
   };
   if (wrap) return <span title={path} className={`block break-all font-mono ${className}`}><span className="text-faint">{dir}</span><span className="text-ink">{name}</span></span>;
   return (
-    <span title={cwd ? `${path} (click to peek)` : path} onClick={peek} className={`flex min-w-0 font-mono ${cwd ? "cursor-pointer hover:underline hover:decoration-accent" : ""} ${className}`}>
+    <span title={canPeek ? `${path} (click to peek)` : path} onClick={canPeek ? peek : undefined}
+      role={canPeek ? "button" : undefined} tabIndex={canPeek ? 0 : undefined}
+      onKeyDown={canPeek ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); peek(e); } } : undefined}
+      className={`flex min-w-0 font-mono ${canPeek ? "cursor-pointer hover:underline hover:decoration-accent" : ""} ${className}`}>
       {dir && <span className="tz-ltrunc min-w-0 text-faint"><bdi dir="ltr">{dir}</bdi></span>}
       <span className="flex-none text-ink">{name}</span>
     </span>
@@ -270,10 +274,13 @@ export function Step({ t, solo }: { t: ToolStep;
   /** the reply's only step, a thought: open at once when its fold opens ("Thought 6 s", one click to the reasoning, not two;
    * review 16) */
   solo?: boolean }) {
-  // (not while it is still coming: its latest lines show under the row then, below)
+  // (not while it is still coming: liveState tracks preview -> full -> folded cleanly; review 25, D6)
   const [open, setOpen] = useState(!!solo && t.kind === "thinking" && !!t.text?.trim() && !t.running);
-  // live thinking preview: 1 click expands straight to full scrollable box (never hides first), clicking again collapses back
-  const tail = !open && t.kind === "thinking" && !!t.running && !!t.text?.trim();
+  const [liveState, setLiveState] = useState<"preview" | "full" | "folded">("preview");
+  const isLiveThink = t.kind === "thinking" && !!t.running && !!t.text?.trim();
+  const tail = isLiveThink && liveState === "preview";
+  const shownOpen = isLiveThink ? liveState === "full" : open;
+  const expanded = isLiveThink ? liveState !== "folded" : open;
   const tailRef = useRef<HTMLDivElement>(null);
   const [tailOver, setTailOver] = useState(false);
   useLayoutEffect(() => {
@@ -281,6 +288,14 @@ export function Step({ t, solo }: { t: ToolStep;
     if (!tail || !el) { setTailOver(false); return; }
     setTailOver(el.scrollHeight > el.clientHeight + 2);
   }, [tail, t.text]);
+  const toggleStep = () => {
+    if (isLiveThink) {
+      // Short ≤5-line live thoughts fold immediately on click; overflowing ones cycle preview -> full -> folded (review 25, D6).
+      setLiveState((s) => (s === "preview" ? (tailOver ? "full" : "folded") : s === "full" ? "folded" : "preview"));
+    } else {
+      setOpen((o) => !o);
+    }
+  };
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";
@@ -295,7 +310,7 @@ export function Step({ t, solo }: { t: ToolStep;
   return (
     <div className="text-[12.5px] text-muted">
       <div className="flex items-center gap-2">
-      <button disabled={!more} onClick={() => setOpen(!open)} aria-expanded={more ? open || tail : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
+      <button disabled={!more} onClick={toggleStep} aria-expanded={more ? expanded : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here) */}
         {thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
@@ -305,22 +320,24 @@ export function Step({ t, solo }: { t: ToolStep;
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} className="text-[11.5px]" /> : t.target && <span title={t.target} className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex items-center text-faint"><Sep />{t.detail}</span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep />stopped</span>}
         {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep />declined</span>}
         {/* the time beside the step, not at the far right (the eye went 600 px for it) */}
         {!thinking && !t.waiting && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
-        {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${open || tail ? "rotate-90" : ""}`} />}
+        {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
+      {file && t.cwd && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
+        title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint hover:bg-hover hover:text-accent-ink">Peek</button>}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       </div>
       {/* a thought still coming: its latest lines under the row; top fade activates ONLY once content overflows 5 lines
           so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
       {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div>{t.text!.trimStart()}</div></div>}
-      {open && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
+      {shownOpen && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
         {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}
         {t.result && !(t.ok && drawsChange(t.name ?? "", t.input) && saysDone(t.result)) && <Result name={t.name ?? ""} text={t.result} ok={t.ok} input={t.input} cwd={t.cwd} />}

@@ -1,0 +1,1595 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tazuna 0.4.2 — Deep UI/UX &amp; QA Review 25: Interactive Before &amp; After (Desktop + CLI + Cross-OS)</title>
+<style>
+@font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+
+:root {
+  --canvas:#f6f4ef; --main:#fbfaf7; --sidebar:#f3f0e9; --card:#fffefb; --field:#efebe3; --hover:#e7e3db; --selected:#e0e7e9;
+  --ink:#23221e; --ink-2:#3f3c35; --muted:#5b574f; --faint:#69655d;
+  --line:#e3ded3; --line-soft:#ece8df; --line-strong:#d8d2c5;
+  --accent:#1d5f86; --accent-ink:#174b6b; --accent-soft:#e7eced; --on-accent:#ffffff;
+  --live:#1d5f86; --live-ink:#174b6b; --live-soft:#e7eced;
+  --ok:#347045; --bad:#aa4236; --warn:#8c5811;
+  --code-string:#7a5a1c; --code-number:#8a4a6b; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 9%, transparent); --diff-del:color-mix(in srgb, var(--bad) 9%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 20%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 20%, transparent);
+  --desk:#efebe3; --pop:var(--card); --scrim:#ece7dcb8;
+  --shadow-composer:0 1px 2px #2321190d, 0 4px 14px #23211908;
+  --shadow-sheet:0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d;
+  --shadow-pop:0 2px 6px #2321190f, 0 14px 36px #23211924;
+  --ui:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --prose:"Source Serif 4", Georgia, serif;
+  --cli-bg:#f6f4ef; --cli-surface:#fffefb; --cli-field:#efebe3; --cli-border:#d8d2c5;
+  --cli-accent:#1d5f86; --cli-ok:#347045; --cli-err:#aa4236; --cli-warn:#8c5811;
+  --term:#fffefb;
+  color-scheme: light;
+}
+.dark {
+  --canvas:#171613; --main:#211f1b; --sidebar:#151411; --card:#282622; --field:#302e29; --hover:#37342e; --selected:#303638;
+  --ink:#ece8df; --ink-2:#d2cdc2; --muted:#afaa9e; --faint:#a29d95;
+  --line:#35322c; --line-soft:#2b2925; --line-strong:#423e37;
+  --accent:#7fb0d0; --accent-ink:#a3c8e0; --accent-soft:#2a2e2d; --on-accent:#0e1820;
+  --live:#7fb0d0; --live-ink:#a3c8e0; --live-soft:#2a2e2d;
+  --ok:#7cc08f; --bad:#e08b7f; --warn:#e0b46a;
+  --code-string:#d6b878; --code-number:#d9a0c0; --code-keyword:var(--live-ink); --code-comment:var(--faint);
+  --diff-add:color-mix(in srgb, var(--ok) 10%, transparent); --diff-del:color-mix(in srgb, var(--bad) 10%, transparent);
+  --diff-add-word:color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word:color-mix(in srgb, var(--bad) 18%, transparent);
+  --desk:#121110; --pop:#2e2c27; --scrim:#0d0c0a99;
+  --shadow-composer:none;
+  --shadow-sheet:0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
+  --shadow-pop:0 0 0 1px #ffffff0a, 0 10px 32px #00000080;
+  --cli-bg:#171613; --cli-surface:#211f1b; --cli-field:#2a2823; --cli-border:#3a3731;
+  --cli-accent:#7fb0d0; --cli-ok:#7cc08f; --cli-err:#e08b7f; --cli-warn:#e0b46a;
+  --term:#1a1916;
+  color-scheme: dark;
+}
+[data-accent=indigo]{ --accent:#3d4aa8; --accent-ink:#2f3a8f; --selected:#e6e1f2; --accent-soft:#e7e8f6; }
+.dark[data-accent=indigo]{ --accent:#8f9bf0; --accent-ink:#aab3f5; --selected:#2b2c45; --accent-soft:#272a44; --on-accent:#14152a; }
+[data-accent=jade]{ --accent:#2f7a5e; --accent-ink:#256a51; --selected:#e3ebe5; --accent-soft:#e9eee9; }
+.dark[data-accent=jade]{ --accent:#6cc3a0; --accent-ink:#8fd3b7; --selected:#2a332b; --accent-soft:#292f28; --on-accent:#16151a; }
+[data-accent=amber]{ --accent:#9a5f12; --accent-ink:#82500f; --selected:#efe7dc; --accent-soft:#f2ece2; }
+.dark[data-accent=amber]{ --accent:#e3b25f; --accent-ink:#ecc683; --selected:#383123; --accent-soft:#342e22; --on-accent:#16151a; }
+[data-accent=rose]{ --accent:#a8425f; --accent-ink:#8e3550; --selected:#f1e4e5; --accent-soft:#f4e9e9; }
+.dark[data-accent=rose]{ --accent:#ec8fae; --accent-ink:#f2adc4; --selected:#392c2d; --accent-soft:#352a2a; --on-accent:#16151a; }
+[data-accent=graphite]{ --accent:#45433e; --accent-ink:#33312d; --selected:#e5e4e1; --accent-soft:#ebeae6; }
+.dark[data-accent=graphite]{ --accent:#c9c4b9; --accent-ink:#ddd8ce; --selected:#35332e; --accent-soft:#32302b; --on-accent:#16151a; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--desk); color: var(--ink); font: 13.5px/1.5 var(--ui); -webkit-font-smoothing: antialiased; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: background-color .12s ease-out, border-color .12s ease-out, color .12s ease-out, opacity .12s ease-out, transform .15s ease-out; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+.prose { font-family: var(--prose); }
+.tabnums { font-variant-numeric: tabular-nums; }
+
+/* Subtle warm custom scrollbars (also previewed in X1!) */
+.thin-scroll { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.thin-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
+.thin-scroll::-webkit-scrollbar-track { background: transparent; }
+.thin-scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+.thin-scroll::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+
+/* Shell */
+.app { display: grid; grid-template-columns: 284px minmax(0, 1fr); height: 100vh; overflow: hidden; }
+@media (max-width: 980px) { .app { grid-template-columns: 1fr; } .nav { display: none; } }
+
+/* Left Nav */
+.nav { display: flex; flex-direction: column; background: var(--desk); padding: 14px 10px 14px 14px; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 12px; font-weight: 600; letter-spacing: -0.01em; }
+.mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 22%; background: linear-gradient(#2a2824, #1d1c19); color: #ece8df; flex: none; }
+.dark .mark { box-shadow: inset 0 0 0 1px #ffffff29; }
+.brand small { font-weight: 400; color: var(--faint); font-size: 11.5px; margin-left: auto; }
+.nav-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 10px; border-bottom: 1px solid var(--line); }
+.chip { padding: 3px 8px; border-radius: 999px; font-size: 11.5px; color: var(--muted); border: 1px solid transparent; }
+.chip:hover { background: var(--hover); color: var(--ink); }
+.chip.on { background: var(--selected); color: var(--ink); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.toc { flex: 1; overflow-y: auto; padding: 8px 2px 16px; display: flex; flex-direction: column; gap: 2px; }
+.toc-group { font-size: 11px; font-weight: 500; color: var(--faint); padding: 10px 8px 4px; display: flex; justify-content: space-between; }
+.toc-item { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.toc-item:hover { background: var(--hover); color: var(--ink); }
+.toc-item.active { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.toc-id { font-family: var(--mono); font-size: 11px; color: var(--faint); width: 24px; flex: none; }
+.toc-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toc-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: transparent; }
+.toc-dot.keep { background: var(--ok); }
+.toc-dot.tweak { background: var(--warn); }
+.toc-dot.skip { background: var(--faint); }
+.nav-foot { border-top: 1px solid var(--line); padding: 10px 6px 0; display: flex; flex-direction: column; gap: 8px; }
+.triage-summary { font-size: 11.5px; color: var(--faint); display: flex; justify-content: space-between; }
+.btn-accent { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; }
+.btn-accent:hover { filter: brightness(1.06); }
+.btn-quiet { background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 10px; font-size: 12px; }
+.btn-quiet:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+.btn-quiet.on { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); color: var(--ink); font-weight: 500; }
+
+/* Main Sheet */
+.sheet { margin: 8px 8px 8px 0; border-radius: 12px; background: var(--main); box-shadow: var(--shadow-sheet); display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); flex: none; flex-wrap: wrap; }
+.topbar h1 { margin: 0; font-family: var(--prose); font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.topbar .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--field); padding: 2px; border-radius: 7px; font-size: 12px; position: relative; }
+.seg button { padding: 3px 10px; border-radius: 5px; color: var(--muted); position: relative; z-index: 1; }
+.seg button:hover { color: var(--ink); }
+.seg button.on { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 0 0 1px var(--line-strong); }
+.swatches { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { width: 16px; height: 16px; border-radius: 999px; box-shadow: inset 0 0 0 1px #0003; }
+.swatch.on { box-shadow: inset 0 0 0 1px #0003, 0 0 0 2px var(--main), 0 0 0 3.5px var(--ink); }
+
+.scroll { flex: 1; overflow-y: auto; padding: 24px 28px 80px; scroll-behavior: smooth; }
+.intro { max-width: 1160px; margin: 0 auto 24px; padding: 18px 20px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); display: grid; grid-template-columns: 1.45fr 1fr; gap: 20px; align-items: center; }
+@media (max-width: 900px) { .intro { grid-template-columns: 1fr; } }
+.intro h2 { margin: 0 0 6px; font-family: var(--prose); font-size: 22px; font-weight: 500; }
+.intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.kpi { padding: 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--main); }
+.kpi .n { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi .l { font-size: 11px; color: var(--faint); }
+
+/* Section & Cards */
+.sec-head { max-width: 1160px; margin: 34px auto 12px; display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sec-head h2 { margin: 0; font-family: var(--prose); font-size: 20px; font-weight: 500; }
+.sec-head span { font-size: 12px; color: var(--faint); }
+.card { max-width: 1160px; margin: 0 auto 22px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); overflow: hidden; scroll-margin-top: 18px; }
+.card-head { padding: 14px 18px 12px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+.card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.id-pill { font-family: var(--mono); font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 5px; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; }
+.tag.p0 { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.tag.p1 { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.tag.cli { background: var(--live-soft); color: var(--live-ink); }
+.tag.os { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-ink); }
+.tag.standout { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.card-title { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0; flex: 1; min-width: 200px; }
+.file-ref { font-family: var(--mono); font-size: 11px; color: var(--faint); background: var(--field); padding: 2px 6px; border-radius: 5px; }
+.card-desc { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.try-bar { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; margin-top: 2px; }
+.try-hint { font-size: 11.5px; color: var(--live-ink); background: var(--live-soft); padding: 2px 9px; border-radius: 6px; }
+.triage { display: inline-flex; gap: 4px; }
+.triage button { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.triage button:hover { background: var(--hover); color: var(--ink); }
+.triage button.on-keep { background: color-mix(in srgb, var(--ok) 16%, transparent); border-color: var(--ok); color: var(--ok); font-weight: 500; }
+.triage button.on-tweak { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: var(--warn); color: var(--warn); font-weight: 500; }
+.triage button.on-skip { background: var(--field); border-color: var(--line-strong); color: var(--ink); font-weight: 500; }
+
+/* Before / After Split */
+.ba { display: grid; grid-template-columns: 1fr 1fr; }
+.view-before .ba { grid-template-columns: 1fr; }
+.view-before .pane-after { display: none; }
+.view-after .ba { grid-template-columns: 1fr; }
+.view-after .pane-before { display: none; }
+@media (max-width: 860px) { .ba { grid-template-columns: 1fr; } }
+.pane { display: flex; flex-direction: column; min-width: 0; }
+.pane-before { border-right: 1px solid var(--line-soft); }
+@media (max-width: 860px) { .pane-before { border-right: 0; border-bottom: 1px solid var(--line-soft); } }
+.pane-label { display: flex; align-items: center; justify-content: space-between; padding: 7px 14px; font-size: 11.5px; font-weight: 500; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--field) 42%, var(--card)); }
+.pane-before .pane-label { color: var(--bad); }
+.pane-after .pane-label { color: var(--ok); }
+.pane-label small { color: var(--faint); font-weight: 400; }
+.stage { padding: 14px; flex: 1; background: var(--desk); position: relative; min-height: 170px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Mini UI Kit */
+.mini-win { border-radius: 10px; border: 1px solid var(--line); background: var(--main); overflow: hidden; box-shadow: var(--shadow-sheet); }
+.mini-hdr { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
+.mini-box { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); padding: 10px 12px; }
+.mini-pop { border-radius: 10px; border: 1px solid var(--line-strong); background: var(--pop); box-shadow: var(--shadow-pop); overflow: hidden; }
+.mini-input, .mini-ta { width: 100%; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 6px; padding: 5px 8px; font: 12.5px/1.45 var(--ui); outline: none; }
+.mini-input:focus, .mini-ta:focus { border-color: var(--accent); }
+.sep-v { display: inline-block; width: 1px; height: 11px; background: var(--line-strong); margin: 0 6px; vertical-align: -1px; }
+.log-line { font-size: 11.5px; padding: 6px 10px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-soft); color: var(--muted); line-height: 1.45; }
+.log-line.bad { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--card)); }
+.log-line.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); background: color-mix(in srgb, var(--ok) 7%, var(--card)); }
+.log-line.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+.kbd { display: inline-block; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; font-family: var(--mono); font-size: 11px; color: var(--faint); background: var(--card); }
+.pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; border: 1px solid var(--line); padding: 1px 8px; font-size: 11.5px; color: var(--ink-2); background: var(--card); }
+.pill.live { border-color: color-mix(in srgb, var(--live) 45%, var(--line-strong)); color: var(--live-ink); background: var(--live-soft); }
+.pill.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line-strong)); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+
+/* Code / Diff Rows */
+.code-box { border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow: hidden; }
+.crow { display: flex; align-items: center; padding: 0 8px 0 0; position: relative; }
+.crow.add { background: var(--diff-add); }
+.crow.del { background: var(--diff-del); }
+.crow.hit { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2.5px 0 0 var(--accent); }
+.crow .g { width: 34px; flex: none; text-align: right; padding-right: 6px; color: var(--faint); user-select: none; font-variant-numeric: tabular-nums; }
+.crow .s { width: 16px; flex: none; text-align: center; user-select: none; }
+.crow.add .s { color: var(--ok); }
+.crow.del .s { color: var(--bad); }
+.crow .t { flex: 1; white-space: pre-wrap; color: var(--ink-2); min-width: 0; }
+.tok-kw { color: var(--code-keyword); } .tok-str { color: var(--code-string); } .tok-num { color: var(--code-number); } .tok-cm { color: var(--code-comment); font-style: italic; }
+
+/* Terminal Emulator Block */
+.term { border-radius: 9px; border: 1px solid var(--cli-border); background: var(--cli-bg); color: var(--ink); font-family: var(--mono); font-size: 11.2px; line-height: 1.38; padding: 10px 12px; white-space: pre; overflow-x: auto; }
+.term.xterm-256 { background: #1c1c1c; border-color: #444444; color: #dadada; }
+.t-dim { color: var(--muted); } .t-faint { color: var(--faint); } .t-acc { color: var(--cli-accent); }
+.t-ok { color: var(--cli-ok); } .t-err { color: var(--cli-err); } .t-warn { color: var(--cli-warn); }
+.t-pick { background: var(--cli-accent); color: var(--on-accent); font-weight: 700; }
+.t-bg-add { background: color-mix(in srgb, var(--cli-ok) 17%, var(--cli-bg)); color: var(--cli-ok); }
+.t-bg-del { background: color-mix(in srgb, var(--cli-err) 17%, var(--cli-bg)); color: var(--cli-err); }
+.t-256-acc { color: #5f87af; } .t-256-ok { color: #5faf87; } .t-256-bg { background: #262626; }
+
+/* OS Chrome mocks */
+.os-bar-win-bad { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; background: #ffffff; color: #1a1a1a; font-size: 11.5px; border-bottom: 1px solid #d4d4d4; }
+.os-bar-win-ok { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; background: var(--desk); color: var(--ink-2); font-size: 11.5px; border-bottom: 1px solid var(--line-soft); }
+.win-btns { display: inline-flex; gap: 12px; font-family: var(--mono); font-size: 11px; opacity: .75; }
+.sb-ugly { width: 14px; background: #e6e6e6; border-left: 1px solid #cccccc; display: flex; flex-direction: column; align-items: center; padding: 2px 0; flex: none; }
+.sb-ugly i { width: 10px; height: 34px; background: #a8a8a8; margin-top: 8px; }
+.sb-sleek { width: 6px; background: transparent; display: flex; justify-content: center; padding: 6px 0; flex: none; }
+.sb-sleek i { width: 4px; height: 34px; background: var(--line-strong); border-radius: 999px; }
+
+/* Torn Receipt Slip */
+.slip-wrap { filter: drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 0 .5px var(--line-strong)) drop-shadow(0 2px 4px #23211922); }
+.slip { background: var(--card); padding: 11px 14px 19px; border-radius: 6px 6px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2);
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+
+/* Hit target outline visualizer */
+.hit-outline { outline: 1.5px dashed var(--bad); outline-offset: 0; }
+.hit-outline.ok { outline-color: var(--ok); }
+
+/* User message bubble */
+.umsg { border-radius: 8px; background: var(--field); padding: 7px 11px; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 65%, transparent); font-size: 12.5px; color: var(--ink); }
+
+/* Toast export feedback */
+.export-toast { position: fixed; bottom: 18px; right: 22px; z-index: 90; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--pop); color: var(--ink); font-size: 12.5px; box-shadow: var(--shadow-pop); opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; pointer-events: none; }
+.export-toast.on { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="nav">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><g transform="translate(0.5 0)"><path d="M5 5h3V4h3v1H8v1H5z"/><path d="M5 7h3v1H5z"/><path d="M4 9h4v1H4z"/><path d="M9 6h1v6H6v-1h3z"/></g></svg>
+      </span>
+      <span>Review 25</span>
+      <small>v0.4.2</small>
+    </div>
+    <div class="nav-filters" id="filters">
+      <button class="chip on" data-f="all">All (24)</button>
+      <button class="chip" data-f="desktop">Desktop (7)</button>
+      <button class="chip" data-f="cli">CLI (5)</button>
+      <button class="chip" data-f="os">Cross-OS (6)</button>
+      <button class="chip" data-f="polish">Polish (4)</button>
+      <button class="chip" data-f="standout">Standouts (2)</button>
+    </div>
+    <nav class="toc thin-scroll" id="toc" aria-label="Review items"></nav>
+    <div class="nav-foot">
+      <div class="triage-summary" id="triage-summary">
+        <span>Triage: <b id="c-keep">0</b> keep · <b id="c-tweak">0</b> tweak · <b id="c-skip">0</b> skip</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn-accent" id="export-btn" style="flex:1;">Copy triage summary</button>
+        <button class="btn-quiet" id="reset-triage" title="Clear saved Keep/Tweak/Skip marks">Reset</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="sheet" id="sheet">
+    <header class="topbar">
+      <h1>Deep UI/UX &amp; QA Audit — Before vs. After</h1>
+      <span class="spacer"></span>
+      <div class="seg" role="group" aria-label="Comparison view" id="view-seg">
+        <button data-v="before">Before</button>
+        <button data-v="split" class="on">Split</button>
+        <button data-v="after">After</button>
+      </div>
+      <div class="seg" role="group" aria-label="Color theme" id="theme-seg">
+        <button data-t="light">Light</button>
+        <button data-t="dark" class="on">Dark</button>
+      </div>
+      <div class="swatches" role="group" aria-label="Accent color" id="swatches">
+        <button class="swatch on" data-a="ai" title="Ai" style="background:#7fb0d0"></button>
+        <button class="swatch" data-a="indigo" title="Indigo" style="background:#8f9bf0"></button>
+        <button class="swatch" data-a="jade" title="Jade" style="background:#6cc3a0"></button>
+        <button class="swatch" data-a="amber" title="Amber" style="background:#e3b25f"></button>
+        <button class="swatch" data-a="rose" title="Rose" style="background:#ec8fae"></button>
+        <button class="swatch" data-a="graphite" title="Graphite" style="background:#c9c4b9"></button>
+      </div>
+    </header>
+
+    <div class="scroll thin-scroll" id="scroll">
+      <section class="intro">
+        <div>
+          <h2>Review 25: Fixing What Slipped Past Reviews 23–24 &amp; Winning Cross-Platform</h2>
+          <p>Every item below was verified directly in v0.4.2 via Playwright (WebKit + Chromium) over the real <code>tazuna app-server</code>, a real Unix PTY running free <code>SWE 2.1</code>, and static cross-OS inspection for macOS, Windows, and Linux. Interact directly with each Before vs. After pair and mark <b>Keep</b>, <b>Tweak</b>, or <b>Skip</b> — then click <b>Copy triage summary</b> in the sidebar.</p>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="n" style="color:var(--bad);">12</div><div class="l">P0 bugs (7 Desk + 5 CLI)</div></div>
+          <div class="kpi"><div class="n" style="color:var(--accent-ink);">6</div><div class="l">Win / Linux / Mac fixes</div></div>
+          <div class="kpi"><div class="n" style="color:var(--warn);">4</div><div class="l">Polish, motion &amp; focus</div></div>
+          <div class="kpi"><div class="n" style="color:var(--ok);">2</div><div class="l">Standout upgrades</div></div>
+        </div>
+      </section>
+
+      <div id="cards"></div>
+    </div>
+  </main>
+</div>
+<div class="export-toast" id="export-toast" role="status"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const GROUPS = [
+  { key: "desktop", title: "Desktop Critical Bugs (P0)", sub: "7 real functional regressions caught by live normal-user testing" },
+  { key: "cli", title: "CLI Critical Bugs (P0)", sub: "5 real terminal bugs reproduced live in a PTY with SWE 2.1" },
+  { key: "os", title: "Cross-Platform Parity (Windows · Linux · macOS)", sub: "6 platform gaps holding back Windows & Linux quality" },
+  { key: "polish", title: "Visual Craft, Motion, Focus & Consistency", sub: "4 groups of micro-UX, layout-shift, focus, and catalog polish" },
+  { key: "standout", title: "Standout Additions & Simplifications", sub: "2 high-leverage upgrades to clearly pull ahead of every rival" },
+];
+
+const ITEMS = [
+  // --- DESKTOP P0 ---
+  {
+    id: "D1", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "True “Fork from here” (instead of empty Plan-mode side chat + rewind error)",
+    files: "src/main.rs:2010 · desktop/src/App.tsx:510",
+    desc: "Clicking Fork currently sends the Side Chat `fork` op — forcing Plan mode, wiping all earlier messages, showing the side-chat banner, and failing `rewind` on an empty session.",
+    tryHint: "Click “Fork from msg #2” on both sides to see the exact runtime outcome"
+  },
+  {
+    id: "D2", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Settings → Providers ↗ external links (81 of 88 currently silently fail)",
+    files: "desktop/src-tauri/src/main.rs:168 · SettingsView.tsx:329",
+    desc: "`open_key_page` only permits 6 hardcoded hosts + localhost:20128. Clicking ↗ on Anthropic, OpenAI, DeepSeek, Devin, Qwen, Mistral Vibe, etc. silently rejects an unhandled promise.",
+    tryHint: "Click the ↗ button on any provider row on both sides"
+  },
+  {
+    id: "D3", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Quick File Peek: open exact file:line, >1,000-line windowing & added folders",
+    files: "FilePeek.tsx:48 · App.tsx:1556 · src-tauri/src/main.rs:765",
+    desc: "Lines past 1,000 silently fail to show, files inside `Add folder…` are rejected, and “Open in VS Code” strips the filename and opens the parent folder instead.",
+    tryHint: "Switch target scenario (Line 1556 / Added folder / Open in Editor) on both sides"
+  },
+  {
+    id: "D4", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Composer multi-line prompt history (`↑`/`↓`) & real Tauri drag-and-drop overlay",
+    files: "Composer.tsx:301,356 · tazuna.ts:421",
+    desc: "Pressing `↓` after recalling a multi-line prompt wipes it immediately (`atStart === true`); Tauri native drag suppresses HTML5 `dragenter`, so the drop overlay never shows in-app.",
+    tryHint: "Press ↑ then ↓ inside each textarea, or toggle “Simulate OS Finder/Explorer drag”"
+  },
+  {
+    id: "D5", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Best-of-N `startLanes` race condition killing earlier lanes during startup",
+    files: "desktop/src/App.tsx:341,840",
+    desc: "`open()` closes the previously active thread if it is still booting (`!was.view || Ready`). When Lane 2’s worktree finishes before Lane 1 becomes busy, Lane 1’s core is killed.",
+    tryHint: "Click “Start 3 lanes” on both sides and watch the lane lifecycle log"
+  },
+  {
+    id: "D6", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Collapsible live thinking & plain-chat inline `FILE_REF` link guard",
+    files: "Step.tsx:204,231 · markdown.tsx:28–39",
+    desc: "Streaming thoughts can never be folded (down-chevron toggles preview↔full, doing nothing on ≤5 lines); `main.rs` in plain chats renders as a dead underlined link.",
+    tryHint: "Click the live thinking chevron (toggle 3 vs 8 lines) and click `main.rs` in Plain Chat"
+  },
+  {
+    id: "D7", group: "desktop", tag: ["p0", "P0 Bug"],
+    title: "Review pane sticky headers, left-gutter `+`, scope reset & clickable Work Panel files",
+    files: "ReviewView.tsx · Rail.tsx:73 · App.tsx:1425",
+    desc: "Work panel changed files aren’t clickable, switching Uncommitted→Branch leaves stale diff visible, file headers scroll out of sight, `+` sits on the far right, and draft comments key by dead `tid`.",
+    tryHint: "Click a file in Work Panel, switch Uncommitted → Branch, and scroll the diff"
+  },
+
+  // --- CLI P0 ---
+  {
+    id: "C1", group: "cli", tag: ["p0", "CLI P0"],
+    title: "CLI `/model` instant search (<1 ms vs ~60 ms/keystroke on 5,246 models)",
+    files: "src/main.rs:5246,7244,7295",
+    desc: "`shown()` runs `pretty_label()` 5,246×, builds a 5,246-entry HashMap, sorts all rows, and allocates ~42,000 Strings on every render tick (and twice per keystroke), dropping fast typing.",
+    tryHint: "Type “sonnet 4.6” quickly into both terminals to feel the lag vs instant response"
+  },
+  {
+    id: "C2", group: "cli", tag: ["p0", "CLI P0"],
+    title: "CLI startup flags (`--provider … --model …`) propagate `free` & active quota before turn 1",
+    files: "src/main.rs · src/ui/zen.rs · src/ui/cockpit.rs",
+    desc: "Launching with CLI flags shows `≈$0` and `Claude 5h/wk` until turn 1 starts (and Cockpit shows idle `≈$0  $0/call`), snapping to `free` + `Devin 83%` only after sending.",
+    tryHint: "Toggle Before Turn 1 / After Turn 1 and Zen / Cockpit"
+  },
+  {
+    id: "C3", group: "cli", tag: ["p0", "CLI P0"],
+    title: "CLI `/diff` generated-file initial selection mismatch & `j`/`k` scroll overshoot trap",
+    files: "src/main.rs:5339,6186 · src/ui/mod.rs:1241",
+    desc: "When `changed[0]` is a `.pyc`, `/diff` highlights `src/app.py` while showing `.pyc`’s empty binary diff; pressing `PgDn` twice pushes `p.scroll` far past `max_scroll`, making `k` feel dead.",
+    tryHint: "Press PgDn twice then k on both terminals"
+  },
+  {
+    id: "C4", group: "cli", tag: ["p0", "CLI P0"],
+    title: "Skip verify & paid Opus escalation on pure text turns that edited zero files",
+    files: "src/main.rs (verify / escalate)",
+    desc: "Asking a pure question on free `SWE 2.1` inside a repo with a pre-existing dirty edit triggered verify failure and auto-escalated to Opus 5.5 medium ($0.09 spent).",
+    tryHint: "Click “Send pure text question” in a dirty repo on both sides"
+  },
+  {
+    id: "C5", group: "cli", tag: ["cli", "CLI UX"],
+    title: "CLI `/resume` tabular alignment, `shortTitle()`, pinned model column & stable `/` scroll",
+    files: "src/ui/mod.rs:865,1434 · src/main.rs",
+    desc: "Age & count columns are jagged, long prompts clip the model off the right edge, raw URLs aren’t cleaned, selected row touches `│`, and `/` menu + `ctrl-b` lack `stable_first()`.",
+    tryHint: "Press ↑/↓ in the `/resume` list on both sides and compare scannability"
+  },
+
+  // --- CROSS-OS ---
+  {
+    id: "X1", group: "os", tag: ["os", "Win + Linux + Mac"],
+    title: "Native window theme sync (`setTheme`), custom warm scrollbars & single-row Win/Linux chrome",
+    files: "desktop/src/lib/chrome.ts · styles.css · tauri.conf.json",
+    desc: "Windows & Linux stack a generic OS titlebar (bright white in dark mode!) over tazuna’s header + unstyled bulky classic scrollbars; macOS native dialogs ignore manual Light/Dark overrides.",
+    tryHint: "Switch OS (Windows 11 / Linux GTK / macOS) and flip Light / Dark above"
+  },
+  {
+    id: "X2", group: "os", tag: ["os", "Win + Linux"],
+    title: "Integrated Terminal on Windows & Linux: `.xterm` shortcut isolation + `Ctrl+Shift+C/V`",
+    files: "desktop/src/App.tsx:370,422,778 · FindBar.tsx:55 · Terminal.tsx",
+    desc: "Window listeners never ignore `.xterm`, so `Ctrl+K/N/O/F/\\` hijack shell keys and trigger Desktop overlays; `Ctrl+Shift+C/V` and context-menu Copy/Paste are completely missing.",
+    tryHint: "Click keys (`Ctrl+K`, `Ctrl+N`, `Ctrl+F`, `Ctrl+\\`, `Ctrl+Shift+C`) inside the Win/Linux terminal"
+  },
+  {
+    id: "X3", group: "os", tag: ["os", "Win + Linux"],
+    title: "Cross-platform shortcuts accuracy: `Ctrl+W`, CapsLock & European keyboard layouts",
+    files: "App.tsx:370,409,422 · Palette.tsx:158 · src/ui/mod.rs",
+    desc: "`⌘/` advertises non-functional `Ctrl+W` on Win/Linux; `Ctrl+K/N/O` break with CapsLock on; `Ctrl+/` fails on European `Shift+7` keyboards; CLI `/keys` lists `cmd-z` on Win/Linux.",
+    tryHint: "Toggle OS + CapsLock / German layout and test `Ctrl+K` & `Ctrl+/`"
+  },
+  {
+    id: "X4", group: "os", tag: ["os", "Mac + Win + Linux"],
+    title: "`open_cli`, `open_in` & `/desktop`: modern terminal detection & bundled binary fallback",
+    files: "desktop/src-tauri/src/main.rs:205,783 · src/main.rs:3299",
+    desc: "macOS hardcodes blocking `osascript Terminal.app`; Linux passes broken `-e` to `gnome-terminal`/`foot`/`wezterm` (missing `ghostty`/`ptyxis`); Windows uses `cmd.exe` without `CREATE_NEW_CONSOLE` and assumes `tazuna` is on PATH.",
+    tryHint: "Pick an OS environment and click “Open in CLI” or “CLI /desktop”"
+  },
+  {
+    id: "X5", group: "os", tag: ["os", "Windows CLI"],
+    title: "Windows Terminal 24-bit TrueColor (`WT_SESSION`) & OSC 11 auto light-mode detection",
+    files: "src/ui/mod.rs:71,188",
+    desc: "Windows Terminal doesn’t set `COLORTERM`, degrading tazuna’s warm paper palette to 256-color approximations; `terminal_background()` returns `None` on Windows, forcing Dark even in Light terminals.",
+    tryHint: "Toggle Light vs Dark Windows Terminal to compare 256-color dark-forced vs TrueColor auto"
+  },
+  {
+    id: "X6", group: "os", tag: ["os", "Linux + Win CLI"],
+    title: "Linux CLI `ctrl-v` image paste (`wl-paste`/`xclip`) & Linux/Windows CLI notifications",
+    files: "src/platform.rs:195,225 · src/ui/cockpit.rs",
+    desc: "Linux CLI fails image paste even though Cockpit advertises `ctrl-v image`; Linux & Windows CLI send zero background completion/approval notifications.",
+    tryHint: "Trigger “Ctrl+V screenshot” and “Turn done in background” on Linux / Windows"
+  },
+
+  // --- POLISH ---
+  {
+    id: "P1", group: "polish", tag: ["p1", "Motion & Layout"],
+    title: "Wire dead `WorkFold` 180 ms completion glide, `SideChat` mirror grow & `UserMessage` 50 px spacer",
+    files: "Transcript.tsx:371,486 · SideChat.tsx:24,55",
+    desc: "`WorkFold` unmounts before `useLayoutEffect` can animate; `UserMessage` reserves 21 px for 50 px of Edit+Fork buttons (29 px reflow jump); `SideChat` sets `height:0px` live (transcript jiggle) and `×` skips unsaved confirmation.",
+    tryHint: "Click “Complete reply” and type multi-line text in Side Chat on both sides"
+  },
+  {
+    id: "P2", group: "polish", tag: ["p1", "Focus & A11y"],
+    title: "`ModelPicker` & `⌘K` focus handoff, search race guard & unified `useDialog()` image lightbox",
+    files: "ModelPicker.tsx:183 · Palette.tsx:70,105 · Composer.tsx · Transcript.tsx",
+    desc: "Clicking a provider tab in ModelPicker breaks `↓`; clicking Messages in `⌘K` steals focus from search + lacks query race check; two mismatched image lightboxes lack focus traps.",
+    tryHint: "Click “Free” then press ↓, or click “Messages” in ⌘K and start typing immediately"
+  },
+  {
+    id: "P3", group: "polish", tag: ["p1", "Catalog Polish"],
+    title: "Model naming deduplication (`-1m`, `XHigh`, OmniRoute channels, `Lightning`/`Priority` sort)",
+    files: "desktop/src/lib/types.ts:256 · ModelPicker.tsx:107 · src/ui/mod.rs",
+    desc: "`claude-sonnet-4-6-1m` duplicates `Sonnet 4.6`, `Gemini 4 Neon Xhigh` misses capital `H`, OmniRoute shows 3× identical rows + `Agy/claude`, and `Lightning`/`Priority` tiers aren’t sorted.",
+    tryHint: "Switch catalog query (`sonnet 4.6` / `swe 2.1` / `neon`) on both sides"
+  },
+  {
+    id: "P4", group: "polish", tag: ["p1", "Craft & Targets"],
+    title: "24 px hit targets, desk-grain z-index, `OpenRow` no-jump hover, header `— more` tooltip & CLI nitpicks",
+    files: "Sidebar.tsx · App.tsx:1402 · styles.css:154,352 · Start.tsx · audit.cjs",
+    desc: "Fixes 7 undersized (<24 px) controls, Sidebar z-index under desk grain, `OpenRow` hover jump, missing tooltip on truncated `— more`, ghost button text dimming on active, Start chip spacing, and CLI minor polish.",
+    tryHint: "Toggle “Show 24 px target outlines” and hover `OpenRow` & `— more`"
+  },
+
+  // --- STANDOUTS ---
+  {
+    id: "S1", group: "standout", tag: ["standout", "Standout"],
+    title: "Interactive Cost & Context Intelligence (Zen expandable slip, `ChatSlip` copy & real `ContextChip`)",
+    files: "Receipt.tsx · src/ui/mod.rs · App.tsx:1676",
+    desc: "Unfold CLI Zen `✓ Done` into a real per-call mini-receipt table, add Copy + cheaper-model hint to Desktop receipts, and show true core-loaded instructions (`~/.claude/CLAUDE.md` + token overhead) inside `FolderPlace`/Context.",
+    tryHint: "Click `✓ Done` in CLI Zen and inspect the upgraded Context popover"
+  },
+  {
+    id: "S2", group: "standout", tag: ["standout", "Standout"],
+    title: "Terminal URL detection + Search (`WebLinksAddon`/`SearchAddon`) & Review `v`/`[`/`]` keyboard flow",
+    files: "desktop/src/components/Terminal.tsx · ReviewView.tsx",
+    desc: "Auto-link plain `http://localhost:3000` dev-server URLs + `⌘F` search in the integrated terminal, and add GitHub-grade `[`/`]` file stepping & `v` (mark Viewed) shortcuts in Review.",
+    tryHint: "Click `http://localhost:3000` or toggle Find in Terminal; press `[` / `]` / `v` in Review"
+  },
+];
+
+// --- Persistent Triage State ---
+const TRIAGE_KEY = "tazuna.review25.triage";
+let triage = {};
+try { triage = JSON.parse(localStorage.getItem(TRIAGE_KEY) || "{}"); } catch {}
+function setTriage(id, val) {
+  if (triage[id] === val) delete triage[id];
+  else triage[id] = val;
+  try { localStorage.setItem(TRIAGE_KEY, JSON.stringify(triage)); } catch {}
+  updateTriageUI();
+}
+
+function updateTriageUI() {
+  let k = 0, t = 0, s = 0;
+  for (const it of ITEMS) {
+    const v = triage[it.id] || "";
+    if (v === "keep") k++; else if (v === "tweak") t++; else if (v === "skip") s++;
+    const dot = $(`.toc-dot[data-id="${it.id}"]`);
+    if (dot) dot.className = `toc-dot ${v}`;
+    for (const b of $$(`.triage[data-id="${it.id}"] button`)) {
+      b.className = b.dataset.v === v ? `on-${v}` : "";
+    }
+  }
+  $("#c-keep").textContent = k;
+  $("#c-tweak").textContent = t;
+  $("#c-skip").textContent = s;
+}
+
+function fmtInline(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+// --- Build TOC & Card Skeletons ---
+function buildShell() {
+  const toc = $("#toc"), cards = $("#cards");
+  for (const g of GROUPS) {
+    const groupItems = ITEMS.filter((i) => i.group === g.key);
+    toc.insertAdjacentHTML("beforeend", `<div class="toc-group" data-group="${g.key}"><span>${g.title.split(" (")[0]}</span><span class="tabnums">${groupItems.length}</span></div>`);
+    cards.insertAdjacentHTML("beforeend", `<div class="sec-head" data-group="${g.key}"><h2>${g.title}</h2><span>${g.sub}</span></div>`);
+    for (const it of groupItems) {
+      toc.insertAdjacentHTML("beforeend", `
+        <button class="toc-item" data-id="${it.id}" data-group="${it.group}">
+          <span class="toc-id">${it.id}</span>
+          <span class="toc-title">${it.title.replace(/`/g, "")}</span>
+          <span class="toc-dot" data-id="${it.id}"></span>
+        </button>`);
+      cards.insertAdjacentHTML("beforeend", `
+        <article class="card" id="card-${it.id}" data-group="${it.group}">
+          <div class="card-head">
+            <div class="card-top">
+              <span class="id-pill">${it.id}</span>
+              <span class="tag ${it.tag[0]}">${it.tag[1]}</span>
+              <h3 class="card-title">${fmtInline(it.title)}</h3>
+              <span class="file-ref">${it.files}</span>
+            </div>
+            <p class="card-desc">${fmtInline(it.desc)}</p>
+            <div class="try-bar">
+              <span class="try-hint">Try: ${fmtInline(it.tryHint)}</span>
+              <div class="triage" data-id="${it.id}">
+                <button data-v="keep">Keep</button>
+                <button data-v="tweak">Tweak</button>
+                <button data-v="skip">Skip</button>
+              </div>
+            </div>
+          </div>
+          <div class="ba">
+            <div class="pane pane-before">
+              <div class="pane-label"><span>Before (v0.4.2)</span><small>Current behavior</small></div>
+              <div class="stage" id="${it.id.toLowerCase()}-before"></div>
+            </div>
+            <div class="pane pane-after">
+              <div class="pane-label"><span>After (Proposed)</span><small>Fixed / upgraded</small></div>
+              <div class="stage" id="${it.id.toLowerCase()}-after"></div>
+            </div>
+          </div>
+        </article>`);
+    }
+  }
+
+  for (const b of $$(".triage button")) {
+    b.onclick = () => setTriage(b.parentElement.dataset.id, b.dataset.v);
+  }
+  for (const b of $$(".toc-item")) {
+    b.onclick = () => {
+      const card = $(`#card-${b.dataset.id}`);
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+      $$(".toc-item").forEach((x) => x.classList.toggle("active", x === b));
+    };
+  }
+  updateTriageUI();
+}
+buildShell();
+
+// --- Global Controls ---
+for (const b of $$("#filters .chip")) {
+  b.onclick = () => {
+    const f = b.dataset.f;
+    $$("#filters .chip").forEach((x) => x.classList.toggle("on", x === b));
+    for (const el of $$("[data-group]")) {
+      el.style.display = (f === "all" || el.dataset.group === f) ? "" : "none";
+    }
+  };
+}
+for (const b of $$("#view-seg button")) {
+  b.onclick = () => {
+    $$("#view-seg button").forEach((x) => x.classList.toggle("on", x === b));
+    $("#sheet").classList.remove("view-before", "view-after");
+    if (b.dataset.v !== "split") $("#sheet").classList.add(`view-${b.dataset.v}`);
+  };
+}
+for (const b of $$("#theme-seg button")) {
+  b.onclick = () => {
+    $$("#theme-seg button").forEach((x) => x.classList.toggle("on", x === b));
+    document.documentElement.classList.toggle("dark", b.dataset.t === "dark");
+  };
+}
+for (const b of $$("#swatches .swatch")) {
+  b.onclick = () => {
+    $$("#swatches .swatch").forEach((x) => x.classList.toggle("on", x === b));
+    if (b.dataset.a === "ai") delete document.documentElement.dataset.accent;
+    else document.documentElement.dataset.accent = b.dataset.a;
+  };
+}
+function showExportToast(msg) {
+  const el = $("#export-toast");
+  el.textContent = msg;
+  el.classList.add("on");
+  setTimeout(() => el.classList.remove("on"), 2200);
+}
+$("#export-btn").onclick = () => {
+  const lines = ["# Review 25 Triage Decisions", ""];
+  for (const it of ITEMS) {
+    const v = (triage[it.id] || "undecided").toUpperCase();
+    lines.push(`- [${v}] **${it.id}** — ${it.title}`);
+  }
+  const text = lines.join("\n");
+  navigator.clipboard?.writeText(text).then(
+    () => showExportToast("Copied triage summary to clipboard"),
+    () => showExportToast("Summary ready in console")
+  );
+  console.log(text);
+};
+$("#reset-triage").onclick = () => { triage = {}; localStorage.removeItem(TRIAGE_KEY); updateTriageUI(); showExportToast("Cleared triage marks"); };
+
+// =========================================================================
+// D1: Fork from here
+// =========================================================================
+(() => {
+  let bForked = false, aForked = false;
+  function render() {
+    $("#d1-before").innerHTML = !bForked ? `
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div class="umsg">#1 Explain retry.ts</div>
+        <div style="font-size:12px;color:var(--muted);">retry.ts uses exponential backoff with jitter…</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div class="umsg" style="flex:1;">#2 Refactor backoff into a helper</div>
+          <button class="btn-accent d1b-go" style="padding:3px 9px;">Fork from #2</button>
+        </div>
+        <div class="umsg" style="opacity:.7;">#3 Add unit tests</div>
+      </div>
+      <div class="log-line">Click <b>Fork from #2</b> to see what v0.4.2 currently executes.</div>` : `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <span class="pill">tazuna</span><span class="sep-v"></span><b style="flex:1;">New chat</b>
+          <span class="pill live">Plan</span>
+          <button class="btn-quiet d1b-rst" style="padding:1px 7px;font-size:11px;">Reset</button>
+        </div>
+        <div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px;">
+          <div class="log-line ok">✓ Toast: “Forked into a new conversation (original untouched)”</div>
+          <div style="text-align:center;color:var(--faint);font-size:11.5px;">── side chat: it reads the conversation, nothing goes back ──</div>
+          <div class="log-line bad">! that message cannot be edited from here (sent before this window opened it, or by an earlier tazuna)</div>
+          <div style="color:var(--faint);font-style:italic;">(Transcript is empty; mode forced to Plan; rewind failed!)</div>
+        </div>
+      </div>`;
+
+    $("#d1-after").innerHTML = !aForked ? `
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div class="umsg">#1 Explain retry.ts</div>
+        <div style="font-size:12px;color:var(--muted);">retry.ts uses exponential backoff with jitter…</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div class="umsg" style="flex:1;">#2 Refactor backoff into a helper</div>
+          <button class="btn-accent d1a-go" style="padding:3px 9px;">Fork from #2</button>
+        </div>
+        <div class="umsg" style="opacity:.7;">#3 Add unit tests</div>
+      </div>
+      <div class="log-line">Click <b>Fork from #2</b> to branch cleanly without touching the original.</div>` : `
+      <div class="mini-win">
+        <div class="mini-hdr">
+          <span class="pill">tazuna</span>
+          <span class="pill" title="Jump back to original conversation" style="cursor:pointer;">⑂ Forked from “Explain retry.ts”</span>
+          <span style="flex:1;"></span>
+          <span class="pill">Auto</span>
+          <button class="btn-quiet d1a-rst" style="padding:1px 7px;font-size:11px;">Reset</button>
+        </div>
+        <div style="padding:10px 12px;display:flex;flex-direction:column;gap:7px;font-size:12px;">
+          <div class="umsg">#1 Explain retry.ts</div>
+          <div style="color:var(--muted);">retry.ts uses exponential backoff with jitter…</div>
+          <div class="umsg">#2 Refactor backoff into a helper</div>
+          <div style="text-align:center;color:var(--faint);font-size:11.5px;">── branched here · original keeps #3 untouched ──</div>
+        </div>
+      </div>
+      <div class="log-line ok">✓ Dedicated <code>fork_branch</code> op preserves transcript up to #2, retains <code>auto</code> mode, and shows toast only after core confirms.</div>`;
+
+    if ($(".d1b-go")) $(".d1b-go").onclick = () => { bForked = true; render(); };
+    if ($(".d1b-rst")) $(".d1b-rst").onclick = () => { bForked = false; render(); };
+    if ($(".d1a-go")) $(".d1a-go").onclick = () => { aForked = true; render(); };
+    if ($(".d1a-rst")) $(".d1a-rst").onclick = () => { aForked = false; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D2: Settings → Providers 81/88 broken links
+// =========================================================================
+(() => {
+  const PROVS = [
+    { name: "SubRouter", url: "https://subrouter.ai", oldOk: true },
+    { name: "Anthropic", url: "https://console.anthropic.com/settings/keys", oldOk: false },
+    { name: "DeepSeek", url: "https://platform.deepseek.com/api_keys", oldOk: false },
+    { name: "Devin", url: "https://app.devin.ai", oldOk: false },
+    { name: "Qwen Cloud Token Plan", url: "https://home.qwencloud.com/api-keys", oldOk: false },
+    { name: "Mistral Vibe", url: "https://chat.mistral.ai/code/extensions", oldOk: false },
+  ];
+  let bMsg = "Click ↗ on any row above (only 7 of 88 hosts are in main.rs HOSTS).", bCls = "";
+  let aMsg = "Click ↗ on any row above (all 88 providers validated & opened).", aCls = "";
+  function render() {
+    const rows = (cls) => PROVS.map((p, i) => `
+      <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line-soft);font-size:12px;">
+        <span style="flex:1;color:var(--ink);">${p.name}</span>
+        <span class="mono" style="font-size:11px;color:var(--faint);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${p.url.replace("https://","")}</span>
+        <button class="btn-quiet ${cls}" data-i="${i}" style="width:24px;height:24px;padding:0;display:grid;place-items:center;" title="Open ${p.name}">↗</button>
+      </div>`).join("");
+    $("#d2-before").innerHTML = `<div class="mini-win">${rows("d2b")}</div><div class="log-line ${bCls}">${bMsg}</div>`;
+    $("#d2-after").innerHTML = `<div class="mini-win">${rows("d2a")}</div><div class="log-line ${aCls}">${aMsg}</div>`;
+    for (const b of $$(".d2b")) b.onclick = () => {
+      const p = PROVS[b.dataset.i];
+      if (p.oldOk) { bMsg = `✓ Opened ${p.url} (1 of 7 allowed hosts)`; bCls = "ok"; }
+      else { bMsg = `✗ Silent failure! Unhandled rejection: "not a provider page: ${p.url}" (no toast, nothing opens)`; bCls = "bad"; }
+      render();
+    };
+    for (const b of $$(".d2a")) b.onclick = () => {
+      const p = PROVS[b.dataset.i];
+      aMsg = `✓ Opened ${p.url} in default browser (88/88 providers work; OS error shows toast)`; aCls = "ok";
+      render();
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// D3: Quick File Peek
+// =========================================================================
+(() => {
+  let sc = "line1556", bEd = "", aEd = "";
+  function render() {
+    const sw = (cls) => `<div class="seg">
+      <button class="${cls} ${sc==="line1556"?"on":""}" data-s="line1556">App.tsx:1556</button>
+      <button class="${cls} ${sc==="adddir"?"on":""}" data-s="adddir">Added folder</button>
+    </div>`;
+    if (sc === "line1556") {
+      $("#d3-before").innerHTML = `${sw("d3b")}
+        <div class="mini-win">
+          <div class="mini-hdr"><span class="mono" style="flex:1;">App.tsx<span style="color:var(--accent-ink);">:1556</span></span>
+            <button class="btn-quiet d3b-ed" style="padding:2px 7px;font-size:11px;">Open in VS Code</button></div>
+          <div class="code-box" style="border:0;border-radius:0;">
+            <div class="crow"><span class="g">1</span><span class="t"><span class="tok-kw">import</span> { Suspense, createContext } <span class="tok-kw">from</span> <span class="tok-str">"react"</span>;</span></div>
+            <div class="crow"><span class="g">2</span><span class="t"><span class="tok-kw">import</span> { Bot, ChevronDown } <span class="tok-kw">from</span> <span class="tok-str">"lucide-react"</span>;</span></div>
+            <div class="crow"><span class="g">…</span><span class="t" style="color:var(--faint);">… 852 more lines (line 1556 dropped past MAX_ROWS=1000!)</span></div>
+          </div>
+        </div>
+        ${bEd ? `<div class="log-line bad">${bEd}</div>` : `<div class="log-line bad">✗ Stuck at line 1 with zero highlight; clicking “Open in VS Code” opens parent folder <code>src/</code>!</div>`}`;
+      $("#d3-after").innerHTML = `${sw("d3a")}
+        <div class="mini-win">
+          <div class="mini-hdr"><span class="mono" style="flex:1;">App.tsx<span style="color:var(--accent-ink);">:1556</span></span>
+            <button class="btn-quiet d3a-ed" style="padding:2px 7px;font-size:11px;">Open in VS Code</button></div>
+          <div class="code-box" style="border:0;border-radius:0;">
+            <div class="crow"><span class="g">1555</span><span class="t">editor={openApps.find((a) =&gt; a !== <span class="tok-str">"files"</span>)}</span></div>
+            <div class="crow hit"><span class="g">1556</span><span class="t">onOpenEditor={(abs, ln) =&gt; core.openFile(abs, ln, ed)}</span></div>
+            <div class="crow"><span class="g">1557</span><span class="t">onClose={() =&gt; setPeek(<span class="tok-kw">null</span>)} /&gt;</span></div>
+          </div>
+        </div>
+        ${aEd ? `<div class="log-line ok">${aEd}</div>` : `<div class="log-line ok">✓ Windows <code>1356..1756</code> around target line + highlights line 1556 + launches <code>code -g App.tsx:1556</code>!</div>`}`;
+    } else {
+      $("#d3-before").innerHTML = `${sw("d3b")}
+        <div class="mini-win" style="padding:10px 12px;">
+          <div class="mono" style="font-size:11.5px;margin-bottom:6px;">../shared-ui/theme.ts:12 (Added folder)</div>
+          <div class="log-line bad">Couldn’t preview ../shared-ui/theme.ts: file is outside this project folder.</div>
+        </div>
+        <div class="log-line bad">✗ <code>read_file</code> only checks primary <code>cwd</code>, ignoring folders added via <code>Add folder…</code>.</div>`;
+      $("#d3-after").innerHTML = `${sw("d3a")}
+        <div class="mini-win">
+          <div class="mini-hdr"><span class="mono" style="flex:1;">~/shared-ui/theme.ts<span style="color:var(--accent-ink);">:12</span></span><span class="pill">Added folder</span></div>
+          <div class="code-box" style="border:0;border-radius:0;">
+            <div class="crow"><span class="g">11</span><span class="t"><span class="tok-kw">export const</span> PAPER = <span class="tok-str">"#fbfaf7"</span>;</span></div>
+            <div class="crow hit"><span class="g">12</span><span class="t"><span class="tok-kw">export const</span> AI_IRO = <span class="tok-str">"#1d5f86"</span>;</span></div>
+          </div>
+        </div>
+        <div class="log-line ok">✓ Canonicalized path checked against <code>cwd</code> + active <code>add_dirs</code> whitelist.</div>`;
+    }
+    for (const b of $$(".d3b, .d3a")) b.onclick = () => { sc = b.dataset.s; bEd = ""; aEd = ""; render(); };
+    if ($(".d3b-ed")) $(".d3b-ed").onclick = () => { bEd = '✗ Spawned: open -a "Visual Studio Code" desktop/src/ (opened directory, NOT App.tsx!)'; render(); };
+    if ($(".d3a-ed")) $(".d3a-ed").onclick = () => { aEd = '✓ Spawned: code -g desktop/src/App.tsx:1556 (jumps directly to line 1556)'; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D4: Multi-line prompt history + Drag-and-drop overlay
+// =========================================================================
+(() => {
+  const HIST = ["explain retry backoff", "line 1: audit the header\nline 2: check mobile widths\nline 3: test dark mode"];
+  let bIdx = null, aIdx = null, drag = false, bLog = "Focus box & press ↑ then ↓", aLog = "Focus box & press ↑ then ↓";
+  function mount() {
+    $("#d4-before").innerHTML = `
+      <div style="display:flex;justify-content:flex-end;"><button class="btn-quiet d4-drag ${drag?"on":""}" style="font-size:11px;padding:2px 8px;">${drag?"Dragging OS file…":"Simulate OS file drag"}</button></div>
+      <div class="mini-box" style="position:relative;">
+        <textarea id="d4b-ta" rows="3" class="mini-ta" placeholder="Press ↑ to recall 3-line prompt, then press ↓…"></textarea>
+      </div>
+      <div class="log-line ${drag?"bad":""}" id="d4b-log">${drag ? "✗ Native Tauri drag suppresses HTML5 dragenter — NO drop overlay appears in Desktop app!" : bLog}</div>`;
+    $("#d4-after").innerHTML = `
+      <div style="display:flex;justify-content:flex-end;"><button class="btn-quiet d4-drag ${drag?"on":""}" style="font-size:11px;padding:2px 8px;">${drag?"Dragging OS file…":"Simulate OS file drag"}</button></div>
+      <div class="mini-box" style="position:relative;">
+        ${drag ? `<div style="position:absolute;inset:0;z-index:5;display:grid;place-items:center;border-radius:10px;border:1.5px dashed var(--live);background:color-mix(in srgb,var(--live) 12%,var(--card));color:var(--live-ink);font-weight:500;font-size:12.5px;">Drop files or images to attach</div>` : ""}
+        <textarea id="d4a-ta" rows="3" class="mini-ta" placeholder="Press ↑ to recall 3-line prompt, then press ↓ to move to line 2…"></textarea>
+      </div>
+      <div class="log-line ${drag?"ok":""}" id="d4a-log">${drag ? "✓ Tauri onDragDropEvent listens to enter/over/leave — live drop overlay works natively on Mac/Win/Linux!" : aLog}</div>`;
+
+    for (const b of $$(".d4-drag")) b.onclick = () => { drag = !drag; mount(); };
+    const bta = $("#d4b-ta"), ata = $("#d4a-ta");
+    bta.onkeydown = (e) => {
+      const atStart = bta.selectionStart === 0 && bta.selectionEnd === 0;
+      const atEnd = bta.selectionStart === bta.value.length && bta.selectionEnd === bta.value.length;
+      if (e.key === "ArrowUp" && (bta.value === "" || (bIdx != null && atStart))) {
+        e.preventDefault(); bIdx = bIdx == null ? HIST.length - 1 : Math.max(0, bIdx - 1);
+        bta.value = HIST[bIdx]; bta.setSelectionRange(0, 0);
+        $("#d4b-log").className = "log-line warn"; $("#d4b-log").textContent = "Recalled at caret (0,0). Now press ↓ to move to line 2…";
+      } else if (e.key === "ArrowDown" && bIdx != null && (atEnd || atStart)) {
+        e.preventDefault(); bIdx = bIdx + 1 < HIST.length ? bIdx + 1 : null;
+        bta.value = bIdx != null ? HIST[bIdx] : "";
+        $("#d4b-log").className = "log-line bad"; $("#d4b-log").textContent = "✗ WIPED! atStart was true, so ArrowDown discarded your recalled multi-line prompt!";
+      }
+    };
+    ata.onkeydown = (e) => {
+      const beforeCaret = ata.value.slice(0, ata.selectionStart);
+      const afterCaret = ata.value.slice(ata.selectionEnd);
+      const onFirstLine = !beforeCaret.includes("\n");
+      const onLastLine = !afterCaret.includes("\n");
+      if (e.key === "ArrowUp" && onFirstLine && (ata.value === "" || aIdx != null)) {
+        e.preventDefault(); aIdx = aIdx == null ? HIST.length - 1 : Math.max(0, aIdx - 1);
+        ata.value = HIST[aIdx]; ata.setSelectionRange(ata.value.length, ata.value.length);
+        $("#d4a-log").className = "log-line ok"; $("#d4a-log").textContent = "✓ Recalled! Caret at end (ready to append); ↑ on line 1 navigates up, ↓ moves between lines.";
+      } else if (e.key === "ArrowDown" && aIdx != null && onLastLine && ata.selectionStart === ata.value.length) {
+        e.preventDefault(); aIdx = aIdx + 1 < HIST.length ? aIdx + 1 : null;
+        ata.value = aIdx != null ? HIST[aIdx] : "";
+        $("#d4a-log").className = "log-line ok"; $("#d4a-log").textContent = "✓ Stepped forward in history only once on the last line.";
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        $("#d4a-log").className = "log-line ok"; $("#d4a-log").textContent = "✓ Moving naturally between lines inside the recalled multi-line prompt.";
+      }
+    };
+  }
+  mount();
+})();
+
+// =========================================================================
+// D5: Best-of-N startLanes race
+// =========================================================================
+(() => {
+  let bState = "idle", aState = "idle";
+  function render() {
+    const laneRow = (n, st, cls) => `<div style="display:flex;justify-content:space-between;padding:5px 10px;border-bottom:1px solid var(--line-soft);font-size:12px;"><span>${n}</span><span class="${cls}">${st}</span></div>`;
+    $("#d5-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-accent d5b-go">Start 3 lanes</button></div>
+      <div class="mini-win">
+        ${bState==="idle"
+          ? laneRow("SWE 2.1", "idle", "t-faint") + laneRow("Opus 5.5", "idle", "t-faint") + laneRow("DeepSeek V4.1", "idle", "t-faint")
+          : laneRow("Lane 1 · SWE 2.1", "✗ KILLED by open(Lane 2)!", "t-err") + laneRow("Lane 2 · Opus 5.5", "✗ KILLED by open(Lane 3)!", "t-err") + laneRow("Lane 3 · DeepSeek V4.1", "● working…", "t-acc")}
+      </div>
+      <div class="log-line ${bState==="ran"?"bad":""}">${bState==="ran" ? "✗ open() saw !was.view / Ready on Lane 1 & 2 and immediately closed their cores!" : "Click Start 3 lanes to trigger the worktree_new race."}</div>`;
+    $("#d5-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-accent d5a-go">Start 3 lanes</button></div>
+      <div class="mini-win">
+        ${aState==="idle"
+          ? laneRow("SWE 2.1", "idle", "t-faint") + laneRow("Opus 5.5", "idle", "t-faint") + laneRow("DeepSeek V4.1", "idle", "t-faint")
+          : laneRow("Lane 1 · SWE 2.1", "● working… (wt-1)", "t-ok") + laneRow("Lane 2 · Opus 5.5", "● working… (wt-2)", "t-ok") + laneRow("Lane 3 · DeepSeek V4.1", "● working… (wt-3)", "t-ok")}
+      </div>
+      <div class="log-line ${aState==="ran"?"ok":""}">${aState==="ran" ? "✓ open(path, undefined, { keepActive: true }) skips closing booting sibling lanes; all 3 run concurrently." : "Click Start 3 lanes to see protected parallel startup."}</div>`;
+    $(".d5b-go").onclick = () => { bState = "ran"; render(); };
+    $(".d5a-go").onclick = () => { aState = "ran"; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// D6: Live thinking fold + Plain-chat FILE_REF guard
+// =========================================================================
+(() => {
+  let short = true, bOpen = false, aState = "preview", bClickMsg = "", aClickMsg = "";
+  const SHORT_TXT = "1. Check retry backoff formula.\n2. Verify jitter bounds stay positive.";
+  const LONG_TXT = "1. Check retry backoff formula.\n2. Verify jitter bounds stay positive.\n3. Compare against RFC 9110 Retry-After.\n4. Check cancellation token propagation.\n5. Inspect timeout edge case on HTTP 429.\n6. Confirm unit test covers 0 ms delay.\n7. Summarize cleanly for the user.";
+  function render() {
+    const txt = short ? SHORT_TXT : LONG_TXT;
+    $("#d6-before").innerHTML = `
+      <div style="display:flex;gap:6px;align-items:center;">
+        <div class="seg"><button class="d6-len ${short?"on":""}" data-s="1">2 lines</button><button class="d6-len ${!short?"on":""}" data-s="0">7 lines</button></div>
+      </div>
+      <div class="mini-win" style="padding:10px 12px;font-size:12px;">
+        <button class="d6b-tog" style="display:flex;align-items:center;gap:6px;color:var(--muted);">
+          <span style="color:var(--live);">●</span> Thinking ▾ <span style="color:var(--faint);">(always ▾, click toggles preview↔full)</span>
+        </button>
+        <div class="mono" style="margin-top:6px;background:var(--field);padding:7px 9px;border-radius:6px;white-space:pre-wrap;max-height:${bOpen?"130px":"74px"};overflow:${bOpen?"auto":"hidden"};font-family:var(--prose);font-size:12px;">${txt}</div>
+        <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--line-soft);">
+          <span style="font-size:11px;color:var(--faint);">Plain chat (no project):</span>
+          In Rust, entry starts at <code class="d6b-ref" style="background:var(--field);padding:1px 4px;border-radius:4px;text-decoration:underline;cursor:pointer;">main.rs</code>.
+        </div>
+      </div>
+      <div class="log-line bad">${bClickMsg || (short ? "✗ Clicking ▾ on a 2-line streaming thought looks completely broken — nothing visibly changes and you can never collapse it." : "✗ Cannot hide streaming thought while working; `main.rs` in plain chat is a dead clickable link.")}</div>`;
+
+    const aChev = aState === "folded" ? "▸" : "▾";
+    const aBadge = aState === "folded" ? "folded · ~140 tok" : aState === "preview" ? "5-line preview" : "full";
+    $("#d6-after").innerHTML = `
+      <div style="display:flex;gap:6px;align-items:center;">
+        <div class="seg"><button class="d6-len ${short?"on":""}" data-s="1">2 lines</button><button class="d6-len ${!short?"on":""}" data-s="0">7 lines</button></div>
+      </div>
+      <div class="mini-win" style="padding:10px 12px;font-size:12px;">
+        <button class="d6a-tog" style="display:flex;align-items:center;gap:6px;color:var(--muted);">
+          <span style="color:var(--live);">●</span> Thinking ${aChev} <span style="color:var(--faint);">(${aBadge})</span>
+        </button>
+        ${aState !== "folded" ? `<div style="margin-top:6px;background:var(--field);padding:7px 9px;border-radius:6px;white-space:pre-wrap;max-height:${aState==="full"?"130px":"74px"};overflow:${aState==="full"?"auto":"hidden"};font-family:var(--prose);font-size:12px;">${txt}</div>` : ""}
+        <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--line-soft);">
+          <span style="font-size:11px;color:var(--faint);">Plain chat (no project):</span>
+          In Rust, entry starts at <code style="background:var(--field);padding:1px 4px;border-radius:4px;">main.rs</code>.
+        </div>
+      </div>
+      <div class="log-line ok">${aClickMsg || "✓ Short thoughts fold immediately on click (▾→▸); overflowing thoughts cycle preview → full → folded; plain chats keep `main.rs` as clean code (no dead link)."}</div>`;
+
+    for (const b of $$(".d6-len")) b.onclick = () => { short = b.dataset.s === "1"; aState = "preview"; bClickMsg = ""; aClickMsg = ""; render(); };
+    $(".d6b-tog").onclick = () => { bOpen = !bOpen; bClickMsg = short ? "✗ Clicked ▾ — still open, still ▾! Zero visible change on ≤5 lines." : `✗ Toggled to ${bOpen?"full":"preview"} — still cannot collapse!`; render(); };
+    $(".d6b-ref").onclick = () => { bClickMsg = "✗ Clicked underlined `main.rs` in plain chat — silently did NOTHING (folder is null)!"; render(); };
+    $(".d6a-tog").onclick = () => {
+      aState = short ? (aState === "folded" ? "preview" : "folded") : (aState === "preview" ? "full" : aState === "full" ? "folded" : "preview");
+      aClickMsg = `✓ State → ${aState} (chevron accurately reflects visibility)`;
+      render();
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// D7: Review Pane & Clickable Work Panel Changes
+// =========================================================================
+(() => {
+  let scope = "uncommitted", loadingBranch = false, jumped = "", cmtLine = null;
+  function render() {
+    $("#d7-before").innerHTML = `
+      <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;">
+        <div class="mini-win" style="padding:8px;font-size:11.5px;">
+          <div style="font-weight:600;margin-bottom:5px;">Work › Changes</div>
+          <div class="d7b-file" style="padding:3px 4px;color:var(--ink-2);cursor:default;">App.tsx <span style="color:var(--ok);">+14</span></div>
+          <div class="d7b-file" style="padding:3px 4px;color:var(--ink-2);cursor:default;">Step.tsx <span style="color:var(--ok);">+8</span></div>
+          <div style="margin-top:6px;color:var(--faint);font-size:11px;">(Not clickable!)</div>
+        </div>
+        <div class="mini-win">
+          <div class="mini-hdr" style="padding:5px 8px;">
+            <div class="seg"><button class="d7b-sc ${scope==="uncommitted"?"on":""}" data-s="uncommitted">Uncommitted</button><button class="d7b-sc ${scope==="branch"?"on":""}" data-s="branch">Branch</button></div>
+          </div>
+          <div class="thin-scroll" style="max-height:110px;overflow-y:auto;">
+            <div style="background:var(--field);padding:4px 8px;font-size:11px;font-family:var(--mono);border-bottom:1px solid var(--line);">desktop/src/App.tsx (scrolls away!)</div>
+            <div class="code-box" style="border:0;border-radius:0;">
+              ${Array.from({length:6}, (_,i)=>`<div class="crow ${i===2?"add":""}"><span class="g">${40+i}</span><span class="s">${i===2?"+":" "}</span><span class="t">const line${i} = ${scope==="branch"?"/* STALE uncommitted diff! */":"work()"};</span><span style="padding:0 5px;color:var(--faint);font-size:10px;">+</span></div>`).join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Clicking Changes rows does nothing; Branch shows stale Uncommitted diff while loading; file header scrolls off; <code>+</code> sits on far right.</div>`;
+
+    $("#d7-after").innerHTML = `
+      <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;">
+        <div class="mini-win" style="padding:8px;font-size:11.5px;">
+          <div style="font-weight:600;margin-bottom:5px;">Work › Changes</div>
+          ${["App.tsx","Step.tsx"].map((f)=>`<button class="d7a-file" data-f="${f}" style="display:flex;width:100%;justify-content:space-between;padding:4px 5px;border-radius:5px;text-align:left;${jumped===f?"background:var(--selected);":""}"><span>${f}</span><span style="color:var(--ok);">+${f==="App.tsx"?14:8}</span></button>`).join("")}
+        </div>
+        <div class="mini-win">
+          <div class="mini-hdr" style="padding:5px 8px;">
+            <div class="seg"><button class="d7a-sc ${scope==="uncommitted"?"on":""}" data-s="uncommitted">Uncommitted</button><button class="d7a-sc ${scope==="branch"?"on":""}" data-s="branch">Branch</button></div>
+            ${jumped ? `<span class="pill live" style="margin-left:auto;">→ ${jumped}</span>` : ""}
+          </div>
+          <div class="thin-scroll" style="max-height:110px;overflow-y:auto;position:relative;">
+            ${loadingBranch ? `<div style="padding:14px;color:var(--faint);font-size:12px;">Loading branch diff against main…</div>` : `
+            <div style="position:sticky;top:0;z-index:2;background:var(--field);padding:4px 8px;font-size:11px;font-family:var(--mono);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;"><span>desktop/src/${jumped||"App.tsx"}</span><span style="color:var(--ok);">sticky ✓</span></div>
+            <div class="code-box" style="border:0;border-radius:0;">
+              ${Array.from({length:6}, (_,i)=>`<div class="crow ${i===2?"add":""}"><button class="d7a-c" data-l="${40+i}" title="Comment line ${40+i}" style="width:20px;color:var(--accent-ink);font-weight:700;flex:none;">+</button><span class="g">${40+i}</span><span class="s">${i===2?"+":" "}</span><span class="t">const line${i} = ${scope==="branch"?"branchDiff()":"uncommitted()"};</span></div>`).join("")}
+            </div>`}
+          </div>
+        </div>
+      </div>
+      <div class="log-line ok">${cmtLine ? `✓ Opened inline comment editor on line ${cmtLine} from left gutter (persisted by session_id!).` : "✓ Clickable Changes rows jump straight to Review; scope resets cleanly; sticky file header; left-gutter `+`."}</div>`;
+
+    for (const b of $$(".d7b-sc")) b.onclick = () => { scope = b.dataset.s; render(); };
+    for (const b of $$(".d7a-sc")) b.onclick = () => {
+      scope = b.dataset.s;
+      if (scope === "branch") { loadingBranch = true; render(); setTimeout(() => { loadingBranch = false; render(); }, 450); }
+      else render();
+    };
+    for (const b of $$(".d7a-file")) b.onclick = () => { jumped = b.dataset.f; render(); };
+    for (const b of $$(".d7a-c")) b.onclick = () => { cmtLine = b.dataset.l; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C1: CLI /model 5,246-model lag
+// =========================================================================
+(() => {
+  let bq = "", aq = "", bMs = 0, aMs = 0, bAllocs = 0;
+  function render() {
+    $("#c1-before").innerHTML = `
+      <input id="c1b-in" class="mini-input mono" value="${bq}" placeholder="Type “sonnet 4.6” fast…">
+      <div class="term">╭ model ────────────────────────── ${bq?"115":"5246"} models ─╮
+│ › ${bq.padEnd(28)}▍                │
+│   Sonnet 5.5                 plan     5.6  54 │
+│   Sonnet 4.6 Mortera         0.35 / 0.91      │
+╰───────────────────────────────────────────────╯</div>
+      <div class="log-line bad">Frame cost: <b>${bMs} ms/key</b> · <code>shown()</code> called 2×/keystroke = <b>${bAllocs.toLocaleString()}</b> heap allocs/key (pegs CPU while open!)</div>`;
+    $("#c1-after").innerHTML = `
+      <input id="c1a-in" class="mini-input mono" value="${aq}" placeholder="Type “sonnet 4.6” fast…">
+      <div class="term">╭ model ────────────────────────── ${aq?"115":"5246"} models ─╮
+│ › ${aq.padEnd(28)}▍                │
+│   Sonnet 5.5                 plan     5.6  54 │
+│   Sonnet 4.6 Mortera         0.35 / 0.91      │
+╰───────────────────────────────────────────────╯</div>
+      <div class="log-line ok">Frame cost: <b>${aMs.toFixed(1)} ms/key</b> · Cached pre-indexed search + materialize only 14 visible rows (~112 allocs; 0% idle CPU).</div>`;
+    const bi = $("#c1b-in"), ai = $("#c1a-in");
+    bi.oninput = () => {
+      // Simulate the 58ms sync stall on 5,246 models
+      const v = bi.value;
+      bMs = 58 + Math.floor(Math.random() * 14);
+      bAllocs = 42000;
+      setTimeout(() => { bq = v; render(); const n = $("#c1b-in"); n.focus(); n.setSelectionRange(v.length, v.length); }, 95);
+    };
+    ai.oninput = () => {
+      aq = ai.value; aMs = 0.3; render();
+      const n = $("#c1a-in"); n.focus(); n.setSelectionRange(aq.length, aq.length);
+    };
+  }
+  render();
+})();
+
+// =========================================================================
+// C2: CLI startup flags header parity
+// =========================================================================
+(() => {
+  let turn = 0, design = "zen";
+  function render() {
+    const sw = (cls) => `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div class="seg"><button class="${cls}-t ${turn===0?"on":""}" data-t="0">Before Turn 1</button><button class="${cls}-t ${turn===1?"on":""}" data-t="1">After Turn 1</button></div>
+      <div class="seg"><button class="${cls}-d ${design==="zen"?"on":""}" data-d="zen">Zen</button><button class="${cls}-d ${design==="cockpit"?"on":""}" data-d="cockpit">Cockpit</button></div>
+    </div>`;
+    const bTerm = design === "zen"
+      ? (turn === 0
+        ? `  <span class="t-faint">tazuna</span>               <span class="t-dim">SWE 2.1</span>   <span class="t-err">≈$0</span>   <span class="t-err">Claude 5h 27%  wk 53%</span>`
+        : `  <span class="t-faint">tazuna</span>               <span class="t-dim">SWE 2.1</span>   <span class="t-ok">free</span>   <span class="t-dim">Devin 83% used</span>`)
+      : (turn === 0
+        ? `╭ cost   click: all accounts ────────╮\n│ <span class="t-err">≈$0   $0/call</span>                      │\n│ <span class="t-err">Claude 5h 27%  wk 53%</span>              │\n╰────────────────────────────────────╯`
+        : `╭ cost   click: all accounts ────────╮\n│ <span class="t-ok">free</span>                               │\n│ <span class="t-dim">Devin 83% used</span>                     │\n╰────────────────────────────────────╯`);
+    const aTerm = design === "zen"
+      ? `  <span class="t-faint">tazuna</span>               <span class="t-dim">SWE 2.1</span>   <span class="t-ok">free</span>   <span class="t-dim">Devin 83% used</span>`
+      : `╭ cost   click: all accounts ────────╮\n│ <span class="t-ok">free</span>                               │\n│ <span class="t-dim">Devin 83% used</span>                     │\n╰────────────────────────────────────╯`;
+    $("#c2-before").innerHTML = `${sw("c2b")}<div class="term">${bTerm}</div><div class="log-line ${turn===0?"bad":"ok"}">${turn===0?"✗ Launched with --provider devin --model swe-2-1, yet header lies with ≈$0 and Claude’s 5h/wk quota until Turn 1!":"Flips to free + Devin only after sending Turn 1."}</div>`;
+    $("#c2-after").innerHTML = `${sw("c2a")}<div class="term">${aTerm}</div><div class="log-line ok">✓ Startup propagates initial provider & price_m onto Session before Turn 0; Cockpit drops idle <code>≈$0 $0/call</code>.</div>`;
+    for (const b of $$(".c2b-t, .c2a-t")) b.onclick = () => { turn = Number(b.dataset.t); render(); };
+    for (const b of $$(".c2b-d, .c2a-d")) b.onclick = () => { design = b.dataset.d; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C3: CLI /diff generated file mismatch + scroll overshoot
+// =========================================================================
+(() => {
+  const MAX_SCROLL = 5;
+  let bScroll = 0, aScroll = 0, bFixedFile = false;
+  function render() {
+    $("#c3-before").innerHTML = `
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <button class="btn-quiet c3b-pg">PgDn (+15)</button>
+        <button class="btn-quiet c3b-k">k (-1)</button>
+        <button class="btn-quiet c3b-rst">Reopen /diff</button>
+      </div>
+      <div class="term">╭ 1 file changed   +4 −1 ────────── 1/1  ${Math.min(bScroll,MAX_SCROLL)+1}-${Math.min(bScroll,MAX_SCROLL)+5}/10 ─╮
+│ <span class="t-pick">› src/app.py</span>   <span class="t-ok">+4</span> <span class="t-err">−1</span> │ ${!bFixedFile ? `<span class="t-err">binary file or no text diff</span>` : `<span class="t-bg-add">+ return clean(x)</span>`}  │
+│  +1 generated (g)  │ ${!bFixedFile ? `<span class="t-faint">(loaded changed[0] .pyc!)</span>` : `<span class="t-dim">  (scroll=${bScroll}, max=${MAX_SCROLL})</span>`}   │
+╰────────────────────────────────────────────────────╯</div>
+      <div class="log-line bad">Internal <code>p.scroll = ${bScroll}</code> (capped at <code>3*dmax = 27</code>, not <code>max_scroll = ${MAX_SCROLL}</code>). ${bScroll > MAX_SCROLL ? `Press <b>k</b> ${bScroll - MAX_SCROLL} wasted times before scrolling moves!` : "Initial open shows .pyc binary diff under src/app.py!"}</div>`;
+    $("#c3-after").innerHTML = `
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <button class="btn-quiet c3a-pg">PgDn (+15)</button>
+        <button class="btn-quiet c3a-k">k (-1)</button>
+        <button class="btn-quiet c3a-rst">Reopen /diff</button>
+      </div>
+      <div class="term">╭ 1 file changed   +4 −1 ────────── 1/1  ${aScroll+1}-${aScroll+5}/10 ─╮
+│ <span class="t-pick">› src/app.py</span>   <span class="t-ok">+4</span> <span class="t-err">−1</span> │ <span class="t-acc">@@ -12,4 +12,7 @@</span>            │
+│  +1 generated (g)  │ <span class="t-bg-add">+ return clean(x)</span>            │
+╰────────────────────────────────────────────────────╯</div>
+      <div class="log-line ok">✓ Initial selection picks first non-generated file; <code>p.scroll = ${aScroll}</code> clamped by <code>areas.diff_max_scroll</code> (${MAX_SCROLL}), so <b>k</b> responds immediately!</div>`;
+    $(".c3b-pg").onclick = () => { bScroll = Math.min(27, bScroll + 15); bFixedFile = true; render(); };
+    $(".c3b-k").onclick = () => { bScroll = Math.max(0, bScroll - 1); render(); };
+    $(".c3b-rst").onclick = () => { bScroll = 0; bFixedFile = false; render(); };
+    $(".c3a-pg").onclick = () => { aScroll = Math.min(MAX_SCROLL, aScroll + 15); render(); };
+    $(".c3a-k").onclick = () => { aScroll = Math.max(0, aScroll - 1); render(); };
+    $(".c3a-rst").onclick = () => { aScroll = 0; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C4: No verify / escalation on tool-free turns
+// =========================================================================
+(() => {
+  let ran = false;
+  function render() {
+    $("#c4-before").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-accent c4-go">${ran?"Replay":"Send pure text question (dirty repo)"}</button></div>
+      <div class="term">${!ran ? `<span class="t-faint">git status: M src/engine.rs (pre-existing edit)\nmodel: SWE 2.1 Low (free)</span>` : `▎ Compare zen vs cockpit in 2 sentences. No tools.
+Zen keeps the screen minimal; Cockpit adds live rails.
+<span class="t-ok">✓</span> Done  6.3 s  <span class="t-ok">free</span>
+<span class="t-err">· ↑ tests failed on the cheap lane: fixing on opus-5-5 medium</span>
+<span class="t-ok">✓</span> Done  3.8 s  <span class="t-err">$0.09 (Claude plan burned!)</span>`}</div>
+      <div class="log-line ${ran?"bad":""}">${ran?"✗ Zero tools were called, yet pre-existing dirty tree triggered verify + paid Opus 5.5 escalation!":"Reproduces exact bug seen in our live PTY test."}</div>`;
+    $("#c4-after").innerHTML = `
+      <div style="display:flex;gap:6px;"><button class="btn-accent c4-go">${ran?"Replay":"Send pure text question (dirty repo)"}</button></div>
+      <div class="term">${!ran ? `<span class="t-faint">git status: M src/engine.rs (pre-existing edit)\nmodel: SWE 2.1 Low (free)</span>` : `▎ Compare zen vs cockpit in 2 sentences. No tools.
+Zen keeps the screen minimal; Cockpit adds live rails.
+<span class="t-ok">✓</span> Done  6.3 s  <span class="t-ok">free</span>
+<span class="t-faint">  1.3k in   90 out   /copy</span>`}</div>
+      <div class="log-line ${ran?"ok":""}">${ran?"✓ Turn edited 0 files → skips verify & escalation completely; stays on free SWE 2.1 ($0 spent).":"Clean separation between agent-edited files and pre-existing dirty files."}</div>`;
+    for (const b of $$(".c4-go")) b.onclick = () => { ran = !ran; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// C5: CLI /resume tabular alignment + shortTitle + model column
+// =========================================================================
+(() => {
+  let sel = 0;
+  const ROWS_B = [
+    "1m ago   1 message   Reply in 2 short sentences with a 3-line rust code…",
+    "42m ago   10 messages   you are a senior UI/UX designer and you care a…",
+    "15d ago   3 messages   https://www.tokenrouter.com/   GPT-6.2 Sol",
+    "27d ago   1 message   what is your model name   DeepSeek V4.1 Flash",
+  ];
+  const ROWS_A = [
+    ["1m",  "1 msg ", "Compare zen vs cockpit",        "SWE 2.1"],
+    ["42m", "10 msg", "Audit tazuna UI/UX & QA",       "Gemini 4"],
+    ["15d", "3 msg ", "tokenrouter.com: check routes", "GPT-6.2"],
+    ["27d", "1 msg ", "What is your model name",       "DeepSeek"],
+  ];
+  function render() {
+    $("#c5-before").innerHTML = `
+      <div style="display:flex;gap:5px;"><button class="btn-quiet c5-u">↑</button><button class="btn-quiet c5-d">↓</button></div>
+      <div class="term">╭ resume a conversation ──────────────────────────── 1/43 ─╮
+${ROWS_B.map((r,i)=> i===sel ? `│<span class="t-pick">› ${r.slice(0,56)}</span>│` : `│  ${r.slice(0,55).padEnd(55)} │`).join("\n")}
+╰ ↑↓ move   / search   enter opens   esc closes ───────────╯</div>
+      <div class="log-line bad">✗ Jagged columns; raw URLs; model name clipped off rows 1–2; selected text hits right border <code>…│</code>.</div>`;
+    $("#c5-after").innerHTML = `
+      <div style="display:flex;gap:5px;"><button class="btn-quiet c5-u">↑</button><button class="btn-quiet c5-d">↓</button></div>
+      <div class="term">╭ resume a conversation ──────────────────────────── ${sel+1}/43 ─╮
+${ROWS_A.map(([age,cnt,t,m],i)=>{
+  const row = `${age.padStart(3)}  ${cnt}  ${t.padEnd(29)}  ${m.padStart(9)}`;
+  return i===sel ? `│ <span class="t-pick">› ${row}</span> │` : `│   <span class="t-faint">${age.padStart(3)}  ${cnt}</span>  ${t.padEnd(29)}  <span class="t-dim">${m.padStart(9)}</span> │`;
+}).join("\n")}
+╰ ↑↓ move   / search   enter opens   esc closes ───────────╯</div>
+      <div class="log-line ok">✓ Right-aligned tabular age/counts, <code>shortTitle()</code> URL & filler cleanup, pinned model column, 1-cell border inset + <code>stable_first()</code> in <code>/</code> &amp; <code>ctrl-b</code>.</div>`;
+    for (const b of $$(".c5-u")) b.onclick = () => { sel = Math.max(0, sel - 1); render(); };
+    for (const b of $$(".c5-d")) b.onclick = () => { sel = Math.min(3, sel + 1); render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X1: Windows / Linux / macOS Chrome, setTheme & Scrollbars
+// =========================================================================
+(() => {
+  let os = "win";
+  function render() {
+    const sw = (cls) => `<div class="seg">
+      <button class="${cls} ${os==="win"?"on":""}" data-o="win">Windows 11</button>
+      <button class="${cls} ${os==="linux"?"on":""}" data-o="linux">Linux GTK</button>
+      <button class="${cls} ${os==="mac"?"on":""}" data-o="mac">macOS</button>
+    </div>`;
+    $("#x1-before").innerHTML = `${sw("x1b")}
+      <div style="border-radius:8px;overflow:hidden;border:1px solid var(--line-strong);background:var(--desk);">
+        ${os !== "mac" ? `<div class="os-bar-win-bad"><span>${os==="win"?"tazuna (Win32 Light Titlebar — setTheme never called!)":"tazuna (GTK Titlebar — double chrome!)"}</span><span class="win-btns">─ □ ×</span></div>` : `<div style="padding:5px 10px;background:var(--desk);font-size:11px;color:var(--faint);">● ● ●  macOS Overlay OK — but native File Picker stays bright white in Dark!</div>`}
+        <div style="display:flex;height:96px;background:var(--main);margin:6px;border-radius:8px;overflow:hidden;border:1px solid var(--line);">
+          <div style="flex:1;padding:8px 10px;font-size:12px;">
+            <div style="border-bottom:1px solid var(--line-soft);padding-bottom:4px;margin-bottom:6px;font-weight:500;">tazuna / Second header row (wasted 32 px)</div>
+            <div style="color:var(--muted);">Warm paper transcript with unstyled native scrollbar →</div>
+          </div>
+          ${os !== "mac" ? `<div class="sb-ugly"><i></i></div>` : ""}
+        </div>
+      </div>
+      <div class="log-line bad">✗ ${os==="mac"?"Manual Dark override leaves native Open/Save dialogs white (missing setTheme).":"Blinding white OS titlebar over dark desk + 32 px double chrome + harsh classic scrollbar."}</div>`;
+
+    $("#x1-after").innerHTML = `${sw("x1a")}
+      <div style="border-radius:8px;overflow:hidden;border:1px solid var(--line-strong);background:var(--desk);">
+        <div class="os-bar-win-ok">
+          <span>${os==="mac"?"● ● ●  tazuna (setTheme synced to native dialogs)":"tazuna · single integrated top row (DWM/GTK dark synced)"}</span>
+          ${os!=="mac"?`<span class="win-btns">─ □ ×</span>`:""}
+        </div>
+        <div style="display:flex;height:96px;background:var(--main);margin:6px;border-radius:8px;overflow:hidden;border:1px solid var(--line);">
+          <div style="flex:1;padding:8px 10px;font-size:12px;">
+            <div style="color:var(--ink);">Warm paper transcript with bespoke thin scrollbar →</div>
+            <div style="margin-top:4px;font-size:11.5px;color:var(--faint);"><code>scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;</code></div>
+          </div>
+          <div class="sb-sleek"><i></i></div>
+        </div>
+      </div>
+      <div class="log-line ok">✓ <code>getCurrentWindow().setTheme()</code> syncs OS chrome &amp; dialogs; thin warm scrollbars + integrated Win/Linux titlebar.</div>`;
+    for (const b of $$(".x1b, .x1a")) b.onclick = () => { os = b.dataset.o; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X2: Integrated Terminal .xterm shortcut isolation + Copy/Paste
+// =========================================================================
+(() => {
+  let bEvt = "Click a shortcut below while focused inside the Win/Linux terminal.", aEvt = "Click a shortcut below while focused inside the Win/Linux terminal.";
+  const KEYS = [
+    ["Ctrl+K", "Kill to end of line AND opens Command Palette!", "Kills to end of line in shell (Palette blocked inside .xterm)"],
+    ["Ctrl+N", "Next history AND opens a New Chat!", "Next history item in bash/vim (New Chat blocked)"],
+    ["Ctrl+F", "Forward char AND opens Desktop FindBar!", "Forward char / vim PageDown (FindBar blocked)"],
+    ["Ctrl+\\", "SIGQUIT AND closes entire Work/Terminal panel!", "Sends SIGQUIT to terminal (panel stays open)"],
+    ["Ctrl+Shift+C", "Does NOTHING! Ctrl+C kills running server instead.", "Copies selected terminal text cleanly to clipboard"],
+  ];
+  function render() {
+    const btns = (cls) => `<div style="display:flex;flex-wrap:wrap;gap:4px;">${KEYS.map(([k],i)=>`<button class="btn-quiet ${cls}" data-i="${i}" style="font-size:11px;padding:2px 7px;">${k}</button>`).join("")}</div>`;
+    $("#x2-before").innerHTML = `${btns("x2b")}<div class="term" style="background:var(--term);">$ npm run dev\nListening on http://localhost:3000<span class="t-acc">▍</span></div><div class="log-line bad">${bEvt}</div>`;
+    $("#x2-after").innerHTML = `${btns("x2a")}<div class="term" style="background:var(--term);">$ npm run dev\nListening on <span class="t-acc" style="text-decoration:underline;">http://localhost:3000</span><span class="t-acc">▍</span></div><div class="log-line ok">${aEvt}</div>`;
+    for (const b of $$(".x2b")) b.onclick = () => { const k = KEYS[b.dataset.i]; bEvt = `✗ ${k[0]} → ${k[1]}`; render(); };
+    for (const b of $$(".x2a")) b.onclick = () => { const k = KEYS[b.dataset.i]; aEvt = `✓ ${k[0]} → ${k[2]}`; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X3: Cross-OS Shortcuts (Ctrl+W, CapsLock, European keyboards)
+// =========================================================================
+(() => {
+  let caps = true, euro = true;
+  function render() {
+    const ctrl = (cls) => `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button class="btn-quiet ${cls}-c ${caps?"on":""}" style="font-size:11px;padding:2px 8px;">CapsLock: ${caps?"ON":"OFF"}</button>
+      <button class="btn-quiet ${cls}-e ${euro?"on":""}" style="font-size:11px;padding:2px 8px;">Layout: ${euro?"DE/AZERTY (Shift+7=/)":"US QWERTY"}</button>
+    </div>`;
+    $("#x3-before").innerHTML = `${ctrl("x3b")}
+      <div class="mini-win" style="padding:8px 12px;font-size:12px;display:flex;flex-direction:column;gap:5px;">
+        <div style="display:flex;justify-content:space-between;"><span>Close terminal tab or window</span><span class="kbd" style="color:var(--bad);">Ctrl+W (broken!)</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Command Palette (Ctrl+K)</span><span style="color:${caps?"var(--bad)":"var(--ok)"};">${caps?'✗ e.key==="K" missed!':"✓ works"}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Shortcuts (Ctrl+/)</span><span style="color:${euro?"var(--bad)":"var(--ok)"};">${euro?"✗ shiftKey guard blocks it!":"✓ works"}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>CLI /keys Undo on Win/Linux</span><span style="color:var(--bad);">lists “cmd-z”</span></div>
+      </div>`;
+    $("#x3-after").innerHTML = `${ctrl("x3a")}
+      <div class="mini-win" style="padding:8px 12px;font-size:12px;display:flex;flex-direction:column;gap:5px;">
+        <div style="display:flex;justify-content:space-between;"><span>Close terminal tab (Win/Linux)</span><span class="kbd">Ctrl+Shift+W</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Command Palette (Ctrl+K)</span><span style="color:var(--ok);">✓ e.key.toLowerCase() === "k"</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Shortcuts (Ctrl+/)</span><span style="color:var(--ok);">✓ matches "/" or e.code==="Slash"</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>CLI /keys Undo on Win/Linux</span><span style="color:var(--ok);">✓ ctrl-z (no cmd-z)</span></div>
+      </div>`;
+    for (const b of $$(".x3b-c, .x3a-c")) b.onclick = () => { caps = !caps; render(); };
+    for (const b of $$(".x3b-e, .x3a-e")) b.onclick = () => { euro = !euro; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X4: open_cli, open_in & /desktop across OSes
+// =========================================================================
+(() => {
+  let env = "ubuntu";
+  const DATA = {
+    ubuntu: {
+      b: 'gnome-terminal -e sh -lc "cd … && tazuna --resume id"\n✗ Fails on modern gnome-terminal (-e deprecated/broken); ignores Ghostty & Ptyxis; /desktop fails for AppImage.',
+      a: 'gnome-terminal -- sh -lc "cd … && /path/to/tazuna --resume id"\n✓ Per-terminal arg syntax (-- for gnome-terminal/ptyxis, start -- for wezterm, direct for foot/ghostty) + bundled binary fallback.'
+    },
+    win: {
+      b: 'cmd.exe /K tazuna --resume id (NO CREATE_NEW_CONSOLE!)\n✗ Uses legacy cmd.exe, breaks if tazuna.exe not on PATH, /desktop runs `start "" tazuna-desktop` (not found).',
+      a: 'wt.exe -d <dir> pwsh -NoExit -Command "& \'<bundled>\\tazuna.exe\' --resume id"\n✓ Prefers Windows Terminal + pwsh + CREATE_NEW_CONSOLE + resolves %LOCALAPPDATA%\\tazuna\\tazuna.exe.'
+    },
+    mac: {
+      b: 'osascript -e \'tell app "Terminal" to do script "… tazuna …"\'\n✗ Blocks IPC thread, triggers Automation privacy popup, ignores Ghostty / iTerm2 / Warp / WezTerm.',
+      a: 'Detects Ghostty / iTerm2 / Warp / Kitty / WezTerm before Terminal.app; spawns async with bundled tazuna_bin() fallback.\n✓ Zero blocking & respects developer’s real terminal.'
+    }
+  };
+  function render() {
+    const sw = (cls) => `<div class="seg">
+      <button class="${cls} ${env==="ubuntu"?"on":""}" data-e="ubuntu">Linux</button>
+      <button class="${cls} ${env==="win"?"on":""}" data-e="win">Windows 11</button>
+      <button class="${cls} ${env==="mac"?"on":""}" data-e="mac">macOS</button>
+    </div>`;
+    $("#x4-before").innerHTML = `${sw("x4b")}<div class="term" style="white-space:pre-wrap;">${DATA[env].b}</div>`;
+    $("#x4-after").innerHTML = `${sw("x4a")}<div class="term" style="white-space:pre-wrap;border-color:color-mix(in srgb,var(--ok) 45%,var(--cli-border));">${DATA[env].a}</div>`;
+    for (const b of $$(".x4b, .x4a")) b.onclick = () => { env = b.dataset.e; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X5: Windows Terminal WT_SESSION TrueColor + OSC 11 auto theme
+// =========================================================================
+(() => {
+  let wtLight = true;
+  function render() {
+    const sw = (cls) => `<div class="seg">
+      <button class="${cls} ${wtLight?"on":""}" data-l="1">Windows Terminal (Light)</button>
+      <button class="${cls} ${!wtLight?"on":""}" data-l="0">Windows Terminal (Dark)</button>
+    </div>`;
+    $("#x5-before").innerHTML = `${sw("x5b")}
+      <div class="term xterm-256">  <span class="t-faint">tazuna</span>               SWE 2.1   <span class="t-256-ok">free</span>   <span class="t-256-acc">auto</span>
+  <span class="t-256-bg">▎ Warm paper degraded to grey #1c1c1c (256-color)!</span>
+  <span class="t-faint">WT_SESSION set, COLORTERM unset → INDEXED=true</span>
+  <span class="t-err">${wtLight ? "terminal_background() returns None → stuck DARK in Light WT!" : "24-bit warm paper lost → muddy xterm-256 cube"}</span></div>
+      <div class="log-line bad">✗ Windows Terminal supports full TrueColor &amp; OSC 11, but tazuna forces 256-color dark mode.</div>`;
+    const bgStyle = wtLight ? "background:#f6f4ef;color:#23221e;border-color:#d8d2c5;" : "background:#171613;color:#ece8df;border-color:#3a3731;";
+    const acc = wtLight ? "#1d5f86" : "#7fb0d0";
+    const ok = wtLight ? "#347045" : "#7cc08f";
+    $("#x5-after").innerHTML = `${sw("x5a")}
+      <div class="term" style="${bgStyle}">  <span style="opacity:.6;">tazuna</span>               SWE 2.1   <span style="color:${ok};">free</span>   <span style="color:${acc};">auto</span>
+  <span style="border-left:2px solid ${acc};padding-left:6px;">True 24-bit ${wtLight?"Warm Paper Light (#f6f4ef)":"Warm Ink Dark (#171613)"}!</span>
+  <span style="opacity:.65;">WT_SESSION detected → TrueColor · OSC 11 probed → ${wtLight?"Light":"Dark"}</span></div>
+      <div class="log-line ok">✓ Checks <code>WT_SESSION</code> + <code>TERM_PROGRAM</code> for 24-bit color and probes Windows VT OSC 11 for automatic light/dark.</div>`;
+    for (const b of $$(".x5b, .x5a")) b.onclick = () => { wtLight = b.dataset.l === "1"; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// X6: Linux CLI Image Paste + Linux/Windows CLI Notifications
+// =========================================================================
+(() => {
+  let bLog = "Click a button to test Linux/Windows CLI platform integration.", aLog = "Click a button to test upgraded Linux/Windows CLI integration.";
+  function render() {
+    $("#x6-before").innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-quiet x6b-p">Linux: Ctrl+V screenshot</button>
+        <button class="btn-quiet x6b-n">Linux/Win: Turn finished</button>
+      </div>
+      <div class="term">╭──────────────────────────────────────────────────╮
+│ › ▍/ for commands   auto   <span class="t-warn">ctrl-v image</span>  /keys   │
+╰──────────────────────────────────────────────────╯</div>
+      <div class="log-line bad">${bLog}</div>`;
+    $("#x6-after").innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-quiet x6a-p">Linux: Ctrl+V screenshot</button>
+        <button class="btn-quiet x6a-n">Linux/Win: Turn finished</button>
+      </div>
+      <div class="term">╭──────────────────────────────────────────────────╮
+│ › <span class="t-acc">@/tmp/tazuna-paste.png</span> ▍   auto   ctrl-v image │
+╰──────────────────────────────────────────────────╯</div>
+      <div class="log-line ok">${aLog}</div>`;
+    $(".x6b-p").onclick = () => { bLog = '✗ Error: "pasting an image works on macOS and Windows" (despite advertising ctrl-v image!)'; render(); };
+    $(".x6b-n").onclick = () => { bLog = "✗ Total silence on Linux & Windows (platform::notify is an empty no-op outside macOS)."; render(); };
+    $(".x6a-p").onclick = () => { aLog = "✓ Wayland: wl-paste --type image/png · X11: xclip -selection clipboard -t image/png -o → attached!"; render(); };
+    $(".x6a-n").onclick = () => { aLog = "✓ Linux: notify-send (+ OSC 9 fallback) · Windows: Toast / OSC 9 terminal notification delivered!"; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// P1: WorkFold 180ms glide, UserMessage 50px spacer, SideChat mirror & confirm
+// =========================================================================
+(() => {
+  let bLive = true, aLive = true, aConfirm = false;
+  function render() {
+    $("#p1-before").innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-accent p1b-fin">${bLive?"Finish reply":"Reset live"}</button>
+      </div>
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:flex-start;gap:4px;">
+          <div class="umsg" style="flex:1;">A long prompt that fills almost the full 700 px column width so a 29 px button bar shift forces a line rewrap</div>
+          <span style="width:${bLive?"21px":"50px"};flex:none;font-size:11px;color:var(--faint);text-align:right;">${bLive?"21px":"✎ ⑂"}</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);">${bLive?"▾ Working 8 s · read 2 files":"▸ Worked 8 s · read 2 files (HARD CUT! body.current was null)"}</div>
+        ${bLive ? `<div style="border-left:1px solid var(--line);padding-left:10px;font-size:11.5px;color:var(--faint);">✓ Read App.tsx<br>✓ Read Step.tsx</div>` : ""}
+      </div>
+      <div class="log-line bad">✗ WorkFold completion glide never runs (dead code); UserMessage jumps by 29 px when busy ends; SideChat × destroys history without asking.</div>`;
+
+    $("#p1-after").innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-accent p1a-fin">${aLive?"Finish reply":"Reset live"}</button>
+        <button class="btn-quiet p1a-x">Click SideChat ×</button>
+      </div>
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:flex-start;gap:4px;">
+          <div class="umsg" style="flex:1;">A long prompt that fills almost the full 700 px column width so a 50 px reserved slot keeps zero reflow</div>
+          <span style="width:50px;flex:none;font-size:11px;color:var(--faint);text-align:right;">${aLive?"50px":"✎ ⑂"}</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);">${aLive?"▾ Working 8 s · read 2 files":"▸ Worked 8 s · read 2 files"}</div>
+        <div style="overflow:hidden;transition:max-height .18s cubic-bezier(.2,0,0,1),opacity .16s ease-out;max-height:${aLive?"44px":"0px"};opacity:${aLive?1:0};border-left:1px solid var(--line);padding-left:10px;font-size:11.5px;color:var(--faint);">✓ Read App.tsx<br>✓ Read Step.tsx</div>
+        ${aConfirm ? `<div class="log-line warn" style="display:flex;justify-content:space-between;align-items:center;"><span>Close side chat? Unsaved messages will go.</span><button class="btn-quiet p1a-keep" style="padding:1px 7px;font-size:11px;">Keep</button></div>` : ""}
+      </div>
+      <div class="log-line ok">✓ Keeps fold mounted during 180 ms glide; 50 px UserMessage spacer = 0 px reflow; SideChat mirror grow + × confirmation.</div>`;
+
+    $(".p1b-fin").onclick = () => { bLive = !bLive; render(); };
+    $(".p1a-fin").onclick = () => { aLive = !aLive; render(); };
+    $(".p1a-x").onclick = () => { aConfirm = true; render(); };
+    if ($(".p1a-keep")) $(".p1a-keep").onclick = () => { aConfirm = false; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// P2: ModelPicker / Palette Focus Handoff + Unified Lightbox
+// =========================================================================
+(() => {
+  let bTab = "All", bFocus = "search", bRow = -1, aTab = "All", aFocus = "search", aRow = 0, bPal = "Commands", aPal = "Commands";
+  function render() {
+    $("#p2-before").innerHTML = `
+      <div class="mini-pop" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;gap:4px;">
+          ${["All","Free","Devin"].map((t)=>`<button class="chip p2b-t ${bTab===t?"on":""}" data-t="${t}">${t}</button>`).join("")}
+          <button class="btn-quiet p2b-dn" style="margin-left:auto;padding:1px 7px;font-size:11px;">Press ↓</button>
+        </div>
+        <div style="font-size:11.5px;color:${bFocus==="tab"?"var(--bad)":"var(--muted)"};">Focus: <b>${bFocus==="tab"?`STUCK on "${bTab}" tab — ↓ does nothing!`:"search input"}</b></div>
+        <div style="border-top:1px solid var(--line-soft);padding-top:6px;display:flex;align-items:center;gap:6px;">
+          <span style="font-size:11.5px;color:var(--faint);">⌘K:</span>
+          <div class="seg"><button class="p2b-p ${bPal==="Commands"?"on":""}" data-p="Commands">Commands</button><button class="p2b-p ${bPal==="Messages"?"on":""}" data-p="Messages">Messages</button></div>
+          <span style="font-size:11px;color:${bPal==="Messages"?"var(--bad)":"var(--faint)"};">${bPal==="Messages"?"Focus lost on BUTTON:Messages!":"search focused"}</span>
+        </div>
+      </div>
+      <div class="log-line bad">✗ Clicking provider tabs breaks ↓; clicking ⌘K Messages steals focus from input (no query race check); 2 mismatched lightboxes lack focus traps.</div>`;
+
+    $("#p2-after").innerHTML = `
+      <div class="mini-pop" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;gap:4px;">
+          ${["All","Free","Devin"].map((t)=>`<button class="chip p2a-t ${aTab===t?"on":""}" data-t="${t}">${t}</button>`).join("")}
+          <button class="btn-quiet p2a-dn" style="margin-left:auto;padding:1px 7px;font-size:11px;">Press ↓</button>
+        </div>
+        <div style="font-size:11.5px;color:var(--ok);">Focus: <b>${aFocus==="row"?`Row #${aRow+1} (SWE 2.1) — arrow nav works!`:"search input (ready to type or ↓)"}</b></div>
+        <div style="border-top:1px solid var(--line-soft);padding-top:6px;display:flex;align-items:center;gap:6px;">
+          <span style="font-size:11.5px;color:var(--faint);">⌘K:</span>
+          <div class="seg"><button class="p2a-p ${aPal==="Commands"?"on":""}" data-p="Commands">Commands</button><button class="p2a-p ${aPal==="Messages"?"on":""}" data-p="Messages">Messages</button></div>
+          <span style="font-size:11px;color:var(--ok);">✓ Input stays focused (Tab switches)</span>
+        </div>
+      </div>
+      <div class="log-line ok">✓ ArrowDown from provider tabs enters rows cleanly; ⌘K returns focus to input + guards <code>r.query === latest</code>; one shared <code>useDialog()</code> ImageLightbox.</div>`;
+
+    for (const b of $$(".p2b-t")) b.onclick = () => { bTab = b.dataset.t; bFocus = "tab"; render(); };
+    $(".p2b-dn").onclick = () => { if (bFocus !== "tab") bRow = (bRow + 1) % 3; render(); };
+    for (const b of $$(".p2b-p")) b.onclick = () => { bPal = b.dataset.p; render(); };
+    for (const b of $$(".p2a-t")) b.onclick = () => { aTab = b.dataset.t; aFocus = "search"; render(); };
+    $(".p2a-dn").onclick = () => { aFocus = "row"; aRow = (aRow + 1) % 3; render(); };
+    for (const b of $$(".p2a-p")) b.onclick = () => { aPal = b.dataset.p; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// P3: Model naming deduplication & sorting
+// =========================================================================
+(() => {
+  let q = "sonnet";
+  const CASES = {
+    sonnet: {
+      b: [["Sonnet 4.6", "3 / 15"], ["Sonnet 4.6", "3 / 15  ← duplicate (-1m dropped!)"], ["Claude Sonnet 4.6", "via OmniRoute"], ["Claude Sonnet 4.6", "via OmniRoute  ← 3× identical!"], ["Agy/claude Sonnet 4.6", "via OmniRoute"]],
+      a: [["Sonnet 4.6", "3 / 15"], ["Sonnet 4.6 1M", "3 / 15"], ["Sonnet 4.6 (OmniRoute · agy)", "via OmniRoute"], ["Sonnet 4.6 (OmniRoute · dva)", "via OmniRoute"], ["Sonnet 4.6 500K (OmniRoute)", "via OmniRoute"]],
+    },
+    swe: {
+      b: [["SWE 2.1 High Lightning", "5 / 25"], ["SWE 2.1 Low Lightning", "5 / 25  ← unsorted!"], ["SWE 2.1 Medium Lightning", "5 / 25"], ["Gemini 4 Neon Xhigh", "free  ← lowercase h!"]],
+      a: [["SWE 2.1 Low Lightning", "5 / 25"], ["SWE 2.1 Medium Lightning", "5 / 25"], ["SWE 2.1 High Lightning", "5 / 25"], ["Gemini 4 Neon XHigh", "free"]],
+    }
+  };
+  function render() {
+    const sw = (cls) => `<div class="seg"><button class="${cls} ${q==="sonnet"?"on":""}" data-q="sonnet">sonnet 4.6</button><button class="${cls} ${q==="swe"?"on":""}" data-q="swe">swe / neon</button></div>`;
+    const list = (rows, bad) => `<div class="mini-win">${rows.map(([n,p])=>`<div style="display:flex;justify-content:space-between;padding:5px 10px;border-bottom:1px solid var(--line-soft);font-size:12px;"><span>${n}</span><span class="tabnums" style="color:${bad && p.includes("←")?"var(--bad)":"var(--muted)"};">${p}</span></div>`).join("")}</div>`;
+    $("#p3-before").innerHTML = `${sw("p3b")}${list(CASES[q].b, true)}<div class="log-line bad">✗ Indistinguishable duplicates (<code>-1m</code> dropped, 3× OmniRoute), inconsistent <code>Xhigh</code>, unsorted <code>Lightning</code>/<code>Priority</code>.</div>`;
+    $("#p3-after").innerHTML = `${sw("p3a")}${list(CASES[q].a, false)}<div class="log-line ok">✓ Preserves <code>1M</code>/<code>500K</code>, normalizes <code>XHigh</code> globally, disambiguates OmniRoute channels, sorts <code>Fast</code>/<code>Lightning</code>/<code>Priority</code> Low→Max.</div>`;
+    for (const b of $$(".p3b, .p3a")) b.onclick = () => { q = b.dataset.q; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// P4: Hit targets, Desk grain z-index, OpenRow hover & Header tooltip
+// =========================================================================
+(() => {
+  let boxes = true;
+  function render() {
+    const btn = (cls) => `<button class="btn-quiet ${cls} ${boxes?"on":""}" style="font-size:11px;padding:2px 8px;">${boxes?"Hide":"Show"} 24 px target outlines</button>`;
+    $("#p4-before").innerHTML = `${btn("p4b")}
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <span class="pill ${boxes?"hit-outline":""}" style="height:22px;">Context 5 (22 px)</span>
+        <span class="pill ${boxes?"hit-outline":""}" style="height:22px;">Worktree only (22 px)</span>
+        <button class="${boxes?"hit-outline":""}" style="font-size:12px;color:var(--muted);height:18px;">Show all (18 px)</button>
+        <button class="${boxes?"hit-outline":""}" style="font-size:12px;color:var(--accent-ink);height:19px;">34 more (19 px)</button>
+        <button class="${boxes?"hit-outline":""}" style="width:16px;height:16px;font-size:11px;color:var(--muted);">×</button>
+      </div>
+      <div class="log-line bad">✗ 7 controls below 24 px; desk grain paints over static Sidebar; OpenRow jumps on hover; truncated <code>— more</code> lacks tooltip; <code>audit.cjs</code> misparses WebKit <code>oklab()</code>.</div>`;
+    $("#p4-after").innerHTML = `${btn("p4a")}
+      <div class="mini-win" style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <span class="pill ${boxes?"hit-outline ok":""}" style="height:24px;">Context 5 (24 px)</span>
+        <span class="pill ${boxes?"hit-outline ok":""}" style="height:24px;">Worktree only (24 px)</span>
+        <button class="${boxes?"hit-outline ok":""}" style="font-size:12px;color:var(--muted);min-height:24px;padding:0 6px;border-radius:5px;">Show all (24 px)</button>
+        <button class="${boxes?"hit-outline ok":""}" style="font-size:12px;color:var(--accent-ink);min-height:24px;padding:0 6px;border-radius:5px;">34 more (24 px)</button>
+        <button class="${boxes?"hit-outline ok":""}" style="width:24px;height:24px;font-size:12px;color:var(--muted);border-radius:5px;">×</button>
+      </div>
+      <div class="log-line ok">✓ Every control ≥ 24 px; grid wrapper <code>relative z-[1]</code> keeps Sidebar above desk grain; <code>OpenRow</code> uses <code>overlayActs</code> + context menu; CLI nitpicks &amp; <code>oklab()</code> audit fixed.</div>`;
+    for (const b of $$(".p4b, .p4a")) b.onclick = () => { boxes = !boxes; render(); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S1: Standout — CLI Zen expandable mini-receipt, ChatSlip copy & real Context Inspector
+// =========================================================================
+(() => {
+  let zenOpen = true, copied = false;
+  function render() {
+    $("#s1-before").innerHTML = `
+      <div class="term"><span class="t-ok">✓</span> Done  14 s  $0.64  ▸
+  <span class="t-faint">so far: ↑ 48k   3 calls   cache 89%   ↓ 1.2k   2 files</span></div>
+      <div class="mini-pop" style="padding:8px 10px;font-size:12px;">
+        <div style="font-weight:500;color:var(--faint);margin-bottom:4px;">Header › Context (git ls-files guess)</div>
+        <div>Instructions: <span style="color:var(--bad);">none found</span> <span style="color:var(--faint);">(missed ~/.claude/CLAUDE.md!)</span></div>
+      </div>
+      <div class="log-line bad">✗ Unfolding CLI Done shows a single wrapped summary line; ChatSlip lacks Copy; ContextChip guesses from git ls-files &amp; drops .claude/ rules.</div>`;
+
+    $("#s1-after").innerHTML = `
+      <div class="term" style="cursor:pointer;" id="s1-zen"><span class="t-ok">✓</span> Done  14 s  $0.64  ${zenOpen?"▾":"▸"}  <span class="t-faint">(click to ${zenOpen?"fold":"unfold"} per-call receipt)</span>${zenOpen ? `
+  <span class="t-faint">#  Call             In    Cached    Out   TTFT  Speed   Price</span>
+  1  Opus 5.5 Read   14k  11k 78%    210  0.9s  194t/s  $0.21
+  2  Opus 5.5 Edit   16k  15k 93%    420  0.7s  210t/s  $0.19
+  3  Opus 5.5 Reply  18k  17k 95%    570  0.6s  218t/s  $0.24
+  <span class="t-ok">Saved $0.92 with 89.6% cache</span>   <span class="t-dim">/model free</span>` : ""}</div>
+      <div class="mini-pop" style="padding:8px 10px;font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <span style="font-weight:500;color:var(--faint);">Core-reported Session Context</span>
+          <button class="btn-quiet s1-cp" style="padding:1px 7px;font-size:11px;">${copied?"✓ Copied ChatSlip":"Copy ChatSlip"}</button>
+        </div>
+        <div>Instructions: <span class="mono">CLAUDE.md</span>, <span class="mono">~/.claude/CLAUDE.md</span> <span style="color:var(--faint);">(~1.8k tok)</span></div>
+        <div>MCP tools: <span class="mono">github, postgres</span> <span style="color:var(--faint);">(~3.4k tok overhead)</span></div>
+      </div>
+      <div class="log-line ok">✓ CLI Zen unfolds into a real per-call receipt; ChatSlip gains Copy; Context reports real core-loaded instructions &amp; token overhead!</div>`;
+    $("#s1-zen").onclick = () => { zenOpen = !zenOpen; render(); };
+    $(".s1-cp").onclick = () => { copied = true; render(); setTimeout(() => { copied = false; render(); }, 1400); };
+  }
+  render();
+})();
+
+// =========================================================================
+// S2: Standout — Terminal WebLinks + SearchAddon & Review Keyboard Flow
+// =========================================================================
+(() => {
+  let findOpen = true, fileIdx = 0, viewed = [false, false], urlMsg = "";
+  const FILES = ["desktop/src/App.tsx", "src/main.rs"];
+  function render() {
+    $("#s2-before").innerHTML = `
+      <div class="term" style="background:var(--term);">VITE v6.1 ready in 140 ms
+➜  Local:   http://localhost:1420/  <span class="t-faint">(plain unclickable text!)</span>
+<span class="t-faint">(No Ctrl+F / ⌘F search inside terminal output)</span></div>
+      <div class="mini-win" style="padding:8px 10px;font-size:12px;">
+        Review keys: <span class="kbd">j</span>/<span class="kbd">k</span> hunks only — must click mouse to switch files or mark Viewed.
+      </div>`;
+    $("#s2-after").innerHTML = `
+      <div class="mini-win" style="background:var(--term);position:relative;padding:9px 11px;font-family:var(--mono);font-size:11.2px;">
+        ${findOpen ? `<div style="position:absolute;top:6px;right:8px;display:flex;align-items:center;gap:5px;background:var(--pop);border:1px solid var(--line-strong);border-radius:6px;padding:2px 7px;font-family:var(--ui);font-size:11px;"><span>Search: <b>localhost</b> (1/1)</span><button class="s2-f" style="color:var(--faint);">×</button></div>` : `<button class="btn-quiet s2-f" style="position:absolute;top:6px;right:8px;padding:1px 6px;font-size:10.5px;">⌘F Find</button>`}
+        <div>VITE v6.1 ready in 140 ms</div>
+        <div>➜  Local:   <button class="s2-u" style="color:var(--accent-ink);text-decoration:underline;font-family:var(--mono);font-size:11.2px;">http://<mark style="background:color-mix(in srgb,var(--warn) 45%,transparent);color:var(--ink);">localhost</mark>:1420/</button></div>
+      </div>
+      <div class="mini-win" style="padding:8px 10px;font-size:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="flex:1;font-family:var(--mono);">${viewed[fileIdx]?"✓ ":""}${FILES[fileIdx]}</span>
+        <button class="btn-quiet s2-prev" style="padding:1px 7px;font-size:11px;">[ Prev file</button>
+        <button class="btn-quiet s2-next" style="padding:1px 7px;font-size:11px;">] Next file</button>
+        <button class="btn-quiet s2-v ${viewed[fileIdx]?"on":""}" style="padding:1px 7px;font-size:11px;">v Viewed</button>
+      </div>
+      <div class="log-line ok">${urlMsg || "✓ Clickable plain URLs (WebLinksAddon) + Terminal SearchAddon + Review `[`/`]` file stepping & `v` mark-Viewed."}</div>`;
+    $(".s2-f").onclick = () => { findOpen = !findOpen; render(); };
+    $(".s2-u").onclick = () => { urlMsg = "✓ Opened http://localhost:1420/ in browser via core.openLink()!"; render(); };
+    $(".s2-prev").onclick = () => { fileIdx = (fileIdx + FILES.length - 1) % FILES.length; render(); };
+    $(".s2-next").onclick = () => { fileIdx = (fileIdx + 1) % FILES.length; render(); };
+    $(".s2-v").onclick = () => { viewed[fileIdx] = !viewed[fileIdx]; render(); };
+  }
+  render();
+})();
+</script>
+</body>
+</html>

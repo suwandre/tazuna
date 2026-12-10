@@ -15,6 +15,7 @@ import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { PICK_MODEL } from "./Composer";
 import { openUsage } from "./Rail";
 import { Mark } from "./Mark";
+import { toast } from "../lib/toast";
 
 // Settings: provider keys (saved by tazuna, never shown again), the data policy for this session, the router. The
 // terminal's /login, /data and /route in one page. Each part is a section: a heading, a line on what it is for, and a card
@@ -300,7 +301,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
         // OpenAI's wording for its sign-in button; a warning to confirm first where the sign-in sends another app's identity
         : <button disabled={busy(p)} onClick={() => (p.warn && !p.confirmed ? setConfirming(p.name) : signIn(p))} data-sign-in={p.name}
           className={button}>{p.sign_in === "chatgpt" ? "Continue with ChatGPT" : "Sign in"}</button>}
-        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Open ${p.place}`} title={`Open ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
+        <button onClick={() => core.openKeyPage(p.page).catch((e) => toast(`Could not open ${p.place}: ${e}`, { kind: "error" }))} aria-label={`Open ${p.place}`} title={`Open ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
       {!p.local && !p.sign_in && <>
         {keyFor === p.name ? <>
@@ -321,7 +322,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           {p.key === ENV_ONLY && <button onClick={() => save(p.name, "")} title="Keep this key for every start, readable by you only" className={button}>Save it</button>}
           <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? "Replace key" : "Add key"}</button>
         </>}
-        <button onClick={() => core.openKeyPage(p.page)} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
+        <button onClick={() => core.openKeyPage(p.page).catch((e) => toast(`Could not open ${p.place}: ${e}`, { kind: "error" }))} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
     </Row>
   );
@@ -507,7 +508,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                   <button onClick={() => widgets.share(w.id).then((p) => p && setPlugNote(`Saved ${w.title} to ${p}: anyone can add it with "Add from a file".`)).catch((e) => setPlugNote(`Not saved: ${e}`))}
                     title="Save it as one file to give to someone" className={button}>Share</button>
                   <button onClick={() => { onClose(); onEdit?.(w.id); }} className={button}>Change with tazuna</button>
-                  <button onClick={() => onRemove?.(w.id)} aria-label={`Remove ${w.title}`} title="Remove (its folder moves to .removed)" className="rounded p-1 text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
+                  <button onClick={() => onRemove?.(w.id)} aria-label={`Remove ${w.title}`} title="Remove (its folder moves to .removed)" className="grid size-6 place-items-center rounded text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
                 </Row>
               ))}
               {reading && (
@@ -709,7 +710,7 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
       {u.track.on && !!st.commands?.length && <div className="flex flex-wrap items-center gap-2">
         {st.commands.map((c) => <span key={c} className="flex items-center gap-1">
           <code className="rounded-md bg-field px-2 py-1 font-mono text-[11.5px] text-ink-2">{c}</code>
-          <button onClick={() => copy(c)} aria-label={`Copy ${c}`} title="Copy" className="rounded p-1 text-muted hover:text-ink">
+          <button onClick={() => copy(c)} aria-label={`Copy ${c}`} title="Copy" className="grid size-6 place-items-center rounded text-muted hover:text-ink">
             {copied === c ? <Check size={13} strokeWidth={1.75} className="text-ok" /> : <Copy size={13} strokeWidth={1.5} />}</button>
         </span>)}
       </div>}

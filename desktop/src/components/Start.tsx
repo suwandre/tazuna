@@ -83,7 +83,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
       ) : <div className="mb-3 py-0.5 text-center text-[12.5px] text-muted">{place ? "A change in this project, or a question about it." : "A question for a chat, or a change in one of your projects."}</div>}
       <div className="w-full max-w-[756px]">{composer}</div>
       {place && onSuggest && (
-        <div className="mt-1 flex w-full max-w-[756px] flex-wrap gap-2 px-7" aria-label="Start with">
+        <div className="-mt-2.5 mb-2 flex w-full max-w-[756px] flex-wrap gap-2 px-7" aria-label="Start with">
           {STARTERS.map(([label, text]) => (
             <button key={label} onClick={() => onSuggest(text)} title={text}
               className="rounded-full border border-line bg-card px-3 py-1 text-[12.5px] text-ink-2 hover:border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] hover:bg-hover hover:text-ink">{label}</button>

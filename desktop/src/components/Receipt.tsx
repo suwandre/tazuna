@@ -294,8 +294,13 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
   const plans = [...new Set(turns.flatMap((t) => (t.billing?.plan === true ? [planOf(t.billing)] : [])))];
   // a short window (the smallest one at the largest text size is 384 px tall) lists fewer turns: the slip has no scroll
   const last = Math.max(2, Math.min(8, Math.floor((window.innerHeight - 300) / 22)));
+  const copyText = [
+    `tazuna conversation receipt (${turns.length} turn${turns.length === 1 ? "" : "s"})`,
+    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}`),
+    `Total: ${priceSaid(s.total, s.about)}`,
+  ].join("\n");
   return (
-    <Slip float title="This conversation" right={`${turns.length} turn${turns.length === 1 ? "" : "s"}`}>
+    <Slip float title="This conversation" right={<span className="inline-flex items-center">{turns.length} turn{turns.length === 1 ? "" : "s"}<CopyReceipt text={copyText} /></span>}>
       <table className="mt-2 w-full border-collapse">
         <thead><tr><th scope="col" className={`${th} text-left`}>Turn</th>{["Calls", "Time", "Price"].map((h) => <th key={h} scope="col" className={`${th} ${head}`}>{h}</th>)}</tr></thead>
         <tbody>

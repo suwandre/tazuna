@@ -155,7 +155,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
           {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span>}</span>}
-      {onRename && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover" : "via-hover to-hover"}`}>
+      {onRename && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover group-has-[:focus-visible]:via-hover group-has-[:focus-visible]:to-hover" : "via-hover to-hover"}`}>
         <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
         <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><Trash2 size={12} strokeWidth={1.5} /></button>
       </span>}
@@ -193,7 +193,7 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
   );
   return (
     <a data-flip={o.id ?? o.tid} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
-      className={`group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-ink-2 hover:bg-hover ${active ? "bg-selected text-ink" : ""}`}>
+      className={`group relative flex items-center gap-2 rounded-md px-[9px] py-[5px] text-ink-2 hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover ${active ? "bg-selected text-ink" : ""}`}>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-ink">
           {o.state === "working" ? <LoaderCircle size={12} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />
@@ -204,8 +204,10 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
         </span>
         <Parts className="block truncate text-[11.5px] text-faint" items={[o.place, o.state === "asking" && "waiting for your answer", o.state === "stopped" && "stopped"]} />
       </span>
-      <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${o.title}`} onClick={(e) => { e.stopPropagation(); if (o.state === "working" || o.state === "asking") setAsk(true); else onClose?.(o.tid); }}
-        className={`${reach} grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink focus-visible:static focus-visible:opacity-100 focus-visible:pointer-events-auto`}><X size={12} strokeWidth={1.5} /></button>
+      <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover group-has-[:focus-visible]:via-hover group-has-[:focus-visible]:to-hover" : "via-hover to-hover"}`}>
+        <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${o.title}`} onClick={(e) => { e.stopPropagation(); if (o.state === "working" || o.state === "asking") setAsk(true); else onClose?.(o.tid); }}
+          className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.5} /></button>
+      </span>
     </a>
   );
 }

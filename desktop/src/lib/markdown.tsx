@@ -4,10 +4,14 @@
 // ~~struck~~, links, TeX between $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never
 // raw HTML, so a reply cannot inject markup; a link opens in the browser through the core's opener (http and https only),
 // never inside the window.
-import { Fragment, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
+
+/** Provided by App/Transcript: Quick File Peek links only activate inside a project conversation (never dead links in
+ * plain chats where `folder` is null; review 25, D6). */
+export const MarkdownPeekCtx = createContext(false);
 
 const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "_blank", "noopener"));
 
@@ -18,40 +22,43 @@ const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "
 const TEX = String.raw`\$\$[^$\n\`]+?\$\$|\$(?![\s$])[^$\n\`]*?(?<![\s\\])\$(?!\w)`;
 const URL_MD = String.raw`https?:\/\/(?:[^\s()]+|\([^\s()]*\))+`;
 const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
-const INLINE = new RegExp(String.raw`(\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${URL_MD}\)|${URL_BARE})`);
+const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]]|\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${URL_MD}\)|${URL_BARE})`);
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
 
 /** Inline code; hex colours (`#4282aa`) get a colour swatch, and project file references (`src/engine.rs:915`)
- * open Quick File Peek on click when running inside the desktop app (review 24, S1). */
+ * open Quick File Peek on click or Enter/Space only when inside a project folder (review 24 S1 + review 25 D6). */
 const FILE_REF = /^([A-Za-z0-9_./@-]+\.[A-Za-z0-9]{1,8})(?::(\d{1,6}))?$/;
-function inlineCode(t: string, key: number): ReactNode {
+function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) {
     return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
   }
-  const f = inTauri && !t.startsWith("http") && !t.includes("..") && FILE_REF.exec(t);
-  if (f && (f[1].includes("/") || langOf(f[1]))) {
+  const f = canPeek && inTauri && !t.startsWith("http") && !t.includes("..") && FILE_REF.exec(t);
+  // Require a path separator or explicit :line so bare prose tokens (`main.rs`, `obj.go`) don't become error-prone links.
+  if (f && (f[1].includes("/") || (!!f[2] && !!langOf(f[1])))) {
     const filePath = f[1], line = f[2] ? Number(f[2]) : undefined;
-    return <code key={key} onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: filePath, line } }))}
+    const go = () => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: filePath, line } }));
+    return <code key={key} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }}
       title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
   }
   return <code key={key}>{t}</code>;
 }
 
-function inline(text: string): ReactNode[] {
+function inline(text: string, canPeek = false): ReactNode[] {
   // the split keeps what matched at the odd places: only those are read as marks (a sentence that began and ended with "$"
   // is text)
   return text.split(INLINE).map((p, i) => {
     if (i % 2 === 0) return breaks(p, i);
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i);
+    if (p.length === 2 && p.startsWith("\\")) return p[1];
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i, canPeek);
     if (p.startsWith("$$")) return math(p.slice(2, -2), "inline", i);
     if (p.startsWith("$")) return math(p.slice(1, -1), false, i);
-    if (p.startsWith("~~")) return <del key={i}>{inline(p.slice(2, -2))}</del>;
+    if (p.startsWith("~~")) return <del key={i}>{inline(p.slice(2, -2), canPeek)}</del>;
     if (p.startsWith("\\(") && p.endsWith("\\)")) return math(p.slice(2, -2), false, i);
     // what is inside bold or italic is read again: **`file.ts` lines 3-4** showed its backticks (design review 5)
-    if (p.startsWith("**") && p.endsWith("**") && p.length > 3) return <strong key={i}>{inline(p.slice(2, -2))}</strong>;
-    if (/^\*[^*].*\*$/.test(p)) return <em key={i}>{inline(p.slice(1, -1))}</em>;
+    if (p.startsWith("**") && p.endsWith("**") && p.length > 3) return <strong key={i}>{inline(p.slice(2, -2), canPeek)}</strong>;
+    if (/^\*[^*].*\*$/.test(p)) return <em key={i}>{inline(p.slice(1, -1), canPeek)}</em>;
     // a markdown image: its words here, the picture under the answer when it is a file here (Transcript's MessageImages);
     // nothing loads from the network
     const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
@@ -59,7 +66,7 @@ function inline(text: string): ReactNode[] {
     const md = p.match(/^\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)$/);
     const url = md ? md[2] : /^https?:\/\//.test(p) ? p : null;
     // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
-    if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1]) : p}</a>;
+    if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], canPeek) : p}</a>;
     return p;
   });
 }
@@ -152,25 +159,26 @@ function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
 type Item = { text: string; sub?: List };
 type List = { ordered: boolean; start: number; indent: number; items: Item[] };
 
-function renderList(l: List, key: number): ReactNode {
+function renderList(l: List, key: number, canPeek: boolean): ReactNode {
   const items = l.items.map((it, i) => {
     // a task item: its box drawn, done or not (not a form's checkbox: nothing here can be ticked)
     const task = it.text.match(/^\[([ xX])\]\s+(.*)/);
-    return task ? <li key={i} className="task"><span role="img" aria-label={task[1] === " " ? "to do" : "done"} className="task-box">{task[1] !== " " && <Check size={11} strokeWidth={2.25} />}</span>{inline(task[2])}{it.sub && renderList(it.sub, 0)}</li>
-      : <li key={i}>{inline(it.text)}{it.sub && renderList(it.sub, 0)}</li>;
+    return task ? <li key={i} className="task"><span role="img" aria-label={task[1] === " " ? "to do" : "done"} className="task-box">{task[1] !== " " && <Check size={11} strokeWidth={2.25} />}</span>{inline(task[2], canPeek)}{it.sub && renderList(it.sub, 0, canPeek)}</li>
+      : <li key={i}>{inline(it.text, canPeek)}{it.sub && renderList(it.sub, 0, canPeek)}</li>;
   });
   return l.ordered ? <ol key={key} start={l.start === 1 ? undefined : l.start}>{items}</ol> : <ul key={key}>{items}</ul>;
 }
 
 export function Markdown({ text }: { text: string }) {
+  const canPeek = useContext(MarkdownPeekCtx);
   const out: ReactNode[] = [];
   const lines = text.split("\n");
   let para: string[] = [], list: List | null = null, quote: string[] = [];
   // a paragraph or a quote is read whole, its newlines line breaks (inline() keeps a mark that runs over one)
   const flush = () => {
-    if (para.length) out.push(<p key={out.length}>{inline(para.join("\n"))}</p>);
-    if (list) out.push(renderList(list, out.length));
-    if (quote.length) out.push(<blockquote key={out.length}>{inline(quote.join("\n"))}</blockquote>);
+    if (para.length) out.push(<p key={out.length}>{inline(para.join("\n"), canPeek)}</p>);
+    if (list) out.push(renderList(list, out.length, canPeek));
+    if (quote.length) out.push(<blockquote key={out.length}>{inline(quote.join("\n"), canPeek)}</blockquote>);
     para = []; list = null; quote = [];
   };
   // the deepest list an item at this indent belongs to: a deeper indent opens a list under the last item
@@ -186,10 +194,14 @@ export function Markdown({ text }: { text: string }) {
   const deepest = () => { let l = list!; while (l.items.at(-1)?.sub) l = l.items.at(-1)!.sub!; return l.items.at(-1)!; };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.trimStart().startsWith("```")) {
+    // Support 3+ backtick or tilde fences (```` or ~~~) so markdown examples with nested ``` don't close early (review 25, P4).
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
       flush();
-      const lang = line.trim().slice(3).trim().split(/\s/)[0] ?? "", body: string[] = [];
-      while (++i < lines.length && !lines[i].trimStart().startsWith("```")) body.push(lines[i]);
+      const mark = fence[1][0], minLen = fence[1].length;
+      const lang = fence[2].trim().split(/\s/)[0] ?? "", body: string[] = [];
+      const closeRe = new RegExp(`^\\s*${mark}{${minLen},}\\s*$`);
+      while (++i < lines.length && !closeRe.test(lines[i])) body.push(lines[i]);
       out.push(<CodeBlock key={out.length} lang={lang} lines={body} />);
       continue;
     }
@@ -216,8 +228,8 @@ export function Markdown({ text }: { text: string }) {
       const cell = (c: string, j: number) => ({ textAlign: align[j], whiteSpace: c.length <= 12 ? "nowrap" as const : undefined });
       out.push(
         <div key={out.length} className="table-wrap"><table>
-          <thead><tr>{head.map((c, j) => <th key={j} style={cell(c, j)}>{inline(c)}</th>)}</tr></thead>
-          <tbody>{rows.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j} style={cell(c, j)}>{inline(c)}</td>)}</tr>)}</tbody>
+          <thead><tr>{head.map((c, j) => <th key={j} style={cell(c, j)}>{inline(c, canPeek)}</th>)}</tr></thead>
+          <tbody>{rows.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j} style={cell(c, j)}>{inline(c, canPeek)}</td>)}</tr>)}</tbody>
         </table></div>,
       );
       continue;
@@ -228,7 +240,7 @@ export function Markdown({ text }: { text: string }) {
     else if (para.length && !list && !quote.length && /^ {0,3}(=+|-{2,})\s*$/.test(line)) {
       const title = para.join(" ");
       para = [];
-      out.push(line.trim()[0] === "=" ? <h2 key={out.length}>{inline(title)}</h2> : <h3 key={out.length}>{inline(title)}</h3>);
+      out.push(line.trim()[0] === "=" ? <h2 key={out.length}>{inline(title, canPeek)}</h2> : <h3 key={out.length}>{inline(title, canPeek)}</h3>);
     }
     // a rule: ---, *** or ___ alone on a line (before a list item: "* * *" is one too)
     else if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flush(); out.push(<hr key={out.length} />); }
@@ -237,7 +249,7 @@ export function Markdown({ text }: { text: string }) {
       // was a bold paragraph)
       flush();
       const Tag = h[1].length === 1 ? "h2" : h[1].length === 2 ? "h3" : "h4";
-      out.push(<Tag key={out.length}>{inline(h[2])}</Tag>);
+      out.push(<Tag key={out.length}>{inline(h[2], canPeek)}</Tag>);
     }
     else if (q) { if (para.length || list) flush(); quote.push(q[1]); }
     else if (item) {

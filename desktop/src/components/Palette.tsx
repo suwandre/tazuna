@@ -55,6 +55,13 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
   const [searching, setSearching] = useState(false);
   const dialog = useDialog();
   const list = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const latestQuery = useRef("");
+  const switchMode = (next: "all" | "msgs") => {
+    setMode(next);
+    // Keep typing uninterrupted when switching Commands <-> Messages (review 25, P2).
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
   const rows = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) {
@@ -65,12 +72,17 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
   }, [actions, q]);
   useEffect(() => {
     if (!inTauri) return;
-    const off = core.onSessionSearch((r) => { setHits(r.hits); setSearching(false); });
+    // Guard against stale async search replies arriving out of order while typing rapidly (review 25, P2).
+    const off = core.onSessionSearch((r) => {
+      if (r.query.trim() !== latestQuery.current) return;
+      setHits(r.hits); setSearching(false);
+    });
     return () => { off.then((f) => f()); };
   }, []);
   useEffect(() => {
     if (mode !== "msgs" || !inTauri || !searchDirs.length) return;
     const trimmed = q.trim();
+    latestQuery.current = trimmed;
     if (trimmed.length < 2) { setHits([]); setSearching(false); return; }
     setSearching(true);
     const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => setSearching(false)); }, 180);
@@ -106,16 +118,17 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
         className="tz-dialog flex max-h-[60vh] w-[580px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
         <div className="flex items-center gap-2 border-b border-line-soft px-3.5 py-2.5 text-muted">
           <Search size={15} strokeWidth={1.5} className="flex-none" />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)}
+          <input ref={inputRef} autoFocus value={q} onChange={(e) => setQ(e.target.value)}
             placeholder={mode === "msgs" ? "Search inside all past messages…" : "Type a command, a conversation or a model"}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
               else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+              else if (e.key === "Tab" && !e.shiftKey && inTauri && onOpenHit && searchDirs.length > 0) { e.preventDefault(); switchMode(mode === "all" ? "msgs" : "all"); }
               else if (e.key === "Enter") { e.preventDefault(); if (mode === "msgs") openHit(hits[sel]); else run(rows[sel]); }
             }}
             className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-faint" />
           {inTauri && onOpenHit && searchDirs.length > 0 && (
-            <Segmented label="Search scope" value={mode} options={[["all", "Commands"], ["msgs", "Messages"]]} onChange={(v) => setMode(v)} />
+            <Segmented label="Search scope" value={mode} options={[["all", "Commands"], ["msgs", "Messages"]]} onChange={(v) => switchMode(v)} />
           )}
         </div>
         <div ref={list} className="overflow-auto py-1">
@@ -159,10 +172,14 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
   );
 }
 
+const onMacKeys = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 const SHORTCUTS: [string, string][] = [
-  ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in conversation or diff"], ["⌘,", "Settings"],
-  ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘↵", "Send now while a reply runs"], ["Esc", "Close overlay or stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
-  ["y / a / n", "Allow, always, decline a question"], ["j / k", "Next / previous hunk in Review"], ["⌘\\", "The work panel"], ["⌘W", "Close terminal tab or window"], ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
+  ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in conversation, diff or file"], ["⌘,", "Settings"],
+  ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘↵", "Send now while a reply runs"], ["↑ / ↓", "Previous / next sent prompt"],
+  ["Esc", "Close overlay or stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
+  ["y / a / n", "Allow, always, decline a question"], ["j / k", "Next / previous hunk in Review"], ["[ / ] / v", "Prev / next file & mark Viewed in Review"],
+  ["⌘\\", "The work panel"], [onMacKeys ? "⌘W" : "Ctrl+Shift+W", onMacKeys ? "Close terminal tab or window" : "Close active terminal tab"],
+  ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
 ];
 
 /** Cmd-/: the keyboard shortcuts. */

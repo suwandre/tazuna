@@ -390,8 +390,14 @@ export const core = {
   openIn: (path?: string, app?: string) => invoke<string[]>("open_in", { path, app }),
   /** open this conversation in the user's terminal CLI (`tazuna --resume <id>`; review 24, S6) */
   openCli: (path?: string | null, sessionId?: string | null) => invoke("open_cli", { path: path ?? undefined, sessionId: sessionId ?? undefined }),
-  /** read-only UTF-8 text file preview inside `cwd` for Quick File Peek (review 24, S1) */
-  readFile: (path: string, cwd?: string) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd }),
+  /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
+  readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
+  /** open a project file directly at `line` in an installed editor (review 25, D3) */
+  openFile: (path: string, line: number | undefined, app: string, cwd?: string, extraDirs?: string[]) => invoke("open_file", { path, line, app, cwd, extraDirs }),
+  /** core-reported active session context: real loaded instruction files, token estimates, MCP & hook (review 25, S1) */
+  contextInfo: () => to("op", { msg: { op: "context_info" } }),
+  onContextInfo: (cb: (c: { cwd: string; instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null }, tid: string) => void) =>
+    on<{ cwd: string; instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null }>("context_info", cb),
   /** full-text search across saved conversations in `dirs` (review 24, S3) */
   searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
   onSessionSearch: (cb: (r: { query: string; hits: { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number }[] }) => void) =>
@@ -465,9 +471,13 @@ export const core = {
   pasteImage: async (f: File) => invoke<string>("paste_image", new Uint8Array(await f.arrayBuffer()),
     { headers: { "x-ext": (f.type.split("/")[1] ?? "png").replace("jpeg", "jpg") } }),
   pasteClipboardImage: () => invoke<string | null>("paste_clipboard_image"),
-  /** files dropped on the window, as paths */
-  onDrop: (cb: (paths: string[]) => void) => import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
-    getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === "drop") cb(e.payload.paths); })),
+  /** files dropped on the window (and native drag enter/over/leave state for the drop overlay; review 25, D4) */
+  onDrop: (cb: (paths: string[]) => void, onHover?: (over: boolean) => void) => import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
+    getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === "enter" || e.payload.type === "over") onHover?.(true);
+      else if (e.payload.type === "leave") onHover?.(false);
+      else if (e.payload.type === "drop") { onHover?.(false); cb(e.payload.paths); }
+    })),
   interrupt: () => to("interrupt"),
   newChat: () => (forgetDiffs(current), to("new_chat")),
   setProfile: (name: string) => to("set_profile", { name }),

@@ -235,9 +235,9 @@ pub fn on_path(name: &str, paths: &std::ffi::OsStr) -> bool {
     std::env::split_paths(paths).any(|d| ["", ".exe", ".cmd"].iter().any(|x| d.join(format!("{name}{x}")).is_file()))
 }
 
-/// A desktop notification: macOS through osascript; elsewhere none (the session shows the same line). The texts go to the
-/// script as its arguments, never into its source: a model's command in a question's notification could hold AppleScript's
-/// curly quotes and run `do shell script` before it was allowed (an automated security review of 0.1.207).
+/// A desktop notification: macOS through osascript; Linux through `notify-send` with OSC 9 terminal fallback;
+/// Windows through OSC 9 terminal notification (Windows Terminal, WezTerm, ConPTY) when in a TTY.
+/// Texts are passed as arguments, never interpolated into script source.
 pub fn notify(title: &str, text: &str) {
     #[cfg(target_os = "macos")]
     {
@@ -245,12 +245,38 @@ pub fn notify(title: &str, text: &str) {
             .args(["-e", "on run argv", "-e", "display notification (item 1 of argv) with title (item 2 of argv)", "-e", "end run", text, title])
             .output();
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (title, text);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let ok = Command::new("notify-send")
+            .args(["--app-name=tazuna", title, text])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            osc9_notify(title, text);
+        }
+    }
+    #[cfg(windows)]
+    {
+        osc9_notify(title, text);
+    }
 }
 
-/// Saves the clipboard's image as a PNG at `path` (macOS: osascript; Windows: PowerShell). Nothing is written when the
-/// clipboard holds no image.
+/// Terminal notification via OSC 9 (supported by Windows Terminal, Ghostty, WezTerm, iTerm2, kitty, foot).
+#[cfg(not(target_os = "macos"))]
+fn osc9_notify(title: &str, text: &str) {
+    use std::io::Write;
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(160).collect::<String>();
+    let body = format!("{}: {}", clean(title), clean(text));
+    let mut out = std::io::stdout().lock();
+    let _ = write!(out, "\x1b]9;{body}\x07");
+    let _ = out.flush();
+}
+
+/// Saves the clipboard's image as a PNG at `path` (macOS: osascript; Windows: PowerShell; Linux: wl-paste or xclip).
+/// Nothing is written when the clipboard holds no image.
 /// The file a Finder copy put on the clipboard (macOS), where it still exists; None elsewhere or for none.
 pub fn clipboard_file() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
@@ -281,8 +307,23 @@ pub fn clipboard_image(path: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = path;
-        Err(std::io::Error::other("pasting an image works on macOS and Windows"))
+        let read_png = |cmd: &str, args: &[&str]| -> Option<Vec<u8>> {
+            let out = Command::new(cmd).args(args).stderr(std::process::Stdio::null()).output().ok()?;
+            (out.status.success() && out.stdout.starts_with(b"\x89PNG\r\n\x1a\n")).then_some(out.stdout)
+        };
+        let bytes = std::env::var_os("WAYLAND_DISPLAY")
+            .and_then(|_| read_png("wl-paste", &["--no-newline", "--type", "image/png"]))
+            .or_else(|| read_png("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]));
+        if let Some(data) = bytes {
+            return std::fs::write(path, data);
+        }
+        // Check if either tool exists so we give an actionable error when missing, or leave path unwritten when no image
+        let paths = std::env::var_os("PATH").unwrap_or_default();
+        if on_path("wl-paste", &paths) || on_path("xclip", &paths) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("install wl-clipboard (Wayland) or xclip (X11) to paste images"))
+        }
     }
 }
 

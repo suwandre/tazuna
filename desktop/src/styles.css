@@ -117,11 +117,17 @@ input, textarea, [contenteditable] { user-select: text; cursor: text; }
    stayed an arrow, and half the buttons had no hover style at all. */
 @layer base {
   button:not(:disabled), [role=button], a[href] { cursor: pointer; }
-  button { transition: background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, filter .12s ease-out; }
+  button { transition: background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, transform .1s ease-out; }
   button:not(:disabled):hover { background-color: var(--hover); }
-  button:not(:disabled):active { filter: brightness(.93); }
-  .dark button:not(:disabled):active { filter: brightness(1.18); }
+  /* tactile press without filter:brightness dimming ghost button text or creating stacking contexts (review 25, P4) */
+  button.bg-accent:not(:disabled):active, button.border:not(:disabled):active { transform: scale(0.985); }
 }
+/* bespoke warm thin scrollbars for Windows WebView2 & Linux WebKitGTK (macOS overlay scrollbars stay unaffected; review 25, X1) */
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--line-strong) 80%, transparent); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 /* a button with a border (the pills, Share, Check, Keep) takes an accent-tinted one on hover: seen at once in both themes,
    where a lighter background alone barely showed in dark mode (2026-11-18); text contrast is untouched */
 button.border:not(:disabled):hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }

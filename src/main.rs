@@ -154,6 +154,8 @@ struct Args {
     pick: bool,
     advisor: Option<String>,
     escalate: Option<(String, String)>,
+    /// True only when `--escalate` was explicitly passed on the CLI (interactive own-loop sessions don't auto-escalate; review 25, C4).
+    escalate_explicit: bool,
     no_escalate: bool,
     /// `--data trusted|any`: with `trusted` (default) only providers on the trusted list may see the code.
     data_any: bool,
@@ -270,6 +272,7 @@ fn parse(argv: Vec<String>) -> Result<Args> {
         pick: false,
         advisor: None,
         escalate: None,
+        escalate_explicit: false,
         no_escalate: false,
         data_any: false,
         review_effort: "medium".into(),
@@ -378,6 +381,7 @@ fn parse(argv: Vec<String>) -> Result<Args> {
                 let v = val()?;
                 let (m, e) = v.split_once(':').unwrap_or((&v, "medium"));
                 a.escalate = Some((m.to_string(), e.to_string()));
+                a.escalate_explicit = true;
             }
             "--cache-ttl" => {
                 a.cache_ttl = Some(match val()?.as_str() {
@@ -415,12 +419,12 @@ fn parse(argv: Vec<String>) -> Result<Args> {
                 a.size = (w.parse()?, h.parse()?);
             }
             "-h" | "--help" => {
-                println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
+                println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.strip_prefix("//! ").or_else(|| l.strip_prefix("//!")).unwrap_or(l)).collect::<Vec<_>>().join("\n"));
                 std::process::exit(0);
             }
             "--help-all" => {
                 println!("{}\n\nAdvanced, subagent & benchmark flags:\n  --bash-cap N                  Shrink bash output over N chars (default 8000; 0 = off)\n  --no-diagnostics              Skip type/compile error feedback after edits\n  --self-review                 Run one self-review turn before verification\n  --explorer MODEL[@URL]        Subagent for repo reading/search (--no-explorer disables)\n  --advisor MODEL               Claude Code advisor consulted when stuck\n  --boss MODEL [--boss-effort E] [--boss-pick] [--boss-escalate] [--no-boss]\n  --tester MODEL                Subagent that runs tests and reports failures only\n  --review-model M [--review-effort E] [--review-key-env VAR] [--review-only]\n  --escalate MODEL[:EFFORT]     Fix-round or cascade hand-over model (--no-escalate disables)\n  --cache-ttl 5m|1h             Prompt cache lifetime\n  --repo-map | --history | --lessons | --no-test-scope | --no-project-instructions\n  --repo-tools core|all | --rtk | --batch-calls | --search-tools | --batch-own | --subagents\n  --price IN,CACHED,OUT | --max-minutes N | --no-route\n  --snapshot N [--size WxH] [--raw-timing] | mcp | engine",
-                    include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
+                    include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.strip_prefix("//! ").or_else(|| l.strip_prefix("//!")).unwrap_or(l)).collect::<Vec<_>>().join("\n"));
                 std::process::exit(0);
             }
             _ if arg.starts_with("--") => bail!("unknown flag {arg}"),
@@ -643,7 +647,6 @@ fn main() -> Result<()> {
             live.cache_ttl = a.cache_ttl.clone();
             live.repo_map = a.repo_map;
             set_explorer(&mut live, &a);
-    live.data_any = a.data_any;
             live.data_any = a.data_any;
             live.tester = a.tester.clone();
             live.boss = boss;
@@ -651,7 +654,9 @@ fn main() -> Result<()> {
             live.boss_pick = a.boss_pick;
             live.boss_escalate = a.boss_escalate;
             live.advisor = a.advisor.clone();
-            if let Some((m, e)) = a.escalate.clone() {
+            // Interactive sessions on an external --provider do not silently escalate pure questions to Opus
+            // unless the user explicitly passed --escalate (headless --run keeps cascade default; review 25, C4).
+            if let Some((m, e)) = a.escalate.clone() && (a.provider.is_none() || a.escalate_explicit) {
                 live.set_escalate(m, e);
             }
             live.permission_mode = a.mode.clone();
@@ -1743,8 +1748,8 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 61] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "usage", "spend_cap", "autocompact", "reasoning_as_text",
+        const OPS: [&str; 63] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -2004,6 +2009,74 @@ fn app_server(a: &Args) -> Result<()> {
                                 }
                                 None => info(&mut s, format!("no session {id} in this folder")),
                             }
+                        }
+                        // True non-destructive conversation branch ("Fork from here"; review 25, D1): replays the
+                        // parent conversation's full transcript, preserves its permission mode (never forces plan),
+                        // optionally truncates turns strictly after checkpoint `cp`, and sets `fork_next = true` so
+                        // the next message forks into a fresh session without touching the original.
+                        Some("fork_branch") => {
+                            let id = cmd["id"].as_str().unwrap_or_default();
+                            let keep_cp = cmd["cp"].as_u64().map(|n| n as usize);
+                            match sessions_of(&labels::dir()?, &cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id)) {
+                                Some(e) => {
+                                    // Preserve caller's permission mode rather than forcing plan mode.
+                                    if let Some(m) = cmd["mode"].as_str().filter(|m| matches!(*m, "auto" | "ask" | "edits" | "plan" | "full" | "review")) {
+                                        let (mt, me) = live.set_mode(m);
+                                        s.apply(&me, mt);
+                                    }
+                                    match restart_session(&mut live, &mut s, Some(&e)) {
+                                        Ok(()) => {
+                                            // If a specific model/provider/effort was requested, apply it before next turn.
+                                            let want = (cmd["url"].as_str(), cmd["key_env"].as_str());
+                                            let model = cmd["model"].as_str().filter(|m| arg_word(m));
+                                            let effort = cmd["effort"].as_str().filter(|e| arg_word(e)).map(String::from);
+                                            if let (Some(m), Some(_)) = (model, want.0) && let Ok(cs) = app_catalog()
+                                                && let Some(c) = cs.iter().find(|c| c.model == m && c.route.as_ref().map(|r| (Some(r.0.as_str()), Some(r.1.as_str()))) == Some(want))
+                                                && let Ok(Some((t, ev))) = apply_choice(&mut live, c, effort.clone())
+                                            {
+                                                s.apply(&ev, t);
+                                            } else {
+                                                if let Some(m) = model.filter(|_| live.provider.is_none()) {
+                                                    live.model = m.to_string();
+                                                    s.model = m.to_string();
+                                                }
+                                                if let Some(ef) = effort {
+                                                    live.effort = ef.clone();
+                                                    s.effort = ef;
+                                                }
+                                            }
+                                            live.fork_next = true;
+                                            // Keep messages 0..=cp (rewind before cp + 1 when later turns exist).
+                                            if let Some(cp) = keep_cp {
+                                                let pts = edit_points(&s, &live);
+                                                if let Some(&cut_block) = pts.get(cp + 1) {
+                                                    if let Ok((t, ev)) = live.rewind(cp + 1, false, true) {
+                                                        s.truncate(cut_block);
+                                                        s.changes.retain(|c| c.at_block < cut_block);
+                                                        s.apply(&ev, t);
+                                                    }
+                                                }
+                                            }
+                                            let title = short_resume_title(&e.first, e.named);
+                                            s.apply(&json!({"type": "harness_notice", "text": format!("── forked from “{title}” (original untouched) ──"), "error": false}), live.elapsed_ms());
+                                        }
+                                        Err(err) => info(&mut s, format!("{err:#}")),
+                                    }
+                                    (turn, undo_note) = (None, None);
+                                    tool_runs.clear();
+                                    redoable.clear();
+                                    redo_top.set(None);
+                                }
+                                None => info(&mut s, format!("no session {id} in this folder")),
+                            }
+                        }
+                        // Core-reported active session context (review 25, S1): scans real loaded instruction files
+                        // (including ~/.claude/CLAUDE.md and untracked/gitignored repo instructions) + estimated tokens.
+                        Some("context_info") => {
+                            let info_v = collect_context_info(&cwd, &live);
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", info_v);
+                            let _ = o.flush();
                         }
                         // a side chat (the window's): conversation `id` continued in a fork on its model and effort, so its
                         // cache is the original's; the original is never written to. Its earlier messages are not shown.
@@ -3295,12 +3368,105 @@ fn last_code_block(md: &str) -> Option<String> {
     last.filter(|s| !s.trim().is_empty())
 }
 
-/// Opens or focuses tazuna Desktop app (both share ~/.local/share/tazuna/sessions; review 24, S6).
+/// Scans real loaded instruction files (project CLAUDE.md/AGENTS.md, ~/.claude/CLAUDE.md, .claude/ & .tazuna/ rules)
+/// with approximate token counts so Desktop's Context Inspector shows truth rather than `git ls-files` guesses (review 25, S1).
+fn collect_context_info(cwd: &Path, live: &live::Live) -> serde_json::Value {
+    let mut files: Vec<serde_json::Value> = Vec::new();
+    let mut push_file = |label: String, path: &Path| {
+        if let Ok(meta) = std::fs::metadata(path) && meta.is_file() {
+            let tokens = (meta.len() as usize).div_ceil(4);
+            files.push(json!({"label": label, "tokens": tokens}));
+        }
+    };
+    for name in ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md"] {
+        push_file(name.into(), &cwd.join(name));
+    }
+    if let Some(home) = platform::home() {
+        let user_md = home.join(".claude/CLAUDE.md");
+        if user_md.parent() != Some(cwd) {
+            push_file("~/.claude/CLAUDE.md".into(), &user_md);
+        }
+    }
+    for (dir_name, prefix) in [(".claude/rules", ".claude/rules/"), (".claude/commands", ".claude/commands/"), (".tazuna", ".tazuna/")] {
+        if let Ok(rd) = std::fs::read_dir(cwd.join(dir_name)) {
+            let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+            entries.sort();
+            for p in entries.into_iter().take(12) {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    push_file(format!("{prefix}{name}"), &p);
+                }
+            }
+        }
+    }
+    let inst_tokens: usize = files.iter().filter_map(|f| f["tokens"].as_u64()).sum::<u64>() as usize;
+    let mcp_names: Vec<String> = mcpc::servers().into_iter().map(|(n, _)| n).collect();
+    // Conservative ~600 tok overhead estimate per active MCP server tool schema list
+    let mcp_tokens = if live.connectors { mcp_names.len() * 600 } else { 0 };
+    json!({
+        "type": "context_info",
+        "cwd": cwd.to_string_lossy(),
+        "instructions": files,
+        "instructions_tokens": inst_tokens,
+        "mcp_on": live.connectors,
+        "mcp_servers": mcp_names,
+        "mcp_tokens": mcp_tokens,
+        "hook": hooks::after_turn(cwd),
+    })
+}
+
+/// Short clean conversation title for CLI `/resume` and branch notices (strips polite openers and prettifies bare URLs,
+/// matching Desktop `shortTitle` in `desktop/src/lib/types.ts`; review 25, C5).
+fn short_resume_title(raw: &str, named: bool) -> String {
+    let first_line = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    if named || first_line.is_empty() {
+        return session::shown(first_line, 80);
+    }
+    let mut s = first_line.to_string();
+    // Prettify bare GitHub/http URLs when a line starts with a link
+    let mut from_url = false;
+    if s.starts_with("https://") || s.starts_with("http://") {
+        let (url_tok, rest) = s.split_once(char::is_whitespace).map_or((s.as_str(), ""), |(u, r)| (u, r.trim()));
+        let bare = url_tok.split_once("://").map_or(url_tok, |(_, r)| r);
+        let parts: Vec<&str> = bare.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.first() == Some(&"github.com") && parts.len() >= 5 && (parts[3] == "pull" || parts[3] == "issues") {
+            let kind = if parts[3] == "pull" { "PR" } else { "issue" };
+            let num = parts[4].split(['?', '#']).next().unwrap_or(parts[4]);
+            s = if rest.is_empty() { format!("{} {kind} #{num}", parts[2]) } else { format!("{} {kind} #{num}: {rest}", parts[2]) };
+            from_url = true;
+        } else if let Some(host) = parts.first() {
+            let clean_host = host.strip_prefix("www.").unwrap_or(host);
+            s = if rest.is_empty() { clean_host.to_string() } else { format!("{clean_host}: {rest}") };
+            from_url = true;
+        }
+    }
+    // Strip common conversational filler openings ("hey, ", "can you please ", "please ")
+    for _ in 0..3 {
+        let low = s.to_ascii_lowercase();
+        let strip = ["can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ",
+            "hey, ", "hi, ", "hello, ", "please ", "pls ", "i want you to ", "i need you to "]
+            .into_iter().find(|p| low.starts_with(p));
+        if let Some(p) = strip {
+            s = s[p.len()..].trim_start().to_string();
+        } else {
+            break;
+        }
+    }
+    // Capitalize first char (except repo/domain names prettified from a URL)
+    let out = if from_url {
+        s
+    } else {
+        let mut chars = s.chars();
+        chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+    };
+    session::shown(if out.is_empty() { first_line } else { &out }, 80)
+}
+
+/// Opens or focuses tazuna Desktop app (both share ~/.local/share/tazuna/sessions; review 24 S6 + review 25 X4).
 fn open_desktop_app() -> String {
     #[cfg(target_os = "macos")]
     {
         for app in ["tazuna", "tazuna desktop"] {
-            if std::process::Command::new("/usr/bin/open").args(["-a", app]).status().is_ok_and(|s| s.success()) {
+            if std::process::Command::new("/usr/bin/open").args(["-a", app]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
                 return format!("opened {app}");
             }
         }
@@ -3308,13 +3474,40 @@ fn open_desktop_app() -> String {
     }
     #[cfg(target_os = "linux")]
     {
-        if std::process::Command::new("tazuna-desktop").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() {
-            return "opened tazuna desktop".into();
+        for (bin, args) in [("tazuna-desktop", &[][..]), ("tazuna-app", &[][..]), ("gtk-launch", &["tazuna"][..]), ("gtk-launch", &["tazuna-desktop"][..])] {
+            if std::process::Command::new(bin).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() {
+                return "opened tazuna desktop".into();
+            }
         }
-        return "tazuna-desktop not found on PATH".into();
+        // AppImage in ~/Applications or ~/.local/bin
+        if let Some(home) = platform::home() {
+            for dir in [home.join("Applications"), home.join(".local/bin")] {
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    if let Some(appimage) = rd.flatten().map(|e| e.path()).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().starts_with("tazuna") && n.ends_with(".AppImage"))) {
+                        if std::process::Command::new(&appimage).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() {
+                            return "opened tazuna desktop".into();
+                        }
+                    }
+                }
+            }
+        }
+        return "tazuna desktop app not found (check PATH or ~/Applications/*.AppImage)".into();
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     {
+        let mut cands: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(la) = std::env::var("LOCALAPPDATA") {
+            cands.push(std::path::PathBuf::from(&la).join(r"tazuna\tazuna.exe"));
+            cands.push(std::path::PathBuf::from(&la).join(r"Programs\tazuna\tazuna.exe"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            cands.push(std::path::PathBuf::from(&pf).join(r"tazuna\tazuna.exe"));
+        }
+        for exe in cands {
+            if exe.is_file() && std::process::Command::new(&exe).spawn().is_ok() {
+                return "opened tazuna desktop".into();
+            }
+        }
         if std::process::Command::new("cmd").args(["/C", "start", "", "tazuna-desktop"]).status().is_ok_and(|s| s.success()) {
             return "opened tazuna desktop".into();
         }
@@ -3597,13 +3790,14 @@ fn shell_message(cmd: &str) -> Result<String> {
     Ok(format!("I ran `{cmd}` myself (exit {code}). Output:\n```\n{}\n```", out.trim_end()))
 }
 
-/// /keys (and /help): every key and command, in parts.
+/// /keys (and /help): every key and command, in parts (OS-accurate undo label; review 25, X3).
 fn keys_rows() -> Vec<(String, ui::Tone)> {
     use ui::Tone::{Head, Plain, Rule};
+    let undo_key = if cfg!(target_os = "macos") { "ctrl-z or cmd-z" } else { "ctrl-z" };
     let parts: [(&str, &[(&str, &str)]); 3] = [
-        ("Writing", &[("enter", "send"), ("\\⏎ or ctrl-j", "a new line"), ("tab", "complete a /command or an @file"), ("@", "a file of this folder"),
+        ("Writing", &[("enter", "send"), ("shift-⏎, ctrl-j", "a new line (\\⏎ everywhere)"), ("tab", "complete a /command or an @file"), ("@", "a file of this folder"),
             ("!cmd", "run cmd here; its output goes to the model"), ("ctrl-v", "paste an image"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
-            ("↑ ↓", "your earlier messages"), ("ctrl-z or cmd-z", "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
+            ("↑ ↓", "your earlier messages"), (undo_key, "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
             ("shift-tab", "the next permission mode")]),
         ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
         ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"),
@@ -3623,6 +3817,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     for (c, what) in [
         ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("usage", "Plan use and API balance; track a provider"),
         ("resume", "Continue an earlier conversation"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
+        ("copy", "Copy last reply (or /copy code)"), ("desktop", "Open or focus tazuna Desktop"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
         ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
@@ -3734,18 +3929,24 @@ struct Earlier {
 }
 
 impl Earlier {
-    /// "8m ago   2 messages   fix the login   Opus 5.5" (dots until 2026-11-29; until 0.1.180 with "(4cb8a388)" after it: an id said nothing to a
-    /// reader); the model it ran on last, where it goes on (until 0.1.191 the panel said "on claude" for every row), and
-    /// "now" under a minute, not "0m ago"
+    /// Tab-separated columns (`age\tmsgs\ttitle\tmodel`) rendered into crisp aligned columns with a pinned
+    /// right-hand model column in `ui::draw_sessions` (review 25, C5).
     fn row(&self) -> String {
-        let when = self.ago();
-        let on = if self.model.is_empty() { String::new() } else { format!("   {}", ui::model_short(&self.model)) };
-        format!("{when}   {} message{}   {}{on}", self.messages, if self.messages == 1 { "" } else { "s" },
-            session::shown(self.first.lines().next().unwrap_or_default(), 100))
+        let when = self.short_ago();
+        let cnt = format!("{} msg", self.messages);
+        let title = short_resume_title(&self.first, self.named);
+        let model = if self.model.is_empty() { String::new() } else { ui::model_short(&self.model) };
+        format!("{when}\t{cnt}\t{title}\t{model}")
     }
 }
 
 impl Earlier {
+    /// Compact tabular age ("now", "8m", "3h", "2d") for `/resume` columns.
+    fn short_ago(&self) -> String {
+        let ago = session::unix_now().saturating_sub(self.last_at) / 60;
+        match ago { 0 => "now".into(), 1..60 => format!("{ago}m"), 60..1440 => format!("{}h", ago / 60), _ => format!("{}d", ago / 1440) }
+    }
+
     /// "now", "8m ago", "3h ago", "2d ago": when it was last used.
     fn ago(&self) -> String {
         let ago = session::unix_now().saturating_sub(self.last_at) / 60;
@@ -4309,6 +4510,27 @@ fn run_live(
     s.cwd = std::env::current_dir()?.to_string_lossy().into_owned();
     s.apply(&route.1, route.0);
     s.mode = session::mode_name(&live.permission_mode).to_string();
+    // Propagate initial CLI `--provider` / `--model` provider name & free pricing before turn 1 so Zen and Cockpit
+    // immediately show `free` and the active provider's quota instead of `≈$0` + Claude 5h/wk (review 25, C2).
+    if let Some((ref url, ref key_env)) = live.provider {
+        s.provider = Some(models::provider_name(url, key_env));
+        let parsed_price = live.price.as_deref().and_then(|p| {
+            let ns: Vec<f64> = p.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+            (ns.len() == 3).then(|| (ns[0], ns[1], ns[2]))
+        });
+        if let Some(p) = parsed_price {
+            s.price_m = Some(p);
+        } else if let Ok(base) = labels::dir() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let cs = models::catalog(&base.join("routes.json"), trusted_host, &models::KeyModels::new(), now);
+            if let Some(c) = cs.iter().find(|c| models::same_model(c, &live.model) && c.route.as_ref().is_some_and(|r| r.0 == *url && r.1 == *key_env)) {
+                let ep = ui::even_price(&c.price).to_ascii_lowercase();
+                if ep == "free" || ep.starts_with("free ") {
+                    s.price_m = Some((0.0, 0.0, 0.0));
+                }
+            }
+        }
+    }
     let claude_here = accounts::claude_installed(); // read once: the status asks every frame (`cant_run`)
     // the start looked for another model and found none (it was free to: no --model, -c): "pick a model"; else, on
     // Claude, why Claude cannot (a local model may well run, design review 14)
@@ -4420,6 +4642,7 @@ fn run_live(
     let (mut list_area, mut list_links): (Option<ratatui::layout::Rect>, Vec<(ratatui::layout::Rect, String)>) = (None, vec![]);
     // the open list's last scroll that still fills its panel (ui draw_list): its scroll is held to it
     let mut list_top: Option<usize> = None;
+    let mut diff_top: Option<usize> = None;
     // a mode picked with shift-tab, not yet given to the agent (`choose_mode`)
     let mut pending_mode: Option<(String, Instant)> = None;
     let mut list_rows: Vec<(ratatui::layout::Rect, usize)> = vec![];
@@ -4766,6 +4989,7 @@ fn run_live(
             (tool_rows, tokens_area, bars, top_line) = (areas.tool_rows, areas.tokens, areas.bars, areas.top_line);
             (list_area, list_links, list_rows, task_rows) = (areas.list, areas.list_links, areas.list_rows, areas.task_rows);
             list_top = areas.list_top;
+            diff_top = areas.diff_max_scroll;
             composer_area = areas.composer;
             if let Some(sel) = sel.as_mut() {
                 // a drag held past an edge: the head moves with the scroll
@@ -4778,6 +5002,9 @@ fn run_live(
         })?;
         if let (Some(l), Some(top)) = (v.list.as_mut(), list_top) {
             l.scroll = l.scroll.min(top);
+        }
+        if let (Some(d), Some(top)) = (v.diff.as_mut(), diff_top) {
+            d.scroll = d.scroll.min(top);
         }
         if let Some(text) = copied.take() {
             // said in the composer for a moment, not in the transcript (a "copied 0 chars" line after every stray drag,
@@ -4877,10 +5104,10 @@ fn run_live(
                             if let Some(pk) = pick.as_mut() {
                                 if pk.effort_at.is_none() {
                                     if !pk.in_models {
-                                        let n = models::providers(&pk.cs).len();
+                                        let n = pk.group_count().saturating_sub(1);
                                         pk.psel = if down { (pk.psel + 3).min(n) } else { pk.psel.saturating_sub(3) };
                                     } else {
-                                        let rows = shown(&pk.cs, &pk.filter, pk.group().as_deref());
+                                        let rows = pk.shown_rows();
                                         pk.sel = if down { (pk.sel + 3).min(rows.len().saturating_sub(1)) } else { pk.sel.saturating_sub(3) };
                                     }
                                 }
@@ -4995,7 +5222,8 @@ fn run_live(
                                 let (show_gen, wrap) = v.diff.as_ref().map_or((false, true), |p| (p.show_gen, p.wrap));
                                 v.diff = Some(ui::DiffPanel { selected: i, diff: d, scroll: 0, show_gen, wrap });
                             } else if files_area.is_some_and(|r| r.contains(pos)) && !v.changed.is_empty() {
-                                v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(&v.changed[0]), scroll: 0, show_gen: false, wrap: true });
+                                let i0 = v.changed.iter().position(|c| !ui::is_generated(&c.path)).unwrap_or(0);
+                                v.diff = Some(ui::DiffPanel { selected: i0, diff: diff_of(&v.changed[i0]), scroll: 0, show_gen: false, wrap: true });
                             } else if cost_area.is_some_and(|r| r.contains(pos)) && v.list.is_none() && v.diff.is_none() {
                                 // the cost box: every account, as /usage
                                 open_usage(&mut v, &status_tx);
@@ -5224,7 +5452,7 @@ fn run_live(
                             KeyCode::Home => 0,
                             _ => n,
                         };
-                        pk.sel = shown(&pk.cs, "", pk.group().as_deref()).iter().position(|&i| pk.cs[i].model == live.model).unwrap_or(0);
+                        pk.sel = pk.shown_rows().iter().position(|&i| pk.cs[i].model == live.model).unwrap_or(0);
                     }
                     KeyCode::Enter | KeyCode::Right | KeyCode::Tab => pk.in_models = true,
                     // typing from the providers searches every model (All models), as OMP's search box does
@@ -5241,9 +5469,8 @@ fn run_live(
                 continue;
             } else {
                 // the right pane: ↑↓ models, ← back to the providers, enter a model (then its effort), esc closes
-                let group = pk.group();
+                let rows = pk.shown_rows();
                 let Picker { cs, sel, eff, prov, filter, in_models, effort_at, .. } = pk;
-                let rows = shown(cs, filter, group.as_deref());
                 let at = rows.get(*sel).copied();
                 let last = rows.len().saturating_sub(1);
                 match key.code {
@@ -6182,8 +6409,9 @@ fn run_live(
                 }
                 if text == "/diff" {
                     v.changed = conversation_changes(git_start.as_ref(), &s);
-                    match v.changed.first() {
-                        Some(c) => v.diff = Some(ui::DiffPanel { selected: 0, diff: diff_of(c), scroll: 0, show_gen: false, wrap: true }),
+                    let i0 = v.changed.iter().position(|c| !ui::is_generated(&c.path)).unwrap_or(0);
+                    match v.changed.get(i0) {
+                        Some(c) => v.diff = Some(ui::DiffPanel { selected: i0, diff: diff_of(c), scroll: 0, show_gen: false, wrap: true }),
                         None => s.apply(&json!({"type": "harness_info", "text": "no file changed in this conversation yet"}), live.elapsed_ms()),
                     }
                     continue;
@@ -6477,9 +6705,125 @@ fn take_credits(s: &mut Session, credits: &serde_json::Value, only: Option<&str>
 }
 
 
+/// Pre-computed per-choice search/display metadata for instant `/model` filtering & sorting on 5,000+ model catalogs (review 25, C1).
+struct PickerIndex {
+    providers: Vec<String>,
+    pretty_labels: Vec<String>,
+    even_prices: Vec<String>,
+    free_flags: Vec<bool>,
+    /// Lowercase searchable haystack (including `-`/`_`/`/`/`:` -> space) per choice.
+    hays: Vec<String>,
+    /// (base_model_name, tier_rank) per choice for Low -> Medium -> High -> XHigh -> Max (+ Fast/Lightning/Priority) sorting.
+    level_keys: Vec<(String, u8)>,
+    /// Cached left-pane groups: All models, Free (runs now), then providers.
+    groups: Vec<(String, usize, bool, String)>,
+    /// Cached filtered+sorted indices for `(psel, filter)`.
+    cache: std::cell::RefCell<Option<(usize, String, Vec<usize>)>>,
+}
+
+impl PickerIndex {
+    fn build(cs: &[models::Choice]) -> Self {
+        let mut providers = Vec::with_capacity(cs.len());
+        let mut pretty_labels = Vec::with_capacity(cs.len());
+        let mut even_prices = Vec::with_capacity(cs.len());
+        let mut free_flags = Vec::with_capacity(cs.len());
+        let mut hays = Vec::with_capacity(cs.len());
+        let mut level_keys = Vec::with_capacity(cs.len());
+        for c in cs {
+            let prov = models::provider_of(c);
+            let label_bare = models::label_tail(&c.label).filter(|(_, last)| last.eq_ignore_ascii_case(&prov)).map_or(c.label.as_str(), |(name, _)| name);
+            let pretty = ui::pretty_label(label_bare);
+            let even_p = ui::even_price(&c.price);
+            let ep_low = even_p.to_ascii_lowercase();
+            let free = (ep_low == "free" || ep_low.starts_with("free ")) && matches!(c.state, models::State::Ready | models::State::Unchecked);
+            let free_tag = if free { " free" } else { "" };
+            let raw_hay = format!("{} {} {} {} {} {}{}", pretty, ui::pretty_model(&c.model), c.label, c.model, c.place, prov, free_tag).to_lowercase();
+            let hay = format!("{raw_hay} {}", raw_hay.replace(['-', '_', '/', ':'], " "));
+            let lk = level_key_of(&pretty);
+            providers.push(prov);
+            pretty_labels.push(pretty);
+            even_prices.push(even_p);
+            free_flags.push(free);
+            hays.push(hay);
+            level_keys.push(lk);
+        }
+        let usable = |i: usize| matches!(cs[i].state, models::State::Ready | models::State::Unchecked);
+        let free_count = free_flags.iter().filter(|&&f| f).count();
+        let mut groups = vec![("All models".to_string(), cs.len(), true, String::new())];
+        if free_count > 0 {
+            groups.push((FREE_GROUP.to_string(), free_count, true, "Free models ready to run right now".into()));
+        }
+        groups.extend(models::providers(cs).into_iter().map(|(name, is)| {
+            let ok = is.iter().any(|&i| usable(i));
+            let note = is.first().and_then(|&i| models::login_of(&cs[i])).map_or("", |l| l.note);
+            let why = if ok { String::new() } else { is.first().and_then(|&i| models::why_not(&cs[i])).unwrap_or_default() };
+            (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
+        }));
+        Self { providers, pretty_labels, even_prices, free_flags, hays, level_keys, groups, cache: std::cell::RefCell::new(None) }
+    }
+
+    fn shown(&self, psel: usize, filter: &str, group: Option<&str>) -> Vec<usize> {
+        if let Some((cp, cf, res)) = &*self.cache.borrow() && *cp == psel && cf == filter {
+            return res.clone();
+        }
+        let words: Vec<String> = filter.to_lowercase().split_whitespace().map(str::to_string).collect();
+        let idxs: Vec<usize> = (0..self.providers.len())
+            .filter(|&i| match group {
+                None => true,
+                Some(FREE_GROUP) => self.free_flags[i],
+                Some(g) => self.providers[i] == g,
+            })
+            .filter(|&i| words.is_empty() || words.iter().all(|w| self.hays[i].contains(w.as_str())))
+            .collect();
+        let mut first_pos: std::collections::HashMap<&str, usize> = std::collections::HashMap::with_capacity(idxs.len());
+        let keys: Vec<(usize, u8, usize)> = idxs.iter().enumerate().map(|(pos, &i)| {
+            let (ref base, r) = self.level_keys[i];
+            let fp = *first_pos.entry(base.as_str()).or_insert(pos);
+            (fp, r, i)
+        }).collect();
+        let mut order: Vec<usize> = (0..keys.len()).collect();
+        order.sort_by_key(|&k| (keys[k].0, keys[k].1, k));
+        let out: Vec<usize> = order.into_iter().map(|k| keys[k].2).collect();
+        *self.cache.borrow_mut() = Some((psel, filter.to_string(), out.clone()));
+        out
+    }
+}
+
+/// Groups & orders effort + speed/tier variants (Low → Medium → High → XHigh → Max, then Fast / Lightning / Priority)
+/// per base model (matching Desktop `byLevel`; review 24 C6 + review 25 P3).
+fn level_key_of(pretty: &str) -> (String, u8) {
+    let words: Vec<&str> = pretty.split_whitespace().collect();
+    let tier: u8 = match words.last().map(|w| w.to_ascii_lowercase()).as_deref() {
+        Some("fast") => 1,
+        Some("lightning") => 2,
+        Some("priority") => 3,
+        _ => 0,
+    };
+    let tail = usize::from(tier > 0);
+    let lvl = words.len().checked_sub(1 + tail).and_then(|k| words.get(k)).map(|w| w.to_ascii_lowercase());
+    let rank: u8 = match lvl.as_deref() {
+        Some("none" | "off") => 1,
+        Some("minimal") => 2,
+        Some("low") => 3,
+        Some("medium") => 4,
+        Some("high") => 5,
+        Some("xhigh") => 6,
+        Some("max") => 7,
+        _ => 0,
+    };
+    if rank > 0 {
+        (words[..words.len() - 1 - tail].join(" "), tier * 10 + rank)
+    } else if tier > 0 {
+        (words[..words.len() - 1].join(" "), tier * 10)
+    } else {
+        (pretty.to_string(), 0)
+    }
+}
+
 /// The /model picker: the choices, the selected row, each row's effort and pinned provider (0: any checked one), the filter.
 struct Picker {
     cs: Vec<models::Choice>,
+    index: PickerIndex,
     sel: usize,
     eff: Vec<usize>,
     prov: Vec<usize>,
@@ -6498,6 +6842,7 @@ struct Picker {
 
 const FREE_GROUP: &str = "Free (runs now)";
 
+#[cfg(test)]
 fn choice_is_free(c: &models::Choice) -> bool {
     let p = ui::even_price(&c.price).to_ascii_lowercase();
     (p == "free" || p.starts_with("free ")) && matches!(c.state, models::State::Ready | models::State::Unchecked)
@@ -6506,17 +6851,19 @@ fn choice_is_free(c: &models::Choice) -> bool {
 impl Picker {
     /// The left-pane group selected (None: All models, Some(FREE_GROUP): free usable models, else provider name).
     fn group(&self) -> Option<String> {
-        let has_free = self.cs.iter().any(choice_is_free);
-        match (self.psel, has_free) {
-            (0, _) => None,
-            (1, true) => Some(FREE_GROUP.to_string()),
-            (i, true) => models::providers(&self.cs).get(i - 2).map(|(n, _)| n.clone()),
-            (i, false) => models::providers(&self.cs).get(i - 1).map(|(n, _)| n.clone()),
+        match self.psel {
+            0 => None,
+            i => self.index.groups.get(i).map(|(n, ..)| n.clone()),
         }
     }
 
     fn group_count(&self) -> usize {
-        1 + usize::from(self.cs.iter().any(choice_is_free)) + models::providers(&self.cs).len()
+        self.index.groups.len()
+    }
+
+    fn shown_rows(&self) -> Vec<usize> {
+        let g = self.group();
+        self.index.shown(self.psel, &self.filter, g.as_deref())
     }
 }
 
@@ -7037,12 +7384,12 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     let prov: Vec<usize> = cs.iter().map(|c| c.pins.iter().position(|p| Some(p.key_env.as_str()) == key).map_or(0, |i| i + 1)).collect();
     // it opens on the providers, the current one selected and its models beside it, the current model marked
     // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
+    let index = PickerIndex::build(&cs);
     let here = |c: &models::Choice| models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
-    let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| models::provider_of(&cs[i]));
-    let free_off = 1 + usize::from(cs.iter().any(choice_is_free));
-    let psel = models::providers(&cs).iter().position(|(n, _)| Some(n) == current.as_ref()).map_or(0, |i| i + free_off);
-    let mut p = Picker { cs, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
-    p.sel = shown(&p.cs, "", p.group().as_deref()).iter().position(|&i| p.cs[i].model == live.model).unwrap_or(0);
+    let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| index.providers[i].clone());
+    let psel = index.groups.iter().position(|(n, ..)| Some(n) == current.as_ref()).unwrap_or(0);
+    let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
+    p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == live.model).unwrap_or(0);
     Ok(p)
 }
 
@@ -7221,40 +7568,34 @@ fn picker_stamp(pk: &Picker, live: &live::Live, note: &str) -> u64 {
     h.finish()
 }
 
-/// `/model` as drawn: the providers on the left, the selected one's rows (or the search's), the effort step.
+/// `/model` as drawn: uses pre-computed `PickerIndex` so typing on 5,000+ model catalogs stays <1 ms (review 25, C1).
 #[inline(never)]
 fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel {
-    let Picker { cs, sel, eff, prov, filter, psel, in_models, effort_at, effort_only, confirm } = pk;
+    let Picker { cs, index, sel, eff, prov, filter, psel, in_models, effort_at, effort_only, confirm } = pk;
     let group = pk.group();
-    let usable = |i: usize| matches!(cs[i].state, models::State::Ready | models::State::Unchecked);
-    // the left pane: All models, Free (runs now) when any usable free model exists, then each provider
-    let mut groups = vec![("All models".to_string(), cs.len(), true, String::new())];
-    let free_count = cs.iter().filter(|c| choice_is_free(c)).count();
-    if free_count > 0 {
-        groups.push((FREE_GROUP.to_string(), free_count, true, "Free models ready to run right now".into()));
-    }
-    groups.extend(models::providers(cs).into_iter().map(|(name, is)| {
-        let ok = is.iter().any(|&i| usable(i));
-        // a provider whose terms put the account at risk says so on its row (2026-11-22)
-        let note = is.first().and_then(|&i| models::login_of(&cs[i])).map_or("", |l| l.note);
-        let why = if ok { String::new() } else { is.first().and_then(|&i| models::why_not(&cs[i])).unwrap_or_default() };
-        (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
-    }));
+    let show_prov = group.is_none() || group.as_deref() == Some(FREE_GROUP);
+    let rows_idx = index.shown(*psel, filter, group.as_deref());
     ui::ModelsPanel {
-        rows: shown(cs, filter, group.as_deref()).into_iter().map(|i| {
-            let c = &models::pinned(&cs[i], prov[i]);
-            // All models & Free: each row says whose it is (one model can be on SubRouter and on Mortera)
-            let whose = models::provider_of(c);
-            let label = models::label_tail(&c.label).filter(|(_, last)| last.eq_ignore_ascii_case(&whose)).map_or(c.label.as_str(), |(name, _)| name);
-            let show_prov = group.is_none() || group.as_deref() == Some(FREE_GROUP);
-            let provider = if show_prov && whose != "Claude" && whose != "SubRouter" { whose.clone() } else { String::new() };
-            ui::ModelRow { label: ui::pretty_label(label), provider, place: c.place.clone(), price: ui::even_price(&c.price), note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
+        rows: rows_idx.into_iter().map(|i| {
+            let pinned = prov[i] != 0;
+            let owned;
+            let c = if pinned { owned = models::pinned(&cs[i], prov[i]); &owned } else { &cs[i] };
+            let whose = if pinned { models::provider_of(c) } else { index.providers[i].clone() };
+            let label = if pinned {
+                let raw = models::label_tail(&c.label).filter(|(_, last)| last.eq_ignore_ascii_case(&whose)).map_or(c.label.as_str(), |(name, _)| name);
+                ui::pretty_label(raw)
+            } else {
+                index.pretty_labels[i].clone()
+            };
+            let price = if pinned { ui::even_price(&c.price) } else { index.even_prices[i].clone() };
+            let provider = if show_prov && whose != "Claude" && whose != "SubRouter" { whose } else { String::new() };
+            ui::ModelRow { label, provider, place: c.place.clone(), price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
                 why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)) }
         }).collect(),
         selected: *sel,
         filter: filter.clone(),
-        groups,
+        groups: index.groups.clone(),
         group: *psel,
         in_models: *in_models,
         effort: effort_at.map(|i| (cs[i].label.clone(), cs[i].efforts.clone(), eff[i],
@@ -7276,67 +7617,33 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
     }
     let Ok(mut np) = open_picker(live, keys) else { return };
     let group = pk.group();
-    let model = shown(&pk.cs, &pk.filter, group.as_deref()).get(pk.sel).map(|&i| pk.cs[i].model.clone());
+    let model = pk.shown_rows().get(pk.sel).map(|&i| pk.cs[i].model.clone());
     np.filter = std::mem::take(&mut pk.filter);
     np.in_models = pk.in_models;
-    let free_off = 1 + usize::from(np.cs.iter().any(choice_is_free));
     np.psel = match group.as_deref() {
         None => 0,
-        Some(FREE_GROUP) if free_off == 2 => 1,
-        Some(g) => models::providers(&np.cs).iter().position(|(n, _)| n == g).map_or(0, |i| i + free_off),
+        Some(g) => np.index.groups.iter().position(|(n, ..)| n == g).unwrap_or(0),
     };
-    let rows = shown(&np.cs, &np.filter, np.group().as_deref());
+    let rows = np.shown_rows();
     np.sel = model.and_then(|m| rows.iter().position(|&i| np.cs[i].model == m)).unwrap_or(0);
     *pk = np;
 }
 
 /// The model rows on screen: the open provider's (or Free), or with no provider open every provider's, matching what
-/// was typed, with effort variants grouped & ordered Low → Medium → High → XHigh → Max (matching Desktop `byLevel`; review 24, C6).
+/// was typed, with effort variants grouped & ordered Low → Medium → High → XHigh → Max (+ Fast/Lightning/Priority).
+#[cfg(test)]
 fn shown(cs: &[models::Choice], filter: &str, group: Option<&str>) -> Vec<usize> {
-    let mut idxs: Vec<usize> = (0..cs.len())
-        .filter(|&i| match group {
-            None => true,
-            Some(FREE_GROUP) => choice_is_free(&cs[i]),
-            Some(g) => models::provider_of(&cs[i]) == g,
-        })
-        .filter(|&i| model_matches(&cs[i], filter))
-        .collect();
-    // group & order effort variants (Low -> Medium -> High -> XHigh -> Max, then Fast variants) per base model
-    let level_key = |label: &str| -> (String, u8) {
-        let pretty = ui::pretty_label(label);
-        let words: Vec<&str> = pretty.split_whitespace().collect();
-        let fast = usize::from(words.last().is_some_and(|w| w.eq_ignore_ascii_case("fast")));
-        let lvl = words.len().checked_sub(1 + fast).and_then(|k| words.get(k)).map(|w| w.to_ascii_lowercase());
-        let rank: u8 = match lvl.as_deref() {
-            Some("none" | "off") => 1,
-            Some("minimal") => 2,
-            Some("low") => 3,
-            Some("medium") => 4,
-            Some("high") => 5,
-            Some("xhigh") => 6,
-            Some("max") => 7,
-            _ => 0,
-        };
-        if rank > 0 {
-            (words[..words.len() - 1 - fast].join(" "), (fast as u8) * 10 + rank)
-        } else {
-            (pretty, 0)
-        }
+    let idx = PickerIndex::build(cs);
+    let psel = match group {
+        None => 0,
+        Some(g) => idx.groups.iter().position(|(n, ..)| n == g).unwrap_or(usize::MAX),
     };
-    let mut first_pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let keys: Vec<(usize, String, u8, usize)> = idxs.iter().enumerate().map(|(pos, &i)| {
-        let (base, r) = level_key(&cs[i].label);
-        let fp = *first_pos.entry(base.clone()).or_insert(pos);
-        (fp, base, r, i)
-    }).collect();
-    let mut order: Vec<usize> = (0..keys.len()).collect();
-    order.sort_by_key(|&k| (keys[k].0, keys[k].2, k));
-    idxs = order.into_iter().map(|k| keys[k].3).collect();
-    idxs
+    idx.shown(psel, filter, group)
 }
 
 /// Whether a /model row is what was typed, by what the row shows: every word typed (any case, in any order) is somewhere in
 /// its name as drawn, its label, its model id, its place or its provider, where `-`, `_`, `/` and `:` read as a space too.
+#[cfg(test)]
 #[inline(never)]
 fn model_matches(c: &models::Choice, typed: &str) -> bool {
     let free_tag = if choice_is_free(c) { " free" } else { "" };
@@ -7792,6 +8099,18 @@ mod tests {
             assert!(!super::model_matches(&c, typed), "{typed:?}");
         }
         assert_eq!(super::shown(std::slice::from_ref(&c), "deepseek v4.1", Some("SubRouter")), [0]);
+    }
+
+    #[test]
+    fn review_25_cli_model_labels_tiers_and_resume_titles() {
+        assert_eq!(ui::pretty_model("claude-sonnet-4-6-1m"), "Sonnet 4.6 1M");
+        assert_eq!(ui::pretty_model("claude-sonnet-4-6-thinking-1m"), "Sonnet 4.6 thinking 1M");
+        assert_eq!(ui::pretty_model("gemini-4-neon-xhigh"), "Gemini 4 Neon XHigh");
+        assert!(super::level_key_of("SWE 2.1 Low Lightning").1 < super::level_key_of("SWE 2.1 High Lightning").1);
+        assert!(super::level_key_of("GPT-5.5 Low Priority").1 < super::level_key_of("GPT-5.5 XHigh Priority").1);
+        assert_eq!(super::short_resume_title("can you please fix retry.ts", false), "Fix retry.ts");
+        assert_eq!(super::short_resume_title("https://github.com/acme/app/pull/42 check this", false), "app PR #42: check this");
+        assert_eq!(super::short_resume_title("custom lowercase title", true), "custom lowercase title");
     }
 
     #[test]

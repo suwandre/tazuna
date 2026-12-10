@@ -155,22 +155,23 @@ fn trust(core: State<Core>, tid: String) -> Result<(), String> {
     write(&core, &tid, serde_json::json!({"op": "trust"}))
 }
 
-/// A provider's page for making a key, in the browser: only https pages of the providers tazuna knows.
+/// A provider's page for making a key, in the browser: any valid https URL (or OmniRoute's local dashboard)
+/// so all 88+ catalog providers work instead of failing on a stale 6-host allowlist (review 25, D2).
 #[tauri::command]
 fn open_key_page(url: String) -> Result<(), String> {
-    const HOSTS: [&str; 6] = ["subrouter.ai", "mortera.cloud", "openrouter.ai", "kenari.id", "console.mistral.ai", "platform.cheaperinference.com"];
-    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or_default();
-    // OmniRoute's dashboard is on this machine, over plain http: that one address exactly
-    if (!HOSTS.contains(&host) && url != "http://localhost:20128") || url.chars().any(|c| c.is_whitespace() || c == '"') {
+    let ok = (url.starts_with("https://") || url == "http://localhost:20128")
+        && url.len() < 2048
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"');
+    if !ok {
         return Err(format!("not a provider page: {url}"));
     }
     #[cfg(target_os = "macos")]
-    let r = Command::new("open").arg(&url).status();
+    let r = Command::new("/usr/bin/open").arg(&url).spawn();
     #[cfg(target_os = "windows")]
-    let r = Command::new("explorer").arg(&url).status();
+    let r = Command::new("explorer").arg(&url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let r = Command::new("xdg-open").arg(&url).status();
-    r.map(|_| ()).map_err(|e| e.to_string())
+    let r = Command::new("xdg-open").arg(&url).spawn();
+    r.map(|mut c| { std::thread::spawn(move || { let _ = c.wait(); }); }).map_err(|e| e.to_string())
 }
 
 /// A link in an answer, in the browser: http and https only (an answer could hold any URL; a click is the user's).
@@ -196,12 +197,16 @@ const EDITORS: [(&str, &str, &[&str], &str); 4] = [
     ("zed", "Zed", &["zed", "zeditor"], "Zed\\Zed.exe"),
     ("windsurf", "Windsurf", &["windsurf"], "Windsurf\\Windsurf.exe"),
 ];
-/// The terminals tried on Linux, in order: the first on the PATH opens in the folder (its working directory).
+/// The terminals tried on Linux, in order: modern Wayland/X11 terminals first, then distro defaults (review 25, X4).
 #[cfg(all(unix, not(target_os = "macos")))]
-const TERMINALS: [&str; 9] = ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "kitty", "alacritty", "wezterm", "foot", "xterm"];
+const TERMINALS: [&str; 11] = ["ghostty", "ptyxis", "x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "kitty", "alacritty", "wezterm", "foot", "xterm"];
 /// Package folders macOS opens as one thing (`open Calculator.app` launches it): never a project folder.
 #[cfg(target_os = "macos")]
 const PACKAGES: [&str; 12] = ["app", "bundle", "framework", "plugin", "kext", "pkg", "mpkg", "xpc", "appex", "prefpane", "qlgenerator", "saver"];
+
+/// Modern macOS terminal apps tried before Terminal.app (review 25, X4).
+#[cfg(target_os = "macos")]
+const MAC_TERMINALS: [&str; 6] = ["Ghostty", "iTerm", "Warp", "WezTerm", "kitty", "Terminal"];
 
 /// The PATH an opened app gets: the login shell's (as the cores get it) or the app's own, without its relative entries
 /// ("." or an empty one), so nothing in a project's folder stands in for a program or a helper a launcher script runs.
@@ -215,10 +220,29 @@ fn absolute_path_var() -> Option<std::ffi::OsString> {
 }
 
 /// A program on that PATH, by name, as an absolute path.
-#[cfg(all(unix, not(target_os = "macos")))]
 #[inline(never)]
 fn on_path(name: &str) -> Option<std::path::PathBuf> {
-    std::env::split_paths(&absolute_path_var()?).map(|d| d.join(name)).find(|p| p.is_file())
+    let path = absolute_path_var()?;
+    #[cfg(windows)]
+    let exts: &[&str] = &["", ".exe", ".cmd"];
+    #[cfg(not(windows))]
+    let exts: &[&str] = &[""];
+    for dir in std::env::split_paths(&path) {
+        for ext in exts {
+            let p = dir.join(format!("{name}{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn mac_app_installed(app: &str) -> bool {
+    let home = std::env::var("HOME").unwrap_or_default();
+    [std::path::PathBuf::from("/Applications"), std::path::Path::new(&home).join("Applications")]
+        .iter().any(|d| d.join(format!("{app}.app")).is_dir())
 }
 
 /// How app `id` starts on this machine (the program, by its absolute path, and its arguments before the folder), None where
@@ -230,22 +254,36 @@ fn open_in_command(id: &str) -> Option<(String, Vec<String>)> {
     {
         let s = |x: &str| x.to_string();
         if id == "files" { return Some((s("/usr/bin/open"), vec![])); }
-        if id == "terminal" { return Some((s("/usr/bin/open"), vec![s("-a"), s("Terminal")])); }
+        if id == "terminal" {
+            let app = MAC_TERMINALS.iter().copied().find(|a| mac_app_installed(a)).unwrap_or("Terminal");
+            return Some((s("/usr/bin/open"), vec![s("-a"), s(app)]));
+        }
         let (_, app, _, _) = EDITORS.iter().find(|e| e.0 == id)?;
-        let home = std::env::var("HOME").unwrap_or_default();
-        let found = [std::path::PathBuf::from("/Applications"), std::path::Path::new(&home).join("Applications")].iter().any(|d| d.join(format!("{app}.app")).is_dir());
-        found.then(|| (s("/usr/bin/open"), vec![s("-a"), s(app)]))
+        mac_app_installed(app).then(|| (s("/usr/bin/open"), vec![s("-a"), s(app)]))
     }
     #[cfg(target_os = "windows")]
     {
         let s = |x: &str| x.to_string();
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| s(r"C:\Windows"));
         if id == "files" { return Some((format!(r"{root}\explorer.exe"), vec![])); }
-        // the shell itself in a console of its own (open_in), no `start`: the folder is its working directory
-        if id == "terminal" { return Some((std::env::var("ComSpec").unwrap_or_else(|_| format!(r"{root}\System32\cmd.exe")), vec![])); }
-        let (_, _, _, exe) = EDITORS.iter().find(|e| e.0 == id)?;
-        let p = std::path::Path::new(&std::env::var("LOCALAPPDATA").ok()?).join("Programs").join(exe);
-        p.is_file().then(|| (p.to_string_lossy().into_owned(), vec![]))
+        // Prefer Windows Terminal (wt.exe) or PowerShell 7 (pwsh.exe) before legacy cmd.exe (review 25, X4).
+        if id == "terminal" {
+            if let Some(wt) = on_path("wt") {
+                return Some((wt.to_string_lossy().into_owned(), vec![]));
+            }
+            if let Some(pwsh) = on_path("pwsh") {
+                return Some((pwsh.to_string_lossy().into_owned(), vec![s("-NoLogo")]));
+            }
+            return Some((std::env::var("ComSpec").unwrap_or_else(|_| format!(r"{root}\System32\cmd.exe")), vec![]));
+        }
+        let (_, _, names, exe) = EDITORS.iter().find(|e| e.0 == id)?;
+        let cands = [
+            std::env::var("LOCALAPPDATA").ok().map(|d| std::path::Path::new(&d).join("Programs").join(exe)),
+            std::env::var("ProgramFiles").ok().map(|d| std::path::Path::new(&d).join(exe)),
+        ];
+        cands.into_iter().flatten().find(|p| p.is_file())
+            .or_else(|| names.iter().find_map(|n| on_path(n)))
+            .map(|p| (p.to_string_lossy().into_owned(), vec![]))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -753,30 +791,90 @@ async fn image_data(path: String, cwd: Option<String>) -> Result<String, String>
     Ok(format!("data:{mime};base64,{}", base64(&std::fs::read(&p).map_err(|e| e.to_string())?)))
 }
 
-/// Read-only text file preview for Quick File Peek (review 24, S1): strictly inside canonicalized `cwd`,
-/// capped at 512 KB, UTF-8 text only (never allows symlinks or `..` escaping the open project folder).
-#[tauri::command]
-async fn read_file(path: String, cwd: Option<String>) -> Result<serde_json::Value, String> {
+/// Resolves `path` inside canonicalized `cwd` or any canonicalized `extra_dirs` (added folders; review 25, D3).
+fn resolve_project_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let root_raw = cwd.ok_or("no project folder")?;
     let root = std::fs::canonicalize(&root_raw).map_err(|e| e.to_string())?;
-    let p = std::path::Path::new(&path);
-    let joined = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
-    let real = std::fs::canonicalize(&joined).map_err(|e| e.to_string())?;
-    if !real.starts_with(&root) {
-        return Err("file is outside this project folder".into());
+    let mut roots = vec![root.clone()];
+    for d in extra_dirs.unwrap_or_default() {
+        if let Ok(c) = std::fs::canonicalize(&d) {
+            if c.is_dir() && !roots.contains(&c) {
+                roots.push(c);
+            }
+        }
     }
+    let p = std::path::Path::new(path);
+    let real = if p.is_absolute() {
+        std::fs::canonicalize(p).map_err(|e| e.to_string())?
+    } else {
+        roots.iter().find_map(|r| std::fs::canonicalize(r.join(p)).ok())
+            .ok_or_else(|| format!("file not found: {path}"))?
+    };
+    let owner = roots.into_iter().find(|r| real.starts_with(r)).ok_or("file is outside this project folder")?;
+    Ok((owner, real))
+}
+
+/// Read-only text file preview for Quick File Peek (review 24 S1 + review 25 D3): strictly inside canonicalized
+/// `cwd` or `extra_dirs` (`Add folder…`), capped at 512 KB, UTF-8 text only.
+#[tauri::command]
+async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<serde_json::Value, String> {
+    let (owner, real) = resolve_project_file(&path, cwd, extra_dirs)?;
     let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
     if !meta.is_file() { return Err("not a regular file".into()); }
     if meta.len() > 512 << 10 { return Err("file is larger than 512 KB".into()); }
     let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
     if bytes.contains(&0) { return Err("binary file".into()); }
     let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
-    let rel = real.strip_prefix(&root).unwrap_or(&real).to_string_lossy().replace('\\', "/");
+    let rel = real.strip_prefix(&owner).unwrap_or(&real).to_string_lossy().replace('\\', "/");
     let lines = text.lines().count();
     Ok(serde_json::json!({ "path": rel, "abs": real.to_string_lossy(), "text": text, "lines": lines }))
 }
 
-/// Opens the current conversation in the user's terminal running `tazuna --resume <id>` (review 24, S6).
+/// Opens a project file directly at `line` in the chosen editor (`code -g file:line`, `cursor -g file:line`,
+/// `zed file:line`, `windsurf -g file:line`; review 25, D3) instead of opening its parent directory.
+#[tauri::command]
+fn open_file(path: String, line: Option<u32>, app: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(), String> {
+    let (_, real) = resolve_project_file(&path, cwd, extra_dirs)?;
+    if !real.is_file() { return Err("not a regular file".into()); }
+    let (_, mac_app, cli_names, _) = EDITORS.iter().find(|e| e.0 == app).ok_or_else(|| format!("not an editor: {app}"))?;
+    let target = match line.filter(|&l| l > 0) {
+        Some(l) => format!("{}:{l}", real.to_string_lossy()),
+        None => real.to_string_lossy().into_owned(),
+    };
+    let uses_goto = matches!(app.as_str(), "vscode" | "cursor" | "windsurf");
+    let mut cmd = if let Some(bin) = cli_names.iter().find_map(|n| on_path(n)) {
+        let mut c = Command::new(bin);
+        if uses_goto && line.is_some() { c.arg("-g"); }
+        c.arg(&target);
+        c
+    } else if let Some((prog, args)) = open_in_command(&app) {
+        let mut c = Command::new(prog);
+        c.args(args);
+        if cfg!(target_os = "macos") {
+            let _ = mac_app;
+            c.arg(&real);
+        } else {
+            if uses_goto && line.is_some() { c.arg("-g"); }
+            c.arg(&target);
+        }
+        c
+    } else {
+        return Err(format!("editor not found: {app}"));
+    };
+    if let Some(p) = absolute_path_var() { cmd.env("PATH", p); }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
+/// Resolves the `tazuna` CLI binary to invoke from `open_cli`: user's PATH `tazuna` if installed, else the bundled
+/// sidecar (`tazuna_bin()`) so desktop-only installs work cleanly on every OS (review 25, X4).
+fn cli_bin_for_terminal() -> String {
+    on_path("tazuna").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(tazuna_bin)
+}
+
+/// Opens the current conversation in the user's terminal running `tazuna --resume <id>` (review 24 S6 + review 25 X4).
 #[tauri::command]
 fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), String> {
     let dir = path.map(std::path::PathBuf::from).unwrap_or_else(home_dir);
@@ -787,32 +885,87 @@ fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), Stri
             return Err("invalid session id".into());
         }
     }
+    let bin = cli_bin_for_terminal();
     let dir_s = real.to_string_lossy().into_owned();
-    let cmd_str = match session_id.as_deref() {
-        Some(id) => format!("cd '{}' && tazuna --resume '{}'", dir_s.replace('\'', "'\\''"), id),
-        None => format!("cd '{}' && tazuna", dir_s.replace('\'', "'\\''")),
+    #[cfg(unix)]
+    let cmd_str = {
+        let sh_q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        match session_id.as_deref() {
+            Some(id) => format!("cd {} && {} --resume {}", sh_q(&dir_s), sh_q(&bin), sh_q(id)),
+            None => format!("cd {} && {}", sh_q(&dir_s), sh_q(&bin)),
+        }
     };
     #[cfg(target_os = "macos")]
     {
+        // Prefer modern terminals (Ghostty, WezTerm, kitty) directly without AppleScript privacy popups;
+        // fall back cleanly to async Terminal.app AppleScript.
+        if mac_app_installed("Ghostty") {
+            if let Some(g) = on_path("ghostty") {
+                let mut c = Command::new(g);
+                c.args(["-e", "sh", "-lc", &cmd_str]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                if let Some(p) = absolute_path_var() { c.env("PATH", p); }
+                let mut child = c.spawn().map_err(|e| e.to_string())?;
+                std::thread::spawn(move || { let _ = child.wait(); });
+                return Ok(());
+            }
+        }
+        if mac_app_installed("iTerm") {
+            let script = format!("tell application \"iTerm\"\nactivate\ncreate window with default profile command \"/bin/sh -lc {}\"\nend tell",
+                cmd_str.replace('\\', "\\\\").replace('"', "\\\""));
+            let mut child = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+            std::thread::spawn(move || { let _ = child.wait(); });
+            return Ok(());
+        }
         let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", cmd_str.replace('\\', "\\\\").replace('"', "\\\""));
-        Command::new("/usr/bin/osascript").args(["-e", &script]).status().map(|_| ()).map_err(|e| e.to_string())
+        let mut child = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let (prog, _) = open_in_command("terminal").ok_or("no terminal found")?;
+        let name = std::path::Path::new(&prog).file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let mut c = Command::new(&prog);
-        c.current_dir(&real).args(["-e", "sh", "-lc", &cmd_str]);
+        c.current_dir(&real);
+        // Per-terminal exec syntax: gnome-terminal/ptyxis use `--`, wezterm uses `start --`, foot/kitty take args directly.
+        match name {
+            "gnome-terminal" | "ptyxis" => { c.args(["--", "sh", "-lc", &cmd_str]); }
+            "wezterm" => { c.args(["start", "--", "sh", "-lc", &cmd_str]); }
+            "foot" | "kitty" => { c.args(["sh", "-lc", &cmd_str]); }
+            _ => { c.args(["-e", "sh", "-lc", &cmd_str]); }
+        }
         if let Some(p) = absolute_path_var() { c.env("PATH", p); }
-        c.spawn().map(|_| ()).map_err(|e| e.to_string())
+        let mut child = c.spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        Ok(())
     }
     #[cfg(target_os = "windows")]
     {
-        let (prog, _) = open_in_command("terminal").ok_or("no terminal found")?;
-        let args = match session_id.as_deref() {
-            Some(id) => vec!["/K".into(), format!("tazuna --resume {id}")],
-            None => vec!["/K".into(), "tazuna".into()],
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        let resume_args = match session_id.as_deref() {
+            Some(id) => format!("\"{bin}\" --resume {id}"),
+            None => format!("\"{bin}\""),
         };
-        Command::new(&prog).current_dir(&real).args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
+        if let Some(wt) = on_path("wt") {
+            let mut c = Command::new(wt);
+            c.args(["-d", &dir_s]);
+            if let Some(pwsh) = on_path("pwsh") {
+                let pwsh_s = pwsh.to_string_lossy().into_owned();
+                let ps_cmd = match session_id.as_deref() {
+                    Some(id) => format!("& '{}' --resume '{}'", bin.replace('\'', "''"), id),
+                    None => format!("& '{}'", bin.replace('\'', "''")),
+                };
+                c.args([pwsh_s.as_str(), "-NoLogo", "-NoExit", "-Command", ps_cmd.as_str()]);
+            } else {
+                c.args(["cmd.exe", "/K", &resume_args]);
+            }
+            c.spawn().map(|_| ()).map_err(|e| e.to_string())
+        } else {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let comspec = std::env::var("ComSpec").unwrap_or_else(|_| format!(r"{root}\System32\cmd.exe"));
+            Command::new(comspec).current_dir(&real).args(["/K", &resume_args]).creation_flags(CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| e.to_string())
+        }
     }
 }
 
@@ -909,7 +1062,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text"))
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text"))
 }
 
 #[tauri::command]
@@ -1846,7 +1999,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2469,5 +2622,28 @@ mod tests {
             std::fs::write(out, &html).unwrap();
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn review_25_resolve_project_file_allows_extra_dirs_and_blocks_escapes() {
+        let root = std::env::temp_dir().join(format!("tazuna-peek-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let proj = root.join("proj");
+        let extra = root.join("extra");
+        let outside = root.join("outside");
+        for d in [&proj, &extra, &outside] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(proj.join("a.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(extra.join("b.ts"), "export const x = 1;\n").unwrap();
+        std::fs::write(outside.join("secret.txt"), "nope\n").unwrap();
+        let cwd = Some(proj.to_string_lossy().into_owned());
+        let ex = Some(vec![extra.to_string_lossy().into_owned()]);
+        assert!(super::resolve_project_file("a.rs", cwd.clone(), ex.clone()).is_ok());
+        assert!(super::resolve_project_file(&extra.join("b.ts").to_string_lossy(), cwd.clone(), ex.clone()).is_ok());
+        assert!(super::resolve_project_file("b.ts", cwd.clone(), ex.clone()).is_ok());
+        assert!(super::resolve_project_file(&outside.join("secret.txt").to_string_lossy(), cwd.clone(), ex.clone()).is_err());
+        assert!(super::resolve_project_file("../outside/secret.txt", cwd, ex).is_err());
+        assert!(super::is_window_op(&serde_json::json!({"op": "fork_branch"})));
+        assert!(super::is_window_op(&serde_json::json!({"op": "context_info"})));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
