@@ -16,6 +16,10 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.2 (2026-12-10): design review 24 across desktop and terminal (Linux build fix)
+
+The desktop app 0.4.2 carries this core (0.4.1 stayed in draft after a missing `std::process::Stdio` path on Linux). Includes all design review 24 desktop and terminal changes below. Nothing changes in what runs, what is spent, or what is sent.
+
 ## 0.4.1 (2026-12-10): design review 24 across desktop and terminal
 
 The desktop app 0.4.1 carries this core. Nothing changes in what runs, what is spent, or what is sent.

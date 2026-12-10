@@ -3308,7 +3308,7 @@ fn open_desktop_app() -> String {
     }
     #[cfg(target_os = "linux")]
     {
-        if std::process::Command::new("tazuna-desktop").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+        if std::process::Command::new("tazuna-desktop").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() {
             return "opened tazuna desktop".into();
         }
         return "tazuna-desktop not found on PATH".into();
