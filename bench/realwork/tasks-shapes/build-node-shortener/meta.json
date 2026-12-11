@@ -1,8 +1,0 @@
-{
-  "kind": "build",
-  "domain": "web",
-  "lang": "node",
-  "difficulty": "medium",
-  "source": "written spec, hidden acceptance tests (24)",
-  "split": "dev"
-}

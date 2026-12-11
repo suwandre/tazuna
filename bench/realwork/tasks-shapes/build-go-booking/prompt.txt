@@ -1,2 +1,0 @@
-Build the booking service described in SPEC.md. The repo is empty apart from the spec and go.mod. Make it
-complete and solid: other services will depend on exactly the behaviour the spec describes.

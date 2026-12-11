@@ -1,8 +1,0 @@
-{
-  "kind": "build",
-  "domain": "web",
-  "lang": "python",
-  "difficulty": "medium",
-  "source": "written spec, hidden checks on fixture sites (23)",
-  "split": "dev"
-}

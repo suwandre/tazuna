@@ -1,7 +1,0 @@
-{
-  "repo": "/Users/suwandre/bench-repos/shape-build-py-sitegen",
-  "base": "7884d135c64c5be85790a7d1a586133c84dcff3a",
-  "setup": "true",
-  "hidden_cmd": "python3 -I .bench/check.py",
-  "suite_cmd": "true"
-}

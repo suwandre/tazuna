@@ -1,7 +1,0 @@
-{
-  "repo": "/Users/suwandre/bench-repos/shape-analysis-tax-household",
-  "base": "4d1636e79d67b7eef3eaa7237faebf0a6f3078d4",
-  "setup": "true",
-  "hidden_cmd": "python3 -I .bench/check.py",
-  "suite_cmd": "true"
-}

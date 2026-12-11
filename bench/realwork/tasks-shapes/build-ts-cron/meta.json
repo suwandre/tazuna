@@ -1,8 +1,0 @@
-{
-  "kind": "build",
-  "domain": "library",
-  "lang": "typescript",
-  "difficulty": "medium",
-  "source": "written spec, hidden acceptance tests (23)",
-  "split": "dev"
-}

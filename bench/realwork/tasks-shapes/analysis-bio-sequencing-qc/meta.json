@@ -1,8 +1,0 @@
-{
-  "kind": "analysis",
-  "domain": "biology",
-  "lang": "any",
-  "difficulty": "medium",
-  "source": "generated: FASTQ run QC, adapters, quality trimming, a barcode swap, a withdrawn sample",
-  "split": "dev"
-}

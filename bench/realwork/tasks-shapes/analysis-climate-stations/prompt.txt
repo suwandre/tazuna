@@ -1,2 +1,0 @@
-The data desk needs the 2025 station summary for the annual report. Their memo with the rules and questions
-is README.md, the station data is in data/. Please answer in answers.json, in the format the memo gives.

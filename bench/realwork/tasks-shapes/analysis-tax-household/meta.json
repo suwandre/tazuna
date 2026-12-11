@@ -1,8 +1,0 @@
-{
-  "kind": "analysis",
-  "domain": "tax",
-  "lang": "any",
-  "difficulty": "medium",
-  "source": "generated: a household's documents under an invented country's tax code",
-  "split": "dev"
-}

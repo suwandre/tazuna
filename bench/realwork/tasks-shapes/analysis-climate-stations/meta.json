@@ -1,8 +1,0 @@
-{
-  "kind": "analysis",
-  "domain": "science",
-  "lang": "any",
-  "difficulty": "medium",
-  "source": "generated: hourly station logs, local days, a unit switch, duplicates, mixed formats",
-  "split": "dev"
-}

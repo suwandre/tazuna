@@ -12,6 +12,9 @@ Mac and the bench VM build the same base commits. Per task this writes:
   tasks-shapes/<name>/           git.json, prompt.txt, meta.json, expected.json (hidden_total), hidden/ (copied over the
                                  agent's tree only after its diff is taken), solution/ (a reference, never shown)
 
+tasks-shapes/ is not committed (.gitignore): it is this script's output, the same on every build, and its hidden tests and
+solutions are fragments that only build over the base repos (a Go tool run on them in place finds no module).
+
   python3 build_shapes.py [name ...]      build all, or the named ones
   python3 build_shapes.py --validate      also: the reference passes every check, the untouched base passes none
 

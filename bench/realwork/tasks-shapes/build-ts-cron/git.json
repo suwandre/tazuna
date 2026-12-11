@@ -1,7 +1,0 @@
-{
-  "repo": "/Users/suwandre/bench-repos/shape-build-ts-cron",
-  "base": "4833f4024a008b82aae6bd037344bbca4004b169",
-  "setup": "true",
-  "hidden_cmd": "node .bench/check.mjs",
-  "suite_cmd": "true"
-}

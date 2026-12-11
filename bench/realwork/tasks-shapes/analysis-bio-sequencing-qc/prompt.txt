@@ -1,2 +1,0 @@
-The sequencing core needs the read QC for run 42 before the libraries go to the analysis group. Their protocol
-and questions are in README.md, the reads are in fastq/. Please answer in answers.json, in the format the README gives.

@@ -1,8 +1,0 @@
-{
-  "kind": "build",
-  "domain": "backend",
-  "lang": "go",
-  "difficulty": "medium",
-  "source": "written spec, hidden acceptance tests (17)",
-  "split": "dev"
-}
