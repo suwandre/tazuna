@@ -2525,10 +2525,12 @@ pub const CLAUDE_NOT_SIGNED_IN: &str = "Claude Code isn't signed in. Run `claude
 
 /// claude's texts for that (its CLI 2.1.330): "Not logged in · Please run /login", "Login expired · Please run /login",
 /// "OAuth token revoked · Please run /login", "Session expired. Please run /login to sign in again.", "Failed to
-/// authenticate: OAuth session expired and could not be refreshed", "Please run /login · API Error: 401 …".
+/// authenticate: OAuth session expired and could not be refreshed", "Please run /login · API Error: 401 …"; its CLI
+/// 2.1.332: "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` …".
 #[inline(never)]
 fn claude_login_error(text: &str) -> bool {
-    ["Please run /login", "run /login to sign in", "Not logged in", "OAuth session expired", "OAuth token revoked", "OAuth token has expired"].iter().any(|p| text.contains(p))
+    ["Please run /login", "run /login to sign in", "Not logged in", "OAuth session expired", "OAuth token revoked", "OAuth token has expired", "login reached its time limit",
+        "Run `claude auth login`"].iter().any(|p| text.contains(p))
 }
 
 /// A failed turn's reason in a line: known provider refusals in plain words, anything else cut to its start.
@@ -3546,6 +3548,7 @@ mod tests {
         assert_eq!(kinds, ["prompt", "notice", "done"]);
         assert!(matches!(&s.blocks[1], Block::Notice { text, error: true, .. } if text == CLAUDE_NOT_SIGNED_IN));
         assert!(claude_login_error("Login expired · Please run /login") && claude_login_error("Failed to authenticate: OAuth session expired and could not be refreshed"));
+        assert!(claude_login_error("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"));
         // a gateway on the own loop saying the same words is not claude: no claude advice
         let mut own = Session::new("", "high");
         own.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);

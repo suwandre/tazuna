@@ -589,6 +589,20 @@ pub struct Checkpoint {
     pub epoch: u64,
     /// The earlier conversation's summary that went in front of it (recap.rs): a retry or an edit sends it again.
     pub recap: Option<crate::recap::Recap>,
+    /// Sent into a session that already had a history: `before` None then means a reply this window does not know (a
+    /// reopened conversation), not the start of the conversation.
+    pub continued: bool,
+}
+
+/// Where the next process resumes after a retry or an edit (`back_before`, then `resume_before`).
+#[derive(Debug, PartialEq)]
+enum Back {
+    /// A fresh session: back before the conversation's first message, or before a switch's.
+    Fresh,
+    /// At this reply (claude) or before this message (the own loop), in a fork.
+    At(String),
+    /// The session as it is, the failed try still in it: its last reply is unknown, and all of it beats none of it.
+    Whole,
 }
 
 /// A random version-4 UUID (claude takes the message ids it is given, and they must be UUIDs).
@@ -755,8 +769,8 @@ pub struct Live {
     types_last: Option<(Option<std::collections::BTreeMap<String, String>>, crate::runlog::SharedBaseline)>,
     /// The uuid of claude's latest top-level reply.
     last_assistant: Option<String>,
-    /// A conversation rewind waiting for the file rewind's answer: where to resume (None inside: start fresh).
-    pending_resume: Option<Option<String>>,
+    /// A conversation rewind waiting for the file rewind's answer: where to resume.
+    pending_resume: Option<Back>,
     /// The next spawn resumes the session at this message, in a fork: claude's reply (`--resume-session-at`), or the own
     /// loop's typed message it goes back to before (`--resume-before`).
     resume_at: Option<String>,
@@ -1095,6 +1109,13 @@ impl Live {
         if e["type"] == "harness_dirs" {
             self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
         }
+        // the reply a retry or an edit of the first message from here goes back to, as `poll` keeps it; the resumed
+        // session's own, not an earlier one's it continues
+        if e["type"] == "assistant" && e["parent_tool_use_id"].is_null() && self.session_id.is_some() && e["session_id"].as_str() == self.session_id.as_deref()
+            && let Some(u) = e["uuid"].as_str()
+        {
+            self.last_assistant = Some(u.to_string());
+        }
         if self.profile == Profile::Chat {
             self.heard(e);
         } else {
@@ -1328,7 +1349,8 @@ impl Live {
         // begins in its saved history); a handed-over turn is in a conversation of its own, not one to go back in
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
-            self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone() });
+            self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone(),
+                continued: self.session_id.is_some() });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let content = match user_content(text, &self.cwd) {
@@ -1635,7 +1657,9 @@ impl Live {
             Some(id) => format!("── resumed session {} ──", id.chars().take(8).collect::<String>()),
             None => "── new conversation ──".to_string(),
         };
-        self.session_id = None;
+        // the conversation left behind's last reply too: a retry of the next one's first message went back to it (a resumed
+        // one gets its own back from its recordings, `heard_before`)
+        (self.session_id, self.last_assistant) = (None, None);
         if let Some(id) = resume {
             self.resume(&id);
         }
@@ -1876,20 +1900,28 @@ impl Live {
     /// session's: claude at the reply before it, the own loop's history cut before it, in a fork. One from before a switch to
     /// a model that could not take the history: that history is not this session's, so a fresh session, the conversation
     /// before it carried as text (a Claude reply's id went to the own loop as `--resume-before`, review 12). Either way the
-    /// next session continues this one.
+    /// next session continues this one. A reopened conversation whose recordings lack the reply before it: the session as
+    /// it is, said on screen, since a fresh one would lose the conversation to the model.
     #[inline(never)]
     fn back_before(&mut self, cp: &Checkpoint) {
         let fresh = cp.epoch != self.switches;
-        self.pending_resume = Some(match (fresh, self.provider.is_some()) {
-            (true, _) => None,
-            (false, true) => Some(cp.uuid.clone()),
-            (false, false) => cp.before.clone(),
-        });
+        let back = match (fresh, self.provider.is_some(), &cp.before) {
+            (true, _, _) => Back::Fresh,
+            (false, true, _) => Back::At(cp.uuid.clone()),
+            (false, false, Some(at)) => Back::At(at.clone()),
+            (false, false, None) if cp.continued => Back::Whole,
+            (false, false, None) => Back::Fresh,
+        };
+        let whole = back == Back::Whole;
+        self.pending_resume = Some(back);
         // back before a switch's first message: the next one carries the conversation before it again
         let upto = self.conv.iter().rposition(|c| c.0 == cp.text).unwrap_or(self.conv.len());
         self.carry = if fresh { carried(&self.conv[..upto]) } else { cp.carry.clone() };
         self.recap = cp.recap.clone();
-        if let Some(id) = self.session_id.clone() {
+        if whole {
+            let n = self.record(json!({"type": "harness_info", "text": "this conversation's recordings lack the reply before that message: Claude goes on with all of it, the earlier try included"}));
+            self.outbox.push(n);
+        } else if let Some(id) = self.session_id.clone() {
             self.continue_from(id);
         }
     }
@@ -1912,8 +1944,8 @@ impl Live {
         self.earlier = ids.to_vec();
     }
 
-    /// Ends the process so the next message resumes the conversation at the reply `pending_resume` names (or starts a
-    /// fresh one when the rewind went back before the first message).
+    /// Ends the process so the next message resumes the conversation where `pending_resume` says: at a reply, fresh, or
+    /// the whole session again.
     fn resume_before(&mut self) {
         let Some(before) = self.pending_resume.take() else { return };
         if let Some(mut c) = self.child.take() {
@@ -1923,13 +1955,14 @@ impl Live {
         self.stdin = None;
         self.generation += 1;
         match before {
-            Some(at) => {
+            Back::At(at) => {
                 // the reply it resumes at is the last one again: a message sent next goes back there (a second retry, an
-                // edit of it); None started the next session fresh (review 12)
+                // edit of it); Fresh started the next session with nothing (review 12)
                 self.last_assistant = self.provider.is_none().then(|| at.clone());
                 self.resume_at = Some(at);
             }
-            None => (self.session_id, self.last_assistant, self.mapped) = (None, None, false),
+            Back::Fresh => (self.session_id, self.last_assistant, self.mapped) = (None, None, false),
+            Back::Whole => {} // the next spawn resumes `session_id` as it is
         }
     }
 
@@ -4810,6 +4843,78 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A reopened conversation (`/resume`, the window's list): its recordings give the reply its first message from here
+    /// follows, so a retry of that message resumes there (it started a session with nothing in it).
+    #[cfg(unix)]
+    #[test]
+    fn a_reopened_conversations_first_message_retries_from_its_last_recorded_reply() {
+        let (mut live, dir) = stub::live("retry-reopened");
+        live.resume("c-1");
+        for e in [
+            json!({"type": "harness_user", "text": "what is a haiku?"}),
+            json!({"type": "assistant", "session_id": "c-1", "parent_tool_use_id": null, "uuid": "u-1", "message": {"content": [{"type": "text", "text": "A poem."}]}}),
+            // a subagent's reply, and one of the session it continues: neither is where it goes back to
+            json!({"type": "assistant", "session_id": "c-1", "parent_tool_use_id": "toolu-1", "uuid": "sub-1", "message": {"content": []}}),
+            json!({"type": "assistant", "session_id": "c-0", "parent_tool_use_id": null, "uuid": "u-0", "message": {"content": []}}),
+            json!({"type": "result", "subtype": "success", "result": "A poem.", "tazuna_prompt": "what is a haiku?"}),
+        ] {
+            live.heard_before(&e);
+        }
+        live.send_typed("and a limerick?").unwrap();
+        assert_eq!(stub::flag(&stub::started(&dir), "--resume").as_deref(), Some("c-1"));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "Failed to authenticate", "total_cost_usd": 0}));
+        live.poll();
+        live.retry("and a limerick?").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-1"), Some("u-1")));
+        assert!(a.contains(&"--fork-session".to_string()) && live.continues.as_deref() == Some("c-1"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A reopened conversation whose recordings lack the reply before its first message from here: a retry or an edit of
+    /// that message resumes the whole session and says so. A new conversation's first message still starts afresh, never
+    /// at the reply of the conversation before it.
+    #[cfg(unix)]
+    #[test]
+    fn without_its_last_reply_a_reopened_conversation_goes_on_whole() {
+        let (mut live, dir) = stub::live("retry-whole");
+        live.resume("c-1");
+        for e in [json!({"type": "harness_user", "text": "what is a haiku?"}), json!({"type": "result", "subtype": "success", "result": "A poem.", "tazuna_prompt": "what is a haiku?"})] {
+            live.heard_before(&e);
+        }
+        let failed = json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0});
+        let whole = |a: &[String]| stub::flag(a, "--resume").as_deref() == Some("c-1") && !a.iter().any(|x| x == "--resume-session-at" || x == "--fork-session");
+        live.send_typed("and a limerick?").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, failed.clone());
+        live.poll();
+        live.retry("and a limerick?").unwrap();
+        let a = stub::started(&dir);
+        assert!(whole(&a) && live.continues.is_none(), "{a:?}");
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_info" && e["text"].as_str().is_some_and(|t| t.contains("the earlier try included"))));
+        // an edit of it: the same
+        stub::feed(&live, failed.clone());
+        live.poll();
+        live.rewind(0, false, true).unwrap();
+        live.send_typed("and a sonnet?").unwrap();
+        let a = stub::started(&dir);
+        assert!(whole(&a), "{a:?}");
+        stub::feed(&live, json!({"type": "assistant", "session_id": "c-1", "parent_tool_use_id": null, "uuid": "u-2", "message": {"content": [{"type": "text", "text": "Fourteen lines."}]}}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "result": "Fourteen lines.", "total_cost_usd": 0.01}));
+        live.poll();
+        // /new after a reply: the new conversation's first message has nothing before it
+        live.restart(None).unwrap();
+        live.send_typed("hello").unwrap();
+        assert!(stub::flag(&stub::started(&dir), "--resume").is_none());
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "n-1", "model": "claude-opus-5-5"}));
+        stub::feed(&live, failed);
+        live.poll();
+        live.retry("hello").unwrap();
+        let a = stub::started(&dir);
+        assert!(stub::flag(&a, "--resume").is_none() && stub::flag(&a, "--resume-session-at").is_none(), "{a:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// An earlier conversation picked for a message (recap.rs): its summary goes in front of that message only, its card
     /// comes after the message, and a retry of the message sends it again.
     #[cfg(unix)]
@@ -4849,7 +4954,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -4858,12 +4963,12 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();
         live.back_before(&cp);
-        assert_eq!(live.pending_resume, Some(None));
+        assert_eq!(live.pending_resume, Some(Back::Fresh));
         live.resume_before();
         assert!(live.resume_at.is_none() && live.session_id.is_none() && !live.mapped);
         std::fs::remove_dir_all(&dir).ok();
