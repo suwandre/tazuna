@@ -8025,7 +8025,9 @@ mod tests {
         (ed.anchor, ed.cursor) = (Some(7), 7);
         let (note, own) = super::composer_released(&mut ed, read, |_: &str| panic!("a click copies nothing"));
         assert!(note.is_none() && own.is_none() && ed.anchor.is_none() && ed.cursor == 7);
-        assert!(super::keys_rows().iter().any(|(r, _)| r.contains("ctrl-z or cmd-z") && r.contains("redo")), "/keys says it");
+        // cmd-z only where there is a cmd key (keys_rows): Windows' release build runs this test
+        let undo = if cfg!(target_os = "macos") { "ctrl-z or cmd-z" } else { "ctrl-z" };
+        assert!(super::keys_rows().iter().any(|(r, _)| r.contains(undo) && r.contains("redo")), "/keys says it");
     }
 
     #[test]
