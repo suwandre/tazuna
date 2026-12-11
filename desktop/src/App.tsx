@@ -100,6 +100,9 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
   /** creator mode: this conversation builds ("new") or changes ("edit") a panel in its folder */
   creator?: "new" | "edit" };
 const busyView = (v: View | null) => !!v && !["Ready", "Done"].includes(v.activity);
+/** Whether closing its core would end work: a reply, or subagents and commands a finished turn left running in the
+ * background (they died with it when a conversation was closed as idle). */
+const keepsWorking = (v: View | null) => busyView(v) || !!v?.tasks?.some((t) => t.running) || !!v?.subagents?.some((s) => s.status === "running");
 // idle open conversations kept running (each holds a claude process): more close, oldest first; they stay resumable
 const KEEP_OPEN = 4;
 
@@ -234,7 +237,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   useEffect(() => { for (const t of Object.values(live.current)) keepQueue(t.tid, t.view); }, [held]);
   /** Too many idle conversations open: the oldest idle ones close (not the one on screen, nothing working or asking). */
   const trim = (keep: string) => {
-    const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !busyView(t.view) && !t.view?.asking).sort((a, b) => b.used - a.used);
+    const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !keepsWorking(t.view) && !t.view?.asking).sort((a, b) => b.used - a.used);
     for (const t of idle.slice(KEEP_OPEN - 1)) close(t.tid);
   };
   const close = (tid: string) => {
@@ -294,7 +297,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: null, error: null, used: Date.now(), creator: opts.creator, resume } }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
-    if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && (!was.view || (["Ready", "Done"].includes(was.view.activity) && !was.view.asking))) close(was.tid);
+    if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
     core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume); opts.then?.(tid); })
