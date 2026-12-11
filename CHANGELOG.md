@@ -16,6 +16,13 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.5 (2026-12-11): the terminal release again (Windows test fix)
+
+0.4.3 and 0.4.4 stayed in draft: the Windows build's test of the `/keys` undo row still expected "ctrl-z or cmd-z",
+which only macOS shows since design review 25. The test now expects each system's own wording. This release carries
+everything in 0.4.3 and 0.4.4 below to `tazuna update`. The desktop app stays at 0.4.4, which carries the same core.
+Nothing changes in what runs, what is spent, or what is sent.
+
 ## 0.4.4 (2026-12-11): a retry or edit after reopening a conversation keeps its history
 
 The desktop app 0.4.4 carries this core.
