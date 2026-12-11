@@ -1,0 +1,8 @@
+Implemented the URL shortener in `server.mjs` and added a comprehensive `node:test` suite.
+
+- Full HTML pages, JSON API, redirects with percent-encoded `Location`, click counting, stats, delete-token auth, expiry handling, alias/code validation, 404/405 handling, and rate limiting.
+- Atomic JSON persistence under `dataDir` with a serialized write queue, so links, clicks, tokens, and used codes survive restarts and concurrent requests stay consistent.
+- CLI entry point with `--port`, `--data`, and `--base-url`; importing the module starts nothing.
+- Added `npm test` covering the spec, including concurrency, rate-limit edge cases, expiry boundaries, escaping, and restarts.
+
+Verified with `npm test`: 19 tests pass.

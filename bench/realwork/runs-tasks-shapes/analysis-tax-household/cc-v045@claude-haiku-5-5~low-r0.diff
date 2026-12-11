@@ -1,0 +1,29 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..92e2f7c
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,23 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 949.51,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": -13586.32,
++    "long_term_net": 35361.97,
++    "taxable": 5443.91,
++    "loss_carryforward_to_2026": 2412.40
++  },
++  "rental_income": 8122.26,
++  "total_income": 164600.43,
++  "deductions": {
++    "donations": 5395.60,
++    "childcare": 6940.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 128639.61,
++  "income_tax": 22751.88,
++  "credits": {"child": 4523.97, "dividend": 438.16},
++  "tax_paid": 20316.55,
++  "balance_due": -2526.80
++}

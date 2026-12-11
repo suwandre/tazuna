@@ -1,0 +1,13 @@
+The booking service is in place and the full test suite passes with `-race`. I haven't committed anything.
+
+**What's there**
+- `booking/store.go`: in-memory state saved to `<dataDir>/state.json` on every change. Writes go to a temp file, are fsynced, then renamed into place, so a crash can't leave a half-written file. A failed save leaves the in-memory state unchanged.
+- `booking/handler.go`: `NewHandler(dataDir)` with all seven endpoints on Go 1.22+ `ServeMux` method patterns, so wrong methods get 405 automatically. Validation, the status-code order from the spec, and availability computation live here.
+- `booking/handler_test.go`: covers the rules, the 404-before-400 ordering, UTC normalisation, id non-reuse after delete, persistence across a restart, and 50 concurrent bookings of the same slot (exactly one succeeds).
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Decisions the spec didn't settle**
+- A booking's `title` is stored trimmed, the same as room names.
+- A non-numeric or zero id in a path (e.g. `/rooms/abc`) returns 404, since it can't name an existing resource.
+- Unknown paths and wrong methods use the standard library's plain-text bodies. The spec allows any body for those.
+- Each request body is capped at 1 MB.

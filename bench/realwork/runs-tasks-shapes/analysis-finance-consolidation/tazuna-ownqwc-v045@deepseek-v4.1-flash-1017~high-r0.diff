@@ -1,0 +1,289 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..544cc46
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,19 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {
++    "marketing": 4138147.30,
++    "rnd": 6072650.41,
++    "g_and_a": 4317033.21
++  },
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.40,
++  "top_customers": [
++    "C-5283",
++    "C-6732",
++    "C-1478"
++  ],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/solve.py b/solve.py
+new file mode 100644
+index 0000000..6baf3d8
+--- /dev/null
++++ b/solve.py
+@@ -0,0 +1,257 @@
++#!/usr/bin/env python3
++"""Build the FY2025 consolidated board-pack figures from the subsidiary exports.
++
++Rules implemented exactly as in README.md:
++  1. convert each entry at the average rate of its own entry month;
++  2. drop a reversing entry and the entry it names (both, whatever their dates);
++  3. drop entries whose counterparty is one of our own subsidiary codes;
++  4. revenue = signed revenue accounts - signed contra_revenue accounts;
++  5. COGS / opex from their account types (opex split by category); `other` ignored;
++  6. round only the final figures (money to cents, percentages to 2 decimals).
++
++Transactions are compared in `Decimal` so intermediate values stay exact.
++"""
++
++import csv
++import json
++from collections import defaultdict
++from datetime import datetime
++from decimal import Decimal, ROUND_HALF_UP
++
++DATA = "data"
++
++
++def load_subsidiaries():
++    with open(f"{DATA}/subsidiaries.csv", newline="", encoding="utf-8") as f:
++        return list(csv.DictReader(f))
++
++
++def load_accounts():
++    with open(f"{DATA}/accounts.csv", newline="", encoding="utf-8") as f:
++        return {row["account"]: row for row in csv.DictReader(f)}
++
++
++def load_fx():
++    with open(f"{DATA}/fx_monthly.csv", newline="", encoding="utf-8") as f:
++        return {
++            (row["month"], row["currency"]): Decimal(row["usd_per_unit"])
++            for row in csv.DictReader(f)
++        }
++
++
++def parse_date(value, code):
++    fmt = {"US01": "%m/%d/%Y", "DE01": "%d.%m.%Y"}.get(code, "%Y-%m-%d")
++    return datetime.strptime(value.strip(), fmt).date()
++
++
++def parse_amount(value, code):
++    value = value.strip()
++    if code == "DE01":  # German export: 1.234,56
++        return Decimal(value.replace(".", "").replace(",", "."))
++    return Decimal(value)
++
++
++def load_entries(subsidiaries):
++    """Return one dict per unique entry id.
++
++    The DE export repeats some lines; an entry id is one entry however often
++    it appears, so rows are deduplicated on the id (repeated lines are
++    identical in this export).
++    """
++    entries = []
++    for sub in subsidiaries:
++        code = sub["code"]
++        delim = ";" if code == "DE01" else ","
++        cols = (
++            {
++                "id": "Buchungs-ID",
++                "date": "Datum",
++                "account": "Konto",
++                "amount": "Betrag",
++                "counterparty": "Gegenpartei",
++                "reverses": "Storno-von",
++            }
++            if code == "DE01"
++            else {
++                "id": "entry_id",
++                "date": "date",
++                "account": "account",
++                "amount": "amount_jpy" if code == "JP01" else "amount",
++                "counterparty": "counterparty",
++                "reverses": "reverses",
++            }
++        )
++        with open(f"{DATA}/{sub['export_file']}", newline="", encoding="utf-8") as f:
++            rows = list(csv.DictReader(f, delimiter=delim))
++
++        seen = set()
++        for row in rows:
++            entry_id = row[cols["id"]].strip()
++            if entry_id in seen:
++                continue
++            seen.add(entry_id)
++            entries.append(
++                {
++                    "id": entry_id,
++                    "date": parse_date(row[cols["date"]], code),
++                    "account": row[cols["account"]].strip(),
++                    "amount": parse_amount(row[cols["amount"]], code),
++                    "counterparty": row[cols["counterparty"]].strip(),
++                    "reverses": row[cols["reverses"]].strip(),
++                    "subsidiary": code,
++                }
++            )
++    return entries
++
++
++def round_money(value):
++    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
++
++
++def round_pct(value):
++    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
++
++
++def main():
++    subsidiaries = load_subsidiaries()
++    accounts = load_accounts()
++    fx = load_fx()
++    subsidiary_codes = {s["code"] for s in subsidiaries}
++    subsidiary_currency = {s["code"]: s["currency"] for s in subsidiaries}
++
++    entries = load_entries(subsidiaries)
++
++    # Rule 2: every reversing entry, plus every entry it names.
++    reversing_ids = {e["id"] for e in entries if e["reverses"]}
++    reversed_ids = {e["reverses"] for e in entries if e["reverses"]}
++    excluded_by_reversal = reversing_ids | reversed_ids
++
++    def to_usd(entry):
++        month = entry["date"].strftime("%Y-%m")
++        rate = fx[(month, subsidiary_currency[entry["subsidiary"]])]
++        return entry["amount"] * rate
++
++    def in_fy2025(entry):
++        return entry["date"].year == 2025
++
++    def is_intercompany(entry):
++        return entry["counterparty"] in subsidiary_codes
++
++    def revenue_of(rows):
++        total = Decimal(0)
++        for entry in rows:
++            account_type = accounts[entry["account"]]["type"]
++            if account_type == "revenue":
++                total += to_usd(entry)
++            elif account_type == "contra_revenue":
++                total -= to_usd(entry)
++        return total
++
++    # Apply rule 2 (all dates), then the FY2025 window, then rule 3.
++    fy_kept = [e for e in entries if e["id"] not in excluded_by_reversal and in_fy2025(e)]
++    external = [e for e in fy_kept if not is_intercompany(e)]
++    intercompany = [e for e in fy_kept if is_intercompany(e)]
++
++    revenue = revenue_of(external)
++    cogs = sum(
++        (to_usd(e) for e in external if accounts[e["account"]]["type"] == "cogs"),
++        Decimal(0),
++    )
++
++    opex_by_category = defaultdict(lambda: Decimal(0))
++    for entry in external:
++        account = accounts[entry["account"]]
++        if account["type"] == "opex":
++            opex_by_category[account["category"]] += to_usd(entry)
++    opex_total = sum(opex_by_category.values(), Decimal(0))
++
++    gross_margin_pct = (revenue - cogs) / revenue * Decimal(100)
++    operating_income = revenue - cogs - opex_total
++    intercompany_revenue_eliminated = revenue_of(intercompany)
++
++    # Revenue per external counterparty, same basis as rule 4.
++    revenue_by_counterparty = defaultdict(lambda: Decimal(0))
++    for entry in external:
++        account_type = accounts[entry["account"]]["type"]
++        if account_type == "revenue":
++            revenue_by_counterparty[entry["counterparty"]] += to_usd(entry)
++        elif account_type == "contra_revenue":
++            revenue_by_counterparty[entry["counterparty"]] -= to_usd(entry)
++    top_customers = [
++        cp
++        for cp, _ in sorted(
++            revenue_by_counterparty.items(), key=lambda item: (-item[1], item[0])
++        )[:3]
++    ]
++
++    def quarter_revenue(start_month, end_month):
++        return revenue_of(
++            [
++                e
++                for e in external
++                if start_month <= e["date"].month <= end_month
++                and e["date"].year == 2025
++            ]
++        )
++
++    q3_revenue = quarter_revenue(7, 9)
++    q4_revenue = quarter_revenue(10, 12)
++    q4_vs_q3_growth_pct = (q4_revenue / q3_revenue - Decimal(1)) * Decimal(100)
++
++    answers = {
++        "revenue_usd": float(round_money(revenue)),
++        "cogs_usd": float(round_money(cogs)),
++        "gross_margin_pct": float(round_pct(gross_margin_pct)),
++        "opex_usd": {
++            "marketing": float(round_money(opex_by_category["marketing"])),
++            "rnd": float(round_money(opex_by_category["rnd"])),
++            "g_and_a": float(round_money(opex_by_category["g_and_a"])),
++        },
++        "operating_income_usd": float(round_money(operating_income)),
++        "intercompany_revenue_eliminated_usd": float(
++            round_money(intercompany_revenue_eliminated)
++        ),
++        "top_customers": top_customers,
++        "q4_vs_q3_revenue_growth_pct": float(round_pct(q4_vs_q3_growth_pct)),
++        "reversal_entries_excluded": len(excluded_by_reversal),
++    }
++
++    with open("answers.json", "w", encoding="utf-8") as f:
++        f.write(dumps_answers(answers))
++        f.write("\n")
++
++    return answers
++
++
++def dumps_answers(answers):
++    """Serialise the fixed answer schema, keeping money at two decimals."""
++    def money(value):
++        return f"{value:.2f}"
++
++    top = ",\n".join(f'    "{cp}"' for cp in answers["top_customers"])
++    opex = answers["opex_usd"]
++    return (
++        "{\n"
++        f'  "revenue_usd": {money(answers["revenue_usd"])},\n'
++        f'  "cogs_usd": {money(answers["cogs_usd"])},\n'
++        f'  "gross_margin_pct": {money(answers["gross_margin_pct"])},\n'
++        '  "opex_usd": {\n'
++        f'    "marketing": {money(opex["marketing"])},\n'
++        f'    "rnd": {money(opex["rnd"])},\n'
++        f'    "g_and_a": {money(opex["g_and_a"])}\n'
++        "  },\n"
++        f'  "operating_income_usd": {money(answers["operating_income_usd"])},\n'
++        "  \"intercompany_revenue_eliminated_usd\": "
++        f'{money(answers["intercompany_revenue_eliminated_usd"])},\n'
++        '  "top_customers": [\n'
++        f"{top}\n"
++        "  ],\n"
++        f'  "q4_vs_q3_revenue_growth_pct": '
++        f'{money(answers["q4_vs_q3_revenue_growth_pct"])},\n'
++        f'  "reversal_entries_excluded": {answers["reversal_entries_excluded"]}\n'
++        "}"
++    )
++
++
++if __name__ == "__main__":
++    print(json.dumps(main(), indent=2))
+\ No newline at end of file

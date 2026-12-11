@@ -1,0 +1,18 @@
+I built Shorty to the spec, using only Node's standard library. All 18 tests pass with `npm test`, and I also ran the CLI as a real process.
+
+**What's there**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`, which returns a `node:http` Server without listening. Running it directly takes `--port`, `--data` and `--base-url`.
+- `lib/validate.mjs`: URL, alias, and RFC 3339 expiry rules. Expiry checks reject impossible dates and enforce the future and 365-day limits.
+- `lib/store.mjs`: keeps every link in memory, including deleted ones as tombstones so codes are never reused. Delete tokens are stored as SHA-256 hashes. Each change is written to `dataDir/links.json` through a temp file and fsync, then rename, before the response is sent. Writes are serialised.
+- `lib/limiter.mjs`: a sliding 10-per-60-seconds limit per client IP, with `Retry-After`.
+- `lib/pages.mjs`: the HTML pages, with all user values escaped.
+- `test/shorty.test.mjs`: covers creation, aliases, expiry, deletion, rate limiting, check order, forms, routing and 405s, restart persistence, and 50 concurrent clicks.
+
+**Decisions the spec left open**
+- Stored URLs are checked for lone surrogates, since those can't be percent-encoded for the `Location` header.
+- `HEAD` is not supported. The spec lists only the methods it names, so `HEAD` gets a 405.
+- The rate limit is checked again after the body is read, so concurrent requests can't exceed 10.
+- The client IP is the socket address. If the server sits behind a proxy, every client shares one limit.
+
+**Known gap**
+- If a disk write fails, the in-memory change stays and the client gets a 500. A later successful write would then persist that change. Fixing this needs rollback logic, which I didn't add.

@@ -1,0 +1,17 @@
+I've written `answers.json` in the memo's format with all twelve questions answered for 2025.
+
+The memo's traps are handled as follows:
+- **ST03:** rows before 2025-04-15T09:00Z are Fahrenheit and are converted to Celsius. `-9999` stays missing.
+- **Duplicates:** the first row per timestamp in each file is kept and the rest are dropped; 235 rows dropped in total.
+- **Local time:** each station's fixed offset is applied before selecting 2025 hours, so the year edges come out right.
+- **Units:** the jsonl precipitation is divided by 10 (tenths of a millimetre to mm).
+
+Headline results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04, 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235.
+
+ST04's annual mean of 22.44 °C is high for a 12 m coastal station with no frost days. I checked its monthly profile and the temperatures look consistent throughout the year, so I've reported it as the data gives it. It is worth a sanity check with the data desk before publication.
+
+I did not write a test file, as the task was a one-off calculation. The script lives in a temporary directory outside the repository, and the only new file in the repo is `answers.json`.

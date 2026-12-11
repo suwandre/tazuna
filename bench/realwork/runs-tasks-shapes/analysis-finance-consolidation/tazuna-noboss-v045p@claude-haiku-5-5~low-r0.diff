@@ -1,0 +1,153 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..a9fd552
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,11 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {"marketing": 4138147.3, "rnd": 6072650.41, "g_and_a": 4317033.21},
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.4,
++  "top_customers": ["C-5283", "C-6732", "C-1478"],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/scripts/consolidate.py b/scripts/consolidate.py
+new file mode 100644
+index 0000000..3e9dc2f
+--- /dev/null
++++ b/scripts/consolidate.py
+@@ -0,0 +1,130 @@
++"""FY2025 consolidation per README.md rules. Usage: python3 -I scripts/consolidate.py [data_dir]"""
++import csv
++import json
++import sys
++from collections import defaultdict
++from datetime import date
++from pathlib import Path
++
++DATA = Path(sys.argv[1] if len(sys.argv) > 1 else "data")
++SUBS = {"US01", "DE01", "JP01"}
++
++
++def read_csv(path, delimiter=","):
++    with open(path, newline="", encoding="utf-8-sig") as f:
++        return list(csv.DictReader(f, delimiter=delimiter))
++
++
++def parse_de_amount(s):
++    return float(s.replace(".", "").replace(",", "."))
++
++
++def parse_date(s, fmt):
++    if fmt == "us":
++        m, d, y = s.split("/")
++    elif fmt == "de":
++        d, m, y = s.split(".")
++    else:
++        y, m, d = s.split("-")
++    return date(int(y), int(m), int(d))
++
++
++# Load all entries in a common shape.
++entries = []  # dicts: id, src, date, account, amount_local, cur, cp, reverses
++subs = {r["code"]: r for r in read_csv(DATA / "subsidiaries.csv")}
++for code, r in subs.items():
++    if code == "US01":
++        for row in read_csv(DATA / r["export_file"]):
++            entries.append(dict(id=row["entry_id"], src=code, date=parse_date(row["date"], "us"),
++                                account=int(row["account"]), amt=float(row["amount"]), cur=r["currency"],
++                                cp=row["counterparty"].strip(), rev=row["reverses"].strip()))
++    elif code == "DE01":
++        seen = set()
++        for row in read_csv(DATA / r["export_file"], ";"):
++            if row["Buchungs-ID"] in seen:
++                continue  # repeated export line: same entry id
++            seen.add(row["Buchungs-ID"])
++            entries.append(dict(id=row["Buchungs-ID"], src=code, date=parse_date(row["Datum"], "de"),
++                                account=int(row["Konto"]), amt=parse_de_amount(row["Betrag"]), cur=r["currency"],
++                                cp=row["Gegenpartei"].strip(), rev=row["Storno-von"].strip()))
++    elif code == "JP01":
++        for row in read_csv(DATA / r["export_file"]):
++            entries.append(dict(id=row["entry_id"], src=code, date=parse_date(row["date"], "iso"),
++                                account=int(row["account"]), amt=float(row["amount_jpy"]), cur=r["currency"],
++                                cp=row["counterparty"].strip(), rev=row["reverses"].strip()))
++
++accounts = {int(r["account"]): r for r in read_csv(DATA / "accounts.csv")}
++fx = {(r["month"], r["currency"]): float(r["usd_per_unit"]) for r in read_csv(DATA / "fx_monthly.csv")}
++
++ids = {e["id"] for e in entries}
++assert len(ids) == len(entries), "duplicate entry ids remain"
++unknown_acc = {e["account"] for e in entries} - set(accounts)
++assert not unknown_acc, f"accounts missing from chart: {unknown_acc}"
++
++# Rule 2: reversals. Both the reversing entry and the entry it names are excluded.
++by_id = {e["id"]: e for e in entries}
++reversing = [e for e in entries if e["rev"]]
++missing_targets = [e["rev"] for e in reversing if e["rev"] not in by_id]
++excluded = set()
++for e in reversing:
++    excluded.add(e["id"])
++    if e["rev"] in by_id:
++        excluded.add(e["rev"])
++print("reversing entries:", len(reversing), "missing targets:", len(missing_targets))
++print("entries excluded by rule 2 (distinct):", len(excluded))
++
++for e in entries:
++    e["usd"] = e["amt"] * fx[(e["date"].strftime("%Y-%m"), e["cur"])]
++    e["intercompany"] = e["cp"] in SUBS
++    e["excl"] = e["id"] in excluded
++
++fy = [e for e in entries if e["date"].year == 2025 and not e["excl"]]
++ext = [e for e in fy if not e["intercompany"]]
++ic = [e for e in fy if e["intercompany"]]
++
++
++def net_revenue(es):
++    return sum(e["usd"] for e in es if accounts[e["account"]]["type"] == "revenue") - \
++        sum(e["usd"] for e in es if accounts[e["account"]]["type"] == "contra_revenue")
++
++
++def sum_type(es, t):
++    return sum(e["usd"] for e in es if accounts[e["account"]]["type"] == t)
++
++
++revenue = net_revenue(ext)
++cogs = sum_type(ext, "cogs")
++opex = {c: sum(e["usd"] for e in ext if accounts[e["account"]]["type"] == "opex"
++               and accounts[e["account"]]["category"] == c) for c in ["marketing", "rnd", "g_and_a"]}
++opex_total = sum(opex.values())
++
++# Top external counterparties by net revenue.
++cp_rev = defaultdict(float)
++for e in ext:
++    t = accounts[e["account"]]["type"]
++    if t == "revenue":
++        cp_rev[e["cp"]] += e["usd"]
++    elif t == "contra_revenue":
++        cp_rev[e["cp"]] -= e["usd"]
++top = sorted(cp_rev.items(), key=lambda kv: kv[1], reverse=True)[:3]
++
++def q_rev(months):
++    return net_revenue([e for e in ext if e["date"].month in months])
++
++q4 = q_rev({10, 11, 12})
++q3 = q_rev({7, 8, 9})
++
++result = {
++    "revenue_usd": round(revenue, 2),
++    "cogs_usd": round(cogs, 2),
++    "gross_margin_pct": round((revenue - cogs) / revenue * 100, 2),
++    "opex_usd": {k: round(v, 2) for k, v in opex.items()},
++    "operating_income_usd": round(revenue - cogs - opex_total, 2),
++    "intercompany_revenue_eliminated_usd": round(net_revenue(ic), 2),
++    "top_customers": [k for k, _ in top],
++    "q4_vs_q3_revenue_growth_pct": round((q4 / q3 - 1) * 100, 2),
++    "reversal_entries_excluded": len(excluded),
++}
++print(json.dumps(result, indent=2))
++print("top customer revenue:", top)
++print("Q3, Q4 revenue:", q3, q4)

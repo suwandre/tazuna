@@ -1,0 +1,30 @@
+I wrote the 2025 station summary to `answers.json`, in the memo's format with all twelve keys. I didn't commit it.
+
+The figures come from a script I wrote in `/tmp/rw_scripts/` (outside the data directory). The memo's traps are handled as follows:
+
+- **ST03 Fahrenheit:** rows before 2025-04-15 09:00Z are converted from °F to °C. Missing values stay missing.
+- **ST06 precipitation:** the `prcp` field is divided by 10 to get mm.
+- **ST02 timestamps:** Unix seconds are converted to UTC.
+- **ST04 duplicates:** only the first row per timestamp in each file counts. 235 rows were dropped across all six files, whole files included.
+- **ST05 late backfill:** rows are matched by timestamp, not file position.
+- **Local time:** each station's fixed offset is applied before assigning rows to local 2025 days.
+
+Two readings I had to choose:
+
+- **Duplicate count:** I counted duplicates across every row in each file, including rows outside 2025, to match "whole files".
+- **Tie-breaks:** `coldest_night` and `wettest_day` have no tie rule in the memo. I broke ties by earlier date, then lower station id. The current figures have no ties.
+
+Headline results:
+
+| Station | Complete days | Annual mean °C | Frost days | Heatwaves | Annual precip mm |
+|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 95 | 0 | 484.7 |
+| ST02 | 359 | 14.10 | 69 | 4 | 145.7 |
+| ST03 | 355 | 4.42 | 183 | 1 | 275.5 |
+| ST04 | 358 | 22.44 | 0 | 8 | 540.2 |
+| ST05 | 360 | -0.02 | 246 | 0 | 508.4 |
+| ST06 | 359 | 17.16 | 3 | 3 | 308.7 |
+
+The longest heatwave is ST04, 15 days from 2025-08-14. The coldest complete night is ST03 at -21.83 °C on 2025-01-20. The wettest day is ST04 on 2025-10-06 with 83.5 mm.
+
+I did not check the results against an independent calculation, so a second pass by someone on the data desk would be worthwhile before the annual report goes out.

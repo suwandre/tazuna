@@ -1,0 +1,19 @@
+The URL shortener is built in `server.mjs` and `store.mjs`, using only Node's standard library. The 15 tests I added pass with `npm test`, and the CLI starts and creates a link when run directly.
+
+**What's there**
+- **`server.mjs`** exports `createServer(options)`, which returns a non-listening `http.Server`. It also holds routing, validation, the HTML pages and the JSON API. Run directly, it accepts `--port`, `--data` and `--base-url`.
+- **`store.mjs`** holds the link table, the per-IP rate limiter and persistence. Saves are serialised and written atomically (temp file, then rename) to `dataDir/links.json`. Each response waits for its save, so a restart picks up links, clicks, token hashes and used codes.
+- **`test/shorty.test.mjs`** covers aliases, URL and expiry validation, redirects and clicks, 410 and 404 handling, delete auth, check order (429, 415, 413, 400, 409), rate limiting with `Retry-After`, 405/`Allow`, restart persistence and concurrent clicks. It uses a hand-moved clock.
+- **`package.json`** gains a `test` script. Nothing else changed.
+
+**Decisions the spec left open**
+- Delete tokens are stored as SHA-256 hashes and compared in constant time. The plain token is only ever in the creating response.
+- Deleted links stay in the file as tombstones, so their codes are never reused.
+- `Location` percent-encodes non-ASCII and control characters but leaves ordinary spaces alone.
+- `HEAD` is handled like `GET`.
+- The rate-limit check runs before the body is read, and the limit is re-checked synchronously when the link is committed. That keeps concurrent requests from exceeding 10.
+- The whole link table is rewritten on every change. That is simple and correct, but it will get slow with a very large number of links.
+
+**Not verified**
+- Only the CLI start-and-create path was smoke-tested by hand. I did not test against a real browser or a load test.
+- During the smoke test, a stray background server stayed up on port 18080 because `timeout` isn't installed here. I found it with `lsof` and killed it.

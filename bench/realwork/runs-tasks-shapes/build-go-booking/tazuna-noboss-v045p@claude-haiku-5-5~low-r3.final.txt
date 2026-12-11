@@ -1,0 +1,14 @@
+The booking service is built per SPEC.md. `go vet` is clean and `go test -race ./...` passes, including a 50-goroutine test that confirms only one of several identical concurrent bookings succeeds.
+
+**What's in the repo** (not committed; `git status` shows `booking/` and `cmd/` as new):
+- `booking/handler.go`: `NewHandler(dataDir)` and all endpoints. Routing is hand-written rather than `ServeMux`, so unknown paths and wrong methods also get the JSON error body and the spec's status codes. 405 responses carry an `Allow` header.
+- `booking/store.go`: persistence. All state lives in memory behind a `sync.RWMutex` and is saved to `dataDir/state.json` on every change, via a temp file, fsync and rename. A change only takes effect in memory if the save succeeds. The id counters are stored, so ids are never reused after a delete or restart.
+- `booking/handler_test.go`: covers the rules, check ordering (404, then 400, 422, 409), half-open overlaps, quarter-hour and UTC handling, date filtering across midnight, availability, routing errors, reload persistence, and concurrency.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Judgement calls the spec doesn't settle** (worth a check by the teams depending on it):
+- The booking `title` is stored trimmed, the same as room names. The spec only says it must be non-empty after trimming.
+- Non-numeric or zero ids in paths return 404 rather than 400.
+- Invalid or missing `date` on availability returns 400. An unknown room returns 404 before the date is checked, the same order as for bookings.
+- `HEAD` is served like `GET`.
+- Every write rewrites the whole state file. That's fine for a small service but would need a different store if data grows large.

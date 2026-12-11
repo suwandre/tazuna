@@ -1,0 +1,15 @@
+Shorty is built to the spec in `server.mjs`, with a test suite in `test/server.test.mjs`. It uses only Node built-ins. All 13 tests pass with `npm test`, and a smoke run of `node server.mjs --port … --data … --base-url …` created a link and served the home page.
+
+**What's there**
+- **`server.mjs`**: exports `createServer({ dataDir, now, baseUrl })`, which returns an unstarted `http.Server`. Running it directly parses `--port`, `--data` and `--base-url`. It covers the HTML pages, the JSON API, redirects and clicks, stats, expiry, delete tokens, the rate limiter and 405/404 routing.
+- **Persistence**: the state lives in `dataDir/links.json`. Each change is written to a temp file and renamed into place before its response is sent. Writes are queued so they land in order. Deleted codes are kept so they are never reused.
+- **Concurrency**: validation, alias reservation and click increments are synchronous, so concurrent requests can't collide. Fifty parallel clicks all count.
+- **Tests**: they cover the spec's validation and ordering rules, the 429 `Retry-After` value, 415/413, escaping of user input in pages, 405 `Allow` headers, and a restart with the same folder.
+
+**Choices the spec left open**
+- Delete tokens are stored as SHA-256 hashes, so the plaintext is never on disk.
+- A `HEAD` request gets 405, since the spec lists only GET for the routes.
+- Form submissions that fail with 429, 415 or 413 get an HTML error page with the form, but no values are refilled because nothing was parsed.
+- The redirect `Location` only percent-encodes non-ASCII and control characters, so `https://example.com/a b` keeps its literal space.
+
+I didn't commit anything. The working tree has `package.json` modified (added a `test` script) and `server.mjs` and `test/` as new files.

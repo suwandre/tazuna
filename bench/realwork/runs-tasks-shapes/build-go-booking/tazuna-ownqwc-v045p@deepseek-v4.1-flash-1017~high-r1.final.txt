@@ -1,0 +1,12 @@
+Final check looks good: only the new `booking/` and `cmd/` trees are added, and `go vet ./...` is clean.
+
+## Summary
+
+Built the booking service to SPEC.md:
+
+- **`booking/store.go`** — rooms/bookings plus independent room and booking id counters, persisted as one JSON file (`<dataDir>/state.json`) via temp-file + fsync + rename after every create/delete. Load creates the directory, restores counters (defensively taking `max(id)+1`), and normalizes times to UTC. A mutex spans the overlap check → append → save sequence, so concurrent requests cannot double-book.
+- **`booking/booking.go`** — `NewHandler(dataDir string) (http.Handler, error)` and a segment router: unknown paths → 404, known paths with wrong methods → 405 + `Allow`. Implements all endpoints with strict validation in the spec's order (room 404 before body 400, then 422 capacity, then 409 overlap), UTC-normalized RFC 3339 output, quarter-hour/8-hour rules, half-open overlap, strict `YYYY-MM-DD` parsing, `[]` for empty lists, day-overlap filtering, and 08:00–18:00 UTC availability with merged/clipped intervals. All JSON responses carry `Content-Type: application/json`; 204 has no body.
+- **`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data`.
+- **`booking/booking_test.go`** — covers every endpoint and error case (validation matrix, precedence, duplicate names, midnight/date filtering, availability clipping/merging, delete + id non-reuse, restart persistence, routing/405s, error shape, and a 24-goroutine race proving exactly one overlapping booking wins).
+
+Verified with `go test ./...` (all pass), `go vet ./...`, and `go build ./...`.

@@ -1,0 +1,15 @@
+I wrote the QC figures to `answers.json` in the repo root. The totals reconcile: 23,050 reads in, 20,256 passing and 2,794 discarded.
+
+Three things in `run_notes.md` changed the sample set:
+- **S03 and S04 barcodes are swapped** relative to `samplesheet.csv`. I used the corrected mapping: S03 is `TTAGGCAT` and S04 is `TGACCAGT`.
+- **S08 is withdrawn** and is left out of every answer, including the totals and conditions. Its `GATCAGTC` file is ignored.
+- **S05 spans two lanes** (L001 and L002), and I counted both.
+
+Headline results:
+- **Failing samples:** S03, with 70.44% passing. It is the only sample below the 85% threshold. The 2,000-read minimum is met by every sample.
+- **Run pass rate:** 87.88%.
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded reads:** 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+
+I wrote the calculation as a script at `/private/var/folders/9c/yftw74s95b1gm6rfjtjql9_40000gn/T/run42_qc/qc.py`, outside the data directory. It parses every gzipped and plain FASTQ, applies the protocol steps in order, and fails on malformed records. Nothing was committed.

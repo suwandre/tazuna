@@ -1,0 +1,13 @@
+I implemented the cron library in `src/cron.ts`, following SPEC.md. All 12 tests pass (`npm test`), and the README's example command prints correct weekday 09:00–10:00 runs.
+
+**What changed**
+- **`src/cron.ts`** exports `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` interface. It uses only erasable TypeScript syntax, with no dependencies.
+  - Parsing covers lists, ranges, steps (including `a/n` meaning `a-last/n`), names, the `7` alias for Sunday, and the macros.
+  - Every invalid form in the spec throws `CronError`, including the impossible-date check.
+  - `nextRuns` skips whole months, days, and hours when they don't match, so long gaps such as 200 runs of `0 0 29 2 *` finish in tens of milliseconds.
+  - The day rule is OR when both day fields are restricted and AND when either starts with `*`.
+- **`test/cron.test.ts`** covers parsing, every invalid-expression category, the day rules, leap years (including 2100), the 31st-in-seven-months case, `matches`, and argument validation.
+- **`package.json`** gained a `test` script (`node --test test/`).
+
+**Interpretation to check**
+- The impossible-expression check runs only when the day-of-week field starts with `*`, exactly as the spec words it. For example, `0 0 30 2 5` is accepted because Fridays still fire.

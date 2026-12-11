@@ -1,0 +1,158 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..daedb9a
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,11 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.40,
++  "top_customers": ["C-5283", "C-6732", "C-1478"],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/scripts/consolidate.py b/scripts/consolidate.py
+new file mode 100644
+index 0000000..74a8c02
+--- /dev/null
++++ b/scripts/consolidate.py
+@@ -0,0 +1,135 @@
++import csv
++import json
++import sys
++from collections import defaultdict
++from datetime import datetime
++from decimal import Decimal, ROUND_HALF_UP
++
++DATA = sys.argv[1]
++ICS = {"US01", "DE01", "JP01"}
++
++
++def load(name, delim=","):
++    with open(f"{DATA}/{name}", newline="", encoding="utf-8") as f:
++        return list(csv.DictReader(f, delimiter=delim))
++
++
++accounts = {r["account"]: r for r in load("accounts.csv")}
++subs = load("subsidiaries.csv")
++fx = {(r["month"], r["currency"]): Decimal(r["usd_per_unit"]) for r in load("fx_monthly.csv")}
++currency = {s["code"]: s["currency"] for s in subs}
++
++entries = []  # normalized: id, sub, date, account, amount (local), cp, reverses
++
++
++def parse_de_amount(s):
++    return Decimal(s.replace(".", "").replace(",", "."))
++
++
++for r in load("ledger_us01.csv"):
++    d = datetime.strptime(r["date"], "%m/%d/%Y").date()
++    entries.append(dict(id=r["entry_id"], sub="US01", date=d, account=r["account"],
++                        amount=Decimal(r["amount"]), cp=r["counterparty"], rev=r["reverses"]))
++
++for r in load("ledger_de01.csv", ";"):
++    d = datetime.strptime(r["Datum"], "%d.%m.%Y").date()
++    entries.append(dict(id=r["Buchungs-ID"], sub="DE01", date=d, account=r["Konto"],
++                        amount=parse_de_amount(r["Betrag"]), cp=r["Gegenpartei"], rev=r["Storno-von"]))
++
++for r in load("ledger_jp01.csv"):
++    d = datetime.strptime(r["date"], "%Y-%m-%d").date()
++    entries.append(dict(id=r["entry_id"], sub="JP01", date=d, account=r["account"],
++                        amount=Decimal(r["amount_jpy"]), cp=r["counterparty"], rev=r["reverses"]))
++
++# Dedupe: an entry id is one entry, however often it appears (identical repeats).
++seen = {}
++dups = 0
++for e in entries:
++    key = e["id"]
++    if key in seen:
++        if seen[key] != e:
++            raise SystemExit(f"conflicting duplicate id {key}")
++        dups += 1
++        continue
++    seen[key] = e
++entries = list(seen.values())
++print("duplicate rows dropped:", dups, file=sys.stderr)
++
++# Rule 2: reversals. Reversing entry and reversed entry are both excluded.
++by_id = {e["id"]: e for e in entries}
++reversing = [e for e in entries if e["rev"]]
++excluded_ids = set()
++for e in reversing:
++    excluded_ids.add(e["id"])
++    if e["rev"] in by_id:
++        excluded_ids.add(e["rev"])
++    else:
++        print("reversal target missing:", e["id"], "->", e["rev"], file=sys.stderr)
++reversal_count = len(excluded_ids)
++print("reversing entries:", len(reversing), "excluded ids:", reversal_count, file=sys.stderr)
++
++kept = [e for e in entries if e["id"] not in excluded_ids]
++
++
++def usd(e):
++    c = currency[e["sub"]]
++    rate = fx[(e["date"].strftime("%Y-%m"), c)]
++    return e["amount"] * rate
++
++
++def typ(e):
++    return accounts[e["account"]]["type"]
++
++
++fy = [e for e in kept if e["date"].year == 2025]
++
++ic_entries = [e for e in fy if e["cp"] in ICS and typ(e) in ("revenue", "contra_revenue")]
++ext = [e for e in fy if e["cp"] not in ICS]
++
++def rev_signed(e):
++    t = typ(e)
++    if t == "revenue":
++        return usd(e)
++    if t == "contra_revenue":
++        return -usd(e)
++    return Decimal(0)
++
++revenue = sum((rev_signed(e) for e in ext), Decimal(0))
++cogs = sum((usd(e) for e in ext if typ(e) == "cogs"), Decimal(0))
++opex = defaultdict(Decimal)
++for e in ext:
++    if typ(e) == "opex":
++        opex[accounts[e["account"]]["category"]] += usd(e)
++opex_total = sum(opex.values(), Decimal(0))
++ic_rev = sum((rev_signed(e) for e in fy if e["cp"] in ICS), Decimal(0))
++
++by_cp = defaultdict(Decimal)
++for e in ext:
++    by_cp[e["cp"]] += rev_signed(e)
++top = sorted(by_cp.items(), key=lambda kv: kv[1], reverse=True)[:5]
++print("top counterparties:", [(k, round(v, 2)) for k, v in top], file=sys.stderr)
++
++def q_rev(months):
++    return sum((rev_signed(e) for e in ext if e["date"].year == 2025 and e["date"].month in months), Decimal(0))
++
++q3 = q_rev({7, 8, 9})
++q4 = q_rev({10, 11, 12})
++
++def r2(x):
++    return float(Decimal(x).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++gm = (revenue - cogs) / revenue * 100
++growth = (q4 / q3 - 1) * 100
++
++out = {
++    "revenue_usd": r2(revenue),
++    "cogs_usd": r2(cogs),
++    "gross_margin_pct": r2(gm),
++    "opex_usd": {k: r2(opex[k]) for k in ("marketing", "rnd", "g_and_a")},
++    "operating_income_usd": r2(revenue - cogs - opex_total),
++    "intercompany_revenue_eliminated_usd": r2(ic_rev),
++    "top_customers": [k for k, _ in top[:3]],
++    "q4_vs_q3_revenue_growth_pct": r2(growth),
++    "reversal_entries_excluded": reversal_count,
++}
++print(json.dumps(out, indent=2))

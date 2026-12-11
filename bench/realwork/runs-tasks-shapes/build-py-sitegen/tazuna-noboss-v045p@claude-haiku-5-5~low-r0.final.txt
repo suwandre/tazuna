@@ -1,0 +1,23 @@
+I built `sitegen` as a standard-library Python package. `python3 -m sitegen build example OUT` produces the site, and the 33 unittest tests pass. I haven't committed anything.
+
+**What's in place**
+- `sitegen/markdown.py`: blocks, inline markup, and the plain-text feed summary.
+- `sitegen/template.py`: single-pass `{{ key }}` substitution.
+- `sitegen/site.py`: loads and validates `site.json`, templates, and posts. It collects every problem rather than stopping at the first.
+- `sitegen/build.py`: post, tag, and home pages, the Atom feed, and writing OUT.
+- `sitegen/cli.py` and `__main__.py`: the command line, `error: PATH: MESSAGE` lines on stderr, exit 1 on any error.
+- `tests/test_sitegen.py`: covers the Markdown edge cases, front-matter rules, slug duplicates, ordering, drafts, the feed, static copying, and that an invalid site leaves OUT untouched.
+
+**Decisions where the spec was silent or ambiguous**
+- **Refusing OUT that contains SRC.** Since OUT gets emptied, I added a guard that fails with `error: OUT: must not contain SRC`. This line is not in the spec.
+- **Missing `content/`, `templates/` files, or `site.json`** are reported as errors. A missing `static/` is fine.
+- **Duplicate keys** are an error even when one occurrence is empty, because the spec says "given twice". The empty-means-not-given rule applies to the value used.
+- **Slug duplicates** are checked against every file whose slug has a valid format, drafts included, even if that file has other errors. The message names the first file that claimed the slug.
+- **Error messages other than the slug one** are my wording. Only the `PATH` part and the slug message text are fixed by the spec.
+- **Emphasis** is applied as the spec lists it: `**` first, then `*`, on each plain-text piece after code spans and links are split out.
+
+**Verification**
+- The example builds with exit 0. Its output has the post, tag, home, and feed files, and omits the draft.
+- A deliberate duplicate slug gives exactly `error: content/zz.md: slug "hello" is already used by content/hello.md` with exit 1.
+
+I also added a `.gitignore` for `__pycache__/` and a test command to the README.

@@ -1,0 +1,18 @@
+Done. `answers.json` is in the repo root with the 12 requested sections.
+
+**How the rules were applied**
+- **Local days:** each UTC row was shifted by the station's fixed offset; only rows with local year 2025 were used (8,760 hours per station, including the `+05:30` station's `:30` local hours).
+- **Changelog:** ST03 temperatures before `2025-04-15T09:00Z` were converted F→C `(F−32)×5/9`; `-9999` was treated as missing before conversion. Other changelog entries don't affect these figures.
+- **Duplicates:** first occurrence per timestamp kept in file order, all others dropped entirely — 235 rows (ST02 35, ST04 140, ST05 60).
+- **Formats:** JSONL `prcp` converted from tenths of a mm (missing `-9999` excluded); rows were bucketed by local date regardless of file order (handles ST05's backfill).
+- **Complete days:** ≥18 valid hourly temperatures; all temperature statistics (means, ranges, frost, warmest month, heatwaves, coldest night) use complete days only. Heatwaves are maximal runs of consecutive complete days with daily max ≥30.0 °C, broken by any non-qualifying or incomplete day. Precipitation uses all valid hours, no completeness requirement. Only final values were rounded.
+
+**Highlights**
+- Longest heatwave: ST04, 2025-08-14, 15 days.
+- Coldest night: ST03, 2025-01-20, −21.83 °C.
+- Wettest day: ST04, 2025-10-06, 83.5 mm.
+- Complete days range 355–360; precipitation 145.7–540.2 mm.
+
+**Verification**
+- Wrote `compute.py` and a second, independent implementation; every figure matched exactly.
+- Added `test_compute.py` (dedupe first-wins, F/C cutoff, tenths-of-mm parsing, heatwave runs, output shape); all 6 tests pass.

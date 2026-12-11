@@ -1,0 +1,22 @@
+Done — I prepared the 2025 return and wrote the figures to `answers.json`.
+
+Key results (talens):
+
+| Figure | Amount |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT | -13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **-2,526.80 (refund)** |
+
+I verified the return by parsing every document and cross-checking the arithmetic: corrected Westbrook statement replacing the original, 2024 documents excluded, 2026-paid dividends excluded, rent paid early for January 2026 included, deposits/improvements/mortgage principal excluded, Fernhill FIFO across all years with cancelled trades ignored, donation registration windows and per-charity caps, child age cut-offs, pension caps, and the prior-year capital-loss half-of-net-gain limitation.

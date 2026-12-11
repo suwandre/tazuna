@@ -1,0 +1,21 @@
+I built Shorty as specified: `server.mjs` at the root, plus a test suite in `test/`. It uses only Node's standard library. All 19 tests pass with `npm test`, and a smoke run of `node server.mjs --port … --data …` created a link through the JSON API and served the home page.
+
+**What's in place**
+- **Storage:** all state lives in `dataDir/links.json`. Every change is written (write to a temp file, fsync, rename) before its response is sent. Codes ever issued are kept, so deleted codes are never reused. Delete tokens are stored only as SHA-256 hashes and compared in constant time.
+- **Codes:** generated codes are 7 characters from `crypto.randomBytes`, rejection-sampled to avoid modulo bias. Aliases and generated codes share one namespace. Reserved words are excluded from generated codes too, since `shorten` is exactly 7 characters.
+- **Expiry:** RFC 3339 parsing with a required zone, real-calendar validation (no Feb 30), and a 365-day cap. Stored in UTC; expired when `now >= expires_at`.
+- **Rate limit:** 10 successful creations per 60 s per IP, in memory. It is checked at the start and again just before the write, so concurrent requests can't slip past the limit while the body is being read. `Retry-After` is rounded up.
+- **Checks order:** 429, then 415, then 413, then 400, then 409, as the spec lists them.
+- **Pages:** all user-supplied values are HTML-escaped. Redirect `Location` percent-encodes only non-ASCII characters, so the stored URL is otherwise returned as given.
+- **Routing:** 405 responses carry `Allow`. Unknown `/api/…` paths get JSON 404s; everything else gets HTML 404s.
+
+**Choices the spec left open**
+- URLs containing control characters or lone surrogates are rejected with 400. Without this, `new URL` silently strips newlines and the `Location` header would break.
+- `HEAD` is not supported (405), so `Allow` lists only `GET`.
+- The `POST /shorten` and `POST /api/links` 429 responses use `Connection: close`, since the request body is left unread.
+- The expiry timestamp accepts `T`, `t` or a space between date and time, per the RFC's note.
+- The CLI defaults to port 8080 and `./data` when the flags are omitted.
+
+**Test note:** the suite restarts the server on the same data folder before each creation. The limiter is in memory and the suite runs at a fixed clock from one IP, so without this the tests would hit the 10-per-minute limit. The rate-limit test uses its own server.
+
+Nothing is committed. The working tree has `package.json` modified (added the `test` script) and `server.mjs` and `test/` added.

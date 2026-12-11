@@ -1,0 +1,32 @@
+I've written the 2025 return to `answers.json`. The household is due a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | -13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due (negative = refund) | -2,526.80 |
+
+Judgement calls that drive the numbers:
+- **Ada's pension:** her contributions total 10,799.10, so only the 10,000 cap is deducted. She also has a corrected Westbrook statement, which replaces the original.
+- **Interest:** I included the Lumen Bank account's 2025 interest, including the two interest corrections, plus Pia's account. Interest totals 1,949.51 before the 1,000 savings allowance.
+- **Dividends:** counted by pay date (Northgate) and payment date (Fernhill). Only Tarrowmere Exchange (TWX) dividends count as domestic for the dividend credit and tax paid.
+- **Capital gains:** lots named by Northgate are used as given. Fernhill sales are matched first-in, first-out per account and security, using all sales from earlier years, and cancelled trades are ignored. The 13,300.22 carried forward from 2024 is set against the year's gain, limited to half of it.
+- **Rental:** Unit A costs in full, the shared building costs at 96/175 of the floor area, and depreciation is 2% of the building cost at the same share. Mortgage principal and improvements are excluded, and the 2025 rent is 25,700.
+- **Donations:** only charities on the register on the donation date count, capped at 1,500 each. Refunds take the original receipt's date and charity.
+- **Childcare:** only Pia and Ole count, since Max turned 13 in June 2025 and Lina is an adult. Pia's costs are capped at 4,000.
+- **Work expenses:** each adult's receipts above 600 are deducted.
+- **Child credit:** three children qualify (Max, Pia and Ole) at 1,800 each, reduced by 6% of total income above 150,000.
+- **Tax paid:** the four 650 T instalments for 2025 are included. The 2024 balance, the 2023 refund and the 2024 late-payment interest are excluded because they belong to other tax years.
+
+The calculations were done with a throwaway script in `/tmp/taxcalc_scripts/` and checked by hand where practical. The repo has no tests for this, and I did not commit the file.

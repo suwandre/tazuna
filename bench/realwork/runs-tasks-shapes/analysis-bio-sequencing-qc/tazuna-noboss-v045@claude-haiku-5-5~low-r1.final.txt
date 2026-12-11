@@ -1,0 +1,15 @@
+I wrote the run 42 QC figures to `answers.json` in the format the README gives. Only S03 fails the acceptance threshold, at 70.44% passing.
+
+Two corrections from `run_notes.md` shaped the results:
+- **Barcode swap:** S03 and S04 are swapped, so S03 uses the `TTAGGCAT` reads and S04 uses `TGACCAGT`.
+- **Withdrawn sample:** S08 is left out of every answer. Its `GATCAGTC` reads are ignored.
+
+S05 is split across lanes 1 and 2, and both files are included in its counts.
+
+Headline figures:
+- **Run:** 87.88% of reads pass.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Adapter-trimmed reads:** 3,899.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+
+To check the work, I confirmed that every file parses as valid four-line FASTQ, with no lowercase or unexpected characters, and that the record counts match the script's totals. The script itself is in a temporary directory outside the repo, so nothing was added to the repository besides `answers.json`. I did not commit anything.

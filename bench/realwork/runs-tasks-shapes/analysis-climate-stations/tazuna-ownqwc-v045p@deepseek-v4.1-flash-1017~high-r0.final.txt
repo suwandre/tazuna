@@ -1,0 +1,10 @@
+Created `answers.json` with the 2025 station summary.
+
+How I computed it:
+- Deduplicated each file by timestamp, keeping the first row in file order (235 dropped rows total).
+- Applied the ST03 changelog rule: Fahrenheit → Celsius for rows stamped before `2025-04-15T09:00Z`, treating `-9999` as missing.
+- Shifted timestamps by each station's fixed UTC offset and kept only local-2025 rows; handled ST04's `+05:30` half-hour offset so all 8,760 local hours are counted correctly.
+- Converted ST06/ST02/ST04 JSONL precipitation from tenths of mm; excluded missing precip from sums.
+- Used only days with ≥18 valid temperatures for temperature figures, and all used hourly precip for precipitation.
+
+Verified by recomputing independently (including schema/key checks) and checking boundary cases: days with exactly 18 valid temps, exactly 0.0 °C daily minima (not frost), exactly 30.0 °C daily maxima (heatwave-qualifying), and the ST03 Fahrenheit cutoff.

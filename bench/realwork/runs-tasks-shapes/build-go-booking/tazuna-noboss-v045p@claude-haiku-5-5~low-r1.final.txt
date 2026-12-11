@@ -1,0 +1,13 @@
+The booking service is built in `./booking`, with a runnable `cmd/rooms/main.go` on `:8080` using `./data`. Vet is clean, the tests pass under `-race` across three runs, and the binary builds. Nothing is committed.
+
+**What's there**
+- `booking/store.go`: in-memory state guarded by one `RWMutex`. Every change is written to `dataDir/state.json` via temp file, fsync and rename, and only then becomes the live state. Room and booking id counters persist, so ids are never reused. A corrupt state file makes `NewHandler` return an error rather than silently starting empty.
+- `booking/booking.go`: hand-written routing, so unknown paths get a JSON 404 and wrong methods a JSON 405 with an `Allow` header. Validation runs in the spec's order: room 404, then body 400, capacity 422, overlap 409. Availability is computed over 08:00–18:00 UTC, and times are always returned in UTC with `Z`.
+- `booking/booking_test.go`: covers each rule in the spec, id non-reuse, persistence across restarts, corrupt state, and 50 concurrent requests for one slot (exactly one succeeds).
+
+**Choices the spec left open**
+- Booking titles are stored trimmed, matching how room names are handled.
+- Room name uniqueness uses `strings.EqualFold` after trimming, and the 60-character limit counts Unicode characters.
+- A non-numeric or zero id in a path returns 404.
+- A missing or malformed `date` on availability is a 400.
+- Empty lists return `[]`, never `null`.

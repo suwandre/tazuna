@@ -1,0 +1,29 @@
+I've filled in `answers.json` for the 2025 return. The household is due a refund of **2,526.80 T**.
+
+```json
+{
+  "employment_income": 141605.16,
+  "interest_income_taxable": 949.51,
+  "dividend_income": 8479.59,
+  "capital_gains": {"short_term_net": -13586.32, "long_term_net": 35361.97, "taxable": 5443.91, "loss_carryforward_to_2026": 2412.4},
+  "rental_income": 8122.26,
+  "total_income": 164600.43,
+  "deductions": {"donations": 5395.6, "childcare": 6940.75, "work_expenses": 624.47},
+  "taxable_income": 128639.61,
+  "income_tax": 22751.88,
+  "credits": {"child": 4523.97, "dividend": 438.16},
+  "tax_paid": 20316.55,
+  "balance_due": -2526.8
+}
+```
+
+Key judgement calls, all taken from RULES.md:
+- **Employment:** Westbrook's corrected statement replaces the original. Ada's pension contributions are capped at 10,000 T, so 799.10 T is not deducted.
+- **Interest:** I included the Lumen account's 2025 interest and corrections, plus the three interest certificates (including Pia's). The 1,000 T allowance is applied.
+- **Capital gains:** Fernhill sales are matched first in, first out, per account and security. Cancelled trades are ignored. The 2024 carry-forward of 13,300.22 T is used up to half the net gain, leaving 2,412.40 T for 2026.
+- **Rental:** Rent is 2025-dated Unit A rent (25,700 T), counting the January 2026 rent paid on 29 December. Shared costs and mortgage interest are apportioned 96/175 by floor area. Depreciation is 2% of the building cost on the same basis. The deposit and improvements are excluded.
+- **Deductions:** Donations count only to charities registered on the donation date, capped at 1,500 T per charity. Refunds take the original receipt's category, person and date. Childcare is counted for Pia and Ole only: Max turned 13 in June 2025 and Lina is an adult in this sense. Work expenses are above 600 T per adult.
+- **Credits:** Three children qualify for the child credit (Lina turned 18 on 30 November 2025). The dividend credit is 10% of domestic dividends.
+- **Tax paid:** Withholding from the employment statements and domestic dividends, plus the four 650 T instalments for 2025. The 2024 balance payment and 2023 refund are excluded.
+
+I checked the main totals by hand (bracket tax, credit reduction, and balance) and the script asserted that every sale had enough shares to match. I did not run a test suite because the repo has none for this. The calculation script was temporary and I removed it, so `answers.json` is the only change. It is untracked and not committed.

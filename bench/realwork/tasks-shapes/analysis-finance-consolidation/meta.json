@@ -1,0 +1,8 @@
+{
+  "kind": "analysis",
+  "domain": "finance",
+  "lang": "any",
+  "difficulty": "medium",
+  "source": "generated: three subsidiaries' ledgers, FX, reversals, intercompany",
+  "split": "dev"
+}

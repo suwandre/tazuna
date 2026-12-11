@@ -1,0 +1,20 @@
+I built `sitegen` as specified: `python3 -m sitegen build SRC OUT`, standard library only. The example site builds with exit 0, and all 23 unit tests pass (`python3 -m unittest`). I didn't commit anything.
+
+**Files**
+- `sitegen/__main__.py`: the CLI. It prints each error as `error: PATH: MESSAGE` to stderr and exits 1 on any error.
+- `sitegen/site.py`: reads and validates the site, renders pages, the feed and static files, and writes `OUT`.
+- `sitegen/markdown.py`: block parsing, inline markup and the plain-text feed summary.
+- `tests/test_sitegen.py`: covers inline and block rules, ordering, drafts, slugs, error collection, placeholder rescanning and the no-write-on-error guarantee.
+
+**How the spec is met**
+- All problems are collected before anything is written. On error, `OUT` is untouched; on success, `OUT` is removed and rebuilt.
+- Posts are sorted by date descending, then slug. The feed uses the first 10 published posts.
+- Placeholders are replaced in one pass, so inserted text is never rescanned.
+- Each post is checked in file-name order, and duplicate slugs name the earlier file.
+
+**Decisions the spec left open**
+- Error message wording is mine; only the `PATH` part and the duplicate-slug line are fixed by the spec.
+- A missing `content/` directory is an error. `static/` is optional.
+- If `OUT` is `SRC` or contains it, the build refuses with `error: OUT: must not be SRC or contain SRC`, rather than deleting the source.
+- Feed XML uses `&quot;` and `&apos;` for quotes; HTML uses `html.escape`, which emits `&#x27;` for `'`.
+- Emphasis is applied after strong, so `*a **b** c*` nests correctly. Some pathological overlapping cases resolve in the regex's left-to-right order, and the spec doesn't define them.

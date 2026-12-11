@@ -1,0 +1,16 @@
+The cron library is implemented in `src/cron.ts`, with a test suite in `src/cron.test.ts`. All 15 tests pass under `node --test src/cron.test.ts`, and the README's smoke command prints the expected runs.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches` with the signatures in SPEC.md. `Schedule` has the five arrays plus `domRestricted` and `dowRestricted`, which the day-matching rule needs.
+- Only erasable TypeScript is used (no `enum`, `namespace` or parameter properties). There are no dependencies.
+- `nextRuns` walks forward by month, day, hour and minute rather than minute by minute, so 200 runs of `0 0 29 2 *` take about 15 ms.
+
+**Judgment calls**
+- Everything is in the single file `src/cron.ts`; the spec's `fields.ts` import example is only an illustration, so I didn't split it out.
+- `matches` also throws `RangeError` for an invalid `Date`, which the spec doesn't say. `nextRuns` throws `RangeError` for a bad `from` or `count` before parsing the expression.
+- The "can never fire" check runs only when the day-of-week field starts with `*`, matching the spec's wording. A restricted day of week always fires somewhere.
+
+**Tests**
+The suite covers the spec's examples: field expansion, step rules, macros, whitespace, the list of invalid expressions, the either/both day rule, strict-after semantics, leap years and the 2100 exception, long gaps, the 1000-run batch crossing a year boundary, and argument validation. I fixed three wrong expectations in my own first draft of the tests; the library code did not need changes.
+
+Nothing is committed.

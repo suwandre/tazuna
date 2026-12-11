@@ -1,0 +1,11 @@
+`answers.json` is written and matches the memo's schema. A reproducible `analysis.py` computes it.
+
+**Approach**
+- Parsed each file in file order, keeping only the first row per UTC timestamp; later rows with a repeated timestamp were dropped entirely and counted (`duplicate_rows_dropped` = 35+140+60 = **235**, all files, whole files).
+- ST03's pre-`2025-04-15T09:00Z` temperatures were converted F→C per the changelog (no intermediate rounding); `-9999` treated as missing everywhere, including CSV precipitation.
+- Shifted timestamps by each station's fixed offset, kept only local-2025 rows, then applied: ≥18 valid hourly temps for a complete day, unweighted mean of daily means, mean diurnal range, frost days (strict `< 0.0`), warmest month by mean of daily means, heatwave runs of ≥3 consecutive complete days with daily max ≥ 30.0 (any other day breaks the run), and precipitation as a plain sum (JSONL tenths-of-mm converted to mm). Rounding applied only to final figures (2 dp temps, 1 dp precip).
+
+**Verification**
+- Re-implemented the whole pipeline independently (different data structures and date handling); every per-station and cross-station figure matched exactly (station counts, missing hours, precip totals, all run lists).
+- Reasoned through the changelog traps: ST03's Fahrenheit block yields a coherent seasonal curve (Jan −10.7 °C … Jul 19.8 °C) and a plausible −21.83 °C coldest night; ST04's re-sent hours and ST05's late backfill are removed by the first-row-wins dedupe (all dropped duplicates fall inside 2025); ST06's humidity recalibration is irrelevant to these outputs.
+- Spot-checked a raw local day (ST01 2025-07-03: 23 temps, mean 22.5739, max 25.4, min 19.1, 6.2 mm) against the pipeline, confirmed no ties at the top for coldest night/wettest day/longest heatwave (15 days, ST04), and confirmed no final figure sits on a `.005` rounding boundary.

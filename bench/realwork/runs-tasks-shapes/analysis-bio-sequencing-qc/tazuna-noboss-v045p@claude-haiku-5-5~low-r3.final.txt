@@ -1,0 +1,12 @@
+I wrote the run 42 QC figures to `answers.json` at the repo root, in the format the README gives.
+
+Run 42 has 23,050 reads across the analysis samples, of which 20,256 pass (87.88%). Only **S03** fails the acceptance threshold, at 70.44% passing. Its reads are the `TTAGGCAT` files, which the run notes say belong to S03.
+
+How I applied the run notes:
+- **Barcode swap:** S03 is `TTAGGCAT` and S04 is `TGACCAGT`, as the 2026-12-02 correction says. I kept their conditions as the sheet gives them.
+- **S08 withdrawn:** its `GATCAGTC` reads are excluded from every answer.
+- **S05 across two lanes:** its reads from `GCCAATGA_L001` and `GCCAATGA_L002` are combined.
+
+Checks: per-sample passing counts plus discards sum to the total reads in, and the discard counts sum to the reads that fail. The only characters in the reads are A, C, G, T and N. The scratch script is outside the repo and was run with `python3 -I`.
+
+Each sample's reads passed or failed the filters as the protocol specifies. I did not check the results against any independent source.

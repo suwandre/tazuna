@@ -1,0 +1,13 @@
+I implemented the cron library in `src/cron.ts`, covering the full SPEC.md, with 20 tests in `test/cron.test.ts`. All of them pass with `npm test`.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches`, with the exports and `Schedule` shape the spec gives. `Schedule` also carries two extra flags, `dayOfMonthStar` and `dayOfWeekStar`, that record whether each field starts with `*`.
+- Parsing covers names, `7` as Sunday, ranges, steps (including `a/n` meaning `a-L/n`), macros, and whitespace rules. Every invalid case in the spec throws `CronError`, including expressions that can never fire.
+- Day matching uses OR when both day fields are restricted and AND when either starts with `*`.
+- `nextRuns` searches by jumping over months, days, hours and minutes instead of stepping through minutes. Leap years are Gregorian, and it throws `RangeError` for a bad `count` or `from`.
+
+**Bug found and fixed during testing:** the search limit was measured from `from` rather than from each run, so long gaps truncated results (97 of 200 leap-day runs). It is now measured from each search's start.
+
+**Verification:** `npm test` runs `node --test`, which executes the `.ts` files directly. I also spot-checked the leap-day performance (200 runs in about 13 ms), the OR-rule case and far-future dates. I did not run `tsc`, since none is installed; the code avoids the non-erasable syntax the spec forbids.
+
+**Choices the spec left open:** `matches` also throws `RangeError` for an invalid `Date`, and a non-string expression throws `CronError`.

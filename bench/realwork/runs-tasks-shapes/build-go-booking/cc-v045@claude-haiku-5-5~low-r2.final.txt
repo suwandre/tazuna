@@ -1,0 +1,20 @@
+The booking service is built in `booking/` with a `cmd/rooms/main.go` entry point. `go vet` is clean, and all 12 tests pass under `go test -race`, including a 50-goroutine test that confirms only one of several concurrent bookings for the same slot succeeds.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir)`, routing, validation, and availability.
+- `booking/store.go`: persistence to `state.json`.
+- `booking/handler_test.go`: tests for each rule in the spec.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Design choices where the spec was silent**
+- **Storage:** the whole state is one JSON file. Every change writes a temp file, fsyncs it, and renames it over `state.json`. The in-memory state only changes after the save succeeds, so a failed save returns 500 and leaves nothing half-applied.
+- **Concurrency:** one `RWMutex`. Writes hold it from the overlap check through the save, so overlapping bookings cannot both pass.
+- **Errors and routing:** 404 and 405 responses also carry a JSON `{"error": ...}` body and `Content-Type: application/json`, so every response is consistent. The 405 response includes an `Allow` header. A non-numeric or zero id in the path returns 404.
+- **Check order:** room lookup (404) runs before the body is read, so a missing room wins over a bad body, as the spec orders it. For `?date=` on bookings and availability, the room check also comes before the date check.
+- **Trimming and length:** `title` is stored trimmed. The 60-character name limit counts Unicode characters, not bytes.
+- **Bodies:** unknown JSON fields are ignored. A body over 1 MB, or with trailing data after the object, returns 400.
+- **Other:** `HEAD` is answered like `GET`. Errors from the save step are returned as 500.
+
+**Not done**
+- I did not commit anything, since you didn't ask for it.
+- `data/` is created at runtime and is not in `.gitignore`. Add it if you run the server inside the repo.

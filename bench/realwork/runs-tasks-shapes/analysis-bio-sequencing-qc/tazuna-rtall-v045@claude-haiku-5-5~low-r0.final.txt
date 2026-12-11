@@ -1,0 +1,10 @@
+I've written `answers.json` with the run 42 QC figures, computed by the protocol in README.md. Only S03 fails the acceptance threshold (70.44% passing, below 85%).
+
+Before computing, I applied the run notes:
+- **S03 and S04 barcodes:** the sheet has them swapped. I used the 2026-12-02 correction, so `TTAGGCAT` is S03 and `TGACCAGT` is S04.
+- **S08 excluded:** it was withdrawn, so its `GATCAGTC` reads are left out of every sample, total, condition and list.
+- **S05 across lanes:** its reads come from both `GCCAATGA_L001` and `GCCAATGA_L002`, and I counted them together.
+
+The totals are 23,050 reads in and 20,256 passing (87.88%) across S01–S07. The S07 adapter-dimer peak stays in, handled by the adapter step as the notes say.
+
+I computed the figures with a script in `/tmp/run42_qc/qc.py`, outside the repo, so it isn't part of `answers.json`. The per-sample and condition totals sum consistently. I didn't independently check the trimming logic against a second implementation.

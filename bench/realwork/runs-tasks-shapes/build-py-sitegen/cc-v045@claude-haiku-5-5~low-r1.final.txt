@@ -1,0 +1,15 @@
+The generator is in place as a stdlib-only Python package at `sitegen/`, and `python3 -m sitegen build example OUT` builds the example with exit 0. The 7 unit tests in `tests/test_sitegen.py` pass. I did not commit anything.
+
+I checked the example output by hand: the Atom feed, the post, tag and home pages, the copied static file, and the draft being left out. I also checked error reporting on a deliberately broken copy of the site. Every problem was listed, the slug clash named the earlier file, and the output folder was left untouched.
+
+Layout: `sitegen/cli.py` (argument parsing), `sitegen/build.py` (loading, validation, pages, feed, writing) and `sitegen/markdown.py` (blocks and inline markup).
+
+Where the spec left a choice, I picked the following:
+- **Error wording** is mine, except for the slug-clash message, which follows the spec exactly. Each message is one `error: PATH: MESSAGE` line.
+- **Missing `content/`** is treated as no posts, not an error, since the spec allows a site with no published posts.
+- **Missing `site.json` or any of the four templates** is an error.
+- **Unknown placeholders** are checked in all four templates, even if a template is never rendered.
+- **`SRC` not being a folder**, or `OUT` being `SRC` or one of its parents, is refused with exit 1 before anything is written. The spec doesn't cover this, but without the check the rewrite of `OUT` could delete the site.
+- **Blank lines** are lines containing only spaces, as the spec says, so a tab-only line is not blank.
+
+Two inline cases come out of the spec's own rule order (strong first, then emphasis) and may not match what a reader expects: `***c***` renders as `<strong><em>c</strong></em>`, and `a ** b **` renders as `a <em>* b *</em>`. I left them as the spec describes.

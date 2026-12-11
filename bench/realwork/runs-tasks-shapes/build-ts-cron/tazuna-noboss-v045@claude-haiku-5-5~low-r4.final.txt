@@ -1,0 +1,13 @@
+I implemented the cron library in `src/cron.ts` and added a test suite in `test/cron.test.ts`. All 15 tests pass under `node --test test/` on Node 26.9, and the README example runs and prints the expected Monday 10:00 run.
+
+**What's in `src/cron.ts`**
+- `CronError`, `parse`, `nextRuns` and `matches`, with the signatures from SPEC.md.
+- `Schedule` carries the five expanded arrays plus two extra flags, `dayOfMonthStar` and `dayOfWeekStar`, which record whether the raw field started with `*`. Those flags drive the OR/AND day rule.
+- Parsing covers names, ranges, steps, the `a/n` shorthand, day-of-week 7 folding to 0, and the macros. Every invalid case in the spec throws `CronError`, including the "can never fire" check when the day-of-week field starts with `*`.
+- `nextRuns` jumps by month, day and hour rather than stepping minute by minute, so 200 runs of `0 0 29 2 *` take about 8 ms. It throws `RangeError` for a bad `from` or a `count` outside 1–1000.
+- Only erasable TypeScript is used, so there is no build step.
+
+**Tests**
+The suite covers field parsing, every invalid-expression example from the spec, the strict "after `from`" rule, the OR/AND day semantics, leap years and 2100, the 31st in seven months, and the performance case. Two of my own first-draft expectations were wrong and I corrected them. One was the `10-30/7` example, which belongs in the minute field. The other was the expected date for `0 0 1 * */2`.
+
+I did not run `tsc` because the project has no compiler installed. The code avoids the syntax Node's type stripping rejects, so it runs as-is.

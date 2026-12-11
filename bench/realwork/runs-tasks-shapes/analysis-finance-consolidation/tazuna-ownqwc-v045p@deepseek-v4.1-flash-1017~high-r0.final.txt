@@ -1,0 +1,12 @@
+Created `answers.json` with the consolidated FY2025 figures:
+
+- Revenue: **$32,277,713.15**
+- COGS: **$9,442,096.89** → gross margin **70.75%**
+- Opex: marketing **$4,138,147.30**, R&D **$6,072,650.41**, G&A **$4,317,033.21**
+- Operating income: **$8,307,785.34**
+- Intercompany revenue eliminated: **$1,744,148.40**
+- Top customers: **C-5283, C-6732, C-1478**
+- Q4 vs Q3 revenue growth: **5.76%**
+- Reversal entries excluded: **840**
+
+I also left `compute.py`, which reproduces the answer. It deduplicates the German export by `Buchungs-ID` (7,812 rows → 7,740 entries), excludes both sides of all 420 reversal pairs (280 entries per subsidiary), converts each entry at its own month’s average FX rate, removes subsidiary-code counterparties as intercompany, and rounds only final outputs. I verified the output schema and that revenue − COGS − opex reconciles to operating income.

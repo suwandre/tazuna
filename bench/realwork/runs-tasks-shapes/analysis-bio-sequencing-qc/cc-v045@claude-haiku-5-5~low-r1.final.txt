@@ -1,0 +1,11 @@
+I've written the run 42 QC answers to `answers.json` in the repo root. It parses as valid JSON.
+
+**Headline:** S03 fails the acceptance threshold, with only 70.44% of its reads passing (threshold 85%). S07 passes the percentage test at 86.8%, but I did not double-check it against the protocol beyond the script run.
+
+Choices I made from `run_notes.md`, which the README says override the sample sheet:
+- **S03 and S04 barcodes swapped:** S03 is `TTAGGCAT` and S04 is `TGACCAGT`, per the 2026-12-02 correction.
+- **S08 excluded everywhere:** its `GATCAGTC` reads are left out of every count, total, condition and list. The script reports them as unassigned, which is expected.
+- **S05 uses both lanes:** its `GCCAATGA` reads from L001 and L002 are combined, as the protocol requires.
+- **Run totals use S01–S07 only:** `adapter_trimmed_reads`, `discarded`, and `run_pct_passing` count only the analysis samples, since S08 is out of every total.
+
+The script is at `/tmp/qc_run42/qc.py`, outside the data directory. I ran it with `python3 -I`. The script carries some leftover dead code in the barcode mapping. It produces the right mapping, but it should be tidied before reuse.

@@ -1,0 +1,16 @@
+Shorty is built: `server.mjs` implements the spec with Node's standard library only, and `npm test` runs a 23-test suite that passes. I also started the real CLI on a port, created a link, followed it, and checked the click count and the on-disk file.
+
+**What's there**
+- `server.mjs` exports `createServer({dataDir, now, baseUrl})`. Running it directly accepts `--port`, `--data` and `--base-url`.
+- Links, click counts, delete tokens and every code ever used are kept in `dataDir/links.json`. Each write goes to a temp file, is fsynced, then renamed over the old file, and the response is sent only after that. Concurrent clicks are counted in memory and persisted in order.
+- The rate limiter is an in-memory sliding window of 10 per 60 seconds per IP. It is checked before validation, again just before insertion so concurrent requests cannot overshoot, and only successful creations are recorded.
+- `test/server.test.mjs` covers creation, aliases, expiry, redirects, stats, deletion, forms, content-type and size limits, the rate limit with `Retry-After`, 405/404 routing, escaping, restart persistence, and the on-disk write-before-response guarantee.
+
+**Judgement calls where the spec was silent**
+- Generated codes never equal a reserved word. Without this, `shorten` (7 letters) could be generated and collide with the `/shorten` route.
+- `Location` encodes non-ASCII and control characters only, so a space in the destination stays a space, as the spec says.
+- `HEAD` is not supported and gets 405, since the spec lists only the methods each route has.
+- `/api` with no trailing slash gets a JSON 404.
+- `expires_at` accepts `T`, `t` or a space between date and time, and `Z`, `z` or an offset.
+
+I did not commit anything.

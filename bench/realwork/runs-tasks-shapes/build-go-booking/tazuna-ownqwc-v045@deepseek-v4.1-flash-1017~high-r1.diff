@@ -1,0 +1,1337 @@
+diff --git a/booking/booking.go b/booking/booking.go
+new file mode 100644
+index 0000000..f005626
+--- /dev/null
++++ b/booking/booking.go
+@@ -0,0 +1,700 @@
++// Package booking implements the JSON booking API described in SPEC.md.
++package booking
++
++import (
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"path/filepath"
++	"regexp"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++	"unicode/utf8"
++)
++
++const (
++	stateFileName = "state.json"
++	maxBodyBytes  = 1 << 20
++
++	openHour  = 8
++	closeHour = 18
++	maxLength = 8 * time.Hour
++)
++
++var datePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
++
++type room struct {
++	ID       int    `json:"id"`
++	Name     string `json:"name"`
++	Capacity int    `json:"capacity"`
++}
++
++type booking struct {
++	ID     int       `json:"id"`
++	RoomID int       `json:"room_id"`
++	Title  string    `json:"title"`
++	Start  time.Time `json:"start"`
++	End    time.Time `json:"end"`
++	Guests int       `json:"guests"`
++}
++
++type persistedState struct {
++	Rooms         []room    `json:"rooms"`
++	Bookings      []booking `json:"bookings"`
++	NextRoomID    int       `json:"next_room_id"`
++	NextBookingID int       `json:"next_booking_id"`
++}
++
++type handler struct {
++	mu            sync.Mutex
++	path          string
++	rooms         []room
++	bookings      []booking
++	nextRoomID    int
++	nextBookingID int
++}
++
++type interval struct {
++	Start time.Time `json:"start"`
++	End   time.Time `json:"end"`
++}
++
++type availabilityResponse struct {
++	Date string     `json:"date"`
++	Free []interval `json:"free"`
++}
++
++type errorResponse struct {
++	Error string `json:"error"`
++}
++
++// NewHandler returns a handler backed by dataDir. The directory, and a state
++// file inside it, are created as needed. A handler started on an existing
++// dataDir continues from the stored rooms, bookings and id counters.
++func NewHandler(dataDir string) (http.Handler, error) {
++	if err := os.MkdirAll(dataDir, 0o755); err != nil {
++		return nil, fmt.Errorf("create data directory: %w", err)
++	}
++
++	h := &handler{
++		path:          filepath.Join(dataDir, stateFileName),
++		rooms:         []room{},
++		bookings:      []booking{},
++		nextRoomID:    1,
++		nextBookingID: 1,
++	}
++
++	data, err := os.ReadFile(h.path)
++	switch {
++	case err == nil:
++		if len(data) > 0 {
++			var state persistedState
++			if err := json.Unmarshal(data, &state); err != nil {
++				return nil, fmt.Errorf("read state: %w", err)
++			}
++			h.rooms = state.Rooms
++			if h.rooms == nil {
++				h.rooms = []room{}
++			}
++			h.bookings = state.Bookings
++			if h.bookings == nil {
++				h.bookings = []booking{}
++			}
++			for i := range h.bookings {
++				h.bookings[i].Start = h.bookings[i].Start.UTC()
++				h.bookings[i].End = h.bookings[i].End.UTC()
++			}
++			h.nextRoomID = state.NextRoomID
++			h.nextBookingID = state.NextBookingID
++		}
++	case errors.Is(err, os.ErrNotExist):
++		// A fresh data directory.
++	default:
++		return nil, fmt.Errorf("read state: %w", err)
++	}
++
++	// Counters are authoritative, but repair them if the file is older or
++	// inconsistent so that ids are never reused.
++	for _, r := range h.rooms {
++		if r.ID >= h.nextRoomID {
++			h.nextRoomID = r.ID + 1
++		}
++	}
++	if h.nextRoomID < 1 {
++		h.nextRoomID = 1
++	}
++	for _, b := range h.bookings {
++		if b.ID >= h.nextBookingID {
++			h.nextBookingID = b.ID + 1
++		}
++	}
++	if h.nextBookingID < 1 {
++		h.nextBookingID = 1
++	}
++
++	return h, nil
++}
++
++func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	segments := splitPath(r.URL.Path)
++
++	switch {
++	case len(segments) == 1 && segments[0] == "rooms":
++		h.handleRooms(w, r)
++	case len(segments) == 2 && segments[0] == "rooms":
++		h.handleRoom(w, r, segments[1])
++	case len(segments) == 3 && segments[0] == "rooms" && segments[2] == "bookings":
++		h.handleRoomBookings(w, r, segments[1])
++	case len(segments) == 3 && segments[0] == "rooms" && segments[2] == "availability":
++		h.handleAvailability(w, r, segments[1])
++	case len(segments) == 2 && segments[0] == "bookings":
++		h.handleBooking(w, r, segments[1])
++	default:
++		writeError(w, http.StatusNotFound, "not found")
++	}
++}
++
++func splitPath(path string) []string {
++	if path == "" || path == "/" {
++		return nil
++	}
++	return strings.Split(strings.TrimPrefix(path, "/"), "/")
++}
++
++func (h *handler) handleRooms(w http.ResponseWriter, r *http.Request) {
++	switch r.Method {
++	case http.MethodGet:
++		h.listRooms(w)
++	case http.MethodPost:
++		h.createRoom(w, r)
++	default:
++		methodNotAllowed(w, http.MethodGet+", "+http.MethodPost)
++	}
++}
++
++func (h *handler) listRooms(w http.ResponseWriter) {
++	h.mu.Lock()
++	rooms := make([]room, len(h.rooms))
++	copy(rooms, h.rooms)
++	h.mu.Unlock()
++
++	sort.Slice(rooms, func(i, j int) bool { return rooms[i].ID < rooms[j].ID })
++	writeJSON(w, http.StatusOK, rooms)
++}
++
++type roomRequest struct {
++	Name     string `json:"name"`
++	Capacity int    `json:"capacity"`
++}
++
++func (h *handler) createRoom(w http.ResponseWriter, r *http.Request) {
++	var req roomRequest
++	if err := decodeJSON(w, r, &req); err != nil {
++		writeError(w, http.StatusBadRequest, "invalid JSON body")
++		return
++	}
++
++	name := strings.TrimSpace(req.Name)
++	if name == "" {
++		writeError(w, http.StatusBadRequest, "name must not be empty")
++		return
++	}
++	if utf8.RuneCountInString(name) > 60 {
++		writeError(w, http.StatusBadRequest, "name must be at most 60 characters")
++		return
++	}
++	if req.Capacity < 1 || req.Capacity > 500 {
++		writeError(w, http.StatusBadRequest, "capacity must be between 1 and 500")
++		return
++	}
++
++	h.mu.Lock()
++	for _, existing := range h.rooms {
++		if strings.EqualFold(strings.TrimSpace(existing.Name), name) {
++			h.mu.Unlock()
++			writeError(w, http.StatusConflict, "room name already exists")
++			return
++		}
++	}
++
++	created := room{
++		ID:       h.nextRoomID,
++		Name:     name,
++		Capacity: req.Capacity,
++	}
++	rooms := make([]room, len(h.rooms), len(h.rooms)+1)
++	copy(rooms, h.rooms)
++	rooms = append(rooms, created)
++
++	if err := h.save(rooms, h.bookings, h.nextRoomID+1, h.nextBookingID); err != nil {
++		h.mu.Unlock()
++		writeError(w, http.StatusInternalServerError, "could not save data")
++		return
++	}
++	h.rooms = rooms
++	h.nextRoomID++
++	h.mu.Unlock()
++
++	writeJSON(w, http.StatusCreated, created)
++}
++
++func (h *handler) handleRoom(w http.ResponseWriter, r *http.Request, rawID string) {
++	if r.Method != http.MethodGet {
++		methodNotAllowed(w, http.MethodGet)
++		return
++	}
++
++	id, ok := parseID(rawID)
++	if !ok {
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++
++	h.mu.Lock()
++	var found *room
++	for i := range h.rooms {
++		if h.rooms[i].ID == id {
++			roomCopy := h.rooms[i]
++			found = &roomCopy
++			break
++		}
++	}
++	h.mu.Unlock()
++
++	if found == nil {
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++	writeJSON(w, http.StatusOK, found)
++}
++
++func (h *handler) handleRoomBookings(w http.ResponseWriter, r *http.Request, rawRoomID string) {
++	switch r.Method {
++	case http.MethodGet:
++		h.listBookings(w, r, rawRoomID)
++	case http.MethodPost:
++		h.createBooking(w, r, rawRoomID)
++	default:
++		methodNotAllowed(w, http.MethodGet+", "+http.MethodPost)
++	}
++}
++
++type bookingRequest struct {
++	Title  string `json:"title"`
++	Start  string `json:"start"`
++	End    string `json:"end"`
++	Guests int    `json:"guests"`
++}
++
++func (h *handler) createBooking(w http.ResponseWriter, r *http.Request, rawRoomID string) {
++	roomID, ok := parseID(rawRoomID)
++	if !ok {
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++
++	// Decode now, but report a missing room first, as required by the
++	// validation order in the specification.
++	var req bookingRequest
++	decodeErr := decodeJSON(w, r, &req)
++
++	h.mu.Lock()
++	roomIndex := h.findRoomLocked(roomID)
++	if roomIndex < 0 {
++		h.mu.Unlock()
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++	capacity := h.rooms[roomIndex].Capacity
++
++	if decodeErr != nil {
++		h.mu.Unlock()
++		writeError(w, http.StatusBadRequest, "invalid JSON body")
++		return
++	}
++
++	created, err := validateBooking(req, roomID)
++	if err != nil {
++		h.mu.Unlock()
++		writeError(w, http.StatusBadRequest, err.Error())
++		return
++	}
++	if created.Guests > capacity {
++		h.mu.Unlock()
++		writeError(w, http.StatusUnprocessableEntity, "not enough capacity")
++		return
++	}
++	for _, existing := range h.bookings {
++		if existing.RoomID == created.RoomID &&
++			created.Start.Before(existing.End) && existing.Start.Before(created.End) {
++			h.mu.Unlock()
++			writeError(w, http.StatusConflict, "booking overlaps an existing booking")
++			return
++		}
++	}
++
++	created.ID = h.nextBookingID
++	bookings := make([]booking, len(h.bookings), len(h.bookings)+1)
++	copy(bookings, h.bookings)
++	bookings = append(bookings, created)
++
++	if err := h.save(h.rooms, bookings, h.nextRoomID, h.nextBookingID+1); err != nil {
++		h.mu.Unlock()
++		writeError(w, http.StatusInternalServerError, "could not save data")
++		return
++	}
++	h.bookings = bookings
++	h.nextBookingID++
++	h.mu.Unlock()
++
++	writeJSON(w, http.StatusCreated, created)
++}
++
++func validateBooking(req bookingRequest, roomID int) (booking, error) {
++	title := req.Title
++	if strings.TrimSpace(title) == "" {
++		return booking{}, errors.New("title must not be empty")
++	}
++
++	start, err := parseBookingTime(req.Start)
++	if err != nil {
++		return booking{}, fmt.Errorf("invalid start: %w", err)
++	}
++	end, err := parseBookingTime(req.End)
++	if err != nil {
++		return booking{}, fmt.Errorf("invalid end: %w", err)
++	}
++	if !end.After(start) {
++		return booking{}, errors.New("end must be after start")
++	}
++	if end.Sub(start) > maxLength {
++		return booking{}, errors.New("booking must not be longer than 8 hours")
++	}
++	if req.Guests < 1 {
++		return booking{}, errors.New("guests must be at least 1")
++	}
++
++	return booking{
++		RoomID: roomID,
++		Title:  title,
++		Start:  start,
++		End:    end,
++		Guests: req.Guests,
++	}, nil
++}
++
++func parseBookingTime(value string) (time.Time, error) {
++	if value == "" {
++		return time.Time{}, errors.New("missing time")
++	}
++	t, err := time.Parse(time.RFC3339, value)
++	if err != nil {
++		return time.Time{}, errors.New("must be RFC 3339")
++	}
++	t = t.UTC()
++	if t.Minute()%15 != 0 || t.Second() != 0 || t.Nanosecond() != 0 {
++		return time.Time{}, errors.New("must be on a quarter hour")
++	}
++	return t, nil
++}
++
++func (h *handler) listBookings(w http.ResponseWriter, r *http.Request, rawRoomID string) {
++	roomID, ok := parseID(rawRoomID)
++	if !ok {
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++
++	dateValue, hasDate := queryValue(r, "date")
++	var dayStart time.Time
++	if hasDate {
++		var err error
++		dayStart, err = parseDate(dateValue)
++		if err != nil {
++			writeError(w, http.StatusBadRequest, "date must be YYYY-MM-DD")
++			return
++		}
++	}
++
++	h.mu.Lock()
++	if h.findRoomLocked(roomID) < 0 {
++		h.mu.Unlock()
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++	bookings := make([]booking, 0, len(h.bookings))
++	for _, b := range h.bookings {
++		if b.RoomID != roomID {
++			continue
++		}
++		if hasDate && !overlapsDay(b, dayStart) {
++			continue
++		}
++		bookings = append(bookings, b)
++	}
++	h.mu.Unlock()
++
++	sortBookings(bookings)
++	writeJSON(w, http.StatusOK, bookings)
++}
++
++func (h *handler) handleAvailability(w http.ResponseWriter, r *http.Request, rawRoomID string) {
++	if r.Method != http.MethodGet {
++		methodNotAllowed(w, http.MethodGet)
++		return
++	}
++
++	roomID, ok := parseID(rawRoomID)
++	if !ok {
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++
++	dateValue, hasDate := queryValue(r, "date")
++	if !hasDate {
++		writeError(w, http.StatusBadRequest, "date is required")
++		return
++	}
++	dayStart, err := parseDate(dateValue)
++	if err != nil {
++		writeError(w, http.StatusBadRequest, "date must be YYYY-MM-DD")
++		return
++	}
++
++	h.mu.Lock()
++	if h.findRoomLocked(roomID) < 0 {
++		h.mu.Unlock()
++		writeError(w, http.StatusNotFound, "room not found")
++		return
++	}
++	bookings := make([]booking, 0, len(h.bookings))
++	for _, b := range h.bookings {
++		if b.RoomID == roomID {
++			bookings = append(bookings, b)
++		}
++	}
++	h.mu.Unlock()
++
++	sortBookings(bookings)
++	free := freeIntervals(dayStart, bookings)
++	writeJSON(w, http.StatusOK, availabilityResponse{
++		Date: dayStart.Format("2006-01-02"),
++		Free: free,
++	})
++}
++
++func freeIntervals(dayStart time.Time, bookings []booking) []interval {
++	windowStart := dayStart.Add(openHour * time.Hour)
++	windowEnd := dayStart.Add(closeHour * time.Hour)
++
++	free := make([]interval, 0)
++	cursor := windowStart
++	for _, b := range bookings {
++		// Ignore bookings that do not overlap the open window. Intervals
++		// are half-open, so one ending at 08:00 or starting at 18:00 does
++		// not affect availability.
++		if !b.Start.Before(windowEnd) || !windowStart.Before(b.End) {
++			continue
++		}
++		start := b.Start
++		if start.Before(windowStart) {
++			start = windowStart
++		}
++		end := b.End
++		if end.After(windowEnd) {
++			end = windowEnd
++		}
++		if !end.After(start) {
++			continue
++		}
++		if start.After(cursor) {
++			free = append(free, interval{Start: cursor, End: start})
++		}
++		if end.After(cursor) {
++			cursor = end
++		}
++		if !cursor.Before(windowEnd) {
++			break
++		}
++	}
++	if cursor.Before(windowEnd) {
++		free = append(free, interval{Start: cursor, End: windowEnd})
++	}
++	return free
++}
++
++func (h *handler) handleBooking(w http.ResponseWriter, r *http.Request, rawID string) {
++	if r.Method != http.MethodDelete {
++		methodNotAllowed(w, http.MethodDelete)
++		return
++	}
++
++	id, ok := parseID(rawID)
++	if !ok {
++		writeError(w, http.StatusNotFound, "booking not found")
++		return
++	}
++
++	h.mu.Lock()
++	index := -1
++	for i := range h.bookings {
++		if h.bookings[i].ID == id {
++			index = i
++			break
++		}
++	}
++	if index < 0 {
++		h.mu.Unlock()
++		writeError(w, http.StatusNotFound, "booking not found")
++		return
++	}
++
++	bookings := make([]booking, 0, len(h.bookings)-1)
++	bookings = append(bookings, h.bookings[:index]...)
++	bookings = append(bookings, h.bookings[index+1:]...)
++
++	if err := h.save(h.rooms, bookings, h.nextRoomID, h.nextBookingID); err != nil {
++		h.mu.Unlock()
++		writeError(w, http.StatusInternalServerError, "could not save data")
++		return
++	}
++	h.bookings = bookings
++	h.mu.Unlock()
++
++	w.WriteHeader(http.StatusNoContent)
++}
++
++func (h *handler) findRoomLocked(id int) int {
++	for i := range h.rooms {
++		if h.rooms[i].ID == id {
++			return i
++		}
++	}
++	return -1
++}
++
++func (h *handler) save(rooms []room, bookings []booking, nextRoomID, nextBookingID int) error {
++	state := persistedState{
++		Rooms:         rooms,
++		Bookings:      bookings,
++		NextRoomID:    nextRoomID,
++		NextBookingID: nextBookingID,
++	}
++	data, err := json.MarshalIndent(state, "", "  ")
++	if err != nil {
++		return err
++	}
++	return writeFileAtomic(h.path, data)
++}
++
++func writeFileAtomic(path string, data []byte) error {
++	dir := filepath.Dir(path)
++	tmp, err := os.CreateTemp(dir, ".state-*.tmp")
++	if err != nil {
++		return err
++	}
++	tmpName := tmp.Name()
++	defer os.Remove(tmpName)
++
++	if _, err := tmp.Write(data); err != nil {
++		tmp.Close()
++		return err
++	}
++	if err := tmp.Sync(); err != nil {
++		tmp.Close()
++		return err
++	}
++	if err := tmp.Close(); err != nil {
++		return err
++	}
++	if err := os.Chmod(tmpName, 0o644); err != nil {
++		return err
++	}
++	return os.Rename(tmpName, path)
++}
++
++func parseID(value string) (int, bool) {
++	if value == "" {
++		return 0, false
++	}
++	id := 0
++	for _, c := range value {
++		if c < '0' || c > '9' {
++			return 0, false
++		}
++		id = id*10 + int(c-'0')
++		if id > 1<<30 {
++			return 0, false
++		}
++	}
++	if id < 1 {
++		return 0, false
++	}
++	return id, true
++}
++
++func parseDate(value string) (time.Time, error) {
++	if !datePattern.MatchString(value) {
++		return time.Time{}, errors.New("invalid date")
++	}
++	day, err := time.Parse("2006-01-02", value)
++	if err != nil {
++		return time.Time{}, err
++	}
++	return day.UTC(), nil
++}
++
++func queryValue(r *http.Request, key string) (string, bool) {
++	values, ok := r.URL.Query()[key]
++	if !ok || len(values) == 0 {
++		return "", false
++	}
++	return values[0], true
++}
++
++func overlapsDay(b booking, dayStart time.Time) bool {
++	dayEnd := dayStart.AddDate(0, 0, 1)
++	return b.Start.Before(dayEnd) && dayStart.Before(b.End)
++}
++
++func sortBookings(bookings []booking) {
++	sort.SliceStable(bookings, func(i, j int) bool {
++		if bookings[i].Start.Equal(bookings[j].Start) {
++			return bookings[i].ID < bookings[j].ID
++		}
++		return bookings[i].Start.Before(bookings[j].Start)
++	})
++}
++
++func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
++	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
++	dec := json.NewDecoder(body)
++	if err := dec.Decode(v); err != nil {
++		return err
++	}
++	var extra any
++	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
++		return errors.New("unexpected data after JSON body")
++	}
++	return nil
++}
++
++func writeJSON(w http.ResponseWriter, status int, v any) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(v)
++}
++
++func writeError(w http.ResponseWriter, status int, message string) {
++	writeJSON(w, status, errorResponse{Error: message})
++}
++
++func methodNotAllowed(w http.ResponseWriter, allow string) {
++	w.Header().Set("Allow", allow)
++	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
++}
+diff --git a/booking/booking_test.go b/booking/booking_test.go
+new file mode 100644
+index 0000000..5987fe3
+--- /dev/null
++++ b/booking/booking_test.go
+@@ -0,0 +1,602 @@
++package booking_test
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"example.com/rooms/booking"
++)
++
++type roomJSON struct {
++	ID       int    `json:"id"`
++	Name     string `json:"name"`
++	Capacity int    `json:"capacity"`
++}
++
++type bookingJSON struct {
++	ID     int       `json:"id"`
++	RoomID int       `json:"room_id"`
++	Title  string    `json:"title"`
++	Start  time.Time `json:"start"`
++	End    time.Time `json:"end"`
++	Guests int       `json:"guests"`
++}
++
++type availabilityJSON struct {
++	Date string `json:"date"`
++	Free []struct {
++		Start time.Time `json:"start"`
++		End   time.Time `json:"end"`
++	} `json:"free"`
++}
++
++func newHandler(t *testing.T, dir string) http.Handler {
++	t.Helper()
++	h, err := booking.NewHandler(dir)
++	if err != nil {
++		t.Fatalf("NewHandler: %v", err)
++	}
++	return h
++}
++
++func send(t *testing.T, h http.Handler, method, target string, body any) *httptest.ResponseRecorder {
++	t.Helper()
++	var reader io.Reader
++	if body != nil {
++		switch b := body.(type) {
++		case string:
++			reader = strings.NewReader(b)
++		case []byte:
++			reader = bytes.NewReader(b)
++		default:
++			data, err := json.Marshal(body)
++			if err != nil {
++				t.Fatalf("marshal body: %v", err)
++			}
++			reader = bytes.NewReader(data)
++		}
++	}
++	req := httptest.NewRequest(method, target, reader)
++	rec := httptest.NewRecorder()
++	h.ServeHTTP(rec, req)
++	return rec
++}
++
++func requireStatus(t *testing.T, rec *httptest.ResponseRecorder, want int) {
++	t.Helper()
++	if rec.Code != want {
++		t.Fatalf("status = %d, want %d; body = %s", rec.Code, want, rec.Body.String())
++	}
++}
++
++func requireJSONContentType(t *testing.T, rec *httptest.ResponseRecorder) {
++	t.Helper()
++	if got := rec.Header().Get("Content-Type"); got != "application/json" {
++		t.Fatalf("Content-Type = %q, want application/json", got)
++	}
++}
++
++func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
++	t.Helper()
++	var value T
++	if err := json.Unmarshal(rec.Body.Bytes(), &value); err != nil {
++		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
++	}
++	return value
++}
++
++func createRoom(t *testing.T, h http.Handler, name string, capacity int) roomJSON {
++	t.Helper()
++	rec := send(t, h, http.MethodPost, "/rooms", map[string]any{"name": name, "capacity": capacity})
++	requireStatus(t, rec, http.StatusCreated)
++	return decodeBody[roomJSON](t, rec)
++}
++
++func createBooking(t *testing.T, h http.Handler, roomID int, title, start, end string, guests int) bookingJSON {
++	t.Helper()
++	rec := send(t, h, http.MethodPost, fmt.Sprintf("/rooms/%d/bookings", roomID), map[string]any{
++		"title": title, "start": start, "end": end, "guests": guests,
++	})
++	requireStatus(t, rec, http.StatusCreated)
++	return decodeBody[bookingJSON](t, rec)
++}
++
++func utc(s string) time.Time {
++	t, err := time.Parse(time.RFC3339, s)
++	if err != nil {
++		panic(err)
++	}
++	return t.UTC()
++}
++
++func TestRooms(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++
++	rec := send(t, h, http.MethodGet, "/rooms", nil)
++	requireStatus(t, rec, http.StatusOK)
++	requireJSONContentType(t, rec)
++	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
++		t.Fatalf("empty rooms = %s, want []", got)
++	}
++
++	created := createRoom(t, h, "  Aurora  ", 8)
++	if created.ID != 1 || created.Name != "Aurora" || created.Capacity != 8 {
++		t.Fatalf("created room = %+v", created)
++	}
++
++	// Duplicate names are compared trimmed and case-insensitively.
++	for _, name := range []string{"Aurora", " aurora ", "AURORA"} {
++		rec = send(t, h, http.MethodPost, "/rooms", map[string]any{"name": name, "capacity": 3})
++		requireStatus(t, rec, http.StatusConflict)
++		requireJSONContentType(t, rec)
++	}
++
++	second := createRoom(t, h, "Borealis", 500)
++	if second.ID != 2 {
++		t.Fatalf("second room id = %d, want 2", second.ID)
++	}
++
++	rec = send(t, h, http.MethodGet, "/rooms", nil)
++	requireStatus(t, rec, http.StatusOK)
++	rooms := decodeBody[[]roomJSON](t, rec)
++	if len(rooms) != 2 || rooms[0].ID != 1 || rooms[1].ID != 2 {
++		t.Fatalf("rooms = %+v", rooms)
++	}
++
++	rec = send(t, h, http.MethodGet, "/rooms/1", nil)
++	requireStatus(t, rec, http.StatusOK)
++	requireJSONContentType(t, rec)
++	if got := decodeBody[roomJSON](t, rec); got != created {
++		t.Fatalf("get room = %+v, want %+v", got, created)
++	}
++
++	for _, target := range []string{"/rooms/3", "/rooms/999", "/rooms/abc", "/rooms/0", "/no-such-path"} {
++		rec = send(t, h, http.MethodGet, target, nil)
++		requireStatus(t, rec, http.StatusNotFound)
++		requireJSONContentType(t, rec)
++	}
++}
++
++func TestRoomValidation(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++
++	tests := []struct {
++		name string
++		body any
++	}{
++		{"not json", `{"name":`},
++		{"empty body", ""},
++		{"missing name", map[string]any{"capacity": 2}},
++		{"whitespace name", map[string]any{"name": "   ", "capacity": 2}},
++		{"name too long", map[string]any{"name": strings.Repeat("x", 61), "capacity": 2}},
++		{"capacity zero", map[string]any{"name": "A", "capacity": 0}},
++		{"capacity too large", map[string]any{"name": "A", "capacity": 501}},
++		{"capacity missing", map[string]any{"name": "A"}},
++		{"capacity wrong type", `{"name":"A","capacity":"8"}`},
++		{"trailing json", `{"name":"A","capacity":8} {}`},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			rec := send(t, h, http.MethodPost, "/rooms", tt.body)
++			requireStatus(t, rec, http.StatusBadRequest)
++			requireJSONContentType(t, rec)
++			if got := decodeBody[map[string]string](t, rec); got["error"] == "" {
++				t.Fatalf("missing error message: %s", rec.Body.String())
++			}
++		})
++	}
++
++	// Exactly 60 characters (not bytes) is allowed.
++	rec := send(t, h, http.MethodPost, "/rooms", map[string]any{
++		"name": strings.Repeat("é", 60), "capacity": 1,
++	})
++	requireStatus(t, rec, http.StatusCreated)
++}
++
++func TestBookingCreationNormalizesTimes(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++
++	created := createBooking(t, h, 1, "Planning",
++		"2026-03-02T11:00:00+02:00", "2026-03-02T12:30:00+02:00", 5)
++	if created.ID != 1 || created.RoomID != 1 || created.Title != "Planning" || created.Guests != 5 {
++		t.Fatalf("created booking = %+v", created)
++	}
++	if !created.Start.Equal(utc("2026-03-02T09:00:00Z")) || !created.End.Equal(utc("2026-03-02T10:30:00Z")) {
++		t.Fatalf("times not normalized: %+v", created)
++	}
++
++	rec := send(t, h, http.MethodGet, "/rooms/1/bookings", nil)
++	requireStatus(t, rec, http.StatusOK)
++	requireJSONContentType(t, rec)
++	if !strings.Contains(rec.Body.String(), `"start":"2026-03-02T09:00:00Z"`) {
++		t.Fatalf("start not returned in UTC with Z: %s", rec.Body.String())
++	}
++	if !strings.Contains(rec.Body.String(), `"end":"2026-03-02T10:30:00Z"`) {
++		t.Fatalf("end not returned in UTC with Z: %s", rec.Body.String())
++	}
++}
++
++func TestBookingValidation(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++
++	// A missing room wins over an invalid body.
++	rec := send(t, h, http.MethodPost, "/rooms/99/bookings", `not json`)
++	requireStatus(t, rec, http.StatusNotFound)
++	requireJSONContentType(t, rec)
++
++	valid := func() map[string]any {
++		return map[string]any{
++			"title":  "Planning",
++			"start":  "2026-03-02T09:00:00Z",
++			"end":    "2026-03-02T10:00:00Z",
++			"guests": 2,
++		}
++	}
++
++	tests := []struct {
++		name   string
++		mutate func(map[string]any)
++	}{
++		{"not json", nil},
++		{"missing title", func(m map[string]any) { delete(m, "title") }},
++		{"blank title", func(m map[string]any) { m["title"] = "   " }},
++		{"missing start", func(m map[string]any) { delete(m, "start") }},
++		{"missing end", func(m map[string]any) { delete(m, "end") }},
++		{"bad start", func(m map[string]any) { m["start"] = "2026-03-02 09:00" }},
++		{"bad end", func(m map[string]any) { m["end"] = "tomorrow" }},
++		{"start not quarter hour", func(m map[string]any) { m["start"] = "2026-03-02T09:10:00Z" }},
++		{"end not quarter hour", func(m map[string]any) { m["end"] = "2026-03-02T10:01:00Z" }},
++		{"non-zero seconds", func(m map[string]any) { m["start"] = "2026-03-02T09:00:30Z" }},
++		{"fractional seconds", func(m map[string]any) { m["start"] = "2026-03-02T09:00:00.5Z" }},
++		{"end equals start", func(m map[string]any) { m["end"] = m["start"] }},
++		{"end before start", func(m map[string]any) { m["end"] = "2026-03-02T08:45:00Z" }},
++		{"longer than eight hours", func(m map[string]any) { m["end"] = "2026-03-02T17:15:00Z" }},
++		{"zero guests", func(m map[string]any) { m["guests"] = 0 }},
++		{"negative guests", func(m map[string]any) { m["guests"] = -1 }},
++		{"missing guests", func(m map[string]any) { delete(m, "guests") }},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var body any = `{"title":`
++			if tt.mutate != nil {
++				m := valid()
++				tt.mutate(m)
++				body = m
++			}
++			rec := send(t, h, http.MethodPost, "/rooms/1/bookings", body)
++			requireStatus(t, rec, http.StatusBadRequest)
++			requireJSONContentType(t, rec)
++		})
++	}
++
++	// Exactly eight hours is allowed.
++	rec = send(t, h, http.MethodPost, "/rooms/1/bookings", map[string]any{
++		"title": "Long", "start": "2026-03-02T09:00:00Z", "end": "2026-03-02T17:00:00Z", "guests": 1,
++	})
++	requireStatus(t, rec, http.StatusCreated)
++
++	// Too many guests is 422, not 400.
++	rec = send(t, h, http.MethodPost, "/rooms/1/bookings", map[string]any{
++		"title": "Crowded", "start": "2026-03-03T09:00:00Z", "end": "2026-03-03T10:00:00Z", "guests": 9,
++	})
++	requireStatus(t, rec, http.StatusUnprocessableEntity)
++	requireJSONContentType(t, rec)
++}
++
++func TestBookingOverlapAndListing(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++	createRoom(t, h, "Borealis", 8)
++
++	first := createBooking(t, h, 1, "First", "2026-03-02T10:00:00Z", "2026-03-02T11:00:00Z", 2)
++
++	// Half-open intervals: ending at 10:00 and starting at 10:00 do not conflict.
++	createBooking(t, h, 1, "Before", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", 2)
++	createBooking(t, h, 1, "After", "2026-03-02T11:00:00Z", "2026-03-02T12:00:00Z", 2)
++
++	for _, span := range [][2]string{
++		{"2026-03-02T09:30:00Z", "2026-03-02T10:30:00Z"},
++		{"2026-03-02T10:30:00Z", "2026-03-02T11:30:00Z"},
++		{"2026-03-02T09:00:00Z", "2026-03-02T12:00:00Z"},
++		{"2026-03-02T10:15:00Z", "2026-03-02T10:45:00Z"},
++	} {
++		rec := send(t, h, http.MethodPost, "/rooms/1/bookings", map[string]any{
++			"title": "Clash", "start": span[0], "end": span[1], "guests": 1,
++		})
++		requireStatus(t, rec, http.StatusConflict)
++		requireJSONContentType(t, rec)
++	}
++
++	// Another room does not conflict.
++	sameTimeOtherRoom := createBooking(t, h, 2, "Other room", "2026-03-02T10:00:00Z", "2026-03-02T11:00:00Z", 1)
++	if sameTimeOtherRoom.RoomID != 2 || sameTimeOtherRoom.ID != 4 {
++		t.Fatalf("booking for other room = %+v", sameTimeOtherRoom)
++	}
++
++	// Out-of-order insertion is returned by start.
++	rec := send(t, h, http.MethodGet, "/rooms/1/bookings", nil)
++	requireStatus(t, rec, http.StatusOK)
++	bookings := decodeBody[[]bookingJSON](t, rec)
++	if len(bookings) != 3 {
++		t.Fatalf("got %d bookings, want 3", len(bookings))
++	}
++	for i := 1; i < len(bookings); i++ {
++		if bookings[i].Start.Before(bookings[i-1].Start) {
++			t.Fatalf("bookings not sorted by start: %+v", bookings)
++		}
++	}
++	if bookings[0].ID != 2 || bookings[1].ID != first.ID || bookings[2].ID != 3 {
++		t.Fatalf("unexpected order/ids: %+v", bookings)
++	}
++}
++
++func TestBookingDateFilterAndMidnight(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++
++	overnight := createBooking(t, h, 1, "Overnight",
++		"2026-03-03T23:30:00Z", "2026-03-04T00:30:00Z", 1)
++	morning := createBooking(t, h, 1, "Morning",
++		"2026-03-04T09:00:00Z", "2026-03-04T10:00:00Z", 1)
++
++	for _, date := range []string{"2026-03-03", "2026-03-04"} {
++		rec := send(t, h, http.MethodGet, "/rooms/1/bookings?date="+date, nil)
++		requireStatus(t, rec, http.StatusOK)
++		bookings := decodeBody[[]bookingJSON](t, rec)
++		if date == "2026-03-03" {
++			if len(bookings) != 1 || bookings[0].ID != overnight.ID {
++				t.Fatalf("%s bookings = %+v", date, bookings)
++			}
++		} else if len(bookings) != 2 || bookings[0].ID != overnight.ID || bookings[1].ID != morning.ID {
++			t.Fatalf("%s bookings = %+v", date, bookings)
++		}
++	}
++
++	rec := send(t, h, http.MethodGet, "/rooms/1/bookings?date=2026-03-05", nil)
++	requireStatus(t, rec, http.StatusOK)
++	if bookings := decodeBody[[]bookingJSON](t, rec); len(bookings) != 0 {
++		t.Fatalf("expected no bookings, got %+v", bookings)
++	}
++
++	for _, date := range []string{"", "2026-3-4", "2026-02-30", "today", "2026-03-04T00:00:00Z"} {
++		rec = send(t, h, http.MethodGet, "/rooms/1/bookings?date="+date, nil)
++		requireStatus(t, rec, http.StatusBadRequest)
++		requireJSONContentType(t, rec)
++	}
++
++	rec = send(t, h, http.MethodGet, "/rooms/99/bookings", nil)
++	requireStatus(t, rec, http.StatusNotFound)
++}
++
++func TestAvailability(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++
++	rec := send(t, h, http.MethodGet, "/rooms/1/availability?date=2026-03-02", nil)
++	requireStatus(t, rec, http.StatusOK)
++	requireJSONContentType(t, rec)
++	avail := decodeBody[availabilityJSON](t, rec)
++	if avail.Date != "2026-03-02" || len(avail.Free) != 1 ||
++		!avail.Free[0].Start.Equal(utc("2026-03-02T08:00:00Z")) ||
++		!avail.Free[0].End.Equal(utc("2026-03-02T18:00:00Z")) {
++		t.Fatalf("empty availability = %+v", avail)
++	}
++
++	createBooking(t, h, 1, "Early", "2026-03-02T07:00:00Z", "2026-03-02T08:00:00Z", 1)
++	createBooking(t, h, 1, "First", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", 1)
++	createBooking(t, h, 1, "Second", "2026-03-02T10:30:00Z", "2026-03-02T11:30:00Z", 1)
++	createBooking(t, h, 1, "Late", "2026-03-02T13:00:00Z", "2026-03-02T19:00:00Z", 1)
++
++	rec = send(t, h, http.MethodGet, "/rooms/1/availability?date=2026-03-02", nil)
++	requireStatus(t, rec, http.StatusOK)
++	avail = decodeBody[availabilityJSON](t, rec)
++	want := [][2]string{
++		{"2026-03-02T08:00:00Z", "2026-03-02T09:00:00Z"},
++		{"2026-03-02T10:00:00Z", "2026-03-02T10:30:00Z"},
++		{"2026-03-02T11:30:00Z", "2026-03-02T13:00:00Z"},
++	}
++	if len(avail.Free) != len(want) {
++		t.Fatalf("availability = %+v, want %d intervals", avail, len(want))
++	}
++	for i, span := range want {
++		if !avail.Free[i].Start.Equal(utc(span[0])) || !avail.Free[i].End.Equal(utc(span[1])) {
++			t.Fatalf("interval %d = %v-%v, want %s-%s", i, avail.Free[i].Start, avail.Free[i].End, span[0], span[1])
++		}
++	}
++
++	// Bookings covering the whole window leave an empty (but present) list.
++	createBooking(t, h, 1, "All day first half", "2026-03-03T08:00:00Z", "2026-03-03T16:00:00Z", 1)
++	createBooking(t, h, 1, "All day second half", "2026-03-03T16:00:00Z", "2026-03-03T18:00:00Z", 1)
++	rec = send(t, h, http.MethodGet, "/rooms/1/availability?date=2026-03-03", nil)
++	requireStatus(t, rec, http.StatusOK)
++	if body := strings.TrimSpace(rec.Body.String()); !strings.Contains(body, `"free":[]`) {
++		t.Fatalf("full-day availability = %s, want empty free list", body)
++	}
++
++	for _, target := range []string{
++		"/rooms/1/availability",
++		"/rooms/1/availability?date=",
++		"/rooms/1/availability?date=2026-2-3",
++		"/rooms/1/availability?date=2026-02-30",
++	} {
++		rec = send(t, h, http.MethodGet, target, nil)
++		requireStatus(t, rec, http.StatusBadRequest)
++		requireJSONContentType(t, rec)
++	}
++
++	rec = send(t, h, http.MethodGet, "/rooms/99/availability?date=2026-03-02", nil)
++	requireStatus(t, rec, http.StatusNotFound)
++}
++
++func TestDeleteAndIDReuse(t *testing.T) {
++	dir := t.TempDir()
++	h := newHandler(t, dir)
++	createRoom(t, h, "Aurora", 8)
++
++	first := createBooking(t, h, 1, "First", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", 1)
++	createBooking(t, h, 1, "Second", "2026-03-02T11:00:00Z", "2026-03-02T12:00:00Z", 1)
++
++	rec := send(t, h, http.MethodDelete, fmt.Sprintf("/bookings/%d", first.ID), nil)
++	requireStatus(t, rec, http.StatusNoContent)
++	if rec.Body.Len() != 0 {
++		t.Fatalf("204 body = %q, want empty", rec.Body.String())
++	}
++
++	rec = send(t, h, http.MethodDelete, fmt.Sprintf("/bookings/%d", first.ID), nil)
++	requireStatus(t, rec, http.StatusNotFound)
++	requireJSONContentType(t, rec)
++
++	// The next booking gets a fresh id, not the deleted one.
++	third := createBooking(t, h, 1, "Third", "2026-03-02T13:00:00Z", "2026-03-02T14:00:00Z", 1)
++	if third.ID != 3 {
++		t.Fatalf("new booking id = %d, want 3", third.ID)
++	}
++
++	// A new handler on the same directory keeps everything, including counters.
++	h2 := newHandler(t, dir)
++	rec = send(t, h2, http.MethodGet, "/rooms/1/bookings", nil)
++	requireStatus(t, rec, http.StatusOK)
++	bookings := decodeBody[[]bookingJSON](t, rec)
++	if len(bookings) != 2 || bookings[0].ID != 2 || bookings[1].ID != 3 {
++		t.Fatalf("persisted bookings = %+v", bookings)
++	}
++
++	fourth := createBooking(t, h2, 1, "Fourth", "2026-03-02T15:00:00Z", "2026-03-02T16:00:00Z", 1)
++	if fourth.ID != 4 {
++		t.Fatalf("booking id after reload = %d, want 4", fourth.ID)
++	}
++	nextRoom := createRoom(t, h2, "Borealis", 4)
++	if nextRoom.ID != 2 {
++		t.Fatalf("room id after reload = %d, want 2", nextRoom.ID)
++	}
++}
++
++func TestPersistenceAndDataDirCreation(t *testing.T) {
++	dir := filepath.Join(t.TempDir(), "nested", "data")
++	h := newHandler(t, dir)
++	if _, err := os.Stat(dir); err != nil {
++		t.Fatalf("data directory not created: %v", err)
++	}
++
++	room := createRoom(t, h, "Aurora", 8)
++	created := createBooking(t, h, room.ID, "Planning", "2026-03-02T09:00:00Z", "2026-03-02T10:30:00Z", 5)
++
++	h2 := newHandler(t, dir)
++	rec := send(t, h2, http.MethodGet, "/rooms", nil)
++	requireStatus(t, rec, http.StatusOK)
++	rooms := decodeBody[[]roomJSON](t, rec)
++	if len(rooms) != 1 || rooms[0] != room {
++		t.Fatalf("persisted rooms = %+v", rooms)
++	}
++	rec = send(t, h2, http.MethodGet, "/rooms/1/bookings", nil)
++	requireStatus(t, rec, http.StatusOK)
++	bookings := decodeBody[[]bookingJSON](t, rec)
++	if len(bookings) != 1 || bookings[0].ID != created.ID || !bookings[0].Start.Equal(created.Start) {
++		t.Fatalf("persisted bookings = %+v", bookings)
++	}
++}
++
++func TestInvalidStateFile(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"rooms":`), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := booking.NewHandler(dir); err == nil {
++		t.Fatal("NewHandler accepted an invalid state file")
++	}
++}
++
++func TestRoutingAndMethods(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 8)
++	createBooking(t, h, 1, "First", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", 1)
++
++	tests := []struct {
++		method string
++		target string
++		want   int
++	}{
++		{http.MethodGet, "/rooms", http.StatusOK},
++		{http.MethodPost, "/rooms", http.StatusBadRequest}, // no body
++		{http.MethodPut, "/rooms", http.StatusMethodNotAllowed},
++		{http.MethodDelete, "/rooms", http.StatusMethodNotAllowed},
++		{http.MethodGet, "/rooms/1", http.StatusOK},
++		{http.MethodPost, "/rooms/1", http.StatusMethodNotAllowed},
++		{http.MethodDelete, "/rooms/1", http.StatusMethodNotAllowed},
++		{http.MethodGet, "/rooms/1/bookings", http.StatusOK},
++		{http.MethodPost, "/rooms/1/bookings", http.StatusBadRequest}, // no body
++		{http.MethodPut, "/rooms/1/bookings", http.StatusMethodNotAllowed},
++		{http.MethodGet, "/rooms/1/availability?date=2026-03-02", http.StatusOK},
++		{http.MethodPost, "/rooms/1/availability?date=2026-03-02", http.StatusMethodNotAllowed},
++		{http.MethodDelete, "/bookings/1", http.StatusNoContent},
++		{http.MethodGet, "/bookings/1", http.StatusMethodNotAllowed},
++		{http.MethodPost, "/bookings/1", http.StatusMethodNotAllowed},
++		{http.MethodGet, "/bookings", http.StatusNotFound},
++		{http.MethodGet, "/rooms/1/unknown", http.StatusNotFound},
++		{http.MethodGet, "/unknown", http.StatusNotFound},
++		{http.MethodGet, "/", http.StatusNotFound},
++	}
++	for _, tt := range tests {
++		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
++			rec := send(t, h, tt.method, tt.target, nil)
++			requireStatus(t, rec, tt.want)
++			if rec.Code != http.StatusNoContent {
++				requireJSONContentType(t, rec)
++			}
++		})
++	}
++}
++
++func TestConcurrentBookingsNeverOverlap(t *testing.T) {
++	h := newHandler(t, t.TempDir())
++	createRoom(t, h, "Aurora", 100)
++
++	const attempts = 40
++	var wg sync.WaitGroup
++	statuses := make(chan int, attempts)
++	for i := 0; i < attempts; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			rec := send(t, h, http.MethodPost, "/rooms/1/bookings", map[string]any{
++				"title": "Race", "start": "2026-03-02T09:00:00Z", "end": "2026-03-02T10:00:00Z", "guests": 1,
++			})
++			statuses <- rec.Code
++		}()
++	}
++	wg.Wait()
++	close(statuses)
++
++	created, conflicted := 0, 0
++	for status := range statuses {
++		switch status {
++		case http.StatusCreated:
++			created++
++		case http.StatusConflict:
++			conflicted++
++		default:
++			t.Fatalf("unexpected status %d", status)
++		}
++	}
++	if created != 1 || conflicted != attempts-1 {
++		t.Fatalf("created=%d conflicted=%d, want 1 and %d", created, conflicted, attempts-1)
++	}
++
++	rec := send(t, h, http.MethodGet, "/rooms/1/bookings", nil)
++	requireStatus(t, rec, http.StatusOK)
++	if bookings := decodeBody[[]bookingJSON](t, rec); len(bookings) != 1 {
++		t.Fatalf("got %d bookings after race, want 1", len(bookings))
++	}
++}
+diff --git a/cmd/rooms/main.go b/cmd/rooms/main.go
+new file mode 100644
+index 0000000..2026627
+--- /dev/null
++++ b/cmd/rooms/main.go
+@@ -0,0 +1,17 @@
++package main
++
++import (
++	"log"
++	"net/http"
++
++	"example.com/rooms/booking"
++)
++
++func main() {
++	handler, err := booking.NewHandler("./data")
++	if err != nil {
++		log.Fatal(err)
++	}
++	log.Println("rooms listening on :8080")
++	log.Fatal(http.ListenAndServe(":8080", handler))
++}

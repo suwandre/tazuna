@@ -1,0 +1,18 @@
+Implemented the URL shortener from `SPEC.md`.
+
+**What changed**
+- Added `server.mjs`:
+  - Exports `createServer({ dataDir, now?, baseUrl? })` returning an unlistened `node:http` server.
+  - Persists links atomically to `dataDir/links.json`, including click counts, delete tokens, and tombstones so deleted codes are never reused.
+  - Serializes concurrent writes so every create/click/delete is on disk before its response.
+  - Implements HTML pages (home, shorten form, success, errors, stats) with full escaping, and the JSON API with all specified status codes and `Allow`/`Retry-After` headers.
+  - Strict validation for URLs, aliases/reserved words, RFC 3339 expiry with timezone and calendar checks, crypto-random 7-character codes and delete tokens.
+  - Per-IP 10-per-60-second creation limiter whose rejected attempts do not count.
+  - Direct-run CLI: `node server.mjs --port 8080 --data ./data [--base-url URL]`.
+- Added `test/server.test.mjs` covering pages, API shape, escape behavior, validation ordering, rate limiting, expiry/410, delete auth, 404/405, base URLs, restarts/tombstones, and concurrent clicks.
+- Added `"test": "node --test"` to `package.json`.
+
+**Verification**
+- `npm test` — 12 tests passing, repeated multiple times.
+- `node --check server.mjs`.
+- Manually exercised the CLI, import side-effect behavior, 204 response headers, exact/over 8 KiB bodies, chunked oversized bodies, and `__proto__` alias persistence across restarts.

@@ -1,0 +1,3 @@
+Implement the cron library described in SPEC.md, in TypeScript under src/. Node runs the .ts files directly and
+there are no npm packages. Make it complete and solid: schedulers will depend on exactly the behaviour the spec
+describes.

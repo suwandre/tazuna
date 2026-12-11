@@ -1,0 +1,17 @@
+I wrote `answers.json` to the repository root in the memo's format.
+
+The memo's traps that the script handles:
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z are converted from °F to °C; `-9999` stays missing.
+- **Duplicates:** the first row per timestamp in each file is kept and the rest are dropped; 235 rows dropped in total.
+- **ST06 precipitation:** the JSONL `prcp` values are tenths of a millimetre and are divided by 10. `-9999` is checked before the division.
+- **Local time:** each UTC timestamp is shifted by the station's fixed offset, and only local 2025 hours are used.
+
+I caught one bug during checking: the first run turned missing JSONL precipitation into negative totals, and I fixed it and reran. The final run completed without errors. The script itself was not checked against an independent implementation, so the figures rest on a single pass.
+
+Headline results:
+- **Coldest night:** ST03 on 2025-01-20, -21.83 °C.
+- **Longest heatwave:** ST04 from 2025-08-14, 15 days.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235.
+
+The script lives in a temp directory outside the repository, so the only change in the repo is the new `answers.json`.

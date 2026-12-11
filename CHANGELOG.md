@@ -24,6 +24,62 @@ core. Each stop's record in the session recording now says where its time went (
 core, the time to the run's end, and on a hard stop the kill, the wait for the process and tazuna's own part), so a
 slow one can be traced. Nothing changes in what runs, what is spent, or what is sent: no metric moves.
 
+## Footprint, Tier 0 and a work-shape pilot, 2026-12-11 (bench only)
+
+The first measurements since the 2026-11-28 rounds (tazuna 0.1.235), on the Mac (the bench VM was offline), for tazuna
+0.4.5 against 0.1.235, both built from their tags.
+
+**Footprint.** A whole agent run on one tiny Python fix (`bench/realwork/fp_045.py` over `bench/agent_footprint.py`, 3 runs
+each, every run fixed the bug). The own-loop rivals ran DeepSeek V4.1 Flash 1017 at high on Qwen Cloud's Token Plan, the
+Claude side Haiku 5.5 low with an empty claude config folder:
+
+| setup | peak memory | CPU |
+|---|---|---|
+| tazuna 0.4.5 own loop / 0.1.235 | 18.3-18.5 MB / 18.0-18.5 MB | 0.1 s |
+| tazuna 0.4.5 on the claude CLI 2.1.332 / 0.1.235 | 256-258 MB / 256-257 MB | 0.6 s |
+| Claude Code 2.1.332 | 250-288 MB | 0.7 s |
+| Freehand 0.1.3 | 56 MB | 0.1 s |
+| pi 1.7.0 | 144-146 MB | 0.3 s |
+| OpenCode 2.4.3 | 592-763 MB | 1.4 s |
+| OMP 19.4.0 | 640-678 MB | 0.9 s |
+
+No version since 0.1.235 added memory on either path. OMP is about twice its 2026-11-28 figure (302-329 MB, 19.2.1 on the
+Linux VM; partly the machine).
+
+**Tier 0** (`bench/tier0.jsonl`, two rows): binary 7.85 MB against 7.01 MB (+12%; 3.63 MB at 0.1.11 on this Mac), first
+frame 6.3 against 7.1 ms, replay render 5 against 7 ms, UI 7.9 against 7.8 MB, tool server 2.3 against 2.4 MB, first turn
+2,982 against 2,979 input tokens. UI CPU 3.9% against 4.7% while other work ran on the Mac (1.7-2.1% in October's rows).
+
+**A work-shape set** (`bench/realwork/tasks-shapes`, built by `build_shapes.py` from fixed seeds; ROADMAP decision
+2026-12-11): 4 builds from a written spec with hidden acceptance tests (a Go booking API, 17 checks; a Node URL shortener,
+24; a Python static-site generator, 23; a TypeScript cron library, 23) and 4 analyses over generated data files with exact
+answers (finance consolidation, 11; a household tax return under an invented country's rules, 14; sequencing QC, 12;
+weather stations, 12). Each validates (the reference passes every check, the untouched base none); sloppy references
+score 12-21 of 23-24 on the builds, and solvers that skip documented quirks 2-11 of 12 on the analyses. One own-loop run
+each (DeepSeek V4.1 Flash 1017 high on Qwen) passed all 136 checks; pi, OMP and OpenCode passed the finance task on the new
+`-qwc` arms.
+
+**Claude path against Claude Code on it**, Haiku 5.5 low, 3 runs a task, sums of task medians (calls counted from the
+transcripts: claude's `num_turns` is tool uses + 1, for both harnesses):
+
+| | tazuna lean (its pick in a bare repo) | tazuna repo profile | Claude Code 2.1.332 |
+|---|---|---|---|
+| checks passed | 385/408 | 408/408 | 407/408 |
+| time | 13.8 min | 17.5 min | 14.6 min |
+| model calls / tool uses | 92 / 84 | 75 / 67 | 66 / 70 |
+| cache reads / output | 2.45M / 182k | 3.40M / 247k | 2.39M / 208k |
+| cost at API prices | $0.167 | $0.230 | $0.195 |
+
+- The tasks do not separate the harnesses on quality at Haiku low (both at the ceiling but for a bug); they do on calls,
+  time and cost.
+- Lean lost two runs to a misplaced answers.json: its read, write and edit followed bash's `cd` (fixed in 0.4.7: 0 of 40 runs scored 0 against 3 of 40).
+- The repo profile matches Claude Code on quality at +18% cost and +20% time: as many tool uses, but Claude Code puts 2-4
+  tools in one call where tazuna mostly sends one, and tazuna writes 19% more output. Next: its added rules (cover-all,
+  batching) as an A/B.
+
+Spend: 131 Claude-plan runs, $3.33 at API prices (the 5-hour window at most 51%, the week 57% to 63% with the day's other
+use); 35 Qwen-plan runs.
+
 ## 0.4.5 (2026-12-11): the terminal release again (Windows test fix)
 
 0.4.3 and 0.4.4 stayed in draft: the Windows build's test of the `/keys` undo row still expected "ctrl-z or cmd-z",

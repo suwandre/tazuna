@@ -1,0 +1,12 @@
+Implemented the library in `src/cron.ts` and added a `node:test` suite in `test/cron.test.ts`.
+
+What changed:
+- `parse`: macros, five-field parsing, names, ranges, steps, `a/n` expansion, DOW `7 → 0`, sorted/deduped fields, `CronError` for all invalid forms, and the “can never fire” month/day check.
+- `nextRuns`: strict whole-minute start after `from`, jump-based month/day/hour/minute search (no minute-by-minute scanning), 1–1000 count and valid-`Date` `RangeError` validation, leaves `from` untouched.
+- `matches`: UTC field matching that ignores seconds/milliseconds, with the classic DOM/DOW OR rule and the starts-with-`*` AND rule.
+- The unrestricted/restricted state is kept in a private `WeakMap`, so the returned `Schedule` has exactly the five documented arrays.
+
+Verification:
+- `tsc -p tsconfig.json` passes.
+- All 18 tests pass, including spec examples, error cases, leap-year/2100 behavior, OR/AND day semantics, and a randomized-style comparison against a minute-by-minute reference.
+- 200 runs of `0 0 29 2 *` complete in ~9 ms.

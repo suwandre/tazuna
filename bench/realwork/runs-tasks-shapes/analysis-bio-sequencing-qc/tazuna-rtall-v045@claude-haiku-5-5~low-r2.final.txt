@@ -1,0 +1,15 @@
+I wrote the QC figures to `answers.json` in the repo root. The protocol ran as written, and the totals reconcile: 20,256 passing plus 2,794 discarded equals 23,050 reads.
+
+Decisions I made from the README and run notes:
+- **S08 is excluded** from every figure, as the 12-03 note asks. Its file `GATCAGTC_L001.fastq` was skipped, so its reads are not in any total.
+- **S03 and S04 barcodes are swapped** per the 12-02 correction: S03 is `TTAGGCAT` and S04 is `TGACCAGT`. The condition stays with the sample, so S03 is control.
+- **S05 is summed across lanes 1 and 2**, as the protocol requires.
+
+Result highlights:
+- **Failing samples: `["S03"]`.** Only 70.44% of its reads pass, below the 85% threshold. S07 passes at 86.8%, just above the line.
+- **Adapter-trimmed reads:** 3,899 across all samples.
+- **Discarded:** too_short 1,862, too_many_n 298, low_quality 634.
+- **Run pass rate:** 87.88%.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+
+The computation script is in `/tmp/qc_run42/qc.py`, outside the data directory. I ran it with `python3 -I` and it checked every record's structure before counting. I haven't committed anything.

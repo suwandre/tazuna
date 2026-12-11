@@ -1,0 +1,13 @@
+Done — I created `answers.json` with the requested figures.
+
+**Result:** total income **192,909.73 T**, taxable income **156,948.91 T**, income tax **31,244.67 T**, credits **3,263.58 T**, tax paid **20,316.55 T**, so the **balance due is 7,664.54 T**.
+
+Key judgments applied from `RULES.md`:
+- Used the corrected Westbrook statement only; excluded the 2024 Kettle Lane statement and 2024 Harbour interest.
+- Capped Ada’s pension contributions at 10,000 T.
+- Applied named-lot costing for Northgate and FIFO for Fernhill, ignoring cancelled trades.
+- Treated rent on its payment date (so January 2026 rent paid early counts in 2025; January 2025 rent paid in 2024 does not), excluded deposits/improvements/mortgage principal, and used the 96/175 rented floor-area share.
+- Applied charity registration dates and donation caps; excluded Lina from the child credit and both Lina and Max from childcare by age.
+- Included only 2025 Revenue Office instalments in tax paid.
+
+I verified the figures with exact rational arithmetic and checked that total income, taxable income, bracket tax, credits and balance due all reconcile.

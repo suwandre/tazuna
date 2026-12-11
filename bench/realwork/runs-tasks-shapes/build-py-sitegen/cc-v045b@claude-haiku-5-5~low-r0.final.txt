@@ -1,0 +1,17 @@
+The generator is built in `sitegen/` (standard library only), and `python3 -m sitegen build example OUT` exits 0 and writes the expected pages, tag pages, feed and static files. The 26 tests in `tests/test_sitegen.py` pass (`python3 -I -m unittest discover -s tests`). Nothing is committed.
+
+**Layout**
+- `sitegen/__main__.py`: the `build SRC OUT` command. Prints each error as `error: PATH: MESSAGE` and exits 1.
+- `sitegen/build.py`: reads and validates `site.json`, templates and posts, then writes the output.
+- `sitegen/markdown.py`: block and inline Markdown, plus the plain-text feed summary.
+
+**Choices the spec left open**
+- **Error wording.** Messages such as `missing title`, `invalid date "..."` and `unknown placeholder "nope"` are my own. Only the slug-duplicate message is fixed by the spec, and it matches the example exactly. If other tools match on text, those strings need agreeing.
+- **Multiple errors per file.** Every problem in a file is reported, one line each, and posts are checked even when others fail.
+- **Duplicate slugs.** A slug counts as taken even when its post has other errors or is a draft.
+- **Code spans before links.** Code spans are matched first, so a link label cannot contain a code span. This follows the spec's numbered order.
+- **Language attribute.** The fence language is HTML-escaped before it goes into `class="language-..."`.
+- **Refusing to delete the source.** If `OUT` is `SRC` or contains it, the build stops with `error: OUT: would delete the site folder` before anything is removed. This is not in the spec.
+- **Missing folders.** A missing `content/` or template is reported as an error.
+
+Not checked: whether the chosen emphasis pairing matches every edge case the spec intends (for example `*` next to `**`), since the spec's wording is open to more than one reading.

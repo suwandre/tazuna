@@ -1,0 +1,14 @@
+I've written the 2025 station summary to `answers.json` in the memo's format.
+
+Handling of the data traps in the memo and changelog:
+- **ST03:** rows before 2025-04-15T09:00Z are Fahrenheit and are converted to Celsius. The cutoff is applied in UTC.
+- **Duplicates:** for each station, only the first row with a given timestamp counts. This drops 235 rows in total, across all files.
+- **Time handling:** timestamps are shifted by each station's fixed offset to local time. Only local 2025 hours are used, so the ST05 late-uploaded hours at the end of its file are placed by timestamp, not file position.
+- **Missing values:** `-9999` is treated as missing in temperature and precipitation for both file formats. JSONL precipitation is divided by 10 to get millimetres.
+
+Headline results:
+- Longest heatwave: ST04, starting 2025-08-14, 15 days.
+- Coldest complete night: ST03, 2025-01-20, -21.83 °C.
+- Wettest day: ST04, 2025-10-06, 83.5 mm.
+
+I checked that the script runs cleanly and the output parses as JSON. I did not cross-check the figures against an independent calculation. The script is in `~/rw-scripts/compute.py`, outside the repo, and `answers.json` is untracked. I haven't committed it.

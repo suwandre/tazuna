@@ -1,0 +1,14 @@
+Implemented `sitegen` as a standard-library-only Python package:
+
+- `sitegen/core.py`: site/config loading, post front matter validation, slug/tag/draft rules, Markdown parsing and inline rendering, template substitution, HTML pages, Atom feed, static copying, and spec-format errors.
+- `sitegen/__main__.py`: `python3 -m sitegen build SRC OUT` entry point.
+- `tests/test_sitegen.py`: coverage for example site, ordering/drafts/tags/feed limits, empty sites, output replacement and error preservation, duplicate slugs, multi-post errors, escaping, single-pass placeholders, Markdown blocks/inline markup, and summaries.
+
+Verified with:
+
+```bash
+python3 -m unittest discover -s tests -q
+python3 -m sitegen build example /tmp/example-final
+```
+
+All 12 tests pass, the example builds successfully, and the generated feed parses as valid XML.

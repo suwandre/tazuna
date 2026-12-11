@@ -1,0 +1,25 @@
+The booking service is built in `booking/` with a `cmd/rooms/main.go` entry point. `go vet` is clean, gofmt reports nothing, and all 21 test functions pass under `-race`. Nothing is committed.
+
+**Files**
+- `booking/model.go`: types, validation rules, quarter-hour parsing, and the free-time calculation.
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)`, the seven routes on `net/http`'s `ServeMux`, and the request handlers.
+- `booking/store.go`: load and save of a single `state.json`.
+- `booking/handler_test.go`: covers every endpoint and each rule's error case, plus persistence, save failure, and concurrent bookings.
+
+**How the spec is met**
+- Every change is written to `state.json` via a temp file, fsync, and rename. A failed save returns 500 and leaves memory unchanged, so the id counter is not consumed either.
+- Room and booking counters are stored, not derived from the data, so ids are never reused after a delete.
+- A single mutex covers each booking's check and commit, so concurrent requests cannot both book the same time.
+- Booking checks run in the spec's order: room exists (404), body valid (400), capacity (422), overlap (409).
+
+**Choices the spec left open**
+- Ids that are non-numeric, zero, or negative return 404, as an unknown room or booking.
+- A body over 1 MiB returns 413. Unknown JSON fields are ignored.
+- The booking title is stored trimmed, as the room name is.
+- On the availability endpoint, an unknown room returns 404 before the date is checked.
+- Deleting an unknown booking returns 404.
+- Unknown paths and wrong methods come from `ServeMux` with a plain-text body, which the spec allows.
+
+**Not done**
+- No `README.md` update.
+- The service is not run against a live server; the tests exercise it through `httptest`.

@@ -1,0 +1,14 @@
+I wrote the QC answers to `answers.json` in the README format.
+
+Two corrections from `run_notes.md` shaped the analysis:
+- **S03 and S04 barcodes are swapped** relative to `samplesheet.csv`. I used S03 = TTAGGCAT and S04 = TGACCAGT, matching the file names.
+- **S08 is withdrawn**, so it is left out of every key, total, condition and list. Its reads in `fastq/` are not counted.
+
+S05's reads come from two lanes and are combined. I checked the raw files: record counts match the reads, with no blank lines or non-ACGTN bases.
+
+Headline results:
+- **Run-level:** 87.88% of reads pass (20,?) across seven samples. Discards: 1,862 too short, 298 too many N, 634 low quality. 3,899 reads were adapter-trimmed.
+- **Failing samples:** S03 (70.44% passing). S07 passes the percentage threshold (86.8%) and stays in.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+The calculation script is in `qc_scripts/qc.py`. It runs with `python3 -I qc_scripts/qc.py` from the run directory and regenerates `answers.json`. I didn't run any tests, since the task had none; the checks were the raw-file sanity pass and the read-count cross-check above.

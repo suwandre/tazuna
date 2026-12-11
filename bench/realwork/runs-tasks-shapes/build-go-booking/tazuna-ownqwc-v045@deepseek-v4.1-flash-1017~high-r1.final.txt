@@ -1,0 +1,5 @@
+Implementation matches the spec: `booking.NewHandler` loads and atomically persists state in `dataDir/state.json`, routes all required endpoints, enforces room/booking validation order, UTC time normalization, half-open overlap checks, date filtering and availability windows, and serializes mutations with a mutex. Added `cmd/rooms/main.go` serving on `:8080`.
+
+Added tests covering every endpoint, validation and error path, 404/405 routing, ID counters after delete/reload, persistence, and concurrent bookings.
+
+Verification: `go vet ./...` and `go test ./... -count=1` both pass.

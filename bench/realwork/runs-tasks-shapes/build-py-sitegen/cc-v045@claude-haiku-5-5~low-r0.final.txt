@@ -1,0 +1,19 @@
+I built `sitegen` as a standard-library-only Python package in `sitegen/`. `python3 -m sitegen build example OUT` builds the example site with exit 0, and invalid sites print `error: PATH: MESSAGE` lines to stderr with exit 1 and write nothing. I did not commit anything.
+
+**Files**
+- `sitegen/__init__.py`, `sitegen/__main__.py`: entry point.
+- `sitegen/build.py`: `site.json`, templates and posts loading and validation; rendering of pages, tag pages, feed and static copy; error reporting.
+- `sitegen/mdrender.py`: the Markdown subset (blocks and inline markup), with HTML and plain-text output. The plain text is used for feed summaries.
+
+**Checks run**
+- The example builds. I read the output: post and tag pages, home page, feed, and the static copy all look as the spec describes.
+- Error cases on a broken copy of the example: bad date, bad tag, unknown key, duplicate slug naming the earlier file, missing front matter, unclosed front matter, and an invalid slug with CRLF line endings. All were reported, and `OUT` was not created.
+- Markdown edge cases: emphasis, unpaired asterisks, code spans, links with escaping, fenced code containing Markdown-looking lines, seven `#`, and `#tag`.
+- I did not run a test suite; there isn't one in the repo.
+
+**Choices where the spec was silent**
+- A missing `content/` folder, a missing or unreadable template, or a bad `site.json` is an error.
+- `OUT` must not be `SRC`, inside `SRC`, or contain `SRC`. Refusing this protects the source from the "remove OUT first" rule.
+- Single-asterisk emphasis only pairs runs of exactly one `*`, so `**` is never split into `*` pieces.
+- Strong runs are matched before emphasis, as the spec's order says. Emphasis may span a strong run, as the spec's text-level reading implies.
+- Error messages after the `PATH:` prefix are my wording; the spec fixes only the format and the slug-collision message.

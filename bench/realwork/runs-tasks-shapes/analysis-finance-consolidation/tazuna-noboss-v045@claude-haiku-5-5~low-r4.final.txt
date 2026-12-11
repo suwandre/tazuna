@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for. The file parses as valid JSON.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top 3 customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+**How I got there:** I converted each entry at its own month's average rate and applied the memo's rules in order: reversals, then intercompany, then the revenue, COGS and opex definitions. The main data issues I handled:
+- **DE01 duplicates:** 72 entry ids appear twice in the German export. The repeats are identical copies, so I counted each entry once.
+- **Number formats:** the German amounts (`1.234,56`) and the US and Japanese dates are parsed per each file's format.
+- **Reversals:** 420 reversing entries cancel 420 original entries, giving 840 excluded. Every reversal points to an entry in the same file, and none is reversed twice.
+
+**Judgement call:** the memo's reversal count says "how many entries" without saying whether the cancelled originals count. I counted both the reversing entries and the originals, since rule 2 leaves out both. If Controlling means only the reversing entries, the answer is 420.
+
+I did not add tests because this was a one-off analysis rather than a change to existing code. The calculation script is in `/tmp/fin_analysis/`, outside the repo, and I did not commit anything.

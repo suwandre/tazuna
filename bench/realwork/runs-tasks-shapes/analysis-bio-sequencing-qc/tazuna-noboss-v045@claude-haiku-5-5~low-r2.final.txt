@@ -1,0 +1,16 @@
+I wrote the run 42 QC figures to `answers.json` in the README's format. Only S03 fails the acceptance threshold.
+
+Before computing, I applied the corrections in `run_notes.md`:
+- **Barcode swap:** S03 is barcode `TTAGGCAT` and S04 is `TGACCAGT`, the reverse of the sample sheet.
+- **S08 withdrawn:** its reads are in `fastq/`, but I left it out of every answer.
+- **S05 on two lanes:** its reads from `GCCAATGA_L001` and `_L002` are both counted.
+
+Headline results:
+- **Passing reads:** 87.88% of reads across S01–S07 pass.
+- **S03:** 70.44% of its reads pass (2,395 of 3,400), so it fails the 85% threshold.
+- **S07:** 86.8% passes, just above the threshold, so it is not flagged.
+- **Discards:** 1,862 too short, 298 too many N, 634 low quality.
+- **Adapter-trimmed reads:** 3,899.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+
+I computed these with a script in `/tmp/run42_qc/qc.py`, outside the data directory. The script was run once to produce the file, and the output has the expected key set. I did not write a separate test suite, and I checked the numbers only through this single run rather than an independent recount. `answers.json` is untracked and I have not committed it.

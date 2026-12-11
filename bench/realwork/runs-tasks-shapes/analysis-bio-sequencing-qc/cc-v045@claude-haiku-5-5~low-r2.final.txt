@@ -1,0 +1,26 @@
+I wrote `answers.json` in the project root, in the format the README gives. It parses and has all the required keys. It is not committed.
+
+**Run 42 QC:** sample S03 fails the acceptance threshold. Only 70.44% of its reads pass, against the 85% minimum. The other six samples pass.
+
+Key results:
+
+| Sample | Reads in | Passing | % passing | Mean len | GC % | Dup % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Run totals:** 20,256 of 23,050 reads pass (87.88%). 3,899 reads were adapter-trimmed. Discards were 1,862 too short, 298 too many N, and 634 low quality.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+- **Failing samples:** `["S03"]`.
+
+**How I read the notes:**
+- The 2026-12-02 correction swaps the barcodes of S03 and S04. I used the corrected mapping, so S03 is `TTAGGCAT`, and S04 is `TGACCAGT`.
+- S08 (`GATCAGTC`) was withdrawn, so I left its reads out of every total, condition and list.
+- S05 spans lanes 1 and 2, so its counts include both files.
+
+The computation script is at `/tmp/run42qc.97yb/qc.py`, outside the data folder. It runs with `python3 -I`.

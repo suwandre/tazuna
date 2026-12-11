@@ -1,0 +1,20 @@
+I built the generator as the `sitegen/` package (standard library only), with tests in `tests/`. `python3 -m sitegen build example OUT` produces the full site, and all 35 unit and end-to-end tests pass (`python3 -m unittest discover -s tests -t .`).
+
+**Layout**
+- `sitegen/posts.py`: front matter and validation (all problems per file, one line each).
+- `sitegen/markdown.py`: block parsing, inline markup, and plain-text summaries.
+- `sitegen/templates.py`: placeholder checks and one-pass substitution.
+- `sitegen/feed.py`: the Atom feed.
+- `sitegen/build.py`: loads and validates the whole site, renders everything in memory, and only then clears and writes OUT.
+- `sitegen/cli.py` and `__main__.py`: the command line.
+
+**Decisions where the spec was silent or ambiguous**
+- **Emphasis:** no nesting. A `**` run that fails to close does not fall back to `*`. A single `*` closer may not touch another `*`.
+- **Blank lines:** any whitespace-only line counts as blank, not just spaces.
+- **Language class:** the fence language is HTML-escaped.
+- **XML escaping:** `&`, `<`, `>`, `"` and `'` become `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;`.
+- **Missing `content/`:** reported as an error; the spec only marks `static/` optional.
+- **Output folder guard:** an OUT that equals or contains the site folder is refused, so a build can't delete its own source. The spec doesn't cover this.
+- **Other errors:** `site.json` values must be strings, and a missing SRC is reported as `error: SRC: not a folder`. These messages are my wording.
+
+I did not commit anything. The only change to existing files is a short test note appended to `README.md`.

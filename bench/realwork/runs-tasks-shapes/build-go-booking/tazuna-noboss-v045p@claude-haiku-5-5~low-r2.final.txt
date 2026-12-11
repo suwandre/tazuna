@@ -1,0 +1,5 @@
+I removed the debug print from `booking/booking.go`, and the tests still pass with `-race`; `gofmt` and `go vet` are clean.
+
+- **Removed:** the `fmt.Fprintln(os.Stderr, "booking:", err)` in `writeInternal`. Because nothing used its `err` argument any more, I dropped that parameter too. The three call sites (room create, booking create, booking delete) now call `writeInternal(w)`. A failed save still returns a 500 with `{"error": "internal error"}`, but nothing logs the underlying cause now.
+- **Kept:** the `log` calls in `cmd/rooms/main.go` (startup message and fatal exit). They are the program's own messages, not debugging output. Say if you want them gone too.
+- **Scratch files:** none exist. The only test file is `booking/booking_test.go`, which is real coverage.

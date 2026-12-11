@@ -1,0 +1,18 @@
+I built `sitegen` as a standard-library-only package at `sitegen/`, and `python3 -m sitegen build SRC OUT` works. The example builds with exit 0, and the 16 unittest tests pass (run with `python3 -m unittest discover -s tests`). I haven't committed anything.
+
+**What's in place**
+- `sitegen/site.py`: reads and validates `site.json`, the four templates and the posts. It renders every page in memory and writes only if there are no errors. Each error is one `error: PATH: MESSAGE` line on stderr, exit 1, and `OUT` is untouched. It also writes the Atom feed.
+- `sitegen/markdown.py`: blocks, inline markup, and the plain-text feed summary.
+- `sitegen/templates.py`: single-pass placeholder substitution.
+- `sitegen/__main__.py`: the CLI.
+- `tests/test_sitegen.py`: covers the Markdown rules, front-matter and slug/date/tag errors, duplicate slugs, template placeholders, drafts, ordering, static copying, and the no-write-on-error guarantee.
+
+**Choices the spec left open**
+- **Error messages** are my wording, apart from the duplicate-slug line, which matches the spec exactly. Front-matter errors name the line number.
+- **Every problem is reported**, not just one per post; the generator checks each front-matter field and reports each failure.
+- **Missing inputs** (`site.json`, `content/`, or a template) are reported as errors.
+- **Feed escaping** uses the five XML entities, with `&apos;` and `&quot;`.
+- **Emphasis**: `**` pairs are resolved first, then `*`, so `*a **b** c*` becomes `<em>` around `<strong>`.
+- **Safety guard**: I added a check that refuses to build if `OUT` is the site folder or contains it, since the build deletes `OUT` first. This isn't in the spec.
+
+**Example output** (`example/`): the draft post `ideas` gets no page, the `intro` tag page exists because of `hello`, and the feed lists `tour` before `hello`, as the ordering rules require.

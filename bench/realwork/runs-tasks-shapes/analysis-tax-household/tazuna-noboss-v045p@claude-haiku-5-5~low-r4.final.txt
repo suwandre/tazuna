@@ -1,0 +1,30 @@
+I've written the 2025 return to `answers.json`. It comes out as a refund of 2,526.80 T.
+
+| Figure | Talens |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Capital gains taxable | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+The main judgement calls, all taken from RULES.md:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Joel's 2024 Kettle Lane statement is excluded. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** the savings allowance is applied to the household total across all accounts, including Pia's.
+- **Capital gains:** the 2024 assessment's 13,300.22 T capital loss is used against the 2025 gain, up to half the net gain.
+- **Rental:** rent is counted when received, so the 2,150 T paid on 29 Dec 2025 for January 2026 is included. Shared costs and depreciation are apportioned at 96/175 of the floor area. Unit B costs and the improvements are excluded.
+- **Donations:** 16 donation receipts were excluded because their charity IDs are not on the official register, or the charity was not registered on the donation date. Two charities were capped at 1,500 T each.
+- **Childcare:** Max is 13 at year end, so his after-school club fees are excluded. Pia and Ole are each capped at 4,000 T.
+- **Child credit:** three children count (Max, Pia and Ole). Lina turned 18 in November 2025.
+- **Tax paid:** this is the four 650 T instalments paid in 2025. The 2024 balance and 2024 late interest are not included.
+
+The calculations were done with a script in `/tmp/brenner_calc/`, outside the documents folder. I checked the main figures by hand. I did not add tests, since the repo has none, and I did not commit the file.

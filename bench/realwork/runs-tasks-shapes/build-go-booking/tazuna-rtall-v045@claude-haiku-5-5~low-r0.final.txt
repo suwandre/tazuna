@@ -1,0 +1,26 @@
+The booking service is built per SPEC.md, and its tests pass under `go test -race`. Nothing is committed.
+
+**Files**
+- `booking/handlers.go`: `NewHandler(dataDir string) (http.Handler, error)`, the routes, request validation and JSON responses.
+- `booking/store.go`: in-memory state, the mutex, and persistence.
+- `booking/schedule.go`: interval overlap, quarter-hour check, and free-time calculation.
+- `booking/booking_test.go`: endpoint, validation, persistence and concurrency tests.
+- `cmd/rooms/main.go`: serves `./data` on `:8080`.
+
+**Behaviour**
+- Standard library only. Routing uses Go 1.22 `ServeMux` method patterns, so wrong methods give 405 and unknown paths give 404.
+- Booking checks run in the spec's order: room 404, then body 400, then capacity 422, then overlap 409.
+- Every change is written to `dataDir/state.json` through a temp file, fsync and rename before the response is sent. If the write fails, the change is rolled back and the client gets 500.
+- Counters are restored on restart, and deleted ids are never reused.
+- All operations hold one mutex, so concurrent requests cannot book overlapping times. A test fires 50 simultaneous bookings for the same slot and expects exactly one 201.
+
+**Choices where the spec was silent**
+- Non-numeric or zero ids in paths (such as `/rooms/abc`) return 404, not 400.
+- Unknown JSON fields are ignored.
+- Request bodies over 1 MiB, trailing data after the JSON object, and malformed bodies all return 400.
+- Booking titles are stored trimmed.
+- Names and titles are measured in characters, not bytes.
+- The `date` filter on `GET /rooms/{id}/bookings` is optional. Without it, all bookings are listed.
+- A booking that crosses midnight is clipped to the 08:00–18:00 window when computing availability. With the 8-hour cap, such a booking can't reach the window at all.
+
+**Test-writing mistakes I fixed:** three of my test expectations were wrong, and the code was right in each case. Two bookings were longer than the 8-hour cap, and one room had too little capacity. I corrected the tests, not the code.

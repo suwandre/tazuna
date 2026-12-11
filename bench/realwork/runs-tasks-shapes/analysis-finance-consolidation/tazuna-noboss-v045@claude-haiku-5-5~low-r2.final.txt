@@ -1,0 +1,22 @@
+I've written `answers.json` in the memo's format with all nine answers.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I got there:**
+- **DE01 duplicates:** the German export repeats 72 entry lines exactly. I counted each entry ID once, as the memo requires.
+- **Reversals:** 420 entries reverse 420 others, all within the same file. I excluded both sides of each pair, giving 840. The count is taken after removing the DE01 repeats, so it is not inflated by them.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from the consolidated figures. Their revenue net of contra-revenue is the elimination figure.
+- **FX:** each entry is converted at the average rate for its own entry-date month.
+- **Growth:** Q4 is Oct–Dec 2025 and Q3 is Jul–Sep 2025, both on the same basis.
+
+**Checks:** The ledgers have no unknown account codes, no malformed amounts or dates, and every reversal target exists. `answers.json` parses correctly. The scripts are in `/tmp/fc_analysis/`, outside the data folder. Nothing else in the repo was changed.

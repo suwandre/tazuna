@@ -1,0 +1,19 @@
+Implementation complete. Summary of what I built and verified:
+
+## Changed/added files
+
+- **`src/errors.ts`** — `CronError extends Error` with `name = "CronError"`.
+- **`src/fields.ts`** — the five field descriptors and expansion: wildcards, single values, names (`JAN`–`DEC`, `SUN`–`SAT`, case-insensitive, only in their own field), inclusive ranges (`a <= b`), steps (`*` starts at the field's first value, `a/n` expands to `a`–last, range steps), day-of-week `7 → 0` normalization after expansion, sorting/dedup, and all the documented errors (empty items, bad ranges, missing/zero/non-integer/multiple steps, out-of-range and non-numeric values).
+- **`src/cron.ts`** — public API:
+  - `parse` handles whitespace/tab separation, the six macros (`@yearly`/`@annually`, `@monthly`, `@weekly`, `@daily`/`@midnight`, `@hourly`), and the "can never fire" check (unrestricted day-of-week + day-of-month/month combinations, with February 29 counted as existing). Metadata (sets + which day fields start with `*`) lives in a `WeakMap`, so a `Schedule` has exactly the five documented enumerable properties.
+  - `matches` applies the classic OR rule when both day fields are restricted, and the AND rule when either starts with `*`; seconds/milliseconds are ignored.
+  - `nextRuns` rounds to the first whole minute strictly after `from`, jumps between allowed months, iterates only days of allowed months, and binary-searches hours/minutes; validates `count` (integer 1–1000) and `from` with `RangeError`, never mutates `from`, and handles real month lengths, Gregorian leap years, and dates before year 100.
+- **`test/cron.test.ts`** — 20 tests covering expansion examples, macros, every listed invalid-expression case, the OR/AND day rule, rounding boundaries, leap years (including 2100), argument validation, Sunday `0`/`7` equivalence, deep-past dates, and the 200-run Feb-29 performance requirement.
+- **`package.json`** — added `"test": "node --test test/"`.
+
+## Verification
+
+- `node --test test/` → 20/20 pass.
+- `tsc -p .` → clean (global `tsc`, strict/erasable settings).
+- Cross-checked `nextRuns` against a brute-force minute-by-minute `matches` scan for 15 expression shapes — identical results.
+- 200 runs of `0 0 29 2 *` in ~1.5 ms; 1000 runs in ~3.4 ms.

@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the memo's format.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I counted**
+- I converted each entry at the average rate for its own month.
+- The 72 repeated entry IDs in the German export are identical copies, so I counted each once.
+- Reversals: 420 reversing entries and the 420 entries they cancel are left out, which gives 840.
+- Intercompany entries are any counterparty coded US01, DE01 or JP01, and they are excluded from every consolidated figure.
+- Top customers are ranked by revenue among external counterparties. No `BA` counterparty has FY2025 revenue, so they do not affect the ranking.
+
+**Checks:** every reversal points to an entry that exists in the exports, and the dates and amounts all parse. The script is in `/tmp/consol_fy25/consolidate.py`, outside the data folder, and I re-ran it to produce the file. The repo has no test suite, so there was nothing else to run.

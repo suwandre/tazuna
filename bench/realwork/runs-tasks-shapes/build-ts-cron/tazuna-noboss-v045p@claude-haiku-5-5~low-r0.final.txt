@@ -1,0 +1,18 @@
+The cron library is in `src/cron.ts`, with tests in `tests/cron.test.ts`. All 15 tests pass under `node --test tests/`, and the README example runs.
+
+**What's there**
+- `parse`, `nextRuns`, `matches`, `CronError` and the `Schedule` interface, as the spec defines them. Schedule also carries two flags, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, which the day rule needs.
+- Expression parsing covers all the field syntax, names, the 7-as-Sunday alias, steps (`*/n`, `a/n` meaning `a-L/n`), macros, and the "never fires" check for unrestricted day-of-week.
+- `nextRuns` skips whole months, days and hours rather than stepping every minute. 1000 runs of `0 0 29 2 *` take about 40 ms.
+- The day rule is OR when both day fields are restricted and AND when either is `*`-started.
+
+**Choices the spec didn't settle**
+- `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns`.
+- A `nextRuns` call that would run past the largest representable `Date` throws a `RangeError` instead of returning fewer than `count` dates.
+- Non-string expressions throw a `CronError`.
+
+**Verification**
+- Tests cover parsing, invalid expressions, exact-minute semantics, day/weekday rules, month lengths, leap years, the 200-run performance case, argument validation, and a brute-force check of `matches` against `nextRuns`.
+- The test failures during the run were all mistakes in my test expectations, which I corrected. The implementation needed no changes.
+
+Nothing is committed.

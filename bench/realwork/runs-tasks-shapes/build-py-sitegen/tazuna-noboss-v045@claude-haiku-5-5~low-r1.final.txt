@@ -1,0 +1,18 @@
+I built `sitegen` as a standard-library Python package at the repo root. `python3 -m sitegen build example OUT` builds the example site, and the 18 unittest tests pass (`python3 -m unittest discover -s tests`). Nothing is committed. `example/` is unchanged.
+
+**Layout**
+- `sitegen/cli.py`, `__main__.py`: the `build SRC OUT` command; prints `error: PATH: MESSAGE` lines and exits 1 on an invalid site.
+- `sitegen/posts.py`: line splitting, front matter, and the field rules.
+- `sitegen/markdown.py`: blocks, inline markup, and the plain-text summary.
+- `sitegen/feed.py`: the Atom feed.
+- `sitegen/build.py`: site.json and template validation, post loading, ordering, and writing the output.
+- `tests/test_sitegen.py`: tests for the parsing, Markdown, feed, and error rules.
+
+**Choices the spec leaves open**
+- **One error line per invalid post.** The first problem found in that post is reported, so a post never gets two lines. Each template reports only its first unknown placeholder.
+- **Error wording** for cases the spec does not word (missing keys, bad JSON, bad template placeholders, the missing `content/` folder) is my own.
+- **Error order:** `site.json`, then the four templates, then posts in file-name order.
+- **Refusing to build into a folder that contains SRC.** Replacing OUT would otherwise delete the source. This is an addition to the spec.
+- **Emphasis** is applied as strong first, then em, each with the nearest-closing rule. Nested or unusual asterisk runs may pair differently from what you intended; the spec's wording is ambiguous there.
+
+I initially wrote the package into `example/` by mistake (a leftover `cd` made my relative writes land there). I moved it to the repo root before any build or test ran.

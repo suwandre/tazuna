@@ -1,0 +1,20 @@
+The booking service is built in `./booking`, with a runnable server in `cmd/rooms/main.go`. All tests pass under `go test -race`, and `go vet` and `gofmt` are clean. I did not commit anything.
+
+**Files**
+- `booking/booking.go`: `NewHandler(dataDir)`, routing, validation, availability.
+- `booking/store.go`: in-memory state under one mutex, saved to `dataDir/state.json` after every change.
+- `booking/booking_test.go`: covers each rule in the spec, persistence across restarts, id continuity, routing errors, and a 50-goroutine race on one slot that must yield exactly one booking.
+- `cmd/rooms/main.go`: serves `:8080` with `./data`, shuts down on SIGINT/SIGTERM.
+
+**Choices the spec left open**
+- **Routing is hand-written, not `ServeMux`**, so 404 and 405 responses are also JSON with `Content-Type: application/json`. A 405 sets an `Allow` header. `HEAD` is treated as `GET`.
+- **Non-numeric or zero ids** (`/rooms/abc`, `/rooms/0`) return 404, the same as a missing room.
+- **Check order on availability and room lists:** room existence (404) comes before query validation (400), matching the booking rule.
+- **Persistence:** the whole state is rewritten through a temp file, fsynced, and renamed. If a save fails, the change is rolled back and the client gets a 500. Id counters are never rolled back, so ids are never reused.
+- **Corrupt state** on startup makes `NewHandler` return an error rather than starting empty.
+- **Name length** is counted in Unicode characters, not bytes.
+- **Request body** is capped at 1 MiB. Unknown JSON fields are ignored, and a body with trailing content after the JSON value is rejected.
+
+**Limitations**
+- Every write rewrites the full state file. That is fine for a small service but will get slower as data grows.
+- All data lives in one process. Two processes sharing a `dataDir` are not coordinated.

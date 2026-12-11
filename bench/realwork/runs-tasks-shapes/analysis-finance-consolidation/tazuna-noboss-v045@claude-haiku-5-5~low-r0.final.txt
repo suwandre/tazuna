@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for. The file parses as valid JSON, and I didn't commit it.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+How I got there:
+- **DE01 duplicates:** the German export repeats 72 lines. I counted each entry ID once.
+- **Parsing:** I read the three date formats and the decimal-comma amounts in the German file. Every account code is in the chart of accounts.
+- **Reversals:** 420 reversing entries and the 420 entries they cancel, 840 in total, are excluded across all dates. No reversal points at a missing entry or at another reversal.
+- **Conversion:** each entry is converted at its own month's average rate, and only the final figures are rounded.
+- **Top customers:** ranked by external counterparties only, after intercompany and reversal exclusions.
+
+The calculation script is in a scratch folder outside the repo, so `answers.json` is the only change in the repo. I checked the arithmetic by re-running the script and confirming the gross margin and totals match the stated rules. I did not test against any independent ledger total, so the figures are only as good as the exports and the memo's rules.

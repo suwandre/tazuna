@@ -1,0 +1,17 @@
+Shorty is built as specified in SPEC.md, using only Node's standard library. The 18 tests I wrote all pass (`npm test`), and a manual run of the CLI served the home page and created a link through the API.
+
+**Files**
+- `server.mjs`: `createServer(options)` and the CLI entry point. It handles routing, the JSON API, the HTML pages, the per-IP rate limit and the check order from the spec.
+- `store.mjs`: validation (URLs, aliases, RFC 3339 expiry), code generation with `node:crypto`, and persistence. Data goes to `dataDir/links.json`, written to a temp file and renamed. Writes are queued, so concurrent clicks are all counted and the file is never half-written.
+- `test/shorty.test.mjs`: tests for each behaviour the spec describes, run against a real server on a temp dir with a controllable clock.
+- `package.json`: added a `test` script (`node --test test/`).
+
+**Choices the spec left open**
+- Delete tokens are stored as SHA-256 hashes, and comparison is constant-time.
+- The rate limit counts a creation as inside the window while it is less than 60 s old. `Retry-After` is the time until the oldest creation in the window expires.
+- `HEAD` is not routed, so it gets a 405 with `Allow: GET`, as the spec's method rules imply.
+- A URL containing a lone surrogate is rejected as invalid, because it cannot be encoded for `Location`.
+- Expiry seconds of `60` (leap seconds) are rejected.
+
+**Known gap**
+- If writing `links.json` fails, the client gets a 500, but the in-memory state keeps the change until the next successful write. I did not add rollback, since it would complicate the concurrency handling for a rare case.

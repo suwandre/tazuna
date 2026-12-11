@@ -1,0 +1,16 @@
+I've written the 2025 station summary to `answers.json` in the memo's format, with all twelve questions answered.
+
+Four data issues shaped the numbers:
+
+- **ST03 units:** rows before 2025-04-15 09:00Z are Fahrenheit, so I converted them to Celsius. The pre-cutoff values only make sense as Fahrenheit: their raw mean is 20.6, against 8.8 for the Celsius rows after the cutoff.
+- **Duplicates:** 235 rows were dropped across ST02 (35), ST04 (140) and ST05 (60). I kept the first row for each timestamp in file order and dropped the rest.
+- **Precipitation:** the `.jsonl` files store precipitation in tenths of a millimetre, so I divided those by 10.
+- **Offsets:** ST04 is at +05:30, so its local hours fall on half hours. The local-year and day grouping handles this.
+
+Headline figures:
+
+- **Longest heatwave:** ST04, 15 days from 2025-08-14.
+- **Coldest night:** ST03, -21.83 °C on 2025-01-20.
+- **Wettest day:** ST04, 83.5 mm on 2025-10-06.
+
+The computation used exact fractions until the final rounding. The script lives in a scratch directory outside the repo, so the only change in the repo is the new `answers.json`, which is untracked.

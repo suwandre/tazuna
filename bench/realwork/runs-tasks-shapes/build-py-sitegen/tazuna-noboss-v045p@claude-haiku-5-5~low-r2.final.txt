@@ -1,0 +1,23 @@
+I built `sitegen` as a standard-library Python package in `sitegen/`, with tests in `tests/`. The example site builds with exit status 0, and all 20 unit tests pass.
+
+**What's there**
+- `sitegen/markdown.py`: block parsing (fences, headings, lists, paragraphs), inline markup (code spans, links, `**`/`*` emphasis), and the plain-text summary used by the feed.
+- `sitegen/posts.py`: line splitting (`\n`, `\r\n`, no phantom final line), front matter validation, and the body parse.
+- `sitegen/site.py`: `site.json` and template loading, single-pass placeholder rendering, post/home/tag pages, the Atom feed, and output writing.
+- `sitegen/__main__.py`: `python3 -m sitegen build SRC OUT`, printing `error: PATH: MESSAGE` lines to stderr and exiting 1 on any error.
+
+**Behaviour to check**
+- Every problem is reported, not just the first. Each is its own line, and the spec's duplicate-slug message is produced exactly as written, naming the earliest file.
+- Validation finishes before anything is touched, so on error `OUT` is left as it was.
+- The example output matches the spec's shapes: escaped quotes in code, `&amp;` in link URLs, the feed with `updated` taken from the newest post, and the draft absent from every listing.
+
+**Choices the spec left open**
+- Error message wording (apart from the duplicate-slug line) is mine.
+- A post's broken front matter stops further checks on that file. Field-level problems are all reported.
+- A missing `content/` folder means zero posts rather than an error.
+- Trailing spaces are the only padding allowed around `---` in front matter. Other whitespace is not.
+- The summary uses `&apos;` and `&quot;` for quotes, since the spec only says "XML-escaped".
+- Heading lines with a space and no text (`# `) render as empty headings.
+- Extra refusal not in the spec: if `OUT` is `SRC` or contains it, the build exits 1 with `error: OUT: refusing to replace a folder that contains SRC`, rather than deleting the source.
+
+I also added a `.gitignore` for `__pycache__/`. Nothing is committed.

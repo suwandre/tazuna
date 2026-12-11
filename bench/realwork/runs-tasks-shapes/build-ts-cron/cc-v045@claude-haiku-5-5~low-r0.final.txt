@@ -1,0 +1,20 @@
+The cron library is implemented in `src/` against SPEC.md. All 10 tests pass, and the spec's example outputs match.
+
+**Files**
+- `src/cron.ts` exports `CronError`, `parse`, `nextRuns`, `matches` and `Schedule`.
+- `src/fields.ts` holds the field parser: items, names, ranges, steps and the day-of-week 7→0 alias.
+- `test/cron.test.ts` runs with `node --test test/`.
+
+Nothing is committed; the work is uncommitted in the working tree.
+
+**Behaviour**
+- Expressions are validated up front, and every invalid case in the spec throws a `CronError`, including the "can never fire" check (`0 0 30 2 *`) and macros.
+- `nextRuns` jumps over months, days and hours that cannot match instead of stepping minute by minute. 200 runs of `0 0 29 2 *` are well under a second.
+- The day rule follows the spec: OR when both day fields are restricted, AND when either starts with `*`.
+- All computation is UTC. Dates before 1970 and years 0–99 are handled correctly.
+
+**Choices you may want to check**
+- Day-of-week names are literal, so `SUN` is 0 and `MON-SUN` is an invalid range. The spec's table gives SUN the value 0, so I did not special-case it. Use `0-6` or `MON-SAT,SUN` for a full week.
+- `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which the spec allows.
+- Argument checks run in this order: `from` and `count` (`RangeError`), then expression parsing (`CronError`).
+- A search that runs past the representable `Date` range throws `RangeError`. This cannot happen for a valid expression.

@@ -1,0 +1,14 @@
+I've written the run 42 QC answers to `answers.json` in the repo root, in the format the README gives. The file is untracked and I didn't commit it.
+
+The main results:
+- **Failing sample:** S03 (70.44% of its reads pass, below the 85% threshold). Its barcode is TTAGGCAT, which the run notes say is the corrected barcode for S03.
+- **Overall:** 87.88% of reads pass across the run.
+- **Discarded reads:** 1,862 too short, 298 too many N, 634 low quality. 3,899 reads had the adapter trimmed.
+- **Top 6-mers:** GTCCAT for control, CTTGAC for treated.
+
+I applied the run notes as written:
+- S03 and S04 barcodes are swapped relative to `samplesheet.csv`.
+- S05 reads from lanes 1 and 2 are combined.
+- S08 is left out of every figure and total.
+
+The script is in `/tmp/run42_qc/qc.py`, outside the data directory. I ran it once and checked the output keys and the failing list. I did not cross-check the counts with an independent implementation.

@@ -1,0 +1,30 @@
+I've filled in `answers.json` at the project root. The return comes out at a **refund of 2,526.80 T**.
+
+| Figure | Talens |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: taxable | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions (donations, childcare, work) | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits (child, dividend) | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+I wrote the calculation as a script outside the documents folder and checked the main figures by hand. I did not independently re-check the Fernhill FIFO matching, which is the most involved part. Nothing is committed.
+
+Judgment calls that affect the numbers:
+
+- **Ada's Westbrook statement:** I used the corrected v2 statement, which replaces the original.
+- **Ada's pension contributions:** they total 10,799.10 T across her two employers, so I capped them at 10,000 T.
+- **Childcare:** the receipts have no child field, so I treated each receipt's `person` as the child it was for. Max turned 13 in June 2025, so his 1,320 T is excluded. Pia's total is capped at 4,000 T.
+- **Child credit:** three children count (Max, Pia, Ole). Lina turned 18 in 2025.
+- **Donations:** four payee IDs are not on the charity register, so those donations are excluded. Refunds take the date of the donation they reverse.
+- **Interest:** the Lumen bank export interest is included, with the two correction rows.
+- **Tax paid:** I counted the four 2025 instalments (2,600 T) and not the 2024 balance or the 2023 refund.
+- **Dividend dates:** the Fernhill dividend `date` field is taken as the pay date.

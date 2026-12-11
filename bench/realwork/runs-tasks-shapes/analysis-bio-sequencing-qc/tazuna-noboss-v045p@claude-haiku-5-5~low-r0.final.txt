@@ -1,0 +1,25 @@
+I've written the run 42 QC answers to `answers.json` in the format the README gives. S03 is the only sample that fails the acceptance threshold: 70.44% of its reads pass.
+
+Two corrections from `run_notes.md` shaped the answers:
+- **Barcodes:** S03 and S04 are swapped relative to `samplesheet.csv`. The `TTAGGCAT` files are S03's reads and the `TGACCAGT` files are S04's.
+- **S08 withdrawn:** its `GATCAGTC` reads are left out of every figure, total and list.
+
+S05 has reads in two lanes, and both lanes are counted in its totals.
+
+Headline figures:
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Run-wide:** 3,899 reads were shortened by adapter trimming. 1,862 were discarded as too short, 298 for too many N, and 634 for low quality. 87.88% of all reads pass.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+- **Failing samples:** `["S03"]`.
+
+I computed these with a short script kept outside the repo, following the protocol steps in order. I did not run a separate test suite, since the repo has none; the main check was that every file parsed as valid 4-line FASTQ with matching sequence and quality lengths. `answers.json` is the only change in the repo and is not committed.

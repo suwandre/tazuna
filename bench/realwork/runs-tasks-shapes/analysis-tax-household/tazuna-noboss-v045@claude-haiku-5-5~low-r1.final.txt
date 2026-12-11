@@ -1,0 +1,33 @@
+I've written the 2025 return to `answers.json` in the repo root. The balance is a refund of 2,526.80 T.
+
+| Figure | Value (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term, before netting | -13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | -2,526.80 (refund) |
+
+The main rules applied:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Ada's pension contributions are capped at 10,000 T.
+- **Capital gains:** Northgate sales use their named lots. Fernhill sales use first-in-first-out, and cancelled trades are ignored. The 2024 loss carry-forward of 13,300.22 T is partly used, under the half-of-gain cap.
+- **Rental:** Unit A's rent is included, and costs use the 96/175 share of shared items. Mortgage principal and the Unit B bathroom are excluded.
+- **Deductions and credits:** Only the two children under 13 get childcare. Max, who turned 13 in June, is excluded. The child credit covers three children under 18.
+- **Tax paid:** Includes the four 2025 instalments (2,600 T). Payments for 2024 and the 2023 refund are excluded.
+
+Points to check:
+- **January 2026 rent:** The 2,150 T rent paid early on 29 December 2025 counts toward 2025, because §1 uses the payment date. If you intended it for 2026, rental income drops by 2,150 T.
+- **January 2025 rent:** The ledger has no January 2025 rent entry, so I counted none. If it was received, rental income is understated.
+- **Lumen interest:** I treated the Lumen account as household interest, since the README calls it "our" account.
+- **Fernhill dividends:** I treated the Fernhill `date` as the payment date.
+
+I checked the arithmetic by re-running the calculation script and confirming the bracket, credit and balance figures by hand. I didn't commit anything, and the repo has no test suite to run.

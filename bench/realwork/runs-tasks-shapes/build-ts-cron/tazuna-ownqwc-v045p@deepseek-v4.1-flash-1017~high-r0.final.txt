@@ -1,0 +1,17 @@
+Implemented the cron library.
+
+**What changed**
+- `src/cron.ts`: added `CronError`, `Schedule`, `parse`, `nextRuns`, and `matches`.
+  - Parses five-field expressions with `*`, values, ranges, steps, month/day names, and macros.
+  - Normalizes day-of-week `7` to Sunday and applies the classic day-of-month/day-of-week OR/AND rules.
+  - Rejects malformed expressions and schedules that can never fire.
+  - `nextRuns` works in UTC, returns whole-minute runs strictly after `from`, and jumps over non-matching months/days/hours instead of scanning every minute.
+  - Validates `count`/`from` with `RangeError`.
+- `test/cron.test.ts`: added 17 tests covering parsing, validation, macros, day rules, UTC boundaries, leap years, range errors, and long-gap performance.
+- `package.json`: added `"test": "node --test"`.
+
+**Verification**
+- `node --test` → 17/17 passing.
+- `tsc --noEmit -p tsconfig.json` → clean.
+- Additional differential checks against brute-force minute scanning and repeated-call consistency passed.
+- 200 leap-day runs complete in ~14ms; 1000 complete in ~67ms.

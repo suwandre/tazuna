@@ -1,0 +1,20 @@
+I built the generator as the `sitegen` package in the repo root. `python3 -m sitegen build example /tmp/out` produces the site with exit 0, and the 13 unit tests pass (`python3 -m unittest discover -s tests`). I didn't commit anything.
+
+**Layout**
+- `sitegen/__main__.py`: the CLI (`build SRC OUT`).
+- `sitegen/build.py`: loads `site.json`, the templates and the posts; validates everything; renders the pages, tag pages, `feed.xml` and copies `static/`.
+- `sitegen/markdown.py`: the Markdown subset, inline markup, and the plain-text feed summary.
+- `tests/test_sitegen.py`: covers the sharper rules (emphasis, code spans, links, front matter, drafts, slug clashes, feed limits, error-then-no-output).
+
+**Behaviour**
+- All problems are collected before anything is written. Each becomes one `error: PATH: MESSAGE` line on stderr, exit 1, and `OUT` is left untouched.
+- On success, `OUT` is removed and rebuilt from scratch. Static files are copied as raw bytes.
+- Lists, tag pages and the feed are sorted by date (newest first), then slug.
+
+**Choices the spec left open**
+- Error message wording is my own, apart from the slug-clash line, which follows the spec exactly.
+- A missing `content/` folder is an error. A missing template is an error.
+- A slug clash is reported against any post whose slug is valid, even if that post has other errors.
+- "Blank" lines are those that are empty or whitespace-only; the `---` and fence closers allow trailing spaces only.
+- A fence language is HTML-escaped inside the `class` attribute.
+- A heading line of `# ` with no text renders as an empty `<h1>`.

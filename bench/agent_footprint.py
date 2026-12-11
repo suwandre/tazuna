@@ -16,11 +16,15 @@ import json, os, subprocess, sys, tempfile, time
 CMD = sys.argv[2:] if sys.argv[1] == "--cmd" else None
 BIN, FLAGS = (None, None) if CMD else (os.path.abspath(sys.argv[1]), sys.argv[2:])
 # tazuna, its engine and tool server; the claude CLI and its MCP servers; OpenCode and OMP (single binaries), pi (node)
-HARNESS = ("tazuna", "claude", "node", "opencode", "omp", "bun")
+HARNESS = ("tazuna", "claude", "node", "opencode", "omp", "bun", "pi")  # pi 1.7 renames its node process "pi"
 
 
 def kind(cmd):
     exe = os.path.basename(cmd.split()[0]) if cmd else ""
+    # Freehand is a Python script (its own venv's python running ~/.local/bin/freehand); the agent's own python commands
+    # do not name it
+    if len(cmd.split()) > 1 and os.path.basename(cmd.split()[1]) == "freehand":
+        return "freehand"
     if exe == "tazuna":
         return "tazuna " + (cmd.split()[1] if len(cmd.split()) > 1 and cmd.split()[1] in ("engine", "mcp") else "main")
     return exe if exe in HARNESS else None

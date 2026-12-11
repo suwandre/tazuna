@@ -1,0 +1,17 @@
+`answers.json` is written and validated. Summary of the work:
+
+**Approach**
+- Parsed each station file in file order, dropping later rows with an already-seen UTC timestamp (`duplicate_rows_dropped = 235`: ST02 35, ST04 140, ST05 60) — first occurrence wins even when values differ, per the memo.
+- Applied the changelog's read rule: ST03 temperatures before `2025-04-15T09:00Z` are Fahrenheit → converted to Celsius; at/after it they're Celsius. (Continuity check: 26.9 °F = −2.8 °C then −3.0 °C, so the boundary is right.)
+- Converted JSONL `prcp` from tenths of a mm to mm and treated `-9999` as missing in every field (including before the tenths division).
+- Shifted each timestamp by the station's fixed offset (including +05:30), kept only local-2025 rows, and grouped by local calendar day.
+- Complete day = ≥18 valid temps; all temperature metrics use complete days only. Daily/annual precip sums all used hourly values (no completeness requirement).
+- Heatwaves scanned over all 365 calendar days so missing/incomplete days break runs; `missing_hours` = 8,760 − local-2025 hours with a valid temperature.
+
+**Verification**
+- Recomputed everything twice independently (float and exact `Fraction` arithmetic with half-up rounding); all fields agree.
+- Caught and fixed a bug where my initial hour grid was offset-shifted, and independently re-verified `missing_hours` with a direct local-epoch grid check.
+- Verified all timestamps are on the hour, boundary-hours coverage exists for negative-offset stations, duplicate examples follow first-wins, and spot-checked ST03 conversions, ST04's 83.5 mm wettest day, and the 15-day heatwave.
+- Validated `answers.json` parses, has exactly the memo's keys/format, and satisfies per-station sanity constraints.
+
+**Key results:** longest heatwave ST04 starting 2025-08-14 (15 days); coldest night ST03 2025-01-20 (−21.83 °C); wettest day ST04 2025-10-06 (83.5 mm); 235 duplicate rows dropped. Nothing was committed (not requested).

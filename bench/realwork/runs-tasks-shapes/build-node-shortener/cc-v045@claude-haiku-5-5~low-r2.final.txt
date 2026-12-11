@@ -1,0 +1,22 @@
+Shorty is built to the spec: `server.mjs` at the root, using only Node's standard library. All 7 tests pass (`npm test`), and I ran the server by hand to create a link over curl. Nothing is committed yet.
+
+**Files**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })` plus the CLI (`--port`, `--data`, `--base-url`).
+- `test/server.test.mjs`: tests for create, redirect, clicks, stats, delete, validation, expiry, rate limit, forms, restart and concurrent clicks.
+- `package.json`: added a `test` script.
+
+**How it works**
+- All links are held in memory and saved to `dataDir/links.json` through a temp file and rename. Writes run one at a time, and each response waits for its save. A failed save rolls the change back and returns 500.
+- Deleted links stay as tombstones, so their codes are never reused.
+- Delete tokens are stored as SHA-256 hashes and compared with `timingSafeEqual`.
+- The rate-limit check runs again at commit time, so concurrent requests cannot go over 10 per minute.
+
+**Choices where the spec was silent**
+- Error pages for 413, 415 and 429 on `/shorten` are plain HTML, and the 413 response closes the connection.
+- A reserved alias returns 400, since it is invalid input. A taken alias returns 409.
+- Expiry rejects a leap second (`:60`) as invalid.
+- Redirect `Location` percent-encodes every character outside printable ASCII, not just non-ASCII, so control characters cannot break the header.
+- Without `--base-url`, the origin comes from the `Host` header, falling back to `localhost`.
+- `/api` and anything under `/api/` return JSON 404s.
+
+Tell me if you want any of these changed.

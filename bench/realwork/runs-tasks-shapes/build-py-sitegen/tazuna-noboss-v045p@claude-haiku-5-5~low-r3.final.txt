@@ -1,0 +1,20 @@
+The generator is built in `sitegen/` (standard library only) and `python3 -m sitegen build example OUT` succeeds. The 16 unit tests in `tests/` pass.
+
+**What's there**
+- `sitegen/posts.py`: front matter and the five keys, with the checks the spec lists.
+- `sitegen/markdown.py`: block parsing, code fences, inline code, links and emphasis.
+- `sitegen/templates.py`: placeholder substitution in a single pass, plus the unknown-key check.
+- `sitegen/site.py`: reads `site.json`, templates and posts; checks them; renders pages, tag pages and the Atom feed; then writes output.
+- `sitegen/cli.py` and `__main__.py`: the `build SRC OUT` command, printing `error: PATH: MESSAGE` to stderr and exiting 1 on any error.
+
+**Verification**
+- Every invalid post and template gets its own error line, and nothing is written on error.
+- The example output checks out by hand: the draft is excluded, the tag pages and feed are correct, and the escaping matches the spec.
+
+**Judgment calls the spec leaves open**
+- Error messages other than the duplicate-slug one are my own wording.
+- Duplicate-slug errors are listed right after the later file's own errors. A duplicate counts against any file whose slug is valid, even if it has other errors.
+- An empty optional key is ignored entirely, so it never triggers the "given twice" error.
+- A missing `content/` folder is an error. A missing template is also an error, even if no post uses it.
+- Emphasis is resolved in two passes, strong first and then `*`. Pairs may nest but never cross, which the spec doesn't spell out.
+- Refusing to build when `OUT` is the site folder or contains it is an extra safety check beyond the spec, since `OUT` is removed before writing.

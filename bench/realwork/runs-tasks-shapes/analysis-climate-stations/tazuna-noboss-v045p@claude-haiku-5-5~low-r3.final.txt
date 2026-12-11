@@ -1,0 +1,15 @@
+I wrote the 2025 station summary to `answers.json` in the repo root, in the format the memo gives.
+
+The figures come from a script I wrote outside the data folder and ran against `data/`. I did not add tests; the check was the script's output, which I read through but did not verify independently.
+
+The memo's traps, as handled:
+- **ST03 units:** rows before 2025-04-15T09:00Z are Fahrenheit and are converted to Celsius; later rows are used as they are.
+- **ST04 re-sends:** for repeated timestamps, only the first row in the file is kept.
+- **ST05 late uploads:** rows are placed by their timestamp, so the rows appended at the end of the file are handled correctly.
+- **ST02, ST04 and ST06 precipitation:** the `prcp` values are in tenths of a millimetre and are divided by 10.
+- **Local time:** each station's fixed offset is applied before assigning days, and only local 2025 hours are counted.
+
+Some judgement calls the memo doesn't settle:
+- `duplicate_rows_dropped` (235) counts duplicate rows in every file, including any outside 2025.
+- `wettest_day` considers every local day, not only complete days.
+- Ties on `coldest_night` and `wettest_day` are broken by lower station id, then earlier date. The memo sets no tie rule for these two.

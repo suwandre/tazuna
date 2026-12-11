@@ -1,0 +1,7 @@
+{
+  "repo": "/Users/suwandre/bench-repos/shape-build-node-shortener",
+  "base": "5d19fc7938889c2f584d94b84cc4bcf9a8c23e3c",
+  "setup": "true",
+  "hidden_cmd": "node .bench/check.mjs",
+  "suite_cmd": "true"
+}

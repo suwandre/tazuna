@@ -1,0 +1,17 @@
+## Summary
+
+I computed the run 42 QC exactly per the README protocol and the overriding corrections in `run_notes.md`, and wrote the results to `answers.json`.
+
+**Key protocol/notes decisions applied**
+- **Barcode swap:** S03 = `TTAGGCAT` reads, S04 = `TGACCAGT` reads (overriding the sheet).
+- **S08 withdrawn:** its `GATCAGTC` reads are excluded from every key, total, condition and list.
+- **S05:** reads combined across lanes 1 and 2 (`GCCAATGA_L001` + `L002`).
+- **Trimming order:** leftmost full adapter (`AGATCGGAAGAGC`) cut, else longest 5–12-base adapter-prefix suffix; then trailing bases with Phred < 20; then filters in order (`too_short` → `too_many_n` using `N×20 > length` → `low_quality` with mean Phred < 25).
+- Passing-read metrics (length, GC over A/C/G/T only, exact-sequence duplicates, N-skipping overlapping 6-mers) computed on trimmed passing reads; unrounded percentages used for the 85%/2,000-read failure test.
+
+**Verification**
+- Two independent implementations of the adapter trimming agreed on all 23,050 analysis records.
+- A second full pipeline reproduced every value.
+- Structural checks passed: totals reconcile (`20,256 + 2,794 = 23,050`), all seven sample keys present, no S08 anywhere, and no value lies on a rounding boundary.
+
+**Result highlights:** run pass rate 87.88%; 3,899 adapter-trimmed reads; discards 1,862 / 298 / 634; only **S03** fails (70.44% passing); top 6-mers `GTCCAT` (control) and `CTTGAC` (treated).

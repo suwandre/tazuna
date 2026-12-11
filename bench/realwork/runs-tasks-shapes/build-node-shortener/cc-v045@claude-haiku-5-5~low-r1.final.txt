@@ -1,0 +1,20 @@
+Shorty is built: `server.mjs` at the root, using only Node's standard library. The test suite passes (14 of 14 with `npm test`), and a CLI smoke test returned a 201 with the expected JSON. I haven't committed anything.
+
+**Files**
+- `server.mjs`: `createServer(options)` returns an unstarted `node:http` server. Running it directly parses `--port`, `--data` and `--base-url`.
+- `test/shorty.test.mjs`: 14 tests with a fake clock, covering creation, aliases, URL and expiry validation, the rate limit, deletion, the form flow, routing, restarts, concurrent clicks and HTML escaping.
+- `package.json`: adds `"test": "node --test"`. The `start` script is unchanged.
+
+**Choices I made where the spec was silent**
+- **Storage:** one `links.json` in `dataDir`. Every write goes to a temp file, is fsynced, then renamed, and writes are serialised. A response is sent only after its change is on disk. Codes ever issued are kept in a separate list, so deleted codes are never reused.
+- **Delete tokens:** only a SHA-256 hash is stored, and comparison is constant-time.
+- **Rate limit:** the check and the insert happen in one synchronous step, so concurrent requests cannot overrun 10 per minute. A refused request does not count. The limiter is in memory, which the spec permits.
+- **Location header:** non-ASCII and control characters are percent-encoded. Spaces are left as they are.
+- **Generated codes:** they also avoid the reserved word `shorten`, which is 7 characters long. Otherwise a generated link could never be reached, because `/shorten` is a route.
+- **Routing:** paths under `/api` that don't match get a JSON 404. Form errors (415, 413, 429) render as HTML pages.
+- **Expiry:** RFC 3339 accepts `T`, `t` or a space as the separator, and `Z` or `z` as the zone. Leap seconds (`:60`) are rejected.
+- **Delete order:** an unknown code gives 404 before any auth check.
+
+**Not verified**
+- Node 26 is the version the spec names. I ran the tests on Node v26.9.0.
+- Durability has been tested only with a process restart, not a power loss.

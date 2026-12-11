@@ -1,0 +1,19 @@
+I implemented the library in `src/cron.ts` and added tests in `test/cron.test.ts`. All 14 tests pass with `node --test test/`.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches`, with the signatures and behaviour in SPEC.md.
+- Parsing covers names, ranges, steps (including `a/n` meaning `a-L/n`), day-of-week 7 folded into 0, the five macros, and every invalid-expression case in the spec.
+- The day-of-month/day-of-week rule uses OR when both fields are restricted and AND otherwise.
+- `nextRuns` skips whole months and days rather than stepping minute by minute. 200 runs of `0 0 29 2 *` take about 15 ms.
+- The code is erasable TypeScript only, with no enums, namespaces or parameter properties.
+
+**Checks beyond the unit tests**
+- I compared `nextRuns` with a brute-force minute scan on 150 random expressions. They all matched. That scratch script is deleted.
+- The spec's own examples are covered in the tests: strictly-after semantics, leap years including 2100, month lengths, the Monday/13th/first-of-month cases, and argument validation.
+
+**Decisions the spec didn't settle**
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which record whether each field starts with `*`.
+- `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns`. The spec only says this for `nextRuns`.
+- Expressions with leading or trailing whitespace are accepted, but a newline inside the expression is rejected, since the spec only allows spaces and tabs.
+
+Nothing is committed. `src/` and `test/` are new untracked directories.

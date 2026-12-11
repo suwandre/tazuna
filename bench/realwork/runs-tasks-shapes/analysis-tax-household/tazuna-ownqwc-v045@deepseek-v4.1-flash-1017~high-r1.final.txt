@@ -1,0 +1,24 @@
+Done — I created `answers.json` with the 2025 return figures.
+
+Key results:
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT before netting | -13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| **Income tax** | **22,751.88** |
+| Child / dividend credits | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **-2,526.80** (refund) |
+
+I applied the corrected Westbrook statement, the per-adult pension cap, Pia’s interest and negative interest corrections, dividend pay-date treatment and TWX-only withholding, FIFO/lot-based capital gains with cancelled trades ignored and the prior-year loss capped at half the net gain, cash-basis rental income with the 96/175 floor-area apportionment, and the receipt refund/age/charity-registration rules.
+
+Verified by recomputing from the documents with a Decimal-based script, checking the JSON parses, and confirming the internal totals (total income, taxable income, and balance) reconcile.

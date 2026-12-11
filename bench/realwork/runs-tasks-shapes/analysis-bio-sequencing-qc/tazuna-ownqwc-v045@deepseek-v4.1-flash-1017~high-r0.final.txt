@@ -1,0 +1,13 @@
+Wrote `answers.json` using a reproducible analysis script (`qc.py`) that implements the protocol exactly: leftmost full-adapter cut else longest 5–12 base adapter-prefix suffix cut, trailing Phred<20 trimming, then ordered filters (<30 bp, N×20>length, mean Phred<25).
+
+Handling of run notes:
+- Applied the barcode swap: S03 = `TTAGGCAT`, S04 = `TGACCAGT`.
+- Combined lanes 1+2 for S05 (2,550 reads); others lane 1 only.
+- Excluded S08 entirely from all keys, totals, conditions and lists.
+
+Results:
+- 23,050 reads in, 20,256 passing (87.88%); 3,899 adapter-trimmed; discards: 1,862 too_short, 298 too_many_n, 634 low_quality.
+- `failing_samples`: `["S03"]` (70.44% passing, though 2,395 reads pass).
+- `top_kmer`: control `GTCCAT`, treated `CTTGAC`.
+
+Verification: computed with two independently written implementations (identical results), confirmed schema and per-sample key order, and checked totals reconcile (20,256 passing + 2,794 discarded = 23,050 reads in).

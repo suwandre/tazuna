@@ -1,0 +1,22 @@
+The URL shortener is built to SPEC.md, using only Node's standard library. All 9 tests pass (`npm test`), and a manual check of the real server with curl worked: create, redirect, click count on the stats page.
+
+**Files**
+- `server.mjs`: exports `createServer(options)` and runs as a CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `src/validate.mjs`: URL, alias, and RFC 3339 expiry checks.
+- `src/store.mjs`: keeps links in memory and saves them to `<dataDir>/links.json`.
+- `src/html.mjs`: page templates. All user input is HTML-escaped.
+- `test/server.test.mjs`: tests for each area of the spec.
+- `package.json`: added a `test` script (`node --test test/`).
+
+**Decisions where the spec was open**
+- **Delete tokens** are stored as SHA-256 hashes and compared in constant time. The plain token is only returned on creation.
+- **Deleted codes** stay in the data file as tombstones, so they are never reused.
+- **Rate limit** is checked before the body is read, and again at the moment of insert. This stops concurrent requests from slipping past the limit. Only successful creations count.
+- **Saves** are serialised through a queue, and each save writes the full state, so no change is lost under concurrency. Each save rewrites the whole file, which is fine at this scale but will get slower as the data grows.
+- **Method errors** on a single-segment path such as `POST /abcdefg` return 405, even when the code does not exist.
+- **Reserved words** used as aliases return 400, not 409, since the spec lists them as invalid input.
+- **Leap seconds** (`:60`) in `expires_at` are rejected.
+- **Errors** on form routes are HTML pages. Errors on `/api/` routes are JSON.
+- **Client IP** comes from the socket address only. `X-Forwarded-For` is ignored.
+
+I did not commit anything, since you did not ask for a commit. The work is uncommitted on `master`.

@@ -1,0 +1,12 @@
+The implementation matches the spec. Final review found no code changes needed.
+
+## Summary
+
+Built the complete booking service:
+
+- **`booking/handler.go`** — manual routing with exact 404 (unknown path) / 405 (known path, wrong method), all endpoints, JSON errors with `Content-Type: application/json`, RFC 3339 → UTC normalization, quarter-hour/8-hour validation, date filtering, and availability interval subtraction.
+- **`booking/store.go`** — mutex-guarded state so concurrent overlap checks and bookings are atomic; separate monotonic room/booking ID counters; atomic persistence to `dataDir/state.json` via temp-file + rename; reloads existing state on `NewHandler`.
+- **`booking/booking_test.go`** — tests for room CRUD/validation/duplicates, every booking body error case, room-before-body ordering, 422 capacity, half-open overlap and adjacency, list sorting/date filtering across midnight, delete/id non-reuse, availability gaps/clipping/full booking, persistence across handlers, routing, and concurrent race booking.
+- **`cmd/rooms/main.go`** — serves on `:8080` with `./data`.
+
+Verified with `go vet ./...`, `go build ./...`, and `go test ./... -count=1 -race` — all pass.

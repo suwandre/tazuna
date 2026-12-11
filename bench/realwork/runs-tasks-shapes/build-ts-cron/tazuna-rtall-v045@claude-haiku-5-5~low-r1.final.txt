@@ -1,0 +1,15 @@
+The library is in `src/cron.ts`, with tests in `src/cron.test.ts`. All 18 tests pass under `node --test src/cron.test.ts`, and the README example runs.
+
+It follows SPEC.md as written, with these choices:
+
+- **Single module.** Everything lives in `src/cron.ts`, which exports `CronError`, `parse`, `nextRuns` and `matches`. I did not split out a `fields.ts`.
+- **Extra `Schedule` fields.** `Schedule` also carries `domRestricted` and `dowRestricted` booleans, which the spec permits. If a scheduler deep-compares `Schedule` against the five arrays alone, those two extras will break the comparison.
+- **Argument checks.** `nextRuns` checks `count` and `from` before parsing the expression, so a bad count with a bad expression throws `RangeError`, not `CronError`. `matches` throws `RangeError` for an invalid `Date`; the spec doesn't say what it should do there.
+- **Search.** `nextRuns` skips non-matching months and days rather than stepping minute by minute. The search horizon is 401 years, which is enough because the Gregorian calendar repeats every 400.
+- **Overflow.** If a run would fall outside the representable `Date` range, it throws `RangeError`.
+
+The tests cover the spec's examples and each invalid-expression case, plus the day-of-month/day-of-week rules, leap years, a 200-run Feb 29 timing check, and `matches` agreeing with `nextRuns`.
+
+One bug turned up during testing: February was treated as 29 days in non-leap years, which made `0 0 29 2 *` fire on March 1. That is fixed, and the test that caught it now passes.
+
+No commit was made.

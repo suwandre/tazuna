@@ -1,0 +1,17 @@
+The booking service is built in `booking/` with a `cmd/rooms/main.go` entry point, and all 14 tests pass under `go vet` and `go test -race`. Nothing is committed.
+
+**Layout**
+- `booking/store.go`: in-memory state, a single `state.json` under `dataDir`, and atomic saves (temp file, fsync, rename).
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)`, the seven routes on Go's `ServeMux`, and the validation rules from SPEC.md.
+- `booking/booking_test.go`: covers each rule, restart persistence, failed-save rollback, and 50 concurrent requests for one slot (exactly one succeeds).
+
+**Choices the spec didn't settle**
+- **Title** is checked for emptiness after trimming but stored as sent. The spec only says the name is trimmed.
+- **Date checks** on `GET .../bookings` and `GET .../availability` run after the room-exists check, so an unknown room with a bad date returns 404.
+- **Non-numeric or non-positive ids** in paths (e.g. `/rooms/abc`) return 404.
+- **Request bodies** are capped at 1 MB and must be exactly one JSON value. Unknown fields are ignored.
+- **Unknown paths and wrong methods** use `ServeMux`'s plain-text 404 and 405, which the spec allows.
+- **Concurrency**: one mutex guards all state. Each write runs on a copy, is saved to disk, and only then published, so a failed save changes nothing in memory or on disk. This copies all state on every write, which is fine at this scale but would need revisiting for large data sets.
+- **Restart** rejects a corrupt state file with an error from `NewHandler` rather than starting empty.
+
+Running `go run ./cmd/rooms` creates `./data`; I didn't add a `.gitignore` entry for it.

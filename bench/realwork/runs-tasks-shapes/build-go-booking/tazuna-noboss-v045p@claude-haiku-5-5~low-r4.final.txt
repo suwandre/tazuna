@@ -1,0 +1,19 @@
+The booking service is written and all tests pass, including under the race detector. I did not commit anything.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir)` and every endpoint in SPEC.md. Routing is hand-written rather than `http.ServeMux`, so unknown paths (404) and wrong methods (405, with an `Allow` header) also return the JSON error body.
+- `booking/store.go`: all state lives in `dataDir/state.json`. Each change is written to a temp file, fsynced and renamed over the old one. If the save fails, the in-memory change is reverted and the client gets a 500.
+- Concurrency: one `sync.RWMutex` guards the state. The room check, the overlap check and the insert for a booking happen under a single lock, so two simultaneous requests can't both book the same time.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `booking/booking_test.go`: covers the rules, timezone normalisation, the half-open overlap, id non-reuse across deletes and restarts, persistence, 404/405, and a 50-way concurrent booking race that must yield exactly one 201.
+
+**Choices the spec left open**
+- Check order for bookings and availability is room 404 first, then body or date validation.
+- Booking `title` is stored as sent; only the emptiness check trims it. Room `name` is stored trimmed, as the spec says.
+- A non-numeric or zero id in the path (e.g. `/rooms/abc`) is treated as an unknown path, so it gets 404 whatever the method.
+- Request bodies are capped at 1 MiB; an oversized or unreadable body gets the usual 400.
+- Unknown JSON fields are ignored.
+
+**Verification**
+- `gofmt -l` is clean, `go vet ./...` passes, and `go test -race -count=1 ./...` passes all 9 tests.
+- Three test fixtures of mine broke the 8-hour rule at first; I corrected the test data, not the code.

@@ -311,6 +311,17 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-11: two modes for picking how a task runs (the user). **Manual**: the user picks model and effort, and tazuna
+  runs one fixed, visible harness for it; today the profile still switches silently by repo (lean on a repo without
+  CLAUDE.md, AGENTS.md or .claude config, repo profile otherwise), and on the new tasks-shapes set that alone gave 47%
+  more calls at the same model and effort (Haiku 5.5 low, 8 tasks, 106 calls against Claude Code's 72, one run each).
+  **Auto** (opt-in, an entry in the model picker): tazuna picks model, effort and loop at the start of a task (not per
+  message: a switch mid-chat drops the prompt cache), from a measured table of task kind x model x effort, escalates
+  when verification fails, and says on the receipt what it picked and why. It ships only if it beats the user's own
+  default on quality per dollar over a mixed task set; the 2026-11-03 per-task decider found no headroom within one
+  engine on Go fixes, so the table has to come from more kinds of work. Order: the three-way check (tazuna lean, tazuna
+  repo profile, Claude Code; 3 runs a task) settles Manual's one harness; the model x effort grid over task kinds (the
+  work-shape pilot, bench/realwork/tasks-shapes) feeds Auto's table.
 - 2026-12-09: a design rule (TAZUNA_DESIGN_RULE: "build on how the code already handles the nearest similar case; no
   fabricated inputs, reaching into internals or widening public types") is not kept. A/B on 0.3.6, 6 tasks x 2, DeepSeek
   V4.1 Flash high on the Qwen plan: judge 5.92 vs 5.96, code quality 3.29 vs 3.21, hidden 36/48 vs 38/48, 34% slower and

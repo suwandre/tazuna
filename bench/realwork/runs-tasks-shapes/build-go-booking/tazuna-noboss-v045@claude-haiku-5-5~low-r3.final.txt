@@ -1,0 +1,18 @@
+The booking service is in place under `booking/` with a `cmd/rooms` entry point, and all tests pass under `-race`. Nothing is committed.
+
+**What's there**
+- `booking/booking.go`: `NewHandler(dataDir)` and every endpoint in SPEC.md, using only the standard library. Validation runs in the spec's order: room 404, body 400, capacity 422, overlap 409.
+- `booking/store.go`: state lives in memory under one mutex and is saved as `state.json` in `dataDir`. Each save writes a temp file, fsyncs, and renames it over the old file. If a save fails, the in-memory change is rolled back and the client gets a 500.
+- Id counters are persisted, so ids are never reused after a delete or a restart.
+- `cmd/rooms/main.go` serves on `:8080` with `./data`.
+
+**Choices where the spec was silent**
+- A non-numeric id in a path returns 404, the same as an unknown id.
+- `?date=` with an empty value, or a repeated `date` parameter, returns 400.
+- Unknown paths and wrong methods come from the Go mux as plain text, which the spec allows.
+- Request bodies are capped at 1 MiB and must contain exactly one JSON value.
+- Booking lists are sorted by start, then id.
+
+**Tests** (`booking/booking_test.go`) cover room validation and duplicate names, every booking rule including offset conversion and the half-open overlap, id continuity across delete, list and availability output, 404/405 handling, reload from disk, and 50 concurrent requests for the same slot where exactly one succeeds.
+
+Running `go vet ./...` and `go test -race -count=1 ./...` is clean.

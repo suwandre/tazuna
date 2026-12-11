@@ -1,0 +1,180 @@
+{
+ "main": {
+  "site_title": "Field Notes & Sketches",
+  "base": "https://notes.example.org",
+  "author": "Robin Vale",
+  "posts": [
+   {
+    "slug": "older-one",
+    "title": "An older note",
+    "date": "2023-11-02",
+    "tags": [
+     "meta"
+    ],
+    "draft": false,
+    "html": "<p>Kept for the archive.</p>",
+    "summary": "Kept for the archive."
+   },
+   {
+    "slug": "older-two",
+    "title": "Winter notes",
+    "date": "2023-12-24",
+    "tags": [
+     "meta",
+     "web"
+    ],
+    "draft": false,
+    "html": "<p>Snow, tea &amp; a few links.</p>",
+    "summary": "Snow, tea & a few links."
+   },
+   {
+    "slug": "welcome",
+    "title": "Welcome",
+    "date": "2024-01-05",
+    "tags": [
+     "meta"
+    ],
+    "draft": false,
+    "html": "<p>Hello and <strong>welcome</strong> to the notes.</p>",
+    "summary": "Hello and welcome to the notes."
+   },
+   {
+    "slug": "md-blocks",
+    "title": "Blocks",
+    "date": "2024-02-10",
+    "tags": [
+     "markdown"
+    ],
+    "draft": false,
+    "html": "<h1>Top heading</h1><p>First paragraph, line one continues on line two.</p><h2>Second level</h2><p>Right after a heading. #hashtag is not a heading ####### nor is this</p><h3>Third level</h3><h6>Sixth level</h6><p>Last paragraph.</p>",
+    "summary": "First paragraph, line one continues on line two."
+   },
+   {
+    "slug": "md-inline",
+    "title": "Inline markup",
+    "date": "2024-03-15",
+    "tags": [
+     "markdown"
+    ],
+    "draft": false,
+    "html": "<p>Some <em>emphasis</em>, some <strong>strong</strong> and <code>inline &lt;code&gt;</code> here.</p><p>A <a href=\"https://example.org/a?x=1&amp;y=2\">link</a> and a <a href=\"/posts/welcome/\"><em>styled</em> link</a>.</p><p>Plain stars: 2 * 3 * 4, a lone * star, a lone ` backtick and snake_case _words_.</p><p><strong>Bold with <em>em</em> inside</strong> then <code>*not em*</code> in code.</p><p>Brackets [alone] or [spaced] (here) stay text.</p>",
+    "summary": "Some emphasis, some strong and inline <code> here."
+   },
+   {
+    "slug": "md-lists",
+    "title": "Lists",
+    "date": "2024-03-15",
+    "tags": [
+     "markdown"
+    ],
+    "draft": false,
+    "html": "<p>Shopping:</p><ul><li>apples</li><li><strong>pears</strong></li><li>mixed markers</li></ul><p>-not an item and more text.</p><ul><li>second list</li></ul><ul><li>third list</li><li>with <em>two</em> items</li></ul>",
+    "summary": "Shopping:"
+   },
+   {
+    "slug": "md-code",
+    "title": "Code blocks",
+    "date": "2024-04-01",
+    "tags": [
+     "markdown",
+     "python"
+    ],
+    "draft": false,
+    "html": "<p>Before the code.</p><pre><code class=\"language-python\">def f(x):\n    return x &lt; 1 and &quot;a&quot; &amp; &#x27;b&#x27;  # **not bold**</code></pre><p>Between <code>fences</code>.</p><pre><code>&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;\n# not a heading\n- not a list</code></pre><pre><code class=\"language-sh\">echo unclosed\n- still code</code></pre>",
+    "summary": "Before the code."
+   },
+   {
+    "slug": "escaping",
+    "title": "Tags & <angle> brackets",
+    "date": "2024-04-20",
+    "tags": [
+     "web"
+    ],
+    "draft": false,
+    "html": "<p>Raw HTML is text here: &lt;b&gt;not bold&lt;/b&gt; and &lt;script&gt;alert(1)&lt;/script&gt;.</p><p>Quotes &quot;double&quot; and &#x27;single&#x27; &amp; ampersands &lt; and &gt; signs.</p>",
+    "summary": "Raw HTML is text here: <b>not bold</b> and <script>alert(1)</script>."
+   },
+   {
+    "slug": "single-pass",
+    "title": "Braces {{ date }} stay",
+    "date": "2024-05-02",
+    "tags": [
+     "web",
+     "meta"
+    ],
+    "draft": false,
+    "html": "<p>Templates write {{ title }}, {{content}} and {{ site_title }}; in a post they are plain text.</p>",
+    "summary": "Templates write {{ title }}, {{content}} and {{ site_title }}; in a post they are plain text."
+   },
+   {
+    "slug": "the-custom-address",
+    "title": "Custom address",
+    "date": "2024-05-02",
+    "tags": [
+     "python"
+    ],
+    "draft": false,
+    "html": "<p>This post lives at a custom address.</p>",
+    "summary": "This post lives at a custom address."
+   },
+   {
+    "slug": "summary-heading",
+    "title": "Summary after a heading",
+    "date": "2024-06-11",
+    "tags": [
+     "python",
+     "markdown"
+    ],
+    "draft": false,
+    "html": "<h2>Starts with a heading</h2><pre><code class=\"language-text\">code first</code></pre><ul><li>a list item</li></ul><p>The <em>real</em> summary has <code>code</code>, a <a href=\"https://example.org/\">link</a> &amp; more.</p><p>Second paragraph is not in the summary.</p>",
+    "summary": "The real summary has code, a link & more."
+   },
+   {
+    "slug": "no-paragraph",
+    "title": "No paragraph",
+    "date": "2024-06-30",
+    "tags": [],
+    "draft": false,
+    "html": "<h1>Only a heading</h1><ul><li>and</li><li>a list</li></ul>",
+    "summary": ""
+   },
+   {
+    "slug": "draft-new",
+    "title": "Unfinished",
+    "date": "2024-07-01",
+    "tags": [
+     "secret",
+     "web"
+    ],
+    "draft": true,
+    "html": "<p>Not ready yet.</p>",
+    "summary": "Not ready yet."
+   },
+   {
+    "slug": "draft-old",
+    "title": "Old draft",
+    "date": "2023-01-01",
+    "tags": [
+     "meta"
+    ],
+    "draft": true,
+    "html": "<p>Abandoned.</p>",
+    "summary": "Abandoned."
+   }
+  ],
+  "order": [
+   "no-paragraph",
+   "summary-heading",
+   "single-pass",
+   "the-custom-address",
+   "escaping",
+   "md-code",
+   "md-inline",
+   "md-lists",
+   "md-blocks",
+   "welcome",
+   "older-two",
+   "older-one"
+  ]
+ }
+}

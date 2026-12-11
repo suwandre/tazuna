@@ -1,0 +1,12 @@
+The cron library is in `src/cron.ts`, and all 14 tests in `tests/cron.test.ts` pass under `node --test`. Nothing is committed.
+
+I wrote it to follow SPEC.md, using only erasable TypeScript and no dependencies. It exports `CronError`, `parse`, `nextRuns` and `matches`, with the signatures and behaviour the spec describes. The README example runs and prints five 15-minute runs on weekdays.
+
+Choices I made where the spec was silent or ambiguous:
+
+- **`Schedule` has two extra booleans**, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`. The day-of-month/day-of-week rule can't be recovered from the expanded arrays alone (`*` and `1-31` expand identically), and the spec allows extra properties.
+- **`7/n` in the day-of-week field is an error.** The spec defines `a/n` as `a-L/n` with L = 6 for day of week, so a start of 7 is after the end. I read that literally.
+- **`nextRuns` checks its arguments first**, so a bad `count` or `from` raises `RangeError` even when the expression is also invalid. Non-string expressions raise `CronError`.
+- **Search is bounded.** `nextRuns` searches at most one 400-year Gregorian cycle, which is enough to find any run a valid expression can produce. It throws `RangeError` if it runs past the representable `Date` range.
+
+I did not run a type checker: there is no `tsc` in the project and I did not install one. The tests run through Node's type stripping, which checks syntax but not types.

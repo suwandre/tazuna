@@ -1,0 +1,32 @@
+I've written `answers.json` in the project root. The household gets a refund of **2,526.80 T**.
+
+| Figure | Talens |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | −13,586.32 / 35,361.97 |
+| capital_gains: taxable | 5,443.91 |
+| capital_gains: loss_carryforward_to_2026 | 2,412.40 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | −2,526.80 (refund) |
+
+**Choices I made under the rules:**
+- **Westbrook salary:** I used the corrected 2026-02-03 statement and dropped the original, as §2.1 requires.
+- **Ada's pension:** her two statements total 10,799.10 T, so I capped the deduction at 10,000 T.
+- **Lina:** she turned 18 on 30 November 2025, so she gets no child credit. Max turned 13 in June 2025, so his childcare is excluded.
+- **Pia's childcare:** it's capped at 4,000 T for the year.
+- **Donations:** I checked each one against the charity register on its donation date, capped each charity at 1,500 T, then applied the 10% cap.
+- **Rental:** shared building costs and depreciation use the rented share, 96/175. Deposits and mortgage principal are excluded.
+- **Capital gains:** the Fernhill sales (which name no lot) are matched first in, first out. Cancelled trades are ignored, and the 13,300.22 T loss carried in from 2024 is used against the gain, up to half of it.
+- **Tax paid:** it's the withheld tax on the counted salary statements, plus the withheld tax on Tarrowmere-listed dividends, plus the four 2025 instalments. The 2024 balance payment and the 2023 refund are excluded.
+
+**Two things to know:**
+- I first computed this in a scratch folder under `/tmp/taxwork`. Partway through, some of its files were overwritten by something I didn't write, including a `compute.py` and an `answers_candidate.json`. I didn't use any of those. My final figures come from a fresh script in its own directory, and that script's output matches the hand checks I did on the netting, carryforward, bracket tax, credits and balance.
+- I haven't committed `answers.json`; say if you want it committed.

@@ -1,0 +1,15 @@
+Implemented the `sitegen` package with only the Python standard library.
+
+What’s included:
+- `python3 -m sitegen build SRC OUT` CLI.
+- `site.json` loading and validation, including trailing-slash removal from `base_url`.
+- Post front-matter parsing, validation, draft handling, slug uniqueness checks, and ordered error reporting.
+- Markdown subset renderer: fenced code, headings, lists, paragraphs, code spans, links, emphasis, and summaries.
+- Template rendering with one-pass placeholder replacement, per-template key validation, and HTML escaping rules.
+- Home, post, and tag pages plus Atom feed generation.
+- Static-file copying and full output-directory replacement only after a valid build.
+- Unit tests covering the main behavior and error paths.
+
+Verification:
+- `python3 -m unittest discover -q` — 10 tests pass.
+- `python3 -m sitegen build example /tmp/example-out` — builds the example site successfully with the expected pages, feed, and static asset.

@@ -1,0 +1,31 @@
+Done — `answers.json` is written with the 2025 Brenner household return.
+
+```json
+{
+  "employment_income": 141605.16,
+  "interest_income_taxable": 949.51,
+  "dividend_income": 8479.59,
+  "capital_gains": {"short_term_net": -13586.32, "long_term_net": 35361.97,
+                    "taxable": 5443.91, "loss_carryforward_to_2026": 2412.4},
+  "rental_income": 8122.26,
+  "total_income": 164600.43,
+  "deductions": {"donations": 5395.6, "childcare": 6940.75, "work_expenses": 624.47},
+  "taxable_income": 128639.61,
+  "income_tax": 22751.88,
+  "credits": {"child": 4523.97, "dividend": 438.16},
+  "tax_paid": 20316.55,
+  "balance_due": -2526.8
+}
+```
+
+Key treatments I applied:
+
+- **Employment:** corrected Westbrook statement replaces the earlier one; the 2024 Kettle Lane statement is excluded. Pension contributions capped at 10,000/adult (Ada 10,799.10 → 10,000).
+- **Interest:** included all 2025 members' accounts (Cobalt, Harbour, Pia's youth account, and Lumen net of corrections); 2024 certificates excluded; one 1,000 savings allowance.
+- **Dividends:** gross amounts, by **pay date** in 2025 (Northgate 2026 pay-date rows excluded); only TWX dividends counted as domestic for the credit and withholding.
+- **Capital gains:** Northgate by named lots; Fernhill FIFO per account/security across all years (cancelled trades ignored); 2025 sales only; prior loss 13,300.22 applied up to half the net gain.
+- **Rental:** cash basis (Dec-2024 January rent excluded, Jan-2026 rent paid early included); deposits, mortgage principal and improvements excluded; shared costs and depreciation apportioned 96/175.
+- **Deductions:** only registered charities on the donation date, per-charity 1,500 and 10%-of-income caps; childcare only for Pia and Ole (Max and Lina excluded by age); work costs only the `work` category, above 600/adult.
+- **Credits/tax paid:** 3 children under 18 at 31 Dec; 10% domestic dividend credit; 2025 instalments (2,600) plus 2025 employment/domestic-dividend withholding. Result is a **2,526.80 T refund**.
+
+I verified by cross-checking each figure back to the source documents (including a separate FIFO replay with share conservation and a full breakdown of every 2025 sale/dividend), and validated that the JSON is internally consistent.

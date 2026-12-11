@@ -1,0 +1,12 @@
+Implemented `sitegen` as a standard-library-only Python package.
+
+What changed:
+- Added `sitegen` CLI (`python3 -m sitegen build SRC OUT`), site loading, validation, output generation, static copying, and Atom feed generation.
+- Implemented the specified Markdown subset, inline markup, template placeholder rendering, HTML/XML escaping, draft handling, tag pages, ordering, and slug uniqueness.
+- Errors are collected and printed as `error: PATH: MESSAGE`, exit status 1, and `OUT` is left untouched on invalid sites.
+- Added `tests/test_sitegen.py` covering the example site, ordering, drafts, duplicate slugs, invalid sites, CRLF/empty front-matter values, templates, feed behavior, and Markdown edge cases.
+
+Verified with:
+- `python3 -m unittest discover` — 12 tests pass.
+- `python3 -m sitegen build example /tmp/example-out` — builds successfully.
+- Confirmed `feed.xml` parses as valid Atom XML.

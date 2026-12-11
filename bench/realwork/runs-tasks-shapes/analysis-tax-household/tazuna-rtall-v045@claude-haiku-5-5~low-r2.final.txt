@@ -1,0 +1,30 @@
+I've filled in `answers.json` at the repo root, in the format README.md asks for. The Brenners get **a refund of 2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term net / long-term net | −13,586.32 / 35,361.97 |
+| Capital gains taxable | 5,443.91 |
+| Loss carried to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+I computed these with a script kept outside the repo, using exact fractions and rounding once per figure as §1.3 requires. I checked the main totals by hand. I did not commit the file, since you didn't ask for a commit.
+
+Judgement calls you may want to review:
+- **Westbrook statement:** I used the corrected 2026-02-03 version for Ada, which replaces the original.
+- **Interest:** The Lumen account's 2025 interest and corrections are included in the total alongside the three certificates.
+- **Childcare:** Only Pia and Ole count. Max turns 13 in June 2025, so he is not under 13 on 31 Dec 2025.
+- **Refunds:** Each refund takes its original receipt's date and category, so a refund only counts when the original is a 2025 receipt.
+- **Donations:** Four charity IDs are not on the register, so those receipts are excluded. The donation cap that binds is the £1,500 per-charity cap, not the 10%-of-income cap.
+- **Child credit:** I applied the 6% reduction to the total. Reducing each child's credit separately gives the same figure here.
+- **Rental:** Shared costs and mortgage interest are apportioned at 96/175 of the floor area. Depreciation is 2% of the 312,000 T building cost at the same share.
+- **Capital gains:** I matched Fernhill sales FIFO by account and symbol. Netting moved the short-term loss against the long-term gain, and half the prior-year carryforward (13,300.22 T) was used against it.

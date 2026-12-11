@@ -1,0 +1,14 @@
+I've written the 2025 station summary to `answers.json` in the project root, in the memo's format.
+
+The memo's traps that I handled:
+- **ST03 units:** rows before 2025-04-15 09:00Z are Fahrenheit, so I converted them to Celsius. Missing values stay missing.
+- **ST04 re-sends:** the first row per timestamp in file order is kept, and the rest are dropped. 235 rows were dropped across all files.
+- **ST06 precipitation:** the `prcp` values are tenths of a mm, so I divided by 10.
+- **Local time:** timestamps are shifted by each station's fixed offset before choosing the 2025 year and the local calendar day.
+- **Missing hours:** hours absent from the files count as missing, so `missing_hours` is 8,760 minus the hours with a valid temperature.
+
+The analysis script is at `/tmp/rw-analysis/analyze.py` (outside the data directory). I ran it with `python3 -I` against `data/` and copied its output into `answers.json`. I did not add tests, since this was a one-off report rather than a change to the codebase.
+
+Two things to be aware of:
+- Ties in `coldest_night` and `wettest_day` aren't covered by the memo. The script picks the lower station id, then the earlier date. No exact ties appeared in the data, so the answers don't depend on this choice.
+- I did not sanity-check the results against any external reference, so the figures are only as good as the rules applied to the files.

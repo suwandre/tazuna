@@ -1,0 +1,11 @@
+The cron library is in `src/cron.ts`, with 27 tests in `test/cron.test.ts`. All 27 pass under Node 26 (`node --test test/cron.test.ts`), and the README example runs.
+
+It exports exactly what SPEC.md lists: `CronError`, `parse`, `nextRuns` and `matches`, plus the `Schedule` type. Everything uses erasable syntax only and no dependencies.
+
+Choices I made that the spec left open:
+- **`Schedule` has only the five spec fields.** The day-field "starts with `*`" flags and the OR/AND mode are computed internally, so `parse()` output compares cleanly with `deepStrictEqual`.
+- **Overflow throws.** If the next run would fall past the largest JavaScript `Date`, `nextRuns` throws a `RangeError`. The spec doesn't cover this case.
+- **Range-start check on `a/n`.** `7/2` in the day-of-week field is rejected, because `a/n` expands to `a-6/n` and 7 is greater than 6.
+- **Impossible-schedule check.** It runs only when a day must match both fields, which is the only case where it can matter. In the OR case every schedule can fire.
+
+Two things I could not verify directly. No `tsc` is available, so type-checking is by reading only; Node runs the file, which confirms the syntax is erasable. The "every weekday occurs on Feb 29" claim rests on a test that checks 200 runs, not on a proof, and the search loop has no cap, so it relies on that claim holding.

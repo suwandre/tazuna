@@ -1,0 +1,17 @@
+I built the generator as a standard-library Python package in `sitegen/`, run as `python3 -m sitegen build SRC OUT`. Building `example/` succeeds, and all 22 unit tests pass.
+
+**What's there**
+- `sitegen/site.py`: loads `site.json`, the four templates, and the posts. It checks front matter, dates, tags, drafts and slugs. It reports every problem as `error: PATH: MESSAGE`, including slug collisions, which name the earlier file.
+- `sitegen/markdown.py`: the block and inline Markdown rules. The feed summary uses the same code, so it matches the HTML.
+- `sitegen/build.py`: post, home and tag pages, the post and tag lists, and `feed.xml`.
+- `sitegen/cli.py`: validates everything in memory before touching `OUT`, so a failed build leaves an existing `OUT` alone. On success it replaces `OUT` and copies `static/` byte for byte.
+- `tests/test_sitegen.py`: covers the Markdown rules, ordering, drafts, error lines, the single-pass placeholders, and the example build.
+
+**Choices where the spec was silent**
+- Each problem in a post gets its own line, so one post can produce several errors.
+- Templates are checked for unknown placeholders on every build, even when there are no posts.
+- A missing `content/` folder means no posts. A missing template is an error.
+- Code spans are matched before links, and links before emphasis, following the order of the spec's numbered steps.
+- Output is written with the line breaks shown in the spec's examples.
+- I added a guard: `OUT` may not be or contain `SRC`, since `OUT` is emptied first. It reports `error: OUT: must not be or contain SRC`.
+- I added a `.gitignore` for `__pycache__/`. Nothing is committed.

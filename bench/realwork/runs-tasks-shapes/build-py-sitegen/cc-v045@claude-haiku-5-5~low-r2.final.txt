@@ -1,0 +1,18 @@
+The generator is built in `sitegen/` (standard library only, Python 3), and `python3 -m sitegen build example OUT` produces the site per SPEC.md with exit 0. The 23 tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests` from the repo root). I did not commit anything.
+
+**Layout**
+- `sitegen/markdown.py`: blocks and inline markup, including code spans, links, and emphasis scoped to each text piece.
+- `sitegen/posts.py`: front matter, line splitting, and per-post validation.
+- `sitegen/templates.py`: placeholder parsing and single-pass rendering.
+- `sitegen/feed.py`: Atom feed.
+- `sitegen/build.py`: loads and checks the site, then writes output.
+- `sitegen/cli.py`, `sitegen/__main__.py`: the command.
+
+**Choices where the spec was silent**
+- **Error messages**: only the duplicate-slug message is given verbatim in the spec, so the others are my wording. Their PATH prefixes follow the spec.
+- **Missing `content/`**: treated as an error, since the spec does not mark it optional (it marks `static/` as optional).
+- **Output folder guard**: if OUT is the site folder or contains it, the build refuses with `error: OUT: ...` and exit 1. Without this, OUT would be deleted before writing.
+- **Blank lines**: any whitespace-only line counts as blank. The spec says "empty or only spaces", so tab-only lines are the one place I went beyond the literal text.
+- **Emphasis delimiters**: `**` is a strong delimiter only when it is a run of exactly two asterisks, and `*` only when it is a run of exactly one. Longer runs are left as text.
+- **Error ordering**: site.json, then templates, then posts in file-name order. A duplicate slug is reported on the later file, which is the spec's rule.
+- **Formatting**: post lists use the spec's line layout; the feed uses the two-space indent shown in the spec.

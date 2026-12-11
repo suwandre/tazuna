@@ -1,0 +1,20 @@
+I implemented the library in `src/cron.ts` with the four exports the spec names: `CronError`, `parse`, `nextRuns` and `matches`. It has no dependencies and uses only erasable TypeScript. The 13 tests in `test/cron.test.ts` pass (`node --test test/cron.test.ts`).
+
+**What's in place**
+- **Parsing:** five fields or a macro, whitespace and case handling, lists, ranges, steps (including `a/n` as `a-L/n`), names valid only in their own field, and day-of-week 7 folded into 0. Every invalid case in the spec throws a `CronError` with a message.
+- **Impossible expressions:** rejected when the day-of-week field starts with `*` and no listed day of month exists in any listed month. `0 0 29 2 *` is accepted.
+- **Day rule:** OR when both day fields are restricted, AND when either starts with `*`.
+- **`nextRuns`:** searches by jumping between months, days, hours and minutes rather than stepping minute by minute. The first result is the next whole minute strictly after `from`. `from` is not modified. Invalid `count` or `from` throws a `RangeError`.
+- **`matches`:** ignores seconds and milliseconds.
+
+**Verification**
+- The unit tests cover the spec's examples: the 13th-or-Friday and Monday rules, leap years including 2100, 200 runs of `0 0 29 2 *` in about 11 ms, and the boundary cases from the spec.
+- A brute-force comparison on 150 random expressions matched `nextRuns` exactly. That script lives in `/tmp/croncheck` and is not part of the repo.
+
+**Choices the spec left open**
+- `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which record whether each raw field started with `*`.
+- `a/n` with `a` greater than the field's last value (for example `7/2` in day of week) is rejected as a bad range.
+- Invalid `Date` arguments to `matches` throw a `RangeError`, the same as `nextRuns`.
+- If a run would fall past the largest representable `Date`, `nextRuns` throws a `RangeError`.
+
+I haven't committed anything. The `src/` and `test/` directories are untracked.

@@ -1,0 +1,12 @@
+The booking service is in place in `booking/` with a `cmd/rooms` entry point. `go vet` is clean and `go test -race -count=3 ./...` passes. I haven't committed anything.
+
+**What's there**
+- **`booking/handler.go`**: `NewHandler(dataDir)` and the stdlib router. It covers every endpoint in the spec and applies the validation rules in the order the spec gives. Errors are always `{"error": ...}` with `Content-Type: application/json`, including the 404 and 405 responses. The 405 also sets an `Allow` header.
+- **`booking/store.go`**: all state lives in memory behind one mutex. Each change is written to `state.json` in `dataDir` (temp file, fsync, rename) before it becomes visible. A failed save leaves the in-memory state unchanged. The id counters are persisted, so ids are never reused.
+- **`booking/booking_test.go`**: covers room and booking validation, check order, UTC normalisation, half-open overlap, date filters including bookings over midnight, availability merging and clipping to 08:00–18:00, delete and id non-reuse, restart persistence, and 50 concurrent bookings of one slot (exactly one succeeds).
+
+**Interpretation calls to check**
+- Booking `title` is stored as sent, not trimmed. The spec only trims `name`.
+- The room-exists check runs before the body is decoded, so an unknown room gives 404 even when the body is also invalid.
+- Requests with an invalid id such as `/rooms/abc` get 404 whatever the method.
+- A request body must be exactly one JSON value.

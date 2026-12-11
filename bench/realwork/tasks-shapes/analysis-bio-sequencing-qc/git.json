@@ -1,0 +1,7 @@
+{
+  "repo": "/Users/suwandre/bench-repos/shape-analysis-bio-sequencing-qc",
+  "base": "311b2df5b3e23f60a10e9e6bfe5d47d6ec2fabb2",
+  "setup": "true",
+  "hidden_cmd": "python3 -I .bench/check.py",
+  "suite_cmd": "true"
+}

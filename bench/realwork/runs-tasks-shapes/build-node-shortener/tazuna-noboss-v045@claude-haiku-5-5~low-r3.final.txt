@@ -1,0 +1,23 @@
+Shorty is built to the spec. It runs as `node server.mjs --port 8080 --data ./data` and uses only Node's standard library. All 29 tests pass (`npm test`), and a manual run of the real server returned the expected 201 JSON, 302 redirect with `Cache-Control: no-store`, and 404.
+
+**Files**
+- `server.mjs`: `createServer(options)`, routing, the creation pipeline (429 → 415 → 413 → 400 → 409), redirects, stats, the JSON API, and the CLI.
+- `links.mjs`: code generation (`node:crypto`), URL and alias rules, RFC 3339 parsing that rejects impossible dates.
+- `store.mjs`: links kept in memory and saved to `dataDir/links.json`. Each save goes to a temp file, is fsynced and then renamed over the old one. Saves run one at a time, so concurrent clicks are all counted and the file stays intact.
+- `pages.mjs`: HTML pages. All user-supplied values are escaped.
+- `test/shorty.test.mjs`: tests for the spec's behaviour, using a controllable clock.
+- `package.json`: adds a `test` script.
+
+**Decisions where the spec was open**
+- Delete tokens are stored as SHA-256 hashes, not in plain text, and compared in constant time.
+- Deleted codes stay in a persisted set of every code ever used, so they are never reissued.
+- The redirect `Location` percent-encodes any character outside printable ASCII, not only non-ASCII. This stops control characters from breaking the header.
+- The reserved-word check on an alias returns 400, not 409.
+- Under `/api/` the 404 and 405 responses are JSON. Elsewhere they are HTML pages.
+
+**Known limitations**
+- If a disk write fails, the request gets a 500 but the in-memory change is not rolled back. The server could then hold a change the client was told failed. Restart recovery is unaffected.
+- The whole data file is rewritten on every change. That is fine for a small service, but it will not scale to very large link sets.
+- Rate-limit entries for a client are only pruned when that client creates a link again, so the map can keep entries for clients that have stopped.
+
+I have not committed anything; the changes are in the working tree.

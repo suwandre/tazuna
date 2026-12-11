@@ -1,0 +1,7 @@
+{
+  "repo": "/Users/suwandre/bench-repos/shape-analysis-climate-stations",
+  "base": "d321969bb79d2468a66e455a826da0d0cef2c608",
+  "setup": "true",
+  "hidden_cmd": "python3 -I .bench/check.py",
+  "suite_cmd": "true"
+}

@@ -1,0 +1,22 @@
+The booking service is in place and implements the spec. `go vet`, `gofmt` and `go test -race` pass (three runs), and `cmd/rooms` builds. I haven't committed anything.
+
+**Layout**
+- `booking/booking.go`: `NewHandler(dataDir)` and the HTTP handling. Routing is hand-written so that unknown paths (404) and wrong methods (405) get the same JSON error body as everything else.
+- `booking/store.go`: the state model and persistence.
+- `booking/booking_test.go`: tests for each rule in the spec, including restart persistence, id continuity after delete, and concurrent bookings of the same slot.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `.gitignore`: ignores `data/`.
+
+**Behaviour**
+- **Persistence:** all state is in one `state.json` under `dataDir`, written via temp file, fsync and rename. A failed save leaves in-memory state unchanged, because each change is applied to a copy and only swapped in after the save succeeds.
+- **Concurrency:** writers hold one mutex across the overlap check and the save, so overlapping bookings can't race through.
+- **Booking checks** run in the spec's order: room 404, then body 400, then capacity 422, then overlap 409.
+- **Times** are parsed, converted to UTC and checked for quarter-hour alignment in UTC.
+- **Availability** is clipped to 08:00–18:00 UTC and returns `[]` when fully booked.
+
+**Choices the spec didn't settle**
+- A booking title is stored trimmed, the same as room names.
+- A non-numeric or zero id in the path returns 404.
+- Unknown JSON fields are ignored, and a body with trailing content is a 400.
+- Request bodies are capped at 1 MB.
+- Saving copies the whole state on every write. That's fine at this scale but would need revisiting for a large dataset.

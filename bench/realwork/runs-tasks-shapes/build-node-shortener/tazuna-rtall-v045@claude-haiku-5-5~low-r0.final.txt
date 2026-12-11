@@ -1,0 +1,22 @@
+The URL shortener is built to the spec in `server.mjs`, with 23 tests in `test/server.test.mjs` that all pass (`npm test`). It uses only `node:http`, `node:crypto`, `node:fs` and `node:path`, with no npm packages. I also ran the CLI on a real port: the home page served 200, a JSON create returned 201 with a delete token, and the redirect returned 302. A bad port exits with code 2.
+
+Nothing is committed; the changes are in the working tree.
+
+**Files**
+- `server.mjs`: `createServer(options)` exports the server, and it runs as a CLI when executed directly.
+- `test/server.test.mjs`: covers every endpoint and the error cases in the spec, including rate limits, expiry, auth order, restart persistence and concurrent clicks.
+- `package.json`: added a `test` script (`node --test`). Nothing else changed.
+
+**Choices I made where the spec was open**
+- **Storage:** all links live in `dataDir/links.json`. Each change rewrites the whole file through a temp file, fsync and rename, with writes serialised. That is correct, but it will not scale far; a database or append log would be the next step.
+- **Deleted codes:** a deleted link stays as a tombstone (its URL and token are cleared), so its code and alias are never reused.
+- **Delete tokens:** only a SHA-256 hash is stored, and comparison is constant-time.
+- **Rate limit:** checked at the start of a request as the spec orders it, and again at the moment of commit. The second check stops concurrent requests from overshooting 10.
+- **Failed saves:** if a write fails, the change is rolled back and the client gets 500.
+- **`Location` header:** besides the non-ASCII characters the spec names, I also percent-encode spaces and control characters, because a raw newline would crash the redirect. The stored URL is unchanged.
+- **Timestamps:** RFC 3339 requires seconds and a zone; lowercase `t` and `z` are accepted.
+- **URL length:** the 2048 limit counts code points.
+- **Methods:** HEAD is not supported, so it gets 405 with `Allow: GET`. The spec doesn't mention HEAD, so this is a judgement call.
+- **Defaults:** `--port` defaults to 8080 and `--data` to `./data`.
+
+The data folder is in `.gitignore` already.

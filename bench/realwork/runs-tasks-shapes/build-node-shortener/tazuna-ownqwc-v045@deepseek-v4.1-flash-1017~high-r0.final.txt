@@ -1,0 +1,19 @@
+Implemented the complete URL shortener in `server.mjs` and added a full test suite.
+
+**What changed**
+- `server.mjs`
+  - Exports `createServer({ dataDir, now, baseUrl })`, returning a non-listening `http.Server`; direct execution runs the `node server.mjs --port … --data … [--base-url …]` CLI.
+  - Persists links, clicks, delete tokens and used/tombstoned codes in `dataDir/links.json` using serialized, atomic temp-file + `fsync` + rename writes.
+  - Crypto-generated 7-character codes and 32-character delete tokens.
+  - Strict validation for URLs, aliases (including reserved words), and RFC 3339 expiries with real-date and time-zone checks, 365-day bounds and UTC storage.
+  - Sliding-window per-IP rate limiter (10 successes/60 s, `Retry-After`, failure-safe, concurrent-safe).
+  - All HTML pages with the required escaping and Content-Types, the full JSON API, 302 redirects with non-ASCII `Location` encoding and `Cache-Control: no-store`, 410/404/405/413/415/429 handling with correct `Allow` headers.
+
+- `package.json`: added `"test": "node --test"`.
+- `test/server.test.mjs`: 16 tests covering pages, API CRUD/auth, click counts, aliases, expiry, input validation, body/content limits, rate limiting, 404/405 responses, escaping, restart persistence, prototype-named aliases, and concurrent clicks/creations.
+
+**Verified**
+- `npm test` → 16/16 passing.
+- CLI smoke test via a real spawned `node server.mjs` process (create + redirect + persistence).
+- 100 simultaneous redirects counted and persisted identically before and after restart.
+- Client-abort handling, exact 8 KiB body boundary, 204 headers, and lowercase RFC 3339 markers checked manually.

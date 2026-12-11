@@ -1,0 +1,25 @@
+I built `sitegen` as a standard-library Python package. `python3 -m sitegen build example OUT` builds the example site with exit 0, and the 17 unittest tests pass (`python3 -m unittest discover -s tests`).
+
+**What's there**
+- `sitegen/__main__.py`: the CLI, validation gate, output writing and static copy.
+- `sitegen/site.py`: `site.json`, templates, and front matter parsing with all validation rules.
+- `sitegen/markup.py`: the Markdown subset (blocks, code spans, links, emphasis) plus the plain-text summary.
+- `sitegen/render.py`: placeholder filling in a single pass, post/tag/home pages.
+- `sitegen/feed.py`: the Atom feed.
+- `tests/test_sitegen.py`: covers the spec's edge cases, error lines, drafts, slugs, and the example build.
+
+**Decisions where the spec was silent or ambiguous**
+- A whitespace-only line counts as blank, not just a space-only line.
+- Emphasis pairs runs of one or two `*`. Content inside a pair is literal, so `**a *b* c**` gives `<strong>a *b* c</strong>`.
+- Code spans are found before links, so a link whose text contains a code span is not a link.
+- A slug collision is still reported when the later file has other errors.
+- Error messages after the `PATH:` prefix are my wording; the spec only fixes the format.
+- Front-matter messages include the line number.
+- Invalid UTF-8 and a missing `site.json`, template, or `content/` folder are errors.
+- Unknown `site.json` keys are ignored; the three required keys must be strings.
+
+**One addition beyond the spec:** OUT may not be SRC, inside SRC, or a parent of SRC. Since OUT is cleared before writing, this prevents deleting source files. It exits 2.
+
+**An incident I caused:** while testing the guard, I ran a build with OUT set to `example/static`. That deleted the tracked `example/static/style.css` and wrote output into the source tree. I restored the file from git and removed the generated files. The repo is clean apart from the new work.
+
+Nothing is committed. The working tree has `sitegen/`, `tests/`, a `.gitignore` for `__pycache__`, and a README note with the test command.

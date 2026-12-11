@@ -1,0 +1,7 @@
+{
+  "repo": "/Users/suwandre/bench-repos/shape-analysis-finance-consolidation",
+  "base": "f0f36e5d5c170e635f83d16d9d64ec033e0c2ac4",
+  "setup": "true",
+  "hidden_cmd": "python3 -I .bench/check.py",
+  "suite_cmd": "true"
+}

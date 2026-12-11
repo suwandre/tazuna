@@ -1,0 +1,9 @@
+Implemented `sitegen` as a standard-library-only Python package:
+
+- `sitegen/site.py` — `site.json`, post/front-matter parsing, validation, slug uniqueness, tag normalization, and collected error lines.
+- `sitegen/markdown.py` — block parser plus inline code spans, links, emphasis, escaping, and first-paragraph summary extraction.
+- `sitegen/templates.py`, `sitegen/builder.py` — placeholder validation/rendering, page/index/tag/feed generation, static copying, and all-or-nothing output writing.
+- `sitegen/cli.py`, `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`.
+- `tests/test_sitegen.py` — 14 tests covering the example build, ordering, drafts, tags, feed limits/summaries, CRLF, static bytes, template one-pass behavior, CLI status, and all specified error paths.
+
+Verified with `python3 -m unittest discover` (14 passing) and by building `example/` and parsing the resulting feed.

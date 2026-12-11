@@ -1,0 +1,29 @@
+Shorty is built to SPEC.md: HTML pages, the JSON API, limits, persistence and the CLI. It uses only Node's standard library. `npm test` passes all 31 tests, and I also ran the real CLI with curl and got a link created and the home page served. I haven't committed anything.
+
+**Layout**
+- `server.mjs`: `createServer(options)` plus the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `src/store.mjs`: links kept in memory and persisted to `dataDir/links.log`, an append-only log with one JSON record per line.
+- `src/validate.mjs`: URL, alias and `expires_at` rules, including a strict RFC 3339 parser.
+- `src/pages.mjs`: HTML pages, with every user value escaped.
+- `test/shorty.test.mjs`: tests on a fixed clock.
+
+**How the spec's guarantees are met**
+- **Durability:** each change is written and fsynced before it is applied in memory and before the response is sent. A restart replays the log, so links, clicks, tokens and used codes survive. A torn final line (never acknowledged) is dropped on startup.
+- **Concurrency:** all state changes run synchronously, so the alias check, the rate limit and the code generation can't interleave. The 50-concurrent-clicks test counts all 50.
+- **Codes:** generated with `crypto.randomInt`, and checked against every code ever issued, deleted ones included. Aliases share that namespace, so a deleted link's alias can't be reused.
+- **Delete tokens:** 24 random bytes, base64url. Only a SHA-256 hash is stored, and it is compared with `timingSafeEqual`.
+- **Check order:** rate limit (429), then Content-Type (415), then body size (413), then validation (400), then alias taken (409). The rate limit is checked again at commit time, so concurrent requests can't exceed 10.
+
+**Choices I made where the spec was silent**
+- **HEAD** is not supported. Per the spec's list of methods, it gets a 405 with `Allow: GET`.
+- **Reserved aliases** are a 400 (invalid input), not a 409.
+- **Rate limit** is keyed on the socket's remote address. `X-Forwarded-For` is not trusted, so behind a reverse proxy all clients share one bucket.
+- **Unknown or reserved single segments** such as `/api`, `/stats` or `/new` return an HTML 404. Anything under `/api/` returns a JSON 404.
+- **Form errors** for 415, 413 and 429 re-render the form with the message, rather than a bare error page.
+- **Length limit** for the URL is counted in code points.
+- **Location header**: non-ASCII and control characters are percent-encoded. Spaces are left alone.
+- **`expires_at`** accepts `T`, `t` or a space as the date–time separator, and `Z` or `z` as the zone. Leap seconds (`:60`) are rejected.
+
+**Not done**
+- The log grows by one line per click, and there is no compaction.
+- The CLI defaults to port 8080 and `./data`, which matches the `start` script.

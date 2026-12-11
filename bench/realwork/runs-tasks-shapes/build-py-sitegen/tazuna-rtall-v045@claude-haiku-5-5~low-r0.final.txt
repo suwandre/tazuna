@@ -1,0 +1,18 @@
+`sitegen` is built in `sitegen/` (standard library only), with tests in `tests/test_sitegen.py`. `python3 -m sitegen build example OUT` exits 0 and produces the pages, tag pages, feed and static files the spec describes. The 37 tests pass. Nothing is committed.
+
+**Files**
+- `sitegen/__main__.py`: the CLI. It prints each error as `error: PATH: MESSAGE` and exits 1.
+- `sitegen/builder.py`: loads and validates `site.json`, templates and posts; renders pages and the Atom feed; writes output only when there are no errors.
+- `sitegen/markdown.py`: the Markdown subset (blocks, inline markup, feed summaries).
+- `tests/test_sitegen.py`: covers the inline and block rules, front-matter errors, slug collisions, placeholders, drafts, feed limits and ordering, static copying, and the no-write-on-error guarantee.
+
+**Choices where the spec was silent**
+- **Error lines:** each problem gets its own line, so one post with a missing title and a bad date gets two. Front-matter line problems also carry a line number.
+- **Emphasis and links:** code spans are split out first, then links, then `**`, then `*`. Links and emphasis never cross a code span, as the spec says.
+- **Missing inputs:** a missing `content/` folder is an error. A missing `static/` folder is fine. A missing `SRC` reports `error: SRC: not a folder`.
+- **Unsafe OUT:** if OUT is the site folder or one of its parents, the build refuses with an error. OUT is replaced wholesale, so this prevents deleting the sources. The spec doesn't mention this case.
+- **Strictness:** `draft` must be exactly `true` or `false`, and the front-matter fences must be exact (trailing spaces allowed).
+
+**Not verified**
+- The exact wording of messages other than the duplicate-slug one, since the spec doesn't fix them.
+- Whether any other tool expects a particular message for a missing `SRC`, a missing `content/` folder, or an unsafe OUT.

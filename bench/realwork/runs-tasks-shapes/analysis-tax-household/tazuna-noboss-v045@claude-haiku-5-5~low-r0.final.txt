@@ -1,0 +1,31 @@
+I've written the 2025 return to `answers.json`. The result is a refund of 2,526.80 T.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term net / long-term net | -13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | -2,526.80 (refund) |
+
+Choices that affect the numbers:
+- **Employment:** Ada's Westbrook statement uses the corrected version, which replaces the original. Her pension contributions are capped at 10,000 T.
+- **Interest:** Includes the Lumen Bank monthly interest and the two 2025 corrections, which I added to the bank certificates.
+- **Dividends:** Counted by pay date, from both Northgate and Fernhill. The domestic (TWX) withholding of 657.25 T is in tax paid.
+- **Capital gains:** Cancelled trades are ignored. Fernhill sales use first-in, first-out; Northgate sales use the lot they name.
+- **Rental:** Includes the 2,150 T rent paid early on 29 December 2025. Deposits and the insurance refund are handled as §6 says. Shared costs are split 96/175 by floor area.
+- **Deductions:** Childcare counts only for Pia and Ole, since Max turned 13 in 2025 and Lina is 18. Donations use the charity register on the donation date. Work costs count only above 600 T per adult, which here is Ada's only.
+- **Tax paid:** Only the four 2025 instalments (2,600 T) count. The 2024 balance, the 2023 refund and the 2024 late-payment interest are excluded.
+
+One judgement call: I computed the loss carried forward from the rounded short-term and long-term figures, as §1.3 asks. That gives 2,412.40. Working from unrounded figures would give 2,412.39.
+
+I checked the figures with a script in `/tmp/taxwork`, outside the repo. I didn't commit `answers.json`.

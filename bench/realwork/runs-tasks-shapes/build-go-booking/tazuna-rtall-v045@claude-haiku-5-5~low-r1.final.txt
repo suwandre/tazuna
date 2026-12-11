@@ -1,0 +1,23 @@
+The booking service is in place and all its tests pass under `go test -race`. `go vet`, `gofmt` and the `cmd/rooms` build are clean too. Nothing is committed.
+
+**Layout**
+- `booking/service.go`: resource types, validation rules, the store, and persistence.
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)` and the seven routes on Go 1.22's `ServeMux`.
+- `booking/booking_test.go`: tests for each endpoint, every 400/404/405/409/422 case, persistence, bad data-folder setups, and 50 concurrent requests for one slot (exactly one gets 201).
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Behaviour that follows the spec**
+- Booking checks run in the spec's order: room 404 before the body is read, then 400, 422 capacity, then 409 overlap. Overlap uses half-open intervals.
+- Each write runs under a single mutex on a copy of the state. The copy only replaces the live state after it is saved, so a failed write leaves nothing behind and concurrent requests can't double-book.
+- State is one `state.json` in `dataDir`, written atomically (temp file, fsync, rename). It holds rooms, bookings and both id counters, so a new handler on the same folder continues where the last stopped.
+- Availability is 08:00–18:00 UTC minus bookings. A fully booked day gives `"free": []`.
+
+**Choices where the spec was silent**
+- Non-numeric, zero or negative ids in paths return 404.
+- A body with trailing data after one JSON value is a 400.
+- Bodies over 1 MiB are a 400.
+- Unknown paths and wrong methods use `ServeMux`'s plain-text 404/405, which the spec allows since they aren't JSON responses.
+- For the `GET` endpoints, room 404 is checked before the `date` 400.
+- `title` and `guests` have no upper limit, since the spec sets none.
+
+**Test-writing mistakes I fixed:** three of my own test fixtures were over the spec's 8-hour limit (one 10-hour booking, one 16-hour booking, and one fully-booked setup). The service was right each time; I corrected the fixtures.

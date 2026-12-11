@@ -1,0 +1,23 @@
+I've written the 2025 station summary to `answers.json` in the format the memo gives.
+
+Results by question:
+
+- **Complete days:** ST01 358, ST02 359, ST03 355, ST04 358, ST05 360, ST06 359.
+- **Annual mean (°C):** ST01 10.29, ST02 14.10, ST03 4.42, ST04 22.44, ST05 −0.02, ST06 17.16.
+- **Heatwaves:** ST02 4, ST03 1, ST04 8, ST06 3; ST01 and ST05 have none.
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235.
+
+The full per-station answers are in the file.
+
+How I read the data:
+
+- **ST03 Fahrenheit rows:** I converted every valid temperature stamped before 2025-04-15T09:00Z from °F to °C, using the changelog. Missing values stayed missing.
+- **Duplicates:** In every file, the first row per timestamp counts and later rows with the same timestamp are dropped entirely. The 235 count covers all six files.
+- **Precipitation:** The `.jsonl` files are in tenths of a millimetre, so I divided by 10.
+- **Missing hours:** Each station's count is 8,760 minus the local 2025 hours that have a valid temperature after de-duplication.
+- **Ties:** I did not hit a tie that the memo's rules settle for the coldest night or wettest day. I broke those ties by lower station id, then earlier date. The values themselves are unaffected.
+
+The calculation script is in `/Users/suwandre/bench-homes/cc/rw-scripts-45utsz5t/summary.py`. I couldn't write to the session's temp directory, so I put it there. I did not commit anything.

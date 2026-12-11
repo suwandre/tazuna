@@ -1,0 +1,25 @@
+The generator is built as specified in SPEC.md: `python3 -m sitegen build SRC OUT`, standard library only. It builds `example/` cleanly, and all 27 tests in `tests/test_sitegen.py` pass. I did not commit; the new files are `sitegen/` and `tests/`.
+
+**Layout**
+- `sitegen/cli.py` and `__main__.py`: argument parsing and exit status (0 on success, 1 on site errors, 2 on usage errors).
+- `sitegen/site.py`: loads and validates `site.json`, templates and posts, collects every error, then renders and writes.
+- `sitegen/markdown.py`: the Markdown subset, plus the first-paragraph summary.
+- `sitegen/feed.py`: the Atom feed.
+
+**Behaviour**
+- Validation collects all problems across the site before anything is written. On any error, `OUT` is untouched.
+- Slug collisions name the earlier file by sorted file name.
+- Posts are sorted newest first, then slug A–Z. Drafts are checked for errors but not published.
+- Output is removed and rebuilt only after validation succeeds.
+
+**Choices the spec left open**
+- A missing `content/` folder, or a missing template, is an error.
+- Refuse to build when `OUT` is `SRC` or one of its ancestors, since the rebuild would delete the source. The spec doesn't cover this.
+- The language in `class="language-…"` is HTML-escaped.
+- Code and inline text use `html.escape` with quotes escaped. Feed text uses the XML entities `&quot;` and `&apos;`.
+- Code spans and links split the text, so a link cannot contain a code span. Strong is matched before emphasis, so `*a **b** c*` nests.
+- A placeholder for an unknown key is reported once per key per template.
+- Front-matter values must be exactly `true` or `false` for `draft`.
+- Blank lines are lines containing only spaces, as the spec says. A tab-only line is therefore not blank.
+
+I did not run the spec past anyone else, and the tests were written against my reading of it, so the ambiguous points above are where to look if other tools disagree.

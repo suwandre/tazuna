@@ -1,0 +1,18 @@
+Shorty is built per SPEC.md: `server.mjs` at the root (Node standard library only), with the tests in `test/`. All 49 tests pass with `node --test test/`, and I smoke-tested the CLI with curl.
+
+Changes:
+- **`server.mjs`**: `createServer({ dataDir, now, baseUrl })` plus the `--port`, `--data` and `--base-url` CLI. Importing it starts nothing.
+- **`test/shorty.test.mjs`**: covers creation, aliases, expiry, redirects and clicks, delete auth, status codes and `Allow`, form pages, rate limiting, and restart persistence.
+- **`package.json`**: added a `test` script (`node --test test/`). This is the one change outside the spec's files.
+- Nothing is committed.
+
+Design choices:
+- **Storage**: `dataDir/links.log` is an append-only JSON-lines log. Every create, click and delete is written and fsynced before its response is sent. All mutations run through one queue, so concurrent clicks are all counted.
+- **Delete tokens**: only a SHA-256 hash is stored. Tokens are 32 random base64url characters.
+- **Rate limit**: a creation slot is reserved synchronously on arrival and released if the request fails a later check. This stops concurrent requests from overshooting 10 per minute.
+- **Codes**: generated codes skip the reserved word `shorten`, which is the only reserved word that is 7 characters long.
+- **Location header**: non-ASCII characters and control characters are percent-encoded, so a stored URL can't inject headers.
+- **`HEAD`**: not supported, so it gets 405 like any other unlisted method. The spec doesn't mention it.
+- **Leap second**: `:60` in an expiry timestamp is rejected as invalid.
+- **Torn log tail**: an unterminated final line is dropped on startup. A corrupt line in the middle makes startup fail rather than silently losing data.
+- **Defaults**: the CLI defaults to port 8080 and `./data`, matching the existing `start` script.

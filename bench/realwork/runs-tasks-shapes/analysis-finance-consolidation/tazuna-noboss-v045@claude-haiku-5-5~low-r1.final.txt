@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income (USD) | 8,307,785.34 |
+| Intercompany revenue eliminated (USD) | 1,744,148.40 |
+| Top 3 external customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+**How I got there**
+- The DE01 export repeats 72 lines. I counted each entry id once. All repeats were identical, so this does not change the totals.
+- Every reversal points at an entry that exists in the exports. I excluded both the reversing entry and the entry it reverses, whatever their dates. The count of 840 is distinct entry ids across all three files.
+- Each entry is converted at the average rate for its own month. Intercompany entries are those whose counterparty is US01, DE01 or JP01.
+- Revenue is revenue accounts minus contra-revenue, so negative price adjustments lower revenue as the memo specifies.
+
+**Verification:** I ran the calculation as a standalone script outside the data folder; it was not saved to the repo. The checks were the duplicate-id consistency assertion, the reversal link check, and the date and amount format checks. I did not write a unit test, because the request was for figures rather than a code change.

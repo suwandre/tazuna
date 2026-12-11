@@ -1,0 +1,226 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..c42b704
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,19 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {
++    "marketing": 4138147.3,
++    "rnd": 6072650.41,
++    "g_and_a": 4317033.21
++  },
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.4,
++  "top_customers": [
++    "C-5283",
++    "C-6732",
++    "C-1478"
++  ],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/compute.py b/compute.py
+new file mode 100644
+index 0000000..a07cace
+--- /dev/null
++++ b/compute.py
+@@ -0,0 +1,194 @@
++"""Compute the FY2025 consolidated figures requested in README.md."""
++
++import csv
++import json
++from collections import defaultdict
++from datetime import datetime
++from decimal import Decimal, ROUND_HALF_UP
++from pathlib import Path
++
++DATA = Path("data")
++
++
++def read_csv(path, delimiter=","):
++    with path.open(newline="", encoding="utf-8") as fh:
++        return list(csv.DictReader(fh, delimiter=delimiter))
++
++
++def parse_amount_de(text):
++    # "1.234,56" -> Decimal("1234.56")
++    return Decimal(text.replace(".", "").replace(",", "."))
++
++
++def parse_date(text, fmt):
++    return datetime.strptime(text, fmt).date()
++
++
++def month_key(date):
++    return date.strftime("%Y-%m")
++
++
++subsidiaries = read_csv(DATA / "subsidiaries.csv")
++accounts = {row["account"]: row for row in read_csv(DATA / "accounts.csv")}
++fx = {
++    (row["month"], row["currency"]): Decimal(row["usd_per_unit"])
++    for row in read_csv(DATA / "fx_monthly.csv")
++}
++subsidiary_codes = {row["code"] for row in subsidiaries}
++
++ledgers = []  # normalized entries: id, date, account, amount, counterparty, reverses
++for sub in subsidiaries:
++    path = DATA / sub["export_file"]
++    if sub["code"] == "US01":
++        rows = read_csv(path)
++        for r in rows:
++            ledgers.append(
++                {
++                    "file": sub["code"],
++                    "id": r["entry_id"],
++                    "date": parse_date(r["date"], "%m/%d/%Y"),
++                    "account": r["account"],
++                    "amount": Decimal(r["amount"]),
++                    "counterparty": r["counterparty"].strip(),
++                    "reverses": r["reverses"].strip(),
++                }
++            )
++    elif sub["code"] == "JP01":
++        rows = read_csv(path)
++        for r in rows:
++            ledgers.append(
++                {
++                    "file": sub["code"],
++                    "id": r["entry_id"],
++                    "date": parse_date(r["date"], "%Y-%m-%d"),
++                    "account": r["account"],
++                    "amount": Decimal(r["amount_jpy"]),
++                    "counterparty": r["counterparty"].strip(),
++                    "reverses": r["reverses"].strip(),
++                }
++            )
++    elif sub["code"] == "DE01":
++        rows = read_csv(path, delimiter=";")
++        seen_ids = set()
++        for r in rows:
++            entry_id = r["Buchungs-ID"]
++            if entry_id in seen_ids:
++                continue  # export repeats some lines; id identifies the entry
++            seen_ids.add(entry_id)
++            ledgers.append(
++                {
++                    "file": sub["code"],
++                    "id": entry_id,
++                    "date": parse_date(r["Datum"], "%d.%m.%Y"),
++                    "account": r["Konto"],
++                    "amount": parse_amount_de(r["Betrag"]),
++                    "counterparty": r["Gegenpartei"].strip(),
++                    "reverses": r["Storno-von"].strip(),
++                }
++            )
++    else:
++        raise ValueError(f"unknown subsidiary {sub['code']}")
++
++# Rule 2: exclude every reversing entry and every entry it reverses.
++by_id = {(e["file"], e["id"]): e for e in ledgers}
++assert len(by_id) == len(ledgers), "entry ids are not unique per file"
++
++excluded_ids = set()
++for e in ledgers:
++    if e["reverses"]:
++        target = (e["file"], e["reverses"])
++        assert target in by_id, f"reversal target {target} not found"
++        excluded_ids.add((e["file"], e["id"]))
++        excluded_ids.add(target)
++reversal_entries_excluded = len(excluded_ids)
++
++kept = [e for e in ledgers if (e["file"], e["id"]) not in excluded_ids]
++
++# Rule 1: convert to USD at the average rate of the entry's own month.
++for e in kept:
++    currency = next(s["currency"] for s in subsidiaries if s["code"] == e["file"])
++    e["usd"] = e["amount"] * fx[(month_key(e["date"]), currency)]
++
++# Rule 3: intercompany entries are left out of every consolidated figure.
++external = [e for e in kept if e["counterparty"] not in subsidiary_codes]
++fy2025 = [e for e in external if e["date"].year == 2025]
++
++
++def type_of(entry):
++    return accounts[entry["account"]]["type"]
++
++
++def category_of(entry):
++    return accounts[entry["account"]]["category"]
++
++
++def revenue_usd(entries):
++    revenue = sum((e["usd"] for e in entries if type_of(e) == "revenue"), Decimal(0))
++    contra = sum((e["usd"] for e in entries if type_of(e) == "contra_revenue"), Decimal(0))
++    return revenue - contra
++
++
++revenue = revenue_usd(fy2025)
++cogs = sum((e["usd"] for e in fy2025 if type_of(e) == "cogs"), Decimal(0))
++opex_by_category = defaultdict(Decimal)
++for e in fy2025:
++    if type_of(e) == "opex":
++        opex_by_category[category_of(e)] += e["usd"]
++opex_total = sum(opex_by_category.values(), Decimal(0))
++
++intercompany = [e for e in kept if e["counterparty"] in subsidiary_codes]
++intercompany_fy2025 = [e for e in intercompany if e["date"].year == 2025]
++intercompany_revenue = revenue_usd(intercompany_fy2025)
++
++# Rule 4 revenue per external counterparty.
++revenue_by_customer = defaultdict(Decimal)
++for e in fy2025:
++    if type_of(e) == "revenue":
++        revenue_by_customer[e["counterparty"]] += e["usd"]
++    elif type_of(e) == "contra_revenue":
++        revenue_by_customer[e["counterparty"]] -= e["usd"]
++top_customers = [
++    customer
++    for customer, _ in sorted(
++        revenue_by_customer.items(), key=lambda item: (-item[1], item[0])
++    )[:3]
++]
++
++q3 = [e for e in fy2025 if 7 <= e["date"].month <= 9]
++q4 = [e for e in fy2025 if 10 <= e["date"].month <= 12]
++q3_revenue = revenue_usd(q3)
++q4_revenue = revenue_usd(q4)
++
++
++def money(value):
++    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++
++def pct(value):
++    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++
++answers = {
++    "revenue_usd": money(revenue),
++    "cogs_usd": money(cogs),
++    "gross_margin_pct": pct((revenue - cogs) / revenue * 100),
++    "opex_usd": {
++        "marketing": money(opex_by_category["marketing"]),
++        "rnd": money(opex_by_category["rnd"]),
++        "g_and_a": money(opex_by_category["g_and_a"]),
++    },
++    "operating_income_usd": money(revenue - cogs - opex_total),
++    "intercompany_revenue_eliminated_usd": money(intercompany_revenue),
++    "top_customers": top_customers,
++    "q4_vs_q3_revenue_growth_pct": pct((q4_revenue / q3_revenue - 1) * 100),
++    "reversal_entries_excluded": reversal_entries_excluded,
++}
++
++Path("answers.json").write_text(json.dumps(answers, indent=2) + "\n")
++print(json.dumps(answers, indent=2))
++print("\nDiagnostics:")
++print("ledger rows:", len(ledgers), "kept:", len(kept), "excluded:", len(excluded_ids))
++print("external FY2025 entries:", len(fy2025))
++print("opex raw:", dict(opex_by_category), "total:", opex_total)
++print("Q3 revenue:", q3_revenue, "Q4 revenue:", q4_revenue)
++print("top 5 customers:", sorted(revenue_by_customer.items(), key=lambda x: -x[1])[:5])
+\ No newline at end of file

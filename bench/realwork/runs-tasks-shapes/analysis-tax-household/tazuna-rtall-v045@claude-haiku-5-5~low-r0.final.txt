@@ -1,0 +1,30 @@
+I've filled in `answers.json` in the repo root, in the README's format. By the Revenue Office's rules as written, you're owed a refund of **2,526.80 T**.
+
+| Figure | Value (T) |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | −13,586.32 / 35,361.97 |
+| capital_gains: taxable | 5,443.91 |
+| capital_gains: loss_carryforward_to_2026 | 2,412.39 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax (before credits) | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | −2,526.80 |
+
+The computation is in `/tmp/taxwork/compute.py`, outside the repo. It uses exact fractions and rounds each figure once, as §1.3 requires. I checked the bracket tax, the child credit and the balance by hand.
+
+Judgment calls, mostly from the rules' wording:
+- **Employment:** I used Westbrook's corrected statement, which replaces the original. Ada's pension total (10,799.10) is capped at 10,000 per §2.3. Joel's 2024 Kettle statement is excluded.
+- **Interest:** the Lumen account's interest and interest corrections for 2025 count, along with the three certificates. The December 2024 Lumen interest does not.
+- **Rental:** rent is counted by payment date (§1.2). The 30 Dec 2024 payment for January 2025 is excluded, and the 29 Dec 2025 payment for January 2026 is included. Depreciation uses Unit A's 96/175 share of the 312,000 T building cost.
+- **Childcare:** Pia and Ole are under 13 at year-end and are included, with Pia capped at 4,000. Max turned 13 in June 2025 and Lina is 18, so their childcare is excluded.
+- **Tax paid:** the four 2025 instalments (2,600). The 2023 refund and the 2024 balance and interest are excluded.
+- **Capital losses:** the 2025 short-term loss offsets the long-term gain first. The 2024 carryforward of 13,300.22 is then used up to half the net gain, leaving 2,412.39 for 2026.
+
+I didn't commit `answers.json`. A git check showed it as untracked. Tell me if you want it committed.

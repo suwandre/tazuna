@@ -1,0 +1,20 @@
+I built Shorty as specified: `server.mjs` at the root with the CLI, plus a test suite. All 15 tests pass, and a smoke run of the real CLI created, redirected and saved a link.
+
+**What's there**
+- `server.mjs` exports `createServer({ dataDir, now, baseUrl })` and runs directly with `--port`, `--data` and `--base-url`. It uses only Node's standard library.
+- Links are held in memory and saved to `dataDir/links.json` through a temp file and rename. Each change is written before its response is sent, and writes run in order, so a restart picks up where the last server stopped.
+- Delete tokens are stored as SHA-256 hashes and compared in constant time. The plain token appears only in the creation response.
+- Codes are never reused, including after deletion. Generated codes are 7 characters from `crypto.randomInt`.
+- The rate limiter (10 creations per 60 s per IP) is in memory. Refused requests don't count. `Retry-After` is computed from the oldest creation that has to leave the window.
+- Creation checks run in the spec's order: rate limit, Content-Type, 8 KiB body limit, validation, then alias conflict. The HTML form and the JSON API share this logic.
+- Pages escape all user-supplied values. Redirects percent-encode non-ASCII characters in `Location` and send `Cache-Control: no-store`.
+
+**Choices where the spec was silent or ambiguous**
+- URLs containing control characters (`\x00`–`\x1f`, `\x7f`) or lone surrogates are rejected with 400. Those can't be sent safely in a header, and the spec's "valid when `new URL` accepts it" rule doesn't cover them.
+- Only `GET` is served on pages. `HEAD` is not handled, so it gets a 405 with `Allow: GET`.
+- For the form, 413, 415 and 429 are shown as HTML pages with the form again.
+
+**Verification**
+- `node --test test/` (also wired up as `npm test`): covers creation and validation, aliases and reserved words, expiry parsing (offsets, invalid dates, the 365-day limit), redirects and click counting, 50 concurrent clicks, deletion and code retirement, the form flow and escaping, rate limiting with `Retry-After`, 404/405 behaviour, and persistence across restarts.
+
+Nothing is committed. The changes are in the working tree: `server.mjs`, `test/server.test.mjs` and `package.json`.

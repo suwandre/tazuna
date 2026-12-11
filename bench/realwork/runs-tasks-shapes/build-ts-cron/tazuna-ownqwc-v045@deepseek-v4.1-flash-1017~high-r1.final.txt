@@ -1,0 +1,16 @@
+Implementation complete. Summary of changes:
+
+**`src/cron.ts`** — the full library:
+- `CronError` (`name = "CronError"`), `Schedule`, `parse`, `nextRuns`, `matches`, all UTC-based and dependency-free.
+- Field parsing handles `*`, values, three-letter names, inclusive ranges, steps (`*/n`, `a-b/n`, `a/n` with the field's last value), lists, duplicate removal, sorting, and day-of-week `7 → 0` (`5-7 → [0,5,6]`).
+- Macros (`@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`) are case-insensitive.
+- Rejects all specified invalid forms: empty/wrong field counts, unknown macros, out-of-range values, bad names, empty list items, reversed/truncated ranges, missing/zero/non-integer/duplicate steps, and expressions that can never fire (e.g. `0 0 30 2 *`), while keeping Feb 29 valid.
+- The classic DOM/DOW rule tracks whether each field literally starts with `*` (including `*/n`), using OR only when both are restricted.
+- `nextRuns` starts at the first whole minute strictly after `from` and jumps month → day → hour → minute with binary search, so long gaps (200 × Feb 29) take milliseconds; seconds/ms are zero, `from` is untouched, and `RangeError` covers bad `count`/`from`.
+- `matches` ignores seconds/milliseconds.
+
+**`test/cron.test.ts`** — 32 `node:test` cases covering expansion, names, steps, macros, every error category, the day-field rule, strict-after boundaries, leap years/month lengths, long-gap performance, input immutability, and `RangeError`s.
+
+**`package.json`** — added `"test": "node --test"`.
+
+Verification: `node --test` → 32/32 passing; additionally cross-checked `nextRuns` against minute-by-minute brute force for tricky day-rule expressions, and verified years before 100 and pre-1970 dates.

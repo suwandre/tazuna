@@ -1,0 +1,36 @@
+I've written the 2025 return figures to `answers.json` in the repo root. The household owes nothing: it is due a refund of **2,526.80 T**.
+
+```json
+{
+  "employment_income": 141605.16,
+  "interest_income_taxable": 949.51,
+  "dividend_income": 8479.59,
+  "capital_gains": {"short_term_net": -13586.32, "long_term_net": 35361.97, "taxable": 5443.91, "loss_carryforward_to_2026": 2412.39},
+  "rental_income": 8122.26,
+  "total_income": 164600.43,
+  "deductions": {"donations": 5395.6, "childcare": 6940.75, "work_expenses": 624.47},
+  "taxable_income": 128639.61,
+  "income_tax": 22751.88,
+  "credits": {"child": 4523.97, "dividend": 438.16},
+  "tax_paid": 20316.55,
+  "balance_due": -2526.8
+}
+```
+
+**Main judgement calls**
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her pension contributions are capped at 10,000 T. Joel's 2024 Kettle Lane statement is excluded.
+- **Interest:** includes Pia's own account and the 2025 Lumen Bank interest and corrections. The 1,000 T savings allowance brings it to 949.51 T.
+- **Capital gains:** Northgate sales use the lot they name. Fernhill sales use FIFO across all years, with cancelled trades ignored. Short-term and long-term figures are shown before netting, as the README asks. The 13,300.22 T loss carried forward from 2024 is used up to half the year's net gain.
+- **Rental:** Unit A rent received in 2025 by payment date, including the 2,150 T rent for January 2026 paid on 29 December 2025. Deposits are excluded. Shared costs and depreciation use 96/175 of the floor area.
+- **Donations:** refunds take the date and charity of the receipt they reverse, so a refund of a 2024 gift does not count in 2025. Each charity is capped at 1,500 T. The 10% of income limit does not bind.
+- **Childcare:** Pia and Ole are under 13 at year end. Max turned 13 in June, so his costs are excluded. Pia's costs are capped at 4,000 T.
+- **Child credit:** three children (Max, Pia, Ole). Lina turned 18 in November 2025.
+- **Tax paid:** withholding from the statements that count, plus 657.25 T withheld on domestic dividends, plus four 650 T instalments for 2025. The 2024 balance and the 2023 refund are not 2025 payments.
+- **Fernhill dividends:** the history gives one date per dividend, which I used as the payment date.
+
+**Verification:** I computed everything with a script kept outside the documents folder. Checks I ran:
+- No Northgate lot is oversold.
+- Northgate dividends satisfy gross = net + withheld.
+- The bracket tax and child credit are recomputed by hand from the final taxable and total income figures and match.
+
+I did not commit anything.

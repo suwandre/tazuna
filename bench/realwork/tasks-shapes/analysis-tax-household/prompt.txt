@@ -1,0 +1,2 @@
+Could you do our 2025 household tax return? The tax rules are in RULES.md and all our paperwork is in
+documents/; README.md lists the figures we need, please put them in answers.json in the format it gives.

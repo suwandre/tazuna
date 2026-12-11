@@ -1,0 +1,3 @@
+Build the static site generator described in SPEC.md, in Python with only the standard library; example/ is a
+small site to try it on. Get the details right: other tools will rely on exactly the output and errors the spec
+describes.

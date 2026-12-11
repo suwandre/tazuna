@@ -1,0 +1,28 @@
+I've filled in `answers.json` for the 2025 return. The result is a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividends (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+The main judgement calls, all taken from RULES.md:
+- **Employment:** Ada's Westbrook statement uses the corrected version. Her pension contributions total 10,799.10, so 10,000 is deducted. Joel's 2024 statement is excluded.
+- **Capital gains:** the 13,300.22 loss carried forward from the 2024 assessment is set against the year's gain, limited to half of it. Sales are matched by the broker's named lot where given, otherwise FIFO. Cancelled trades are ignored.
+- **Rental:** shared costs and mortgage interest are apportioned 96/175 to Unit A. Depreciation is 3,423.09.
+- **Donations:** only charities on the register on the donation date count, and refunds take the original receipt's date. Each charity is capped at 1,500, and the 10% total cap is not binding.
+- **Childcare:** only Pia and Ole count. Max turned 13 in June 2025, so he is not under 13 on 31 December 2025.
+- **Tax paid:** the four 650 T instalments for 2025 (2,600). The 2024 balance and late-payment interest belong to 2024.
+
+I computed the figures with a script in `calc/compute.py`, using exact fractions and rounding only at the end of each figure. I checked the donation exclusions and the tax-bracket arithmetic by hand. The script is left in the repo for audit; say if you'd rather I delete it. Neither a test suite nor a schema validator exists for this task, so verification was these checks plus a JSON parse of the output.

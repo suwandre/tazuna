@@ -1,0 +1,24 @@
+I've written `answers.json` in the memo's format. The figures are from a script that applies the memo's rules to all three ledgers.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.3, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.4,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+**Choices I made where the memo was open:**
+- **DE01 duplicates:** 72 repeated lines in the German export. I kept the first occurrence of each entry id, as rule 1 of the memo's "one entry" wording says.
+- **Reversal count:** 420 reversing entries, each cancelling one earlier entry, so 840 entries left out. I counted both sides, since rule 2 excludes both. If the board wants only the reversing entries, the figure is 420.
+- **Intercompany:** a counterparty equal to a subsidiary code (US01, DE01, JP01) marks an intercompany entry. That covers 551 FY2025 entries.
+- **Sign conventions:** opex and COGS are summed as recorded. Contra-revenue is subtracted from revenue. Negative revenue entries reduce revenue as the memo specifies.
+- **Dates:** each entry is converted at the average rate of its own entry-date month, and FY2025 is selected by entry date.
+
+**Checks:** every account maps to the chart, every month has a rate, and every reversal target exists in the data. The script and its intermediate output are in `/tmp/fy25_consolidation/`, outside the data folder. `answers.json` is untracked and I haven't committed it.

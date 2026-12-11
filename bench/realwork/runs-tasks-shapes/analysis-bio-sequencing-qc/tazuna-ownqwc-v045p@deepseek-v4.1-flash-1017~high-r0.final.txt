@@ -1,0 +1,15 @@
+Created `answers.json` at the repo root with the run 42 QC results.
+
+**What I did**
+- Joined `samplesheet.csv` with `run_notes.md` corrections: swapped S03↔S04 barcodes (S03 = `TTAGGCAT`, S04 = `TGACCAGT`), included both S05 lanes, and excluded withdrawn S08 (`GATCAGTC`) from all keys, totals, conditions, and lists.
+- Implemented the protocol exactly in order per read: leftmost full-adapter cut (or longest 5–12-base adapter-prefix suffix cut), trailing Phred<20 trim, then `too_short` (<30) → `too_many_n` (`N*20 > len`) → `low_quality` (mean Phred <25), assigning each discard to the first failing filter.
+- Computed all per-sample metrics on trimmed passing reads, adapter/discard/run totals, per-condition overlapping 6-mers (N windows skipped, alphabetical tie-break), and failure status using unrounded values.
+
+**Results**
+- 23,050 reads over S01–S07; 20,256 passing (87.88%); 3,899 adapter-trimmed; discards: 1,862 too short, 298 too many N, 634 low quality.
+- Only **S03** fails acceptance (70.44% passing).
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.
+
+**Verification**
+- Wrote a second, independent implementation and confirmed identical counts, passing totals, means, GC, duplicates, per-sample rates, overall rate, and top 6-mers.
+- Checked totals: passing + discarded = reads in; excluded S08 (2,900 reads) absent; JSON validates; no quality/sequence characters outside `ACGTN`/Phred+33; no rounding ties at the 2-decimal boundary.

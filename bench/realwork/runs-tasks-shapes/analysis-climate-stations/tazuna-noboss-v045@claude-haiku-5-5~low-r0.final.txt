@@ -1,0 +1,17 @@
+I've written the 2025 station summary to `answers.json`, in the memo's format. The file is valid JSON, and I didn't commit it.
+
+The figures apply the changelog corrections:
+- **ST03:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius.
+- **ST04:** the logger re-sends hours, so I kept only the first row per timestamp. 235 duplicate rows were dropped across all files.
+- **ST05:** the late backfill rows sit at the end of the file. Timestamp-based dedupe and local-day bucketing handle them without special treatment.
+
+The headline results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+
+Two judgment calls to check:
+- **ST04 local time:** its +05:30 offset puts local hours on half-hours, so `missing_hours` counts 8,760 minus the valid-temperature hours that fall in local 2025.
+- **Ties:** I didn't hit an exact tie on the coldest night or the longest heatwave. The memo's tie-break rules would only matter if one existed.
+
+The calculation script is in a scratch directory outside the repo (`/tmp/rw-calc.IDE8/calc.py`), so it isn't part of the deliverable. I checked the output for internal consistency but didn't run a separate test suite, since the repo has none.

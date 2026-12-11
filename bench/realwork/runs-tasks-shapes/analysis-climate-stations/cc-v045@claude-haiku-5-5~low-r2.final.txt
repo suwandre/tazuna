@@ -1,0 +1,20 @@
+I've written the 2025 station summary to `answers.json` at the repo root, in the memo's format. It parses and has all 12 keys. I did not commit it.
+
+Headline figures:
+- **Complete days:** ST01 358, ST02 359, ST03 355, ST04 358, ST05 360, ST06 359.
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04, 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235, counted across the whole of every file.
+
+The data needed three special cases, all handled per the memo and changelog:
+- **ST03:** rows before 2025-04-15T09:00Z are Fahrenheit and were converted to Celsius. Missing values stay missing.
+- **ST04:** re-sent hours were dropped, keeping the first row for each timestamp in file order.
+- **Precipitation:** JSONL precipitation was divided by 10 to get mm. Missing hours count as missing temperature hours.
+
+Choices I made where the memo is silent:
+- The duplicate count covers every row in every file, including rows outside 2025, since the memo says "whole files".
+- Ties (`coldest_night`, `wettest_day`) would go to the earlier date, then the lower station id. None of the answers hit a tie.
+- Arithmetic uses exact fractions and rounds half-up at the end, so the Fahrenheit conversion does not introduce float error at threshold values such as 30.0 °C.
+
+The script is at `/tmp/climate_work/compute.py`, outside the repo, so the figures can be reproduced by running it on `data/`.

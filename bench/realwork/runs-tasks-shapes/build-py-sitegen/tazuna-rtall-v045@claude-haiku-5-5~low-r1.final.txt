@@ -1,0 +1,19 @@
+I built `sitegen` as a standard-library-only Python package in `sitegen/`, with tests in `tests/test_sitegen.py`. `python3 -m sitegen build example OUT` exits 0 and writes the expected pages, feed and static files. The 30 tests pass with `python3 -m unittest discover -s tests`, and the example output matches what SPEC.md describes when I read it through.
+
+Files:
+- `sitegen/cli.py`, `sitegen/__main__.py`: the `build SRC OUT` command.
+- `sitegen/load.py`: `site.json`, templates and posts. Collects every problem instead of stopping at the first.
+- `sitegen/markdown.py`: blocks, inline markup, plain-text summaries.
+- `sitegen/build.py`: renders all pages in memory, writes `OUT` only when there are no errors, copies `static/`, and writes the Atom feed.
+
+Choices the spec left open, which you may want to check:
+- **Error messages after the `error: PATH:` prefix** are my own wording. The PATH values and the duplicate-slug line follow the spec exactly.
+- **Missing `content/`** is an error. The spec marks only `static/` as optional.
+- **Missing `templates/*.html`** is an error for each missing file.
+- **Refusing to build** when `OUT` is `SRC` or contains it, since the rebuild would delete the source. The spec does not cover this.
+- **Feed escaping** uses `&apos;` and `&quot;` for XML. Spec says "XML-escaped" without naming a function; HTML values use `html.escape`, as specified.
+- **Emphasis edge cases**: an unclosed `**` stays literal and the scan moves on, so `**a*b*` becomes `**a<em>b</em>`. Nested emphasis inside a matched pair is applied recursively.
+- **Blank lines** are lines that are empty or whitespace-only (`strip() == ""`), so a tab-only line counts as blank.
+- **Symlinked directories** inside `static/` are not followed; symlinked files are copied by content.
+
+I did not run the code through any other tool or against other sites beyond `example/` and the test fixtures, and I did not commit anything.

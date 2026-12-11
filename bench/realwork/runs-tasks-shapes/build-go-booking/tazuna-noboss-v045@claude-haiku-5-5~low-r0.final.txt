@@ -1,0 +1,21 @@
+The booking service is in place with the handler, store, a small `cmd/rooms` entry point, and tests. `go vet` is clean and `go test -race ./...` passes.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir)`, the routing, and request validation.
+- `booking/store.go`: the in-memory state, overlap and availability logic, and persistence.
+- `booking/handler_test.go`: tests for each rule, plus persistence, corrupt state and a concurrency race.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**How it works**
+- All state lives behind one mutex. The overlap check and insert happen under the same lock, so concurrent requests cannot double-book.
+- Every change rewrites `dataDir/state.json` via a temp file and rename. The file holds the rooms, bookings and both id counters. A new handler on the same folder reloads them, so ids are never reused.
+- If saving fails, the in-memory change is rolled back and the response is 500 with a JSON error.
+- Routing is explicit, so unknown paths get a JSON 404 and wrong methods get a JSON 405 with an `Allow` header. Non-numeric ids resolve to a nonexistent room and get 404.
+- Times are parsed as RFC 3339, converted to UTC, and rejected unless they fall on a quarter hour with zero seconds and nanoseconds.
+
+**Choices the spec left open**
+- For list and availability endpoints, a missing room gives 404 before a bad `date` gives 400, matching the booking order.
+- Request bodies are capped at 1 MiB. Unknown JSON fields are ignored, and trailing data after the JSON value is rejected.
+- Room names are compared with `strings.EqualFold`, which uses simple Unicode case folding.
+
+I did not commit anything, since the request didn't ask for it.

@@ -1,0 +1,15 @@
+The booking service is built in `./booking`, with a runnable entry point at `cmd/rooms/main.go`. `go vet` is clean and `go test -race ./...` passes, covering every rule in SPEC.md.
+
+**What's there**
+- `booking/booking.go`: `NewHandler(dataDir string) (http.Handler, error)` on Go 1.22+ `ServeMux` method patterns, so unknown paths get 404 and wrong methods get 405. Standard library only.
+- Persistence: the full state is written to `dataDir/rooms.json` after every change, via temp file, fsync and rename. A failed save returns 500 and rolls back the in-memory change. Id counters are stored, so ids are never reused, including after a restart.
+- Concurrency: one mutex guards all state. The overlap check and the insert happen under that lock, so concurrent requests cannot double-book.
+- `booking/booking_test.go`: tests for room and booking validation and check order, half-open overlaps, a concurrent-booking race, delete and id non-reuse, date filters, availability merging, restart persistence and corrupt-state handling.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Decisions the spec left open**
+- Booking titles are stored trimmed, as room names are.
+- A non-numeric or zero id in a path returns 404, the same as an unknown id.
+- A room that doesn't exist returns 404 before the body or query is validated, which follows the booking check order.
+- Bodies are capped at 1 MiB, and a body with trailing content after the JSON object returns 400.
+- The request body is read while the lock is held. This is simple and correct, but a slow client could stall other requests; moving the read outside the lock would need extra care to keep the 404-before-400 order.

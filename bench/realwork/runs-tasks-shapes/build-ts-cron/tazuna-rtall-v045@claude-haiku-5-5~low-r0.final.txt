@@ -1,0 +1,14 @@
+I implemented the library in `src/cron.ts` and added `test/cron.test.ts`. All 15 tests pass under `node --test test/cron.test.ts`, and the README one-liner runs.
+
+The module exports `CronError`, `parse`, `nextRuns` and `matches` as SPEC.md describes. It uses only erasable TypeScript and no dependencies. Dates are read and produced in UTC.
+
+Choices I made where the spec left room:
+
+- **`7/n` in the day-of-week field is an error.** The spec's `a/n` means `a-6/n`, so `7/2` is a start after its end. `7` on its own still means Sunday.
+- **`matches` throws `RangeError` for an invalid `Date`.** The spec only defines this for `nextRuns`. The alternative was silently returning `false`.
+- **`Schedule` has two extra booleans**, `dayOfMonthRestricted` and `dayOfWeekRestricted`. The spec allows extra properties, and the day-matching rule needs them.
+- **`nextRuns` throws `RangeError` if the result would pass the largest representable `Date`.** The spec does not cover this case.
+
+I did not run a type checker because there is no `tsc` in this setup. The tests run through Node's type stripping, so type errors would not surface.
+
+Nothing is committed.

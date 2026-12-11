@@ -1,0 +1,12 @@
+Wrote `answers.json` with the run 42 QC figures.
+
+What I did:
+- Applied run_notes corrections: swapped S03/S04 barcodes (`S03` ← `TTAGGCAT`, `S04` ← `TGACCAGT`), combined S05's two lanes, and excluded S08 from every key, total, condition, and list.
+- Implemented the protocol in order: leftmost full-adapter cut, else longest 5–12-base adapter-prefix suffix cut; trailing Phred<20 trim; then first-match filters (`<30`, `N*20 > length`, mean Phred `<25`), with qualities following bases.
+- Computed per-sample stats over trimmed passing reads: lengths, GC over A/C/G/T only, duplicate sequences, plus global adapter-trimmed count, per-filter discard counts, run pass rate, per-condition top 6-mer (N-containing windows skipped), and failing samples using unrounded percentages.
+
+Verification:
+- Two independently written implementations produced identical numbers.
+- All reads are clean 76-mers over ACGTN (25,950 records total); the data's strict-boundary cases (length exactly 30, mean quality exactly 25, N-then-quality ordering, adapter suffix lengths 4 vs 5–12, Phred 19 vs 20) were checked and classified per the protocol.
+- Totals reconcile: analysis reads 23,050 − passing 20,256 = 2,794 discarded (1,862 + 298 + 634). S08's exclusion is material (its 2,900 reads would otherwise change the globals).
+- Result: S03 fails (`70.44%` passing); `run_pct_passing` is `87.88`.

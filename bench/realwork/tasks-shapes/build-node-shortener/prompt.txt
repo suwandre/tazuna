@@ -1,0 +1,3 @@
+Build the URL shortener described in SPEC.md. The repo holds only the spec, a README and package.json; use Node's
+standard library only, there are no npm packages. Make it complete and solid: it goes live with exactly the behaviour the
+spec describes.

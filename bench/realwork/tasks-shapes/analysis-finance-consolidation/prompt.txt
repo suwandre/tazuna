@@ -1,0 +1,2 @@
+Controlling needs the FY2025 consolidated numbers for the board pack. Everything is in this folder: their memo
+is README.md, the exports are in data/. Please answer the memo's questions in answers.json, in the format it gives.

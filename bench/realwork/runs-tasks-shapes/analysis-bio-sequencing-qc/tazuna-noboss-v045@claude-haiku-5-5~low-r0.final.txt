@@ -1,0 +1,12 @@
+I wrote the run 42 QC figures to `answers.json` in the format the README asks for. Sample S03 fails the acceptance threshold, at 70.44% of reads passing.
+
+The run notes changed the inputs in three ways, and I applied them to every answer:
+- **Barcodes:** S03 and S04 were swapped on the sample sheet. S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`.
+- **S08:** excluded from every figure, total and list, as the notes say.
+- **S05:** its reads come from two lanes (`GCCAATGA` L001 and L002), and both are counted.
+
+The QC script ran over all the reads, decompressing the `.gz` files as needed. Across S01–S07, 23,050 reads came in and 20,256 passed (87.88%). Of the discards, 1,862 were too short, 298 had too many Ns and 634 had low quality. 3,899 reads were shortened by the adapter step.
+
+S03 fails the threshold; the others pass. S07 is close at 86.80%.
+
+The script is in a scratch directory outside the repo and I deleted it after use. The only change in the repo is the new `answers.json`, which is untracked; I did not commit it.

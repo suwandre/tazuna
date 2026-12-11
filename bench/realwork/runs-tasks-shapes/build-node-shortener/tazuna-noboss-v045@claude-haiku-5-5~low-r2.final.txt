@@ -1,0 +1,16 @@
+Shorty is built to the spec: `server.mjs` plus two helper modules (`store.mjs` for storage and link rules, `pages.mjs` for HTML), all on Node's standard library. The 11 tests I wrote pass with `npm test`, and a live run of the CLI works: it created a link through the API and served the home page.
+
+What's in place:
+- **Links:** generated 7-character codes from `node:crypto`, custom aliases checked against the rules, and an ever-used code set so deleted codes are never reissued. Expiry takes RFC 3339 timestamps with a zone and rejects impossible dates.
+- **Delete tokens:** generated at creation, shown once, and stored only as a SHA-256 hash, compared in constant time.
+- **Pages and API:** the HTML pages and JSON API cover every row of the spec's tables. All user-supplied values are HTML-escaped.
+- **Creation checks:** run in the spec's order (rate limit, content type, body size, validation, alias conflict).
+- **Rate limit:** 10 successful creations per IP per 60 seconds, with `Retry-After`. It is re-checked at commit time so concurrent requests can't exceed it.
+- **Persistence:** every change is written to `dataDir/links.json` before its response is sent, using an atomic temp-file rename. Writes are serialised, so concurrent clicks are all counted.
+
+Decisions the spec left open:
+- `HEAD` is routed as `GET`, and `Allow` lists only `GET` for those routes.
+- Rate-limit and alias checks are re-run synchronously at commit time, so concurrent requests can't race past them.
+- If a save fails, the in-memory change is rolled back and the client gets a 500.
+
+I haven't committed anything, since you didn't ask for it.

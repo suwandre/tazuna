@@ -1,0 +1,19 @@
+Implemented the URL shortener per `SPEC.md`.
+
+## What changed
+
+- **`server.mjs`** — exports `createServer(options)` (non-listening) plus the CLI entry point (`--port`, `--data`, `--base-url`; listens on all interfaces). Handles:
+  - HTML pages: `/`, `POST /shorten`, `GET /{code}`, `GET /{code}/stats` with HTML escaping of all user data.
+  - JSON API: `POST /api/links`, `GET /api/links/{code}`, `DELETE /api/links/{code}` with Bearer auth.
+  - Exact creation check ordering (429 → 415 → 413 → 400 → 409), body-size limit, 404/405 routing with `Allow`, 410 expired pages, `Retry-After`, `Cache-Control: no-store` redirects, and percent-encoded `Location` headers.
+- **`lib/validate.mjs`** — URL trim/validation, alias validation/reserved words, strict RFC 3339 expiry validation (calendar-aware, time-zone-required, UTC storage, 365-day cap).
+- **`lib/store.mjs`** — crash-safe persistence in `dataDir/links.json` via temp-file + fsync + atomic rename, serialized mutations, persisted click counts/delete tokens/used codes (including deleted codes), and crypto-random 7-char codes (excluding reserved route words) and 24-char delete tokens.
+- **`lib/rate-limit.mjs`** — per-IP sliding 60s window using the injected clock, with reservations so concurrent requests cannot exceed 10 successful creations.
+- **`test/server.test.mjs`** — 19 end-to-end tests covering all routes, status codes, headers, validation edges, expiry/410, delete auth/404s, persistence across restart, rate limiting (including concurrency), escaping, and concurrent clicks.
+- **`package.json`** — added `"test": "node --test"`.
+
+## Verification
+
+- `npm test` → **19 tests, all passing**.
+- Manually ran the CLI (`node server.mjs --port 0 --data ./nested/data --base-url https://sho.rt`), confirmed creation, redirect, nested data-dir creation and persisted state.
+- Stress-checked 100 concurrent redirects → all 302s, click count 100 in memory and on disk.

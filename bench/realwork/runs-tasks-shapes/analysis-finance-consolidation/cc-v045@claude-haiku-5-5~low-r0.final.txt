@@ -1,0 +1,26 @@
+I've written `answers.json` at the project root with the FY2025 consolidated figures, following the memo's rules.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.3, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.4,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+**Data handling:**
+- **DE01 duplicates:** 72 entry ids appear twice in `ledger_de01.csv`, always as identical lines. I counted each entry once.
+- **Reversals:** 420 entries reverse another entry, and every target exists in the same file. I excluded both sides, so 840 entries are left out. Nothing chains, so no entry is excluded twice.
+- **Intercompany:** the counterparty codes `US01`, `DE01` and `JP01` were the only intercompany markers. They were removed from all consolidated figures, and the revenue removed is reported as `intercompany_revenue_eliminated_usd`.
+- **FX:** each entry was converted at the average rate for its own entry-date month.
+- **Other:** `other` accounts (interest income, FX gains/losses) are excluded everywhere, as the memo says.
+
+**Caveats:**
+- `reversal_entries_excluded` counts both the reversing entries and the entries they reverse (840). If the board pack means only the reversing entries, the answer would be 420.
+- The calculation was a one-off Python script in `/tmp/fy25_calc/`, outside the data folder. I didn't add it to the project.

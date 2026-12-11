@@ -1,0 +1,11 @@
+The cron library is in place in `src/cron.ts`, with a test suite in `test/cron.test.ts`. All 13 tests pass under `node --test`, and the README's example command runs.
+
+**What's implemented**
+- `CronError`, `parse`, `nextRuns` and `matches` as the spec describes, with erasable TypeScript only and `.ts` import paths.
+- Field parsing covers `*`, single values, names, ranges, steps, `a/n` (meaning `a-L/n`), lists, and the seven macros.
+- Invalid input throws `CronError`: wrong field count, out-of-range values, empty items, bad ranges or steps, and expressions that can never fire (for example `0 0 30 2 *`).
+- The day rule: OR when both day fields are restricted, AND when either starts with `*`.
+- `nextRuns` jumps by month, day and hour rather than minute by minute, so 200 Feb-29 runs take about 8 ms. It throws `RangeError` for a `count` outside 1–1000 or an invalid `from`, and doesn't modify `from`.
+- `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which the day rule needs.
+
+**Judgment call to check:** a step on a bare day-of-week value of 7 (such as `7/2`) is rejected, because the start is after the field's last value of 6. The spec doesn't cover this case.

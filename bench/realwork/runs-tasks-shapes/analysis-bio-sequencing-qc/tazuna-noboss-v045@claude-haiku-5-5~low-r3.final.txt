@@ -1,0 +1,17 @@
+I wrote the run 42 QC figures to `answers.json` in the README's format. Sample S03 fails the acceptance threshold, with 70.44% of its reads passing.
+
+The README's protocol was applied as written, with the run notes overriding the sample sheet:
+- **Barcodes:** S03 and S04 were swapped on the sample sheet, so I used the corrected mapping (S03 = TTAGGCAT, S04 = TGACCAGT).
+- **S08:** withdrawn, so it is left out of every answer. Its `GATCAGTC` files were skipped.
+- **S05:** its reads from lanes 1 and 2 were combined.
+
+Headline results:
+- **Run:** 87.88% of reads pass.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3899.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+- **Failing samples:** S03.
+
+I did not commit anything. The calculation script is in a scratch directory under `$TMPDIR`, outside the repo.
+
+For verification, the script parses every record and asserts four-line structure and matching sequence and quality lengths. It ran cleanly across all nine files. I have not checked the numbers against an independent implementation.

@@ -1,0 +1,23 @@
+I've written the FY2025 answers to `answers.json` in the project root, in the memo's format.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+How I counted:
+- **FX:** each entry converted at the average rate of its own entry month.
+- **DE01 duplicates:** the German export repeats 72 lines. I kept one row per entry id; the repeats are identical to the originals.
+- **Reversals:** 420 entries reverse another entry, and every target exists in the data. I excluded both sides, giving 840 entries. That is the count the memo asks for, but it could be read as 420 if you only count the reversing entries.
+- **Intercompany:** rows whose counterparty is US01, DE01 or JP01 are excluded from every consolidated figure. The elimination figure is the revenue net of contra-revenue on those rows.
+- **Top customers:** ranked on FY2025 external revenue per counterparty, net of refunds.
+- **Growth:** Q4 2025 against Q3 2025 external revenue, both after reversals and intercompany exclusion.
+
+The script is in `/tmp/fc_analysis/analyze.py`, outside the data folder. I did not change anything in `data/`.

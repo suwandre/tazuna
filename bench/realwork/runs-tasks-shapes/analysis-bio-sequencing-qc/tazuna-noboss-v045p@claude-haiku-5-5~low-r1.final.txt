@@ -1,0 +1,17 @@
+I've written the run 42 QC figures to `answers.json` in the README format. Only S03 fails the acceptance threshold.
+
+Two corrections from `run_notes.md` shaped the numbers:
+- **Barcodes:** S03 and S04 were swapped on the sample sheet. I used TTAGGCAT for S03 and TGACCAGT for S04, following the notes.
+- **S08:** withdrawn, so it is left out of every total, condition and list. Its reads are still in `fastq/` and were not counted.
+- **S05:** it was loaded on two lanes, so its reads come from both `GCCAATGA_L001` and `GCCAATGA_L002`.
+
+Key results:
+- **Failing sample:** S03, at 70.44% passing (under 85%). Its 2,395 passing reads clear the 2,000 floor.
+- **Run-wide:** 87.88% of reads pass.
+- **Discarded:** too_short 1,862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed:** 3,899 reads.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+S07 (86.8%) passes the threshold, though it is the closest to the line. It has the adapter-dimer peak noted on 2026-12-04, which the protocol handles.
+
+I computed the figures with a script at `/tmp/run42_qc/qc.py`, outside the data directory. It checks record structure and read/quality lengths as it parses, and all files passed. I did not run an independent second implementation, so the answers rest on that one script.

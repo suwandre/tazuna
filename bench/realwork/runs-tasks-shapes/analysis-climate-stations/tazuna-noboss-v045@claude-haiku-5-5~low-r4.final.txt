@@ -1,0 +1,14 @@
+I wrote the 2025 station summary to `answers.json` in the format the memo asks for. It parses as valid JSON.
+
+Three data issues from the changelog and memo shaped the numbers:
+- **ST03 Fahrenheit rows:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius. Missing values (-9999) stay missing.
+- **Duplicates:** the first row for each UTC timestamp counts and the rest are dropped. 235 rows were dropped across all files.
+- **Time handling:** timestamps are shifted to local time before assigning days and filtering to 2025. ST04's +05:30 offset puts its local hours on half hours, so I counted missing hours as 8,760 expected observations minus valid ones.
+
+Headline results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, at -21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, at 83.5 mm.
+- **Annual means:** ST04 is the warmest station at 22.44 °C annual mean. I checked its monthly profile, which is warm all year, and I accepted it as the data shows.
+
+I verified the results by checking the ST03 conversion boundary and the ST04 monthly means. I did not write a formal test suite, since the task was a one-off computation. The analysis script is in a temporary directory outside the repo, and `answers.json` is the only file I added.

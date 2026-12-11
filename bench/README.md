@@ -12,6 +12,8 @@
     rests on. `--dry-run` first: it prints the number of judge calls. `JUDGE_ONLY=harness[-rN]`, `JUDGE_NOREF=1`,
     `JUDGE_PARTIAL=1` (a run cut off at its time limit is judged from its `.diff.partial`, so no mean leaves out failures).
   - `calibrate.py`: does a cheap judge rank like Opus (Experiential Labs balance, no Claude usage).
+  - `build_shapes.py` (`--validate`): builds `tasks-shapes/` from `shapes/*.py`, tasks by the kind of work (builds from a
+    spec, analyses over data files) with generated repos under ~/bench-repos and hidden checks; `BENCH_SET=tasks-shapes`.
 - `model_check.py`: the daily model check (ROADMAP Next 5). `roles.json` holds who does what, why, and how each kind of
   role weighs benchmark categories. Sources: Artificial Analysis (key in `ARTIFICIAL_ANALYSIS_API_KEY`) and Epoch AI (no
   key, CC BY 4.0), ~1,000 models and ~80 benchmarks; each benchmark is scaled from random (0) to ceiling (1) and put in a

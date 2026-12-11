@@ -1,0 +1,23 @@
+I've written the FY2025 answers to `answers.json` in the memo's format. Consolidated revenue is $32,277,713.15 and gross margin is 70.75%.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I computed it:** `scripts/consolidate.py` applies the memo's rules to the three ledgers, converting each entry at its own month's average rate.
+
+- **DE01 duplicates:** 72 entry ids appear twice in the German export. I counted each id once.
+- **Reversals:** 420 entries reverse an existing entry, and every target was found, so 840 entries are excluded (the reversals plus the entries they name).
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are left out of the consolidated figures.
+
+**Verification:** the script asserts that entry ids are unique and that every account is in the chart of accounts, and both checks passed. I did not compare the totals against any independent source, and I did not write or run a test file.
+
+The script and `answers.json` are untracked; I did not commit them.

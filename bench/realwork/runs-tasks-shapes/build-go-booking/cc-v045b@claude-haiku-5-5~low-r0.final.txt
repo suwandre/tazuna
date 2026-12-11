@@ -1,0 +1,20 @@
+The booking service is built in `./booking` with a `cmd/rooms/main.go` entry point. `go vet` is clean, gofmt is clean, and all 8 test groups pass under `-race`. Nothing is committed.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir) (http.Handler, error)`, routing, validation, and every endpoint.
+- `booking/store.go`: the data model and persistence.
+- `booking/booking_test.go`: tests for each rule in the spec.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**What the tests cover:** room validation and duplicate names, unknown paths and wrong methods, booking check order (404, 400, 422, 409), half-open overlap, UTC conversion of offset times, the 8-hour limit, date filters including bookings across midnight, availability with merged gaps, persistence across a restart with id counters continuing, id non-reuse after delete, 50 concurrent requests for one slot (exactly one succeeds), and corrupt state failing at startup.
+
+**Choices I made where the spec was silent:**
+- **Storage:** one `state.json` under `dataDir`, rewritten on every change. It is written to a temp file, synced, then renamed. A change is applied in memory only after the save succeeds, so a failed write returns 500 and leaves no partial state.
+- **Concurrency:** a `sync.RWMutex` guards the state. Writes hold the write lock across the save.
+- **Trimming:** the booking `title` is stored trimmed, as room names are.
+- **Name length:** "characters" in the 60-character room-name limit means Unicode code points.
+- **Body size:** request bodies are capped at 1 MiB and any unparseable body gets 400.
+- **Errors:** every error response has a JSON body and `Content-Type: application/json`, including the 404 and 405 cases.
+- **Ids:** a non-numeric or zero id in a path is treated as not found (404).
+
+**Not done:** I did not add any HTTP-level load or crash-recovery testing beyond what the unit tests cover.

@@ -1,0 +1,14 @@
+I implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, following SPEC.md. All 14 tests pass with `npm test` (`node --test test/`).
+
+**What's in place**
+- **Parsing:** five fields or a macro, with numbers, names, lists, ranges, steps, and day-of-week 7 read as Sunday. Every invalid case in the spec throws a `CronError`, including expressions that can never fire such as `0 0 30 2 *`.
+- **Day rule:** when both day fields are restricted a day matches if either does; a field starting with `*` counts as unrestricted and both must match.
+- **`nextRuns`:** returns whole minutes strictly after `from`, without modifying it. It skips non-matching months and days rather than stepping minute by minute, so 200 runs of `0 0 29 2 *` take about 18 ms. Bad `from` or `count` throws a `RangeError`.
+- **`matches`:** checks the minute of the given instant and ignores seconds and milliseconds.
+
+**Choices beyond the spec**
+- `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which the day rule needs. The spec allows extra properties, but any scheduler doing a deep-equal on `Schedule` will see them.
+- `matches` and `nextRuns` throw a `RangeError` for an invalid `Date`, which the spec doesn't state explicitly.
+- `nextRuns` throws a `RangeError` if a run would fall beyond the largest JavaScript `Date`.
+
+**Tests:** `test/cron.test.ts` covers the spec's examples, the invalid-expression list, Feb 29 and the 2100 exception, the day rules, the strictly-after rule, argument validation and the 200-run timing.

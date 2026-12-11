@@ -1,0 +1,15 @@
+I implemented the library in `src/cron.ts` and added a 12-test suite in `test/cron.test.ts`. All 12 tests pass under `node --test test/cron.test.ts` on Node 26.
+
+**What's in `src/cron.ts`**
+- `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` interface, as specified. `Schedule` also carries two extra flags, `dayOfMonthStar` and `dayOfWeekStar`, which the day-matching rule needs.
+- Field parsing covers `*`, values, names (case-insensitive), ranges, and steps (`*/n`, `a/n` meaning `a-L/n`). Day-of-week accepts 7 as Sunday. Every invalid case in the spec throws `CronError`.
+- The "can never fire" check runs when the day-of-week field starts with `*`, so `0 0 30 2 *` is rejected and `0 0 29 2 *` is accepted.
+- Day matching uses OR when both day fields are restricted and AND when either starts with `*`.
+- `nextRuns` jumps by month, day, hour, and minute using the sorted arrays rather than stepping minute by minute. Gregorian leap years are handled, and 200 runs of `0 0 29 2 *` take a few milliseconds.
+- `nextRuns` throws `RangeError` for a bad `count` or an invalid `from`. `matches` also throws `RangeError` for an invalid `Date`, which the spec doesn't mention.
+
+**Bug found and fixed during testing:** `daysInMonth` returned 29 for February in non-leap years, so `0 0 29 2 *` fired on 2100-03-01. February now returns 28 in non-leap years, and a regression test covers it.
+
+**Test expectations corrected:** three of my own expected values were wrong (a Friday 09:00 run I'd excluded, and two 1st-of-month dates in 2027). I corrected them after checking the calendar.
+
+Not done: I did not add a `test` script to `package.json` and did not commit anything.

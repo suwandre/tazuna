@@ -1,0 +1,7 @@
+Implemented the booking service as specified:
+
+- `booking/` package exporting `NewHandler(dataDir)`: strict routing (404 vs 405), room/booking validation and status codes, UTC quarter-hour times, half-open overlap checks, date filtering, availability calculation, and atomic JSON persistence with monotonic id counters.
+- `cmd/rooms/main.go` serving on `:8080` with `./data`.
+- End-to-end tests covering validation, routing, lists, availability, deletes, restart persistence, and concurrent booking/duplicate-name races.
+
+Verified with `go vet ./...`, `go test ./...`, and `go test -race ./...`.

@@ -1,0 +1,18 @@
+Shorty is built: `server.mjs` implements the spec with Node's standard library only, and the 15 tests I wrote for it all pass. I also started the CLI on a port, created a link over HTTP, and confirmed `links.json` was written to the data folder.
+
+**What's in the repo**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })`, plus the CLI (`node server.mjs --port 8080 --data ./data --base-url URL`). Importing it starts nothing.
+- `test/server.test.mjs`: covers the spec's behaviour (creation, aliases, expiry, deletion, forms, rate limit, persistence across restarts, concurrent clicks, routing and 405s).
+- `package.json`: added a `test` script (`node --test test/`).
+
+**Design choices**
+- **Storage:** one `links.json` in `dataDir`, written via a temp file, fsync and rename. Writes are serialised, and each response waits for its save.
+- **Codes:** generated with `crypto.randomInt`. Every code ever issued stays in a "used" set, so deleted codes are never reused.
+- **Delete tokens:** 24 random bytes, shown once. Only a SHA-256 hash is stored, and comparison is constant-time.
+- **Rate limit:** checked again synchronously at the insert point, so concurrent requests from one client can't slip past the limit.
+
+**Judgement calls the spec doesn't settle**
+- `Location` percent-encodes control characters as well as non-ASCII. WHATWG URL parsing accepts newlines, and a raw newline in a header would break the response.
+- `/api` itself (not just `/api/…`) gets JSON 404s.
+- `HEAD` is not supported and returns 405, so link checkers can't inflate click counts.
+- If a disk write fails, the request gets a 500, but the in-memory change is not rolled back. The next successful save would persist it. I left this alone to keep the code small.
