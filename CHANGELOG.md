@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.4 (2026-12-11): a retry or edit after reopening a conversation keeps its history
+
+The desktop app 0.4.4 carries this core.
+
+- **Retry and "edit from here" on the first message after reopening a conversation go on from its last reply.** A
+  reopened Claude conversation did not know its last reply, so a retry of its first message (after an expired login,
+  say) started a fresh session, and the model answered without the conversation. The recordings now give that reply
+  back, and the retry resumes there in a fork, as it does in a window that never closed. Where a recording lacks it, a
+  retry or edit resumes the whole session, the failed try included, and says so.
+- **`/new` forgets the last conversation's reply.** A retry of a new conversation's first message pointed claude at a
+  reply from the conversation before it.
+- **Claude Code 2.1.332's expired-login error reads as signed out** ("this login reached its time limit and cannot be
+  renewed"): tazuna's "Claude Code isn't signed in" with how to sign in, not the raw error.
+
+Nothing changes in what runs, what is spent, or what is sent, except that such a retry now carries the conversation.
+Headless runs and benchmarks are unchanged: no metric moves.
+
 ## 0.4.3 (2026-12-10): design review 25 across desktop, terminal and cross-platform
 
 The desktop app 0.4.3 carries this core. Interactive live CLI sessions on `--provider` no longer auto-escalate clean tool-free answers to Opus unless `--escalate` is passed explicitly (headless `--run` and `--loop` cascade behavior is unchanged; no benchmark metric moves).
