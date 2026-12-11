@@ -58,9 +58,12 @@ fn bash_cap() -> usize {
 }
 
 pub(crate) struct Server {
-    /// Persists between bash calls (`cd` sticks); relative paths resolve against it.
+    /// Persists between bash calls (`cd` sticks); bash runs here.
     cwd: PathBuf,
-    /// Where the server started: the project. A `cd` moves `cwd`, never this.
+    /// Where the server started: the project. A `cd` moves `cwd`, never this. read, write and edit resolve relative paths
+    /// against it (2026-12-11): against `cwd` they followed a `cd`, and Haiku 5.5 low wrote a task's answers.json into
+    /// data/obs/ after `cd data/obs` and into a /tmp scratch folder after working there (3 of 40 runs scored 0, each sure
+    /// it was done; 0 of 40 with this change); Claude Code's file tools take absolute paths only.
     root: PathBuf,
     max: usize,
     /// Shrink bash output above this many chars (0: never).
@@ -213,6 +216,11 @@ impl Server {
             _ => String::new(),
         };
         let path = a["path"].as_str().map(|p| self.resolve(p));
+        // a relative path after a `cd`: say where it went, so a model that meant bash's directory sees it at once
+        let moved = a["path"].as_str().filter(|p| matches!(name, "read" | "write" | "edit") && Path::new(p).is_relative())
+            .filter(|_| self.cwd.canonicalize().ok() != self.root.canonicalize().ok())
+            .map(|p| format!("\n[{p} is from the project root ({}), not from bash's directory ({})]", self.root.display(), self.cwd.display()))
+            .unwrap_or_default();
         let s = |k: &str| a[k].as_str().unwrap_or_default();
         let out: Result<String, String> = match name {
             "bash" => {
@@ -228,8 +236,8 @@ impl Server {
             _ => return Err((-32000, format!("unknown tool {name}"))),
         };
         Ok(match out {
-            Ok(text) => json!({"content": [{"type": "text", "text": again + &text}]}),
-            Err(e) => json!({"content": [{"type": "text", "text": again + &e}], "isError": true}),
+            Ok(text) => json!({"content": [{"type": "text", "text": again + &text + &moved}]}),
+            Err(e) => json!({"content": [{"type": "text", "text": again + &e + &moved}], "isError": true}),
         })
     }
 
@@ -267,7 +275,7 @@ impl Server {
 
     fn resolve(&self, p: &str) -> PathBuf {
         let p = Path::new(p);
-        if p.is_absolute() { p.to_path_buf() } else { self.cwd.join(p) }
+        if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) }
     }
 
     fn bash(&mut self, command: &str, timeout: Duration) -> String {
@@ -403,11 +411,11 @@ pub(crate) fn tools() -> Value {
     json!([
         {"name": "bash", "description": "Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.",
          "inputSchema": {"type": "object", "properties": {"command": s, "timeout": i}, "required": ["command"]}},
-        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed.",
+        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "offset": i, "limit": i}, "required": ["path"]}},
-        {"name": "write", "description": "Write file, creating dirs.",
+        {"name": "write", "description": "Write file, creating dirs. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "content": s}, "required": ["path", "content"]}},
-        {"name": "edit", "description": "Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts.",
+        {"name": "edit", "description": "Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "old": s, "new": s}, "required": ["path", "old", "new"]}},
     ])
 }
@@ -862,7 +870,7 @@ mod tests {
         assert_eq!(ask(&mut s, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap(),
-            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
+            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
         );
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read","arguments":{"path":"f.txt","offset":2,"limit":1}}}"#).unwrap(),
@@ -874,10 +882,15 @@ mod tests {
         );
         let pwd = ask(&mut s, r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"bash","arguments":{"command":"pwd"}}}"#).unwrap();
         assert!(pwd.contains(r#"/sub\n""#), "cd persists between calls: {pwd}");
-        assert_eq!(
-            ask(&mut s, r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"path":"../f.txt","old":"line","new":"x"}}}"#).unwrap(),
-            r#"{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"old text found 3 times, need exactly 1: include more of the surrounding lines"}],"isError":true}}"#
-        );
+        // after the `cd`, a relative path still starts at the project root, and the answer says so
+        let e = ask(&mut s, r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"path":"f.txt","old":"line","new":"x"}}}"#).unwrap();
+        assert!(e.contains("old text found 3 times, need exactly 1") && e.contains("f.txt is from the project root") && e.contains("not from bash's directory"), "{e}");
+        let w = ask(&mut s, r#"{"jsonrpc":"2.0","id":61,"method":"tools/call","params":{"name":"write","arguments":{"path":"answers.json","content":"{}"}}}"#).unwrap();
+        assert!(dir.join("answers.json").exists() && !dir.join("sub/answers.json").exists(), "a write after `cd sub` lands in the project: {w}");
+        assert!(w.contains("answers.json is from the project root"), "{w}");
+        let abs = dir.join("sub/abs.txt").display().to_string();
+        let a = ask(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{{"name":"write","arguments":{{"path":"{abs}","content":"x"}}}}}}"#)).unwrap();
+        assert!(std::path::Path::new(&abs).exists() && !a.contains("project root"), "an absolute path is used as given, without a note: {a}");
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#).unwrap(),
             r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"unknown tool nope"}}"#

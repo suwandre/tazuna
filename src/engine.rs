@@ -2535,13 +2535,14 @@ fn inside(cwd: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
     p.starts_with(&root).then_some(p)
 }
 
-/// Whether "edits" mode may write or edit `path` (as the lean server resolves it from `cwd`) without a question: inside
+/// Whether "edits" mode may write or edit `path` (as the lean server resolves it: from `base`, the project root since
+/// 2026-12-11, not bash's directory) without a question: inside
 /// the project `root`, symlinks and `..` resolved, and away from what runs commands later: a repository's .git (its hooks
 /// and config) and the hidden files of the user's home (shell profiles, ~/.config/tazuna/hooks.json). A write there would
 /// be a command nobody approved, and a page or file the agent read can ask for one (security review, 2026-11-23).
 /// The folders added to the conversation (`added`, live.rs add_dir) count as the project, with the same protections.
-fn edits_freely(root: &std::path::Path, added: &[std::path::PathBuf], cwd: &std::path::Path, path: &str) -> bool {
-    let Some(p) = (!path.is_empty()).then(|| canonical_target(&cwd.join(path))).flatten() else { return false };
+fn edits_freely(root: &std::path::Path, added: &[std::path::PathBuf], base: &std::path::Path, path: &str) -> bool {
+    let Some(p) = (!path.is_empty()).then(|| canonical_target(&base.join(path))).flatten() else { return false };
     let roots: Vec<std::path::PathBuf> = std::iter::once(root).chain(added.iter().map(|a| a.as_path())).filter_map(|r| r.canonicalize().ok()).collect();
     let Some(rel) = roots.iter().find_map(|r| p.strip_prefix(r).ok()) else { return false };
     // Windows drops trailing dots and spaces from a name: `.git.` is .git there
@@ -2954,7 +2955,7 @@ impl Loop {
         // edits mode writes without a question inside the project only (`edits_freely`); elsewhere it asks, once
         let added = added_dirs();
         let outside = self.mode == "acceptEdits" && matches!(tool, "write" | "edit")
-            && !edits_freely(self.server.root(), &added, self.server.cwd(), input["path"].as_str().unwrap_or_default());
+            && !edits_freely(self.server.root(), &added, self.server.root(), input["path"].as_str().unwrap_or_default());
         let ask = from_text || outside || asks(&self.mode, tool)
             || (self.mode == "auto" && tool == "bash" && crate::risky::scan(input["command"].as_str().unwrap_or_default(),
                 &std::env::current_dir().unwrap_or_default(), &added, Some(self.server.cwd())).0.is_some())
@@ -6920,15 +6921,17 @@ session: "s".into(),
             assert_eq!(questions.len(), if asked { 2 } else { 0 }, "{path}");
             assert!(questions.iter().all(|q| q["request"]["outside"] == true && q["request"]["tool_name"].as_str().unwrap().ends_with("(outside the project)")));
         }
-        // a `cd` moves where relative paths land, not the project
-        let mut l = asking_loop("acceptEdits", &dir, Rc::new(RefCell::new(vec![])), None);
+        // a `cd` moves bash, not where relative paths land: they start at the project root (2026-12-11)
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = asking_loop("acceptEdits", &dir, Rc::new(RefCell::new(vec![])), Some((tx, no.clone())));
         l.server.call(&json!({"name": "bash", "arguments": {"command": "cd .."}})).unwrap();
-        assert!(!super::edits_freely(l.server.root(), &[], l.server.cwd(), "away/x"));
-        assert!(super::edits_freely(l.server.root(), &[], l.server.cwd(), "proj/ok.txt"));
+        assert!(matches!(l.permit("write", &json!({"path": "ok.txt", "content": "x"}), &rx, false), Permit::Allow(_)), "inside the project after cd ..");
+        assert!(matches!(l.permit("write", &json!({"path": "../away/x", "content": "x"}), &rx, false), Permit::Deny(_)), "outside, whatever the cd");
         // a folder added to the conversation (/add-dir) is the project too, with its .git still asking
-        assert!(super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.cwd(), "away/x"));
+        let in_away = away.join("x").display().to_string();
+        assert!(super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &in_away));
         std::fs::create_dir_all(away.join(".git")).unwrap();
-        assert!(!super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.cwd(), "away/.git/config"));
+        assert!(!super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &away.join(".git/config").display().to_string()));
         // the other modes: unchanged
         assert!(super::asks("default", "write") && !super::asks("bypassPermissions", "write"));
         std::fs::remove_dir_all(&base).unwrap();
