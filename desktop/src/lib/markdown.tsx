@@ -20,8 +20,10 @@ const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "
 // "$k$" are math, "$5 per month, or $12" stays money and `echo $HOME/$USER` text. Never over a code span's backtick: code
 // comes first. Bold, italic, struck text and a link's words may run over a line's end (one paragraph is read whole).
 const TEX = String.raw`\$\$[^$\n\`]+?\$\$|\$(?![\s$])[^$\n\`]*?(?<![\s\\])\$(?!\w)`;
-const URL_MD = String.raw`https?:\/\/(?:[^\s()]+|\([^\s()]*\))+`;
-const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
+// a URL one character (or one "(…)") at a time: as `(?:[^\s()]+|…)+` a link still streaming in, its ")" not yet there,
+// tried every split of its path, twice the time for each character more, and the window froze mid-reply (2026-12-12)
+const URL_MD = String.raw`https?:\/\/(?:[^\s()]|\([^\s()]*\))+`;
+const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
 const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]]|\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${URL_MD}\)|${URL_BARE})`);
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
@@ -63,7 +65,7 @@ function inline(text: string, canPeek = false): ReactNode[] {
     // nothing loads from the network
     const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
     if (img) return <span key={i} className="text-muted">{img[1] || img[2]}</span>;
-    const md = p.match(/^\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)$/);
+    const md = p.match(new RegExp(String.raw`^\[([^\]]+)\]\((${URL_MD})\)$`));
     const url = md ? md[2] : /^https?:\/\//.test(p) ? p : null;
     // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
     if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], canPeek) : p}</a>;
@@ -303,6 +305,9 @@ export async function demo() {
     ["```md\n# Title\nUse for in if\n```", (h) => !h.includes("tok-comment") && !h.includes("tok-keyword")],
   ];
   for (const [t, ok] of cases) if (!ok(md(t))) throw new Error(`markdown: ${JSON.stringify(t)}\n${md(t)}`);
+  // a link streaming in, its ")" not yet there: the window froze on one (2026-12-12); 40 more characters took ~2^40 steps
+  { const t0 = performance.now(), h = md(`Sources:\n- [Tweet](https://x.com/someone/status/${"2131502215454212426".repeat(4)}`);
+    if (performance.now() - t0 > 200 || !h.includes("[Tweet](")) throw new Error(`markdown: an unclosed link took ${Math.round(performance.now() - t0)} ms`); }
   // a step's code by its file's language: each its own comment marks, SQL's keywords in any case, markdown plain
   const hl = (line: string, lang: string) => renderToStaticMarkup(<>{code(line, 0, false, lang)}</>);
   const marks: [string, string, boolean][] = [["x = 1  # note", "py", true], ["see https://a.b // no", "py", false], ["echo ${#arr[@]}", "sh", false], ["key: v # why", "yaml", true],
