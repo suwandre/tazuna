@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.6 (2026-12-13): a stop says "Stopping…", and its time is recorded
+
+A stop that took 8.7 s looked like clicks that did nothing: the window showed no sign of it. Stop and a held message's
+Send now now say "Stopping…" until the reply ends; a click again still stops at once. The desktop app 0.4.7 carries this
+core. Each stop's record in the session recording now says where its time went (`tazuna_stop`: the click's way to the
+core, the time to the run's end, and on a hard stop the kill, the wait for the process and tazuna's own part), so a
+slow one can be traced. Nothing changes in what runs, what is spent, or what is sent: no metric moves.
+
 ## 0.4.5 (2026-12-11): the terminal release again (Windows test fix)
 
 0.4.3 and 0.4.4 stayed in draft: the Windows build's test of the `/keys` undo row still expected "ctrl-z or cmd-z",
