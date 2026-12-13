@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, MessageCircle, Paperclip, Plus, Shield, Square, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composed, type Earlier, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
@@ -43,7 +43,9 @@ type Props = {
   /** a permission question waits over the box: Shift+Tab goes to its buttons, not to the next mode (keys typed in the box
    * never answer it, design review 13) */
   asking?: boolean;
-  session: Session; threadCost: number; busy?: boolean; sendBlocked?: boolean; onSend?: (text: string, draft: SendDraft) => void; onStop?: () => void;
+  session: Session; threadCost: number; busy?: boolean;
+  /** your Stop went and the reply has not ended yet: Stop says so (a click again stops it at once) */
+  stopping?: boolean; sendBlocked?: boolean; onSend?: (text: string, draft: SendDraft) => void; onStop?: () => void;
   /** ⌘↩ during a reply: stop it and send this message at once, instead of after it */
   onSendNow?: (text: string, draft: SendDraft) => void;
   /** Claude's cache (the view's `cache`): once cold, the placeholder says what the next message re-reads, as the terminal's */
@@ -162,7 +164,7 @@ export const MODES: [string, string][] = [
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-muted";
 
-export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -400,7 +402,9 @@ export function Composer({ session, where, chat, busy, sendBlocked, onSend, onSe
           <span className="flex-1" />
           {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
               focus stays in the box once it is gone (review 18: it fell to the page) */}
-          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label="Stop" title="Stop (Esc)" className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas"><Square size={12} strokeWidth={2} fill="currentColor" /></button>}
+          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
+            className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas">
+            {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
           {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
             : <button onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}

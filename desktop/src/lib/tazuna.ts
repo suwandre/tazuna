@@ -128,6 +128,8 @@ export type View = {
   /** the provider holds the call open with nothing out yet (the core's keep-alive note, "… no output yet (60 s)"; null
    * otherwise; newer cores): the Working row says so instead of "thinking" (review 16) */
   waiting?: string | null;
+  /** your Stop went and the reply has not ended yet (newer cores): Stop and Send now say "Stopping…" */
+  stopping?: boolean;
   /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits
    * outside it are refused until it leaves (ExitWorktree, keep) */
   worktree_isolated?: { path: string } | null;
@@ -277,7 +279,7 @@ export const core = {
   modeIn: (tid: string, mode: string) => invoke("op", { tid, msg: { op: "mode", mode } }),
   /** any of the window's ops to thread `tid` (the side chat's) */
   opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
-  interruptIn: (tid: string) => invoke("interrupt", { tid }),
+  interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
@@ -478,7 +480,7 @@ export const core = {
       else if (e.payload.type === "leave") onHover?.(false);
       else if (e.payload.type === "drop") { onHover?.(false); cb(e.payload.paths); }
     })),
-  interrupt: () => to("interrupt"),
+  interrupt: () => to("interrupt", { clickedW: Date.now() }),
   newChat: () => (forgetDiffs(current), to("new_chat")),
   setProfile: (name: string) => to("set_profile", { name }),
   models: () => to("op", { msg: { op: "models" } }),

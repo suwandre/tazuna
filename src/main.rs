@@ -1930,7 +1930,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 s.apply(&e, t);
                             }
                         }
-                        Some("interrupt") => chats.interrupt(&mut live, &mut s),
+                        Some("interrupt") => {
+                            // when the window's Stop was clicked: the stop's record says how long the click took to get here
+                            live.clicked_w = cmd["clicked_w"].as_u64();
+                            chats.interrupt(&mut live, &mut s)
+                        }
                         // the folder menu's Add folder… and its folders' removal (the terminal's /add-dir)
                         Some("add_dir") => match live.add_dir(cmd["path"].as_str().unwrap_or_default(), cmd["remove"] == true) {
                             Ok((t, e)) => {

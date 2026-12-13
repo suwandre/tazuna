@@ -24,6 +24,8 @@ const doing: Record<string, string> = { Starting: "thinking", Waiting: "thinking
 
 type Props = {
   messages: Message[]; busy?: boolean; activity?: string;
+  /** your Stop or Send now went and the reply has not ended yet: Send now says "Stopping…" */
+  stopping?: boolean;
   /** the reply running waits for your answer (an approval): its fold says so */
   asking?: boolean;
   /** when the reply running began (ms), for its time */
@@ -455,7 +457,7 @@ export function told(note: string): string {
 }
 
 export function UserMessage({ message: m }: { message: Message }) {
-  const { busy, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
+  const { busy, stopping, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
   const [all, setAll] = useState(false);
   if (m.role !== "user") return null;
   // the note tazuna adds after an undo ("[tazuna: ...]") is shown as what it is, apart from the message
@@ -495,8 +497,8 @@ export function UserMessage({ message: m }: { message: Message }) {
         )}
       </div>
       {m.queued && <div className="mt-1 flex items-center gap-2 text-[11.5px] text-faint">Queued: goes after this reply
-        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title="Stop the reply and send this message now (a command still running stops too)"
-          className={textAction}>Send now</button>}
+        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
+          : "Stop the reply and send this message now (a command still running stops too)"} className={textAction}>{stopping ? "Stopping…" : "Send now"}</button>}
         {m.held && onEditHeld && <button onClick={() => onEditHeld(m.text)} title="Move back into the message box to edit"
           className={textAction}>Edit</button>}
         {m.held && onRemoveHeld && <button onClick={() => onRemoveHeld(m.text)} title="Remove from the queue"
@@ -693,4 +695,17 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
       {open && <div ref={body} className="scroll-mb-10 pb-1 pt-2"><AnswerSlip meta={a} tools={m.tools} toolsSaid={workSummary(m.tools ?? [])} /></div>}
     </div>
   );
+}
+
+/** A check, run bundled (the file reaches a `.md` import tsx cannot load): esbuild with `--loader:.md=text`, then node. */
+export async function demo() {
+  const { renderToStaticMarkup: html } = await import("react-dom/server");
+  const must = (ok: unknown, what: string) => { if (!ok) throw new Error(`transcript: ${what}`); };
+  // a held message's Send now says "Stopping…" once your stop went, until the reply ends (a stop of 8.7 s looked like clicks
+  // that did nothing, 2026-12-12); it stays a button: a click again stops at once
+  const held = (stopping: boolean) => html(<TranscriptCtx.Provider value={{ busy: true, stopping, onSendNow: () => {} }}>
+    <UserMessage message={{ role: "user", text: "and progress of the runs?", queued: true, held: true }} /></TranscriptCtx.Provider>);
+  must(held(false).includes(">Send now</button>") && !held(false).includes("Stopping"), "Send now");
+  must(/<button[^>]*>Stopping…<\/button>/.test(held(true)) && !held(true).includes(">Send now<") && !/<button[^>]*disabled[^>]*>Stopping/.test(held(true)), "Stopping…");
+  console.log("transcript ok");
 }

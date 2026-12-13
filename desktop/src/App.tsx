@@ -1005,7 +1005,11 @@ export default function App() {
   const refused = refusedIn(active, view);
   const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true }))];
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
-  const stop = () => { core.interrupt().catch(() => {}); const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true }); };
+  // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
+  // 8.7 s looked like clicks that did nothing, 2026-12-12)
+  const [stopAsked, setStopAsked] = useState<string | null>(null);
+  const sendHeldHere = (text: string) => { setStopAsked(active); sendHeldNow(active, text); };
+  const stop = () => { setStopAsked(active); core.interrupt().catch(() => {}); const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true }); };
   // the core did not start: its reason and a way to try again, no conversation (until desktop 0.1.77 the demo's title,
   // plan and cost filled the window around a small red line)
   const failed = inTauri && !view && !!error;
@@ -1098,6 +1102,8 @@ export default function App() {
   const accts = accountItems(accountsNow, { plan5h: usage.plan5h, planWeek: usage.planWeek, resetAt: planView?.limits_reset, balance: view?.balance });
   const hereAccts = accountOf(accts, models?.choices.find((c) => c.current), view?.model ?? "");
   const busy = !!view && !["Ready", "Done"].includes(view.activity);
+  useEffect(() => { if (!busy) setStopAsked(null); }, [busy, active]);
+  const stopping = busy && (!!view?.stopping || stopAsked === active);
   // when the reply now running began, less the time questions held it: from every view of its conversation, so the fold's
   // "Working 12 s" is right across a switch to another conversation and back (`clockOf`, lib/fromView.ts)
   const since = busy ? sinceOf(active) : undefined;
@@ -1257,10 +1263,10 @@ export default function App() {
   const earlierHere = inTauri ? (sessions[folder ?? home ?? ""] ?? []).filter((r) => !here.has(r.id))
     .map((r) => { const w = age(r.last_at); return { id: r.id, title: shortTitle(r.first, r.named) || "(no message)", ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
   const composer = (
-        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy}
+        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (line?.paid && paidKey && !localStorage.getItem(paidKey)) { setPaidAsk({ text, draft, now: true }); return; }
-              hold(active, text); sendHeldNow(active, text);
+              hold(active, text); sendHeldHere(text);
             } : undefined}
             onSend={inTauri ? (text, draft) => {
               if (line?.paid && paidKey && !localStorage.getItem(paidKey)) { setPaidAsk({ text, draft }); return; }
@@ -1293,7 +1299,7 @@ export default function App() {
                   localStorage.setItem(paidKey, "1");
                   const ask = paidAsk;
                   setPaidAsk(null);
-                  if (ask.now) { hold(active, ask.text); sendHeldNow(active, ask.text); } else sendNow(ask.text, ask.draft);
+                  if (ask.now) { hold(active, ask.text); sendHeldHere(ask.text); } else sendNow(ask.text, ask.draft);
                 }} className={accentButton}>{paidAsk.now ? "Send now" : "Send"}</button>
                 <button onClick={() => { setDraft({ ...paidAsk.draft, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
               </div>
@@ -1427,14 +1433,14 @@ export default function App() {
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: base(p), count: sessions[p]?.length ?? 0 }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? (text) => sendHeldNow(active, text) : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
           onEdit={inTauri ? (e, text) => {
             const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.map((f) => f.path))).size;
             setEditing({ ...e, files, keep: files > 0 }); setDraft({ text, n: Date.now() });
-          } : undefined} busy={busy} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
+          } : undefined} busy={busy} stopping={stopping} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
           // a compaction's own time while it runs (claude's own mid-turn: "Compacting the conversation 12 s", then the reply's again)
           since={view?.compacting && view.compacting_since ? view.compacting_since : since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri ? () => { core.retry().catch(() => {}); } : undefined}
           onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined}

@@ -948,6 +948,9 @@ impl Session {
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
+            // the user's stop went and the run has not ended yet: the window says "Stopping…" (a stop of 8.7 s looked like
+            // clicks that did nothing, 2026-12-12)
+            "stopping": self.stopping && !matches!(self.activity, Activity::Ready | Activity::Done),
             // /compact taken here: the own loop's always (its init lists it), claude's where its init lists it (none under
             // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs, since when (Unix ms)
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
@@ -4008,6 +4011,27 @@ mod tests {
         assert_eq!((hi.run_usage.input, hi.run_usage.cache_read, hi.run_usage.output), (2_000, 0, 50));
         assert!((hi.run_cost.unwrap() - 0.01).abs() < 1e-9, "{:?}", hi.run_cost);
         assert!((s.cost() - 4.01).abs() < 1e-9, "what was reported before the clear stays: {}", s.cost());
+    }
+
+    /// The window says "Stopping…" from the user's stop until the run ends, by its result or a hard stop's notice; a stop
+    /// with nothing running says nothing (a stop of 8.7 s looked like clicks that did nothing, 2026-12-12).
+    #[test]
+    fn the_view_says_stopping_until_the_run_ends() {
+        let mut s = Session::new("", "high");
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-4-6"}), 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "a"}), 1.0);
+        assert_eq!(s.view()["stopping"], false);
+        s.apply(&json!({"type": "harness_interrupt"}), 2.0);
+        assert_eq!(s.view()["stopping"], true);
+        s.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "total_cost_usd": 0.0}), 3.0);
+        assert_eq!(s.view()["stopping"], false, "ended by its result");
+        s.apply(&json!({"type": "harness_user", "text": "b"}), 4.0);
+        s.apply(&json!({"type": "harness_interrupt"}), 5.0);
+        assert_eq!(s.view()["stopping"], true);
+        s.apply(&json!({"type": "harness_notice", "text": "stopped, send a message to continue", "error": false}), 6.0);
+        assert_eq!(s.view()["stopping"], false, "ended by the hard stop");
+        s.apply(&json!({"type": "harness_interrupt"}), 7.0);
+        assert_eq!(s.view()["stopping"], false, "nothing runs");
     }
 
     #[test]

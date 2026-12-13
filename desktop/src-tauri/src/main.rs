@@ -1066,8 +1066,9 @@ fn is_window_op(msg: &serde_json::Value) -> bool {
 }
 
 #[tauri::command]
-fn interrupt(core: State<Core>, tid: String) -> Result<(), String> {
-    write(&core, &tid, serde_json::json!({"op": "interrupt"}))
+fn interrupt(core: State<Core>, tid: String, clicked_w: Option<u64>) -> Result<(), String> {
+    // when Stop was clicked (Unix ms): the core's record of the stop says how long the click took to reach it
+    write(&core, &tid, serde_json::json!({"op": "interrupt", "clicked_w": clicked_w}))
 }
 
 #[tauri::command]

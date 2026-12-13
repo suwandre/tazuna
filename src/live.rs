@@ -672,6 +672,9 @@ pub struct Live {
     generation: u64,
     /// When an interrupt was requested and its run has not ended yet.
     interrupting: Option<Instant>,
+    /// When the window's Stop was clicked (Unix ms), taken by the next interrupt: its record says how long the click took
+    /// to get here (`lag_ms`). A stop of 8.7 s (2026-12-12) left no trace of where the time went.
+    pub clicked_w: Option<u64>,
     /// claude takes `cancel_queued` on an interrupt (its init's `interrupt_cancel_queued_v1`): the user's stop can give back
     /// the messages queued behind the run (`stop`). Older ones run them after the stop, as before.
     cancel_queued: bool,
@@ -883,6 +886,7 @@ impl Live {
             opened: std::time::SystemTime::now(),
             generation: 0,
             interrupting: None,
+            clicked_w: None,
             cancel_queued: false,
             stop_wait: None,
             interrupts_sent: 0,
@@ -2056,6 +2060,7 @@ impl Live {
     }
 
     fn interrupt_with(&mut self, cancel_queued: bool) -> Option<(f64, Value)> {
+        let lag = self.clicked_w.take().map(|c| wall_now().saturating_sub(c));
         // nothing runs: nothing to stop. A stop sent then stayed marked as waiting for its answer, and the next run was
         // killed as "the model did not respond" a moment after it began (review 16: a Retry after a model change)
         if self.idle() && self.pending.is_empty() {
@@ -2073,7 +2078,7 @@ impl Live {
         // a second esc or ctrl-c while the first waits for an answer: stop now. Each press sent the stop again and started
         // the 3 s wait over, so pressing on kept everything waiting (about 10 s on a free model, 2026-11-11)
         if self.interrupting.is_some() {
-            return Some(self.kill("stopped"));
+            return Some(self.kill_timed("stopped", lag));
         }
         let stdin = self.stdin.as_mut()?;
         self.interrupts_sent += 1;
@@ -2081,23 +2086,46 @@ impl Live {
         if cancel_queued {
             req["request"]["cancel_queued"] = json!(true);
         }
+        let sent = Instant::now();
         if writeln!(stdin, "{req}").and_then(|_| stdin.flush()).is_err() {
-            return Some(self.kill("stopped"));
+            return Some(self.kill_timed("stopped", lag));
         }
+        let write_ms = sent.elapsed().as_millis() as u64;
         self.interrupting = Some(Instant::now());
         if let Some(run) = self.runs.front_mut() {
             run.interrupted();
         }
-        Some(self.record(json!({"type": "harness_interrupt"})))
+        let mut e = json!({"type": "harness_interrupt", "tazuna_stop": {"write_ms": write_ms}});
+        if let Some(lag) = lag {
+            e["tazuna_stop"]["lag_ms"] = json!(lag);
+        }
+        Some(self.record(e))
     }
 
     /// Last resort: kill the process (the next message resumes the session).
     #[inline(never)]
     fn kill(&mut self, why: &str) -> (f64, Value) {
+        self.kill_timed(why, None)
+    }
+
+    /// `kill`, its notice timed (`tazuna_stop`): since the first stop went out, the click's way here (`lag_ms`, the
+    /// window's Stop), killing the process and waiting for it to go, and tazuna's own part after that (`rest_ms`).
+    fn kill_timed(&mut self, why: &str, lag: Option<u64>) -> (f64, Value) {
+        let mut times = json!({});
+        if let Some(t) = self.interrupting {
+            times["since_ms"] = json!(t.elapsed().as_millis() as u64);
+        }
+        if let Some(lag) = lag {
+            times["lag_ms"] = json!(lag);
+        }
+        let start = Instant::now();
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
+            times["kill_ms"] = json!(start.elapsed().as_millis() as u64);
             let _ = child.wait();
+            times["wait_ms"] = json!(start.elapsed().as_millis() as u64);
         }
+        let rest = Instant::now();
         self.stdin = None;
         self.generation += 1;
         (self.interrupting, self.stop_wait) = (None, None);
@@ -2109,7 +2137,8 @@ impl Live {
         // its subagents went too (the Session's list says so, `poll` sends it on)
         let end = self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()}));
         self.outbox.push(end);
-        self.record(json!({"type": "harness_notice", "text": format!("{why}, send a message to continue"), "error": false}))
+        times["rest_ms"] = json!(rest.elapsed().as_millis() as u64);
+        self.record(json!({"type": "harness_notice", "text": format!("{why}, send a message to continue"), "error": false, "tazuna_stop": times}))
     }
 
     /// Events that arrived since the last call, timestamped and recorded.
@@ -2383,7 +2412,10 @@ impl Live {
                         }
                     }
                     if is_result {
-                        self.interrupting = None;
+                        // how long the stop took to end the run, for the recording (a slow one left no trace)
+                        if let Some(t) = self.interrupting.take() {
+                            e["tazuna_stop"] = json!({"since_ms": t.elapsed().as_millis() as u64});
+                        }
                         let total = e["total_cost_usd"].as_f64().unwrap_or(self.proc_cost);
                         if let Some(run) = self.runs.front_mut() {
                             // a process that started over (/clear, /new) reports from $0: its total is all new (the run
@@ -4093,6 +4125,37 @@ mod tests {
             .map(|(_, e)| (e["text"].as_str().unwrap().to_string(), e["draft"].as_str().map(String::from))).collect();
         assert_eq!(given, [("a follow up".to_string(), None), ("weather?".to_string(), Some("/agent weather?".to_string()))], "the user's /agent comes back as typed");
         assert_eq!(live.held.len(), 1, "the chat's own hand-off stays");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A stop's record says where its time went: the click's way to the core and the stop's write, then the run's end by
+    /// its result or by the second stop's kill, each part timed (a stop of 8.7 s left no trace, 2026-12-12).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_is_timed_in_the_recording() {
+        let stop = |e: &Value| e.get("tazuna_stop").cloned().unwrap_or(Value::Null);
+        let (mut live, dir) = stub::live("stop-timed");
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
+        live.poll();
+        live.clicked_w = Some(wall_now() - 250);
+        let (_, e) = live.interrupt().unwrap();
+        assert!(stop(&e)["lag_ms"].as_u64().is_some_and(|l| (250..5_000).contains(&l)) && stop(&e)["write_ms"].is_u64(), "{e}");
+        assert!(live.clicked_w.is_none(), "taken by this stop, not the next");
+        stub::feed(&live, json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "", "total_cost_usd": 0.0}));
+        let out = live.poll();
+        let end = out.iter().find(|(_, e)| e["type"] == "result").expect("the result");
+        assert!(stop(&end.1)["since_ms"].is_u64(), "{}", end.1);
+        // the second stop kills: since the first, the kill, the wait and tazuna's own part
+        live.send_typed("two").unwrap();
+        live.poll();
+        live.interrupt().unwrap();
+        live.clicked_w = Some(wall_now());
+        let (_, e) = live.interrupt().unwrap();
+        let t = stop(&e);
+        assert!(e["text"].as_str().is_some_and(|t| t.starts_with("stopped")), "{e}");
+        assert!(["since_ms", "lag_ms", "kill_ms", "wait_ms", "rest_ms"].iter().all(|k| t[k].is_u64()), "{e}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
