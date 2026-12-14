@@ -4502,6 +4502,17 @@ fn edit_in(editor: &str, text: &str) -> Result<String> {
     }
 }
 
+/// Without input or messages, animate at the usual rate, but only redraw a settled screen
+/// on a new second (Cockpit's clock and the welcome's branch) or a cache countdown tick.
+fn live_frame_due(s: &Session, v: &View, fx: &Fx, now_ms: f64) -> bool {
+    let second = |ms: f64| (ms / 1000.0) as u64;
+    let cache = |ms| s.cache_left(ms).map(|left| (left > 0.0, second(left)));
+    fx.boot || fx.mgr.is_running() || busy(s) || s.retry_in(now_ms).is_some() || v.bg_running > 0
+        || v.list.as_ref().is_some_and(|p| p.pending)
+        || second(v.clock_ms - v.since_ms) != second(now_ms - v.since_ms)
+        || cache(v.clock_ms) != cache(now_ms)
+}
+
 fn run_live(
     term: &mut ratatui::DefaultTerminal,
     live: &mut live::Live,
@@ -4611,6 +4622,7 @@ fn run_live(
     let mut fx = Fx::new();
     let mut quit_at: Option<Instant> = None;
     let mut last = Instant::now();
+    let mut redraw = true;
     // mouse capture scrolls the transcript but keeps the terminal from selecting text; ctrl-s hands the mouse back
     let mut mouse = true;
     let mut ed = editor::Editor::with_history(labels::dir()?.join("history.jsonl"));
@@ -4731,6 +4743,7 @@ fn run_live(
         v.ask_risky = live.pending.front().is_some_and(|r| r["request"]["risky"].is_string());
         // /create: when the agent's turn on it has ended, what it made is checked (a problem goes back to it)
         if let Some((dir, _)) = creation_step(live, &mut s, &mut creating) {
+            redraw = true;
             made = Some(dir);
         }
         if v.input != ed.text || v.cursor != ed.cursor {
@@ -4765,8 +4778,9 @@ fn run_live(
         v.mode = s.mode.clone();
         v.bg_running = live.bg.iter().filter(|t| t.ended.is_none()).count();
         none_runs &= live.provider.is_none();
-        v.cant_run = cant_run(live.provider.is_none(), claude_here, accounts::claude_logged_in() == Some(false), none_runs);
-        v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
+        let reason = cant_run(live.provider.is_none(), claude_here, accounts::claude_logged_in() == Some(false), none_runs);
+        redraw |= v.cant_run != reason;
+        v.cant_run = reason;
         if tasks_open && outputs_read.elapsed() > Duration::from_secs(1) {
             live.read_task_outputs();
             outputs_read = Instant::now();
@@ -4820,9 +4834,12 @@ fn run_live(
             models_drawn = models_now;
             v.models = pick.as_ref().map(|pk| models_panel(pk, live, switch_note));
         }
+        // Keep ticking even when skipping a draw: a new effect must not age by the whole idle interval.
         let dt = last.elapsed();
         last = Instant::now();
+        let mut news = false;
         for (t, e) in live.poll() {
+            news = true;
             let isolated = s.worktree.is_some();
             s.apply(&e, t);
             // claude keeps the session in a worktree (session.rs): said once, with the way out (the window has a badge)
@@ -4878,6 +4895,7 @@ fn run_live(
         }
         review_pending(live, &mut s, &mut reviewing, &status_tx);
         while let Ok(e) = status_rx.try_recv() {
+            news = true;
             match e["type"].as_str() {
                 // the router's verdict on a message without code signals
                 Some("tazuna_route") => {
@@ -4962,7 +4980,10 @@ fn run_live(
             let mut over = false;
             loop {
                 match rx.try_recv() {
-                    Ok(m) => s.apply(&json!({"type": "harness_info", "text": m}), live.elapsed_ms()),
+                    Ok(m) => {
+                        news = true;
+                        s.apply(&json!({"type": "harness_info", "text": m}), live.elapsed_ms());
+                    }
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         over = true;
@@ -4975,6 +4996,7 @@ fn run_live(
             }
         }
         if loop_after_plan.is_some() && live.idle() {
+            news = true;
             let flags = loop_after_plan.take().unwrap_or_default();
             let msg = if looprun::open_items(&std::fs::read_to_string("TODO.md").unwrap_or_default()).is_empty() {
                 "no open items in TODO.md: the loop did not start".to_string()
@@ -4984,27 +5006,35 @@ fn run_live(
             };
             s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
         }
-        v.clock_ms = live.elapsed_ms();
-        settle_mode(live, &mut s, &mut pending_mode, false);
+        news |= settle_mode(live, &mut s, &mut pending_mode, false);
         let drawn = viewing.as_ref().map_or(&s, |w| &w.2);
-        term.draw(|f| {
-            let areas = fx.frame(f, drawn, &v, dt);
-            (transcript, rows, links, files_area, diff_files) = (areas.transcript, areas.rows, areas.links, areas.files, areas.diff_files);
-            cost_area = areas.cost;
-            (tool_rows, tokens_area, bars, top_line) = (areas.tool_rows, areas.tokens, areas.bars, areas.top_line);
-            (list_area, list_links, list_rows, task_rows) = (areas.list, areas.list_links, areas.list_rows, areas.task_rows);
-            list_top = areas.list_top;
-            diff_top = areas.diff_max_scroll;
-            composer_area = areas.composer;
-            if let Some(sel) = sel.as_mut() {
-                // a drag held past an edge: the head moves with the scroll
-                sel.follow(top_line);
-                sel.highlight(f.buffer_mut(), top_line);
-                if copy_now {
-                    copied = Some(sel.text(&ui::transcript_lines(drawn, &v, transcript.width)));
+        let now_ms = live.elapsed_ms();
+        let paint = redraw || news || live_frame_due(drawn, &v, &fx, now_ms);
+        v.clock_ms = now_ms;
+        // Events can change fields built above the poll (questions, tasks, a returned draft).
+        // Show the event now and refresh those fields on the next tick too.
+        redraw = news;
+        if paint {
+            v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
+            term.draw(|f| {
+                let areas = fx.frame(f, drawn, &v, dt);
+                (transcript, rows, links, files_area, diff_files) = (areas.transcript, areas.rows, areas.links, areas.files, areas.diff_files);
+                cost_area = areas.cost;
+                (tool_rows, tokens_area, bars, top_line) = (areas.tool_rows, areas.tokens, areas.bars, areas.top_line);
+                (list_area, list_links, list_rows, task_rows) = (areas.list, areas.list_links, areas.list_rows, areas.task_rows);
+                list_top = areas.list_top;
+                diff_top = areas.diff_max_scroll;
+                composer_area = areas.composer;
+                if let Some(sel) = sel.as_mut() {
+                    // a drag held past an edge: the head moves with the scroll
+                    sel.follow(top_line);
+                    sel.highlight(f.buffer_mut(), top_line);
+                    if copy_now {
+                        copied = Some(sel.text(&ui::transcript_lines(drawn, &v, transcript.width)));
+                    }
                 }
-            }
-        })?;
+            })?;
+        }
         if let (Some(l), Some(top)) = (v.list.as_mut(), list_top) {
             l.scroll = l.scroll.min(top);
         }
@@ -5017,10 +5047,12 @@ fn run_live(
             copy_now = false;
             if !text.trim().is_empty() {
                 v.toast = Some((copy_note(&text), Instant::now()));
+                redraw = true;
             }
         }
         if v.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_millis(2500)) {
             v.toast = None;
+            redraw = true;
         }
 
         if let Some(t) = quit_at {
@@ -5035,12 +5067,14 @@ fn run_live(
             if edge_scrolled.elapsed() >= Duration::from_millis(40) && !(edge < 0 && top_line == 0) {
                 v.scroll = if edge < 0 { v.scroll + 1 } else { v.scroll.saturating_sub(1) };
                 edge_scrolled = Instant::now();
+                redraw = true;
             }
         }
         let typed_ahead = ahead.take();
         if typed_ahead.is_none() && !event::poll(Duration::from_millis(16))? {
             continue;
         }
+        redraw = true; // any terminal event, including resize, paste and mouse movement
         let key = match typed_ahead.map(Event::Key).map_or_else(event::read, Ok)? {
             Event::FocusLost => {
                 focused = false;
@@ -7704,6 +7738,53 @@ fn short_command<'a>(word: &str, commands: &'a [String]) -> Option<&'a String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_frames_settle_after_the_fade_but_keep_animating_during_work() {
+        use super::{Design, Duration, Fx, Session, Terminal, TestBackend, accounts_panel, live_frame_due, session::Activity, view};
+        let mut s = Session::new("", "medium");
+        let mut v = view(Design::Zen, true, 1.0);
+        let mut fx = Fx::new();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        assert!(live_frame_due(&s, &v, &fx, 0.0));
+        for ms in [16, 200] {
+            term.draw(|f| { fx.frame(f, &s, &v, Duration::from_millis(ms)); }).unwrap();
+            assert_eq!(live_frame_due(&s, &v, &fx, 16.0), ms == 16);
+        }
+        s.activity = Activity::Thinking;
+        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        s.activity = Activity::Done;
+        assert!(!live_frame_due(&s, &v, &fx, 16.0));
+        v.bg_running = 1;
+        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        v.bg_running = 0;
+        v.list = Some(accounts_panel(None));
+        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        v.list.as_mut().unwrap().pending = false;
+        assert!(!live_frame_due(&s, &v, &fx, 16.0));
+        s.apply(&serde_json::json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 30s"}), 0.0);
+        assert!(live_frame_due(&s, &v, &fx, 16.0));
+    }
+
+    #[test]
+    fn idle_frames_follow_the_session_clock_and_cache_expiry_separately() {
+        use super::{Design, Fx, Session, live_frame_due, view};
+        let mut s = Session::new("", "medium");
+        let mut v = view(Design::Cockpit, true, 1.0);
+        let mut fx = Fx::new();
+        fx.boot = false;
+        v.since_ms = 200.0;
+        v.clock_ms = 1190.0;
+        assert!(!live_frame_due(&s, &v, &fx, 1199.0));
+        assert!(live_frame_due(&s, &v, &fx, 1200.0));
+        (s.last_call_ms, s.cache_ttl_ms) = (Some(500.0), Some(300_000.0));
+        v.clock_ms = 299_490.0;
+        assert!(live_frame_due(&s, &v, &fx, 299_506.0));
+        v.clock_ms = 300_490.0;
+        assert!(live_frame_due(&s, &v, &fx, 300_500.0), "cold even though both round to 00:00");
+        v.clock_ms = 300_500.0;
+        assert!(!live_frame_due(&s, &v, &fx, 300_516.0));
+    }
+
     #[test]
     fn one_providers_reading_replaces_its_own_row_only() {
         let mut s = crate::session::Session::new("", "medium");

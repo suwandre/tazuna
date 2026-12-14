@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.9 (2026-12-14): lower idle CPU in the terminal
+
+The live terminal skips unchanged frames instead of redrawing about 60 times a second while idle. It still checks
+for input and model updates every 16 ms, animates during work, and refreshes the clock, cache countdown and branch.
+
+**Median idle CPU fell from 1.79% to 0.20% of one core** on an M5 Pro Mac. Median idle memory was 14.5 MiB both ways
+and first visible text took 102 vs 105 ms. Three launches each of 0.4.8 and the same build with this patch, alternating
+order, in an answering 120×40 terminal (seconds 5–10, no model calls, Claude CLI 2.1.346). Individual CPU readings:
+1.79/1.79/1.79% vs 0.00/0.20/0.20%; the sampler resolves about 0.20 percentage points in that window.
+
 ## 0.4.8 (2026-12-14): the 0.4.7 release again (Windows test fix)
 
 0.4.7 stayed in draft: the Windows build's test of the path change put a Windows path, backslashes unescaped, into a
