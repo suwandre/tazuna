@@ -889,7 +889,9 @@ mod tests {
         assert!(dir.join("answers.json").exists() && !dir.join("sub/answers.json").exists(), "a write after `cd sub` lands in the project: {w}");
         assert!(w.contains("answers.json is from the project root"), "{w}");
         let abs = dir.join("sub/abs.txt").display().to_string();
-        let a = ask(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{{"name":"write","arguments":{{"path":"{abs}","content":"x"}}}}}}"#)).unwrap();
+        // as JSON: a Windows path's backslashes need escaping (raw, the request did not parse and got no answer)
+        let req = serde_json::json!({"jsonrpc": "2.0", "id": 62, "method": "tools/call", "params": {"name": "write", "arguments": {"path": abs, "content": "x"}}});
+        let a = ask(&mut s, &req.to_string()).unwrap();
         assert!(std::path::Path::new(&abs).exists() && !a.contains("project root"), "an absolute path is used as given, without a note: {a}");
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#).unwrap(),

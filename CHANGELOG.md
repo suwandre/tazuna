@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.8 (2026-12-14): the 0.4.7 release again (Windows test fix)
+
+0.4.7 stayed in draft: the Windows build's test of the path change put a Windows path, backslashes unescaped, into a
+JSON request, which did not parse. The test now builds the request as JSON. This release carries everything in 0.4.7
+below to `tazuna update`; the desktop app 0.4.8 already carries the same core. Nothing else changes: no metric moves.
+
 ## 0.4.7 (2026-12-14): the Claude path is no longer told to test narrowly; lean file tools start at the project root
 
 - **The Claude path no longer tells claude to run only the tests that cover its change.** In the 2026-12-12/13 grid
