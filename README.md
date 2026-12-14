@@ -63,6 +63,16 @@ the four setups measured; on DeepSeek V4.1 Flash its own loop matched pi, OMP, O
 finished the Go fixes in half their time.
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/claude-grid-dark.svg">
+  <img alt="The Claude path against Claude Code 2.1.332 on six merged Go PRs, three runs per side, hidden tests passed of 72, tazuna then Claude Code: Opus high 62 and 65, Opus medium 61 and 63 (0.4.7: 64), Opus low 60 and 61, Sonnet high 60 and 63, Sonnet medium 57 and 56, Sonnet low 51 and 57 (0.4.7: 54.5), Haiku high 58 and 57, Haiku medium 52 and 60 (0.4.7: 53), Haiku low 49 and 57 (0.4.7: 56). tazuna's cost against Claude Code's: -6%, -11%, -16%, -10%, -6%, -5%, +36%, -6%, -8%." src="docs/img/claude-grid-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-qwen-dark.svg">
+  <img alt="DeepSeek V4.1 Flash 1017 at high on Qwen Cloud, minutes for the set: six Go PRs, OpenCode 63.8 (56/72 tests), Freehand 61.2 (57/72), pi 53.3 (59/72), OMP 52.5 (58/72), tazuna 27.8 (56/72); eight exercises, Freehand 64.7 (407/408 checks), OMP 54.7 (408/408), OpenCode 53.6 (401/408), tazuna 43.9 (408/408), pi 42.5 (408/408)." src="docs/img/own-loop-qwen-light.svg">
+</picture>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.svg">
   <img alt="Peak memory, tazuna 0.1.235 on the bench VM: tazuna's UI 10.6 MB against Claude Code's own UI 190 MB (2026-10-08, not measured again); a whole agent run 17 MB on tazuna's own loop, 115-116 MB for pi 1.7.0, 246-250 MB for tazuna on the claude CLI 2.1.332, 302-329 MB for OMP 19.2.1, 508-557 MB for OpenCode 2.4.2" src="docs/img/memory-light.svg">
 </picture>

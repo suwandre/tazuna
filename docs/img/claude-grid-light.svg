@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 478" width="760" height="478" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="claude-grid">
+<text x="16.0" y="26.0" font-size="16" font-weight="600" text-anchor="start" fill="#0b0b0b">The Claude path against Claude Code</text>
+<text x="16.0" y="46.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Six merged Go PRs, three runs per side and setup, hidden tests from the merged fix (2026-12-12/13, on the Mac;</text>
+<text x="16.0" y="62.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Claude Code 2.1.332, tazuna's 0.4.7 path-change build). Hollow: 0.4.7 without the test-scope rule, measured in later</text>
+<text x="16.0" y="78.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">rounds at four setups. Identical rounds move 4-6 tests. On the 8 exercises the two are level (3,654 vs 3,650 of 3,672).</text>
+<rect x="645" y="17" width="10" height="10" rx="2" fill="#898781"/>
+<text x="660.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Claude Code</text>
+<rect x="540" y="18" width="8" height="8" rx="2" fill="none" stroke="#2a78d6" stroke-width="2"/>
+<text x="554.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna 0.4.7</text>
+<rect x="475" y="17" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="490.0" y="26.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna</text>
+<text x="140.0" y="112.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">Go PR hidden tests passed, of 72</text>
+<text x="500.0" y="112.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">tazuna's cost against Claude Code's, %</text>
+<line x1="140" x2="450" y1="430" y2="430" stroke="#c3c2b7" stroke-width="1"/>
+<line x1="196.4" x2="196.4" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="196.4" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">50</text>
+<line x1="266.8" x2="266.8" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="266.8" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">55</text>
+<line x1="337.3" x2="337.3" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="337.3" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">60</text>
+<line x1="407.7" x2="407.7" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="407.7" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">65</text>
+<line x1="500.0" x2="500.0" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="500.0" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">-20</text>
+<line x1="536.7" x2="536.7" y1="124" y2="430" stroke="#c3c2b7" stroke-width="1"/>
+<text x="536.7" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">0</text>
+<line x1="573.3" x2="573.3" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="573.3" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">+20</text>
+<line x1="610.0" x2="610.0" y1="124" y2="430" stroke="#e1e0d9" stroke-width="1"/>
+<text x="610.0" y="446.0" font-size="11" font-weight="400" text-anchor="middle" fill="#6e6d68">+40</text>
+<text x="16.0" y="145.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Opus high</text>
+<line x1="365.5" x2="407.7" y1="141.0" y2="141.0" stroke="#898781" stroke-width="2"/>
+<circle cx="407.7" cy="141.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="365.5" cy="141.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="356.5" y="145.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">62</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="416.7" y="145.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">65</text>
+<line x1="536.7" x2="525.7" y1="141.0" y2="141.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="525.7" cy="141.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="516.7" y="145.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-6%</text>
+<text x="16.0" y="179.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Opus medium</text>
+<line x1="351.4" x2="379.5" y1="175.0" y2="175.0" stroke="#898781" stroke-width="2"/>
+<circle cx="379.5" cy="175.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="351.4" cy="175.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="342.4" y="179.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">61</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="379.5" y="194.0" font-size="11" font-weight="400" text-anchor="middle" fill="#0b0b0b">63</text>
+<circle cx="393.6" cy="175.0" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="393.6" y="164.0" font-size="10" font-weight="600" text-anchor="middle" fill="#0b0b0b">0.4.7: 64</text>
+<line x1="536.7" x2="516.5" y1="175.0" y2="175.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="516.5" cy="175.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="507.5" y="179.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-11%</text>
+<text x="16.0" y="213.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Opus low</text>
+<line x1="337.3" x2="351.4" y1="209.0" y2="209.0" stroke="#898781" stroke-width="2"/>
+<circle cx="351.4" cy="209.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="337.3" cy="209.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="328.3" y="213.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">60</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="360.4" y="213.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">61</text>
+<line x1="536.7" x2="507.3" y1="209.0" y2="209.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="507.3" cy="209.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="498.3" y="213.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-16%</text>
+<text x="16.0" y="247.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Sonnet high</text>
+<line x1="337.3" x2="379.5" y1="243.0" y2="243.0" stroke="#898781" stroke-width="2"/>
+<circle cx="379.5" cy="243.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="337.3" cy="243.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="328.3" y="247.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">60</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="388.5" y="247.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">63</text>
+<line x1="536.7" x2="518.3" y1="243.0" y2="243.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="518.3" cy="243.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="509.3" y="247.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-10%</text>
+<text x="16.0" y="281.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Sonnet medium</text>
+<line x1="280.9" x2="295.0" y1="277.0" y2="277.0" stroke="#898781" stroke-width="2"/>
+<circle cx="280.9" cy="277.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="295.0" cy="277.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="304.0" y="281.0" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">57</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="271.9" y="281.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">56</text>
+<line x1="536.7" x2="525.7" y1="277.0" y2="277.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="525.7" cy="277.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="516.7" y="281.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-6%</text>
+<text x="16.0" y="315.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Sonnet low</text>
+<line x1="210.5" x2="295.0" y1="311.0" y2="311.0" stroke="#898781" stroke-width="2"/>
+<circle cx="295.0" cy="311.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="210.5" cy="311.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="201.5" y="315.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">51</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="304.0" y="315.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">57</text>
+<circle cx="259.8" cy="311.0" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="259.8" y="300.0" font-size="10" font-weight="600" text-anchor="middle" fill="#0b0b0b">0.4.7: 54.5</text>
+<line x1="536.7" x2="527.5" y1="311.0" y2="311.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="527.5" cy="311.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="518.5" y="315.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-5%</text>
+<text x="16.0" y="349.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Haiku high</text>
+<line x1="295.0" x2="309.1" y1="345.0" y2="345.0" stroke="#898781" stroke-width="2"/>
+<circle cx="295.0" cy="345.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="309.1" cy="345.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="318.1" y="349.0" font-size="11" font-weight="600" text-anchor="start" fill="#0b0b0b">58</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="286.0" y="349.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">57</text>
+<line x1="536.7" x2="602.7" y1="345.0" y2="345.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="602.7" cy="345.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="611.7" y="349.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">+36%  ($2.21 vs $1.63)</text>
+<text x="16.0" y="383.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Haiku medium</text>
+<line x1="224.5" x2="337.3" y1="379.0" y2="379.0" stroke="#898781" stroke-width="2"/>
+<circle cx="337.3" cy="379.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="224.5" cy="379.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="215.5" y="383.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">52</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="346.3" y="383.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">60</text>
+<circle cx="238.6" cy="379.0" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="238.6" y="368.0" font-size="10" font-weight="600" text-anchor="middle" fill="#0b0b0b">0.4.7: 53</text>
+<line x1="536.7" x2="525.7" y1="379.0" y2="379.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="525.7" cy="379.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="516.7" y="383.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-6%</text>
+<text x="16.0" y="417.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Haiku low</text>
+<line x1="182.3" x2="295.0" y1="413.0" y2="413.0" stroke="#898781" stroke-width="2"/>
+<circle cx="295.0" cy="413.0" r="5" fill="#898781" stroke="#ffffff" stroke-width="2"/>
+<circle cx="182.3" cy="413.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="173.3" y="417.0" font-size="11" font-weight="600" text-anchor="end" fill="#0b0b0b">49</text>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="304.0" y="417.0" font-size="11" font-weight="400" text-anchor="start" fill="#0b0b0b">57</text>
+<circle cx="280.9" cy="413.0" r="4.5" fill="#ffffff" stroke="#2a78d6" stroke-width="2.5"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="280.9" y="402.0" font-size="10" font-weight="600" text-anchor="middle" fill="#0b0b0b">0.4.7: 56</text>
+<line x1="536.7" x2="522.0" y1="413.0" y2="413.0" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="522.0" cy="413.0" r="5" fill="#2a78d6" stroke="#ffffff" stroke-width="2"/>
+<text stroke="#ffffff" stroke-width="4" paint-order="stroke" x="513.0" y="417.0" font-size="11" font-weight="400" text-anchor="end" fill="#0b0b0b">-8%</text>
+<text x="500.0" y="464.0" font-size="11" font-weight="400" text-anchor="start" fill="#6e6d68">the six PRs at API prices; left of 0 is cheaper</text>
+</svg>

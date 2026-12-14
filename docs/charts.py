@@ -286,7 +286,74 @@ def versions(name):
     return name, y, out
 
 
+def grid(name):
+    # The 2026-12-12/13 grid on the Mac (CHANGELOG, "The Claude grid ..."): six Go PRs x 3 runs per side and setup, hidden
+    # tests passed of 72; cost = sum of task medians at API prices. Hollow: 0.4.7 (no test-scope rule), later rounds
+    # (2026-12-13/14; at Sonnet low the mean of two rounds), where Claude Code re-run the same nights scored 52-57.
+    rows = [("Opus high", 62, 65, None, 7.07, 7.54), ("Opus medium", 61, 63, 64, 5.41, 6.09),
+            ("Opus low", 60, 61, None, 2.66, 3.17), ("Sonnet high", 60, 63, None, 2.57, 2.84),
+            ("Sonnet medium", 57, 56, None, 1.35, 1.43), ("Sonnet low", 51, 57, 54.5, 1.25, 1.32),
+            ("Haiku high", 58, 57, None, 2.21, 1.63), ("Haiku medium", 52, 60, 53, 0.61, 0.65),
+            ("Haiku low", 49, 57, 56, 0.22, 0.24)]
+    sub = ["Six merged Go PRs, three runs per side and setup, hidden tests from the merged fix (2026-12-12/13, on the Mac;",
+           "Claude Code 2.1.332, tazuna's 0.4.7 path-change build). Hollow: 0.4.7 without the test-scope rule, measured in later",
+           "rounds at four setups. Identical rounds move 4-6 tests. On the 8 exercises the two are level (3,654 vs 3,650 of 3,672)."]
+    out = header("The Claude path against Claude Code", sub, [("tazuna", "hi"), ("tazuna 0.4.7", "hi-hollow"), ("Claude Code", "lo")])
+    top = 46 + 16 * len(sub) + 30
+    a0, a1, b0, b1 = 140, 450, 500, W - 150
+    v0, v1, c0, c1 = 46, 68, -20, 40
+    sa = lambda v: a0 + (a1 - a0) * (v - v0) / (v1 - v0)
+    sb = lambda v: b0 + (b1 - b0) * (v - c0) / (c1 - c0)
+    rh = 34
+    bottom = top + rh * len(rows)
+    out.append(text(a0, top - 12, "Go PR hidden tests passed, of 72", 11, "muted"))
+    out.append(text(b0, top - 12, "tazuna's cost against Claude Code's, %", 11, "muted"))
+    out.append(f'<line x1="{a0}" x2="{a1}" y1="{bottom}" y2="{bottom}" stroke="{{axis}}" stroke-width="1"/>')
+    for t in (50, 55, 60, 65):
+        out.append(f'<line x1="{sa(t):.1f}" x2="{sa(t):.1f}" y1="{top}" y2="{bottom}" stroke="{{grid}}" stroke-width="1"/>')
+        out.append(text(sa(t), bottom + 16, f"{t}", 11, "muted", "middle"))
+    for t in (-20, 0, 20, 40):
+        out.append(f'<line x1="{sb(t):.1f}" x2="{sb(t):.1f}" y1="{top}" y2="{bottom}" stroke="{{{"axis" if t == 0 else "grid"}}}" stroke-width="1"/>')
+        out.append(text(sb(t), bottom + 16, f"{t:+d}" if t else "0", 11, "muted", "middle"))
+    for i, (label, tz, cc, new, ctz, ccc) in enumerate(rows):
+        y = top + rh * i + rh / 2
+        out.append(text(16, y + 4, label, 12, "ink2"))
+        out.append(f'<line x1="{sa(min(tz, cc)):.1f}" x2="{sa(max(tz, cc)):.1f}" y1="{y:.1f}" y2="{y:.1f}" stroke="{{lo}}" stroke-width="2"/>')
+        out.append(dot(sa(cc), y, "lo"))
+        out.append(dot(sa(tz), y, "hi"))
+        lo_side, hi_side = ("left", "right")
+        out.append(label_at(sa(tz), y, f"{tz}", lo_side if tz <= cc else hi_side, bold=True))
+        # Claude Code's label goes below where 0.4.7's marker sits just past it
+        cc_side = "below" if new is not None and 0 < new - cc < 2 else (hi_side if tz <= cc else lo_side)
+        out.append(label_at(sa(cc), y, f"{cc}", cc_side))
+        if new is not None:
+            out.append(dot(sa(new), y, "hi", hollow=True))
+            out.append(label_at(sa(new), y, f"0.4.7: {new:g}", "above", bold=True).replace('font-size="11"', 'font-size="10"'))
+        pct = round(100 * (ctz / ccc - 1))
+        out.append(f'<line x1="{sb(0):.1f}" x2="{sb(pct):.1f}" y1="{y:.1f}" y2="{y:.1f}" stroke="{{hi}}" stroke-width="2"/>')
+        out.append(dot(sb(pct), y, "hi"))
+        out.append(label_at(sb(pct), y, f"{pct:+d}%  (${ctz:.2f} vs ${ccc:.2f})" if pct > 0 else f"{pct:+d}%", "right" if pct > 0 else "left"))
+    out.append(text(b0, bottom + 34, "the six PRs at API prices; left of 0 is cheaper", 11, "muted"))
+    return name, bottom + 48, out
+
+
 def charts():
+    yield grid("claude-grid")
+    yield bars(
+        "The own loop against other harnesses, one cheap model",
+        ["DeepSeek V4.1 Flash 1017 at high through Qwen Cloud's Token Plan, every harness through the bench relay in the Mac jail",
+         "(2026-12-12): minutes for the set, sum of task medians, shorter is better; three runs a task. tazuna 0.4.7's path-change",
+         "build, pi 1.7.0, OMP 19.4.0, OpenCode 2.4.3, Freehand 0.1.3. Quality beside each bar: level across all five."],
+        [("tazuna's own loop", "hi"), ("the others", "lo")],
+        [("Six merged Go PRs", [("OpenCode", 63.8, "lo", "63.8 min, 56/72 tests"), ("Freehand", 61.2, "lo", "61.2 min, 57/72 tests"),
+                                ("pi", 53.3, "lo", "53.3 min, 59/72 tests"), ("OMP", 52.5, "lo", "52.5 min, 58/72 tests"),
+                                ("tazuna", 27.8, "hi", "27.8 min, 56/72 tests")]),
+         ("Eight exercises (builds and data analyses)", [("Freehand", 64.7, "lo", "64.7 min, 407/408 checks"),
+                                                         ("OMP", 54.7, "lo", "54.7 min, 408/408 checks"),
+                                                         ("OpenCode", 53.6, "lo", "53.6 min, 401/408 checks"),
+                                                         ("tazuna", 43.9, "hi", "43.9 min, 408/408 checks"),
+                                                         ("pi", 42.5, "lo", "42.5 min, 408/408 checks")])],
+        70, (0, 10, 20, 30, 40, 50, 60, 70), lambda t: f"{t} min", "own-loop-qwen")
     yield effort("harnesses")
     yield versions("versions")
     yield bars(
