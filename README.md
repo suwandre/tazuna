@@ -56,7 +56,11 @@ tools, `/keys` lists every key and command.
 Quality and cost against other harnesses are being measured again. A bench leak (2026-11-28 to 30; the changelog's
 "Bench leak found") let runs read reference fixes, and the clean rounds since show the own loop's standing depends on
 the model it runs. The comparison returns here once the own loop holds up on every model we can test; until then the
-measurements stay in the [changelog](CHANGELOG.md) and the kit in [bench/](bench/README.md).
+measurements stay in the [changelog](CHANGELOG.md) and the kit in [bench/](bench/README.md). The latest rounds
+(2026-12-12 to 14, the changelog's 0.4.7 and the section after it): on the Claude path tazuna cost less than Claude Code
+in 8 of 9 model and effort setups, and 0.4.7 narrowed its gap on the Go fixes to 4 of 288 hidden tests (from 13.5) over
+the four setups measured; on DeepSeek V4.1 Flash its own loop matched pi, OMP, OpenCode and Freehand on quality and
+finished the Go fixes in half their time.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.svg">

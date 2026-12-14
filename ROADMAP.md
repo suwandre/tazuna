@@ -308,9 +308,22 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 | Own-loop self-review (`--self-review` on the own loop, round qs, 12 tasks x 3, 2026-11-30) | no gain on the 10 of 12 tasks no arm read reference material on (CHANGELOG, bench leak 2026-11-30); no fuller numbers recorded | stays off |
 | Own loop: the final check also tests the packages that import a changed one (`TAZUNA_VERIFY_IMPORTERS`, round oa, 12 tasks x 3, 2026-11-30) | judge 6.91 vs 7.03, +73% time (CHANGELOG 0.1.238); no gain on the 4 of 12 tasks clean after the bench leak | more test time for nothing: stays off |
 | t3code as a rival (0.1.7, 2026-11-08, one-line fix, Opus 5.5 medium) | first call 34.7k tokens vs 17.6k for stock `claude -p`, ~725 MB RAM vs 250 MB (its server alone 418 MB idle) | on Claude it runs the `claude` CLI through the Agent SDK with Claude Code's full prompt plus its own Artifact tool (33.7k chars); nothing leaner to borrow. Its idle compaction before the cache expires is parked |
+| Context Mode (mksglu/context-mode 2.2.20: big tool outputs kept in a local store, the agent searches it; Haiku 5.5 low, 2026-12-14) | Go PRs: +28% calls for tazuna and Claude Code alike, tazuna +52% cost, Claude Code +1%, hidden tests 41 vs 46 and 49 vs 52; analyses: +57% calls, +23% cost, quality level | big outputs are 4-11% of what tazuna's Claude runs re-read; it cut reads as small as a 4 KB README and the model searched for the rest (as rtk and the bash cap: less output, more calls) |
+| Own loop without the cover-all rule (`TAZUNA_NO_COVER_ALL`, DeepSeek V4.1 Flash 1017 high on Qwen, 8 tasks-shapes x 3, 2026-12-13) | analyses 22.8 vs 22.9 calls, 141/147 vs 147/147 checks; builds 31.1 vs 36.0 calls (15-68 in either arm), 261/261 both | the gap to pi it was meant to close was mostly noise; the rule stays |
+| A nudge for the own loop's long tail at thinking off (2026-12-13) | not built | a note at off reads as an order to stop (0.1.236); the tail is the model chasing a check it set itself, not a repeated call; at high its calls are level with pi, OMP and OpenCode |
+| Faster final check on the Claude path (2026-12-14) | not built | 1-4% of run time in every grid setup, a second fix round in about 1 run of 40 |
+| The test-scope rule reworded to drop only the hand-off to tazuna's check (`TAZUNA_SCOPE_V2`, branch only, Sonnet 5.5 low, 2026-12-13) | 49/72 hidden, 8 of 18 runs passing all, against 55 and 54 without the rule | the narrow testing itself kept the model from a second code path |
 
 ## Decision log
 
+- 2026-12-14: the Claude path stops telling claude to run only the tests that cover its change (0.4.7; opt back in with
+  TAZUNA_TEST_SCOPE_RULE). The 2026-12-12/13 grid against Claude Code at nine model x effort setups left tazuna level
+  on the exercises and behind on the Go PRs (510 against 539 of 648 hidden tests), every loss a partial fix the model
+  never tested for. Without the rule, over Haiku low and medium, Sonnet low and Opus medium: 227.5 against 218 (Claude
+  Code 231.5) of 288, Sonnet low +22% time. These rounds (CHANGELOG, 2026-12-12 to 14) are the baseline for the next:
+  the Claude path at nine setups, the own loop against pi, OMP, OpenCode and Freehand on DeepSeek V4.1 Flash 1017 at
+  high and off. Context Mode, the own loop's cover-all rule off, a stuck nudge at off and a faster final check were
+  tried or weighed and not kept (table above).
 - 2026-12-11: two modes for picking how a task runs (the user). **Manual**: the user picks model and effort, and tazuna
   runs one fixed, visible harness for it; today the profile still switches silently by repo (lean on a repo without
   CLAUDE.md, AGENTS.md or .claude config, repo profile otherwise), and on the new tasks-shapes set that alone gave 47%

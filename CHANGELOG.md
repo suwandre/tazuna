@@ -16,6 +16,169 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.7 (2026-12-14): the Claude path is no longer told to test narrowly; lean file tools start at the project root
+
+- **The Claude path no longer tells claude to run only the tests that cover its change.** In the 2026-12-12/13 grid
+  (below) every Go PR tazuna lost against Claude Code was a partial fix: a second code path left as it was (caddy's
+  Dispenser, k6's archive and cloud commands, prometheus's String(), terraform's child modules), and the model, told to
+  test narrowly, never ran the tests that would have shown it (`bench/realwork/why_failed.py` rebuilds and grades a run).
+  tazuna's own final check is unchanged (the changed packages' tests), and the narrow-checks rule still goes out where
+  that check cannot cover the repo. `TAZUNA_TEST_SCOPE_RULE=1` brings the rule back.
+- **read, write and edit no longer follow a `cd`.** The lean file tools (the Claude path's lean profile, which tazuna
+  picks in a repo without CLAUDE.md, AGENTS.md or .claude config, and the own loop) resolved a relative path against
+  bash's current directory. Haiku 5.5 low wrote a task's answers.json into `data/obs/` after `cd data/obs`, and into a
+  /tmp scratch folder after working there; each run said it was done and scored 0. A relative path now starts at the
+  project root, as the three tools' descriptions say; after a `cd`, the tool's answer adds where the path went
+  (`[answers.json is from the project root (...), not from bash's directory (...)]`). Absolute paths are unchanged. The
+  own loop's edit permission check (edits mode) resolves a path the same way, so it judges the file the tool writes.
+
+**The test rule, on the six Go PRs** (hidden tests from the merged fixes, 3 runs a task: hidden tests passed of 72, and in
+brackets the runs that passed all of theirs, of 18; one number per round, on the Mac. "Without" ran the path-change build
+with the rule off, at Haiku low this release):
+
+| | with the rule | without | Claude Code 2.1.332 |
+|---|---|---|---|
+| Haiku 5.5 low | 49 (9) | 56 (10) | 57 (12); 54 (10) the night "without" ran |
+| Haiku 5.5 medium | 52 (9); 58 (11) | 53 (9) | 60 (12); 57 (11) |
+| Sonnet 5.5 low | 51 (7); 51 (7); 54 (9) | 55 (10); 54 (9) | 57 (11); 52 (11) |
+| Opus 5.5 medium | 61 (12); 63 (12) | 64 (12) | 63 (12) |
+
+Identical rounds move 4-6 hidden tests, so no row alone settles it; the four together, one mean per setup: 218 with the
+rule, 227.5 without, Claude Code 231.5 (of 288). Time, sums of task medians: Sonnet low +22% (16.4 against 13.4 min),
+Opus medium -8%, Haiku low +13%; cost within 7% except Haiku low, +32% ($0.29 against $0.22). A rewording that kept the
+narrow testing and dropped only the hand-off to tazuna's check scored 49 (8) at Sonnet low: the narrow testing itself
+kept the model from the second path. Switching off the cover-all rule or the explorer as well (Haiku medium, Sonnet
+low, 18 runs each) did no better.
+
+**The path change**, on the 8 tasks-shapes tasks (4 builds from a spec, 4 analyses over data files; hidden checks), against
+0.4.5:
+
+| Claude path, lean profile, Haiku 5.5 low | path change | 0.4.5 |
+|---|---|---|
+| runs | 40 (5 a task) | 40 (3 a task earlier the same day, 2 beside the change) |
+| checks passed | 679/680 | 644/680 |
+| runs that scored 0 | 0 | 3 (climate 2, finance 1) |
+| time, sum of task medians | 13.3 min | 13.9 min |
+| tool uses / cache reads / output | 78 / 2.06M / 185k | 81 / 2.29M / 185k |
+| cost at API prices, sum of task medians | $0.164 | $0.171 |
+
+Own loop, DeepSeek V4.1 Flash 1017 high on Qwen Cloud's Token Plan, 2 runs a task: 265/272 checks against 272/272, 46.8
+against 44.0 minutes, 232 against 210 calls (within the spread of 2 runs: one task took 7 and 19 minutes in the same
+arm). The new note came up in 1 of 16 runs (DeepSeek mostly gives absolute paths); the two runs below full marks never
+met it. On the six Go PRs, against a fresh 0.4.5 arm interleaved:
+
+| | Claude path, lean forced, Haiku 5.5 low, 2 runs | own loop, DeepSeek V4.1 Flash 1017 high, 3 runs |
+|---|---|---|
+| hidden tests, change / 0.4.5 | 34/48 / 35/48 | 59/72 / 58/72 |
+| runs passing all, change / 0.4.5 | 6/12 / 6/12 | 12/18 / 12/18 |
+| time, sum of task medians | 40.3 / 46.0 min | 30.2 / 32.0 min |
+| cost at API prices / calls | $0.191 / $0.192 | 345 / 335 calls |
+
+Level on both paths. The note came up in one Claude run of 12 (prometheus, passed): after `cd promql/parser` the model
+edited `promql/parser/parse.go`, a path from the root that 0.4.5 would have looked for under the subfolder and missed.
+
+**Tier 0** (`bench/tier0.jsonl`): binary 7,851,600 bytes (+16 against 0.4.5), first turn 3,009 input tokens against 2,982
+(the three tool descriptions), startup 6.3 ms, replay 6 ms, UI 7.8 MB, tool server 2.4 MB: level.
+
+## The Claude grid, the own loop on Qwen, and why tazuna lost, 2026-12-12 to 14 (bench only)
+
+The first full cross-harness rounds since November, on the Mac, as the baseline for the next ones: tazuna's path-change
+build (0.4.7 without the test change; `--trust --no-boss`) against Claude Code 2.1.332 at Haiku, Sonnet and Opus 5.5 at
+low, medium and high, and tazuna's own loop against pi 1.7.0, OMP 19.4.0, OpenCode 2.4.3 and Freehand 0.1.3 on DeepSeek
+V4.1 Flash 1017 through Qwen Cloud's Token Plan. 14 tasks: the 8 tasks-shapes exercises (408 checks) and the six Go PRs
+(72 hidden tests), 3 runs a task per side. Time and cost are sums of task medians, cost at API prices.
+
+**Claude path against Claude Code** (`bench/realwork/claude-grid.sh`):
+
+| setup | side | exercise checks | all passed | min | $ | Go PR hidden tests | all passed | suite failed | min | $ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Opus high | tazuna | 408/408 | 24/24 | 25.0 | 5.84 | 62/72 | 12/18 | 6 | 68.2 | 7.07 |
+| | Claude Code | 408/408 | 24/24 | 26.8 | 6.55 | 65/72 | 13/18 | 6 | 61.8 | 7.54 |
+| Opus medium | tazuna | 408/408 | 24/24 | 18.5 | 3.96 | 61/72 | 12/18 | 6 | 50.5 | 5.41 |
+| | Claude Code | 408/408 | 24/24 | 17.0 | 4.77 | 63/72 | 12/18 | 6 | 56.8 | 6.09 |
+| Opus low | tazuna | 408/408 | 24/24 | 8.5 | 2.15 | 60/72 | 12/18 | 6 | 18.2 | 2.66 |
+| | Claude Code | 402/408 | 23/24 | 7.8 | 2.47 | 61/72 | 10/18 | 8 | 26.0 | 3.17 |
+| Sonnet high | tazuna | 408/408 | 24/24 | 14.5 | 2.12 | 60/72 | 11/18 | 7 | 35.1 | 2.57 |
+| | Claude Code | 408/408 | 24/24 | 14.9 | 2.48 | 63/72 | 14/18 | 6 | 34.7 | 2.84 |
+| Sonnet medium | tazuna | 407/408 | 23/24 | 7.9 | 1.26 | 57/72 | 11/18 | 6 | 16.0 | 1.35 |
+| | Claude Code | 405/408 | 23/24 | 7.7 | 1.40 | 56/72 | 11/18 | 6 | 19.2 | 1.43 |
+| Sonnet low | tazuna | 406/408 | 23/24 | 6.2 | 0.98 | 51/72 | 7/18 | 8 | 13.6 | 1.25 |
+| | Claude Code | 407/408 | 23/24 | 6.1 | 1.19 | 57/72 | 11/18 | 6 | 13.7 | 1.32 |
+| Haiku high | tazuna | 407/408 | 23/24 | 29.6 | 0.72 | 58/72 | 8/18 | 10 | 47.7 | 2.21 |
+| | Claude Code | 408/408 | 24/24 | 26.0 | 0.55 | 57/72 | 11/18 | 7 | 56.9 | 1.63 |
+| Haiku medium | tazuna | 396/408 | 22/24 | 18.1 | 0.23 | 52/72 | 9/18 | 9 | 31.5 | 0.61 |
+| | Claude Code | 403/408 | 22/24 | 20.1 | 0.26 | 60/72 | 12/18 | 6 | 39.5 | 0.65 |
+| Haiku low | tazuna | 406/408 | 23/24 | 12.6 | 0.16 | 49/72 | 9/18 | 8 | 22.0 | 0.22 |
+| | Claude Code | 401/408 | 23/24 | 15.1 | 0.21 | 57/72 | 12/18 | 6 | 22.4 | 0.24 |
+
+- The exercises do not separate the two (3,654 against 3,650 of 3,672 checks). On the Go PRs tazuna trailed, 510 against
+  539 of 648, most at Sonnet low and Haiku low and medium: the partial fixes 0.4.7 addresses (above).
+- tazuna cost less in 8 of 9 setups (Haiku high: +31% on the exercises, +36% on the Go PRs).
+- "Suite failed" counts runs where a test of the repo's own suite failed afterwards; hugo's two tasks fail one in every
+  run of both sides, so 6 is the floor.
+- The leak scan flagged one pair: Claude Code at Opus high on terraform (`local`), counted above.
+
+**The own loop against the others**, DeepSeek V4.1 Flash 1017 on Qwen Cloud's Token Plan, all through the bench relay in
+the Mac jail, 6 runs at once (`ownloop-round.sh`):
+
+| at high | exercise checks | all passed | min | calls | Go PR hidden tests | all passed | min | calls |
+|---|---|---|---|---|---|---|---|---|
+| tazuna | 408/408 | 24/24 | 43.9 | 231 | 56/72 | 12/18 | 27.8 | 304 |
+| pi | 408/408 | 24/24 | 42.5 | 184 | 59/72 | 12/18 | 53.3 | 367 |
+| OMP | 408/408 | 24/24 | 54.7 | 211 | 58/72 | 12/18 | 52.5 | 385 |
+| OpenCode | 401/408 | 23/24 | 53.6 | 236 | 56/72 | 11/18 | 63.8 | 471 |
+| Freehand | 407/408 | 23/24 | 64.7 | 258 | 57/72 | 11/18 | 61.2 | 411 |
+
+| at off (thinking off; Freehand refuses it for this model) | exercise checks | all passed | min | calls (median a run) |
+|---|---|---|---|---|
+| tazuna | 357/385 | 16/23 | 20.7 | 34 |
+| pi | 374/408 | 14/24 | 16.8 | 20 |
+| OMP | 311/368 | 10/22 | 34.1 | 24 |
+| OpenCode | 355/384 | 14/23 | 37.5 | 19 |
+
+- At high the five are level on quality. tazuna finishes the Go PRs in half the others' time; pi takes the fewest calls
+  on the exercises.
+- At off tazuna has the most full marks, with a long tail: a run can chase a check it set itself (one analysis spent
+  about 50 calls on a wrong assertion of its own while its answers were right; one TypeScript build took 371 calls, one
+  Python build hit the 45-minute limit). On the Go PRs at off every harness hit the 45-minute limit in most first runs
+  (tazuna finished 0 of 6, pi 2, OpenCode 2, OMP 1); the second and third runs were dropped.
+- Qwen's DeepSeek has three levels in practice: none, high and max (low and medium think as much as high,
+  `bench/effortprobe.py`).
+- The leak scan flagged 8 own-loop Go-PR pairs of this round, counted above: tazuna, pi (hugo-template-return), OMP
+  (terraform), OpenCode (k6, terraform) and Freehand (hugo-section-slug, k6, prometheus). tazuna's is a false hit (the
+  pattern reads Go's shared download folder, `gomod/cache/`, as another task's module cache); OpenCode's terraform pair
+  matched the hidden tests' names and the bench's git history and may be real; the others are not checked yet. Times
+  and calls do not depend on them.
+
+**Follow-ups** (no change kept beyond 0.4.7's):
+
+- *Why the own loop took 25% more calls than pi on the exercises.* Fresh, it took 22.9 calls an analysis run against 31
+  in the round (pi: 23): mostly noise. With the cover-all rule off (`TAZUNA_NO_COVER_ALL`, 8 exercises x 3 runs x 2
+  arms at high, `ownnc-round.sh`): analyses 22.8 against 22.9 calls, 141/147 against 147/147 checks; builds 31.1
+  against 36.0 calls (15 to 68 in either arm), 261/261 both. The rule stays.
+- *A nudge for the long tail at off*: not built. A note at thinking off reads as an order to stop (0.1.236's pass note),
+  and at high tazuna's calls are level with the others.
+- *The final check's time on the Claude path*: 1-4% of run time in every grid setup, and a second fix round in about 1
+  run of 40. Nothing to gain.
+- *Context Mode* (mksglu/context-mode 2.2.20, a Claude Code plugin that keeps big tool outputs in a local store and hands
+  the agent what it searches for; `cm-round.sh`, `an-cm.sh`, Haiku 5.5 low). Its MCP server loads only without
+  `--strict-mcp-config`, so tazuna's arm ran a bench-only build without it:
+
+  | | calls | cost | hidden tests or checks |
+  |---|---|---|---|
+  | Go PRs, tazuna with it against without, 14 runs paired by task and run | +28% | +52% | 41 against 46 of 55 |
+  | Go PRs, Claude Code with it against without, 16 runs | +28% | +1% | 49 against 52 of 68 |
+  | 4 analysis exercises, tazuna, 3 runs each | +57% (13.8 against 8.8) | +23% | 147 against 146 of 147 |
+
+  It cut reads as small as the task's 4 KB README, and the model searched its store for the rest. Big outputs are
+  4-11% of what tazuna's Claude runs re-read (the grid's recordings), so there was little to save. Not adopted.
+- *A warm Go build cache per run*: every Go run now starts from a clone of a cache built once per task base commit
+  (`run.py`, `measure_warm.py`): the first compile of the graded packages 35-53% shorter on hugo and terraform (4-7 s);
+  the CPU load of 6 runs at once came from the tests, not the builds, so Go rounds on the Mac run 4 at once.
+
+Spend: 1,128 Claude-plan runs ($329 at API prices; the guard paused at 95% of the 5-hour window and stopped at 99%, the
+week capped by the user), 311 Qwen-plan runs.
+
 ## 0.4.6 (2026-12-13): a stop says "Stopping…", and its time is recorded
 
 A stop that took 8.7 s looked like clicks that did nothing: the window showed no sign of it. Stop and a held message's
@@ -72,7 +235,8 @@ transcripts: claude's `num_turns` is tool uses + 1, for both harnesses):
 
 - The tasks do not separate the harnesses on quality at Haiku low (both at the ceiling but for a bug); they do on calls,
   time and cost.
-- Lean lost two runs to a misplaced answers.json: its read, write and edit followed bash's `cd` (fixed in 0.4.7: 0 of 40 runs scored 0 against 3 of 40).
+- Lean lost two runs to a misplaced answers.json: its read, write and edit followed bash's `cd` (fixed in 0.4.7: 0 of
+  40 runs scored 0 against 3 of 40).
 - The repo profile matches Claude Code on quality at +18% cost and +20% time: as many tool uses, but Claude Code puts 2-4
   tools in one call where tazuna mostly sends one, and tazuna writes 19% more output. Next: its added rules (cover-all,
   batching) as an A/B.
