@@ -120,7 +120,8 @@ struct Args {
     rtk: bool,
     /// `--batch-calls`: claude told to make independent tool calls in one turn. Under measurement.
     batch_calls: bool,
-    /// Claude told to run only the tests covering its change while working (default; `--no-test-scope` turns it off).
+    /// Where tazuna's check covers the repo, claude gets no rule about its own tests (since 0.4.7; TAZUNA_TEST_SCOPE_RULE
+    /// brings back "run only the tests that cover your change"); `--no-test-scope` sends the narrow-checks rule instead.
     test_scope: bool,
     /// `--lessons`: the repo's review lessons into the instructions. Under measurement.
     lessons: bool,

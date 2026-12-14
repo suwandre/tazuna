@@ -267,6 +267,12 @@ const WORKTREE_RULE: &str = "If worktree isolation refuses work the task needs o
 
 const WRITE_TESTS_RULE: &str = "Add or update tests for the behavior you change, including its edge cases: tazuna's check only runs the tests, it does not write them.";
 
+/// Opt-in since 2026-12-13 (TAZUNA_TEST_SCOPE_RULE): on the Go PRs it made the Claude path stop at partial fixes (a
+/// second code path missed). Sonnet 5.5 low, two rounds: hidden tests 54.5 a round without it against 52.0 with it
+/// (Claude Code 54.5), every hidden test passed in 53% of runs against 43% (Claude Code 61%), +22% time; Opus 5.5
+/// medium: 64/72 against 61-62, same time, -5% cost; Haiku 5.5 low (2026-12-14): 56/72 against Claude Code's 54 the
+/// same night (49 against 57 two days before, with it). Rewording it to drop only the hand-off to the final check
+/// did not help (49/72): the narrow testing itself kept the model from the second path.
 const TEST_SCOPE_RULE: &str = "While working, run only the tests that cover your change (in Go: `go test -run 'TestA|TestB' ./pkg/`), not whole packages or the whole repository: when you finish, tazuna runs the changed packages' tests and sends you any failure.";
 /// Where verify does not cover the repo (JS workspaces since 0.1.120), no rule kept the agent's own checks narrow: on the
 /// suite's Astro change tasks 74% of tazuna's time was its shell commands (a repo-wide `pnpm lint:ai` of 224 s, a biome
@@ -3123,7 +3129,7 @@ impl Live {
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), scoped.then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree]
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree]
                     .into_iter()
                     .flatten()
                     .collect();
