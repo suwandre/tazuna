@@ -1,0 +1,21 @@
+Exactly matches the spec's sample line, output untouched, nothing created.
+
+I built the generator as a standard-library-only Python package.
+
+## What's in place
+
+`sitegen/`:
+- **`__main__.py` / `cli.py`** — `python3 -m sitegen build SRC OUT`; exit 0 on success, 1 on an invalid site (errors one per line on stderr), 2 for bad usage.
+- **`site.py`** — `site.json` loading (trailing slashes stripped), `\r\n`/`\n` line splitting, front matter parsing, and per-post validation (title, real date, tags trimmed/lowercased/deduped/validated, `draft`, `slug`). It collects **every** bad post, and reports shared slugs on the later file naming the earlier one — e.g. `error: content/b.md: slug "hello" is already used by content/a.md`.
+- **`markdown.py`** — the block parser (fences, headings, lists, paragraphs) and the inline pass: code spans and links first, then HTML-escape, then `**`/`*` emphasis (only asterisks from plain text pair up, so emphasis never crosses a code span or link). Also extracts a post's first-paragraph plain text for the feed summary.
+- **`templates.py`** — single-pass `{{ key }}` substitution (inserted values are never re-scanned), with unknown-placeholder detection per template.
+- **`build.py`** — page rendering, tag pages, `feed.xml` (newest 10, `1970-01-01…` when empty), and writing. `OUT` is removed and recreated, `static/` is copied byte-for-byte, and nothing is written when there are errors.
+
+## Verified against the spec
+
+- The example site builds; hello/tour render correctly, `ideas.md` (a draft) is excluded.
+- Same-date posts order by slug A–Z; tags get pages only when a published post uses them; drafts aren't in the home page, tags, or feed.
+- Errors are reported without touching `OUT`, and `OUT` isn't created on failure.
+- Placeholder-in-title text survives (`{{ title }}` stays literal); the feed summary is the plain text of the first paragraph.
+
+Nothing has been committed — `sitegen/` is a new untracked directory ready for review.

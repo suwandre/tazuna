@@ -1,0 +1,18 @@
+Multiple `import` blocks that each target a different instance of the same `for_each` resource are now all honored. `count` resources were affected too, and the new tests cover both.
+
+The tests in `internal/terraform`, `internal/refactoring` and `internal/configs` pass. `internal/command` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum error. It fails the same way with my changes stashed, so it isn't caused by this fix.
+
+**Cause.** `FindImportStatements` in `internal/refactoring/import_statement.go` deduplicated import blocks by config resource, which has no instance key. `t["a"]` and `t["b"]` both mapped to `terraform_data.t`, so the first block won and the rest were silently dropped. That explains why the survivor was the first one declared, and why single-instance resources were unaffected. The dedupe existed so a parent module's import would override a child's import of the same resource, but it applied that rule to the whole resource instead of per instance.
+
+**Fix.**
+- `FindImportStatements` now returns every import block as a slice, with parent modules before children. It no longer dedupes, and `context_plan.go` consumes the slice.
+- The parent-over-child override now happens during expansion in `node_resource_plan.go`. A new `putImportTarget` helper keeps the first block that claims a given resource instance and ignores later ones.
+- Duplicate import blocks within one module are still rejected at config load, as before.
+
+**Tests**, added to `context_plan_import_test.go`:
+- `TestContext2Plan_importMultipleBlocksSameResource` covers separate blocks on a `for_each` resource, on a `count` resource, mixed static and dynamic `for_each` blocks, and blocks inside a module.
+- `TestContext2Plan_importParentOverridesChildPerInstance` checks that a parent import of `module.child.x["first"]` wins for that instance while the child's import of `["second"]` still applies.
+
+All of them failed before the change and pass now.
+
+One thing I left alone: the loop in `expandResourceImports` reassigns `ctx` on each module instance. That looks suspicious but is unrelated to this bug.

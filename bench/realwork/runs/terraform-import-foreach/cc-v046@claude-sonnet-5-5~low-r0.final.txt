@@ -1,0 +1,11 @@
+Fixed: every import block is now honored, so your example plans as `2 to import, 0 to add`. `go test` passes for `internal/terraform` and `internal/refactoring`.
+
+**Cause:** `refactoring.FindImportStatements` in `internal/refactoring/import_statement.go` collected import blocks into a map keyed by the resource's config address (`terraform_data.t`, with no instance key). The second block for `t["b"]` hit the "already have one for this resource" check and was skipped. The check was meant to let a parent module's block override a child module's, but it also dropped sibling blocks in the same module. That matches your observation that the first-declared block wins.
+
+**Fix:** `FindImportStatements` now returns a slice. A parent module's blocks still override a child module's blocks for the same resource. All blocks within a single module are kept. I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`. It uses two separate import blocks for two instances of one `for_each` resource. It fails without the fix (the second instance is planned as Create) and passes with it.
+
+I didn't run the `terraform_data` reproduction from the report. The test covers the same pattern with the mock provider. I also didn't test `count` or module-nested cases beyond the existing suite.
+
+I haven't committed anything.

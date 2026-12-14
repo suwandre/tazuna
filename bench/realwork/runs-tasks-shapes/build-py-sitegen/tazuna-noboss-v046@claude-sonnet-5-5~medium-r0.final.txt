@@ -1,0 +1,10 @@
+I built `sitegen` as the package `sitegen/` at the repo root (standard library only). `python3 -m sitegen build example /tmp/ex2` exits 0 and writes the home page, the two published post pages, the tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft `ideas` post gets no page, and the `ideas` post is the only one using no tag of its own, so no tag page is lost.
+
+I also added two tests in `tests/test_sitegen.py`, and both pass. One builds the example into a non-empty `OUT` and checks the old file is gone and the draft has no page. The other builds a broken site and checks the exact error lines and that `OUT` is not created. I also tried a few inline-markup strings by hand, and a broken site with a bad date, an unknown key and a duplicate slug.
+
+Where the spec was silent, I chose:
+- **Several problems in one post:** each gets its own `error:` line.
+- **Duplicate slugs:** a post with a valid slug claims it even if the post is invalid for another reason. A later file reusing that slug is reported as a duplicate of it.
+- **Missing site files:** a missing `content/` folder or template is an error. A missing `static/` is not.
+- **Unsafe `OUT`:** if `OUT` is the same folder as `SRC`, or contains it, or is inside it, the build refuses with an error and writes nothing.
+- **Nested emphasis:** `***a***` comes out as `<strong><em>a</strong></em>`. That follows the spec's "strong first, then em" rule literally, and the spec doesn't say what should happen here.

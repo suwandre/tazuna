@@ -1,0 +1,12 @@
+The booking service is built in `booking/`, with a `cmd/rooms` entry point on `:8080` using `./data`. `gofmt`, `go vet` and `go test -race ./...` are all clean. I haven't committed anything.
+
+**What's there**
+- `booking/booking.go`: `NewHandler(dataDir) (http.Handler, error)` and all seven endpoints, using the Go 1.22+ `ServeMux` for routing, so unknown paths return 404 and wrong methods return 405.
+- `booking/store.go`: state lives in memory under one mutex and is saved to `state.json` on every change. Each save writes a temp file, syncs it and renames it over the old file. A change is applied to a copy first, so a failed save leaves the state untouched and returns 500.
+- `booking/booking_test.go`: covers the validation rules, the ordering of 404, 400, 422 and 409 checks, half-open overlap, the date filter across midnight, availability (including the fully booked case), id counters that are never reused, persistence across restarts, and 50 concurrent bookings of one slot, where exactly one succeeds.
+
+**Choices the spec left open**
+- A booking's `title` is stored trimmed.
+- A request body with unknown fields is accepted. A body that is not exactly one JSON object is a 400.
+- An `{id}` that is not a positive integer is treated as not found.
+- The unknown-path 404 and 405 responses use the mux's default plain-text body, which the spec allows ("any body").

@@ -1,0 +1,16 @@
+Sections now honour `slug` in their frontmatter, and the slug replaces the section's directory name in the output path of the section and everything under it. Multilingual sites get the localized URLs from the issue: `help/` with `es` slug `ayuda` gives `es/ayuda/` and `es/ayuda/como-frobear/`. Taxonomy and term pages work the same way.
+
+The change is in two places:
+
+- **`hugolib/page__paths.go`**: a new `slugDir` helper walks the directory's segments and swaps in the slug of any section it passes through. It leaves the content tree keyed by source path, so only output paths change.
+- **`resources/page/page_paths.go`**: `TargetPathDescriptor` gets a `TargetDir` field. It replaces the raw `Path.ContainerDir()` and `Section.Base()` lookups when building the output path.
+
+Tests are in `hugolib/slug_test.go`:
+- `TestSlugSectionLocalizesDescendantURLs` covers the issue example, a page under a plain non-section directory, and the negative cases (no `es/help/`).
+- `TestSlugTaxonomyAndTermLocalizeURLs` covers a taxonomy slug and its term pages.
+
+Both pass. `go vet` and `gofmt` are clean on the changed files.
+
+The `hugolib` package has four failing tests: `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery` and `TestModulePrivateRepo`. They fail because the sandbox returns 403 for GitHub module downloads, not because of this change. I didn't run them on the unmodified tree to confirm. `resources/page` passes.
+
+I did not run `./check.sh`, which is the repo's full lint pass. I also didn't update the Hugo docs, which live outside this repo.

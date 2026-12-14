@@ -1,0 +1,18 @@
+I replaced the parse-time `return` transform with a sentinel error, so `return` now works anywhere in both partials and regular templates. The new `TestReturnEarlyInPartialAndTemplate` passes, along with the existing `return` tests.
+
+**How it works now**
+- `return` is a real template func (`returnValue` in `tpl/partials`). It returns `&tplimpl.ReturnErr{Value: ...}`, which stops execution at that point.
+- `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` handles the sentinel. For partials it passes the error up so `doInclude` can use its value as the result. For regular templates it stops rendering quietly.
+- Removed: the `partialReturnWrapper` template rewriting, `collectReturnNode`, `contextWrapper`, and `ParseInfo.HasReturn`.
+- One small transform stays: `return a b c` is rewritten to `return (a b c)`, so existing partials like `{{ return add . 42 }}` keep working.
+
+**Behavior changes**
+- `return` can appear multiple times and inside `if`/`with` blocks. The docs in `docs/content/en/functions/go-template/return.md` are updated to match.
+- For a regular template, `return` stops the template and its output so far is kept.
+- `return` in a template called through `{{ template }}` aborts the caller as well. Handling that cleanly would need a patch to `walkTemplate` in the Go fork, which I didn't make to keep the fork diff small.
+- In `TestPartialReturnPanicIssue13600`, the error is now the `delimit` error, since arguments are evaluated before `return` runs. I updated that expectation.
+
+**Verification**
+- `go vet` and `gofmt` are clean on the touched packages.
+- `go test ./tpl/... ./hugolib/` passes except for `TestVimeoShortcode` and the git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`). These fail on network access (no network in this sandbox; the git-module ones get a 403 from GitHub), not on this change.
+- `./check.sh` could not finish because staticcheck can't be installed offline.

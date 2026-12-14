@@ -1,0 +1,9 @@
+Every `import` block is now honored for a `for_each` resource, so your two-block example should plan as `2 to import, 0 to add`. The new test and the existing tests in `internal/terraform` and `internal/refactoring` pass. I haven't run `terraform plan` on your configuration.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`, with no instance key). Blocks targeting `t["a"]` and `t["b"]` share that key, so the check meant to let a parent module's block override a child's also dropped the second block in the same module. That is why the first one declared won.
+
+**Fix:** `FindImportStatements` now returns a slice instead of a map. A block is skipped only when a different, parent module already targets the same resource. Several blocks in the same module are all kept. I updated its one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** `TestContext2Plan_importForEachMultipleBlocks` in `context_plan_import_test.go` plans a `for_each` resource with two import blocks. It checks that both instances get their own import ID.
+
+I didn't test `count`, but it goes through the same code path, so I'd expect it to be fixed too.

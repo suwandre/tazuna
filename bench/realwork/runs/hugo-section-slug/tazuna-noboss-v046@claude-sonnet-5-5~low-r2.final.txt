@@ -1,0 +1,7 @@
+`slug` in a section's front matter now changes the URL of that section and of every page below it. I tested your example and it produces the paths you listed.
+
+- **Tests:** The new test, `TestSectionSlug` in `hugolib/page_slug_section_test.go`, passes. It uses the `help/` layout from your issue in English and Spanish. It also checks that an `es` section page without a slug (`other/`) is placed under `es/ayuda/`.
+- **Other failures:** In `hugolib`, four tests fail: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. The one I read the error for needs to download a Go module and was blocked by the network (403). I didn't read the errors for the other three or run them without my change, but their names suggest the same cause. I didn't run `./check.sh`.
+- **How it works:** `sectionPathWithSlugs` in `hugolib/page__paths.go` builds the section path from each ancestor's slug, or its directory name if it has none. `CreateTargetPaths` in `resources/page/page_paths.go` uses that path through a new `SectionPath` field. It stays empty when no slug is involved, so existing sites are unaffected.
+- **Not tested:** Section pages with a slug go through the same code path, and I wrote that path to handle taxonomy and term pages too. I only tested sections and regular pages.
+- **Permalinks:** If a section has a `[permalinks]` pattern configured, the pattern still decides the URL.

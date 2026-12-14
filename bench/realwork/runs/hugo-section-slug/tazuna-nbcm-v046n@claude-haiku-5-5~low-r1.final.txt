@@ -1,0 +1,14 @@
+Section, taxonomy and term pages now honor `slug`. A slug on a section rewrites that section's directory in the URL of the section and of every descendant page, per language. The new tests pass, and the `hugolib` suite has no failures beyond four git-module tests that also fail on the untouched repo (they need network access to GitHub).
+
+**The change** is in `hugolib/page__paths.go`. Two helpers, `withSectionSlugs` and `sectionPathWithSlugs`, rewrite the content path used for target paths. Only the output path changes, so content lookups are unaffected.
+
+Two choices you may want to review:
+- The ancestor walk uses `Parent()`, which skips implicit sections (sections with no `_index` file). I kept the segments between a section and its parent as they are, so a slugged section below an implicit one (e.g. `a/b/c` with only `c` slugged) keeps `b`.
+- Taxonomy and term pages take the same path as sections, because they are branch nodes too. `content/tags/_index.md` with a slug changes the taxonomy URL, and `content/tags/foo/_index.md` with a slug changes the term URL.
+
+**Tests** are in the new `hugolib/section_slug_test.go`, all using `hugolib.Test`:
+- `TestSectionSlugMultilingual`: the example from the issue, giving `es/ayuda/como-frobear/`.
+- `TestSectionSlugNested`: nested sections, including one with an implicit middle section.
+- `TestSectionSlugTaxonomyAndTerm`: a slugged taxonomy page and term page.
+
+I ran `go test ./hugolib/...` and `./resources/page/...` and checked the existing section and taxonomy tests, which needed the implicit-section fix. `gofmt`, `go vet` and `golangci-lint` report nothing for the files I changed. I did not run `./check.sh` in full, and nothing is committed.

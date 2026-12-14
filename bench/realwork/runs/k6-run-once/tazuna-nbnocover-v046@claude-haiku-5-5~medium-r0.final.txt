@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 archive`, `k6 cloud`, and `k6 cloud run`. It runs one iteration in one VU and keeps each scenario's `exec`, `env`, `tags`, and `options` (browser options). The changes are not committed.
+
+I checked the behaviour end to end with a built binary:
+- **Single scenario:** runs once in 1 VU with `exec` and `env` preserved.
+- **No scenarios:** runs `default()` once in 1 VU.
+- **Multiple scenarios:** fails with "--once can run a single scenario only".
+- **With `--iterations`:** fails with "--once cannot be combined with --iterations".
+- **`k6 archive --once`:** the archive contains a `shared-iterations` 1/1 scenario.
+
+**Where the change lives**
+- `lib/executor/once.go`: `DeriveOnceScenarios` rewrites the scenario as `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags`, and `options`, and drops `startTime`, `gracefulStop`, and other executor-specific fields.
+- `internal/cmd/options.go`: registers the `--once` flag. It is a CLI flag only, not a config-file or env option.
+- `internal/cmd/config.go`: `applyOnce` runs the existing shortcut derivation, then the transform, and clears the top-level `vus`, `iterations`, `duration`, and `stages`. `isOnceRequested` rejects conflicts.
+- `internal/cmd/test_load.go`: applies `--once` to the consolidated config, not just the derived one. `archive` and `cloud` build their runner options from the consolidated config, so the flag would otherwise be lost there.
+
+**Decisions to confirm**
+- `--once` also rejects `--vus`, `--duration`, and `--stage`, not just `--iterations`. The spec only named `--iterations`, but these flags define the execution that `--once` replaces, so I treated them the same way.
+- The conflict check reads CLI flags only. A script's own `options.iterations` is discarded silently, as the spec describes.
+- `--once` is registered in the shared option flag set, so `k6 cloud upload --once` also accepts it.
+
+**Tests**
+- New unit tests in `lib/executor/once_test.go` and `internal/cmd/once_test.go` pass.
+- `go test ./lib/executor/` passes in full.
+- `go test ./internal/cmd/` has one failure, `TestStdLogOutputIsSet`. It also fails on a clean checkout of `HEAD`, so it predates this change and is unrelated.
+- I did not run the linter (`make lint`).

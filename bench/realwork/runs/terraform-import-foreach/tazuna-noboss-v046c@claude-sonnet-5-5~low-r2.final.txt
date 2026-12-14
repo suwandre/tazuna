@@ -1,0 +1,13 @@
+Fixed: every import block is now kept, so both `terraform_data.t["a"]` and `["b"]` import instead of only the first.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource address (`terraform_data.t`). Blocks for different instances of the same `for_each` resource share that key, so the second block was dropped silently. This only affected resources with more than one import block, which is why single-instance imports worked.
+
+**Fix:** In `internal/refactoring/import_statement.go` the function now returns a slice of `ImportStatement` values. A block from a parent module still overrides a child module's blocks for the same resource, as before. Several blocks in the same module are all kept. I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Tests:**
+- I added `TestFindImportStatements_multipleInstances` with a fixture holding your two import blocks. It passes with the fix and doesn't compile against the old map return type.
+- `go test ./internal/refactoring ./internal/terraform` passes.
+- I did not run your `terraform plan` reproduction itself, and I added no plan-level test.
+- `internal/command` has failures in `TestInit_providerLockFileReadonly`. They fail the same way with my changes stashed, so they predate this change.
+
+**Possible follow-up:** `concreteResource` in `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. I didn't change it. Now that all blocks reach that node, a later instance may get the first block's config (used for the provider reference and error messages). That deserves a look.

@@ -1,0 +1,16 @@
+Implemented the fix so that quoted braces (`"{"`, `"}"`, `` `{` ``, and heredocs containing braces) are treated as ordinary token text instead of block delimiters.
+
+Changes:
+- `caddyconfig/caddyfile/parse.go`
+  - Ignore quoted braces in server-block address detection, directive/block nesting, snippet/named-route token collection, import snippet detection, and open/close brace assertions.
+- `caddyconfig/caddyfile/dispenser.go`
+  - Ignore quoted braces in `NextArg`, `NextBlock`, and `ArgErr`, so quoted braces don’t change nesting or get mistaken for block opens.
+- Tests added:
+  - `TestDispenser_QuotedBraces` covering `NextArg`/`NextBlock` with quoted braces.
+  - Parser table cases for `respond "{"`, `respond "}"`, backticks, mixed literal text, heredocs, snippets/imports, and multiple blocks.
+
+The reported Caddyfile now parses correctly with the closing server block brace handled properly.
+
+Validation:
+- `go test -count=1 ./caddyconfig/...` passes.
+- `go test ./...` passes except pre-existing `caddytest/integration` failures (proxy-protocol/SNI tests), which I confirmed also fail on the unmodified base.

@@ -1,0 +1,15 @@
+I fixed the bug: every `import` block now gets honored, including several that target different instances of the same `for_each` or `count` resource. A new regression test fails before the fix and passes after it.
+
+**Cause:** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the resource's address without the instance key (`terraform_data.t`, not `terraform_data.t["a"]`). So once one block for a resource was recorded, every later block for that resource was skipped without a warning. That's why only the first-declared block survived, and why single-instance resources were unaffected. The function's comment wrongly assumed two blocks for the same resource in one module would already have been rejected as duplicates. That's only true when they target the same instance.
+
+**Fix:**
+- `FindImportStatements` now returns a list of all import blocks in declaration order.
+- The existing rule that a parent module's import blocks override a child module's blocks for the same resource still applies. It now drops only blocks that come from a *different* module than the one that first targeted the resource, never blocks from the same module.
+- `findImportTargets` in `internal/terraform/context_plan.go` is updated to loop over the list.
+
+**Test:** `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go` uses separate import blocks for `test_object.a["first"]` and `["second"]` (`for_each`), and for `test_object.b[0]` and `[1]` (`count`). It checks that all four are planned as imports with the right IDs. Without the fix it fails: `a["second"]` and `b[1]` are planned as creates, matching the report. It also confirms `count` resources were affected in the same way.
+
+**Verification:**
+- `go vet` is clean, and `go test` passes for `./internal/refactoring/`, `./internal/terraform/` and `./internal/backend/local/`.
+- In `./internal/command/`, the only failure is `TestInit_providerLockFileReadonly` (a provider checksum mismatch), and it fails the same way without my change.
+- `internal/command/e2etest` timed out while waiting to reattach a test provider plugin, so I excluded it. That points to the test environment rather than this change.

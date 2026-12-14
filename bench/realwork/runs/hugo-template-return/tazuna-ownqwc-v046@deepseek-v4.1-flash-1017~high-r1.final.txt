@@ -1,0 +1,9 @@
+Implemented.
+
+- Added a `ReturnErr` sentinel in the template executor; `return` now stops execution immediately and optionally carries a value.
+- Partials now capture that value directly instead of using the old AST rewrite/`contextWrapper` machinery.
+- `return` works in any template, including early returns inside conditionals and loops; multiple returns are supported.
+- Removed the return-specific template transformations and `ParseInfo.HasReturn`.
+- Updated the `return` documentation and added integration tests for early returns in regular templates and partials.
+
+Verified with `go vet` and `go test` on the relevant packages. Full suites also hit unrelated network-dependent failures (Vimeo remote data and Git module downloads).

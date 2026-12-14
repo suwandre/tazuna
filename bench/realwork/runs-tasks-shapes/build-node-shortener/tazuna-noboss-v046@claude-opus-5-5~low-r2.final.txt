@@ -1,0 +1,20 @@
+I built the URL shortener in `server.mjs` using only Node's standard library, plus a test suite in `test/server.test.mjs`. All 4 tests pass with `npm test`. I also started it from the command line, loaded the home page with curl, and confirmed that importing the file starts nothing.
+
+**How it works**
+- **Saving:** every change (new link, click, delete) is written to `dataDir/links.json` before the response goes out. The file is written in full to a temporary file and then renamed into place, so a crash can't leave it half-written.
+- **Concurrent requests:** the parts that change data run as one uninterrupted step, so clicks arriving at the same moment are all counted and the file stays intact.
+- **Codes:** the server remembers every code ever used, including deleted ones, so no code is ever reused, even after a restart.
+- **Generated codes:** 7 characters picked at random with `node:crypto`, evenly spread across the 62 allowed characters.
+- **Delete tokens:** 32 random characters, shown once at creation. Only a hash of the token is saved, and the check takes the same time whether the guess is close or not, so timing reveals nothing.
+- **Expiry dates:** checked strictly. A date with no time, a time with no time zone, or a day that doesn't exist (like February 30) is rejected. Dates are stored in UTC.
+- **Creation checks** run in the spec's order: rate limit (429, with `Retry-After`), content type (415), body over 8 KiB (413), invalid input (400), alias taken (409). The form and the API share this logic; on an error the form page comes back with the message and the submitted values filled in and escaped.
+- **Redirects:** non-ASCII characters in the destination are percent-encoded in `Location`.
+- **Wrong method on a known path:** 405 with an `Allow` header. Unknown paths get a JSON 404 under `/api/` and an HTML 404 page elsewhere.
+
+**What the tests cover:** the full create → redirect → stats → lookup → delete flow, including 20 clicks at once and a restart on the same folder; validation errors and the 415, 413, 405 and 410 responses; case-sensitive codes; HTML escaping on the form page; and the rate limit with its `Retry-After` value.
+
+**Choices the spec left open**
+- The rate limit counts clients by the connection's IP address and ignores `X-Forwarded-For`. Behind a reverse proxy, every request would share the proxy's address, so all users would share one limit.
+- Clients that never send a `Host` header and have no `--base-url` get `http://localhost` in their short URLs.
+
+I also added `"test": "node --test test/"` to `package.json`. Nothing has been committed.

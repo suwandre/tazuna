@@ -1,0 +1,187 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..264cf0f 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -4,6 +4,7 @@
+ package refactoring
+ 
+ import (
++	"github.com/hashicorp/hcl/v2"
+ 	"github.com/hashicorp/terraform/internal/addrs"
+ 	"github.com/hashicorp/terraform/internal/configs"
+ )
+@@ -21,12 +22,17 @@ type ImportStatement struct {
+ //
+ // An "import" block in a parent module overrides an import block in a child
+ // module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
++//
++// The deduplication is keyed on the full To address including any statically
++// known instance key, so that separate import blocks targeting different
++// instances of the same resource (for example, t["a"] and t["b"] of a for_each
++// resource) are all returned.
++func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.AbsResourceInstance, ImportStatement] {
++	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.AbsResourceInstance, ImportStatement]())
+ 	return imports
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.AbsResourceInstance, ImportStatement]) addrs.Map[addrs.AbsResourceInstance, ImportStatement] {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,19 +42,17 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
++		// If we already have an import statement for this import target, it
+ 		// must have come from a parent module, because duplicate import
+ 		// blocks in the same module result in an error.
+ 		// The import block in the parent module overrides the block in the
+ 		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
+-			}
++		key := importTargetKey(toAddr, mi)
++		if _, ok := into.GetOk(key); ok {
++			continue
+ 		}
+ 
+-		into.Put(toAddr, ImportStatement{
++		into.Put(key, ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+@@ -61,3 +65,19 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 
+ 	return into
+ }
++
++// importTargetKey returns the identity used to deduplicate import blocks. It
++// is the statically-known instance address of the import target when one can
++// be determined, and the resource-level address (NoKey) otherwise, such as
++// when the instance key is derived from a for_each value.
++func importTargetKey(toAddr addrs.ConfigResource, mi *configs.Import) addrs.AbsResourceInstance {
++	key := addrs.InstanceKey(addrs.NoKey)
++	if mi.To != nil {
++		if trav, diags := hcl.AbsTraversalForExpr(mi.To); !diags.HasErrors() {
++			if inst, diags := addrs.ParseAbsResourceInstance(trav); !diags.HasErrors() {
++				key = inst.Resource.Key
++			}
++		}
++	}
++	return toAddr.Absolute(toAddr.Module.UnkeyedInstanceShim()).Instance(key)
++}
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..3531097
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,42 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring_test
++
++import (
++	"testing"
++
++	"github.com/google/go-cmp/cmp"
++
++	"github.com/hashicorp/terraform/internal/refactoring"
++)
++
++func TestFindImportStatements(t *testing.T) {
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/import-statements")
++
++	// Key each returned import statement by the full address of the import
++	// target instance, and record the ID of the import block that was kept.
++	got := make(map[string]string)
++	for _, el := range refactoring.FindImportStatements(rootCfg).Elements() {
++		idVal, diags := el.Value.Import.ID.Value(nil)
++		if diags.HasErrors() {
++			t.Fatalf("failed to evaluate import id: %s", diags.Error())
++		}
++		got[el.Key.String()] = idVal.AsString()
++	}
++
++	want := map[string]string{
++		// Separate instances of the same for_each resource are all kept.
++		`test_resource.foo["a"]`: "foo-a",
++		`test_resource.foo["b"]`: "foo-b",
++		// Single-instance resources are unaffected.
++		`test_resource.single`: "single",
++		// The root block overrides the child block for the same instance.
++		`module.child.test_resource.baz["x"]`: "parent-baz-x",
++		// A child block for a different instance is kept.
++		`module.child.test_resource.baz["y"]`: "child-baz-y",
++	}
++	if diff := cmp.Diff(want, got); diff != "" {
++		t.Fatalf("wrong import statements (-want +got):\n%s", diff)
++	}
++}
+diff --git a/internal/refactoring/testdata/import-statements/child/main.tf b/internal/refactoring/testdata/import-statements/child/main.tf
+new file mode 100644
+index 0000000..9dbfdde
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/child/main.tf
+@@ -0,0 +1,13 @@
++resource "test_resource" "baz" {
++  for_each = { x = "x", y = "y" }
++}
++
++import {
++  to = test_resource.baz["x"]
++  id = "child-baz-x"
++}
++
++import {
++  to = test_resource.baz["y"]
++  id = "child-baz-y"
++}
+diff --git a/internal/refactoring/testdata/import-statements/main.tf b/internal/refactoring/testdata/import-statements/main.tf
+new file mode 100644
+index 0000000..6b9f871
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/main.tf
+@@ -0,0 +1,36 @@
++# Two import blocks targeting different instances of the same for_each
++# resource. Both must be returned; they must not collapse into one entry.
++resource "test_resource" "foo" {
++  for_each = { a = "a", b = "b" }
++}
++
++import {
++  to = test_resource.foo["a"]
++  id = "foo-a"
++}
++
++import {
++  to = test_resource.foo["b"]
++  id = "foo-b"
++}
++
++resource "test_resource" "single" {}
++
++import {
++  to = test_resource.single
++  id = "single"
++}
++
++# Overrides the import block of the same instance declared in the child module.
++resource "test_resource" "baz" {
++  for_each = { x = "x" }
++}
++
++import {
++  to = module.child.test_resource.baz["x"]
++  id = "parent-baz-x"
++}
++
++module "child" {
++  source = "./child"
++}

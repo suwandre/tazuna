@@ -1,0 +1,16 @@
+Only the first import block per `for_each` resource was honored because of a keying bug in `FindImportStatements`. It keyed import statements by the resource block address, so every block targeting `test_object.a[...]` collided on one key and the duplicate check kept just the first. Other instances were silently dropped and planned as creates.
+
+**Changes**
+
+- **`internal/refactoring/import_statement.go`**: the map value is now `[]ImportStatement`, so all import blocks for a resource are kept. A block from a different module still defers to the existing entry, which keeps the existing parent-module override behavior.
+- **`internal/terraform/context_plan.go`**: `findImportTargets` emits one `ImportTarget` per statement.
+- **`internal/terraform/node_resource_plan.go`**: `knownImports` now stores the `importTarget` struct (ID plus the import block that declared it). Previously every instance got `n.importTargets[0].Config`, so the wrong block's config could be attached to an instance.
+- **`internal/terraform/context_plan_import_test.go`**: new `TestContext2Plan_importMultipleForEachInstances`, which declares two static import blocks for different instances of one `for_each` resource and checks each gets its own ID. It failed before the fix.
+
+**Verification**
+
+- `go test ./internal/terraform/ ./internal/refactoring/ -count=1`: both pass.
+- `go test ./internal/command/ -run Import`: passes.
+- `go build ./...`, `go vet`, and `gofmt -l` are clean on the changed packages.
+
+I did not rerun the issue's `terraform_data` reproduction end to end. The new test covers the same path.

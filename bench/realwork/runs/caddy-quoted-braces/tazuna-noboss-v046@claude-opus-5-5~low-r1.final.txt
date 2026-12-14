@@ -1,0 +1,20 @@
+The Caddyfile from the issue (`respond "{"`) now parses. Quoted `{` and `}` are read as ordinary text, and only unquoted ones open or close blocks.
+
+**What changed:**
+- **`caddyconfig/caddyfile/dispenser.go`:** I added two helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`, that only match unquoted braces. `NextArg`, `NextBlock` and `ArgErr` now use them.
+- **`caddyconfig/caddyfile/parse.go`:** Every place that decides where a block starts or ends now uses the same check:
+  - reading site addresses,
+  - finding the end of a server block,
+  - reading a directive's arguments,
+  - the open/close brace checks,
+  - collecting a block's tokens,
+  - tracking nesting when a snippet is imported.
+
+**Tests:**
+- I added `TestParseQuotedCurlyBraces` and `TestDispenserQuotedCurlyBraces` in `parse_test.go`. They cover `"{"`, `"}"`, backtick-quoted `` `{` ``, and a quoted `}` inside a nested `handle` block, and check that a quoted `{` can't open a block.
+- The `caddyfile` and `httpcaddyfile` package tests pass.
+- In `caddytest/integration`, the tests that use the Caddyfile pass. The full integration package fails on the ProxyProtocol and Unix-socket tests, but those fail the same way without my change, so they're a local-environment issue.
+
+**Behaviour you might trip over:** an extra unquoted `}` at the top level is still accepted, as it was before this change. I wrote a test expecting an error for it, but that leniency isn't part of this fix, so I dropped the test.
+
+Per the project's AI contribution rules, if you open a PR from this you'll need to disclose that it was written with Claude Opus 5.5, and be ready to explain each line yourself.

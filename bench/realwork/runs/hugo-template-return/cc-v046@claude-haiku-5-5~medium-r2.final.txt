@@ -1,0 +1,32 @@
+`return` now works as an early exit anywhere in a template, and the sentinel-error approach was feasible without touching the forked `text/template` at all.
+
+**How it works**
+
+- `return` is a real function that returns a sentinel `tpl.ReturnErr{Value}` as an error. Text/template already stops execution on a function error, so no fork change was needed.
+- A partial catches the sentinel and uses its value as the result. Partials with no `return` reached still return their rendered output.
+- Top-level renders (`ExecuteWithContext`) treat the sentinel as a normal finish, so `return` also ends regular page templates early.
+- Removed the old machinery: the parse-time rewrite that moved `return` to the end, the `contextWrapper` and its `Set`, `returnNode`, and `ParseInfo.HasReturn`.
+- One compatibility shim: `return a b c` is rewritten at parse time to `return (a b c)`. Without it, the documented `{{ return math.ModBool . 2 }}` form breaks, and the existing `TestPartialWithReturn` caught that.
+
+**Behavior changes**
+
+- Conditional and loop returns now behave as written. Previously the `return` ran at the end regardless of position.
+- `return` in a regular template ends rendering there with no error.
+- `return` inside a nested `{{ template }}` exits the enclosing partial or page, not just the sub-template.
+- `return` with no value still yields an empty `template.HTML`.
+- I made the namespace method unexported, so `partials.Return` is not exposed to templates. Only the `return` alias is registered.
+- I changed one existing assertion in `TestReturnPanicIssue13600`. The error is now `can't iterate over ...` rather than the old `string` arity message, because the argument is evaluated first. It still checks for an error without a panic.
+
+**Tests**
+
+- Added partials tests for early exit in conditionals and loops, early exit in a regular page, a no-value return, and a partial that returns nothing.
+- `go test` passes for `tpl/partials`, `tpl/templates`, `tpl/collections`, `tpl`, `hugolib` (apart from the environmental failures below), `resources`, and `markup`.
+- Pre-existing failures on a clean `HEAD` worktree, unrelated to this change: `TestVimeoShortcode`, four git-module tests in `hugolib`, and `TestGetRemoteHead` / `TestGetRemoteResponseHeaders`. The last three groups need network or git access. I ran `TestVimeoShortcode` at baseline; the git-module and remote-head tests I confirmed on the clean worktree.
+- I did not run the full `./check.sh`. `staticcheck` isn't installed here. `golangci-lint` shows no issues in the lines I changed.
+
+**Docs**
+
+- Rewrote `functions/go-template/return.md` for the new semantics.
+- Removed the "only one `return`, at the end" rule from `Include.md` and `IncludeCached.md`.
+
+Not covered: I didn't write a specific test for `return` inside `with partial` decorator bodies. The existing decorator tests pass, but that combination is an edge case to check if you rely on it.

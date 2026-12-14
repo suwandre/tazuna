@@ -1,0 +1,3 @@
+The watch on the background test run expired, and I don't need to re-arm it. That run finished earlier and I already read its results. The `hugolib` failures are the four network-dependent tests, and `resources/page` passes.
+
+Nothing else is pending. The changes are in the working tree (uncommitted), and the summary above is the state of the work. Tell me if you want me to commit them or chase the four network tests.

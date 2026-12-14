@@ -1,0 +1,205 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..c42b704
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,19 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {
++    "marketing": 4138147.3,
++    "rnd": 6072650.41,
++    "g_and_a": 4317033.21
++  },
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.4,
++  "top_customers": [
++    "C-5283",
++    "C-6732",
++    "C-1478"
++  ],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/calculate.py b/calculate.py
+new file mode 100644
+index 0000000..1a206cc
+--- /dev/null
++++ b/calculate.py
+@@ -0,0 +1,173 @@
++#!/usr/bin/env python3
++"""Consolidate FY2025 subsidiary ledgers into USD (see README.md)."""
++import csv
++import json
++from collections import defaultdict
++from datetime import date
++
++BASE = "data/"
++
++# --- chart of accounts -------------------------------------------------------
++accounts = {}
++with open(BASE + "accounts.csv", newline="") as fh:
++    for row in csv.DictReader(fh):
++        accounts[row["account"].strip()] = {
++            "type": row["type"].strip(),
++            "category": row["category"].strip(),
++        }
++
++# --- monthly FX rates (USD per one unit) ------------------------------------
++fx = {}
++with open(BASE + "fx_monthly.csv", newline="") as fh:
++    for row in csv.DictReader(fh):
++        fx[(row["month"].strip(), row["currency"].strip())] = float(row["usd_per_unit"])
++
++# --- subsidiaries ------------------------------------------------------------
++subs = []
++with open(BASE + "subsidiaries.csv", newline="") as fh:
++    for row in csv.DictReader(fh):
++        subs.append((row["code"].strip(), row["currency"].strip(), row["export_file"].strip()))
++subsidiary_codes = {code for code, _, _ in subs}
++
++
++def parse_date(text):
++    text = text.strip()
++    if "/" in text:  # US01: MM/DD/YYYY
++        month, day, year = text.split("/")
++    elif "." in text:  # DE01: DD.MM.YYYY
++        day, month, year = text.split(".")
++    else:  # JP01: YYYY-MM-DD
++        year, month, day = text.split("-")
++    return date(int(year), int(month), int(day))
++
++
++def parse_amount(text, code):
++    text = text.strip()
++    if code == "DE01":  # 1.234,56
++        text = text.replace(".", "").replace(",", ".")
++    return float(text)
++
++
++# --- ledger exports ----------------------------------------------------------
++# Each entry is one entry id, however often a row repeats in the export.
++entries = {}
++for code, currency, filename in subs:
++    with open(BASE + filename, newline="", encoding="utf-8-sig") as fh:
++        if code == "DE01":
++            reader = csv.DictReader(fh, delimiter=";")
++            id_col, date_col, acct_col, amt_col, cp_col, rev_col = (
++                "Buchungs-ID", "Datum", "Konto", "Betrag", "Gegenpartei", "Storno-von",
++            )
++        elif code == "US01":
++            reader = csv.DictReader(fh)
++            id_col, date_col, acct_col, amt_col, cp_col, rev_col = (
++                "entry_id", "date", "account", "amount", "counterparty", "reverses",
++            )
++        else:  # JP01
++            reader = csv.DictReader(fh)
++            id_col, date_col, acct_col, amt_col, cp_col, rev_col = (
++                "entry_id", "date", "account", "amount_jpy", "counterparty", "reverses",
++            )
++        for row in reader:
++            entry_id = row[id_col].strip()
++            entries[entry_id] = {
++                "subsidiary": code,
++                "currency": currency,
++                "date": parse_date(row[date_col]),
++                "account": row[acct_col].strip(),
++                "amount": parse_amount(row[amt_col], code),
++                "counterparty": row[cp_col].strip(),
++                "reverses": row[rev_col].strip(),
++            }
++
++# --- rule 2: reversal pairs go out entirely ----------------------------------
++excluded = set()
++for entry_id, entry in entries.items():
++    if entry["reverses"]:
++        excluded.add(entry_id)
++        excluded.add(entry["reverses"])
++
++# --- rule 1 + 3: FY2025, external, converted ---------------------------------
++fy2025 = []
++for entry_id, entry in entries.items():
++    if entry_id in excluded:
++        continue
++    if entry["date"].year != 2025:
++        continue
++    if entry["counterparty"] in subsidiary_codes:  # rule 3
++        continue
++    month = entry["date"].strftime("%Y-%m")
++    entry["usd"] = entry["amount"] * fx[(month, entry["currency"])]
++    fy2025.append(entry)
++
++# --- rule 4-5: aggregate -----------------------------------------------------
++revenue = 0.0
++cogs = 0.0
++opex = defaultdict(float)
++for entry in fy2025:
++    acct = accounts[entry["account"]]
++    if acct["type"] == "revenue":
++        revenue += entry["usd"]
++    elif acct["type"] == "contra_revenue":
++        revenue -= entry["usd"]
++    elif acct["type"] == "cogs":
++        cogs += entry["usd"]
++    elif acct["type"] == "opex":
++        opex[acct["category"]] += entry["usd"]
++
++# --- intercompany revenue eliminated (FY2025, after rule 2) ------------------
++intercompany_revenue = 0.0
++for entry_id, entry in entries.items():
++    if entry_id in excluded or entry["date"].year != 2025:
++        continue
++    if entry["counterparty"] not in subsidiary_codes:
++        continue
++    acct = accounts[entry["account"]]
++    if acct["type"] not in ("revenue", "contra_revenue"):
++        continue
++    month = entry["date"].strftime("%Y-%m")
++    usd = entry["amount"] * fx[(month, entry["currency"])]
++    intercompany_revenue += usd if acct["type"] == "revenue" else -usd
++
++# --- top external customers --------------------------------------------------
++by_customer = defaultdict(float)
++for entry in fy2025:
++    acct = accounts[entry["account"]]
++    if acct["type"] == "revenue":
++        by_customer[entry["counterparty"]] += entry["usd"]
++    elif acct["type"] == "contra_revenue":
++        by_customer[entry["counterparty"]] -= entry["usd"]
++top_customers = sorted(by_customer, key=lambda c: by_customer[c], reverse=True)[:3]
++
++# --- Q4 vs Q3 FY2025 revenue -------------------------------------------------
++quarter_revenue = defaultdict(float)
++for entry in fy2025:
++    acct = accounts[entry["account"]]
++    usd = entry["usd"] if acct["type"] == "revenue" else (
++        -entry["usd"] if acct["type"] == "contra_revenue" else None
++    )
++    if usd is not None:
++        quarter_revenue[(entry["date"].month - 1) // 3 + 1] += usd
++q4_vs_q3 = (quarter_revenue[4] / quarter_revenue[3] - 1.0) * 100.0
++
++answers = {
++    "revenue_usd": round(revenue, 2),
++    "cogs_usd": round(cogs, 2),
++    "gross_margin_pct": round((revenue - cogs) / revenue * 100.0, 2),
++    "opex_usd": {
++        "marketing": round(opex["marketing"], 2),
++        "rnd": round(opex["rnd"], 2),
++        "g_and_a": round(opex["g_and_a"], 2),
++    },
++    "operating_income_usd": round(revenue - cogs - sum(opex.values()), 2),
++    "intercompany_revenue_eliminated_usd": round(intercompany_revenue, 2),
++    "top_customers": top_customers,
++    "q4_vs_q3_revenue_growth_pct": round(q4_vs_q3, 2),
++    "reversal_entries_excluded": len(excluded),
++}
++
++with open("answers.json", "w") as fh:
++    json.dump(answers, fh, indent=2)
++    fh.write("\n")
++
++print(json.dumps(answers, indent=2))
+\ No newline at end of file

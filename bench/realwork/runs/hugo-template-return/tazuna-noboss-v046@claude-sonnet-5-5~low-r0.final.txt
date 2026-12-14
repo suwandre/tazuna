@@ -1,0 +1,18 @@
+`return` now stops execution through a sentinel error, so it works in any template and isn't limited to the last command.
+
+Tests pass except for failures that look unrelated: `TestVimeoShortcode`, which fails the same way without my change, and four git/module tests in `hugolib`. I didn't re-run the git/module tests without my change, and I didn't run `./check.sh`.
+
+**How it works**
+- `{{ return x }}` now calls a real template function, `partials.Namespace.Return`. It returns a `*texttemplate.ReturnError` carrying the optional value.
+- The forked text/template recovers that error and ends the current execution. This is in `hugo_template.go`, and `exec.go` gets only a small `errRecover` case.
+- In a partial, the value becomes the partial's result. In any other template, execution just stops quietly.
+- `TemplateStore.ExecuteWithContextAndKey` passes the sentinel through for partials and swallows it for other templates.
+- The old AST rewrite in `templatetransform.go` is gone: no `partialReturnWrapper`, no `contextWrapper`, no `$` rebinding.
+- The transform only marks a partial as having a return, via `HasReturn`. A partial with a `return` that never runs still yields nil.
+- `return add . 42` without parentheses still works. The transform wraps it as `return (add . 42)`.
+
+**Behaviour changes**
+- `return` inside a `{{ template "x" }}` call ends the whole execution, not just that sub-template.
+- `TestPartialReturnPanicIssue13600` now expects the real error (`can't iterate over`) instead of the old `wrong number of args for string`. Its input is `return ( delimit . ", " ) | string` with a page as the argument, so the failure is now `delimit` rejecting it.
+
+I added `TestReturnEarly` in `tpl/partials`. It covers early return from `if` and `range`, a bare `return`, and a partial whose `return` is never reached. It also covers `return` in a regular template, which stops the output at that point.

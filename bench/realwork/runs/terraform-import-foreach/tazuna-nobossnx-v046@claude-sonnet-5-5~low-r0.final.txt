@@ -1,0 +1,12 @@
+Terraform now keeps every `import` block for a `for_each` resource, so your example plans as `2 to import, 0 to add`. The new regression test passes, as do the `internal/refactoring` and `internal/terraform` packages. In `internal/command`, one test fails: `TestInit_providerLockFileReadonly`, which reports a provider lock-file checksum mismatch. That failure is in `terraform init` provider installation, and I didn't touch anything near it. I didn't re-run it on a clean checkout to confirm it fails there too.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource's config address. Blocks for different instances of the same resource (`t["a"]`, `t["b"]`) share that key, so the first one won and the rest were silently skipped. That matches your observation that the first-declared block survives.
+
+**Fix:**
+- `FindImportStatements` now returns a slice instead of a map, so several blocks per resource are kept.
+- A block in a child module is still dropped when a parent module has a block for the same resource, as before.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to match.
+
+**Test:** `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go` imports two instances of one `for_each` resource and checks that both are planned as imports.
+
+**Possible follow-up:** `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. That looks wrong when blocks differ, for example in generated config. I left it alone because the report doesn't show it causing a problem.

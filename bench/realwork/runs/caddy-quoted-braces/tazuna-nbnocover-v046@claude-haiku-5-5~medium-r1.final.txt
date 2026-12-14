@@ -1,0 +1,17 @@
+Quoted `{` and `}` no longer affect block parsing. The exact input from the issue now adapts successfully, and the new tests pass with `-race -short`.
+
+**Root cause:** the lexer already stored whether a token was quoted, but every structural brace check compared only the token text. So `respond "{"` was read as opening a block.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isOpenCurly()` and `isCloseCurly()` on `Token`. They return true only for unquoted `{` and `}`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. This covers address parsing, directive and block parsing, `NextArg`/`NextBlock`, the snippet nesting logic during import substitution, and the error helpers.
+
+I did not change how quoted values are lexed. Backtick-quoted braces are handled by the same check.
+
+**Tests:**
+- `TestQuotedBracesDoNotAffectBlockParsing` in `caddyconfig/caddyfile/parse_test.go` covers `"{"`, `"}"`, multiple quoted braces, backticks, and a quoted `{` followed by a real block.
+- `TestQuotedBracesInRespondBody` in `caddyconfig/httpcaddyfile/httptype_test.go` runs the issue's exact Caddyfile through the HTTP adapter and checks the generated response body.
+- Without the source fix, both tests fail. The adapter test reproduces the issue's `wrong argument count` error.
+- `go test -race -short ./caddyconfig/...` passes, and `go vet` is clean on the two changed packages.
+
+I did not run `golangci-lint` or the full repository test suite. Nothing is committed.

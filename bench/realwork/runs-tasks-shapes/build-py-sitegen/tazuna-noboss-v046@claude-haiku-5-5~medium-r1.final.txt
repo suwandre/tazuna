@@ -1,0 +1,25 @@
+I built `sitegen` in the repo as specified, using only the standard library. `python3 -m sitegen build example OUT` succeeds and writes the pages, the feed and the static files. The 36 unit tests pass.
+
+**Layout**
+- `sitegen/cli.py` and `sitegen/__main__.py`: the `build SRC OUT` command. Errors go to stderr as `error: PATH: MESSAGE`, exit status 1.
+- `sitegen/posts.py`: front matter and field checks. All problems in a post are reported, not just the first.
+- `sitegen/markdown.py`: blocks, inline markup, and the plain-text summary for the feed.
+- `sitegen/templates.py`: one-pass `{{ key }}` placeholders.
+- `sitegen/site.py`: loads and checks the site, renders everything in memory, then writes `OUT`.
+- `sitegen/feed.py`: the Atom feed.
+- `tests/test_sitegen.py`: covers the spec's details and error cases. Run with `python3 -m unittest discover -s tests -t .`.
+
+**Errors and output**
+- Nothing is written when there are errors, so an existing `OUT` is left alone. Duplicate-slug errors name the earlier file.
+- Errors come out in file order: `site.json`, then templates, then content.
+- Before it removes an existing `OUT`, the build refuses if `OUT` is or contains `SRC`, so it cannot delete the source.
+
+**Interpretations where the spec was silent or ambiguous**
+- Missing or unreadable `site.json`, missing templates, a missing `content/` folder, and non-UTF-8 files are errors. Their messages are my own wording; the spec only fixes the `PATH: MESSAGE` shape.
+- Code spans take precedence over links, and links over emphasis, following the spec's numbered order.
+- Emphasis is matched as strong first, then em, so `*a **b** c*` nests. Single asterisks adjacent to another asterisk never pair.
+- "Blank" and the `---` and fence markers count only spaces as trailing whitespace, as the spec says. A tab-only line is therefore text, not a blank line.
+- Duplicate front-matter keys are reported on the second occurrence, and unknown keys are errors even when their value is empty.
+- A `## ` line with no heading text becomes `<h2></h2>`.
+
+I did not commit anything. The working tree has `sitegen/`, `tests/` and a `.gitignore` for `__pycache__`.

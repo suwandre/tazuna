@@ -1,0 +1,18 @@
+Quoted braces no longer affect block parsing. Your example `respond "{"` now adapts to a response body of `{`, and `respond "}"` works too.
+
+**Cause:** The lexer already returned a quoted `"{"` as a token with text `{`, but the parser and dispenser compared only the text. So a quoted brace was treated as a real block opener or closer.
+
+**Fix:** I added two helpers on `Token` in `caddyconfig/caddyfile/lexer.go`, `isBlockOpen()` and `isBlockClose()`. They match only unquoted braces. I used them at every structural brace check in `parse.go` (address parsing, directive and block loops, `directive()`, snippet and import nesting, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`) and in `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`). Unquoted braces behave as before.
+
+I left two related things alone because they aren't brace matching: the `{block}`/`{blocks.*}` placeholder substitution, and the "address cannot end with `{`" check.
+
+**Tests:**
+- `TestParseQuotedBracesAreArguments` in `caddyconfig/caddyfile/parse_test.go` covers quoted `{` and `}` at top level, inside a nested block, and inside a snippet, plus a quoted `"}"` that must not close a block.
+- `TestDispenser_QuotedBracesAreNotBlocks` in `caddyconfig/caddyfile/dispenser_test.go`.
+- `TestQuotedBracesAsRespondBody` in a new file, `caddyconfig/httpcaddyfile/quoted_braces_test.go`, checks the adapted JSON body end to end.
+
+The new tests fail on the original code and pass with the fix. `go test -race -short` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`, `go build ./...` succeeds, and `golangci-lint run` reports 0 issues on `caddyconfig/...`.
+
+**Full suite:** Three tests fail in `caddytest/integration` (`TestDialWithPlaceholderUnix`, `TestReverseProxyHealthCheckUnixSocket`, `TestReverseProxyHealthCheckUnixSocketWithoutPort`). They fail with `bind: invalid argument` on Unix sockets and also fail on the untouched tree, so they look like a macOS temp-path length issue, not this change.
+
+I haven't committed anything. The changes are in the working tree for you to review.

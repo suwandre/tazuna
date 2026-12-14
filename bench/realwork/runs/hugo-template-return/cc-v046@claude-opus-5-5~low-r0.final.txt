@@ -1,0 +1,24 @@
+`return` now works in any template, anywhere in it, and stops execution early. The `{{ partial }}` and `{{ template }}` rewrite that made it partial-only and last-command-only is gone. The fork change is small: about 27 lines across `exec.go` and `hugo_template.go`, each marked "Added for Hugo".
+
+The new test passes, and so do the partial and return tests in `tpl/partials`, `tpl/templates` and `hugolib`. In the full runs of `./tpl/...` and `./hugolib`, five tests fail: four in `hugolib` that couldn't fetch Git modules (no network access) and `TestVimeoShortcode`. Of those, I only re-ran `TestVimeoShortcode` without my changes, and it fails there too. `./check.sh` passed gofmt but couldn't install staticcheck offline, so the static check hasn't run.
+
+**How it works**
+- **The function:** `return` is now `Namespace.Return(args ...any) (string, error)` in `tpl/partials`. It always returns a sentinel `*texttemplate.ReturnError` carrying the optional value. Go templates only accept functions that return a value, or a value and an error, so it can't return just the error as in your sketch.
+- **Catching it in the fork:**
+  - `evalCall` panics with the sentinel itself instead of wrapping it as an exec error.
+  - `errRecover` turns it back into a returned error.
+  - `try` passes it through instead of catching it.
+  - `walkTemplate` catches it, so `return` inside a `{{ template "x" }}` only exits that template.
+- **Template store:** `ExecuteWithContext` treats the sentinel as success, so ordinary templates just stop. `ExecuteWithContextAndKey` passes it up unwrapped so partials can read the value.
+- **Partials:** output is always buffered now.
+  - `return x` (including `return nil`) makes `x` the partial's result.
+  - A bare `return` gives you whatever the partial had rendered up to that point.
+- **Clean-up:** `contextWrapper`, `partialReturnWrapper`, `collectReturnNode` and `ParseInfo.HasReturn` are removed.
+
+**Things that behave differently**
+- **One parse rewrite stays:** `return add . 42` is rewritten to `return (add . 42)`. Without it, Go would pass `add`, `.` and `42` as three arguments to `return`, and existing templates written that way would break (`TestPartialWithReturn` failed until I added it).
+- **Pipes after `return` never run:** in `{{ return x | string }}`, `return` runs before `string`. Use `{{ x | string | return }}` instead. Because of this, `TestPartialReturnPanicIssue13600` now fails on `delimit` rather than `string`, and I updated its expected error string to match.
+
+**Tests:** I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers return from inside `range` and `if`, bare `return`, `return nil`, `try`, the pipe form, `partialCached`, a `define`d template, and an early return in `home.html`.
+
+Nothing is committed yet.

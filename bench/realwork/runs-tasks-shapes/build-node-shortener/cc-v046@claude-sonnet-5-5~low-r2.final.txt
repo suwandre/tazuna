@@ -1,0 +1,16 @@
+I've built the shortener in `server.mjs`, using only the Node standard library. I smoke-tested it with a short script, which I ran once (it is not saved in the repo). I did not write a test suite, and the spec's rejection paths and the 413 path are untested.
+
+What the smoke test showed:
+- **Create:** a link made through the API, with an alias and an expiry, comes back as 201 with a delete token.
+- **Redirect:** `/Docs` returns a 302 to the destination with the non-ASCII `é` percent-encoded, and the click shows up on the stats page.
+- **Restart:** the link and its click count were still there after a restart on the same data folder.
+- **Delete:** deleting with the token returns 204, and the link then answers 404.
+- **Rate limit:** the 11th creation within 60 seconds gets 429 with `Retry-After: 60`.
+
+How it behaves in a few places the spec leaves open:
+- **Storage:** every change is appended to `links.jsonl` in the data folder before the response is sent. Delete tokens are stored only as SHA-256 hashes, so the file doesn't hold the tokens themselves. The server writes to the OS but does not call `fsync`, so a power cut could lose the last few changes; a process restart won't.
+- **Torn writes:** if the last journal line was cut off by a crash, it is dropped when the server starts.
+- **Rate limit:** the check runs at the start of a creation request and again just before saving, so concurrent requests from one client can't slip past the limit.
+- **HEAD requests:** they get 405, since the spec only lists GET.
+- **`/api`:** a bare `GET /api` answers with an HTML 404, because the spec's JSON-404 rule says "under `/api/`".
+- **Server errors:** an unexpected failure returns 500, as a JSON error for API paths and an HTML page elsewhere.

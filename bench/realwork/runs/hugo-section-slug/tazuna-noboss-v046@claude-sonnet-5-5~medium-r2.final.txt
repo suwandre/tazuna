@@ -1,0 +1,9 @@
+`slug` now works on section, taxonomy and term pages. It changes that page's URL segment and the URLs of everything beneath it.
+
+I ran `go test ./hugolib ./resources/page/...`. The two new tests pass, and so does `./resources/page/...`. In `./hugolib`, `TestModulePrivateRepo` and the `TestGitInfo…` tests fail because they download modules from GitHub and the network returned a 403. I didn't run `./check.sh`.
+
+- **Change:** `createTargetPathDescriptor` in `hugolib/page__paths.go` builds the section path from each ancestor section's slug, falling back to its directory name. It passes the result to `CreateTargetPaths` as a new `SectionPath` field in `resources/page/page_paths.go`. Branch pages (sections, taxonomies, terms) and regular pages use it in place of the plain section path.
+- **Existing behaviour:** `url` and permalink config still take precedence, and sites with no section slugs behave as before.
+- **Tests:** `TestSectionSlug` covers your `help/` example with `en` and `es`, and also checks a plain `es` page under the slugged section. `TestTaxonomyAndTermSlug` covers a slug on a taxonomy and on a term.
+- **Limitation:** if the section chain doesn't line up with the page's directory path, the slug is skipped and the old path is used.
+- **Unchecked:** I didn't test a slugged section combined with `[permalinks]` patterns or with multihost.

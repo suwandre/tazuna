@@ -1,0 +1,14 @@
+Built `server.mjs` (single file, Node standard library only). It exports `createServer({ dataDir, now, baseUrl })` and starts only when run directly (`node server.mjs --port 8080 --data ./data [--base-url URL]`).
+
+**Design**
+- **Storage:** all state in memory; every change (create, click, delete) writes a full snapshot to `links.jsonl.tmp`, fsyncs it, then renames it over `links.jsonl`, and the response is sent only after the rename. A restart reloads the snapshot, so links, clicks, delete tokens and the forever-taken codes survive. Concurrent clicks all increment the in-memory counter and are persisted by one coalesced save; a failed write rejects the request (and rolls back) instead of silently losing data.
+- **Codes/tokens:** generated from `crypto.randomBytes`, 7 chars `A-Za-z0-9`, excluded against a `used` set that keeps deleted codes taken. Tokens are 32 chars base64url, returned once, compared with `timingSafeEqual`.
+- **Validation order** exactly as specced (429 → 415 → 413 → 400 → 409). RFC 3339 `expires_at` parsed by hand (real calendar dates, zone required, `> now` and `≤ now+365d`), stored as `toISOString()`. Rate limiter per socket IP, `Retry-After` = ceil(ms until oldest creation expires), only successful creations recorded.
+- **Routing:** HTML vs JSON 404s, 405 + `Allow`, escaped form/alias/URL output, `Location` percent-encodes non-visible-ASCII, `Cache-Control: no-store`.
+
+**Verification (after the last edit)**
+- A spec-driven script against the module (fake clock, fixed `baseUrl`): create/lookup/redirect/stats, case-sensitive aliases, reserved words, alias/URL/expiry validation matrix, delete auth chain (401/403/204/404), form success + refill on 400/409, all 415/413/405/404 paths, HTML escaping, non-ASCII locations, rate limit (10 then 429 with `Retry-After`, window slide), 50 concurrent clicks = 50, restart preservation of links/clicks/tokens/taken codes → `ALL PASS`.
+- CLI smoke test in a child process: `--port 0 --data … --base-url …`, create → redirect → stats, restart on the same folder keeps data, importing `server.mjs` starts nothing → OK.
+- Chunked-body over 8 KiB → 413; body of exactly 8192 bytes → accepted.
+
+One deliberate interpretation: `Retry-After` is clamped to a minimum of 1 second, since it must be whole seconds and the header cannot express "under a second".

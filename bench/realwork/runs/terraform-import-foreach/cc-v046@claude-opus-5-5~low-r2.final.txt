@@ -1,0 +1,6 @@
+An earlier background test run has finished. It doesn't change the result, but it adds two things to what I reported.
+
+- **`TestFindImportStatements` failure in that output:** this is from the first version of the test fixture, which used a function call in `for_each`. The fixture loader rejects that, so I changed it to a literal map. The test passed after that change.
+- **`internal/command/e2etest`:** this package also failed. It ran for about 625 seconds and stopped in `TestInitStateStoreUsingUnmanagedProvider`, which starts a test provider and isn't related to imports. I didn't run it with my changes stashed, so I can't say for certain that it fails without them. Given what the test does, it looks like an environment problem rather than something the fix caused.
+
+The packages the fix touches, `internal/refactoring` and `internal/terraform`, both pass. In `internal/command`, the only failure is `TestInit_providerLockFileReadonly`, which also fails without my changes.

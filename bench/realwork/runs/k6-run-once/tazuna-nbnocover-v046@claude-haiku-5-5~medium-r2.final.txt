@@ -1,0 +1,26 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The new tests pass, and the related existing unit tests still pass. I haven't committed anything, since you didn't ask for a commit.
+
+**What it does**
+- **No scenarios**: runs `default()` with 1 VU and 1 iteration.
+- **Single scenario**: the executor becomes `shared-iterations` with 1/1. `exec`, `env`, `tags` and scenario options (browser) are kept. `startTime`, `gracefulStop`, `duration`, `stages` and the rest are dropped.
+- **Multiple scenarios**: fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`**: fails with `--once cannot be combined with --<flag>`, exit code `InvalidConfig`.
+- **Archives**: `k6 archive --once` stores the rewritten options, so running the archive later also runs once.
+
+**Where it lives**
+- `lib/executor/execution_config_once.go`: the `ApplyOnce` transform.
+- `internal/cmd/options.go`: the `--once` flag.
+- `internal/cmd/config.go` and `internal/cmd/test_load.go`: the conflict check and the hook, applied to both the consolidated and derived configs.
+
+**Tests**
+- `lib/executor/execution_config_once_test.go`: unit tests for the transform.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end tests for single and no-scenario runs, each error case, and an archive-then-run round trip.
+
+**Choices you may want to change**
+- The conflict check covers all four shortcut flags, not only `--iterations` as the proposal's example shows.
+- Shortcut settings in the script's own `options` (for example `options.vus`) are discarded silently rather than rejected. Only the CLI flags raise an error.
+- `--once` is registered on the shared option set, so `k6 cloud upload` also accepts it. Its behaviour follows the same path as `archive`.
+
+**Not verified**
+- I did not run `k6 cloud run` against the cloud, or `--local-execution`, end to end. Both use the same consolidation path as `run`, so the code path is shared, but that is unconfirmed.
+- I did not run the full test suite, only the tests covering this change.

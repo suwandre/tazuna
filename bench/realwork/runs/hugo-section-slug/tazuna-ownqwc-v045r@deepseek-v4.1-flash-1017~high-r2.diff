@@ -1,0 +1,267 @@
+diff --git a/docs/content/en/content-management/multilingual.md b/docs/content/en/content-management/multilingual.md
+index a05d341..6f6cdd6 100644
+--- a/docs/content/en/content-management/multilingual.md
++++ b/docs/content/en/content-management/multilingual.md
+@@ -87,8 +87,9 @@ Because paths and file names are used to handle linking, all translated pages wi
+ 
+ To localize URLs:
+ 
+-- For a regular page, set either [`slug`][] or [`url`][] in front matter
+-- For a section page, set [`url`][] in front matter
++- For a regular, section, taxonomy, or term page, set either [`slug`][] or [`url`][] in front matter
++
++Setting `slug` on a section, taxonomy, or term page also localizes the URL of its descendant pages.
+ 
+ For example, a French translation can have its own localized slug.
+ 
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..b098f03 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. For `section`, `taxonomy`, and `term` pages, this also changes the path of all descendant pages. This front matter field is not applicable to `home` pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..b4132fe 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,8 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
++	"github.com/gohugoio/hugo/hugofs/files"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -122,24 +124,30 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	var baseName string
++	if pm.Slug() != "" {
++		baseName = pm.Slug()
++	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
++		baseName = pm.standaloneOutputFormat.BaseName
++	} else {
++		baseName = pageInfoPage.BaseNameNoIdentifier()
++	}
++
++	// Apply slugs on section, taxonomy and term pages to the target paths.
++	// This affects both the page itself and all its descendants.
++	pageInfoPage, pageInfoCurrentSection = p.targetPathInfo(pageInfoPage, pageInfoCurrentSection)
++
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+ 		Kind:        p.Kind(),
+ 		Path:        pageInfoPage,
+ 		Section:     pageInfoCurrentSection,
++		BaseName:    baseName,
+ 		UglyURLs:    s.h.Conf.IsUglyURLs(p.Section()),
+ 		ForcePrefix: s.h.Conf.IsMultihost() || alwaysInSubDir,
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
+-	if pm.Slug() != "" {
+-		desc.BaseName = pm.Slug()
+-	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+-		desc.BaseName = pm.standaloneOutputFormat.BaseName
+-	} else {
+-		desc.BaseName = pageInfoPage.BaseNameNoIdentifier()
+-	}
+-
+ 	addPrefix := func(filePath, link string) {
+ 		if filePath != "" {
+ 			if desc.PrefixFilePath != "" {
+@@ -207,3 +215,49 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++func (p *pageState) targetPathInfo(pageInfoPage, pageInfoCurrentSection *paths.Path) (*paths.Path, *paths.Path) {
++	unnormalized := p.s.Conf.DisablePathToLower()
++	sectionPath := p.sectionPathWithSlug(p.CurrentSection(), unnormalized)
++	pagePath := path.Join(sectionPath, strings.TrimPrefix(pageInfoPage.Base(), pageInfoCurrentSection.Base()))
++
++	parse := func(s string, isBundle bool) *paths.Path {
++		if isBundle {
++			s = path.Join(s, "_index.md")
++		}
++		pi := p.s.Conf.PathParser().Parse(files.ComponentFolderContent, s)
++		if unnormalized {
++			pi = pi.Unnormalized()
++		}
++		return pi
++	}
++
++	return parse(pagePath, p.PathInfo().IsBundle()), parse(sectionPath, true)
++}
++
++// sectionPathWithSlug returns the path of s with any slug set on s or its ancestors applied.
++func (p *pageState) sectionPathWithSlug(s page.Page, unnormalized bool) string {
++	if s == nil || s.IsHome() {
++		return "/"
++	}
++
++	pathInfo := func(pp page.Page) *paths.Path {
++		pi := pp.PathInfo()
++		if unnormalized {
++			pi = pi.Unnormalized()
++		}
++		return pi
++	}
++
++	parent := s.Parent()
++	parentPath := p.sectionPathWithSlug(parent, unnormalized)
++
++	var rel string
++	if slug := s.Slug(); slug != "" {
++		rel = "/" + slug
++	} else if parent != nil {
++		rel = strings.TrimPrefix(pathInfo(s).Base(), pathInfo(parent).Base())
++	}
++
++	return path.Join(parentPath, rel)
++}
+diff --git a/hugolib/site_sections_test.go b/hugolib/site_sections_test.go
+index 779c380..d2a9999 100644
+--- a/hugolib/site_sections_test.go
++++ b/hugolib/site_sections_test.go
+@@ -182,3 +182,69 @@ title: content/s1.md
+ 	b.AssertFileContent("public/s1.html", "content/s1.md")
+ 	b.AssertFileContent("public/s1/p1.html", "content/s1/p1.md")
+ }
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.com/'
++defaultContentLanguage = 'en'
++disableKinds = ['taxonomy', 'term', 'rss', 'sitemap']
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/_index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/_index.es.md --
++---
++title: Cómo frobar
++slug: como-frobear
++---
++-- content/help/how-to-frob/nested/_index.en.md --
++---
++title: Nested
++---
++-- content/help/how-to-frob/nested/_index.es.md --
++---
++title: Anidado
++slug: anidado
++---
++-- content/help/how-to-frob/nested/p1.en.md --
++---
++title: P1
++---
++-- content/help/how-to-frob/nested/p1.es.md --
++---
++title: P1 ES
++---
++-- layouts/list.html --
++{{ .Title }}|{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .Title }}|{{ .RelPermalink }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "Help|/help/|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "How to frob|/help/how-to-frob/|")
++	b.AssertFileContent("public/help/how-to-frob/nested/index.html", "Nested|/help/how-to-frob/nested/|")
++	b.AssertFileContent("public/help/how-to-frob/nested/p1/index.html", "P1|/help/how-to-frob/nested/p1/|")
++
++	b.AssertFileContent("public/es/ayuda/index.html", "Ayuda|/es/ayuda/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Cómo frobar|/es/ayuda/como-frobear/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/anidado/index.html", "Anidado|/es/ayuda/como-frobear/anidado/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/anidado/p1/index.html", "P1 ES|/es/ayuda/como-frobear/anidado/p1/|")
++}
+diff --git a/hugolib/taxonomy_test.go b/hugolib/taxonomy_test.go
+index c663096..dde1b5c 100644
+--- a/hugolib/taxonomy_test.go
++++ b/hugolib/taxonomy_test.go
+@@ -897,3 +897,57 @@ GetTerms.tags: {{ range .GetTerms "tags" }}{{ .Title }}|{{ end }}
+ 		})
+ 	}
+ }
++
++func TestTaxonomyAndTermSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.com/'
++defaultContentLanguage = 'en'
++disableKinds = ['rss', 'sitemap']
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++[taxonomies]
++tag = 'tags'
++-- content/p1.en.md --
++---
++title: P1
++tags: [foo]
++---
++-- content/p1.es.md --
++---
++title: P1 ES
++tags: [foo]
++---
++-- content/tags/_index.en.md --
++---
++title: Tags
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/foo/_index.en.md --
++---
++title: Foo
++---
++-- content/tags/foo/_index.es.md --
++---
++title: Foo ES
++slug: bar
++---
++-- layouts/list.html --
++{{ .Title }}|{{ .RelPermalink }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/tags/index.html", "Tags|/tags/|")
++	b.AssertFileContent("public/tags/foo/index.html", "Foo|/tags/foo/|")
++	b.AssertFileContent("public/es/etiquetas/index.html", "Etiquetas|/es/etiquetas/|")
++	b.AssertFileContent("public/es/etiquetas/bar/index.html", "Foo ES|/es/etiquetas/bar/|")
++}

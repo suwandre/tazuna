@@ -1,0 +1,26 @@
+Quoted braces no longer affect block parsing. `respond "{"` and `respond "}"` now adapt correctly, and the issue's example works.
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared token text to `{` and `}` without checking that flag. A quoted `"{"` was treated as a block opener.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: two helpers, `isOpenBrace()` and `isCloseBrace()`, which match only unquoted tokens.
+- `caddyconfig/caddyfile/dispenser.go` and `parse.go`: every brace check that compared text now uses those helpers. That covers argument parsing, block open/close, snippet nesting, imports and `openCurlyBrace`/`closeCurlyBrace`.
+- Beyond the issue's wording, I also made two related spots quote-aware. A quoted `"{}"` no longer counts as the `{}` marker. A quoted address ending in `{`, like `"x{"`, no longer gets the "put a space before the brace" error. Unquoted cases behave as before.
+- I left `caddy fmt` alone; its formatter already tracks quotes.
+
+**Tests:**
+- `parse_test.go`: `TestQuotedBracesDoNotAffectBlocks` covers valid quoted braces, quoted braces that must not open or close a block, snippets, and the quoted-address case.
+- `dispenser_test.go`: `TestDispenser_QuotedBraces`.
+- `caddyconfig/httpcaddyfile/directives_quoted_braces_test.go`: adapts `respond` configs and checks the body in the JSON.
+- `caddytest/integration/caddyfile_test.go`: `TestRespondQuotedBraces` runs a live server.
+
+**Results:**
+- The new tests fail on untouched `HEAD` and pass with the fix.
+- `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass with `-race -short`.
+- `TestRespond*` integration tests pass with `-race`.
+- `golangci-lint` on the changed packages reports 0 issues.
+- The full `caddytest/integration` package has 12 failures (proxy protocol, unix socket, SNI placeholder). The same 12 fail on untouched `HEAD`. They look environmental: the macOS unix socket path is too long, UDP `sendmsg` is blocked, and so on.
+
+**Not changed:** The parser doesn't report an unclosed server block when the last directive's block is balanced. For example, `:8080 {` followed by `respond x {` … `}` with no final `}` parses without error. This happens with unquoted braces too, so it predates this change. I didn't fix it.
+
+Nothing is committed. Per `AGENTS.md` and `CONTRIBUTING.md`, a PR for this would need AI-assistance disclosure, and a human must be able to explain every line.

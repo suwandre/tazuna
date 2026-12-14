@@ -1,0 +1,14 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside a site block now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I didn't run the rest of the repo.
+
+The parser and dispenser compared token text directly against `"{"` and `"}"`, so a quoted brace looked identical to a real one. I added `isOpenCurly()` and `isCloseCurly()` helpers to both `parser` and `Dispenser`. They only match when the token wasn't quoted, and I swapped them in wherever the code detected a block open or close. That covers:
+- site addresses
+- directives
+- nesting counts
+- snippet and import block handling
+- `NextArg`
+- `NextBlock`
+- `ArgErr`
+
+I added `TestQuotedBracesIgnoredForBlocks` to `parse_test.go`. It covers quoted `{` and `}`, backtick-quoted braces, and a quoted brace inside a nested `handle` block.
+
+Since AI wrote this, the contribution rules ask for disclosure of the agent and model: Claude Sonnet 5.5. Please read through the diff yourself before submitting.

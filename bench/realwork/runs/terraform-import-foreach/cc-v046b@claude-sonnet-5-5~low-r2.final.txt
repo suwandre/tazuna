@@ -1,0 +1,12 @@
+Fixed: every `import` block targeting an instance of the same `for_each` resource is now honored, so your reproduction should give `2 to import, 0 to add`. The new test and the `terraform` and `refactoring` package tests pass. I didn't run your `terraform_data` config end to end.
+
+**Cause:** `refactoring.FindImportStatements` deduplicated import blocks by target config resource (`terraform_data.t`), not by instance. That dedupe exists so a parent module's block overrides a child module's block for the same resource. It also collapsed `t["a"]` and `t["b"]` into one entry, and the first one declared won. That matches your report that swapping the block order swaps which instance survives.
+
+**Fix:**
+- `internal/refactoring/import_statement.go`: the function now returns a slice. It keeps every block from the same module and skips a child module's blocks only when a parent module already claimed that resource.
+- `internal/terraform/context_plan.go`: the one caller is updated for the slice return.
+- `internal/terraform/context_plan_import_test.go`: I added `TestContext2Plan_importMultipleBlocksForEachResource`, which imports two instances of one `for_each` resource and checks both are planned as imports.
+
+In `internal/command`, `TestInit_providerLockFileReadonly` fails with a provider checksum error. It fails the same way with my changes stashed, so it isn't caused by this fix.
+
+I didn't test `count` or add a test for a parent module overriding a child module's import block. The override logic is the same as before, but it has no test.

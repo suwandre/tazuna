@@ -1,0 +1,12 @@
+I added `--once` to `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud run --local-execution`. The new unit tests pass, but I did not run the flag end to end with `k6 run`. In the `internal/cmd` package, `TestStdLogOutputIsSet` fails. It fails the same way with my changes stashed, so it was already failing. The other tests in that package pass, and I only ran `go test` on that package.
+
+- **Flag:** `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`, so every command that shares those options gets it.
+- **Transform:** `applyOnce` in `internal/cmd/config.go` runs after config consolidation and before the scenarios are derived from the shortcut flags. It is called from `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`.
+- **No scenarios:** it sets 1 VU and 1 iteration and clears `duration` and `stages`. The normal default shared-iterations scenario then runs `default()` once.
+- **One scenario:** it becomes a `shared-iterations` scenario with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario options (including browser options). `startTime` is reset, so the scenario starts immediately.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **With shortcut flags:** `--vus`, `--iterations`, `--duration` or `--stage` given on the command line fail with `--once cannot be combined with --<flag>`.
+
+Shortcuts that come from script options or env vars are discarded rather than raising an error. The spec only called out CLI flags, so say if you want those to error too.
+
+I added `TestApplyOnce` in `internal/cmd/config_test.go`, covering the no-scenario, single-scenario, multiple-scenario and flag-conflict cases.

@@ -1,0 +1,14 @@
+`slug` now works in front matter for sections, taxonomies and terms. It works like renaming the directory: it changes the URL of that page and every page under it. With your example, `help/` stays `help/` in English, and the Spanish pages go to `es/ayuda/` and `es/ayuda/como-frobear/`. The new test passes, along with `./resources/page` and the URL, slug, section, taxonomy and pagination tests in `./hugolib`.
+
+When the full `./hugolib` package runs, four tests fail: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They fail the same way with my change removed; they fetch remote Git modules, which probably isn't possible here.
+
+**Changes**
+- `hugolib/page__paths.go`: a new helper, `applySectionSlugs`, walks up from the page's current section through its parents. Wherever a section has a `slug`, it swaps that section's part of the path for the slug. Sections without a slug are left alone, so a page in an unslugged section below a slugged one gets a path like `es/ayuda/subayuda/deeper/p2/`.
+- `resources/page/page_paths.go`: a new optional `Dir` field on `TargetPathDescriptor` carries that rewritten path. When it's empty, paths are built exactly as before.
+- `hugolib/site_url_test.go`: new end-to-end test `TestSlugInSectionTaxonomyAndTerm`. It covers your example, nested sections, a folder with no `_index.md`, and a taxonomy and term with slugs, and checks that the English pages are unchanged.
+
+**Not covered**
+- A page with `url` set in front matter ignores section slugs, as it ignores everything else in the path.
+- A page whose URL comes from a `permalinks` config entry also ignores them. For example, `:sections` still uses the directory names, not the slugs. Supporting that would need a change to the permalink expander.
+
+Nothing is committed yet.

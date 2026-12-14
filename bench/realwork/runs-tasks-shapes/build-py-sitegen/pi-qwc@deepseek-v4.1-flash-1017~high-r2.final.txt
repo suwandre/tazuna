@@ -1,0 +1,26 @@
+Implemented the static site generator in `sitegen/` using only the Python standard library.
+
+Files:
+- `sitegen/__init__.py`
+- `sitegen/__main__.py`
+- `sitegen/cli.py`
+- `sitegen/core.py`
+
+Implemented:
+- `python3 -m sitegen build SRC OUT`
+- Front-matter parsing and validation
+- Drafts, tags, slugs, date ordering, duplicate-slug errors
+- Template placeholder validation, escaping, and one-pass substitution
+- Markdown blocks and inline markup
+- HTML pages, tag pages, post lists
+- Atom feed with summaries and 10-post limit
+- Static file copying
+- Atomic output replacement, leaving existing `OUT` untouched on validation errors
+
+Verified with:
+
+```bash
+python3 -m sitegen build example /tmp/example-out
+```
+
+Exit status was `0`, and the expected pages, tag pages, feed, and static assets were generated.

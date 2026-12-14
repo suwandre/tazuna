@@ -1,0 +1,10 @@
+The log has four failures outside `TestVimeoShortcode`, all in `hugolib`:
+
+- `TestModulePrivateRepo`
+- `TestGitInfoFromGitModuleWithVersionQuery`
+- `TestGitInfoFromGitModuleWithGoModInSubdir`
+- `TestGitInfoFromGitModuleWithGoMod`
+
+They fail because the sandbox can't reach `github.com` (`CONNECT tunnel failed, response 403`). They also fail on the original tree, so they aren't caused by the `return` change.
+
+Everything else passes: 32 `ok` packages across `tpl/...` and the rest of the run. `TestVimeoShortcode` is the only other failure, and you already know about it.

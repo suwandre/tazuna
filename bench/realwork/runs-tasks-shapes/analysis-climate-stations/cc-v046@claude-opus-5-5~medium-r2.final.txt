@@ -1,0 +1,23 @@
+The data checks out, so I'm finishing up. The answers are in `answers.json`, in the memo's format.
+
+| Station | Complete days | Annual mean °C | Mean daily range °C | Frost days | Warmest month | Heatwaves | Precip mm | Missing hours |
+|---|---|---|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 7.54 | 95 | 2025-07 | 0 | 484.7 | 208 |
+| ST02 | 359 | 14.10 | 11.71 | 69 | 2025-07 | 4 | 145.7 | 164 |
+| ST03 | 355 | 4.42 | 9.33 | 183 | 2025-07 | 1 | 275.5 | 215 |
+| ST04 | 358 | 22.44 | 6.77 | 0 | 2025-08 | 8 | 540.2 | 204 |
+| ST05 | 360 | −0.02 | 7.44 | 246 | 2025-08 | 0 | 508.4 | 189 |
+| ST06 | 359 | 17.16 | 10.11 | 3 | 2025-01 | 3 | 308.7 | 154 |
+
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm. This is a long storm with heavy rain over many hours, not one bad reading, so I left it in.
+- **Duplicate rows dropped:** 235 across all files.
+
+How I applied the memo and changelog:
+- **ST03 units:** I converted rows before 2025-04-15T09:00Z from Fahrenheit to Celsius, as the changelog says. The switch is clean in the file: the last Fahrenheit reading is 26.9 °F (about −2.8 °C) and the next row reads −3.0 °C. ST03's coldest night and many of its frost days fall in that early Fahrenheit period.
+- **Duplicates:** only the first row for each timestamp counts. This covers the hours ST04 re-sends.
+- **Row order:** rows can be in any order. This covers ST05's backfilled hours at the end of its file.
+- **Other rules:** ST02/04/06 rainfall is converted from tenths of a millimetre to millimetres. Each row is placed on a local day using its station's offset, and only rows in local 2025 are used. Rounding is applied only to the final figures.
+
+The script is in `/tmp/wx_scripts/run.py`, outside the repo, if anyone wants to re-run it.

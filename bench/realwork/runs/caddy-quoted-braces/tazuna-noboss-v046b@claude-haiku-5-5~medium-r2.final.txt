@@ -1,0 +1,21 @@
+Quoted `"{"` and `"}"` are now treated as literal text, so the config from the issue adapts. `respond "{"` produces a `static_response` with `body: "{"`.
+
+**Cause:** The lexer already tokenized `"{"` correctly, with text `{` and a quote marker. The parser and dispenser then compared token text to `{` and `}` without checking that marker. The quoted `{` bumped the nesting counter in `directive()`, so the site block's real `}` got consumed and parsing failed with a misleading "wrong argument count" error.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isBlockOpen()` and `isBlockClose()` on `Token`. Each returns true only for unquoted `{` or `}`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-delimiter check now uses those helpers. That covers the server address loop, `directives()`, `directive()`, `blockTokens`, snippet/import nesting, `openCurlyBrace`/`closeCurlyBrace`, `NextArg`, `NextBlock`, and `ArgErr`.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockDelimiters` (parser): quoted braces as arguments, quoted braces before a real block, a quoted `"}"` as a directive name, quoted braces in an imported snippet. It also checks that an unclosed block and a real `}` after a quoted `"}"` still error.
+- `TestDispenser_QuotedBraces`: `NextArg`, `NextBlock`, and `ArgErr` with quoted braces.
+- `TestFormatter` gained a case for quoted braces.
+- `caddytest/integration/caddyfile_adapt/quoted_braces_not_block.caddyfiletest`: the issue's exact config, with expected JSON.
+
+I checked that the new parser and dispenser tests fail on the original code and pass with the fix. `go test -race -short` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. The adapt fixture passes. `go build ./...` succeeds, `gofmt` and `go vet` are clean, and `golangci-lint` reports 0 issues.
+
+**Not changed:**
+- The check that rejects site addresses ending in `{` (`parse.go`) still applies to quoted addresses. That's an edge case I left alone because it's about address validation, not block parsing.
+- Placeholder strings like `{block}` and `{args[0]}` are unaffected, since they aren't block delimiters.
+
+Nothing is committed. The changes are in the working tree.

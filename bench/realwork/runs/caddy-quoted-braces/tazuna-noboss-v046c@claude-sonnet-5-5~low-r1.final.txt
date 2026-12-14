@@ -1,0 +1,10 @@
+I fixed the quoted-brace parsing, and the tests in the `caddyfile` and `httpcaddyfile` packages pass. I'm not running the wider suite or an end-to-end `:8080 { respond "{" }` run.
+
+Quoted `"{"` and `"}"` tokens are now treated as plain text. They no longer open or close blocks. The changes are in:
+
+- **`parse.go`:** the server block parser, directive parsing, `blockTokens` and the snippet detection.
+- **`dispenser.go`:** `NextArg` and `NextBlock`.
+
+I added `TestParseQuotedBraces` to `parse_test.go`. It covers a quoted `{` and `}`, a backtick-quoted brace, a quoted brace followed by a real block, and a snippet that contains one. The test only checks that parsing succeeds and gives the right number of server blocks. It doesn't check the resulting tokens or run the adapted config.
+
+I haven't run `golangci-lint` or the integration tests.

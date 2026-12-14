@@ -1,0 +1,27 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags` and `options`. The new tests pass, including with `-race`, and `golangci-lint` reports no issues. I haven't committed anything.
+
+**How it works**
+- The flag is defined with the other execution flags in `internal/cmd/options.go`, so every command that has `--vus` and `--iterations` gets it.
+- The change to the scenarios happens in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`). It runs after all config sources (file, script, env, CLI) have been merged, and before the shortcut options are turned into scenarios. Because archives and cloud runs use that merged config, they get the changed scenario too.
+- The logic is in `applyOnceMode` (`internal/cmd/config.go`):
+  - **No scenarios:** runs `default` as a `shared-iterations` scenario with 1 VU and 1 iteration.
+  - **One scenario:** replaces its executor with `shared-iterations` at 1/1 and keeps `exec`, `env`, `tags` and `options`. Everything else is dropped, including `startTime`, `gracefulStop`, `rate` and `duration`.
+  - **More than one scenario:** fails with `--once can run a single scenario only, but 2 scenarios are configured: first, second`, exit code `InvalidConfig`.
+  - It also clears `vus`, `iterations`, `duration` and `stages`. Without this, a script-level `vus: 10` would override the scenario at the next step and lose `exec`.
+- Combining `--once` with `--vus`, `--duration`, `--iterations` or `--stage` fails with `--once cannot be combined with --iterations` (every conflicting flag is listed). `setup()` and `teardown()` still run, and `--no-setup` / `--no-teardown` still work.
+
+**Behaviour to be aware of**
+- `K6_VUS` and `K6_ITERATIONS` don't cause an error; `--once` silently ignores them, as it does `vus`/`iterations` set in the script. The proposal only asked for errors on the CLI flags. Tell me if env vars should be rejected too.
+- The flag-conflict check only runs after the script's init code has executed, so a bad flag combination fails a little later than a typical flag error would.
+- `k6 inspect` doesn't get the flag, since it wasn't in the request. The older `k6 cloud script.js` form does get it, because it uses the same flag set.
+
+**Tests**
+- `internal/cmd/once_test.go` (unit tests):
+  - the flag conflicts
+  - the empty, single and multiple scenario cases
+  - shortcuts being discarded
+  - that turning shortcuts into scenarios afterwards doesn't overwrite the result
+- `internal/cmd/tests/cmd_run_once_test.go` (integration tests):
+  - **`k6 run`:** script and env shortcuts, a single scenario with exec/env/tags (tags checked in the JSON output), `--no-setup`/`--no-teardown`, and the error cases.
+  - **`k6 archive`:** the options stored in the archive, and running that archive afterwards.
+  - **`k6 cloud run`:** the options in the uploaded archive and the error cases. With `--local-execution`, the options sent to the cloud API and the local run itself.

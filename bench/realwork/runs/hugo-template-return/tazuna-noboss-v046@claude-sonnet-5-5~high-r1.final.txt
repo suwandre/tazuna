@@ -1,0 +1,19 @@
+`return` now works anywhere in a template and can sit inside `if`, `with` or `range`, not just at the end of a partial. I didn't run `./check.sh`. The `tpl/...` and `hugolib` tests pass except a few that also fail on the base commit: `TestVimeoShortcode`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. `TestGetRemoteHead` and `TestGetRemoteResponseHeaders` in `resources/resource_factories/create` also failed; I didn't run those on the base commit.
+
+**How it works**
+- **Sentinel error:** `return` is a normal template function (`partials.Namespace.Return`) that returns a sentinel `*ReturnError` carrying an optional value.
+- **Fork patch:** the `texttemplate` fork is patched in three small places (`hugo_template.go` and `exec.go`). `evalCall` panics with the sentinel, the top-level execution turns it into the returned error, and `try` re-panics it.
+- **Partials:** a partial takes the value from the sentinel, or its rendered output if no `return VALUE` was reached.
+- **Removed:** the template rewrite and `contextWrapper` are gone, along with `ParseInfo.HasReturn`.
+
+**Behavior you may want to check**
+- **Return in `define`/`block`:** a `return` inside a `{{ define }}` or `{{ block }}` ends only that template. I did this so a `return` in a block doesn't kill the whole page. I'm not sure it's what you want.
+- **Bare `return` in a partial:** `{{ return }}` stops execution and the partial returns what it has rendered so far. Your sketch had it return `nil`. I chose output-so-far because that is what a bare `return` did before, and it matches regular templates. `{{ return nil }}` still returns `nil`.
+- **Return without a value:** a partial with a conditional `return` that isn't reached now falls back to its output. Before, the lifted return always ran.
+- **Return expression syntax:** existing partials use `{{ return add . 42 }}` and `{{ return $x | string }}`, which don't work as plain function calls. A small step in `templatetransform.go` (`wrapReturnArgs`) rewrites `return A B | C` to `return (A B | C)`. It's much smaller than the old machinery, but it is still a template transformation.
+- **Argument count:** `return` with more than one argument is an error, reachable only as `{{ 1 | return 2 }}`.
+
+**Tests and docs**
+- **New tests:** in `tpl/partials/partials_integration_test.go`: early return in regular templates, shortcodes, ranges and `define`/`block`; return values in partials (falsy, nil, pipelines, cached, fall-through); and the argument-count error.
+- **Updated test:** `TestPartialReturnPanicIssue13600` now expects the `delimit` error, since it tested a panic from the old rewrite.
+- **Docs:** I updated `docs/content/en/functions/go-template/return.md` to match.

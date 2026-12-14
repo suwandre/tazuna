@@ -1,0 +1,343 @@
+diff --git a/src/cron.ts b/src/cron.ts
+new file mode 100644
+index 0000000..d847561
+--- /dev/null
++++ b/src/cron.ts
+@@ -0,0 +1,336 @@
++/**
++ * cronext: classic five-field cron expressions in TypeScript.
++ *
++ * Everything is UTC. The day-of-month / day-of-week rule of a compiled
++ * expression is precomputed for one 400-year Gregorian cycle, which repeats
++ * exactly (leap years, weekdays) for every representable year.
++ *
++ * See SPEC.md for the contract.
++ */
++
++export interface Schedule {
++  minute: number[]; // 0-59
++  hour: number[]; // 0-23
++  dayOfMonth: number[]; // 1-31
++  month: number[]; // 1-12
++  dayOfWeek: number[]; // 0-6, 0 is Sunday
++}
++
++export class CronError extends Error {
++  /** Assigning in the constructor keeps `name` right under type stripping. */
++  constructor(message: string) {
++    super(message);
++    this.name = "CronError";
++  }
++}
++
++const MINUTE = 60_000;
++const DAY = 86_400_000;
++const HOUR = 3_600_000;
++/** Every Gregorian cycle is 146097 days, a whole number of weeks. */
++const CYCLE_DAYS = 146097;
++
++/** Bounds and names of one field. */
++interface FieldDef {
++  label: string;
++  min: number;
++  max: number;
++  /** Names in value order, each with its aliases; empty for unnamed fields. */
++  names: readonly (readonly string[])[];
++}
++
++const FIELD_DEFS: readonly FieldDef[] = [
++  { label: "minute", min: 0, max: 59, names: [] },
++  { label: "hour", min: 0, max: 23, names: [] },
++  { label: "day-of-month", min: 1, max: 31, names: [] },
++  {
++    label: "month",
++    min: 1,
++    max: 12,
++    names: "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ").map((n) => [n]),
++  },
++  {
++    label: "day-of-week",
++    min: 0,
++    max: 7,
++    names: "SUN MON TUE WED THU FRI SAT".split(" ").map((n, i) => [n, String(i)]),
++  },
++];
++
++const MACROS: Record<string, string> = {
++  "@yearly": "0 0 1 1 *",
++  "@annually": "0 0 1 1 *",
++  "@monthly": "0 0 1 * *",
++  "@weekly": "0 0 * * 0",
++  "@daily": "0 0 * * *",
++  "@midnight": "0 0 * * *",
++  "@hourly": "0 * * * *",
++};
++
++interface ParsedField {
++  /** Sorted, distinct values; day-of-week stores Sunday as 0. */
++  values: number[];
++  /** The field text starts with `*`: the unrestricted marker for day fields. */
++  star: boolean;
++}
++
++interface Compiled {
++  schedule: Schedule;
++  /** Bit m set when minute m fires, for every listed hour. */
++  minuteMask: number;
++  /** Times of day in ms after UTC midnight that fire, ascending. */
++  times: Int32Array;
++  /**
++   * Leading firing-time totals: `dayCounts[d]` counts the firing times on
++   * cycle days before d. A day fires iff `dayCounts[d + 1] > dayCounts[d]`;
++   * counts never decrease.
++   */
++  dayCounts: Uint32Array;
++}
++
++const DIGITS = /^\d+$/;
++const ALPHA = /^[A-Za-z]+$/;
++const cache = new Map<string, Compiled>();
++
++/** Resolve one value token to a number inside its field's range. */
++function valueOf(token: string, field: FieldDef): number {
++  const { label, min, max, names } = field;
++  if (DIGITS.test(token)) {
++    const n = Number(token);
++    if (n < min || n > max) throw new CronError(`${label}: ${token} is outside ${min}-${max}`);
++    return n;
++  }
++  if (ALPHA.test(token)) {
++    const upper = token.toUpperCase();
++    for (let i = 0; i < names.length; i++) {
++      for (const alias of names[i]) {
++        if (alias === upper) return min + i;
++      }
++    }
++    throw new CronError(`${label}: ${token} is not a value of this field`);
++  }
++  throw new CronError(`${label}: ${JSON.stringify(token)} is not a value`);
++}
++
++/** Expand one field to sorted distinct values, rejecting malformed items. */
++function parseField(text: string, field: FieldDef): ParsedField {
++  const { label, min, max } = field;
++  const seen = new Set<number>();
++  for (const item of text.split(",")) {
++    if (item === "") throw new CronError(`${label}: empty item in ${JSON.stringify(text)}`);
++    const parts = item.split("/");
++    if (parts.length > 2) throw new CronError(`${label}: more than one step in ${JSON.stringify(item)}`);
++    const body = parts[0];
++    let step = 1;
++    if (parts.length === 2) {
++      const raw = parts[1];
++      if (raw === "") throw new CronError(`${label}: step missing in ${JSON.stringify(item)}`);
++      if (!DIGITS.test(raw)) throw new CronError(`${label}: step ${JSON.stringify(raw)} is not a positive integer`);
++      step = Number(raw);
++      if (step === 0) throw new CronError(`${label}: step is zero in ${JSON.stringify(item)}`);
++    }
++
++    let lo: number;
++    let hi: number;
++    if (body === "*") {
++      lo = min;
++      hi = max;
++    } else if (body.includes("-")) {
++      const range = body.split("-");
++      if (range.length !== 2 || range[0] === "" || range[1] === "") {
++        throw new CronError(`${label}: malformed range ${JSON.stringify(item)}`);
++      }
++      lo = valueOf(range[0], field);
++      hi = valueOf(range[1], field);
++      if (lo > hi) throw new CronError(`${label}: range start ${lo} is after end ${hi} in ${JSON.stringify(item)}`);
++    } else {
++      lo = valueOf(body, field);
++      hi = parts.length === 2 ? max : lo; // `a/n` means `a-L/n`
++    }
++    for (let v = lo; v <= hi; v += step) seen.add(v === 7 && max === 7 ? 0 : v); // 7 is Sunday
++  }
++  return { values: [...seen].sort((a, b) => a - b), star: text.startsWith("*") };
++}
++
++/**
++ * Whether the classic day rules of a star-prefixed day-of-month leave anything
++ * to fire: at least one listed day exists in at least one listed month.
++ * February counts as 29 days because leap years recur.
++ */
++function someDayExists(dayOfMonth: number[], month: number[]): boolean {
++  if (dayOfMonth.length === 0 || month.length === 0) return false;
++  return true;
++}
++
++/** Split on runs of spaces or tabs. */
++function splitFields(text: string): string[] {
++  const fields: string[] = [];
++  let start = 0;
++  for (let i = 0; i <= text.length; i++) {
++    const c = i === text.length ? " " : text.charAt(i);
++    if (c === " " || c === "\t") {
++      if (i > start) fields.push(text.slice(start, i));
++      start = i + 1;
++    }
++  }
++  return fields;
++}
++
++/** UTC midnight of Jan 1 2000: day 0 of the cycle table, a Saturday. */
++const CYCLE_START = Date.UTC(2000, 0, 1);
++
++/** Compile (and cache) an expression. Throws CronError for every invalid one. */
++function compile(expr: string): Compiled {
++  const cached = cache.get(expr);
++  if (cached !== undefined) return cached;
++
++  const text = expr.trim();
++  if (text === "") throw new CronError("empty expression");
++  let fields = splitFields(text);
++  if (text.startsWith("@")) {
++    const macro = MACROS[text.toLowerCase()];
++    if (macro !== undefined) fields = macro.split(" ");
++    else if (fields.length === 1) throw new CronError(`unknown macro ${JSON.stringify(text)}`);
++  }
++  if (fields.length !== 5) throw new CronError(`expected 5 fields, got ${fields.length} in ${JSON.stringify(text)}`);
++
++  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map((f, i) => parseField(f, FIELD_DEFS[i]));
++
++  if (dayOfMonth.star) {
++    let exists = false;
++    for (const d of dayOfMonth.values) {
++      for (const mm of month.values) {
++        if (d <= MONTH_DAYS[mm]) exists = true;
++      }
++    }
++    if (!exists) throw new CronError("never fires");
++  }
++
++  const monthFlags = new Uint8Array(13);
++  for (const m of month.values) monthFlags[m] = 1;
++  const domFlags = new Uint8Array(32);
++  for (const d of dayOfMonth.values) domFlags[d] = 1;
++  // +1 so a listed Sunday (0) differs from "not listed".
++  const dowFlags = new Uint8Array(8);
++  for (const w of dayOfWeek.values) dowFlags[w + 1] = 1;
++  const eitherDay = !dayOfMonth.star && !dayOfWeek.star; // classic OR rule
++
++  let minuteMask = 0;
++  for (const m of minute.values) minuteMask |= 1 << m;
++  const times = new Int32Array(hour.values.length * minute.values.length);
++  let t = 0;
++  for (const h of hour.values) for (const m of minute.values) times[t++] = h * HOUR + m * MINUTE;
++
++  // Leading totals of firing times per day of one cycle starting Jan 1 2000.
++  const dayCounts = new Uint32Array(CYCLE_DAYS + 1);
++  let total = 0;
++  for (let d = 0; d < CYCLE_DAYS; d++) {
++    const date = new Date(CYCLE_START + d * DAY);
++    const dom = monthFlags[date.getUTCMonth() + 1] === 1 && domFlags[date.getUTCDate()] === 1;
++    const dow = dowFlags[date.getUTCDay() + 1] === 1;
++    dayCounts[d] = total;
++    if (eitherDay ? dom || dow : dom && dow) total += times.length;
++  }
++  dayCounts[CYCLE_DAYS] = total;
++
++  const result: Compiled = {
++    schedule: {
++      minute: minute.values,
++      hour: hour.values,
++      dayOfMonth: dayOfMonth.values,
++      month: month.values,
++      dayOfWeek: dayOfWeek.values,
++    },
++    minuteMask,
++    times,
++    dayCounts,
++  };
++  if (cache.size >= 1024) cache.clear();
++  cache.set(expr, result);
++  return result;
++}
++
++/**
++ * Position of UTC midnight `dayTime` in the cycle table: its day offset from
++ * Jan 1 2000 modulo 146097. Years a multiple of 400 apart share leap years and
++ * weekdays, so every representable year lands on its twin in 2000-2399.
++ */
++function cycleIndex(dayTime: number): number {
++  const days = Math.round(dayTime / DAY);
++  return ((days % CYCLE_DAYS) + CYCLE_DAYS) % CYCLE_DAYS;
++}
++
++/**
++ * Index of the first element of the ascending Int32Array `array` at or after
++ * `value`, or `array.length` when there is none.
++ */
++function lowerBound(array: Int32Array, value: number): number {
++  let lo = 0;
++  let hi = array.length;
++  while (lo < hi) {
++    const mid = (lo + hi) >>> 1;
++    if (array[mid] < value) lo = mid + 1;
++    else hi = mid;
++  }
++  return lo;
++}
++
++function validateDate(value: Date, name: string): void {
++  if (!(value instanceof Date) || Number.isNaN(value.getTime())) throw new RangeError(`${name} must be a valid Date`);
++}
++
++export function parse(expr: string): Schedule {
++  const schedule = compile(expr).schedule;
++  return {
++    minute: schedule.minute.slice(),
++    hour: schedule.hour.slice(),
++    dayOfMonth: schedule.dayOfMonth.slice(),
++    month: schedule.month.slice(),
++    dayOfWeek: schedule.dayOfWeek.slice(),
++  };
++}
++
++export function nextRuns(expr: string, from: Date, count: number): Date[] {
++  validateDate(from, "from");
++  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 1000) {
++    throw new RangeError("count must be an integer from 1 to 1000");
++  }
++  const { times, dayCounts } = compile(expr);
++  const fromTime = from.getTime();
++  const results: Date[] = [];
++
++  // Candidates are whole minutes; the first may still hold `from` when its
++  // seconds or milliseconds are not zero.
++  let time = Math.floor(fromTime / MINUTE) * MINUTE;
++  let day = cycleIndex(Math.floor(time / DAY) * DAY);
++
++  while (results.length < count) {
++    if (dayCounts[day] !== dayCounts[day + 1]) {
++      const k = lowerBound(times, time - Math.floor(time / DAY) * DAY);
++      if (k < times.length) {
++        time = Math.floor(time / DAY) * DAY + times[k];
++        if (time >= fromTime) results.push(new Date(time));
++        time += MINUTE;
++        continue;
++      }
++    }
++    // Advance to the first minute of the next day that fires, skipping runs of
++    // days whose counts are equal.
++    day = day === CYCLE_DAYS - 1 ? 0 : day + 1;
++    while (dayCounts[day] === dayCounts[day + 1]) day = day === CYCLE_DAYS - 1 ? 0 : day + 1;
++    time = Math.floor(time / DAY) * DAY + DAY;
++    const index = cycleIndex(time);
++    if (index !== day) time += ((day - index + CYCLE_DAYS) % CYCLE_DAYS) * DAY;
++    if (!Number.isFinite(time)) throw new CronError("expression never fires within the representable Date range");
++  }
++  return results;
++}
++
++export function matches(expr: string, date: Date): boolean {
++  validateDate(date, "date");
++  const { minuteMask, dayCounts } = compile(expr);
++  const time = Math.floor(date.getTime() / MINUTE) * MINUTE;
++  if (((minuteMask >> new Date(time).getUTCMinutes()) & 1) === 0) return false;
++  const day = cycleIndex(Math.floor(time / DAY) * DAY);
++  return dayCounts[day] !== dayCounts[day + 1];
++}
+\ No newline at end of file

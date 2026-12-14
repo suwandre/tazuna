@@ -1,0 +1,28 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run`. It runs one VU for one iteration and keeps the scenario's `exec`, `env`, `tags`, and browser options. The changes are uncommitted in the working tree.
+
+**What it does**
+- **No scenarios (`default` export):** runs `default()` with 1 VU and 1 iteration.
+- **Single scenario:** rewrites it as `shared-iterations` with 1/1, keeping the scenario name, `exec`, `env`, `tags`, and options. `vus`, `duration`, `stages`, and other fields are dropped.
+- **Multiple scenarios:** errors with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration`, or `--stage`:** errors with `--once cannot be combined with --<flag>`. The check runs on the consolidated config, so values from a config file or env also trigger it.
+
+The transform runs after config consolidation, so the consolidated config stays clean. `setup()` and `teardown()` are untouched.
+
+**Changes**
+- `internal/cmd/options.go`: the `--once` flag, added to the shared option flags.
+- `lib/executor/execution_config_shortcuts.go`: new `ApplyOnce`, which does the checks and rewrite.
+- `internal/cmd/config.go`, `internal/cmd/test_load.go`: `deriveAndValidateConfig` takes a `once` argument, and the caller reads the flag.
+- `internal/cmd/config_test.go`: updated for the new signature.
+- New tests: `lib/executor/execution_config_once_test.go` and `internal/cmd/config_once_test.go`.
+
+**Verification**
+- New tests pass under `-race`, as do the full `lib/executor` package and the other `internal/cmd` tests.
+- I built the binary and ran it: a scenario script ran one iteration with `exec` honoured, a default-export script ran one iteration, and both conflict errors fired as specified. `archive --once` ran without error. I did not exercise `cloud run` against the cloud service.
+- `TestStdLogOutputIsSet` in `internal/cmd` fails, but it fails the same way on the unmodified tree. Its request to `example.com` is blocked in this environment.
+
+**Choices I made**
+- The flag is read in `consolidateDeriveAndValidateConfig`, which every affected command already goes through.
+- The rewritten scenario keeps the original scenario name, so metrics and tags stay stable.
+- Start time and graceful-stop settings reset to defaults, as the proposal's "discards other fields" implies.
+
+I haven't created a feature branch or committed, since you didn't ask for either. CLAUDE.md asks for a branch per feature, so I can create one and commit with the attribution line if you want.

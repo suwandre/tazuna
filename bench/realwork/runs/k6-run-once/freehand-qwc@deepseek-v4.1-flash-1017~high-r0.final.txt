@@ -1,0 +1,29 @@
+Implemented `--once` support.
+
+### Changes
+- Added `--once` to the shared option flag set, so it works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- Added `Options.Once` with CLI/env parsing (`K6_ONCE`) and config-layer merging.
+- Rejects `--once` combined with shortcut flags:
+  - `--iterations`, `--vus`, `--duration`, `--stage`
+- Added scenario transformation after config consolidation:
+  - No scenarios → one default `shared-iterations` scenario with 1 VU / 1 iteration.
+  - One scenario → replaces executor with `shared-iterations`, preserving `exec`, `options`, `env`, and `tags`; discards executor-specific fields.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Global execution shortcuts are discarded.
+- Consolidated options are transformed before archiving/uploading, so `k6 archive --once` produces an archive that runs identically.
+- Added `GetBaseConfig()` to `BaseConfig` for extracting common scenario settings.
+- Updated `run --help` with a `--once` example.
+
+### Tests added
+- `lib/executor/execution_config_shortcuts_test.go`
+- `internal/cmd/archive_once_test.go`
+
+Relevant test runs passed:
+```text
+go test ./lib/executor ./lib ./internal/cmd -run 'TestDeriveScenariosFromShortcutsOnce|TestArchiveOnce|TestRunOnceWithShortcutFlag'
+go test ./lib/executor ./lib
+go test ./internal/cmd -run 'TestConfigConsolidation|TestArchive|TestOptions'
+go test ./internal/cmd/tests -run 'TestCloudRunWithArchive|TestCloudRunLocalExecution$'
+```
+
+A full `./internal/cmd` run still has the pre-existing network-dependent `TestStdLogOutputIsSet` failure caused by the benchmark environment blocking `example.com`; it is unrelated to these changes.

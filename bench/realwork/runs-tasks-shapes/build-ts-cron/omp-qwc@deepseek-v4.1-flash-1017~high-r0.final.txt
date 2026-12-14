@@ -1,0 +1,14 @@
+Implemented `src/cron.ts` with:
+
+- `CronError`, `Schedule`, `parse`, `nextRuns`, `matches`
+- Five-field parsing with names, lists, ranges, steps, `a/n`, Sunday `7 → 0`, and macros
+- Classic DOM/DOW OR-vs-AND rules based on `*`-leading fields
+- Impossible-date rejection (`0 0 30 2 *`, etc.) while accepting leap-day schedules
+- UTC calendar-aware search: whole-minute results, leap years, month lengths, no minute-by-minute iteration
+- Strict `RangeError` checks for `from` and `count`
+
+Verification run after the final edit:
+
+- `tsc --noEmit` — clean
+- Spec regression suite — passed parsing, macro, boundary, day-rule, leap-century, invalid-expression, `matches`, immutability, and `RangeError` checks
+- 200 runs of `0 0 29 2 *` — 1.9 ms

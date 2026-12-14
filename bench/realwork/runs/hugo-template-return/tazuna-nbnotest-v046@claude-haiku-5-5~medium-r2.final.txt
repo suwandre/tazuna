@@ -1,0 +1,26 @@
+`return` now works in any template, not just partials, and exits early instead of running only at the end. The partial and template test packages pass, apart from failures that also happen on the untouched base commit.
+
+**What changed**
+
+- **Fork (`tpl/internal/go_templates/texttemplate`)**: a template func returning the exported sentinel `ErrReturn` makes execution stop with no error. The only other change there is that `try` re-raises it instead of swallowing it. The fork change is small and stays in `exec.go` and `hugo_template.go`.
+- **`tpl/partials`**: `return` is now a normal func that records its optional value on the context. `doInclude` reads that value. This replaces `contextWrapper` and the `HasReturn` flag. A return with more than one value is an error.
+- **`tpl/tplimpl/templatetransform.go`**: the return-specific wrapper and the rewrite that only worked in partials are gone. I kept one small rewrite, `wrapReturnArgs`, which turns `return math.ModBool . 2` into `return (math.ModBool . 2)`. Without it, the documented unparenthesised form breaks.
+- **Docs**: `return.md` and `Include.md` describe the new semantics. The "first occurrence wins" and "partials only" notes are removed.
+
+**Tests**
+
+- New end-to-end tests in `tpl/partials/partials_integration_test.go` cover: early exit in a partial, return inside `range`, return with no value, return stopping a page template, nested partials, `return` inside `try`, and the too-many-values error.
+- `TestPartialReturnPanicIssue13600` now expects `can't iterate over`. The old error came from the parse rewrite. The new one comes from `delimit` running first. Both are proper errors and neither is a panic.
+
+**Failing tests, all also failing on the base commit**
+
+- `TestVimeoShortcode`
+- `TestModulePrivateRepo`
+- `TestGitInfoFromGitModuleWith…` (three variants)
+
+I didn't run `./check.sh`, so lint is unchecked. `gofmt` and `go vet` are clean on the changed packages.
+
+**Decisions to review**
+
+- A `return` inside `{{ template }}` or `try` ends the whole top-level template, not just the called block. This matches "terminates template execution".
+- `return` with no value gives `""`, not `template.HTML`, which is a small change from the old docs.

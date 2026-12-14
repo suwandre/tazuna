@@ -1,0 +1,29 @@
+I've fixed it: every import block now gets honored, so the reproduction from the issue plans `2 to import, 0 to add, 2 to change` again, using a binary built from this tree.
+
+## Cause
+
+`refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) builds the list of import blocks, and it stored them in a map keyed by the target **resource**, such as `terraform_data.t`, instead of the instance, such as `terraform_data.t["b"]`. The second block for the same resource matched an existing entry and was skipped without a word. That's why the first block declared won, not the lowest key. It also explains your 4-of-8: single-instance resources only ever have one block, so they weren't affected.
+
+The map was meant to let a parent module's import block override a child module's block for the same resource. As written, it also dropped sibling blocks in the same module, which are legitimate.
+
+## Fix
+
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns a slice of statements in declaration order. All blocks in a module are kept. A block is dropped only if a different (parent) module already declared an import for the same resource. The existing `TestContextApply_import_duplication` covers that rule and still passes. Exact duplicates within one module are still reported as errors during validation.
+  - I also build the absolute module path in a fresh slice. Now that several statements are kept per module, appending to the shared `cfg.Path` could otherwise let one statement's address overwrite another's.
+- **`internal/terraform/context_plan.go`**: updated the one caller to loop over the slice.
+
+## Tests
+
+- `TestContext2Plan_importMultipleBlocksForEachResource`: three import blocks into one `for_each` resource.
+- `TestContext2Plan_importMultipleBlocksCountResourceModules`: covers `count`, which you hadn't tested, and import blocks inside a child module (the #38352 path).
+- `TestFindImportStatements`, with a new fixture under `internal/refactoring/testdata/import-statements`: checks that sibling blocks in the root and in a child module are all kept, and that a parent's block overrides the child's.
+
+Both plan tests fail without the fix, with the later instances planned as `Create`, and pass with it. `go vet` is clean, and `internal/refactoring/...`, `internal/terraform/...` and `internal/backend/local` all pass.
+
+Two other test failures came up in `internal/command/...`:
+- **`TestInit_providerLockFileReadonly`** fails the same way with my changes removed.
+- **The `internal/command/e2etest` package** hit the 10-minute test timeout while running init and provider-plugin tests. I didn't re-run it without my changes, but those tests don't touch import handling.
+
+One limitation remains: the parent-overrides-child rule still works at the resource level. If a parent module imports `module.child.x["a"]` and the child module imports its own `x["b"]`, the child's block is still ignored. Fixing that would mean comparing instance keys after expansion, so I left it out of this change.
+
+I haven't committed anything.

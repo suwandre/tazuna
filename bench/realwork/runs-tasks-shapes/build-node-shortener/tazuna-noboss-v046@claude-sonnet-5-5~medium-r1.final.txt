@@ -1,0 +1,19 @@
+I've built the shortener in `server.mjs` (standard library only), and my four tests in `test/server.test.mjs` pass. Run them with `node --test test/`.
+
+The tests cover:
+- Creating, looking up and deleting links through the API.
+- Redirects with percent-encoded non-ASCII characters.
+- 21 concurrent clicks, all counted after a restart.
+- The validation errors and their order, plus the 405 and 404 answers.
+- HTML escaping on the form page.
+- The rate limit and its `Retry-After`.
+
+I did not run the server from the command line with `--port` and `--data`.
+
+- **Storage:** everything is saved to an append-only log, `links.jsonl`, in `dataDir`. Each new link, click and delete is written to it before the response is sent. Deleted codes stay recorded, so they are never reused. A half-written last line, for example after a crash, is skipped on startup.
+- **Delete tokens:** only a hash of each token is stored, so the token can't be read back from the data folder.
+- **Rate limiting:** it is per client IP and the state is in memory only, so it resets on restart.
+- **Generated codes:** they also skip the reserved words, so a random code can't turn out to be `shorten`.
+- **Redirect `Location`:** I percent-encode control characters, spaces and non-ASCII in it, so an odd stored URL can't break the header.
+- **`expires_at`:** it must be a full RFC 3339 timestamp with a time zone and a real calendar date. A leap-second `:60` is rejected.
+- **405 answers:** any single-segment path, such as `/abc`, answers 405 with `Allow: GET` for non-GET methods. HEAD is not supported.

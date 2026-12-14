@@ -1,0 +1,15 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The Caddyfile from the issue now parses, and the package tests pass.
+
+**Cause:** The lexer already marks quoted tokens (`Token.Quoted()`), but most brace checks in the parser and dispenser compared only the token text. A quoted `"{"` therefore opened a block.
+
+**Changes:**
+- `caddyconfig/caddyfile/parse.go`: brace checks in `directives()`, `directive()`, `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, and the snippet/import nesting count now skip quoted tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextBlock()` skips quoted braces the same way.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestParseAll` cases with `respond "{"`, `respond "}"`, and a header value containing both braces inside a block.
+
+**Verification:**
+- `go test ./caddyconfig/...` passes.
+- The new `TestParseAll` cases fail on the original code and pass with the fix.
+- `gofmt` and `go vet` are clean on the package.
+
+I did not run `go test -race ./...` or golangci-lint.

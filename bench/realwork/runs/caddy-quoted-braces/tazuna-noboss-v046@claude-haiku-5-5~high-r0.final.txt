@@ -1,0 +1,21 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The reported Caddyfile now adapts to a `static_response` with body `"{"`. Changes are uncommitted.
+
+**Cause:** The lexer already returned quoted braces as tokens with `wasQuoted` set, but the parser and dispenser compared only the token text against `{` and `}`. Quoted `"{"` was counted as a block opening, which swallowed the server's closing brace. Quoted `"}"` raised "no matching opening brace".
+
+**Fix:** Every brace-syntax comparison now also requires the token to be unquoted, using the existing `Token.Quoted()` helper.
+- `caddyconfig/caddyfile/parse.go`: server address parsing, `directives()`, `directive()`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens` (snippet and `import` bodies), the `{`/`}` nesting count in import substitution, and the anonymous-import-block check.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr`.
+
+Unquoted behaviour is unchanged. Backtick-quoted and heredoc braces are treated the same as `"`-quoted ones, since they all set `wasQuoted`.
+
+**Tests:**
+- `parse_test.go`: `TestParseQuotedBraces` covers `"{"`, `"}"`, backticks, quoted braces beside a real nested block, quoted `}` inside a snippet, and the error cases (quoted `{` as a snippet opener, quoted `}` closing a site).
+- `dispenser_test.go`: `TestDispenser_QuotedBraces` covers `NextArg`, `NextBlock`, and `ArgErr`.
+- Two adapt fixtures in `caddytest/integration/caddyfile_adapt/`: the reported case, and a snippet with quoted `"}"` plus a quoted `"{"` in a site.
+
+`go test -race -short ./caddyconfig/...` passes, the adapt integration test passes, and `golangci-lint run ./caddyconfig/caddyfile/...` reports 0 issues. I also checked that `caddy fmt` leaves quoted braces alone.
+
+**Choices and notes:**
+- I left `{block}` and `{blocks.*}` substitution alone. Those are placeholders, not brace delimiters, so the quoting question doesn't apply to them.
+- I found a pre-existing quirk and did not change it: a stray top-level `}` after a complete site block is parsed as a site address rather than a syntax error. The original binary behaves the same way.
+- Per AGENTS.md, this is AI-assisted work (Claude Haiku 5.5). If you open a PR, that needs disclosing, and a human needs to be able to explain each line.

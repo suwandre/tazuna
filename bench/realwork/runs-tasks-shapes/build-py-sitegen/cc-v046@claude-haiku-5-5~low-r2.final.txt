@@ -1,0 +1,16 @@
+I built `sitegen` as a standard-library Python package. `python3 -m sitegen build example OUT` builds the example site and exits 0. The 11 unit tests pass, and I haven't committed anything.
+
+**Files**
+- `sitegen/`: `cli.py`, `build.py` (validation, rendering, writing), `posts.py` (front matter), `markdown.py`, `templates.py`, `feed.py`.
+- `tests/test_sitegen.py`: covers emphasis and code-span rules, error reporting, drafts, ordering, the feed, and OUT being left untouched on error. Run with `python3 -I -m unittest discover -s tests -t .`.
+
+**Choices I made where the spec is silent**
+- **OUT overlapping SRC is refused** (for example `build X X` or `build X X/out`). Otherwise the "remove OUT first" rule could delete the source. This error is `OUT: must not be SRC or overlap it`, and it exits 1.
+- **Missing or malformed site parts are errors**: `site.json` missing, not an object, or a key that is not a string; a missing template; a missing `content/`; `static` that is not a folder. The spec doesn't define these, so I used simple messages in the same `PATH: MESSAGE` form.
+- **An empty value counts as not given**, including for duplicate-key checks, so `slug:` followed by `slug: x` is not an error.
+- **Front-matter problems are reported per line**: each bad line gets its own error with its line number.
+- **Slug uniqueness counts a post whose slug is well-formed**, even if it has other errors.
+- **Lines that are only tabs count as blank.** The spec says spaces, but I used Python's whitespace trimming throughout.
+- **Post and tag list HTML** follow the spec's exact shape. Tag lists are one line; post lists are one `li` per line.
+
+Nothing else in the spec was changed or left out. Pages, feed and static copying all behave as specified, and the example site's output looked right on inspection.

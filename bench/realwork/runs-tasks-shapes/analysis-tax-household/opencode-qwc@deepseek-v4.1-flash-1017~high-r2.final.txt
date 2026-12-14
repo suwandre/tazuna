@@ -1,0 +1,26 @@
+The 2025 Brenner household return is complete and written to `answers.json`.
+
+Key results:
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — short-term net | -13,586.32 |
+| Capital gains — long-term net | 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations deduction | 5,395.60 |
+| Childcare deduction | 6,940.75 |
+| Work expenses deduction | 624.47 |
+| **Taxable income** | **128,639.61** |
+| **Income tax** | **22,751.88** |
+| Child credit | 4,523.97 |
+| Dividend credit | 438.16 |
+| **Tax paid** | **20,316.55** |
+| **Balance due** | **-2,526.80** |
+
+The negative balance due means the household is due a refund of **T 2,526.80**.

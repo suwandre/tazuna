@@ -1,0 +1,31 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. Every case from the issue round-trips, and the tests I ran pass. Nothing is committed.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` drops the `+`, which is how `+(5m + 1m)` already behaves. Scalar contexts like `(5)` and `(5) + 1` are unchanged.
+
+**How:** a number literal has no field to record parentheses. So when it is parenthesised in a duration position, the parser now wraps it in a unary `+` duration expression with `Wrapped: true`. That prints as `(5s)` and evaluates to the same value. The change is in `promql/parser/parse.go` (`wrapDurationExpr`) and two places in `generated_parser.y`. I regenerated `generated_parser.y.go` with goyacc; only the action code changed, not the parse tables.
+
+**Behaviour change:** `foo offset (5m)` and `foo[(5s)]` now store their duration in `OriginalOffsetExpr` / `RangeExpr`, not in `OriginalOffset` / `Range`. The engine fills in the value at evaluation time, the same way it already does for `(5m + 1m)`. Any code reading the parsed AST directly will see the new shape. This is why the two existing `foo offset ±(5)` AST expectations in `parse_test.go` had to be updated.
+
+**Errors stay at parse time:** the "duration must be greater than 0", "division by zero" and "modulo by zero" checks used to look only for a bare literal. They now also unwrap parentheses and unary signs (new `constantDurationValue` helper). Without this, `foo[(0)]`, `foo[-(5m)]`, `4d/(0)` and `4d%-(0)` would only fail once a query ran.
+
+**Tests added:**
+- **`printer_test.go`:** round-trip cases for the issue's examples, plus subquery, nested and mixed forms.
+- **`parse_test.go`:** parse-error cases for the four inputs above.
+- **`duration_expression.test`:** evaluation cases for `offset (4)`, `+(4s)`, `-(4)`, `[(30s)]` and `[(30s):(10s)]`. I briefly broke one expected value to confirm these cases actually run.
+
+Two limitations are left as they are:
+- Doubled parentheses still collapse: `offset ((5m))` prints as `offset (5m)`. `Wrapped` is a true/false flag, and multi-term expressions already behave this way.
+- `Pretty()` on a top-level duration expression would show the wrapped literal as `(+5m)`. Offsets and ranges inside selectors print through `String()`, so they aren't affected.
+
+Suggested release note:
+```release-notes
+[BUGFIX] PromQL: Preserve parentheses around plain duration literals in offsets and range/subquery brackets (e.g. `foo offset (5m)`) when printing expressions.
+```

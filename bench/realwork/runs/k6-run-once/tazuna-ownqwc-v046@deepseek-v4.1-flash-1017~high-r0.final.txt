@@ -1,0 +1,29 @@
+Checked the diff against the request — all paths are covered.
+
+## Summary of changes
+
+**`internal/cmd/options.go`**
+- Added the `--once` flag to the shared option flag set (available to `run`, `cloud run`, `cloud run --local-execution`, `archive`, and `cloud upload`).
+- Added `validateOnceFlags()`, which rejects `--once` combined with `--iterations`, `--vus`, `--duration`, or `--stage` (`--once cannot be combined with --iterations`, etc.).
+
+**`internal/cmd/config.go`**
+- Added `Config.Once` (`json:"once"`, `envconfig:"K6_ONCE"`) with `Apply()` support.
+- `getConfig()`/`getPartialConfig()` now read the flag.
+- Added `applyOnceMode()`: runs after config consolidation, clears `vus`/`iterations`/`duration`/`stages`, errors with exit code 104 when more than one scenario exists (`--once can run a single scenario only`), and replaces the executor with a `shared-iterations` scenario (1 VU / 1 iteration). Preserves the scenario name, `exec`, `env`, `tags`, and scenario `options` (browser options); avoids the #883/#2529 shortcut-override issue since transformation happens on the consolidated options.
+
+**`internal/cmd/cloud_run.go`** – local-execution config also parses `once`.
+
+**`internal/cmd/test_load.go`** – applies `applyOnceMode()` in `consolidateDeriveAndValidateConfig()`, so both the consolidated config (used by archive/cloud) and the derived config get the transformed scenarios.
+
+**`internal/cmd/run.go`** – added a `--once` example to `k6 run --help`.
+
+**Tests (`internal/cmd/config_test.go`)**
+- `TestApplyOnceMode`: disabled mode, no scenarios, single-scenario preservation (exec/env/tags/options, shortcut discard), multiple-scenario error with invalid-config exit code.
+- `TestOnceFlagConflicts`: each conflicting shortcut flag plus the standalone `--once` case.
+- `TestConfigOnceEnvAndApply`: `K6_ONCE` env parsing and config layering.
+
+## Verification
+- `go build ./internal/cmd/...` – OK.
+- Manual checks: single scenario preserved (`custom` exec, env, scenario name, 1 iteration), no-scenario script runs default once, multi-scenario and `--iterations` combinations error, and `k6 archive --once` emits the transformed `shared-iterations` metadata.
+- `go test ./internal/cmd/ -run 'TestApplyOnceMode|TestOnceFlagConflicts|TestConfigOnceEnvAndApply'` – pass.
+- `go test ./internal/cmd/ -count=1 -skip TestStdLogOutputIsSet` – pass. (`TestStdLogOutputIsSet` fails identically on the base commit in this environment, so it's a pre-existing/unrelated failure.)

@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the memo's format. Nothing has been committed.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+Things in the exports that affect the numbers:
+- **Duplicate lines in the German export:** 72 entries appear twice, and each pair is an exact copy. Following the memo, I counted each entry once. That leaves 7,740 entries in each of the three files.
+- **Reversals:** each file has 140 reversing entries. Each one names an entry in the same file with the same account and amount, and none reverses another reversal. Dropping both sides gives 3 × 140 × 2 = 840. Reversals carry the same sign as the entry they cancel, so they have to be removed rather than added together.
+- **Intercompany:** the only counterparties outside the usual customer and vendor ids are the three subsidiary codes and `BANK`. Only entries with a subsidiary code were treated as intercompany. `BANK` stays in, so its entries count wherever their account puts them.
+- **Top customers:** the race isn't close: about $2.36M, $1.92M and $1.71M for the top three, then $1.16M for fourth.
+
+I ran this with a short Python script kept outside the project (`/tmp/consol_scripts/consol.py`). It checks that each pair of duplicate lines is identical, that every reversal names an existing entry, and that every account is in the chart of accounts. It also uses exact decimal arithmetic and rounds only at the end. Operating income matches revenue minus COGS minus the three opex lines to the cent.

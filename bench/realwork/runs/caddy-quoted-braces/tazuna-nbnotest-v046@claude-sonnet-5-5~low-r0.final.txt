@@ -1,0 +1,7 @@
+Quoted `{` and `}` no longer count as block delimiters, so your example Caddyfile now parses. The tests in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass; I didn't run the rest of the repo's tests or the linter.
+
+The changes are in `caddyconfig/caddyfile/parse.go`. Every place that treated `{`, `}` or `{}` as a brace now first checks that the token wasn't quoted. That covers address parsing, server-block and directive nesting, the brace assertions, snippet and block-extraction nesting, and the "anonymous blocks" check.
+
+I added `TestQuotedBracesIgnoredForBlocks` to `parse_test.go`. It covers quoted `"{"`, `"}"` and backtick-quoted braces inside a block, and checks that a genuinely unclosed block still errors.
+
+Per the project's AI-contribution rules: this change was written with AI assistance (Claude Sonnet 5.5), so disclose that if you submit it, and be ready to explain every line.

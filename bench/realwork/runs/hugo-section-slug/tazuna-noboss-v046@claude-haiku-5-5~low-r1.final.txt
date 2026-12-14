@@ -1,0 +1,14 @@
+The `TestCascadeEditIssue12449` failure was my bug, and it's fixed. The other four failures are the network tests you flagged, and they fail on the base commit too.
+
+**Cause:** the slug-path helper returned early for any section without its own slug. That dropped the section's path segment whenever a descendant had a slug. For example, `/mysect/subsect` rendered as `/subsect/` because `mysect` was skipped.
+
+**Fix** (`hugolib/page__paths.go`): `sluggedSectionPath` now always builds the full path, using each section's slug or its directory name. It separately tracks whether any section in the chain has a slug, and only overrides the URL when one does.
+
+**Results:**
+- `go test ./resources/page/` passes.
+- `go test ./hugolib/` passes except `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod`, and `TestGitInfoFromGitModuleWithGoModInSubdir`. They fail with `CONNECT tunnel failed, response 403` when fetching from github.com. I stashed my changes and confirmed the same four fail on the base commit. I left them alone.
+- `TestCascadeEditIssue12449` passes now.
+
+I also added `TestTaxonomyAndTermSlug` and `TestSectionSlugAffectsDescendantURLs` in `hugolib/page_permalink_test.go`.
+
+I did not run `./check.sh`. Its `staticcheck` install needs network access, which this sandbox doesn't have, so I ran `gofmt` and `go vet` on the changed packages.

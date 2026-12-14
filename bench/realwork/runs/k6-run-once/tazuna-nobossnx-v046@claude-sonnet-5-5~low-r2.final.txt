@@ -1,0 +1,15 @@
+I added `--once`. The new tests and the existing config and flag tests in `internal/cmd` pass, but I haven't run it end-to-end with a real script or run the full suites.
+
+- **Where it lives:** the flag is registered in `optionFlagSet()` in `internal/cmd/options.go`, so `k6 run`, `k6 cloud run`, `k6 archive` and `k6 cloud upload` all get it.
+- **When it applies:** it's applied in `consolidateDeriveAndValidateConfig` right after config consolidation, which is the "transform after consolidation" point from the issue. It still runs before threshold parsing and validation.
+- **What the transform does:** it's `executor.ApplyOnce` in `lib/executor/once.go`.
+  - With no scenarios, it builds a `default` shared-iterations scenario with 1 VU and 1 iteration.
+  - With one scenario, it swaps the executor for shared-iterations and keeps `exec`, `env`, `tags` and browser options. Start time, graceful stop and the old executor fields are dropped.
+  - With more than one scenario, it returns the error `--once can run a single scenario only`.
+  - Top-level `vus`, `iterations`, `duration` and `stages` are cleared.
+- **Combined with shortcut flags:** `--once` together with `--vus`, `--iterations`, `--duration` or `--stage` gives `--once cannot be combined with --<flag>`. The check is on explicitly passed flags only, so a script's own `options.vus` doesn't trigger it, and neither does the `--vus` default of 1.
+- **Tests:** `lib/executor/once_test.go` covers the no-scenario, single-scenario and multiple-scenario cases. `internal/cmd/test_load_once_test.go` covers the flag conflict error.
+
+Not covered:
+- **`K6_VUS`-style env vars:** they aren't treated as conflicts with `--once`. Their values are cleared by the transform rather than rejected.
+- **`k6 cloud run --local-execution` and `k6 archive`:** I assumed they pick up the transformed config because they share `consolidateDeriveAndValidateConfig`, but I didn't check this.

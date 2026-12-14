@@ -1,0 +1,15 @@
+`--once` now works on `k6 run`, `k6 archive`, `k6 cloud` and `k6 cloud run`, including `--local-execution`. The new tests pass. One existing test, `TestStdLogOutputIsSet`, fails, but it fails the same way with my changes stashed. I didn't try the `cloud` commands against a real cloud, so that path is untested.
+
+- **Flag:** `--once` is registered next to the other option flags in `run.go`, `archive.go` and `cloud.go`.
+- **Transform:** `applyOnce` in `internal/cmd/once.go` runs after config consolidation and before the scenarios are derived, so it overrides every config layer.
+  - **No scenarios:** it builds a `default` shared-iterations scenario with 1 VU and 1 iteration.
+  - **One scenario:** it swaps the executor for shared-iterations with 1/1 and keeps the scenario's name, `exec`, `env`, `tags` and `options`. Start time and graceful stop are dropped.
+  - **Several scenarios:** it fails with `--once can run a single scenario only`.
+  - **Shortcut options:** `vus`, `iterations`, `duration` and `stages` are cleared, so they can't override the scenario.
+- **Flag conflicts:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`. Both errors exit with the invalid-config code.
+- **Script and env options:** only CLI flags are rejected. A script that sets `iterations` in its own options is not an error, those options are just discarded.
+- **Tests:**
+  - **`once_test.go`:** unit tests for the flag check and the transform.
+  - **`tests/cmd_run_once_test.go`:** integration tests that run a single-scenario script with `exec`, a plain default script, and the two error cases.
+
+The `internal/cmd` unit tests and the integration tests matching `Cloud|Archive|Help` otherwise pass. I didn't run the rest of the integration suite.

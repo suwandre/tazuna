@@ -1,0 +1,17 @@
+I wrote the run 42 QC answers to `answers.json` in the project root, in the format the README gives. S03 fails the acceptance threshold, so the libraries should not go to the analysis group until that is resolved.
+
+Key results:
+- **Failing sample: S03** (70.44% passing, below the 85% threshold). The other six samples pass.
+- **Run pass rate:** 87.88% (20,256 of 23,050 reads).
+- **Discarded:** too_short 1,862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3,899.
+- **Top 6-mer:** control `GTCCAT`, treated `CTTGAC`.
+
+I applied the corrections in `run_notes.md`:
+- S03 and S04 barcodes are swapped relative to `samplesheet.csv`: S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`.
+- S08 (`GATCAGTC`) is withdrawn, so it is excluded from every answer. Its file is in `fastq/`, but I skipped it.
+- S05 spans lanes 1 and 2, so I summed both lanes for it. Gzipped and plain files are both read.
+
+The counts reconcile: reads in minus reads passing equals the discarded total (2,794).
+
+The script is in `/tmp/run42_qc/qc.py`, outside the data directory. The draft copy is in `/tmp/run42_qc/answers_draft.json`. I did not commit anything.

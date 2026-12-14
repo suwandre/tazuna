@@ -1,0 +1,24 @@
+Parenthesised plain durations now survive `String()`. `foo offset (5)` prints as `foo offset (5)` instead of `foo offset 5s`, and the other four lossy cases from the report are fixed the same way. The changes are uncommitted in the working tree, with no PR opened.
+
+**What changed**
+- `NumberLiteral` gets a `Wrapped` flag, mirroring `DurationExpr`. `(N)`, `+(N)` and `-(N)` in duration positions set it, and the printer emits the parens.
+- `OriginalOffsetExpr`, `RangeExpr` and `StepExpr` are typed `*DurationExpr`, so a wrapped literal is stored as a unary-`+` `DurationExpr` around it. The numeric value is still set at parse time, so `translate_ast` and other direct readers of `OriginalOffset` see the same values as before.
+- `generated_parser.y` was edited and `generated_parser.y.go` regenerated with the Makefile's goyacc command. The conflict counts are unchanged.
+- The subquery step printer now prefers `StepExpr` over the numeric `Step`, as the range and offset printers already do. Without this, `[5m:(1m)]` loses its parens.
+
+**Choices to check**
+- `-(5)` prints as `(-5)`, with the sign inside the parens. That re-parses to the same AST. Keeping `-(5)` exactly would need a different AST shape for negated literals.
+- `+(5)` prints as `(5)`. The `+` is dropped, matching the existing `+(5m + 1m)` behaviour.
+- A bare `5` is not a duration literal, so it prints as `(5)`, not `(5s)`.
+- Evaluated subquery steps now print their expression form. For example, `[5m:step()]` prints `step()` after the duration visitor runs, where it used to print `1s`.
+- Parser output changes for `foo offset (N)` and `foo offset -(N)`: `OriginalOffsetExpr` is now set alongside `OriginalOffset`.
+
+**Verification**
+- Tests added or updated in `printer_test.go` (round-trips), `parse_test.go` (wrapped offset, range and step AST, duplicate-offset and division-by-zero errors) and `durations_test.go` (visitor evaluation of the wrapper shapes).
+- `go test` passes for `promql/parser`, `web/api/v1` (translate-AST tests) and the offset/subquery/duration tests in `promql`.
+- `golangci-lint run ./promql/parser/...` is clean and `gofmt` is clean.
+- The reproduction on the unmodified code matched the issue's table.
+- `TestRecoverParserRuntime` panics by design, and the test passes.
+
+**Not done**
+- No commit, and no PR. If you open one, the AGENTS.md conventions apply: a `promql/parser:` title, a `[BUGFIX]` release-notes block, and `git commit -s`.

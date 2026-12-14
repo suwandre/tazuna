@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the memo's format.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I got there**
+- **DE01 duplicates:** 72 entry IDs appear twice in the German export. Each pair is an exact copy, so I counted each ID once.
+- **Formats:** I parsed the three date formats and the German decimal-comma amounts. Each entry was converted at the average rate for its own month.
+- **Reversals:** 420 reversing entries cancel 420 original entries, giving 840 excluded in total across the three files. Every reversal points to an entry in the same file.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 were excluded from all consolidated figures.
+- **Revenue:** negative entries on revenue accounts were kept as recorded, as the memo requires.
+
+**Verification:** I checked the duplicate rows, the reversal links and the overlap counts directly against the raw files. I did not add a test file, since this was a one-off calculation rather than code to maintain. The calculation script is in `/tmp/fc-script/` and outside the project folder.

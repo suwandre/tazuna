@@ -1,0 +1,28 @@
+I've written the FY2025 answers to `answers.json` in the format the memo gives. The file parses and has all nine keys. I haven't committed it.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I counted:**
+- **DE01 duplicates:** 72 repeated lines. Each repeat is identical to its first occurrence, so I kept one copy per entry id.
+- **FX:** each entry is converted at the rate for its own entry-date month.
+- **Reversals:** 420 reversing entries, each naming an entry that exists in the data. I dropped both sides, so 840 entries are excluded. I read "reversal entries excluded" as the entries rule 2 removes, both sides included. If the board pack means only the 420 reversing entries, that line changes.
+- **Intercompany:** counterparties US01, DE01 and JP01. Rule 2 runs first, so the 14 intercompany reversal pairs count as reversals, not as intercompany elimination.
+- **Revenue:** revenue accounts minus contra-revenue, with negative revenue entries (price adjustments) left in as recorded.
+- **Rounding:** only the final figures are rounded, to cents or two decimal places, half-up.
+
+**Checks:**
+- Operating income is revenue minus COGS minus the three opex categories, and it reconciles to the rounded figures.
+- Q3 revenue was about 8.19m and Q4 about 8.66m, both external only.
+- The "BANK" counterparty is excluded from the top-customer ranking, which uses only C- ids. It doesn't appear in the top six anyway.
+
+The scratch scripts are in `/private/tmp/fy25_scratch/`, outside the repo and the data folder.

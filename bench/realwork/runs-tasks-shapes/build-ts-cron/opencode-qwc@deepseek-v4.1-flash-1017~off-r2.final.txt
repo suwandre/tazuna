@@ -1,0 +1,22 @@
+I've implemented the library in `src/`. It runs directly with Node 26 (no build step, no packages) and is validated against the spec and a brute-force minute scan.
+
+## Files
+
+- `src/cron.ts`: the public module. It exports `CronError`, `parse`, `nextRuns`, `matches`, plus the `Schedule` type, and nothing else.
+- `src/errors.ts`: `CronError` (with `name === "CronError"`).
+- `src/field.ts`: field specs, names, and the parsing of one field's list/range/step syntax.
+- `src/calendar.ts`: Gregorian date maths (leap years including 2100/2000, weekday, month lengths) on whole UTC minutes.
+- `src/types.ts`: the `Schedule` interface and small helper types.
+
+## Behaviour notes
+
+- **Parsing:** names are case-insensitive and field-specific; `7` becomes `0` in day-of-week before sorting/deduping; `a/n` means `a–L/n`; `*/n` starts at the field's first value. The "can never fire" check uses the real month lengths, so `0 0 29 2 *` is valid and `0 0 30 2 *` is not. Every listed error case in the spec throws `CronError` with a message naming the field and the offending item.
+- **Day-of-month / day-of-week:** a field starting with `*` (including `*/2`) is unrestricted. If either is unrestricted, a day must match both; otherwise either may match.
+- **`nextRuns`:** results are whole minutes strictly after `from`. It walks months and days, never minute by minute, so 200 runs of `0 0 29 2 *` (out to 2844) take milliseconds. It stops near year 275760 where the `Date` range ends. Invalid `count` or `from` throws `RangeError`; the expression is parsed first, so a bad expression throws `CronError` even when `count` is also wrong.
+- I also made calls with a non-string expression or a non-`Date` throw `CronError` / `TypeError` rather than failing obscurely.
+
+One gotcha hit during development: Node resolves `./field.ts` by stripping the extension to `./field`, which collided with a `fields.ts` and broke imports. I merged the two files, so every import path is now unambiguous.
+
+## Verification
+
+I ran (with throwaway scripts outside `src/`) every example and error case from the spec, chronological invariants on several expressions, and a fuzz run of 520 random expressions compared against a minute-by-minute scan: 0 mismatches. The README command works as written.

@@ -1,0 +1,21 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. It turns the script's single scenario, or the default function if there are no scenarios, into one `shared-iterations` scenario with 1 VU and 1 iteration. The new tests pass. Nothing is committed yet.
+
+**How it works**
+- The flag sits with the other test options (`internal/cmd/options.go`), so all three commands get it, and so does `k6 cloud upload`.
+- The change happens in `internal/cmd/test_load.go`, right after the config layers are merged and before validation. Nothing set later can override it, and archives and cloud uploads include the changed scenarios.
+- The logic is in the new file `internal/cmd/once.go`:
+  - It keeps the scenario's name, `exec`, `env`, `tags` and `options` (including browser options).
+  - It drops everything else, including `startTime` and `gracefulStop`, and clears the top-level `vus`, `iterations`, `duration` and `stages`.
+  - With more than one scenario it stops with `--once can run a single scenario only`.
+  - With `--vus`, `--iterations`, `--duration` or `--stage` it stops with `--once cannot be combined with --<flag>`.
+  - Both errors exit with the invalid-config exit code.
+  - `setup()` and `teardown()` run as normal.
+
+**Tests**
+- `internal/cmd/once_test.go` covers the change itself: no scenarios, one scenario, several scenarios, and each conflicting flag.
+- `internal/cmd/tests/cmd_run_once_test.go` runs `k6 run --once` end to end. It checks that exactly one iteration runs, with the scenario's name, `exec`, env and tags kept, the executor switched, and setup/teardown run. It also checks the two error cases.
+- I also ran `k6 archive --once` by hand: the archive holds `{"foo": {"executor": "shared-iterations", "exec": "f", "vus": 1, "iterations": 1, ...}}`.
+
+**Other failing tests:** a full `go test ./internal/cmd/...` run still has failures in `TestSSLKEYLOGFILE*`, `TestRunTags` and `TestStdLogOutputIsSet`. The first three also fail with my changes stashed. `TestStdLogOutputIsSet` passed in that stashed run, but fails on the unchanged code when run on its own with `-count=3`, and the error is about a cookie and a blocked request, not the config. I didn't fix any of these.
+
+**Decision for you:** the conflict check only looks at command-line flags. If `vus`/`iterations` come from the script, environment variables or the config file, `--once` silently overrides them instead of failing. I chose that because the request only mentions shortcut flags; it's a small change if you'd rather it fail in those cases too.

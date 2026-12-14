@@ -1,0 +1,31 @@
+I've worked out your 2025 return and saved the figures to `answers.json`. You owe **−2,526.80 T**, which means you should get a refund of 2,526.80 T. I checked the capital gains carry-forward by hand; the other figures come straight from a script I wrote to apply RULES.md to your documents.
+
+| Figure | Talens |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term −13,586.32, long-term 35,361.97 | taxable 5,443.91 |
+| Capital losses carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations 5,395.60, childcare 6,940.75, work expenses 624.47 | |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child 4,523.97, dividend 438.16 | |
+| Tax paid | 20,316.55 |
+| **Balance** | **−2,526.80 (refund)** |
+
+How I handled the cases where the rules decide what counts:
+- **Documents for other years:** Joel's 2024 Kettle Lane statement, the 2024 Harbour certificate and anything dated 2024 are left out. Rent received on 2024-12-30 for January 2025 is excluded; the January 2026 rent you received early, on 2025-12-29, is included.
+- **Westbrook:** only Ada's corrected statement counts. Her pension contributions total 10,799.10 T, so they're capped at 10,000 T.
+- **Interest:** this includes Pia's account and the Lumen interest, with the two Lumen interest corrections taken off.
+- **Dividends:** tax withheld only counts as paid for Tarrowmere Exchange (TWX) companies.
+- **Share sales:** cancelled trades are ignored. For Fernhill, which doesn't say which purchase a sale came from, I used first-in-first-out per account and share, counting every sale since the account opened. Last year's capital losses could only be used up to half of this year's net gain.
+- **Rental:** Unit A counts as 96/175 of the floor area. Deposits, improvements (including the solar panels), mortgage principal and Unit B's costs are excluded. The insurance refund reduces the insurance cost.
+- **Donations:** only to charities registered on the donation date, at most 1,500 T per charity. Refunds count against the receipt they refund, using that receipt's date.
+- **Childcare:** only Pia and Ole count. Max is 13 on 31 December 2025, so he no longer qualifies; Lina is too old.
+- **Child credit:** Lina turns 18 in November 2025, so she's excluded, leaving three children. The credit is reduced because total income is over 150,000 T.
+- **Tax paid:** this includes only the four 2025 instalments (2,600 T). The 2024 balance payment, the 2023 refund and the late-payment interest are for other years, so they're left out.
+
+The script is at `/tmp/tax2025.py`, outside the project, so it may not be kept; it's worth saving if you'll want to rerun it. Running it again gives the same `answers.json`.

@@ -1,0 +1,22 @@
+Done. `answers.json` is written. Here are the figures and how each one was reached.
+
+| Figure | Amount (T) | How |
+|---|---|---|
+| employment_income | 141,605.16 | Three 2025 statements. The **corrected** Westbrook statement replaces the original. Kettle Lane **2024** is excluded (§1.2). Ada's pension contributions (2,843.10 + 7,956.00 = 10,799.10) are capped at 10,000.00 per adult (§2.3); Joel's 4,664.99 counts in full. |
+| interest_income_taxable | 949.51 | Cobalt 148.90 + Harbour 612.38 + Pia's youth account 23.07 + Lumen 2025 interest 1,168.28 less its 14.52 of corrections = 1,949.51, less the 1,000.00 allowance. Harbour's 2024 certificate and Lumen's December 2024 interest are excluded. |
+| dividend_income | 8,479.59 | Fernhill gross = net + withheld; Northgate gross. Filtered on **payment** date (2026 pay-dates excluded). |
+| capital_gains | ST 3,974.22 / LT 56,136.88 / taxable 32,042.66 / carryforward 0.00 | Northgate uses the **named lot** (cancelled sales ignored); Fernhill has no lots, so **FIFO** per account and security, with the fee split proportionally and the >365-day rule. The 13,300.22 prior-year loss is fully used (half the net gain is 36,705.66). |
+| rental_income | 36,431.56 | Unit A rent minus A-only costs and 96/175 of shared costs − 2% × 312,000 × 96/175 worth of depreciation. Deposits, improvements and principal are excluded. |
+| **total_income** | **219,508.48** | |
+| deductions | donations 5,395.60 · childcare 8,260.75 · work 624.47 | Only charities registered on the donation date count (Greenway from 2025-04-01, Lantern to 2025-06-30, 4 payees not on the register). Riverbank's donations are capped at 1,500. Pia's childcare hits the 4,000 cap; Lina is 18, so excluded. Ada's work costs are 1,224.47 − 600. |
+| taxable_income | 182,227.66 | less 23,000.00 standard allowance and the deductions. |
+| income_tax | 38,828.30 | Joint brackets: 0% up to 24,000, 18% to 96,000, 30% to 200,000. |
+| credits | child 1,229.49 · dividend 438.16 | Child credit 5,400 − 6% of 69,508.48 above 150,000; 10% of gross TWX dividends. |
+| tax_paid | 20,316.55 | Withheld: 17,059.30 + 657.25, plus the 2,600.00 of 2025 instalments. The 2024 balance, the 2023 refund and the 2024late-payment interest are excluded. |
+| **balance_due** | **16,844.10** | You owe this. |
+
+Verification:
+- `tax_return.py` computes from the documents using exact Decimal arithmetic, with each §2–§11 figure rounded once. Run `python3 tax_return.py` to regenerate `answers.json`.
+- `test_tax_return.py` has 18 tests (`python3 -m pytest -q`), all passing. They cover the correction, the pension cap, the cancellation, the FIFO piece-level gains against an independent exact-fraction check (Adjusted gross 17,274.4449… → 17,274.44; LT 56,136.8770 → 56,136.88), the floor-area share, the donation date/register caps, the refund chaining, the brackets, the phase-outs and the payments filter.
+
+Two bugs the tests caught along the way: the correction was first dropping **both** Westbrook statements, and `sum()` over an empty list returned `int 0`, which forced the work-expense total to round to the wrong figure. Both are fixed.

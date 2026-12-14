@@ -1,0 +1,31 @@
+I've computed all twelve figures and written them to `answers.json` in the memo's format. A Python script (`/tmp/stwork/compute.py`) does the calculations from the memo's rules and the maintenance log.
+
+**Two log entries that affect the data:**
+- **ST03 temperature units:** the old logger reported Fahrenheit, so I converted every reading stamped before 2025-04-15 09:00 UTC to Celsius. The values line up at the changeover: 26.9 °F (about −2.8 °C) at 08:00, then −3.0 °C at 09:00.
+- **Re-sent and late rows:** 235 duplicate rows were dropped across all files, keeping the first copy of each timestamp. Rows that are out of order, such as ST05's late uploads at the end of its file, are placed by their timestamps.
+
+**Headline results:**
+
+| Question | Answer |
+|---|---|
+| Longest heatwave | ST04, 15 days from 2025-08-14 |
+| Coldest night | ST03, 2025-01-20, −21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+| Duplicate rows dropped | 235 |
+
+I double-checked the wettest day because it is far above the next highest (17.7 mm at ST03). It's spread across 15 rainy hours in one long storm, not one bad reading, so the figure looks real.
+
+**Per station:**
+
+| | ST01 | ST02 | ST03 | ST04 | ST05 | ST06 |
+|---|---|---|---|---|---|---|
+| Complete days | 358 | 359 | 355 | 358 | 360 | 359 |
+| Annual mean (°C) | 10.29 | 14.1 | 4.42 | 22.44 | −0.02 | 17.16 |
+| Mean diurnal range (°C) | 7.54 | 11.71 | 9.33 | 6.77 | 7.44 | 10.11 |
+| Frost days | 95 | 69 | 183 | 0 | 246 | 3 |
+| Warmest month | 2025-07 | 2025-07 | 2025-07 | 2025-08 | 2025-08 | 2025-01 |
+| Heatwaves | 0 | 4 | 1 | 8 | 0 | 3 |
+| Annual precipitation (mm) | 484.7 | 145.7 | 275.5 | 540.2 | 508.4 | 308.7 |
+| Missing hours | 208 | 164 | 215 | 204 | 189 | 154 |
+
+ST06's warmest month is January, which fits a southern-hemisphere station. The file is plain JSON, so ST02's mean of 14.10 is written as `14.1`.

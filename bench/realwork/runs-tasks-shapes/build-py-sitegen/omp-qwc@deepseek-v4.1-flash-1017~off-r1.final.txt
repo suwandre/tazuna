@@ -1,0 +1,24 @@
+Done. `sitegen/` — stdlib only, `python3 -m sitegen build SRC OUT`.
+
+**Layout**
+- `site.py` — line splitting, `site.json` checks, front-matter validation (all errors collected), post model, slug uniqueness.
+- `markdown.py` — block parser (fence/heading/list/paragraph), one-pass inline renderer (code → link → emphasis), `first_paragraph` plain-text summary.
+- `template.py` — `{{ key }}` one-pass substitution.
+- `build.py` — page/feed rendering, check-everything-then-write: builds into a sibling temp dir, then replaces OUT.
+- `__init__.py`/`__main__.py` — CLI.
+
+**Every check ran after the last edit**
+- `python3 -m sitegen build example /tmp/ex-out` → exit 0; post/tag/home pages, feed and `static/` as expected; the tour post renders list, fence, `<code>`, `<strong>`.
+- Edge-case runs, each observed:
+  - Inline: `2 * 3 * 4` untouched, `snake_case` plain, `**a **b** c**` → `*<em>a <strong>b</strong> c</em>*`, emphasis never crosses a code span or link, unescaped `<b>` escaped, URL `?a=1&b=2` → `&amp;`.
+  - Front matter: CRLF, unclosed block, missing/no `---`, bad and impossible dates (`2024-02-30`, `2024-1-01`), duplicate key, unknown key, colon-less line, `draft: yes`, bad tag, bad slug (given and from file name), empty value = absent.
+  - Errors: all problems printed as `error: PATH: MESSAGE`, exit 1; pre-existing OUT untouched (old file still present); OUT not created when it didn't exist; slug clash reported on the later file naming the earlier.
+  - Email parts: draft-only tag gets no page, drafts absent from home/feed; no posts → `<ul class="post-list"></ul>` and `updated` `1970-01-01T00:00:00Z`; feed capped at 10 entries; same-date tie broken by slug; empty tag list `<ul class="tags"></ul>`.
+  - Static copied byte-for-byte (`cmp`); rebuild into a populated OUT wipes stale pages; feed parses with `ElementTree`; bad `site.json` and bad template placeholders → exit 1.
+  - `python3 -m compileall sitegen` clean.
+
+**Judgment calls where the spec is silent**
+- Unknown key vs. repeated key are reported as distinct messages, and a repeated line is reported once (not additionally as unknown).
+- Repeated `slug` lines: the first wins; duplicates still name the later file.
+- Slug clashing with a draft (so that draft itself is invalid) reports the slug clash against the earlier file [INFERENCE from "slugs are unique across all posts, drafts included"].
+- Unquoted HTML-escaping uses `quote=False`; the spec only requires `& < > " '` in page text, where `html.escape` handles them.

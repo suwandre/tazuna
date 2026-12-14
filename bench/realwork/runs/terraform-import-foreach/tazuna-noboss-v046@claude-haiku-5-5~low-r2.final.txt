@@ -1,0 +1,14 @@
+Multiple `import` blocks targeting the same resource now all get honored, so the reproduction's two `terraform_data.t` imports become `2 to import, 0 to add`. I didn't rerun the reproduction config itself, but the new regression test covers the same two-static-targets case and passes.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by `addrs.ConfigResource`, so only one import block per resource survived. The first block declared won, which matches the report. Blocks were dropped silently, with no diagnostic.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice per resource. Blocks from the same module are all kept. The existing rule that a parent module's import overrides a child's for the same address still applies.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens those slices.
+- `internal/terraform/node_resource_plan.go`: a second, related bug. Every instance was given `n.importTargets[0].Config` as its import config, which is used for config generation. Each known import now carries the block that produced it, so the correct config is used.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleStaticTargetsForEach`. It fails without the fix and passes with it.
+
+**Verification:**
+- `go test ./internal/terraform/ ./internal/refactoring/` passes in full.
+- `go test ./internal/command/ -run 'Import|import'` passes.
+- `go vet` and `gofmt` are clean on the changed packages.

@@ -1,0 +1,16 @@
+I built the booking service from SPEC.md. `go vet` is clean, and the tests pass with `-race`, including a concurrent-booking test and a persistence test. I didn't commit anything.
+
+- **Files:** `booking/store.go` holds the state and persistence. `booking/handler.go` has `NewHandler`, the routing and validation. `booking/handler_test.go` has the tests. `cmd/rooms/main.go` serves on `:8080` with `./data`. I also added a `.gitignore` for `data/`.
+- **Persistence:** all state, including both id counters, is one JSON file, `rooms.json`, in `dataDir`. Each change writes a temp file, syncs it and renames it over the old one. If the write fails, the request returns 500 and the in-memory change is undone. A corrupt state file makes `NewHandler` return an error. Deleting the highest booking id doesn't let it be reused.
+- **Concurrency:** one mutex covers the overlap check and the insert together, so concurrent requests can't both book overlapping times.
+- **Booking check order:** the order is 404 for the room, 400 for the body, 422 for too many guests, then 409 for an overlap.
+- **Routing:** I wrote it by hand instead of using `ServeMux`, so 404 and 405 also return the JSON error body. 405 responses include an `Allow` header.
+
+The spec doesn't settle a few things, so I chose:
+- Ids must be plain positive integers. `/rooms/abc`, `/rooms/0` and `/rooms/01` all return 404.
+- Booking titles are stored trimmed, the same as room names.
+- Room names are limited to 60 characters, counting characters rather than bytes.
+- Times whose UTC year falls outside 0000–9999 return 400, because they can't be written back as RFC 3339.
+- Bodies over 1 MB return 400.
+- `?date=` present but empty returns 400. On list and availability requests, an unknown room returns 404 before a bad date returns 400.
+- Two `NewHandler` instances open on the same folder at once would overwrite each other's saves. The spec only asks for a new handler to continue after the last one stopped, so I didn't add file locking.

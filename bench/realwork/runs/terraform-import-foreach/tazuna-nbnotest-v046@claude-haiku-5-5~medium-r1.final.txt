@@ -1,0 +1,15 @@
+Multiple `import` blocks for different instances of the same `for_each` resource are now all honored. Before the fix, only the first one was kept and the others were silently dropped.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the resource block address, which has no instance key. A second block for `terraform_data.t` hit the "already present" branch and was skipped without any error. That is why the first-declared block won, and why the surviving one wasn't necessarily the lowest key.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of every import block. The parent-module-overrides-child rule is kept: a child-module block is skipped only when a parent-module block already targets the same resource. Duplicates within one module are now all kept, since they may target different instances.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slice instead of `.Values()`.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksForEachInstances`, with three static import blocks for three instances of one `for_each` resource. It fails on the original code (1 of 3 imports planned, matching the report) and passes with the fix.
+
+**Verification:**
+- `go test ./internal/refactoring/ ./internal/terraform/` passes, including the full `terraform` package.
+- `go test ./internal/command/` has two failures in `TestInit_providerLockFileReadonly`, a provider checksum mismatch. They also fail on the original code, so they are unrelated to this change.
+- `gofmt` and `go vet` are clean on the changed packages.
+
+I did not add a separate unit test for the parent-over-child override rule. The existing `TestContextPlan_import_in_module_matches_root_to_addr` test covers that path and still passes.

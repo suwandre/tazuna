@@ -1,0 +1,40 @@
+`return` now works in any template and can appear anywhere in it, any number of times. The old template rewrite is gone, and the change to the Go template fork is small. Everything else passes. `go vet` is clean. The only test failures are the ones listed under Testing, and they fail the same way on the untouched base.
+
+**How it works**
+- **Go template fork** (`texttemplate/hugo_template.go`, plus one renamed function in `exec.go`):
+  - A new `ReturnError{Value any}` is the sentinel error.
+  - When a function returns that error, `evalCall` panics with it instead of turning it into a normal template error.
+  - It is caught in two places: at the top level, where the value is handed back to the caller, and when one template calls another with `{{ template }}`, so `return` in a `define` only ends that template.
+  - `try` passes it on, so it can't swallow a `return`.
+  - The fork's executer now returns `(any, error)`, so it can pass the value back.
+  - I renamed `walkTemplate` to `walkTemplateOld` in `exec.go` and added that rename to `scripts/fork_go_templates/main.go`, so re-forking keeps working. This uses the same pattern as the other overridden functions.
+- **`partials.Return`** (`return`) returns `&ReturnError{Value: v}` in its error slot. Go template functions must return `(value, error)`, so it can't return the error type alone as the issue's sketch does. More than one argument is an error.
+- **Parse-time transform**: the wrapper and the code that moved the return node are deleted. Two small jobs remain:
+  - Mark a partial `HasReturn` if it contains `return` with a value, including the piped form `{{ x | return }}`.
+  - Rewrite `{{ return f a b }}` to `{{ return (f a b) }}`. This keeps the documented form `{{ return math.ModBool . 2 }}` working; without it, `f` would be called with no arguments.
+- **Partials**: a partial with a value-`return` throws away its output and returns the value, or `nil` if no `return` runs. A bare `{{ return }}` in a partial that renders HTML just stops rendering and returns what was output so far.
+
+**Behaviour changes**
+- In a `HasReturn` partial that finishes without reaching a `return`, the result is now `nil`.
+- The test for issue 13600 (`{{ return ( delimit . ", " ) | string }}`) now gets a clear `error calling delimit` instead of the old error. I updated what it expects.
+
+**Known edge case, not handled:** inside a `{{ with partial "…" }}` decorator, the block's content runs as its own internal partial. A `return` there ends only that inner part, not the outer template.
+
+**Testing**
+- New integration tests in `tpl/partials/partials_integration_test.go` cover:
+  - several early returns
+  - the piped form
+  - the multi-argument form
+  - a falsy argument as `.`/`$`
+  - a partial ending with no return (`nil`)
+  - `return` inside `range`
+  - a bare return in an HTML partial
+  - `return` inside a `define`
+  - early return from a page template and from a shortcode
+  - `try` not catching `return`
+  - too many arguments
+- I also checked that an error inside a rewritten `return f a b` reports the right line and column.
+- `go test ./...` fails only these tests: `TestCommands`, `TestGitInfoFromGitModule*`, `TestModulePrivateRepo`, `TestGreet*`, `TestKatexParallel`, `TestModuleImportWithVersion`, `TestGetRemote*` and `TestVimeoShortcode`. All of them need the network or external tools.
+- `./check.sh` stopped at the staticcheck step because staticcheck can't be installed offline, so staticcheck has not been run.
+
+I also rewrote `docs/content/en/functions/go-template/return.md`. It dropped the "only one `return`, must be last" rule and gained an "Early return" section. Nothing is committed.

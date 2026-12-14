@@ -1,0 +1,15 @@
+Quoted braces no longer count as block open/close, so `respond "{"` inside a site block now parses. The `caddyfile` and `httpcaddyfile` package tests pass. I haven't run the integration tests, the race-enabled run, or lint.
+
+The parser and dispenser treated any token whose text was `{` or `}` as block syntax, whether or not it was quoted. They now check whether the token was quoted. The lexer already records that.
+
+- **`caddyconfig/caddyfile/parse.go`:**
+  - Server-block end detection.
+  - Directive segment nesting.
+  - Address parsing.
+  - Snippet detection.
+  - Brace-matching when collecting tokens for imports.
+- **`caddyconfig/caddyfile/dispenser.go`:** `NextArg` and `NextBlock` no longer mistake a quoted brace for a block boundary. I added a small `curQuoted` helper for this.
+
+I added `TestQuotedBracesDoNotAffectBlocks` to `parse_test.go`. It covers `"{"`, `"}"`, a backtick-quoted `{`, a quoted `}` inside a nested block, and a quoted brace inside an imported snippet.
+
+Since AI helped here, the contribution rules say to disclose that and have you confirm you understand every line.

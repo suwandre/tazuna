@@ -1,0 +1,23 @@
+I built the URL shortener from SPEC.md and ran a smoke test against a live server. The checks I ran gave the results the spec asks for. I didn't add a test suite to the repo, and nothing is committed.
+
+There are two files:
+- **`server.mjs`** exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing. Running `node server.mjs --port 8080 --data ./data [--base-url URL]` starts the server.
+- **`store.mjs`** handles saving. Every new link, click and delete is written to `dataDir/links.log` before the response goes out. On startup the server replays that file, then rewrites it in compacted form, swapping the new file in whole so a crash can't leave it half-written. The writes are synchronous, so simultaneous clicks are all counted and saves can't overlap. If a crash cuts off the last line, that line is ignored on restart.
+
+**What the smoke test showed:**
+- **Creating links:** creation returns 201 with a delete token. `Docs` and `docs` are separate links, and `API` is rejected as a reserved word.
+- **Expiry:** February 30 is rejected, and `+02:00` times are stored converted to UTC.
+- **Redirects:** 50 simultaneous clicks plus one more gave exactly 51. The redirect percent-encodes non-ASCII (`ü` became `%C3%BC`).
+- **Method checks:** `PUT /api/links` gives 405 with `Allow: POST`. `POST /{code}` and `DELETE /` also give 405.
+- **Form errors:** a bad form submission gets a 400 page with the form refilled.
+- **Rate limit:** the 11th creation within 60 seconds gets 429 with `Retry-After: 60`.
+- **Restart:** a new server on the same folder kept the links, click counts and tokens.
+- **Deleting:** a wrong token gives 403, the right one 204, and the link is then 404.
+
+**Not checked:** the 8 KiB body limit (413). My oversized-body request came after I'd hit the rate limit, so it correctly got 429 first. The 413 branch never ran.
+
+**Choices the spec left open:**
+- Only a hash of each delete token is stored, never the token itself.
+- `HEAD` requests aren't supported and get 405, so they never count as clicks.
+- Without `--port` or `--data`, the server defaults to port 8080 and `./data` (already in `.gitignore`).
+- The rate limit counts clients by the connection's IP address. Behind a reverse proxy every client would look the same, because the server doesn't read `X-Forwarded-For`.

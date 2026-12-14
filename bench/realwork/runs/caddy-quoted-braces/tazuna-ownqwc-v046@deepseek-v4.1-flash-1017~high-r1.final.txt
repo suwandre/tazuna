@@ -1,0 +1,7 @@
+Diff matches the request. Summary:
+
+- Added `Token.isOpenBrace()` / `isCloseBrace()` helpers that only match **unquoted** braces.
+- Updated `Dispenser` (`NextArg`, `NextBlock`, `ArgErr`) and the Caddyfile parser (`addresses`, `directives`, `directive`, `open/closeCurlyBrace`, `blockTokens`, import/snippet nesting, anonymous import blocks) to use them, so `"{"`, `"}"`, backtick-quoted, and heredoc braces are ordinary tokens.
+- Added regression tests covering quoted braces as directive arguments, inside blocks, and with `NextArg`/`NextBlock`.
+
+Verified with `go build ./caddyconfig/...` and `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/`.

@@ -1,0 +1,9 @@
+I added `--once` to the run, archive, cloud run and cloud upload commands. The new unit tests pass. The one failing test in `internal/cmd`, `TestStdLogOutputIsSet`, also fails on the untouched code, so I didn't pursue it. I didn't run the other packages or try the flag against a real script.
+
+- **Flag:** `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`, so every command that already takes the shortcut flags gets it.
+- **Transform:** it runs in `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`, after config consolidation and before shortcut derivation. The logic lives in the new `internal/cmd/once.go`.
+- **Behaviour:** it replaces the executor with `shared-iterations` at 1 VU and 1 iteration. It keeps the scenario name, `exec`, `env`, `tags` and browser `options`, and clears `vus`, `iterations`, `duration` and `stages`. With no scenarios it runs `default`. `setup()` and `teardown()` run as normal.
+- **Errors:** more than one scenario fails with "--once can run a single scenario only". Combining `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>".
+- **Tests:** `internal/cmd/once_test.go` covers the no-scenario case, preserving a single scenario's `exec`/`env`/`tags`, the multiple-scenario error and the flag-conflict error.
+
+I haven't tested `k6 cloud run --local-execution` or `k6 archive` specifically.

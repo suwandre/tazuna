@@ -1,0 +1,14 @@
+A quoted `"{"` or `"}"` is now treated as an ordinary argument, so your example (`respond "{"` inside `:8080 { … }`) parses. The tests in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass; I didn't run the full repo suite.
+
+The lexer already marks whether a token was quoted. The parser and dispenser were ignoring that and comparing only the text, so I made them check it at every place that opens or closes a block. Backtick-quoted braces are covered too.
+
+- **`parse.go`:** the places that decide a block opens, closes or nests now ignore quoted braces. These are address parsing, directive and `blockTokens` nesting, and the snippet and import nesting count.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and the matching open/close checks skip quoted braces. That keeps `respond "{"` from being read as a block opener.
+- **`parse_test.go`:** `TestParseQuotedBraces` covers quoted `{` and `}` as arguments, backtick-quoted braces, and a quoted brace inside a nested block. It also checks that the dispenser returns them as plain arguments.
+
+I left two things as they were:
+
+- **Stray top-level `}`:** a `}` that closes nothing is still accepted without an error, as it was before my change.
+- **Two `{` checks:** I didn't touch the `import`-mapping "anonymous blocks" check or the "address ends with `{`" check.
+
+This change is AI-assisted (Claude Sonnet 5.5), which the project's contribution rules ask to be disclosed. I haven't committed anything.

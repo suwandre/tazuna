@@ -1,0 +1,9 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside a site block now parses. I ran the new test and the `caddyfile` and `httpcaddyfile` packages, and they pass. The integration package has proxy-protocol test failures (`TestProxyProtocol*`). They fail the same way with my changes stashed, so they aren't caused by this change.
+
+- **Parser:** `caddyconfig/caddyfile/parse.go` now checks `wasQuoted` before treating `{`, `}` or `{}` as braces. That covers `directive()`, `blockTokens()`, snippet detection during import, and the site-address parsing. Quoted tokens on a new line still end the directive as before.
+- **Dispenser:** `dispenser.go` applies the same check in `NextBlock` and `NextArg`. A quoted `"{"` is now treated as an ordinary argument instead of a block opener.
+- **Tests:** I added `TestParseQuotedBraces` in `parse_test.go`. It covers `"{"`, `"}"` and backtick-quoted braces inside a site block.
+
+I did not run `golangci-lint` or the full `go test -race -short ./...`.
+
+Per the repo's contribution rules, disclose in the PR that this was AI-assisted (Claude Sonnet 5.5). You should also be able to explain each change before submitting.

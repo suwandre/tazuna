@@ -1,0 +1,25 @@
+Implemented the booking service per `SPEC.md`.
+
+Files added:
+- `booking/booking.go` — full HTTP API, validation, routing, persistence, and concurrency control.
+- `booking/booking_test.go` — coverage for rooms, bookings, availability, persistence, routing, and concurrent overlap prevention.
+- `cmd/rooms/main.go` — serves the handler on `:8080` using `./data`.
+
+Key behavior covered:
+- UTC-normalized RFC 3339 times.
+- Quarter-hour and 8-hour booking rules.
+- Half-open overlap detection.
+- Room-name trimming and case-insensitive uniqueness.
+- Date filtering and merged availability windows.
+- Persistent, atomic JSON state with non-reused id counters.
+- Mutex-protected booking checks so concurrent requests cannot overlap.
+- JSON errors and `Content-Type: application/json`, plus 404/405 routing behavior.
+
+Validation passed:
+
+```bash
+go test ./...
+go test -race ./...
+go vet ./...
+go build ./...
+```

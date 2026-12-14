@@ -1,0 +1,11 @@
+Implemented the library as specified, with all 12 test groups passing.
+
+**What changed**
+- `src/fields.ts` (new): per-field definitions (ranges, month/day names, day-of-week's `7` = Sunday) and the single-field parser. Handles `*`, single values, names (case-insensitive, own field only), ranges (`a` must not exceed `b`), steps (`*/n`, `a-b/n`, `a/n` ≡ `a-last/n`), whitespace-free comma lists, and all the listed errors (empty items, dangling ranges, missing/zero/non-integer steps, multiple steps, out-of-range or non-name tokens). Day-of-week `7` is normalized to `0` before dedupe, so `5-7` → `[0,5,6]` and `SUN,7,0` → `[0]`.
+- `src/cron.ts` (new): `CronError` (with `name = "CronError"`), `parse`, `nextRuns`, `matches`. `parse` handles macros (case-insensitive), the five-field count/emptiness checks, and the "can never fire" check applied only when day-of-week starts with `*` (Feb 29 stays valid). `Schedule` carries the five arrays plus `dayOfMonthUnrestricted` / `dayOfWeekUnrestricted` flags derived from the raw field text.
+- Day rule: `restricted ∪ restricted` → either matches; if any side starts with `*` → both must match.
+- `nextRuns` jumps by whole days/hours/minutes using UTC calendar arithmetic (no minute stepping); starts at the first whole minute strictly after `from`, does not mutate `from`, validates `count` (integer 1–1000) and `from` (valid `Date`) with `RangeError` after the `CronError` check.
+- `test/cron.test.ts` (new): token/node-assert suite covering parsing, normalization, macros, every invalid-expression category, whole-minute/`from` semantics, month/year boundaries, Gregorian leap years (2096 → 2104), the day-of-month/day-of-week rules, `matches` ignoring seconds, argument validation, and a brute-force check that `nextRuns` agrees with `matches` and never skips an earlier matching minute.
+- `package.json`: added `"test": "node --test test/"`.
+
+**Verification**: `node --test test/` → 12/12 pass (whole suite ~130 ms; 200 leap-day runs and 1000 far-future runs are a few tens of ms). The README example also runs correctly.

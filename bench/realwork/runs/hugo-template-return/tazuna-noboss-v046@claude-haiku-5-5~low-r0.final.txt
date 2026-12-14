@@ -1,0 +1,22 @@
+`return` now works anywhere in a template, not just as the last command of a partial. The sentinel-error approach is feasible and needed no changes to the `go_templates` fork.
+
+**What changed**
+- `tpl/template.go`: new `tpl.ReturnErr{Value}`. It is the sentinel the `return` function returns to abort execution.
+- `tpl/partials/partials.go`: `Namespace.Return(args...)` returns `ReturnErr`. `doInclude` uses `errors.As` to take the value. This replaces the `contextWrapper` and the `HasReturn` branch.
+- `tpl/tplimpl/templatestore.go`: `ExecuteWithContextAndKey` passes `ReturnErr` through unwrapped, so partials see it. The public `ExecuteWithContext` swallows it, so a `return` in a page or shortcode just ends that template with the output so far.
+- `tpl/tplimpl/templatetransform.go`: removed the return-node stripping, the wrapper template, `collectReturnNode` and the `keep` plumbing. `HasReturn` is gone too.
+- Docs in `return.md` are rewritten for the new behaviour.
+
+**One choice I made that you didn't spell out:** `return` with several arguments (`return math.ModBool . 2`, the documented form) only works if the arguments are grouped into one expression. I kept a small parse-time rewrite (`wrapReturnArgs`) that turns `return A B C` into `return (A B C)`. Without it, `add` and `math.ModBool` would be called with zero arguments, which breaks existing templates.
+
+**Behaviour changes to be aware of**
+- A `return` inside a nested `{{ template }}` ends the enclosing partial or page, not just that nested template.
+- A `return` inside a partial no longer has to be last.
+- `TestPartialReturnPanicIssue13600` now expects the real `delimit` error ("can't iterate over"). Its old expectation came from the rewrite. The test is otherwise unchanged.
+
+**Tests**
+- Added end-to-end tests in `tpl/partials/partials_integration_test.go`: early return from a partial, `return` with no value, return from a loop, a nested partial's return not leaking, execution stopping after `return`, errors before `return` still failing, early return from a page, and a return with arguments from a page.
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/tplimpl`, `hugolib/pagesfromdata`, and `hugolib` filtered to template/partial/return tests. `gofmt` and `go vet` are clean on the changed packages.
+- Not fully verified: `./check.sh` stopped at staticcheck, which can't be installed offline (`GOPROXY=off`). I did not run the whole repository test suite.
+
+Nothing is committed.

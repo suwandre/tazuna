@@ -1,0 +1,20 @@
+Done — `answers.json` is written at the repo root in the memo's format.
+
+**Rules applied**
+- Duplicate timestamps: kept the **first row in file order**, dropped the rest → **235** duplicate rows total.
+- ST03: rows stamped before `2025-04-15T09:00Z` converted °F → °C; later rows used as °C.
+- JSONL precipitation divided by 10 (tenths of mm → mm).
+- Local calendar days via each station's fixed `utc_offset`; only local 2025 used.
+- Complete day = ≥18 valid hourly temperatures; daily means/max/min from valid values only; precipitation summed independently of completeness.
+- Rounding only at the end (temps 2 dp, precip 1 dp), half-up.
+
+**Highlights**
+- `duplicate_rows_dropped`: **235**
+- `longest_heatwave`: **ST04, 2025-08-14, 15 days**
+- `coldest_night`: **ST03, 2025-01-20, -21.83 °C**
+- `wettest_day`: **ST04, 2025-10-06, 83.5 mm**
+
+**Verification**
+- Recomputed the whole summary with a second, independent implementation using exact rational arithmetic (`Fraction`) for temperatures and exact decimal arithmetic for precipitation; every value matched `answers.json`.
+- Confirmed the output is valid JSON and regenerating it reproduces the file byte-for-byte.
+- Spot-checked the ST03 Fahrenheit transition, the ST05 late-upload backfill (unique hours, not duplicates), and the ST04 half-hour offset handling.

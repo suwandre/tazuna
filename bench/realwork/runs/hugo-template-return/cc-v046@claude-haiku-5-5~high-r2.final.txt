@@ -1,0 +1,29 @@
+`return` now works anywhere in a template, with no last-position rule and no fork changes. The sentinel approach is feasible. Tests pass except for failures that also occur before my change, and those depend on GitHub, which this sandbox can't reach.
+
+**How it works**
+
+- `return` is now a function that returns `(nil, &tplimpl.ReturnError{Value})`. `text/template` already aborts execution on a function error and wraps it with `%w`, so no fork change was needed.
+- `ExecuteWithContextAndKey`, which partials use, passes the sentinel through. `ExecuteWithContext`, which top-level pages, shortcodes and deferred blocks use, swallows it, so a `return` there just ends rendering at that point.
+- `doInclude` takes the value from the sentinel. If no `return` was reached in a template that contains one, the result is `nil`, as before.
+- The AST rewrite is gone, along with `contextWrapper` and `.Set`. The transform now only sets `HasReturn`, and wraps `return a b c` as `return (a b c)` so `{{ return add . 42 }}` still works.
+
+**Behaviour changes to review**
+
+- `{{ return }}` with no value gives an empty `template.HTML`, as the docs already said.
+- `return` followed by a pipe, such as `{{ return (x) | string }}`, is now a build error: "return must be the last command in a pipeline". Previously it failed with an unrelated arity error. I updated `TestPartialReturnPanicIssue13600` to match. Say if you'd rather it be allowed.
+- A `return` inside a `{{ template }}` block ends the whole enclosing execution, not just that block. The sentinel can't be caught at the `{{ template }}` boundary without touching the fork. Documenting this is a choice you may want to revisit.
+
+**Tests**
+
+- Added `TestReturnStopsPartialExecution` in `tpl/partials` (early exit, no-value return, unreached return, nested partials).
+- Added `TestReturnStopsRegularTemplateExecution` in `hugolib`.
+- Updated the docs for `return`, `partial` and `partialCached`, which described the old one-return-at-the-end rule.
+
+**Verification**
+
+- `gofmt` and `staticcheck` are clean on the changed packages. Staticcheck reports one pre-existing finding in `hugolib/integrationtest_builder.go`, which I didn't touch.
+- Affected packages (`tpl/...`, `hugolib`) pass except for the baseline failures below.
+- I didn't run `./check.sh` as written, because its `-failfast` run over `./...` stops at the network failures below.
+- Baseline failures that also fail without my change: `TestVimeoShortcode`, `TestModulePrivateRepo`, the `TestGitInfoFromGitModule*` tests, and the `mod`/`npm` cases in `TestCommands`. Also `internal/warpc`, `modules` and `resources/.../create`. Those last three don't depend on the changed packages.
+
+Nothing is committed.

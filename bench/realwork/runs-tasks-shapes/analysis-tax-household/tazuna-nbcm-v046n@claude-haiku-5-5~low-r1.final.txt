@@ -1,0 +1,28 @@
+I've written `answers.json` with the 2025 figures. The return comes out at a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term net / long-term net | −13,586.32 / 35,361.97 |
+| Capital gains taxable | 5,443.91 |
+| Loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+Judgement calls that shape these numbers:
+- **Employment:** I used Westbrook's corrected statement, which replaces the original. Kettle Lane's 2024 statement is excluded. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** the Lumen account pays its own interest, so it is included with the three certificates. Total 1,949.51 T, less the 1,000 T allowance.
+- **Children:** Lina turned 18 in 2025, so she gets no child credit or childcare deduction. Max was 13 at year end, so his after-school costs are excluded. Childcare covers Pia and Ole only, with Pia capped at 4,000 T.
+- **Donations:** donations to charities not on the register on the donation date are excluded. Refunds take the original receipt's date and charity.
+- **Capital gains:** Fernhill sales are matched first-in, first-out, since its records don't name lots. Northgate sales use the lot they name. The short-term loss was netted against the long-term gain, then the 2024 carry-forward was applied up to half the net gain.
+- **Tax paid:** the four 650 T instalments for 2025 are the only Revenue Office payments for that year.
+
+Checks: I recomputed the bracket tax, the credits, the total and the balance by hand. The FIFO matching ran without any oversold lots. I did not add tests, since nothing in the repo's code changed. I did not commit anything.

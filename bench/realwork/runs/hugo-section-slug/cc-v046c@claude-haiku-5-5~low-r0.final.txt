@@ -1,0 +1,15 @@
+Section slugs now work: a `slug` in a section's front matter replaces that section's directory name in the URL, for the section itself and for every page under it. The new test passes, and it fails without the change.
+
+For the example in the issue, `es/ayuda/` and `es/ayuda/como-frobear/` now resolve as expected. The same mechanism applies to taxonomy and term pages, which the title also asks for: `tags/_index.es.md` with `slug: etiquetas` gives `es/etiquetas/` and `es/etiquetas/frob/`. The test covers both.
+
+**How it works**
+- `hugolib/page__paths.go`: `sectionDirWithSlugs` builds the section's directory, replacing each slugged ancestor's segment with its slug. Intermediate directories without an `_index` are kept as-is.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SectionDir` field. For section, taxonomy and term output it replaces the raw section path. For descendant pages it replaces the section prefix of the container directory. When `SectionDir` is empty it falls back to the old behaviour.
+- `hugolib/page_slug_test.go`: a new end-to-end test using the integration test builder. It covers a multilingual section, a slugged child page and a taxonomy with a term.
+
+**Tests**
+- `go test ./hugolib/ ./resources/page/...`: everything passes except four tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`). Those four also fail on the untouched tree, so they come from the sandbox (git/network), not this change.
+- `go vet` passes on both packages. `gofmt` is clean.
+- `./check.sh` could not finish here: it tries to install staticcheck from the network, which is unavailable in this sandbox. Run it where network access is available before you merge.
+
+I didn't commit anything. The repo's commit guidance (`Co-Authored-By` line and the `Brevity` rule) applies whenever you want a commit made.

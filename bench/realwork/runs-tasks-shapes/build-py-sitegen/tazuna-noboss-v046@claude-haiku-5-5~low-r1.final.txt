@@ -1,0 +1,17 @@
+The generator is in place: `python3 -m sitegen build SRC OUT` builds `example/` with exit 0, and all 21 unit and end-to-end tests pass (`python3 -m unittest`). Everything is standard library only.
+
+**What's there**
+- `sitegen/`: `cli.py` and `__main__.py` for the command, `posts.py` for front matter, `markdown.py` for blocks and inline markup, `feed.py` for the Atom feed, and `build.py` for loading, validating, rendering and writing.
+- `tests/test_sitegen.py`: covers line endings, front-matter rules, Markdown edge cases from the spec (emphasis, code spans, links, fences), summaries, drafts, ordering, error output and the no-write-on-error rule.
+- `README.md` gets the test command, and `.gitignore` excludes `__pycache__/`.
+
+**Where the spec left room, and what I chose**
+- **Error messages.** Only the `error: PATH: MESSAGE` format, the paths and the slug-collision line are fixed by the spec. The wording of other messages is mine. Other tools that match on exact text will need to treat those as free-form.
+- **Blank lines.** I treat any whitespace-only line as blank, including tab-only lines. The spec says "empty or only spaces", so tell me if you want tabs to count as content.
+- **Feed escaping.** XML escaping uses `&quot;` and `&apos;`. HTML escaping is exactly `html.escape`, as the spec says.
+- **Duplicate slugs.** A slug counts as used if the post's slug is valid, even when that post has other errors.
+- **Placeholders.** Unknown placeholder keys are reported once per distinct key per template, for all four templates, whether or not they'd be used.
+- **Missing pieces.** A missing `content/` folder or template is an error, and so is a missing or malformed `site.json`.
+- **Output-folder guard.** I added one error that the spec doesn't describe. If `OUT` is the site folder, contains it, or sits inside `static/`, the build refuses (`error: OUT: overlaps the site folder`). Without this, removing `OUT` first would delete sources.
+
+I haven't committed anything.

@@ -1,0 +1,7 @@
+I fixed the `TestSubMetricThresholdNoData` failure. It now passes in every run: 5 runs of the whole `internal/cmd/tests` package and 3 targeted runs with `-race`. The `--once` tests and gRPC tests pass too.
+
+**Cause:** The gRPC test server in `internal/cmd/tests/grpc.go` wrote its log lines through Go's shared global logger. k6 points that logger at the most recently started test's logger. Because the tests run in parallel, a "ListFeatures called with…" line from a gRPC test sometimes landed in `TestSubMetricThresholdNoData`'s log, and that test expects no log lines. The bug was already there; my new parallel tests most likely changed the timing enough to expose it.
+
+**Fix:** The test gRPC server's two services now throw away their own log output instead of writing to the global logger, so nothing reaches other tests. This only changes test code; k6 itself is unchanged.
+
+**Still failing, as you said they would:** `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute` and `TestRunTags`. Those also fail without my change, and I didn't touch them.

@@ -1,0 +1,24 @@
+`answers.json` written and cross-checked.
+
+**Key result:** only **S03** fails (70.44% pass; 2,395 ≥ 2,000, but < 85%). S03 = `TTAGGCAT` per the run-notes barcode correction; S04 = `TGACCAGT`. S08 excluded everywhere; S05 includes both lanes (1,250 + 1,300).
+
+```json
+{
+  "reads_in":        {"S01":3600,"S02":3200,"S03":3400,"S04":3000,"S05":2550,"S06":3800,"S07":3500},
+  "reads_passing":   {"S01":3320,"S02":2902,"S03":2395,"S04":2749,"S05":2358,"S06":3494,"S07":3038},
+  "adapter_trimmed_reads": 3899,
+  "discarded": {"too_short":1862,"too_many_n":298,"low_quality":634},
+  "run_pct_passing": 87.88,
+  "top_kmer": {"control":"GTCCAT","treated":"CTTGAC"},
+  "failing_samples": ["S03"]
+}
+```
+
+Verification performed after the final write:
+- **Two independent implementations** (different parsing, trimming, rounding code paths) produced byte-identical JSON; totals reconcile: 23,050 reads in = 20,256 passing + 2,794 discarded; 3,473 full-adapter cuts + 426 adapter-prefix suffix cuts (5–12 bp) = 3,899.
+- **Boundary semantics exercised on the real data**: 50 trimmed reads of exactly 30 bp pass; 2 reads with N×20 == length pass (strict `>`); 10 reads with mean Phred exactly 25 pass (strict `<`). Synthetic probes confirmed leftmost-adapter priority over suffix rule, empty-on-adapter-start, longest-suffix selection, and first-matching-filter attribution.
+- **k-mer totals** equal the sum of valid windows over all passing reads (control 744,799; treated 587,467), with winner margins 1,528 vs 854 and 1,092 vs 670 — no tie-break ambiguity.
+- **Data integrity**: every file is 4-line records, base/quality lengths always match, sequences uppercase ACGTN only, all raw reads 76 bp; fraction-exact rounding confirmed no half-way ties, so half-up vs half-even is moot.
+- No sample has <2,000 passing reads; S07 at 86.80% is the closest to the 85% gate but passes.
+
+Note: the shell's `zcat` shim misparses `.fastq.gz` (`<file>.Z`), so gzip inputs were read with Python's `gzip` (files verified as real gzip, magic `1f 8b`).

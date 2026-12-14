@@ -1,0 +1,14 @@
+Section pages now support `slug`, and it applies to the section's URL and to every descendant page. The new test passes. I ran `go test ./hugolib/... ./resources/...` and some tests fail, but none look related to this change. I didn't run `./check.sh`.
+
+**Test results**
+- **Failing in `hugolib`:** four git/module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`). I assume these need git or network access, but I didn't investigate them or run them on the original code.
+- **Failing in `resources/resource_factories/create`:** this package fails the same way with my changes stashed, so it was already failing. The failing tests are the remote-fetch ones (`TestGetRemoteHead` and similar).
+
+**What changed**
+- `resources/page/page_paths.go`: the target path descriptor has a new `SectionDir` field. When it's set, it replaces the directory-derived section path.
+- `hugolib/page__paths.go`: a new `sectionDirWithSlugs` builds that path from the page's ancestor sections, using each section's slug where it has one. It applies to section pages and regular pages. It returns nothing when no slug is set, so existing sites build exactly as before.
+- `hugolib/page_test.go`: a new test, `TestSectionSlug`, uses your example. It checks that the `es` section lands at `/es/ayuda/` and its bundle at `/es/ayuda/como-frobear/`. It also checks that a plain page under it gets `/es/ayuda/other/`, and that English stays at `/help/`.
+
+**Not covered**
+- **Taxonomy and term pages:** I left them alone, so `slug` doesn't affect their URLs. Your title mentions them, so this is incomplete.
+- **Permalink config:** if a section has a configured `permalinks` pattern, that pattern still wins over the new slug handling.

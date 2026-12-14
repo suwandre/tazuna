@@ -1,0 +1,27 @@
+Built. Stdlib only, no new module deps.
+
+**Files**
+- `booking/store.go` — `Room`, `Booking`, persistence, locking.
+- `booking/handler.go` — `NewHandler`, routing, validation, availability.
+- `booking/handler_test.go` — spec-rule coverage, restart, concurrency invariants.
+- `cmd/rooms/main.go` — `:8080`, data dir `./data` or `os.Args[1]`.
+
+**Key decisions**
+- **Persistence:** one `state.json` per data dir (`rooms`, `bookings`, `next_room_id`, `next_booking_id`), written atomically (temp file + `fsync` + rename). Counters are persisted *before* being consumed, so no id is ever reused after delete or restart. Memory is rolled back if the write fails, keeping memory == disk. `NewHandler` creates the dir, loads state, and rebuilds indexes; it also bumps counters past any loaded ids defensively.
+- **Concurrency:** single mutex; overlap check and insert are one critical section, so concurrent requests can't both win. Booking lists are replaced, never mutated in place, so slices handed to readers stay valid.
+- **Overlap scan:** per-room list sorted by start with `slices.Insert`; scan stops at the first booking starting at/after `end`.
+- **Order of booking checks** follows the spec exactly: 404 room → 400 body → 422 capacity → 409 overlap. Body decoding is strict (unknown fields, non-string times, non-integer guests/capacity all 400).
+- **Times** parsed as RFC 3339, `.UTC()` applied to output — offsets normalized, quarter-hour test done on UTC.
+
+**Interpretation calls (worth knowing for dependents)**
+- Root `/` is an unknown path → 404.
+- Unknown method on a fixed path shape → 405 (with `Allow`), but 404 wins for unknown sub-paths like `/rooms/1/nope`.
+- A path with one method (`GET /rooms/x`, `GET /rooms/0`) is treated as a bad method-guess → 405.
+- Trailing slashes tolerate (`/rooms/1/` ≡ `/rooms/1/`).
+- 204 responses carry `Content-Type: application/json` with an empty body, per "every JSON response has that type".
+- Availability subtraction is interval-based, so a booking straddling 08:00 or 18:00 correctly trims the window (e.g. 06:00–09:00 leaves 09:00–18:00 free).
+
+**Verification (after final edit)**
+- `go vet ./...` clean, `gofmt -l` empty.
+- `go test -race -count=1 ./...` → `ok example.com/rooms/booking`.
+- Server smoke run through real HTTP confirmed: 201 room, 201 booking, 409 overlap, touching intervals allowed, availability and day-filtered list correct, 204 delete, 404 unknown path, 405 wrong method, and `state.json` persisted with counters advanced.

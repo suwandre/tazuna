@@ -1,0 +1,16 @@
+Implemented early `return` support for all templates.
+
+What changed:
+- Added a `texttemplate.ReturnErr` sentinel, trapped during execution.
+- Replaced the partial return-wrapper/`contextWrapper` transformation with direct sentinel handling.
+- Partial results use `ReturnErr.Value`; regular templates simply stop rendering early.
+- Kept a small syntax rewrite so existing forms like `{{ return add . 42 }}` and pipeline returns still work.
+- `return` now works in conditionals, multiple times, and outside partials.
+- Updated the return docs and added tests for early/conditional returns and pipeline returns.
+- Updated the stale issue-13600 test expectation.
+
+Verified with:
+- `go test ./tpl/partials ./tpl/templates ./tpl/internal/go_templates/texttemplate ./tpl/internal/go_templates/htmltemplate`
+- Targeted `tpl/tplimpl`, `tpl/collections`, and `hugolib` tests.
+
+The full `tpl/tplimpl` suite still hits the pre-existing `TestVimeoShortcode` hash failure caused by changing remote Vimeo data; it fails identically on the base commit.

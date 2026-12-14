@@ -1,0 +1,12 @@
+`slug` now works on section, taxonomy and term pages. It replaces that directory segment in the URL for the page itself and for all descendants. Your example gives `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+Tests: the new test passes. The remaining failures in `./hugolib/...` and `./resources/...` all need network access or git modules (remote fetch, private module repo, git info). They fail here because the sandbox blocks the network. I didn't run them on a clean checkout, so I can't say for certain they also fail without my change. I didn't run `./check.sh`.
+
+- **Behaviour:**
+  - Nested slugs compose, so a slugged child of a slugged section gets both slugs in its path.
+  - A page with an explicit `url` is left alone.
+  - Pages whose path comes from a `permalinks` config entry are left alone too.
+- **Code:** `SectionDir` is a new field on `TargetPathDescriptor` in `resources/page/page_paths.go`. It is filled by `sectionDirWithSlugs` in `hugolib/page__paths.go`.
+- **New test:** `TestSectionSlug` in `hugolib/section_slug_test.go` covers a slugged section, a slugged bundle inside it, an unslugged subsection and page, a page in an unslugged section, and a slugged taxonomy and term.
+
+I didn't test the multilingual example itself (the `es` prefix). That path prefix is added by existing code that I didn't change.

@@ -1,0 +1,25 @@
+`return` now works anywhere in a template, in partials and in regular templates, and the parse-tree rewrite is gone. I did not commit.
+
+**How it works**
+- The `return` func returns a sentinel, `tpl.ReturnError{Value}`. text/template aborts execution on any func error, so `return` stops the template wherever it appears, including inside `if`, `range` and `with`.
+- `partials` unwraps the sentinel to get the value. `TemplateStore.ExecuteWithContext`, used by page/layout callers, swallows it, so a bare `{{ return }}` ends a regular template with its output so far and no error.
+- Removed: the `contextWrapper`, the `Set` trick, `ParseInfo.HasReturn`, and the `return` rewrite in `templatetransform.go` (about 160 lines net removed across the change).
+
+**Choices you may want to check**
+- **Unparenthesized calls after `return`** (`{{ return math.ModBool . 2 }}`, which the docs use) still work. The fork's parser can't group `add . 42` as one argument, so I wrap the arguments after `return` in a single pipe. That is a small `groupReturnArgs` helper.
+- **Two or more arguments** return an error: "return takes at most one argument". This is only reachable through a pipe, e.g. `"a" | return "b"`, because the grouping above already merges direct arguments.
+- **`{{ return }}` with no value** now yields `nil`. Previously it rendered an empty string. Both are falsy, but `eq (partial …) ""` would now be false. The docs say so.
+- **Partials without a reached `return`** now return their rendered output. Before, a partial containing a `return` that wasn't reached returned `nil`.
+
+**Tests**
+- New in `tpl/partials/partials_integration_test.go`: early return from `if` and `range` in a partial (through `partial` and `partialCached`), no-value return, early return in a regular template, and the two-argument error.
+- Changed `TestPartialReturnPanicIssue13600` (`tpl/templates`): the error now comes earlier, from `delimit` on a page, so I changed its expected substring to `can't iterate over`.
+- `go vet` and gofmt are clean. `go build ./...` passes.
+
+**Test results**
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/collections`, `tpl/transform`, `tpl/urls`, `resources`, and the rest of `hugolib`.
+- Failing, and also failing on the untouched baseline: `TestVimeoShortcode`, `TestModulePrivateRepo`, `TestGitInfoFromGitModule*`. These are environmental.
+- Failing, not run on baseline: `TestGetRemoteHead` and `TestGetRemoteResponseHeaders` in `resources/resource_factories/create`. These make remote HTTP calls and don't touch this code.
+- `./check.sh` stopped at the staticcheck install, which needs network access. Lint was not run.
+
+I also updated the `return`, `partial` and `partialCached` docs to describe the new placement rules.

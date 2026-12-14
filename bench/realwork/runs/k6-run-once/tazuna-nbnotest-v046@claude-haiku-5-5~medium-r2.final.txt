@@ -1,0 +1,24 @@
+`k6 run --once`, `k6 archive --once` and `k6 cloud run --once` are implemented, with tests. The changes are uncommitted in the working tree; I didn't create a branch or commit since you didn't ask for one.
+
+**Behavior**
+- **No scenarios:** runs `default()` as a single `shared-iterations` executor with 1 VU and 1 iteration.
+- **One scenario:** replaced by `shared-iterations` with 1/1. `exec`, `env`, `tags` and browser `options` are kept. `startTime`, `gracefulStop` and the other fields are dropped.
+- **Conflicts:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with exit code 104 (`InvalidConfig`). Multiple scenarios also fail.
+- **Where it applies:** the check runs on the consolidated options, so a script's own `options.vus` or `options.iterations` also triggers the conflict error, not just the CLI flags. I chose this so a shortcut is never silently dropped.
+- **Flag scope:** `--once` is registered on `run`, `archive` and `cloud run` only. `cloud upload` doesn't get it, so it can't silently do nothing.
+
+**Changes**
+- `lib/executor/execution_config_once.go`: new `ApplyOnce`.
+- `lib/executor/execution_config_once_test.go`: unit tests for the default case, exec/env/tags/options preservation, input non-mutation, and each conflict.
+- `internal/cmd/options.go`, `run.go`, `archive.go`, `cloud.go`: the flag and `isOnceFlagSet` helper.
+- `internal/cmd/test_load.go`: applies `ApplyOnce` before shortcut derivation. Archive and cloud upload both read the derived config, so this covers them.
+- `internal/cmd/tests/cmd_run_once_test.go`: CLI tests for the success paths and the error cases, plus an `archive --once --vus` error case.
+
+**Test results**
+- The new tests pass, and the focused existing tests pass after the change.
+- Four tests fail in the full `./internal/cmd/` and `./internal/cmd/tests/` runs: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`. They fail the same way on the untouched base commit, so they are not from this change.
+
+**Not covered**
+- No test exercises `k6 cloud run` (remote or `--local-execution`) end to end, since that needs a cloud mock. The flag is wired into the same path as `run`, but that path is unverified.
+- `archive` has only the error case tested, not the success path.
+- I did not run `golangci-lint`.

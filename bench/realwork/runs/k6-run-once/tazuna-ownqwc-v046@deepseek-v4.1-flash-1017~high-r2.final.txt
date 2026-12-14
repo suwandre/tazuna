@@ -1,0 +1,15 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+What changed:
+- Added the `--once` flag to the shared execution option flags.
+- Carried it through `Config` consolidation as an internal setting.
+- Added conflict validation against `--vus`, `--iterations`, `--duration`, and `--stage`.
+- Applied the transformation after config consolidation, preserving `exec`, `env`, `tags`, scenario `options`, `startTime`, and `gracefulStop`, while replacing the executor with `shared-iterations` at 1 VU / 1 iteration.
+- Rejects multiple scenarios with `--once can run a single scenario only`.
+- Added consolidation, archive, and end-to-end run tests covering the main path and error cases.
+
+Verification:
+- `go test ./internal/cmd/ -run 'TestConfigConsolidation$|TestArchiveOnce$' -count=1` ✅
+- `go test ./internal/cmd/tests/ -run 'TestRunOnce$' -count=1` ✅
+
+The wider package runs still show pre-existing failures (`TestRunTags`, `TestStdLogOutputIsSet`); I confirmed both also fail on the untouched base commit.

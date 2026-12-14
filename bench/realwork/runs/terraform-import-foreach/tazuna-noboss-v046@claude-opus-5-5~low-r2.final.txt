@@ -1,0 +1,16 @@
+I fixed it: every `import` block is now honored when several of them target different instances of the same `for_each` (or `count`) resource.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource address without its instance key. That means `terraform_data.t["a"]` and `terraform_data.t["b"]` landed on the same key. Once a block was stored for a resource, any later block for that resource was skipped without a message, so only the first one declared survived. This came in with the module-import support (#38352). Its check was meant to let an import block in a parent module override one in a child module, but in practice it threw away any later block for the same resource.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of import blocks per resource. All blocks from the same module are kept.
+- A parent module still overrides a child module: once an outer module has blocks for a resource, blocks for it from deeper modules are ignored, as intended.
+- `findImportTargets` in `internal/terraform/context_plan.go` now goes through each resource's list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`. It covers both `for_each` and `count` and checks that each instance is imported with its own ID rather than planned for creation. It fails without the fix, with the second instance getting no import, and passes with it.
+
+**Test results:** `go test` passes for `./internal/terraform/` and `./internal/refactoring/`. Two other failures also happen on the original code without my change:
+- `TestInit_providerLockFileReadonly` in `./internal/command/` fails, with an error about lock-file checksums.
+- `TestInitStateStoreUsingUnmanagedProvider` in `internal/command/e2etest` times out after 10 minutes.
+
+When a resource has no configuration and its config is generated from an import, each instance still uses the first matching block's settings. I left that alone because generating config only applies to a resource with no `for_each` or `count`.

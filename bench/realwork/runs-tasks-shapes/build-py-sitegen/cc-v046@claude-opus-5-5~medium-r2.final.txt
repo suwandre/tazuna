@@ -1,0 +1,32 @@
+I've built `sitegen` with only the standard library, in `sitegen/cli.py`, `sitegen/build.py` and `sitegen/markdown.py`. `python3 -m sitegen build example OUT` builds the example site with exit status 0. The home page, two post pages, three tag pages, feed and static file all come out as the spec describes, and the draft is left out. Nothing is committed yet.
+
+**What I checked by hand (no test suite added):**
+- **Errors:** these were reported one line each, in file-name order, with exit status 1 and nothing written:
+  - an impossible date (Feb 30)
+  - a duplicate slug, giving the exact spec message: `slug "hello" is already used by content/b.md`
+  - an unknown front-matter key
+  - a duplicated key
+  - front matter with no closing `---`
+  - a bad tag
+  - an unknown placeholder in a template
+  - a non-string value in `site.json`
+- **No-write guarantee:** after an error, an existing `OUT` folder was left untouched. After a successful build, its old contents were gone.
+- **Content handling:**
+  - Files with `\r\n` line endings parse correctly.
+  - Tags are lowercased, empty ones dropped and repeats removed.
+  - A title containing `{{ title }}` comes through literally.
+  - Posts with the same date are ordered by slug.
+- **Feed:** a site with no posts gets `1970-01-01T00:00:00Z` and no tag pages, and trailing slashes are dropped from `base_url`.
+- **Markdown:** the spec's cases behave as described: `2 * 3 * 4` stays plain, an unpaired backtick stays as text, and emphasis works inside link text. Seven `#` or `#x` give a paragraph, and a blank line between items makes two lists.
+
+**Decisions where the spec is ambiguous, which other tools may notice:**
+- **One error line per invalid post:** each bad post gets one line, for the first problem found. A post with an error is also left out of the duplicate-slug check.
+- **Error wording:** the spec only fixes the duplicate-slug message. The others are my own, such as `invalid date "2025-02-30" (not a calendar date)` and `unknown placeholder "nope"`.
+- **Extra errors the spec doesn't list:**
+  - A missing `content/` folder is an error, reported against the path `content`.
+  - A missing or non-UTF-8 template, or a broken or incomplete `site.json`, is an error on that file.
+  - A wrong command line prints usage and exits with status 2.
+- **Blank lines in the body:** I followed the spec's "empty or only spaces" exactly, so a line holding only a tab starts a paragraph rather than ending one.
+- **Emphasis:** `**…**` is matched first, then `*…*` across the result. So a nested case like `*a **b** c*` works. But odd input like `***a***` produces badly nested tags: `<strong><em>a</strong></em>`. It is a literal reading of the spec, but you may want a different rule.
+- **Feed summary:** it is taken from the paragraph's rendered HTML, with the tags removed and entities decoded, so it always matches what the page shows.
+- **XML escaping:** text escapes `& < >`, and attribute values also escape `"`.

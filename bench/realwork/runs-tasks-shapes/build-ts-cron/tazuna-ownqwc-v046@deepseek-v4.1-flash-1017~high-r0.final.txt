@@ -1,0 +1,14 @@
+Implementation is complete. Final state:
+
+**`src/cron.ts`** (new)
+- `CronError` (with `name = "CronError"`), `parse`, `nextRuns`, `matches`, and the `Schedule` interface exactly as specced (five sorted, deduped arrays; nothing else is enumerable on it).
+- Fields are parsed with a single generic routine: `*`, values, three-letter names (case-insensitive, field-local), ranges, `a/n` (= `a-L/n`), `*/n` (start at the field's first value, so `*/15` in day-of-month is 1/16/31), and day-of-week 7 normalised to 0 (`5-7` → `[0,5,6]`). Every invalid case in the spec throws `CronError` with a message naming the field and offending token: field count, unknown macro, out-of-range/unknown value, empty item, bad/reversed/endless range, missing/zero/non-integer/duplicate step.
+- The never-fires check runs only where the spec asks for it (day-of-week starts with `*`), using month lengths with a 29-day February, so `0 0 30 2 *` and `0 0 31 4,6,9,11 *` fail while `0 0 29 2 *` passes.
+- The "field starts with `*`" flags live in a module-private `WeakMap` (they can't be recovered from expanded values, and this keeps `Schedule` to the documented shape). The classic either/or rule applies only when both day fields are restricted; otherwise both must match.
+- `nextRuns` validates `count` (integer 1–1000) and `from` first with `RangeError`, then jumps whole months/days/hours/minutes instead of scanning (200 runs of `0 0 29 2 *` take ~5 ms), returning whole-minute UTC instants strictly after `from`, without mutating it. Date construction goes through a helper because `Date.UTC` maps years 0–99 to 1900–1999.
+
+**`test/cron.test.ts`** (new, 19 tests) covers expansion, names/macros/whitespace, all listed invalid expressions, day-rule examples from the spec, leap years incl. 2100, month lengths, `count`/`from` errors, seconds/millisecond handling, boundaries, pre-1970/pre-year-100 dates, plus a minute-by-minute scan cross-check.
+
+**`package.json`**: added `"test": "node --test test/cron.test.ts"`.
+
+Verified with `node --test test/cron.test.ts` (19/19 pass), `tsc -p tsconfig.json` (clean under `strict` + `erasableSyntaxOnly`), the README example, and throwaway fuzzers: 500 random expressions and 20 000 mutations compared against an independently written reference parser/scan (expansions, `matches` on random dates, `nextRuns` over up to 400-day windows), plus 20 000 random garbage strings — every rejection was a `CronError`, and every accepted expression produced self-consistent runs.

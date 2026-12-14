@@ -1,0 +1,17 @@
+I implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, plus the `Schedule` type.
+
+I ran it against the examples in the spec, and they behave as described:
+- The `0 * * * *` and `* * * * *` start-time cases give the documented next runs.
+- `0 9 13 * 5`, `0 0 */2 * 1` and `0 0 1 * */2` match the day-of-month and day-of-week rules.
+- 200 runs of `0 0 29 2 *` take about 5 ms.
+- All the invalid-expression examples throw a `CronError`.
+
+I did not write a test file or run `tsc`, so type-checking against `tsconfig.json` is untested. The ad-hoc check script is at `/tmp/t.ts` and isn't part of the repo.
+
+Judgement calls where the spec is silent or ambiguous:
+- **`7/2` in day-of-week:** it throws, because the spec defines `a/n` as `a-L/n` with `L` = 6 for day of week, so the range starts after its end. A plain `7` and `5-7` are fine.
+- **Invalid `Date` in `matches`:** it returns `false` rather than throwing.
+- **Extra `Schedule` fields:** `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`. They record whether each field starts with `*`.
+- **Date limits in `nextRuns`:** it throws a `RangeError` if a run would fall past the maximum representable `Date`. It also throws if it finds no run within 10,000 years, which a valid expression shouldn't hit.
+
+I haven't committed anything.

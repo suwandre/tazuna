@@ -1,0 +1,13 @@
+I've written the run 42 QC answers to `answers.json` in the format the README gives. S03 fails the acceptance threshold, so it should be looked at before its library goes to the analysis group.
+
+**Sample handling (from `run_notes.md`):**
+- The S03 and S04 barcodes are swapped relative to `samplesheet.csv`. I used the corrected mapping: `TTAGGCAT` is S03 and `TGACCAGT` is S04.
+- S08 is withdrawn, so it is left out of every per-sample key and every total. Its reads are still in `fastq/` but do not count.
+- S05 is on two lanes; I pooled both `GCCAATGA` files.
+
+**Results:**
+- **Failing sample:** S03, at 70.44% passing. Every other analysis sample is at 86.8% or higher, and S07 (86.8%) is the closest to the cutoff.
+- **Run totals (S01–S07):** 23,050 reads in, 20,256 passing (87.88%). 3,899 reads were adapter-trimmed. Discards: 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+
+The script that computed these is in a separate scratch directory (`$TMPDIR/run42_qc_script/qc.py`), not in the repo. I ran it with `python3 -I` and the numbers came from a single run. I did not independently check the protocol logic against a second implementation. I did not commit anything.

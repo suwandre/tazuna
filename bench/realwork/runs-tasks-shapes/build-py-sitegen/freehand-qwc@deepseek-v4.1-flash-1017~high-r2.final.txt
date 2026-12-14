@@ -1,0 +1,24 @@
+Implemented the `sitegen` static site generator as a standard-library-only Python package:
+
+- `sitegen/__init__.py`
+- `sitegen/__main__.py` — CLI/parser/renderer
+
+Run it with:
+
+```sh
+python3 -m sitegen build SRC OUT
+```
+
+What it implements from `SPEC.md`:
+
+- `site.json` loading and `base_url` trailing-slash normalization
+- Front-matter parsing with required/optional keys, validation, tag normalization/dedup, drafts, slug rules, and cross-post slug uniqueness
+- Full Markdown subset: fenced code, headings, lists, paragraphs, code spans, HTML escaping, links, and nearest-pair emphasis
+- Template rendering with per-template allowed keys, one-pass placeholder substitution, HTML escaping for text values, and unknown-placeholder errors
+- Home, post, and tag pages with date/slug ordering and the specified post/tag list markup
+- Atom feed with 10-post limit, epoch fallback, summaries, categories, and XML escaping
+- Byte-for-byte `static/` copying
+- Atomic error behavior: all invalid posts reported with `error: PATH: MESSAGE`, exit code 1, and `OUT` untouched/not created when the site is invalid
+- `OUT` cleanup/recreation on successful builds
+
+I verified it against `example/` and exercised error cases, CRLF files, drafts, tag ordering, feed limits, template substitution, escaping, and Markdown edge cases.

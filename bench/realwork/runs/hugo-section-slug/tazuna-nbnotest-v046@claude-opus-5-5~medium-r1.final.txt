@@ -1,0 +1,12 @@
+You can now set `slug` on sections, taxonomies and terms, and it works like renaming the directory: the page and everything under it get the new URL segment. With the layout from your example, the Spanish pages end up at `/es/ayuda/` and `/es/ayuda/como-frobear/`, and the English ones stay at `/help/` and `/help/how-to-frob/`.
+
+**How it works:**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `SectionBase` field, which is the section path with the slugs applied. Section, taxonomy and term pages use it for their own URL. Regular pages swap their section's part of the directory path for it, so nested folders that aren't sections are kept (`/help/sub/nested/p2` becomes `/es/ayuda/subayuda/nested/p2/`). When the field is empty, URLs are built exactly as before.
+- `hugolib/page__paths.go`: the new `sectionBaseWithSlugs` walks up from the page's current section through its parents and replaces each directory name with that section's slug, if it has one.
+- `url` in front matter and `permalinks` config still take priority over slugs.
+
+**Tests:** I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go`. It covers your example plus nested section slugs, a non-section subfolder under a slugged section, a taxonomy slug (`/es/etiquetas/`), a term slug (`/es/etiquetas/fu/`) and bundle resources. It passes. Running `go test ./hugolib/... ./resources/...` gives 7 failures, and the same 7 fail without my change: they need network or git access, which this sandbox doesn't have. gofmt and `go vet` are clean. I couldn't run staticcheck from `./check.sh` because it can't be installed offline.
+
+**Two things you might not expect:**
+- **Shared bundle files keep the default-language URL.** A file in a bundle that has no language in its name (like `data.txt`) is shared between languages and keeps its `/help/how-to-frob/...` URL in Spanish. Page slugs already behave this way today. A language-specific file like `data.es.txt` follows the slug, so that's what the test uses.
+- **The `:sections` permalink token ignores section slugs.** I left it unchanged; `:sectionslugs` already exists if you want slugs there.

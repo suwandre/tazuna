@@ -1,0 +1,38 @@
+I've written `answers.json` in the format README.md gives. It comes out to a refund of 2,526.80 T (`balance_due` is −2,526.80). I computed everything with a script from the documents and RULES.md; I haven't had anyone check the figures.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Taxable capital gains | 5,443.91 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations deducted | 5,395.60 |
+| Childcare deducted | 6,940.75 |
+| Work expenses deducted | 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit | 4,523.97 |
+| Dividend credit | 438.16 |
+| Tax paid | 20,316.55 |
+
+Capital gains before netting are −13,586.32 short-term and 35,361.97 long-term. 2,412.40 of last year's losses carry forward to 2026.
+
+Judgement calls on the documents:
+- **Employment:** I used only Ada's corrected Westbrook statement and ignored the original. Her pension contributions are capped at 10,000 T. Joel's 2024 statement is excluded.
+- **Interest:** I included the Cobalt, Harbour joint, Pia's account and the Lumen account, with the two Lumen corrections. The December 2024 Lumen interest is excluded.
+- **Capital gains:** Cancelled trades are ignored. The Northgate sales use the lots they name, and the Fernhill sales are matched first in, first out.
+- **Dividends:** Only tax withheld on TWX dividends counts as tax paid.
+- **Rental:**
+  - The January 2025 rent paid on 2024-12-30 is excluded, and the January 2026 rent paid on 2025-12-29 is included.
+  - Deposits and improvements are excluded.
+  - Costs of the building as a whole are deducted at 96/175, the rented share of the floor area.
+- **Receipts and children:**
+  - Refunds follow the receipt they refund.
+  - Only charities registered on the donation date count.
+  - Childcare is for Pia and Ole only. Max turned 13 in June 2025, and Lina is an adult.
+  - The child credit covers Max, Pia and Ole.
+- **Tax paid:** I counted the four 2025 instalments (2,600 T). The 2024 balance and the late-payment interest are excluded.
+
+The script is `/tmp/calc/t.py` if you want to rerun or inspect it.

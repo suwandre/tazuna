@@ -1,0 +1,18 @@
+Parentheses around a plain number in a duration position now survive `Expr.String()`. `go test` passes for `promql/parser`, `promql` and `web/api/v1`. I haven't committed anything.
+
+**Cause:** `*DurationExpr` has a `Wrapped` flag, but a bare `*NumberLiteral` has nowhere to store it, so `(5)` was reduced to the literal and the parens were lost.
+
+**Fix:** a parenthesised bare number is now wrapped in a `*DurationExpr` with `Wrapped` set, the same shape `(5m + 1m)` already uses. The changes are in `promql/parser/generated_parser.y`, its regenerated `.go` file (via the pinned goyacc), and `parse.go`.
+
+Results for the issue's cases:
+- `foo offset (5)`, `(5m)`, `-(5)`, `foo[(5s)]` round-trip unchanged.
+- `foo offset +(5)` prints as `foo offset (5)`. The `+` is dropped, which matches the existing `+(5*2)` → `(5 * 2)` behaviour.
+
+**Decisions to review:**
+- **AST change for parenthesised literal offsets.** `foo offset (5)` and `foo offset -(5)` now set `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two existing expectations in `parse_test.go` to match. The engine recomputes `OriginalOffset` from the expression during preprocessing, so the evaluated offset is unchanged.
+- **Zero checks.** Because the wrapped form is no longer a `*NumberLiteral`, the existing zero checks would have been bypassed. A shared helper, `constantDurationValue`, now drives the "must be greater than 0", "division by zero" and "modulo by zero" checks. The new error cases (`foo[(0s)]`, `foo[-(5s)]`, `foo[5s/(0)]`, `foo[5s%(0)]`) mirror the existing `foo[5s/0d]` and `foo[5s%0d]` expectations, including the second "must be greater than 0" error.
+- **Positions.** A wrapped number's range runs from the `(` to the end of the number, not the `)`. This follows the existing unary `DurationExpr` convention.
+
+**Tests:** new round-trip cases in `printer_test.go`, and new error cases plus the two updated expectations in `parse_test.go`.
+
+**Not run:** `make lint`. `gofmt` is clean.

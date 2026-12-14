@@ -1,0 +1,17 @@
+I built the consolidation directly from the exports and wrote the results to `answers.json`.
+
+**Approach**
+- Parsed each export's native format (US `MM/DD/YYYY`, DE `DD.MM.YYYY`, JP ISO; German `1.234,56` amounts), deduplicated DE01 on `Buchungs-ID`, and converted each entry at its own month's average FX rate using `Decimal`.
+- Removed every reversal pair globally (both the reversing entry and its named target, regardless of date), then excluded all intercompany entries (counterparty in `{US01, DE01, JP01}`) before computing any consolidated figure.
+- Filtered to calendar 2025 by entry date, aggregated revenue/contra, COGS, opex by category, quarterly revenue, and per-counterparty revenue.
+
+**Key trap handled:** intercompany entries include ~$3.88M of opex (`6600`/`7000`), so they were excluded from opex as well as revenue; DE01 had 72 duplicated lines, and 2 of them were reversal lines, so counting unique entries gives 840 excluded (not 842).
+
+**Result (`answers.json`)**
+- Revenue $32,277,713.15; COGS $9,442,096.89; gross margin 70.75%
+- Opex: marketing $4,138,147.30, R&D $6,072,650.41, G&A $4,317,033.21; operating income $8,307,785.34
+- Intercompany revenue eliminated $1,744,148.40
+- Top customers: `C-5283`, `C-6732`, `C-1478`
+- Q4 vs Q3 growth 5.76%; reversal entries excluded 840
+
+Verified by re-running the whole calculation with an independent float-based implementation; both produced identical rounded results.

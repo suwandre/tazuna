@@ -1,0 +1,8 @@
+Quoted braces no longer count as block delimiters, so `respond "{"` inside a site block now parses as an ordinary argument. The `caddyconfig/...` tests pass, including a new test for the case in the issue. The `caddytest/integration` package fails, and the same proxy-protocol and unix-socket tests fail with my change stashed. I only compared the first ten failures with and without my change, so I haven't ruled out other failures it may have caused.
+
+**The change**
+- **`dispenser.go`:** I added `isBrace`, which matches `{` or `}` only when the token wasn't quoted, and `tokenBrace`, which does the same for the snippet and nesting check. `NextArg`, `NextBlock`, `ArgErr` and related checks now use `isBrace`.
+- **`parse.go`:** The block, address and snippet-nesting checks (including the one in `doSingleImport`) now go through the same helpers. A quoted `"{"` as a site address is also no longer treated as the opening brace.
+- **Test:** `TestParseQuotedBraces` in `parse_test.go` covers `"{"`, `"}"` and a backtick-quoted `{` in a block.
+
+I haven't run `golangci-lint` or the full `go test -race -short ./...` suite. The diff was written with AI assistance (Claude Sonnet 5.5), so please read it through before submitting.

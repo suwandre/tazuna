@@ -1,0 +1,19 @@
+Implemented the URL shortener as specified.
+
+**What changed**
+- **`server.mjs`** — new, standard-library-only implementation:
+  - `createServer({ dataDir, now?, baseUrl? })` exports a non-listening `http.Server`; importing has no side effects.
+  - CLI entry (`node server.mjs --port … --data … [--base-url …]`) with argument validation and all-interface binding.
+  - HTML pages: home form, form creation with repopulated 400/409 errors, redirect (302 with `no-store`), expired (410), 404s, and stats with `<span id="clicks">N</span>`.
+  - JSON API: create (201 + one-time `delete_token`), lookup (including expired), and Bearer-token delete (401/403/404/204).
+  - Strict URL/alias/expiry validation, exact RFC 3339 parsing and offset conversion, reserved-alias rules, crypto-random 7-char codes and 32-char tokens.
+  - Sliding-window per-IP rate limit (10/60s) with exact `Retry-After`, checked in the required precedence order.
+  - Durable `links.json` storage with atomic temp-file/fsync/rename writes behind a serialized mutation queue; restarts preserve links, clicks, tokens, and all used codes.
+  - Full HTML escaping of user data in text and attributes; safe `Location` percent-encoding for Unicode/unsafe characters (while preserving URI syntax and IPv6 brackets).
+- **`test/shorty.test.mjs`** — 11 `node:test` tests covering API/form flows, escaping, validation, expiry boundaries, deletion/auth rules, limits and precedence, 8 KiB boundary, 404/405/`Allow`, persistence across restarts, and concurrent clicks/creations.
+- **`package.json`** — added `"test": "node --test"`.
+
+**Verification**
+- `npm test`: 11/11 passing.
+- `node --check server.mjs`.
+- Manually ran the CLI on an ephemeral port and exercised HTML pages, API creation, Unicode redirects, stats, and `--help`.

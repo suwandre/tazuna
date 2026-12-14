@@ -1,0 +1,16 @@
+Fixed: a quoted `"{"` or `"}"` no longer opens or closes a block. The issue's config now adapts to a `static_response` with body `{`.
+
+**Cause:** The lexer already emitted `"{"` as a single token marked as quoted. The parser and dispenser then compared token text against `{` and `}` without checking that flag, so `respond "{"` opened a block that never closed.
+
+**Changes** (in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted braces.
+- `parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers address parsing, directive segmentation, block open/close, and the import-argument substitution switch.
+- `parse_test.go`: added `TestQuotedBracesDoNotAffectBlockParsing`, a table-driven test with quoted `{`, quoted `}`, and both in one directive, plus a backtick case.
+
+**Verification:**
+- The new test fails without the fix (`expected 2 tokens, got 3`) and passes with it.
+- `go build ./...`, `gofmt`, and `go vet` are clean.
+- `go test -race -short` passes for `caddyconfig/...`, `caddytest`, and all `modules/...` packages.
+- `caddytest/integration` has three failures, all `TestDialWithPlaceholderUnix` and two other Unix-socket tests. They fail on `bind: invalid argument` because the socket path under this sandbox's temp directory is too long for a Unix socket. They don't touch brace parsing, but I didn't confirm they also fail on the untouched tree.
+
+I left the changes uncommitted in the working tree. Per the project's AGENTS.md, I haven't opened a PR or issue.

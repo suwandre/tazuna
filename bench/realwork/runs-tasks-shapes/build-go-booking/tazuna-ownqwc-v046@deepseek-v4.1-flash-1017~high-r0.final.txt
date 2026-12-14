@@ -1,0 +1,16 @@
+Implemented the booking service per SPEC.md.
+
+**What changed**
+- `booking/store.go`: thread-safe store with a single atomically-written JSON snapshot under `dataDir` (temp file + fsync + rename), persisted id counters, and defensive counter repair on load.
+- `booking/handler.go`: `NewHandler` plus full routing and validation:
+  - rooms create/list/get with trimming, length/capacity rules, case-insensitive name uniqueness (409);
+  - bookings create/list/delete with room-first 404, body validation, capacity 422, half-open overlap 409, UTC-normalised quarter-hour times and the 8-hour limit;
+  - booking listing sorted by start, optional UTC-day `?date` overlap filtering;
+  - availability as clamped, merged free intervals inside 08:00–18:00 UTC;
+  - JSON errors/content-type, exact 404/405 behaviour, separate monotonic id counters, idempotent-safe deletes that never reuse ids.
+- `cmd/rooms/main.go`: serves the handler on `:8080` with `./data`.
+- `booking/handler_test.go`: covers every endpoint, all validation/ordering rules, UTC normalisation, overlap/adjacency, date filtering, availability clamping/merging, persistence and counter continuity across restarts, corrupt data, routing/methods, and concurrent booking attempts.
+
+**Verification**
+- `go test ./... -race -count=1` passes.
+- `go vet ./...` and `go build ./...` pass.

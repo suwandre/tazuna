@@ -1,0 +1,12 @@
+Shorty is built and all 35 tests pass (`npm test`).
+
+**Design:** `createServer(options)` in `server.mjs` routes everything; `store.mjs` holds links in memory and flushes a consistent JSON snapshot (temp file → fsync → rename) after every change, serialized through a promise chain; `validate.mjs` owns the URL/alias/RFC 3339/code/token rules; `ratelimit.mjs` the per-IP window; `views.mjs` the HTML and escaping.
+
+**What's covered**
+- **Links:** URL trimmed but otherwise unchanged, `http(s)` only, ≤2048 chars; crypto-random 7-char codes checked against every code ever used; aliases trimmed, 3–32 of `[A-Za-z0-9_-]`, case-insensitive reserved words; RFC 3339 expiry with mandatory zone, real-calendar dates (Feb 30 / Jun 31 rejected), future and ≤365 days, stored in UTC; 43-char delete tokens shown only on creation.
+- **Pages:** the `/` form, `POST /shorten` (201 with short URL, destination and token; 400/409 re-render the form with submitted values and an escaped error; 429 too), 302 redirects with `Cache-Control: no-store`, percent-encoded non-ASCII `Location`, click counting; 410 for expired links; stats pages with `<span id="clicks">`; everything user-supplied escaped in text and attributes.
+- **API:** create/lookup/delete with `{"error": …}` JSON errors; bearer-token deletes returning 401/403/404 as specified; deleting keeps the code reserved forever.
+- **Limits:** 10 successful creations per IP per 60 s (shared by API and form, checked before content type), `Retry-After` rounded up, refused requests never counted, 8 KiB bodies → 413; checks in the order the spec gives (429 → 415 → 413 → 400 → 409).
+- **General:** JSON 404s under `/api/`, HTML elsewhere, 405 with correct `Allow`; `HEAD` handled; persistence across restarts (links, clicks, tokens, used codes) with `server.close()` draining pending writes; concurrent clicks all counted and the file stays intact. The CLI takes `--port`, `--data`, `--base-url`, and importing the module starts nothing.
+
+**Verification:** `npm test` (Node's built-in runner, no packages) covers every table row, error case and CLI/route combination above, plus manual CLI runs with curl and a 30-request concurrent-creation / 200-click burst followed by a restart. Two real bugs surfaced and were fixed during testing: `transact` dropping its result, and an off-by-N in the rate limiter's oldest-in-window calculation.

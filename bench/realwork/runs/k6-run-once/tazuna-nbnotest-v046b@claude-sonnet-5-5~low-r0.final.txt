@@ -1,0 +1,20 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags` and browser options. The new unit tests pass. The existing suite has three failures, and I haven't traced them. I didn't try the flag end to end with a real script or against the cloud.
+
+- **Where it works:** The flag is defined in `options.go`, so all three commands pick it up. I did not separately confirm `k6 cloud run --local-execution`.
+- **When it applies:** It is applied after config consolidation, in `consolidateDeriveAndValidateConfig` in `test_load.go`, as the issue asked.
+- **No scenarios:** The script runs `default()` as a `default` scenario with 1 VU and 1 iteration. Any `vus`, `iterations`, `duration` or `stages` set in the script, env or config file are dropped.
+- **One scenario:** The executor becomes `shared-iterations` with 1 VU and 1 iteration. The other fields, including `startTime`, `gracefulStop` and the old executor's settings, are dropped.
+- **Multiple scenarios:** It fails with `--once can run a single scenario only`.
+- **Combined with shortcut flags:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`. This only checks flags typed on the command line, not the same options set in the script.
+
+The new tests are in `config_test.go` (`TestApplyOnce`, `TestIsOnceEnabled`). They cover:
+- no scenarios;
+- a single scenario keeping its fields;
+- multiple scenarios;
+- the shortcut-flag conflict.
+
+Running `go test` on `internal/cmd` and `internal/cmd/tests`, these fail:
+- `TestStdLogOutputIsSet` in `internal/cmd`;
+- `TestRunTags`, `TestSSLKEYLOGFILEAbsolute` and `TestSSLKEYLOGFILEARelative` in `internal/cmd/tests`.
+
+I stashed my changes and re-ran those packages, and the same tests failed. The failure output I saw was `TestStdLogOutputIsSet` getting an extra "Blocked by the benchmark" warning. I didn't look into the other three.

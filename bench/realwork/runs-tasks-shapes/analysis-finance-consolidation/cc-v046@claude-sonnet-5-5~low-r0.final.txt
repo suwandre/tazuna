@@ -1,0 +1,23 @@
+I've written the answers to `answers.json`.
+
+| Item | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I did not spot-check any figures by hand. The only check was that the entry ids are unique across the three files and every reversal points to an existing entry.
+
+I applied the memo's rules as written.
+- **FX:** Each entry converts at its own month's average rate.
+- **DE01 duplicates:** Repeated lines in the German export count once per entry id.
+- **Reversals:** The 840 excluded entries are the reversing entries plus the entries they cancel, across all dates.
+- **Intercompany:** Entries whose counterparty is one of the three subsidiary codes are left out of every figure except the eliminated-revenue line.

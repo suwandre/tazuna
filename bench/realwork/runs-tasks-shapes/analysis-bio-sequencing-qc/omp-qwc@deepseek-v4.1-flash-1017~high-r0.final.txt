@@ -1,0 +1,10 @@
+`answers.json` written at repo root, in the README's schema.
+
+**Key protocol applications:**
+- Corrections applied: S03↔S04 barcodes swapped (`TTAGGCAT`→S03, `TGACCAGT`→S04); S08 (`GATCAGTC`, 2,900 reads) excluded from all figures, totals included.
+- S05 pooled lanes 1+2 (1,250 + 1,300 = 2,550 reads).
+- Adapter: exact leftmost 13-mer cut; otherwise longest 5–12-base adapter-prefix suffix removed; qualities cut with bases; then trailing Phred<20 trim, then ordered filters.
+
+**Results:** run passing 20,256/23,050 = **87.88%**; discarded `too_short` 1,862, `too_many_n` 298, `low_quality` 634; 3,899 reads adapter-shortened. **S03 fails** (70.44% < 85%; 2,395 reads); S07's adapter dimer stays above threshold (86.8%). Top 6-mers: control `GTCCAT` (1,528 vs runner-up 854), treated `CTTGAC` (1,092 vs 670) — no tie ambiguity.
+
+**Verification (after final edit):** a second, independently written implementation (byte-level parsing, regex suffix matching, separate accumulators) reproduced every field of `answers.json` exactly; synthetic tests confirmed adapter edge cases (adapter at position 0, full 13-mer before suffix rule, 5- vs 12-base suffix, 4-base non-match, trailing-quality trimming to empty), and record integrity checks confirmed all 9 files parse as 76 bp / ACGNT / Phred 2–41 with no malformed records. Cross-checks: `reads_in` = `reads_passing` + `discarded` per sample and in total. Working script deleted; only `answers.json` remains.

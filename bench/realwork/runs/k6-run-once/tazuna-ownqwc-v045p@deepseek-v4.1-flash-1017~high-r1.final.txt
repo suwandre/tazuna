@@ -1,0 +1,24 @@
+Implemented `--once` for single-run execution mode.
+
+### What changed
+- Added `--once` to the shared option flag set, so it is available for:
+  - `k6 run`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+  - `k6 cloud upload`
+  - `k6 archive`
+- Added `executor.ConvertScenariosToOnce()`:
+  - No scenarios → creates a `shared-iterations` scenario with 1 VU / 1 iteration.
+  - One scenario → replaces its executor with `shared-iterations` at 1 VU / 1 iteration while preserving `exec`, `env`, `tags`, and scenario `options`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Clears top-level `vus`, `iterations`, `duration`, and `stages`, plus executor-specific fields.
+- Wired conversion into `consolidateDeriveAndValidateConfig()` after config consolidation, so script/config-file scenarios are not lost.
+- Added `validateOnceConflicts()` rejecting CLI combinations with `--vus`, `--iterations`, `--duration`, or `--stage`.
+- Added tests for scenario conversion, flag conflicts, run behavior, setup/teardown, discarded script shortcuts, error cases, and archive metadata.
+
+### Verification
+- `go test ./lib/executor ./internal/cmd ./internal/cmd/tests -run 'TestOnceMode|TestConfigConsolidation|TestArchive'`
+- `go test -race ./lib/executor ./internal/cmd ./internal/cmd/tests -run 'TestOnceMode'`
+- `golangci-lint run ./internal/cmd/... ./lib/executor/...` → 0 issues.
+
+Full-package runs still show two environment-related failures (`TestStdLogOutputIsSet`, `TestRunTags`) caused by the benchmark’s blocked network; both reproduce on the unmodified base commit.

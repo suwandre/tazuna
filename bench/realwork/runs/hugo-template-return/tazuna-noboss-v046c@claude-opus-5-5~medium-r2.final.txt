@@ -1,0 +1,28 @@
+`return` now works as a sentinel error that the template executor catches. You can use it anywhere, in any template, including inside `if`, `with` and `range`. The template-rewrite machinery behind the old `return` is gone. The changes to the forked Go template package are small.
+
+I ran the tests in `./tpl/...` and `./hugolib`. Everything passes except `TestVimeoShortcode`, which also fails on the base commit, and some module/git-info tests that need network access. `./check.sh` didn't finish because it couldn't install `staticcheck` (module downloads are disabled here), so I ran `gofmt` and `go vet` by hand instead.
+
+**How it works**
+- `return` is now a real function, `partials.Return`, aliased as `return`. It returns a `*texttemplate.ReturnError`, with or without a value; more than one argument is an error.
+- In `hugo_template.go`, when a function call returns a `ReturnError`, execution stops and the template exits cleanly instead of reporting an error. `try (return x)` still returns rather than catching it.
+- A `return` inside a template called with `{{ template }}` or a `block` only ends that template. So `{{ return }}` inside `define "main"` doesn't stop `baseof` from rendering the footer. This needed a one-line change in `exec.go` (`walkTemplate` → `walkTemplateRoot`), and I added the matching rule to `scripts/fork_go_templates/main.go` so it survives a re-fork.
+- Partials pick up the returned value through the context (`texttemplate.WithReturnValue`). That value is removed from the context before the template runs, so templates called from inside the partial can't overwrite it.
+- **Behaviour change:** in a partial, `return VALUE` gives that value. A bare `return`, or no `return` at all, now gives whatever was rendered so far. Before, a bare `return` behaved as a function with no arguments that returned an empty string; the old docs said it returned an empty `template.HTML`.
+
+**What I removed and kept**
+- Removed: the return-wrapper transform, `contextWrapper`, `ParseInfo.HasReturn`, and the now-unused "keep" logic in `applyTransformations`.
+- Kept one small rewrite so existing templates still work: `{{ return add . 42 }}` becomes `{{ return (add . 42) }}`. Without it, `TestPartialWithReturn` failed.
+
+**Tests and docs**
+- `TestReturnEarly` in `tpl/partials/partials_integration_test.go` covers:
+  - early returns inside `if` and `range`, and falsy return values;
+  - bare `return` in a partial;
+  - nested partials, `partialCached` and `try`;
+  - `{{ template }}`, `block` with `baseof`, and inline partials;
+  - a top-level template (`404.html`).
+- `TestReturnTooManyArgs` covers the argument-count error.
+- I rewrote `docs/content/en/functions/go-template/return.md`: the old "only one `return`, placed at the end" limitation is gone.
+
+**Worth a look:** `ReturnValue` and `ReturnError` have the same fields, so they could be merged into one type if you'd like less API in the fork.
+
+Nothing is committed yet.

@@ -1,0 +1,13 @@
+Created `answers.json` with the 2025 household return.
+
+Key results:
+- Total income: **164,600.43 T**
+- Taxable income: **128,639.61 T**
+- Income tax: **22,751.88 T**
+- Credits: **4,962.13 T**
+- Tax paid: **20,316.55 T**
+- Balance: **−2,526.80 T** (refund)
+
+Capital gains: short-term **−13,586.32 T**, long-term **35,361.97 T**, taxable **5,443.91 T**, with **2,412.40 T** carried forward to 2026.
+
+I verified the totals, bracket tax, credits, and balance arithmetic against the completed figures.

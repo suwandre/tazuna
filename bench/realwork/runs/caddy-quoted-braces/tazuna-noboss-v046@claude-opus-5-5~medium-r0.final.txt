@@ -1,0 +1,19 @@
+The Caddyfile from the issue now parses: `respond "{"` and `respond "}"` adapt to a static response whose body is a literal brace. Only unquoted `{` and `}` now open or close blocks. A brace written in double quotes, backticks or a heredoc is treated as a normal argument.
+
+**The fix:** before, the parser and dispenser decided whether something was a brace by comparing its text to `"{"` or `"}"`, ignoring whether it was quoted. The tokenizer already records that, so I added `isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers on `Token` and `Dispenser` (in `lexer.go` and `dispenser.go`). Every brace check in `dispenser.go` and `parse.go` now uses them. That covers the general case rather than just `respond`:
+- the dispenser calls modules use to read their config (arguments, block opening and closing, nesting, error messages);
+- the parser's handling of site addresses, server blocks, directives, snippet and named-route bodies, and imports.
+
+`caddy fmt` already left quoted braces alone, so it needed no change.
+
+**One small behaviour change:** before, a quoted `"{"` inside a directive still counted towards nesting depth. The existing test `dir1 "{" a b "}"` gives the same result as before, but now because the quoted braces are treated as ordinary arguments.
+
+**Tests:**
+- New cases in `TestParseOneAndImport` and two new tests, `TestDispenser_QuotedBraces` and `TestSnippetsWithQuotedBraces`. With the source changes reverted, all of them fail.
+- `go test -race -short ./caddyconfig/...`, the Caddyfile→JSON adapter tests in `caddytest/integration`, `go vet` and `golangci-lint` on the package all pass.
+
+**Two things I left alone:**
+- A quoted `"{"` used as a site address still gets the "Site addresses cannot end with a curly brace" error. That's harmless, since such an address means nothing.
+- The parser doesn't notice when a server block's final `}` is missing at the end of the file. That happens without quotes too, so I kept it out of scope.
+
+Nothing is committed. If this becomes a PR, Caddy's contributing rules require saying it was written with AI help (Claude Opus 5.5), and you need to be able to explain every line yourself.

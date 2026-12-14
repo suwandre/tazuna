@@ -1,0 +1,19 @@
+Done — the QC results are in `answers.json`, computed with the protocol exactly as written.
+
+**How the run notes were applied**
+- S03/S04 barcodes were swapped, so the `TTAGGCAT` files are counted as S03 and `TGACCAGT` as S04.
+- S08 (`GATCAGTC`) is dropped entirely: no key, and its 2,900 reads are excluded from every total, condition and list.
+- S05's reads are pooled across lanes 1 and 2 (1,250 + 1,300 = 2,550).
+- S07 (adapter dimer) is kept; the adapter step cleans it up.
+
+**Key results**
+- 23,050 reads in, 20,256 passing → **87.88%** run pass rate.
+- Discarded: 1,862 `too_short`, 298 `too_many_n`, 634 `low_quality` (this sums correctly to 23,050 − 20,256 = 2,794).
+- 3,899 reads were adapter-trimmed (107 were pure adapter and became empty reads).
+- Top 6-mer: **GTCCAT** (control, 1,528 hits) and **CTTGAC** (treated, 1,092 hits) — both well clear of the runner-up, so no tie-breaking was needed.
+- **Failing samples: S03 only** — 70.44% passing (below 85%). S07 is the next closest at 86.8%, but still passes.
+
+**Verification**
+- All FASTQ files were checked as well-formed 4-line records with matching sequence/quality lengths before analysis.
+- I confirmed there are no reads containing the adapter more than once, so the leftmost-match rule never conflicted with the end-prefix rule. End-prefix cuts happened at every length 5–12.
+- Both 6-mer winners were checked for ties (none).

@@ -1,0 +1,26 @@
+Parenthesised plain literals in duration positions now survive `Expr.String()`. The parser, `promql` and `web/api/v1` tests pass, and `golangci-lint` is clean on the parser package. Nothing is committed.
+
+**Cause:** the grammar only set `Wrapped` on `*DurationExpr`. A bare `*NumberLiteral` came out unwrapped, and offsets were folded straight into `OriginalOffset`, so the parens had nowhere to live.
+
+**Fix:**
+- `promql/parser/generated_parser.y` and `parse.go`: a parenthesised `*NumberLiteral` is wrapped in a unary `*DurationExpr` with `Wrapped: true`. That reuses the existing paren machinery and keeps the value unchanged.
+- `positive_duration_expr` now uses a helper that also sees through wrappers, so `foo[(0s)]` and `foo[-(5s)]` still fail at parse time with the same message.
+- `prettier.go`: a unary `+` wrapper prints as just its operand, matching `String()`.
+- `generated_parser.y.go` is regenerated.
+
+**Output now:**
+- `foo offset (5)`, `foo offset (5m)`, `foo[(5s)]` round-trip unchanged.
+- `foo offset -(5)` and `foo offset -(5m)` keep their parens.
+- `foo offset +(5)` prints as `foo offset (5)`. The `+` is dropped, the same as the existing `+(5*2)` → `(5 * 2)`.
+- `((5))` prints as `(5)`, the same as the existing `((5*2))` behaviour.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for the issue's table and nested forms.
+- `parse_test.go`: the two `offset ±(5)` AST expectations are updated, and error cases are added for `foo[(0s)]` and `foo[-(5s)]`.
+- `promqltest/testdata/duration_expression.test`: eval cases compare each parenthesised form against its unparenthesised reference.
+
+**Things to check:**
+- **AST shape changed.** `foo offset (5)` and `foo offset -(5)` now carry `OriginalOffsetExpr` instead of a folded `OriginalOffset`. Evaluation is identical, but the `web/api/v1` AST output for these queries now shows a `durationExpr`.
+- **Generated file noise.** I couldn't install the Makefile's pinned goyacc v0.6.0 offline, so I built v0.48.0 from the module cache. Regenerating the unmodified grammar with it changes only table packing. Run `make parser` with the pinned version before merging to get a canonical diff.
+- **Error range.** `foo[(0s)]` reports the range 4–7, which leaves out the closing paren. That follows the existing `PositionRange` convention for unary expressions; I didn't change it.
+- **Not run:** the full `make lint`. I ran `golangci-lint` on the parser and `promql` packages. Its gofumpt warnings in `promql/engine.go`, `functions.go`, `bench_test.go` and `promql_test.go` are in files I didn't touch.

@@ -1,0 +1,20 @@
+Parenthesised single literals in duration positions now survive `Expr.String()`. `foo offset (5)`, `foo offset -(5)`, `foo[(5s)]` and `foo[5m:(1m)]` all round-trip, and the parser tests and the new visitor test pass. The changes are uncommitted.
+
+**The fix.** A `*NumberLiteral` has no `Wrapped` field, so a parenthesised literal is now wrapped in a unary `*DurationExpr{Op: ADD, Wrapped: true}`. The printer already knows how to print that, and the engine already evaluates unary `+` and `-`. The changes are:
+- `promql/parser/parse.go`: new `parenthesizeDurationExpr` and `durationLiteralValue` helpers. `applyUnaryOpToDurationExpr` routes wrapped literals through the wrapper.
+- `promql/parser/generated_parser.y` and the regenerated `.y.go`: the paren action and the zero checks use the helpers. The regenerated parser's conflict counts match the original grammar.
+- `promql/parser/prettier.go`: `Pretty` omits the unary `+`, matching `String`.
+
+**Things you should know:**
+- **Zero and negative checks still fire at parse time.** `foo[(0)]`, `foo[-(5)]`, `foo offset (4d/(0))` and `(4d%(0))` report the same errors as before. Without the helper they would have become runtime errors.
+- **AST shape changes for parenthesised literal offsets.** `foo offset (5)` now sets `OriginalOffsetExpr` instead of `OriginalOffset` until preprocessing runs. Evaluation is unchanged, since `PreprocessExpr` runs the visitor for every query. The API's AST translation output also changes for these forms, from `numberLiteral` to `durationExpr`. I updated the two `foo offset +(5)` and `-(5)` expectations in `parse_test.go` for this.
+- **A unary `+` is still dropped.** `foo offset +(5)` prints as `foo offset (5)`, not byte-identical. This matches the existing `+(5*2)` → `(5 * 2)` behaviour and is what I chose; say if you want the `+` kept.
+
+**Tests added:**
+- `printer_test.go`: round-trip cases for the issue's table plus `(-5)`, `[(5s)]`, `[5m:(1m)]`, and `(5s) + 1s`.
+- `parse_test.go`: the two updated expectations, plus error cases for `foo[(0)]`, `foo[-(5)]`, `foo offset (4d/(0))` and `(4d%(0))`.
+- `durations_test.go`: `TestDurationVisitorParenthesizedNumber` checks the evaluated offset, range and step for the wrapped forms.
+
+**Results:** `go test` passes for `TestExprString`, `TestParseExpressions`, `TestPrettier`, `TestDurationVisitor*`, `TestCalculateDuration` and `TestTranslate*`. `gofmt` is clean. `golangci-lint` reports four gofumpt findings in files I didn't touch, and the same four appear without my change. `go vet` warnings are pre-existing `Seek` signature warnings.
+
+I didn't commit, open a PR, or add a release-notes block, since you didn't ask for those. Commits here would need `git commit -s` per AGENTS.md.

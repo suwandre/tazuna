@@ -1,0 +1,16 @@
+I computed the QC for run 42 and wrote it to `answers.json` in the README's format.
+
+**Plan I followed:** parse every FASTQ (plain and gzipped, all lanes per barcode), apply the three protocol steps in order, keep per-sample statistics, and combine them into the requested report.
+
+**Run-notes corrections applied:**
+- S03 ↔ S04 barcodes swapped: S03 = `TTAGGCAT` files, S04 = `TGACCAGT` files.
+- S08 withdrawn: excluded entirely (no key, no totals, not in condition counting).
+- S05 reads pooled over lanes 1 and 2 (`GCCAATGA_L001` + `_L002`).
+
+**Implementation details:** exact leftmost 13-base adapter match wins, else the longest matching 5–12 base adapter prefix is cut; `N` never matches. Trailing bases with Phred < 20 are then removed, then the filters apply in order (short → N → quality), each read counted only under the first failing one. All 9 FASTQ files were read (every barcode's files exist); record structure was validated, and quality lines containing `+` characters were correctly handled as data (many records would break a naive splitter). Ties in `top_kmer` break alphabetically.
+
+**Headline results:** 23,050 reads in, 20,256 passing (87.88%). Discarded: 1,862 too_short, 298 too_many_n, 634 low_quality. 3,899 reads were adapter-trimmed. Top 6-mers: control `GTCCAT`, treated `CTTGAC`. Only **S03** fails acceptance (70.44% passing, 2,395 reads) — its low pass rate is consistent with it being the barcode whose library was mislabelled in the sheet, worth flagging to the core.
+
+**Verification:** a second, independently written implementation (different adapter search, different file reading, same protocol) reproduced every number exactly, and the totals reconcile (reads_in − passing = sum of discarded = 2,794; run_pct_passing recomputes to 87.88). Edge cases for the trimming rules (read starting with adapter → empty; exact leftmost match preferred; 12- and 5-base suffixes trimmed; 4-base suffix not trimmed; `N` blocking a match) were unit-checked.
+
+Note: `answers.json` is a new untracked file; I did not commit it since you didn't ask for a commit.

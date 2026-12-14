@@ -1,0 +1,15 @@
+Implemented slug support for branch pages.
+
+Summary:
+- `hugolib/page__paths.go` now applies `slug` from section, taxonomy, and term pages when building target paths, including for descendant pages.
+- Section slugs compose through nested sections and multilingual sites.
+- `.Path` and `.SectionsPath` remain logical paths; only URLs/output paths change.
+- Added integration tests in `hugolib/page_paths_slug_test.go` for:
+  - Sections, nested sections, and descendant regular pages
+  - Taxonomy and term pages
+  - Multilingual section/page slugs
+- Updated `docs/content/en/content-management/urls.md` to reflect the new behavior.
+
+Verified with:
+- `go test ./hugolib/ -run 'TestSlugForSection' -count=1 -v`
+- Existing related tests: `TestCascadeEditIssue12449`, `TestSectionEntries`, `TestParentWithPageOverlap`, `TestTaxonomiesPathSeparation`

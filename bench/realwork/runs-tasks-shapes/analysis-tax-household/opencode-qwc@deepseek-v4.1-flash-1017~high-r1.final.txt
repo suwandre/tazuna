@@ -1,0 +1,43 @@
+The 2025 Brenner household return is complete and written to `answers.json`, validated against the `README.md` schema.
+
+```json
+{
+  "employment_income": 141605.16,
+  "interest_income_taxable": 949.51,
+  "dividend_income": 8479.59,
+  "capital_gains": {
+    "short_term_net": -7708.24,
+    "long_term_net": 41171.87,
+    "taxable": 10081.71,
+    "loss_carryforward_to_2026": 0.00
+  },
+  "rental_income": 8122.26,
+  "total_income": 169238.23,
+  "deductions": {
+    "donations": 5395.60,
+    "childcare": 6940.75,
+    "work_expenses": 624.47
+  },
+  "taxable_income": 133277.41,
+  "income_tax": 24143.22,
+  "credits": {
+    "child": 4245.71,
+    "dividend": 438.16
+  },
+  "tax_paid": 20316.55,
+  "balance_due": -857.20
+}
+```
+
+Key rule applications:
+- Used the corrected Westbrook `_v2` statement; excluded the 2024 Kettle Lane statement.
+- Applied the 1,000 savings allowance once to total household interest.
+- Used dividend pay dates in 2025 and grossed up for withheld tax; TWX dividends treated as domestic.
+- Northgate gains used named lots; Fernhill gains used per-account FIFO across all years, ignoring cancelled trades.
+- Rental used 2025 ledger dates, excluded deposits/improvements/mortgage principal, and applied 96/175 shared-area proportion plus 2% depreciation on the 312,000 building cost.
+- Donations were limited to registered charities on the donation date, capped at 1,500 per charity.
+- Childcare was limited to children under 13 on 31 Dec 2025 (Pia and Ole), capped at 4,000 each.
+- Child credit covered the three children under 18 on 31 Dec 2025 (Max, Pia, Ole).
+- Applied the 13,300.22 prior-year capital loss, leaving no capital loss to carry forward.
+
+The result is a refund of **857.20 T**.

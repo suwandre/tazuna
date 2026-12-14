@@ -1,0 +1,23 @@
+I've written `answers.json`. The script follows the memo's rules in order, and the reversal check came out clean: all 420 reversals name an entry that exists, in the same file, and no entry is reversed twice.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+- **DE01 duplicates:** the German export repeats 72 lines. I counted each entry id once, as the memo says.
+- **Reversals:** each of the 420 reversing entries and the 420 entries they reverse is out, which gives the 840. I applied this before the FY2025 filter and before the intercompany rule.
+- **Intercompany:** any counterparty equal to US01, DE01 or JP01 is left out of every figure.
+- **BANK counterparties:** these are not subsidiary codes, so they stay in. The memo's rules don't say anything about them, so tell me if Controlling treats them differently.
+- **Rounding:** each entry is converted at its own month's rate, and only the final figures are rounded.
+
+My scripts are in `/tmp/work/`, outside the repo. Nothing is committed.

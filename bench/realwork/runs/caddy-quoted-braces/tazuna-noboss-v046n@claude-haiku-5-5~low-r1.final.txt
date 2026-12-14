@@ -1,0 +1,17 @@
+Quoted braces no longer affect block parsing. The `respond "{"` case from the issue now parses, and so do `"}"`, backtick-quoted braces, and a quoted `}` inside a nested block.
+
+**Cause:** The lexer already keeps a quoted `"{"` as one token. The problem was that the parser and dispenser compared only the token text against `"{"` and `"}"`, so a quoted brace was counted as a block delimiter.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each returns true only for an unquoted brace.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace check now uses these helpers. That covers site-address parsing, directive segment collection, block/nesting counting, `openCurlyBrace`/`closeCurlyBrace`, the import-block parser, and the snippet/`{block}` substitution counter.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestParseQuotedBraces`. It covers double-quoted and backtick-quoted braces, an escaped quote inside a quoted string, a nested block containing a quoted `}`, an unquoted block that must still parse, and unclosed sites where a quoted brace must not close the block.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go vet ./caddyconfig/caddyfile/` is clean and `gofmt` reports nothing.
+- With the three source files reverted, `TestParseQuotedBraces` fails on the quoted-brace cases. With the fix it passes.
+
+**Not run:** the full `go test ./...`, `golangci-lint`, and `caddytest/integration`. I only ran the `caddyconfig` packages.
+
+I did not touch `importargs.go`. It checks placeholder text such as `{args[0]}`, not block structure.

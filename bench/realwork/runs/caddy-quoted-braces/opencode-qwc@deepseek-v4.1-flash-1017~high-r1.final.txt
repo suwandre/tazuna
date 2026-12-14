@@ -1,0 +1,27 @@
+Implemented support for quoted braces in Caddyfile block parsing.
+
+### Changes
+
+- Added unquoted-brace helpers to `Token` in `caddyconfig/caddyfile/lexer.go`.
+- Updated `Dispenser` block handling (`NextArg`, `NextBlock`, `ArgErr`) to ignore quoted `{` / `}`.
+- Updated the Caddyfile parser (`addresses`, `directives`, `directive`, `doImport`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`) so only unquoted braces affect block structure.
+- Updated site-address suffix validation so quoted tokens ending in `{` are not rejected.
+- Added tests for:
+  - `respond "{"` in a site block
+  - quoted `"}"` at the end of a block
+  - quoted braces across multiple directives
+  - quoted braces inside nested blocks
+  - dispenser `NextArg` / `NextBlock` behavior
+
+### Verification
+
+Passed:
+
+```bash
+go test ./caddyconfig/caddyfile/...
+go test ./caddyconfig/...
+go test -race -short ./caddyconfig/caddyfile/...
+go vet ./caddyconfig/caddyfile/...
+```
+
+`go test -short ./caddytest/integration/...` was also run; only three pre-existing Unix-socket tests failed due to the environment’s socket path length (`bind: invalid argument`), unrelated to this change.

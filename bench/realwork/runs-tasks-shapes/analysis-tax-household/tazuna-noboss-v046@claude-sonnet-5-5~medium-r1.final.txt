@@ -1,0 +1,18 @@
+I've written the 2025 return to `answers.json`. It comes out at income tax of 22,751.88 T after credits of 4,962.13 T, against 20,316.55 T already paid. That leaves a refund of **2,526.80 T** (`balance_due` is -2,526.80).
+
+I computed everything with a script that follows RULES.md. I haven't checked the figures against anything else, and there are no tests. The main points:
+
+- **Employment:** I used Westbrook's corrected statement for Ada and left out Joel's 2024 statement. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** I included the Lumen interest and its two negative corrections, the Harbour and Cobalt certificates, and Pia's youth account. Only 2025 items count, so the December 2024 interest and the 2024 certificate are out.
+- **Capital gains:**
+  - Northgate sales use the lots they name.
+  - Fernhill sales are matched first in, first out.
+  - Cancelled trades are ignored.
+  - The 13,300.22 T loss carried in from 2024 is capped at half the year's net gain. That leaves 2,412.40 T to carry to 2026.
+- **Rental:** I counted rent by payment date, so the January 2026 rent paid on 29 December 2025 is in. Deposits, improvements and mortgage principal are out. Shared costs and depreciation use the rented share of the floor area, 96/175.
+- **Deductions:**
+  - Only donations to registered charities count, and only if the charity was registered on the donation date.
+  - Childcare covers Pia and Ole. Max turned 13 in June 2025, so his is excluded.
+  - Refunds only reduce the receipt they refer to if that receipt is from 2025.
+- **Credits:** The child credit covers Max, Pia and Ole. Lina is excluded because she turned 18 in November 2025.
+- **Tax paid:** I counted only the four 2025 instalments of 650 T from the Revenue Office statement, plus the tax withheld on employment statements and on Tarrowmere-listed dividends.

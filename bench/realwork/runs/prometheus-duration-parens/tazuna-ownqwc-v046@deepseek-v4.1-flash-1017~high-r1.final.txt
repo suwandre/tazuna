@@ -1,0 +1,14 @@
+Implemented round-trip preservation of parentheses around single duration literals.
+
+### What changed
+- Parenthesized `*NumberLiteral` duration expressions are now wrapped in a unary `*DurationExpr` (with `Wrapped: true`), since `*NumberLiteral` cannot store the parentheses itself.
+- Updated `applyUnaryOpToDurationExpr` so `+(5)`, `-(5)`, `+(5m)`, and `-5m`-style unary cases retain their parentheses in offset/range contexts.
+- Added `durationLiteralValue` to keep parse-time `duration must be greater than 0` validation working through the new wrapper nodes.
+- Regenerated `promql/parser/generated_parser.y.go`.
+- Added printer round-trip cases for all reported inputs and updated existing AST expectations for `foo offset +(5)` / `foo offset -(5)`.
+
+### Verification
+- `go test ./promql/parser/...`
+- `go test ./promql ./web/api/v1`
+
+All passed.

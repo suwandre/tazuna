@@ -1,0 +1,29 @@
+I added `--once` to `k6 run`, `k6 cloud run`, and `k6 archive`. It runs the test with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags`, and browser options. The new tests pass, and I ran the binary to confirm the behaviour.
+
+**What I verified with the built binary**
+- A default-export script ran `setup`, `default` (1 iteration, VU 1), and `teardown`.
+- A single `constant-vus` scenario with `exec`, `env`, and `tags` ran as `shared-iterations` 1/1 with those settings intact.
+- Two scenarios failed with `--once can run a single scenario only`.
+- `--once --iterations 10` and `--once --vus 2` failed with the messages from the proposal.
+- `k6 archive --once` stores the 1/1 scenario. A plain archive still stores the original scenario.
+
+**Changes**
+- `lib/executor/execution_config_shortcuts.go`: new `DeriveOnceScenario`. It replaces the scenarios with one `shared-iterations` 1/1 scenario and clears top-level `vus`, `iterations`, `duration`, and `stages`.
+- `internal/cmd/config.go`: `Once` field on `Config` (skipped by JSON and envconfig), `getPartialConfig` now reads the flag, `validateOnceFlags` rejects `--vus`, `--iterations`, `--duration`, and `--stage` given on the command line, and `runnerOptions()` builds the options stored by archive and cloud.
+- `internal/cmd/options.go`, `cloud_run.go`: the `--once` flag and its wiring.
+- `internal/cmd/test_load.go`, `archive.go`, `cloud.go`: wiring into the shared config path.
+- New tests: `lib/executor/execution_config_shortcuts_test.go` and `internal/cmd/once_test.go`.
+
+**Choices I made**
+- Conflict checks look only at command-line flags. A script that sets `iterations` or `vus` in its own `options` doesn't error; `--once` overrides it.
+- A script with no scenarios gets a `shared-iterations` 1/1 scenario, as the proposal specifies, rather than the default per-VU executor.
+- `--once` is also registered on `cloud upload`, because that command shares the option flag set. It isn't wired there, and I didn't test it.
+
+**Test results**
+- `go test ./lib/executor/` and the new cmd tests pass.
+- `go test ./internal/cmd/tests/ -run 'Archive|Cloud'` passes.
+- `TestStdLogOutputIsSet` in `internal/cmd` fails. It fails the same way on a clean checkout of HEAD, so it predates this change. I didn't investigate it.
+
+**Not done**
+- I didn't commit or create a branch. CLAUDE.md says to branch off `main` for each feature. The repo is on `master` and its base branch is named `main`, so I left that decision to you.
+- I didn't run `make lint`, because I didn't check whether golangci-lint is installed here.

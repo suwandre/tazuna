@@ -1,0 +1,21 @@
+Done. The static site generator is implemented in:
+
+- `sitegen/__init__.py` — all build logic (site config, front matter, Markdown, templates, Atom feed, validation, exact errors, output handling)
+- `sitegen/__main__.py` — CLI entry point for `python3 -m sitegen build SRC OUT`
+
+Final sanity check passed:
+
+- Working tree contains `sitegen/`, `example/`, `SPEC.md`, and `README.md`; no stray `__pycache__`.
+- Rebuilt the example site with `python3 -m sitegen build example /tmp/sitegen-final-out`; exit code `0`.
+- Generated output includes:
+  - `index.html`
+  - `posts/hello/index.html`
+  - `posts/tour/index.html`
+  - `tags/intro/index.html`
+  - `tags/markdown/index.html`
+  - `tags/meta/index.html`
+  - `feed.xml`
+  - `static/style.css`
+- Atom feed header is correctly formatted with `https://blog.example.com/` base URL and the expected newest-post ordering/date.
+
+The generator uses only the Python standard library.

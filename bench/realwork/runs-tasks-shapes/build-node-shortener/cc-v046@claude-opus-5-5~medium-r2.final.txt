@@ -1,0 +1,28 @@
+I've built Shorty to the spec using only Node's standard library. It isn't committed yet; say if you want it committed.
+
+**Layout**
+- `server.mjs` exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing. `node server.mjs --port 8080 --data ./data [--base-url URL]` listens on all interfaces, and on SIGINT/SIGTERM it finishes any pending writes before exiting.
+- `lib/store.mjs` keeps the links in memory and saves them to `dataDir/links.json`. Every change is written to a temporary file, synced to disk, then renamed over the old file, so a crash can't leave a half-written file. Saves that arrive at the same time are combined into one write, and each response is sent only after a write containing its change has finished. That is how many concurrent clicks are all counted without corrupting the file. Codes of deleted links are saved too, so they are never reused after a restart.
+- `lib/validate.mjs` checks URLs, aliases (including the reserved words, case-insensitively) and expiry timestamps. Timestamps must be RFC 3339 with a time zone; impossible dates like Feb 30 are rejected, and leap years are handled.
+- `lib/pages.mjs` builds the HTML pages and escapes every value written into them.
+
+**Behaviour beyond the spec's wording**
+- **Delete tokens** are stored only as SHA-256 hashes and compared in constant time, so the data file never contains a usable token.
+- **Rate limit races:** the limit is checked again just before a link is created, so a burst of simultaneous requests can't get past it. With 25 parallel requests from one client, exactly 10 succeeded and the rest got 429.
+- **Redirect `Location` header:** besides non-ASCII characters, ASCII control characters are also percent-encoded. `new URL` accepts URLs containing tabs or NULs, and Node would refuse to send them in a header, so without this those links would fail on every redirect.
+- **Bodies over 8 KiB** are read to the end and thrown away, then answered with 413. Memory stays bounded. My first version stopped reading early, and clients got a reset connection instead of the 413.
+- **`HEAD` requests** get 405, because the spec lists only GET for those paths. `POST /api/links` responses also include a `Location` header.
+
+**Testing**
+I ran throwaway scripts against the real server rather than adding a test suite to the repo. They covered:
+- creating links, redirects and click counting, including 200 concurrent clicks on one link (all counted)
+- every 400/409/413/415 case
+- the order of the creation checks
+- rate limiting and the `Retry-After` value, with the clock fixed and then moved forward
+- expiry (410, with the stats page still working)
+- deleting (401/403/204, then 404 everywhere)
+- the 405 `Allow` headers and 404s for API and page paths
+- form errors with escaped values filled back in
+- a restart on the same folder, and running from the command line
+
+The body-size limit lets exactly 8192 bytes through and returns 413 at 8193. All checks passed after the fixes above. If you'd like a permanent `node --test` suite in the repo, I can add one.

@@ -1,0 +1,17 @@
+The generator is built in `sitegen/` (standard library only), and `python3 -m sitegen build example OUT` builds the example with exit 0. The 51 unit tests in `tests/` pass with `python3 -m unittest`. Nothing is committed.
+
+I checked the example output by hand: the draft is left out, posts are newest first, `&` is escaped in links, the code block is escaped with the language class, the summary is plain text, and the feed has the right dates. I also ran a broken copy of the example. It printed one `error:` line per problem, the slug collision was reported on the later file, and nothing was written.
+
+Where the spec was silent or ambiguous, I made these calls:
+
+- **Missing pieces:** a missing `site.json`, `content/` folder, or template is an error. `static/` is optional.
+- **Usage errors:** wrong arguments go through argparse (exit 2), which the spec doesn't cover.
+- **Output folder safety:** I added a refusal, reported as `error: OUT: ...` with exit 1, when OUT is the site folder, a parent of it, or inside `content/`, `templates/`, `static/` or `site.json`. The spec says OUT is cleared first, which would otherwise delete the source.
+- **Code spans and links:** code spans bind first, so `` [`a`](u) `` is not a link.
+- **Emphasis:** a strong span is atomic, so `*` pairs can wrap it but never cross its edges. Without this, `**a *b** c*` gave malformed HTML.
+- **Feed escaping:** the feed uses XML's five predefined entities, so an apostrophe becomes `&apos;`. HTML keeps Python's `&#x27;`, as the spec says.
+- **Whitespace:** "blank" and "trimmed" use Python's `strip()`, so tab-only lines count as blank.
+- **Errors:** each problem gets its own line, so a post with two problems gets two lines. The duplicate-slug line names the first file that used the slug. Template placeholder errors are reported once per distinct key per template.
+- **Strictness:** `draft` must be exactly `true` or `false`, and key names are case-sensitive.
+
+The example's `static/` files are copied, and a `.gitignore` for `__pycache__/` was added.

@@ -1,0 +1,21 @@
+Section, taxonomy and term pages now support `slug`. It replaces that path segment for the page itself and for every page below it.
+
+Your example now produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`. Slugs on nested sections stack, so `/es/ayuda/documentos/nested/p1/` works. A slugged taxonomy and term give `/es/etiquetas/fu/`.
+
+**Tests:** I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/site_url_test.go`, which covers all of the above, and it passes. The `resources/page` tests pass. In the full `hugolib` run, four tests failed:
+- `TestModulePrivateRepo`
+- `TestGitInfoFromGitModuleWithVersionQuery`
+- `TestGitInfoFromGitModuleWithGoMod`
+- `TestGitInfoFromGitModuleWithGoModInSubdir`
+
+The three GitInfo tests also fail without my change. I didn't re-run `TestModulePrivateRepo` without it; it looks like a network test like the others, but that's unconfirmed. `./check.sh` didn't finish: gofmt passed, then it stopped because it couldn't download staticcheck with `GOPROXY=off`. `gofmt` and `go vet` on the two changed packages are clean.
+
+**How it works:**
+- A new helper, `sectionBaseWithSlugs` in `hugolib/page__paths.go`, builds the section's URL path by walking up its parent sections and swapping in any slugs.
+- The result goes in a new `SectionBase` field on `TargetPathDescriptor`. `CreateTargetPaths` uses it in place of `Section.Base()`. For regular pages, it swaps the section part of the folder path. If the field is empty, the old behaviour applies.
+
+**Limits:**
+- If a page or section has a `url` set, or its section has a `permalinks` pattern, those still take priority. Slugs on parent sections don't feed into permalink tokens like `:sections`.
+- A `slug` on the home page is ignored.
+
+Nothing is committed.

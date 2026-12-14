@@ -1,0 +1,12 @@
+I implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches` as SPEC.md describes. Tests in `test/cron.test.ts` pass (4 of 4 under `node --test test/`).
+
+- **Parsing:** it covers every field form and macro in the spec. It rejects every invalid case the spec lists, including expressions that can never fire, such as `0 0 30 2 *`.
+- **Day rule:** a field that starts with `*` counts as unrestricted. Otherwise a day matches if either the day-of-month or the day-of-week matches.
+- **`nextRuns`:** it works through years, then months, then days, and only visits months and days the schedule allows. It never steps minute by minute. The 200-run `0 0 29 2 *` test finishes well under a second, and a test confirms `from` is not modified.
+- **Extra `Schedule` properties:** it has two beyond the spec, `dayOfMonthAny` and `dayOfWeekAny`, which record whether each field started with `*`.
+- **Cases the spec doesn't cover:**
+  - `7/n` in the day-of-week field reads as Sunday only.
+  - `matches` throws a `RangeError` if given an invalid `Date`.
+  - `nextRuns` throws a `RangeError` if the next run would fall beyond the `Date` range.
+
+The tests check each example from the spec I could encode, plus the invalid-expression cases and the `count` and `from` checks. Leap-year handling is tested only for the 2096 to 2104 gap.

@@ -1,0 +1,38 @@
+`return` now works in any template and can appear anywhere in it, not just as the last command of a partial. It's built the way you suggested: a func that returns a sentinel error, which the executor catches. The partial-wrapper transform is gone.
+
+The tests I added pass, along with the existing tests that touch templates and partials. `go vet`, `gofmt` and staticcheck are clean. The full `go test ./...` still has failures, but they all depend on network or modules (git modules, `mod` testscripts, remote resources, `warpc`, `TestVimeoShortcode`). I re-ran the hugolib git/module tests and `TestVimeoShortcode` on the base commit and they fail there too; the others I judged unrelated from their names. `./check.sh` stopped early because it couldn't install staticcheck offline, so I ran its steps by hand. Nothing is committed.
+
+**Changes to the Go template fork**
+All logic is in `texttemplate/hugo_template.go`; the only change to the copied upstream code is one rename.
+- `ReturnError{Value, HasValue}` is the sentinel.
+- In `evalCall`, if a function returns a `*ReturnError`, it's raised as a panic instead of being treated as a template error.
+- `executeWithState` catches it and passes it back as the error from `ExecuteWithContext`.
+- `try` lets it through, so `try (return x)` still returns.
+- `walkTemplate` now uses the existing override pattern: upstream's becomes `walkTemplateOld` (rule added to `scripts/fork_go_templates/main.go`). It catches the return, so `{{ template "x" }}` only ends `x`, like a function call.
+
+**Changes in Hugo**
+- `return` is now an alias for `templates.Return(args ...any) (any, error)`. It's no longer a dummy func in `partials`, and more than one argument is an error.
+- `TemplateStore.ExecuteWithContextAndKey` now returns `(ret any, ok bool, err error)`. Partials are its only caller. `ExecuteWithContext` treats a return as success.
+- Partials always render into a buffer. If `return` has a value, that value is the result; otherwise the result is the output rendered so far.
+- Removed `contextWrapper`, `ParseInfo.HasReturn`, the wrapper template and `collectReturnNode`.
+
+**Decision for you: one small parse rewrite stays**
+`{{ return add . 42 }}` is common in existing sites, and Go would parse it as `return` with three arguments. `rewriteReturn` turns it into `return (add . 42)`. It's about 15 lines and is safe to run more than once.
+
+**Behaviour changes worth knowing**
+- `{{ return X | string }}` now returns `X` without running `string`, which is standard pipeline order. I updated the assertion in the issue 13600 test to match.
+- A `return` with no value in a partial now returns what has been rendered so far. The old docs said it returned an empty `template.HTML`.
+- A value-returning partial that ends without hitting a `return` now gives its rendered output instead of a value.
+
+**Tests and docs**
+- `TestReturnEarly` covers early return in a page, a shortcode and home, plus:
+  - multiple returns in a partial
+  - `return nil`
+  - return from inside `range`
+  - return with no value
+  - `template` scoping
+  - `partialCached`
+  - `try`
+  - the `return add . 42` form
+- `TestReturnTooManyArgs` covers the argument limit.
+- I updated `docs/content/en/functions/go-template/return.md`, which removes the old "must be last / only one return" notes.

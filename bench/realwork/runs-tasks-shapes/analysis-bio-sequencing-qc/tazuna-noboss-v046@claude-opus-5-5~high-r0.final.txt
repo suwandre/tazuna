@@ -1,0 +1,24 @@
+I've written the QC results for run 42 to `answers.json`, in the README's format. One library fails acceptance: **S03**, where only 70.44% of reads pass (2,395 of 3,400).
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Across the run:** 87.88% of reads pass. Step 1 shortened 3,899 reads. The filters discarded 1,862 reads as too short, 298 for too many N's and 634 for low quality.
+- **Most frequent 6-mer:** `GTCCAT` in control and `CTTGAC` in treated, both clear winners with no tie.
+- **Other samples:** S07 passes but is the closest to the 85% threshold, at 86.80%. S05 has the fewest passing reads, 2,358, which is still above 2,000.
+
+**Run-notes corrections I applied:**
+- S03's reads come from the `TTAGGCAT` files and S04's from `TGACCAGT`, because the sheet had them swapped. This matters: S03's poor result comes from the `TTAGGCAT` reads, so with the sheet uncorrected it would be pinned on S04.
+- S08 (`GATCAGTC`) is left out of every answer and total.
+- S05 includes the reads from both lanes, 1,250 + 1,300.
+
+**Checks:** before running the protocol I checked all nine FASTQ files, plain and gzipped. Every record has four lines, a header starting with `@`, a `+` line and 76 bases with matching qualities. There are no Windows line endings. Every read's header carries its file's barcode. The `GATCAGTC` file (S08) is the only one not used.
+
+The script I wrote is in `/tmp/qc42_scripts/qc.py`, outside the repo; re-running it reproduces the file exactly. `answers.json` is the only change in the repo, and I haven't committed it.

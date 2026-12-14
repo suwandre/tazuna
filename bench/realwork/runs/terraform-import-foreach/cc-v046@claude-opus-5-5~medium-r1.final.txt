@@ -1,0 +1,22 @@
+I fixed the bug. With the change, every `import` block that targets a different instance of the same `for_each` or `count` resource is honored again. Your example now plans as 2 to import and 0 to add. I haven't committed anything.
+
+**Root cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` collected import blocks into a map keyed by the resource address without its instance key, so `terraform_data.t["a"]` and `terraform_data.t["b"]` collided. The map was meant to let an import block in a parent module override one in a child module for the same resource. In practice, any later block for the same resource was skipped. That's why the first block declared survived rather than the lowest key, and why single-instance resources weren't affected. Nothing in the plan pointed to the dropped block, because the skip happened before plan validation saw anything.
+
+**Fix:**
+- `FindImportStatements` now returns every import block in declaration order, parents before children.
+- The parent-overrides-child behaviour is kept. A module's blocks for a resource are skipped only if a *different* (ancestor) module already declared blocks for that resource.
+- All blocks within the same module are kept. Real duplicates within one module are already rejected as errors when the configuration loads (`internal/configs/module.go`), so nothing new gets through.
+- The only caller, `findImportTargets` in `internal/terraform/context_plan.go`, now loops over the slice.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go` covers `for_each`, `for_each` with the blocks swapped, `count`, and a `for_each` import block mixed with a single one. All four cases failed before the fix, with the dropped instance planned as Create. So yes, `count` was affected too. They pass now.
+- `TestFindImportStatements` in a new `internal/refactoring/import_statement_test.go`, with a fixture in `testdata/import-statements/`. It checks that several blocks in one module are all kept, that a parent block still overrides a child's blocks for the same resource, and that a child's blocks for other resources are kept.
+
+**Test results:**
+- `go test` passes for `./internal/terraform/`, `./internal/refactoring/` and `./internal/configs/...`.
+- `internal/command` has one failing test, `TestInit_providerLockFileReadonly`, a lockfile checksum mismatch. It fails the same way without my change.
+- `internal/command/e2etest` timed out, both in the full run (on an init test) and in a re-run limited to the init tests. I didn't compare it against unmodified code or find the cause, but it fails in `init_test.go`, which doesn't exercise import blocks.
+
+**Still open:**
+- The parent-overrides-child rule still works per resource, not per instance. That matches the existing comment and 1.16.0's intent. But if a parent imports `module.child.res["x"]` while the child imports `res["y"]`, the child's `["y"]` block is ignored. Per-instance override would mean comparing dynamic `to` expressions across module-instance expansion, so I didn't attempt it.
+- I didn't add a `.changes/v1.16/` changelog entry because those need the issue number, which I don't have.

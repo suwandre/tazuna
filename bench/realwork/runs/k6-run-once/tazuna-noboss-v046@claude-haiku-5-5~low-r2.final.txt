@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run`. The new unit tests pass with `-race`. I also ran the built binary on a few scripts, and the single-scenario, multi-scenario, and `--iterations` cases behave as the proposal describes.
+
+**What it does**
+- **No scenarios:** runs `default()` as a shared-iterations scenario with 1 VU and 1 iteration.
+- **One scenario:** keeps its name, `exec`, `env`, `tags`, and `options` (browser options included). The executor becomes `shared-iterations` at 1/1. Start time and graceful stop are dropped, as the spec says for "other fields".
+- **Several scenarios:** errors with `--once can run a single scenario only`.
+- **CLI shortcut flags:** `--vus`, `--iterations`, `--duration`, or `--stage` with `--once` error out, e.g. `--once cannot be combined with --iterations`.
+- **Script or env shortcuts:** `vus`, `iterations`, `duration`, and `stages` set in the script or environment are ignored under `--once`, not treated as conflicts. The spec only lists the CLI flags as conflicts, so I read it that way.
+
+`setup()` and `teardown()` are untouched, since the transform only rewrites scenarios.
+
+**Where it lives**
+- `lib/executor/execution_config_once.go`: `ApplyOnce`, the scenario transform. It runs after `DeriveScenariosFromShortcuts`.
+- `internal/cmd/options.go`: the `--once` flag set and `getOnceFlag`. It's separate from `optionFlagSet()`, so `k6 cloud` and `cloud upload` don't get a flag they'd ignore.
+- `internal/cmd/config.go` and `test_load.go`: the CLI-conflict check and the call into `ApplyOnce`. `deriveAndValidateConfig` gained a `once` parameter, and I updated its one existing test call.
+
+**Tests**
+- `lib/executor/execution_config_once_test.go` covers the no-scenario, single-scenario, and multi-scenario cases, and checks that `exec` is only copied when it was set.
+- `internal/cmd/once_test.go` covers each CLI conflict, the once path through `deriveAndValidateConfig`, and flag lookup.
+
+**Not done**
+- No commit. The repo's CLAUDE.md asks for a feature branch, and you didn't ask me to commit, so the changes are uncommitted on `master`.
+- I didn't run the full `internal/cmd` or `lib/executor` suites or `make lint`.
+- I didn't add user docs, since this repo has no docs directory to update.
+- `cloud run` without `--local-execution` goes through the same flag and config path, but I only ran the local binary, not a real cloud run.

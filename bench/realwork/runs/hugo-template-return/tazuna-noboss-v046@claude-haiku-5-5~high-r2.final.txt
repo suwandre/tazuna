@@ -1,0 +1,24 @@
+`return` now works anywhere in a template, not just as the last command of a partial. The sentinel-error approach was feasible, and the fork change stayed small: one new type plus three hooks in `exec.go`/`hugo_template.go`. Targeted tests pass; I did not run the full `./check.sh` (see below).
+
+**How it works**
+- `return` is a function returning `texttemplate.ReturnError{Value, HasValue}`. Calling it panics out of the current template.
+- `execute` returns that error to the caller. `walkTemplate` swallows it, so a `{{ template }}` call ends only itself.
+- `partials.doInclude` reads the value from the error. `TemplateStore.ExecuteWithContext` treats a return as success, so pages and shortcodes stop early without failing.
+- Removed the partial rewriting: `contextWrapper`, `returnNode`, `collectReturnNode`, the wrapper template, and `ParseInfo.HasReturn`.
+
+**Behaviour changes to review**
+- **Bare `return`** in a partial now yields the output rendered so far. The old docs said it returned an empty string; I updated the docs to match the new behaviour.
+- **Multi-operand `return a b`** is still supported. It is rewritten to `return (a b)`, because the docs' own `is-even` example uses `return math.ModBool . 2`.
+- **`return` with two or more values** (e.g. via a pipeline) is an error: "return takes at most one value".
+- **Return inside a `with partial` else-branch** (when `inner` isn't called) now ends the enclosing page or partial. I did not add a test for this edge case.
+
+**Tests**
+- New end-to-end tests in `hugolib/template_test.go`: early return from a partial in a range (including `partialCached`), bare return, page-level return, return scoped to `{{ template }}`, and the too-many-values error.
+- Updated `TestPartialReturnPanicIssue13600`: the error text changed because the removed transform no longer produces the old "wrong number of args" message.
+- Passing: `hugolib`, `tpl/templates`, `tpl/tplimpl`, `tpl/partials`, and the fork's `texttemplate`/`htmltemplate` packages, plus `go vet` and `gofmt`.
+- Not run: the full `./check.sh`, because it runs the whole repo's tests and staticcheck isn't installed here.
+
+**Docs**
+Updated `return.md`, `Include.md` and `IncludeCached.md`; they no longer say "last command, only one `return`".
+
+`evalCallOld` in `exec.go` looks unused, and I left it alone.

@@ -1,0 +1,31 @@
+`return` now works in any template and can sit anywhere in it, not just as the last command of a partial. The new and existing `return` tests pass. `./check.sh` couldn't finish because it needs to download staticcheck and there's no network here. gofmt and `go vet ./tpl/...` are clean.
+
+## How it works
+- **Sentinel:** `return` is now a real function, `partials.Return(args ...any) (any, error)`, still aliased as `return`. It returns a `*texttemplate.ReturnError` carrying the optional value.
+- **Fork changes:** the changes to Go's template execution code are small.
+  - `evalCall` turns that error into a panic.
+  - `walkTemplate` and `errRecover` catch it.
+  - `try` re-panics it, so `try` can't swallow a `return`.
+- **No more rewriting:** the transformer no longer rewrites partials. The `partialReturnWrapper`, the `contextWrapper` and the "must be last command" handling are gone. It now only sets `HasReturn` on partials that contain `return`.
+- **Passing the value back:** `TemplateStore.ExecuteWithContextAndKey` now returns `(*ReturnError, error)`. Other callers go through `ExecuteWithContext`, which ignores the return, so pages, shortcodes and base templates just stop at that point and keep the output written so far.
+
+## Behaviour to know about
+- **`{{ template "x" }}`:** a `return` inside a called template exits only that template, like a function return.
+- **Partials:** if a partial contains `return` but none is reached, it still returns `nil` with its output discarded, as before. A bare `{{ return }}` returns `nil`.
+- **Unparenthesized calls:** `{{ return add . 42 }}` still works. The transformer wraps the extra arguments in a pipeline.
+- **One existing test changed:** `TestPartialReturnPanicIssue13600` used `return (...) | string`, which relied on the old rewrite. The `delimit` error now fires first, so I updated the expected message.
+
+## Tests
+I added `TestReturnEarlyInPartial` and `TestReturnEarlyInTemplate` in `tpl/partials/partials_integration_test.go`. They cover:
+- early return from `range` and `if`
+- a bare `return`
+- a conditional return that isn't reached
+- `return` inside `{{ template }}`
+- text partials
+- a regular page template
+- a shortcode
+
+`TestVimeoShortcode`, `TestGetRemoteHead` and the git-module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`) fail in this environment. I checked that Vimeo and the git-module tests also fail on the untouched baseline.
+
+## Not covered
+I didn't test `return` inside a `{{ with partial … }}` decorator body. The decorator's inner body is compiled into an internal partial, so `return` there may not do what you'd expect.

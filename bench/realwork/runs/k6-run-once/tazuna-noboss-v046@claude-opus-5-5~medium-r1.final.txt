@@ -1,0 +1,20 @@
+I added `--once` to `k6 run`, `k6 cloud run` (with and without `--local-execution`) and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's settings. The new tests and the existing config tests I ran pass, and golangci-lint reports 0 issues on the changed packages.
+
+**How it works**
+- **The rewrite** is in `lib/executor/single_run.go`. With no scenarios, it creates a `default` scenario that runs 1 iteration on 1 VU (`shared-iterations`). With one scenario, it keeps the name, `exec`, `env`, `tags` and `options` (browser settings) and swaps the executor for 1 VU / 1 iteration. Everything else is dropped (`vus`, `stages`, `duration`, `startTime`, `gracefulStop`, …), as are the top-level `vus`, `iterations`, `duration` and `stages`. Two or more scenarios give the error `--once can run a single scenario only`.
+- **The flag** is defined in `internal/cmd/options.go`. `applyOnceFlag` in `config.go` runs right after the config layers are merged, before thresholds are parsed and the final config is built.
+- **Archives and cloud uploads** store the rewritten single-run scenario, so a later run of that archive also does 1 iteration.
+- **Shortcut flags:** combining `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`. Both errors exit with the invalid-config code.
+- `setup()` and `teardown()` run as normal.
+
+**Behaviour to know about**
+- **Other commands get the flag too:** it's in the option flags that `k6 cloud upload` and the legacy `k6 cloud` command also use, so both accept `--once`.
+- **Shortcuts from env vars or the script are overridden, not rejected:** only the CLI flags cause an error. Setting `K6_ITERATIONS`/`K6_VUS`, or `vus`/`duration` in the script's `options`, is silently replaced by 1/1. There's one catch: k6 already lets a shortcut env var like `K6_ITERATIONS` replace the script's scenarios when configs are merged. So `--once` then runs `default()`, not the script's scenario. There is a test for this. If you'd rather these env vars were errors too, that's a small change in `applyOnceFlag`.
+
+**Tests**
+- `lib/executor/single_run_test.go`: the rewrite itself in each case (no scenarios, shortcuts, one scenario, several scenarios).
+- `internal/cmd/tests/cmd_run_once_test.go`: `k6 run` end to end. One scenario runs exactly once with its `exec`, env and tags kept, and setup/teardown run once each. Also covers the no-scenario case, env shortcuts, and every error case.
+- `internal/cmd/tests/cmd_cloud_run_once_test.go`: checks the uploaded archive's metadata for `k6 cloud run --once` and the options sent with `--local-execution`, plus the error cases in both modes.
+- `internal/cmd/archive_test.go` (`TestArchiveOnce`): the archive metadata contains the single-run scenario with browser options kept, and the `--iterations` conflict is rejected.
+
+Nothing is committed yet; the changes are in the working tree on `master`.

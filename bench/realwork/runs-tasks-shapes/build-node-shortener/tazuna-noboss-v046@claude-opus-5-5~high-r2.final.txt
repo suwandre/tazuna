@@ -1,0 +1,20 @@
+I built the URL shortener from SPEC.md using only Node's standard library. The test suite (30 tests, `npm test`) passes, and I also checked it by hand with curl against `node server.mjs`.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing; running it directly with `--port`, `--data` and optional `--base-url` starts the server.
+- `lib/store.mjs`: saves all links to `<dataDir>/links.json`. Each write goes to a temp file first and then replaces the old file, so a crash can't leave a half-written file. Every change is on disk before its response goes out. Codes of deleted links are kept so they are never reused. Delete tokens are stored only as SHA-256 hashes, never in plain text.
+- `lib/validate.mjs`: checks the URL, the alias and the expiry date. Impossible dates such as Feb 30 or Jun 31 are rejected, and an expiry must be in the future and at most 365 days away.
+- `lib/ratelimit.mjs`: the 10-per-60-seconds limit per IP, including `Retry-After`. It is re-checked just before a link is created, so a burst of simultaneous requests can't get past 10.
+- `lib/html.mjs`: the pages, with every user value HTML-escaped.
+- `test/server.test.mjs`, plus a `test` script in `package.json` and a short layout section in the README.
+
+**Bug found and fixed during testing:** my first version of the save logic only wrote to disk once. After the first link, later changes looked saved but never reached the file. The fix is in, and the tests now check the saved file directly.
+
+**Decisions to review**
+- **`HEAD` requests get a 405.** The spec only lists GET, so `Allow` says just `GET`.
+- **Very large uploads.** Bodies over 8 KiB get a 413. Up to 1 MiB the server reads and discards the rest, so the client gets a clean reply. Above that it sends the 413 and closes the connection, so a client still uploading sees a connection error.
+- **Redirect `Location`.** Besides non-ASCII characters, I also percent-encode spaces and control characters. `new URL` accepts these in addresses, and they aren't safe to send in a header.
+- **Rate limit behind a proxy.** The limit uses the connecting IP and ignores `X-Forwarded-For`, because clients can forge it. Behind a reverse proxy, all clients would share the proxy's limit.
+- **Leap seconds.** Times like `23:59:60` are rejected as expiry times.
+
+Nothing is committed.

@@ -1,0 +1,20 @@
+`return` now works anywhere in a template, not only as the last command of a partial. The sentinel approach needed no changes to the Go template fork.
+
+**How it works**
+- `return` is a real template func that returns a `tplimpl.ReturnErr` carrying the optional value. Text/template already wraps func errors in `ExecError` with `Unwrap`, so the sentinel reaches the caller.
+- `doInclude` (partials) catches `ReturnErr` and uses its value as the partial's result.
+- `TemplateStore.ExecuteWithContext` (top-level, shortcodes, pages) treats `ReturnErr` as a quiet end of rendering.
+- Removed the parse-time rewrite (`partialReturnWrapper`, `collectReturnNode`, `returnNode`), `ParseInfo.HasReturn`, and `contextWrapper`.
+
+**Behavior changes to be aware of**
+- A partial that has a `return` but doesn't reach it now returns its rendered output. Before, it returned nil.
+- `{{ return a b }}` still works. The transform wraps the arguments as `return (a b)`, so existing templates don't break.
+- `TestPartialReturnPanicIssue13600` now expects `can't iterate over`, the real `delimit` error, instead of the old error that came from the removed rewrite. It still checks for an error rather than a panic.
+
+**Tests**
+- Added `TestReturnEarlyInPartial` (early return from a `range`, partial without `return`, nested partial, `partialCached`) and `TestReturnEarlyInRegularTemplate` to `tpl/partials/partials_integration_test.go`.
+- `go test` passes for `tpl/partials`, `tpl/templates`, `tpl/collections`, and the return-related `hugolib` tests.
+- Still failing, and failing identically on the untouched baseline: `TestVimeoShortcode`, the `TestGitInfoFromGitModule*` and `TestModulePrivateRepo` tests, and `TestGetRemoteHead`/`TestGetRemoteResponseHeaders`. These look environmental (network and git).
+- I did not run `./check.sh`. I ran `go vet` and `gofmt` on the changed packages.
+
+Nothing is committed.

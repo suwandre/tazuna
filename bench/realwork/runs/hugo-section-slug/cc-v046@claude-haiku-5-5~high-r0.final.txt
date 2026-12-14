@@ -1,0 +1,1 @@
+Nothing to do: the slug work is finished and uncommitted on `master`, there's no PR, and committing or pushing needs your go-ahead. I've stopped the loop.

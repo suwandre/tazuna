@@ -1,0 +1,32 @@
+I've built the URL shortener to SPEC.md using only Node's standard library. All 16 of my tests pass with `npm test`. I haven't committed anything.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })` and handles every route. Importing it starts nothing; running it directly with `--port`, `--data` and optionally `--base-url` starts a server on all interfaces.
+- `lib/store.mjs`: saves all links to one file, `links.json`, in the data folder. Every change is written to disk before its response is sent, and a half-finished write can't damage the file. Writes made at the same moment are combined, so many simultaneous clicks are all saved. Deleted codes are remembered so they are never reused.
+- `lib/validate.mjs`: checks URLs, aliases and expiry dates (no time, no time zone, or a date like February 30 is rejected). It also makes the random codes and delete tokens.
+- `lib/ratelimit.mjs`: allows 10 successful creations per IP address in any 60 seconds and works out `Retry-After`.
+- `lib/html.mjs`: the pages, with everything a user typed made safe before it goes into the HTML.
+
+**Choices the spec didn't settle**
+- **Delete tokens** are stored only as a hash, so the data file doesn't contain them. Checking a token still works after a restart.
+- **Rate limit under load:** the limit is checked first, as the spec orders, and again just before the link is saved. Without the second check, requests arriving together could create more than 10 links.
+- **Redirect header:** besides non-ASCII characters, control characters such as newlines are also percent-encoded, since they can't legally appear in a `Location` header.
+- **`Allow` headers** list only the methods in the spec. HEAD requests get a 405.
+
+**Bug found and fixed:** the first version of the save logic could skip writes, so click counts were kept in memory but never saved. The concurrent-clicks and restart tests caught it.
+
+**Testing**
+- The tests in `test/server.test.mjs` cover:
+  - creating links through the API and the form
+  - redirects, click counts and the stats page
+  - aliases, URLs, wrong body types, 413 and 415
+  - expiry, including the 410 for expired links
+  - every delete status: 204, 401, 403 and 404
+  - the rate limit and its `Retry-After` value
+  - HTML escaping, and the 404 and 405 answers
+  - restarting on the same folder
+  - 200 simultaneous clicks, all counted in memory and on disk
+  - starting from the command line
+- I also ran the real server by hand: a 2 MB body got 413, a malformed path got 404, and 15 simultaneous create requests made exactly 10 links, with a correct `Retry-After` on the next one.
+
+I added `"test": "node --test"` to `package.json` and a line about it to the README.

@@ -1,0 +1,28 @@
+I wrote `answers.json` in the repo root with the run 42 QC figures. **S03 fails the acceptance threshold** (70.44% of reads pass, below 85%), so the libraries should not go to the analysis group until that is resolved.
+
+Readings I took from the run notes:
+- **S03 and S04 barcodes** are swapped relative to the sample sheet, per the 2026-12-02 correction. S03 is `TTAGGCAT` and S04 is `TGACCAGT`.
+- **S08 is excluded** from every answer, including totals, condition k-mers and the failing list. Its file `GATCAGTC_L001.fastq` was ignored.
+- **S05** reads come from lanes 1 and 2, and I combined both.
+- **Gzipped and plain FASTQ** were both read. Every record parsed cleanly.
+
+Per-sample results (S01–S07):
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+Run-level results:
+- **Adapter-trimmed reads:** 3899.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Run % passing:** 87.88.
+- **Top 6-mer:** control `GTCCAT`, treated `CTTGAC`.
+- **Failing samples:** `["S03"]`.
+
+The script is in `/tmp/qc_run42/qc.py`, outside the data directory. I did not commit `answers.json`.

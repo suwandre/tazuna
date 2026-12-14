@@ -1,0 +1,17 @@
+The generator is built in `sitegen/`, runs as `python3 -m sitegen build SRC OUT`, uses only the standard library, and builds `example/` with exit 0. The 32 tests pass with `python3 -m unittest`. Nothing is committed.
+
+**What's there**
+- `sitegen/markdown.py`: the Markdown subset (headings, lists, fenced code, paragraphs) plus inline code spans, links and emphasis, and the plain-text version used for feed summaries.
+- `sitegen/site.py`: reads `site.json`, the four templates and the posts. It collects every problem rather than stopping at the first, and checks slug collisions against the earlier file by name.
+- `sitegen/render.py`: builds the home page, post pages, tag pages and `feed.xml` in memory, then replaces `OUT` and copies `static/`.
+- `sitegen/cli.py` and `__main__.py`: the command line.
+- `tests/test_sitegen.py`: covers the spec's edge cases (CRLF, emphasis rules, front-matter errors, collisions, drafts, template placeholders, the 10-entry feed, output replacement, and invalid sites leaving `OUT` untouched).
+- README gets a test command; `.gitignore` ignores `__pycache__`.
+
+**Choices the spec left open**
+- A missing `content/` folder is an error; a missing `static/` is fine.
+- Exit 2 for bad calls: `SRC` isn't a folder, or `OUT` is `SRC` or a parent of it (that would delete the source). Exit 1 is only for invalid sites.
+- Error wording is mine; the spec only fixes the `error: PATH: MESSAGE` shape and the slug-collision line.
+- A line of only tabs counts as blank, since the spec's "trimmed" suggests whitespace generally.
+- Emphasis: a pair found inside `**…**` or `*…*` is itself checked for emphasis. Runs of three or more asterisks mostly stay literal, since the spec doesn't define them.
+- Non-UTF-8 files are reported as errors rather than decoded loosely.

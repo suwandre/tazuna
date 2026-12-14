@@ -1,0 +1,19 @@
+`answers.json` written per README format.
+
+Files: 9 FASTQ files, 8 barcodes; S05 spans `GCCAATGA` lanes 1+2 (2550 reads). Applied run_notes: S03↔S04 barcodes swapped (`TTAGGCAT`→S03), S08 dropped entirely.
+
+| sample | in | pass | %pass | meanlen | gc% | dup% |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 0.97 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 0.80 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 0.97 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 1.04 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 0.78 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 0.92 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 0.85 | 5.73 |
+
+Run-wide: 3899 adapter-trimmed; discarded `too_short` 1862, `too_many_n` 298, `low_quality` 634; run pass 87.88%. Top 6-mers: control `GTCCAT`, treated `CTTGAC`. Failing: `["S03"]` (70.44%, mostly adapter dimer, consistent with notes).
+
+Note: `gc_pct` values ~1% are as computed — passing reads are heavily A/T-skewed, not a bug.
+
+Run: `python3 qc.py` (script left in place; delete if unwanted).

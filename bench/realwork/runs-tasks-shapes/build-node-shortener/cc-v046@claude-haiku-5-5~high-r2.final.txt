@@ -1,0 +1,22 @@
+The URL shortener is built to the spec in `SPEC.md`. All 46 tests pass with `npm test`, and the project uses only Node's standard library. Nothing is committed and nothing is deployed. Say if you want a commit.
+
+**What's there**
+- `server.mjs`: `createServer(options)` and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `src/`: the store, the per-client rate limiter, validation, code and token generation, HTML pages and HTTP helpers.
+- `test/server.test.mjs`: tests written against the spec. They cover creation, aliases, expiry, delete, the form, limits, routing and 405s, restart persistence, a half-written last record after a crash, and 100 concurrent clicks.
+- `README.md` and `package.json`: a short run-and-test note and a `test` script.
+
+**Choices I made where the spec was open**
+- **Durability:** every change is appended to `links.jsonl` under the data folder and fsynced before its response goes out. Writes are batched. A restart replays the journal.
+- **Delete tokens:** only a SHA-256 hash is stored. The plaintext is returned once, on creation.
+- **HEAD:** supported as GET but does not count as a click. The `Allow` header lists `GET, HEAD`.
+- **Location:** besides non-ASCII, I percent-encode control characters and spaces, since a raw space or control character is not valid in a header.
+- **Expiry:** seconds are required, lowercase `t` and `z` are accepted, and leap second `:60` is rejected.
+- **Destination URL:** length is counted in code points. Strings with lone surrogates are rejected.
+- **Delete check order:** the spec's order means an unknown code gives 404 before the token is checked, so the endpoint reveals whether a code exists.
+- **Client address:** taken from the socket, not from `X-Forwarded-For`.
+- **CLI defaults:** port 8080 and data folder `./data` when the flags are omitted.
+
+**Limits to know about**
+- Only one process should use a given data folder. There is no lock, so two servers on the same folder would corrupt the journal.
+- The journal is never compacted, so click records accumulate.

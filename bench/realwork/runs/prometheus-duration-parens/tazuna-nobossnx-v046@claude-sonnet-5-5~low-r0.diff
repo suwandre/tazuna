@@ -1,0 +1,202 @@
+diff --git a/promql/parser/ast.go b/promql/parser/ast.go
+index 49608a1..3c9a528 100644
+--- a/promql/parser/ast.go
++++ b/promql/parser/ast.go
+@@ -164,6 +164,7 @@ type NumberLiteral struct {
+ 	Val float64
+ 
+ 	Duration bool // Used to format the number as a duration.
++	Wrapped  bool // Set when the number is wrapped in parentheses in a duration expression.
+ 	PosRange posrange.PositionRange
+ }
+ 
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..f8e30dd 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -585,7 +585,7 @@ positive_duration_expr : duration_expr
+                                     $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+                                     break
+                                 }
+-                                $$ = $1
++                                $$ = wrappedNumberToDurationExpr($1)
+                                 break
+                             }
+                             $$ = $1
+@@ -594,6 +594,7 @@ positive_duration_expr : duration_expr
+ 
+ offset_expr: expr OFFSET offset_duration_expr
+                         {
++                        $3 = wrappedNumberToDurationExpr($3)
+                         if numLit, ok := $3.(*NumberLiteral); ok {
+                             yylex.(*parser).addOffset($1, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+                             $$ = $1
+@@ -1402,6 +1403,9 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
++                            if nl, ok := $2.(*NumberLiteral); ok {
++                                nl.Wrapped = true
++                            }
+                             $$ = $2
+                         }
+                 ;
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..c5d7776 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -1654,7 +1654,7 @@ yydefault:
+ 					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+ 					break
+ 				}
+-				yyVAL.node = yyDollar[1].node
++				yyVAL.node = wrappedNumberToDurationExpr(yyDollar[1].node)
+ 				break
+ 			}
+ 			yyVAL.node = yyDollar[1].node
+@@ -1662,6 +1662,7 @@ yydefault:
+ 	case 86:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
++			yyDollar[3].node = wrappedNumberToDurationExpr(yyDollar[3].node)
+ 			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+ 				yylex.(*parser).addOffset(yyDollar[1].node, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+ 				yyVAL.node = yyDollar[1].node
+@@ -2546,6 +2547,9 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
++			if nl, ok := yyDollar[2].node.(*NumberLiteral); ok {
++				nl.Wrapped = true
++			}
+ 			yyVAL.node = yyDollar[2].node
+ 		}
+ 	}
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..f32c7a0 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1208,6 +1208,19 @@ func durationLiteralOutOfRange(val float64) bool {
+ 	return val > 1<<63/1e9 || val < -(1<<63)/1e9
+ }
+ 
++// wrappedNumberToDurationExpr converts a parenthesised number literal into a
++// wrapped *DurationExpr, so that the parentheses survive in the AST of offsets
++// and ranges. Other nodes are returned unchanged.
++func wrappedNumberToDurationExpr(n Node) Node {
++	nl, ok := n.(*NumberLiteral)
++	if !ok || !nl.Wrapped {
++		return n
++	}
++	inner := *nl
++	inner.Wrapped = false
++	return &DurationExpr{Op: ADD, RHS: &inner, Wrapped: true, StartPos: nl.PosRange.Start, EndPos: nl.PosRange.End}
++}
++
+ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	if !p.options.ExperimentalDurationExpr {
+ 		p.addParseErrf(e.PositionRange(), "experimental duration expression is not enabled")
+@@ -1232,6 +1245,14 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
++		if wrapped {
++			// Keep the parentheses: -(5) is a negation of the wrapped literal.
++			e.Wrapped = true
++			if op.Typ == SUB {
++				return &DurationExpr{Op: SUB, RHS: e, StartPos: op.Pos}
++			}
++			return e
++		}
+ 		if op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..dd1f85c 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,23 +1716,33 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+ 			PosRange: posrange.PositionRange{Start: 0, End: 15},
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				Wrapped:  true,
++				StartPos: 13,
++				EndPos:   14,
++			},
+ 		},
+ 	},
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+ 			PosRange: posrange.PositionRange{Start: 0, End: 15},
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       SUB,
++				StartPos: 11,
++				RHS:      &NumberLiteral{Val: 5, Wrapped: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++			},
+ 		},
+ 	},
+ 	{
+diff --git a/promql/parser/printer.go b/promql/parser/printer.go
+index 703dd09..a12f838 100644
+--- a/promql/parser/printer.go
++++ b/promql/parser/printer.go
+@@ -356,6 +356,13 @@ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+ }
+ 
+ func (node *NumberLiteral) String() string {
++	if node.Wrapped {
++		return "(" + node.unwrappedString() + ")"
++	}
++	return node.unwrappedString()
++}
++
++func (node *NumberLiteral) unwrappedString() string {
+ 	if node.Duration {
+ 		if node.Val < 0 {
+ 			return fmt.Sprintf("-%s", model.Duration(-node.Val*1e9).String())
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..4050018 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -269,6 +269,24 @@ func TestExprString(t *testing.T) {
+ 		{
+ 			in: "foo offset -(step())",
+ 		},
++		{
++			in:  "foo offset (5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo offset (5m)",
++		},
++		{
++			in:  "foo offset -(5)",
++			out: "foo offset -(5)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
+ 		{
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",

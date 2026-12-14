@@ -1,0 +1,15 @@
+Quoted `{` and `}` are now treated as ordinary arguments, so `respond "{"` parses. The `caddyfile` and `httpcaddyfile` package tests pass.
+
+The integration package (`caddytest/integration`) has 12 failing tests. They are proxy-protocol and unix-socket/SNI tests, and the same 12 fail with my change stashed.
+
+**The fix** (in `caddyconfig/caddyfile`):
+- **`dispenser.go`:** I added `isOpenBrace()` and `isCloseBrace()`, which match a brace only if the token is unquoted. `NextArg`, `NextBlock` and `ArgErr` now use them.
+- **`parse.go`:** brace handling now goes through the same helpers. That covers server-block address parsing, `directive()`, block-open/close assertions, `blockTokens`, snippet and import nesting, and the anonymous-block check. Quoting includes backticks and heredocs.
+
+**Test:** I added `TestQuotedBracesIgnoredForBlocks` in `parse_test.go`. It covers quoted `{`, quoted `}`, both together, and a nested block containing a quoted brace. I did not run it against the unfixed code, so I haven't confirmed it fails there. My attempt to do that stashed the test file along with the fix.
+
+I didn't touch the formatter (`caddy fmt`) and didn't test it with quoted braces.
+
+I haven't run `golangci-lint` or the full `go test -race -short ./...`.
+
+Per the project's AI-disclosure rule, this change was written with Claude Sonnet 5.5 and should be disclosed to reviewers.

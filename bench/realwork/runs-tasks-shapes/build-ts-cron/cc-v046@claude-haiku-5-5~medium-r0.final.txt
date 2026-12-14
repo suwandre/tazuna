@@ -1,0 +1,14 @@
+I've implemented the library in `src/cron.ts` and added a test suite in `test/cron.test.ts`. All 13 tests pass, and the README example runs.
+
+- **Tests:** `node --test test/cron.test.ts`. They cover field expansion, the spec's examples, the day-of-month/day-of-week rule, strict-after and whole-minute results, month and leap-year edges, a 200-run Feb 29 timing check, argument validation and every invalid-expression case.
+- **Cross-check:** I also compared `nextRuns` against a brute-force minute scan on 400 random expressions. 381 matched exactly; the other 19 were invalid or too sparse for the scan window and were skipped. That script lives in `/tmp`, outside the repo.
+- **Type check:** I did not run `tsc`, since there is no TypeScript in the project. Node's own type stripper accepts the code.
+
+Choices I made where the spec was silent:
+
+- **Day of week `7/n`** is an error, because `a/n` means `a-6/n` and `7-6` is an inverted range. `7` on its own and in ranges like `5-7` work as specified.
+- **Extra `Schedule` properties:** `dayOfMonthRestricted` and `dayOfWeekRestricted` record whether each field starts with `*`, which the day-matching rule needs.
+- **Invalid `Date` arguments:** `matches` throws `RangeError` for an invalid date, matching `nextRuns`. `nextRuns` parses the expression before checking `from` and `count`.
+- **Unreachable runs:** `nextRuns` throws `RangeError` if the next run is past the range `Date` can represent. This should not happen for a valid expression.
+
+Nothing is committed.

@@ -1,0 +1,21 @@
+I've written `answers.json` in the memo's format, with all nine answers computed from the three ledger exports.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+How I got there:
+- **Duplicates:** the DE01 export repeats 72 entries, each as an identical copy. I counted each entry ID once, as the memo says.
+- **Reversals:** there are 140 reversal pairs in each of the three ledgers. I removed both sides of every pair, which gives the 840 excluded entries.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from all consolidated figures, and their revenue is reported separately.
+- **FX and rounding:** every entry is converted at the average rate for its own month, and only the final figures are rounded.
+
+I checked the exports for format problems (dates, amounts, unknown account codes, reversal targets) and found none beyond the duplicates. The entry count reconciles: 23,220 entries after deduplication. I did not add a test suite since the repo has none. The calculation scripts are in `/tmp/fc-scripts/`, outside the project folder, and `answers.json` is the only file I added to the project.

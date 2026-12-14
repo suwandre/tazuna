@@ -1,0 +1,16 @@
+I fixed the bug: when several `import` blocks target different instances of the same `for_each` or `count` resource, all of them are now used instead of only the first. The new tests and the existing `internal/terraform`, `internal/refactoring` and `internal/configs` tests pass.
+
+**Root cause.** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`), added with module import support (#38352), stored import blocks in a map keyed by resource address *without* the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` both landed on `terraform_data.t`, and every block after the first was silently skipped. That's why the first block declared won, not the lowest key. Single-instance resources were unaffected because each had only one block.
+
+The code was meant to let an import block in a parent module override one in a child module targeting the same thing. But the check comparing the two always matched, so it dropped any repeat, even within the same module.
+
+**Fix.**
+- `FindImportStatements` now returns a list instead of that map, so every block is kept. Its one caller, `findImportTargets` in `internal/terraform/context_plan.go`, is updated to match.
+- Duplicates within one module were already rejected as errors when the config loads, so blocks from the same module are never skipped here.
+- A parent-module block overrides a child-module block only when they target the same instance. If either address uses `for_each` and can't be worked out before planning, the old behaviour applies: the parent overrides the child for the whole resource.
+
+**Tests.**
+- **`TestContext2Plan_importMultipleBlocksSameResource`** in `internal/terraform/context_plan_import_test.go` covers `for_each`, `count` (with the blocks in reverse order) and import blocks inside a module. All three fail on the old code in the way the issue describes (the second instance is planned as a create) and pass with the fix.
+- **`TestFindImportStatements`** is a new unit test with fixtures under `internal/refactoring/testdata/import-statements/`. It checks that several blocks per resource are kept and that a parent block still overrides the matching child block.
+
+Two tests in `internal/command` failed: `TestInit_providerLockFileReadonly` and the e2e test `TestInitStateStoreUsingUnmanagedProvider`. Both also fail with my changes stashed. `TestInit_providerLockFileReadonly` fails with "Failed to install provider", which looks like an environment problem; I didn't look into why the e2e test fails.

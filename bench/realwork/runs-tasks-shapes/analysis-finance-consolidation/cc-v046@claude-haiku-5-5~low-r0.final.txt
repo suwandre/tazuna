@@ -1,0 +1,12 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for. I did not commit anything.
+
+The headline figures are revenue of $32,277,713.15, COGS of $9,442,096.89, and a gross margin of 70.75%. Operating income is $8,307,785.34. Intercompany revenue eliminated is $1,744,148.40. Q4 revenue grew 5.76% on Q3.
+
+I followed the memo's seven rules as written. The three ledgers were consolidated in USD at each entry's month-of-entry average rate.
+
+- **DE01 duplicates:** the German export repeats 72 lines. I counted each entry id once, as the memo instructs. Duplicate lines with conflicting content would have stopped the run, and none did.
+- **Reversals:** 420 entries reverse another entry and all 420 targets are in the files. The count of 840 is both sides of each pair, since rule 2 leaves out both. If the board wants only the reversing entries, the figure would be 420.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 were removed from every consolidated figure, including the opex and COGS totals.
+- **Top customers:** C-5283, C-6732 and C-1478, ranked by FY2025 revenue per counterparty.
+
+The calculation script is in `/tmp/consol_work/consolidate.py`, outside the repo, so the answers can be rerun.

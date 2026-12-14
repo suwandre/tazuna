@@ -1,0 +1,27 @@
+Section, taxonomy and term slugs now change the output URL of the branch page and of everything beneath it, in every language. The example from the issue produces `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+**What changed**
+
+- `hugolib/page__paths.go`: a new helper, `pathInfoWithBranchSlugs`, rewrites each directory element that belongs to a section, taxonomy or term page with that page's slug. It's applied to both the page's own path and its section path in `createTargetPathDescriptor`. Paths with no slugged ancestor are returned unchanged, so existing sites are unaffected.
+- `hugolib/slug_branch_test.go` (new): two end-to-end tests.
+  - `TestSlugOnSectionTaxonomyAndTermInMultilingualSite` covers a section slug, a bundle under it, a grandparent slug reaching a nested page, a taxonomy slug, and a term slug, with negative checks that the old `es/help/` paths don't exist.
+  - `TestSlugOnSectionWithDisablePathToLower` checks that the original case of directory names is kept when `disablePathToLower` is set.
+
+**Choices I made**
+
+- The slug replaces the directory segment rather than adding a new layer, so it reaches descendants by construction. Logical paths (`.Path`, `.File`, section lookup) are unchanged; only generated URLs change.
+- Taxonomy and term slugs go through the same mechanism: a taxonomy slug changes the `tags` segment of term URLs, and a term slug changes the term segment.
+
+**Test results**
+
+- The two new tests pass. `go vet` and `gofmt` are clean.
+- `go test ./hugolib/` has four failures, all git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`). They fail with `CONNECT tunnel failed, response 403` because the sandbox has no GitHub access, not because of this change.
+- `go test ./resources/page/...` passes.
+- I did not run `./check.sh`, which the project's AGENTS.md asks for when done. It likely needs the same network access, so run it where that works.
+
+**Not covered**
+
+- I didn't test live rebuilds in `hugo server` when a section's `_index` slug changes.
+- The docs for `slug` in content management are not in this repo, so they're not updated.
+
+I did not commit anything.

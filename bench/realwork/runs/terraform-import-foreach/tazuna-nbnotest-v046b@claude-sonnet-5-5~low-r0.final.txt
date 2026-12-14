@@ -1,0 +1,12 @@
+Both `import` blocks targeting a `for_each` resource are now honored, so the example from the report gives `2 to import, 0 to add`. I didn't run the CLI repro itself. I added a context-level plan test and ran the `internal/refactoring` and `internal/terraform` packages. I did not confirm that the new test fails without the fix, and I haven't run any other packages.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the *config resource* (`terraform_data.t`, with no instance key). Every `import` block for the same `for_each` resource has the same key, so only the first one was kept. That's why the first-declared block won, and why single-instance resources were unaffected.
+
+**Fix:**
+- **Return type:** `FindImportStatements` now returns a slice instead of a map, so several blocks in one module can target the same resource.
+- **Parent override:** a parent module's `import` block still overrides a child module's block for the same resource. The existing code checked this with a comparison that was always true. The new code only skips a block when a statement from a different module already targets that resource.
+- **Caller:** I updated the one caller in `internal/terraform/context_plan.go`.
+
+**Test:** `TestContext2Plan_importMultipleBlocksForEach` in `context_plan_import_test.go` plans two `import` blocks against one `for_each` resource. It checks that both instances are planned as imports with the right IDs.
+
+I didn't test `count`.

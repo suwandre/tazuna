@@ -1,0 +1,24 @@
+Fixed: a brace in quotes (`"{"`, `` `}` ``, or inside a heredoc) is now treated as an ordinary argument and no longer opens or closes a block. Your example now converts to JSON with `"body":"{"`. Before the fix it failed with `wrong argument count or unexpected line ending after 'respond'`.
+
+**Cause:** the lexer already records whether a token was quoted, but the parser and dispenser matched braces by text alone, so `"{"` looked the same as `{`. One spot in `parse.go` already checked for quotes, but only to skip an error; it still changed the block depth.
+
+**Fix** (in `caddyconfig/caddyfile`):
+- **`lexer.go`**: added `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`, which match `{` or `}` only when the token wasn't quoted.
+- **`dispenser.go`**: added matching helpers and used them in `NextArg`, `NextBlock` and `ArgErr`. These are used by every module's Caddyfile parsing, so a module directive like `header X-Foo "{"` is also fixed.
+- **`parse.go`**: replaced every brace check with the new helpers. That covers site addresses, server blocks, directives, snippets, `blockTokens`, and the brace counting inside `import` (including `{block}` and `{blocks.*}`).
+
+I made it apply everywhere rather than only to `respond`, as AGENTS.md asks for general fixes. `caddy fmt` already handled quoted braces correctly, so it needed no change.
+
+**Tests:**
+- Added cases to `TestParseOneAndImport` for quoted braces in double quotes, backticks and heredocs, nested blocks, and a quoted `"}"` that must not close a block.
+- New `TestDispenser_QuotedBraces` covers `NextArg`, `NextBlock`, block depth, and a quoted `"}"` followed by a real block.
+- New `TestQuotedBracesInSnippetsAndImportBlocks` covers snippets, `{block}` and `{blocks.foo}`.
+- With the source changes reverted, all three fail; with the fix they pass.
+
+**Test runs:**
+- `go test -race -short ./caddyconfig/... ./modules/...` passes, and `golangci-lint` reports 0 issues in the package.
+- `./caddytest/...` (the integration tests, including the Caddyfile conversion tests) passes when run with a short `TMPDIR`. With the default temp directory, three Unix-socket reverse-proxy tests fail because the socket path is too long for macOS. That's a local setup issue, not this change.
+
+**Behaviour change:** something like `site "{" ...` or a quoted `"}"` meant to end a block will now give a syntax error instead of being read as a brace. That seems right, but it may be worth a line in the release notes.
+
+Nothing is committed yet. If you submit this, CONTRIBUTING.md requires the PR to say it was AI-assisted (Claude Opus 5.5), and you'll need to be able to explain each line of the change.

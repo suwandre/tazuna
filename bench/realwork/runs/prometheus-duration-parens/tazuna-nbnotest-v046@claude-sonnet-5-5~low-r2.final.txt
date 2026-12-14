@@ -1,0 +1,18 @@
+Parentheses around a plain duration literal now survive `Expr.String()` for offsets and range brackets. Tests pass in `promql/parser`, `promql` and `promql/promqltest`.
+
+The cause was that a plain literal in an offset or range collapses into a `time.Duration`, so nothing records the parentheses. The fix wraps it in a unary-plus `DurationExpr` with `Wrapped: true`, which the printer already handles. I did this in the `paren_duration_expr` action and in `applyUnaryOpToDurationExpr` (`parse.go`).
+
+I couldn't run goyacc here, so I made the same small edit by hand in both `generated_parser.y` and `generated_parser.y.go`. Please regenerate with `make parser` to confirm they match.
+
+| Input | `Expr.String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **Printing:** the output is a valid round-trip, but unit-less literals print without `s`, so `(5)` stays `(5)` rather than becoming `5s`. `+(5)` still loses its `+`, as `+(5m + 1m)` already did.
+- **AST change:** `foo offset (5)`, `+(5)` and `-(5)` now set `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two affected expectations in `parse_test.go` and added the cases above to `printer_test.go`.
+
+I did not add separate tests for subquery ranges or for evaluating these expressions in the engine.

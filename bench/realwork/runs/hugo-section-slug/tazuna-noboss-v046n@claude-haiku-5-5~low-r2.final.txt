@@ -1,0 +1,17 @@
+Section slugs now work in the URL paths for sections, taxonomies and terms, and for every page below them. With the example from the request, `help/_index.es.md` with `slug: ayuda` and `how-to-frob/index.es.md` with `slug: como-frobear` produce `es/ayuda/` and `es/ayuda/como-frobear/`. The new end-to-end test covers this, plus a localized `tags` taxonomy and term.
+
+**Changes:**
+- `hugolib/page__paths.go`: a new `slugSectionDir` walks the current section and its ancestors (skipping home), using each section's slug when set. It returns an empty string when no section in the chain has a slug, so sites that don't use the feature are unaffected.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SlugSectionDir` field. `CreateTargetPaths` uses it in place of the raw section dir, both for section-like pages and for the container dir of regular pages.
+- `hugolib/section_slug_test.go`: new `TestSlugInSectionPaths`.
+
+**Test results:**
+- `go test ./resources/page/...` passes.
+- `go test ./hugolib/...` passes except four tests: `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery` and `TestModulePrivateRepo`. They fail the same way on the base commit, so they look environmental (git/network).
+- I did not run `./check.sh`, so the linters and the CI debug-print check have not run.
+
+**Choices I made:**
+- A slug on a section also changes the directory for every descendant, matching the "directory name" behavior described in the request.
+- Permalink tokens like `:sections` and `:sectionslugs` are unchanged. They still read the raw names.
+
+The Hugo docs live in a separate repo, so the `slug` documentation for sections is not updated here.

@@ -1,0 +1,13 @@
+Multiple `import` blocks that target different instances of the same `for_each` resource are now all honored.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource (`terraform_data.t`, with no instance key). The first block for a resource claimed the key, and every later block for that resource was silently skipped. The "parent overrides child" check there compared the key with itself, so it always matched. That is why only the first-declared block survived.
+
+**Fix:** `FindImportStatements` in `internal/refactoring/import_statement.go` now returns a slice. It keeps every block from the same module. It still skips a block from a child module when a parent module already targets the same resource. I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Tests:**
+- I added `TestContext2Plan_importMultipleBlocksForEachResource`, which has two import blocks on a `for_each` resource and checks that both instances are imported. I didn't run it against the old code, so I haven't seen it fail without the fix.
+- `go test ./internal/refactoring ./internal/terraform` passes.
+- In `./internal/command`, `TestInit_providerLockFileReadonly` fails with a lock-file checksum mismatch. It also fails with my changes stashed, so it isn't caused by this fix.
+- I didn't run `terraform plan` on your reproduction config.
+
+**Not changed:** `node_resource_plan.go:354` passes `importTargets[0].Config` as the config for every instance. That only affects generated configuration for instances other than the first. I left it alone.

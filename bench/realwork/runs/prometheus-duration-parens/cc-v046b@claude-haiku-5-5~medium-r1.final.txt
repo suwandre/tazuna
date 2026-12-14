@@ -1,0 +1,22 @@
+The parentheses are now preserved for every case in the issue, and the tests pass. I haven't committed anything: the changes are in the working tree.
+
+**Cause:** A parenthesized bare literal (`(5)`) was returned without any paren marker, because only `*DurationExpr` has a `Wrapped` field. The printer had nothing to print the parens from.
+
+**Fix** (`promql/parser/parse.go`, `generated_parser.y`, regenerated `generated_parser.y.go`):
+- New `parenthesiseDurationExpr` helper. A parenthesized `*DurationExpr` gets `Wrapped` as before. A bare `*NumberLiteral` is wrapped in a unary `ADD` `*DurationExpr` with `Wrapped` set, the same shape `+(5*2)` already uses.
+- `-(5)` now parses to `SUB(ADD(5, wrapped))`, the same shape as `-(5m + 1m)`. The literal is no longer negated at parse time, and the evaluator applies the sign.
+- Parse-time "duration must be greater than 0" still applies to literals in parentheses, via a new `constantDurationValue` helper. Without it, `foo[(0)]` would have been accepted at parse time.
+
+**Output:** `foo offset (5)`, `foo offset +(5)` → `foo offset (5)` (the `+` is dropped, as with `+(5*2)`), `foo offset -(5)`, `foo offset (5m)`, `foo[(5s)]` all round-trip with their parens.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for each form in the issue. These fail on the original code.
+- `parse_test.go`: the AST expectations for `+(5)` and `-(5)` now describe the new shape, since the old expectations encoded the bug. Added error cases for `foo[(0)]` and `foo[-(1)]`.
+- `duration_expression.test`: evaluation cases for parenthesized literals in offsets and ranges. These pass on both old and new code, because the resolved values are unchanged.
+- `go test` passes for `promql/parser`, `promql/promqltest`, `promql`, and `web/api/v1`.
+
+**Things to know:**
+- Parse-only consumers now see parenthesized literal offsets in `OriginalOffsetExpr`, with `OriginalOffset` at 0 until preprocessing. This matches how `offset (5m + 1m)` already behaves. All engine readers run after `PreprocessExpr`, so query results are unchanged.
+- The parse-time error for `foo[(0)]` now points at the opening paren rather than the literal, one column off.
+- `make lint` / `golangci-lint` reports gofumpt issues in `promql/bench_test.go`, `engine.go`, `functions.go`, and `promql_test.go`. I didn't touch those files, and none of my changed files are flagged.
+- The AGENTS.md conventions still apply to the PR itself: a `release-notes` block (likely `[BUGFIX]`), `git commit -s`, and a `Fixes` line for the issue. I haven't prepared the commit or PR since you didn't ask for them.

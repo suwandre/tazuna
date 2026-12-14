@@ -1,0 +1,8 @@
+Sections, taxonomies and terms now take `slug` in front matter, and the slug replaces that directory name in the URLs of the section and everything under it. The one new test passes, but the wider `./hugolib` run isn't clean. Four tests there fail: `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod` and `TestGitInfoFromGitModuleWithGoModInSubdir`. All four try to reach github.com, which this sandbox blocks (403). I read the full error for the first and only the error lines of the others, and saw none that looked slug-related. I never ran them on a clean checkout, though, so I haven't confirmed they fail without my change.
+
+- **Code change:**
+  - `slugDir` in `hugolib/page__paths.go` rebuilds the section or container directory with each ancestor's slug substituted.
+  - A new `Dir` field on `TargetPathDescriptor` in `resources/page/page_paths.go` carries it into path creation.
+- **Test:** `TestSectionSlug` in `hugolib/section_slug_test.go` has a section slug, a nested section slug, a bundle slug and a plain page. It checks that the files land under `public/ayuda/...` and that `public/help/` isn't created. It's a single-language site; I haven't built your multi-language example with the `es/` prefix.
+- **Not covered:** I didn't test taxonomy or term slugs. A page with an explicit `url` ignores its ancestors' slugs. Sections with a permalink pattern configured are untouched, as before.
+- **Not run:** I didn't run `./check.sh`.

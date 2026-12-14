@@ -1,0 +1,9 @@
+Every `import` block for a `for_each` resource is now honored; before this, only the first one was.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`). It was meant to let a parent module's block override a child's. It also dropped any later block in the same module that targeted the same resource, which is why `["b"]` was lost and why the first-declared block won. No error or warning was raised.
+
+**Fix:** `FindImportStatements` now returns a slice of all import blocks. It still skips blocks for a resource when a different (parent) module already has them, but keeps every block within the same module. I updated its one caller in `context_plan.go` to match.
+
+**Verification:** I added `TestContext2Plan_importMultipleBlocksForEachResource`, which has two import blocks for one `for_each` resource and checks that both instances are planned as imports. I didn't run it against the old code, so I haven't seen it fail before the fix. `go test` on `internal/terraform` and `internal/refactoring` passes. I didn't run the whole repository's tests or your original `terraform_data` configuration.
+
+**Not changed:** `node_resource_plan.go` still uses the first block's config (`n.importTargets[0].Config`) for each instance's `importConfig`. It doesn't affect which instances are imported, and I didn't check whether it matters for provider selection.

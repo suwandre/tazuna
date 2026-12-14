@@ -1,0 +1,14 @@
+Done. `answers.json` contains the full 2025 summary; `compute.py` is the reproducible calculation script.
+
+**Design decisions**
+- Deduplicated by UTC timestamp keeping the first row in file order, before any other processing → **235** duplicates dropped.
+- Applied the ST03 changelog: Fahrenheit → Celsius for rows stamped before `2025-04-15T09:00Z` UTC (missing `-9999` checked first); all later ST03 rows are Celsius.
+- Converted JSONL `prcp` from tenths of mm; shifted each row by its station offset (including ST04's `+05:30`) to assign local dates and filter to local 2025.
+- Complete days required ≥18 valid temperatures; precipitation (daily/annual) sums all valid hours without a completeness requirement. Heatwave runs use consecutive qualifying complete days, broken by any other day.
+- Ignored the changelog entries that don't affect requested figures (ST06 humidity recalibration, wind sensor, shield cleaning, etc.).
+
+**Verification**
+- Wrote a second, independently structured implementation; it matched every field in `answers.json`.
+- Confirmed all duplicate rows fall inside local 2025 (so "whole files" vs "in-year" counting is 235 either way), timestamps are all on the hour, and rounding is unaffected by intermediate Fahrenheit precision.
+
+**Notable results:** longest heatwave ST04, 2025-08-14, 15 days; coldest night ST03, 2025-01-20, -21.83 °C; wettest day ST04, 2025-10-06, 83.5 mm.

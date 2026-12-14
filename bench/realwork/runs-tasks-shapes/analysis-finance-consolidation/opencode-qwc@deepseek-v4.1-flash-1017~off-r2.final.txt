@@ -1,0 +1,22 @@
+Done. I wrote the consolidated FY2025 figures to `answers.json` (I also left `calc.py`, the script that reproduces them).
+
+| Line item | USD |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing | 4,138,147.30 |
+| Opex — R&D | 6,072,650.41 |
+| Opex — G&A | 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Q4 vs Q3 revenue growth | +5.76% |
+
+Top customers: **C-5283, C-6732, C-1478**. Reversal entries excluded: **840**.
+
+How I handled the tricky parts, so you can check against the auditors' reading:
+
+- **German export duplicates:** 7,812 rows reduce to 7,740 unique entry ids (72 duplicate rows dropped) by keeping one row per `Buchungs-ID`. This includes two duplicate *reversal* rows (DE-007620, DE-007667), which doesn't change the count. US01 and JP01 have no duplicates.
+- **Reversals counted as 840, not 420.** Each of the 140 reversers per file (420 total) cancels a distinct entry in the same file, so 420 reversers + 420 cancelled entries = 840 entries left out. I read the memo's "in all three files" as the entry count; if Controlling instead means "number of reversal pairs" (420), that's the one number to confirm. Note that some pairs straddle the year-end (e.g. a Nov 2024 entry reversed in Jan 2025 — both are dropped), which is why the count looks high.
+- **Currency/date parsing:** German amounts use decimal-comma (`1.234,56`) and `DD.MM.YYYY`; yen are whole numbers; each entry converts at its own entry month's average rate. Only the final figures are rounded.
+- **Intercompany:** counterparties `US01`, `DE01`, `JP01` are treated as related parties and stripped from every figure; `BANK` is treated as a bank, not a subsidiary. `other` accounts (8000/8100) are excluded from all lines.

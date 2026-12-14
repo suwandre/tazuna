@@ -1,0 +1,13 @@
+`answers.json` written. Numbers formatted to the memo's precision (2 dp temps, 1 dp precip).
+
+Key handling choices:
+
+- **ST03 Fahrenheit→Celsius:** converted every row stamped before `2025-04-15T09:00Z` (missing values aside). After conversion the series is continuous (Jan ≈ −10.7 °C, June ≈ +17.5 °C), so it reads correctly.
+- **ST02 tenths of mm → mm:** divided by 10.
+- **Duplicates:** first occurrence in file order kept per timestamp; 235 dropped (ST02 35, ST04 140, ST05 60; none elsewhere). Duplicates were counted over whole files, as specified.
+- **Local 2025:** each file has hour coverage only partially within local 2025 (e.g. ST01 8,639 of 8,760 present), so missing hours combine absent timestamps and `-9999` temps — e.g. ST01 208.
+- **ST05 backfill:** rows appended late are handled naturally since grouping is by timestamp, not file position.
+
+Headline results: coldest night −21.83 °C at ST03 (2025-01-20); wettest day 167.0 mm at ST04 (2025-10-06); longest heatwave ST04, 2025-08-14, 15 days.
+
+Note: the hottest month for ST04/ST05 is August, and ST06's warmest month is January (southern-hemisphere station, +10:00).

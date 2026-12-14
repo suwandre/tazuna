@@ -1,0 +1,8 @@
+Implemented the URL shortener from SPEC.md.
+
+- `server.mjs`: `createServer({ dataDir, now?, baseUrl? })`, plus direct CLI startup (`--port`, `--data`, `--base-url`).
+- Durable JSON persistence with atomic writes, restart-safe links/clicks/tokens/used codes, and serialized concurrent saves.
+- Full HTML pages, JSON API, redirects, stats, deletion auth, strict input/expiry validation, 8 KiB limits, rate limiting, 404/405 handling, and HTML escaping.
+- Added comprehensive tests in `test/server.test.mjs` and an `npm test` script.
+
+Verified with `node --check server.mjs`, a CLI startup smoke test, and `npm test` — all 15 tests pass.

@@ -1,0 +1,20 @@
+`return` now works in any template, and it can end a regular template early. Partials still get the value back. No fork patch was needed: `ExecError` already has `Unwrap`, so the sentinel reaches the caller through `errors.As`. Nothing is committed.
+
+**How it works now**
+- `tpl/return.go` adds `tpl.ReturnErr{Value}`. The `return` func returns `(nil, ReturnErr{...})`. The `(any, error)` form matters: a func whose only result is `error` gets printed instead of aborting, which I hit in testing.
+- `partial` (`doInclude` in `tpl/partials/partials.go`) takes `ReturnErr.Value` as its result. Otherwise it returns the rendered output as before.
+- `TemplateStore.ExecuteWithContext` (the top-level entry point) turns `ReturnErr` into a clean early exit. `ExecuteWithContextAndKey` passes it through before `addFileContext` can wrap it.
+- Removed: the partial return wrapper (`partialReturnWrapper`, `wrapInPartialReturnWrapper`, `collectReturnNode`, `returnNode`), `HasReturn`, and `contextWrapper`.
+- Kept one small parse rewrite, `wrapReturnArgs`: `{{ return add . 42 }}` becomes `return (add . 42)`. Without it, the command arguments would be evaluated separately.
+
+**Behaviour changes**
+- A `return` with no value now yields `nil`, not an empty `template.HTML`. I updated `docs/content/en/functions/go-template/return.md` to match.
+- `TestPartialReturnPanicIssue13600` now fails at `delimit` ("can't iterate over"), because that call runs before `return`. I changed its expectation to match.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: early return from a partial, `return` with no value, return from inside `range`, nested partials, a top-level early return, and a template error before `return`.
+- `go test` passes for `tpl/partials`, `tpl/templates`, `tpl/collections`, and the rest of `tpl/...` except `tpl/tplimpl`, and `hugolib` passes apart from the git tests below.
+
+**Not passing, and not caused by this change**
+- `TestVimeoShortcode` (`tpl/tplimpl`) and four git-module tests in `hugolib` (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`) fail on the clean tree too.
+- `./check.sh` could not install staticcheck here (module lookup is disabled offline), so it is unchecked. gofmt is clean and `go vet` passes.

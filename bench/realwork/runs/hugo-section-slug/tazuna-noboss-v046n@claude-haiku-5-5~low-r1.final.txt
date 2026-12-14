@@ -1,0 +1,14 @@
+Section `slug` now works, and it applies to every descendant page, including taxonomy and term pages. With your example, `help/how-to-frob` in Spanish resolves to `es/ayuda/como-frobear/`.
+
+**How it works:** Hugo builds URLs from directory names, so the change swaps in slugs for the directory elements of the page's section chain. Each section's own slug replaces its element, in that section's language.
+
+- `hugolib/page__paths.go`: new `withSectionSlugs` helper. `createTargetPathDescriptor` uses it to fill two new fields.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets `ContainerDir` and `SectionDir`, which `CreateTargetPaths` uses in place of `Path.ContainerDir()` and `Section.Base()`. I chose two fields because the existing code takes different directory sources for pages and non-page kinds, and one field would have changed sitemap-style paths.
+- `hugolib/page_section_slug_test.go`: new `TestSectionSlugLocalizesDescendantURLs`. It covers the section example, a term page under a localized taxonomy, and checks that the untranslated paths no longer exist.
+
+**Tests:**
+- The new test passes.
+- `go test ./resources/page/... ./hugolib/...` passes except four tests that download modules from GitHub. The sandbox blocks that, and the same four fail with my change stashed, so they are not caused by it.
+- `./check.sh` got through gofmt, then stopped because it could not install staticcheck (`GOPROXY=off`). I have not run the rest of its checks.
+
+Nothing is committed.

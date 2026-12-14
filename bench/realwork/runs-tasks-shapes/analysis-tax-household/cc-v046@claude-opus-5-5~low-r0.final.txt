@@ -1,0 +1,41 @@
+I've written your 2025 return to `answers.json`. The result is a refund of **3,550.32 T** (`balance_due` is −3,550.32). I didn't check the result against anything independent, so it's worth a look before you file.
+
+| Figure | T |
+|---|---|
+| Employment income | 138,762.06 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital losses carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **161,757.33** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 125,796.51 |
+| Income tax | 21,898.95 |
+| Credits: child / dividend | 4,694.56 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance** | **−3,550.32 (refund)** |
+
+These choices affect the result:
+
+- **Employer statements:** I used only Westbrook's corrected statement for Ada, not the original. Joel's 2024 Kettle Lane statement is left out.
+- **Ada's pension:** her contributions come to 10,799.10, so only the 10,000 cap is deducted.
+- **Children:**
+  - Lina turned 18 on 30 November 2025, so she gets no child credit, and her summer camp doesn't count as childcare.
+  - Max is 13, so his after-school club doesn't count as childcare, but he still gets the child credit.
+  - Pia's childcare is capped at 4,000; Ole's counts in full.
+- **Interest:** Pia's savings interest is included, and the two Lumen interest corrections are subtracted.
+- **Rental:**
+  - Shared building costs count at 96/175 of the floor area, the share Unit A takes up.
+  - Improvements, mortgage principal, Unit B costs and the tenant deposits are left out.
+  - The insurance refund reduces the insurance cost.
+  - January 2026 rent paid on 29 December 2025 counts as 2025 income, because the rules go by payment date.
+- **Shares:**
+  - Cancelled trades are ignored.
+  - Fernhill sales are matched to purchases oldest-first, going back through every year of the account history.
+  - Your 13,300.22 of capital losses from earlier years is used up to half of this year's net gain.
+- **Tax paid:** only the four 2025 instalments (2,600) count. The 2024 balance payment, the late-payment interest and the 2023 refund are excluded. Tax withheld on dividends counts only for Tarrowmere Exchange (TWX) dividends.
+- **Receipts:** a refund counts only if the receipt it refunds is dated 2025. Donations count only to charities that were registered on the date of the donation.
+
+The script that does the calculation is at `/tmp/taxwork/calc.py` if you want to check it.

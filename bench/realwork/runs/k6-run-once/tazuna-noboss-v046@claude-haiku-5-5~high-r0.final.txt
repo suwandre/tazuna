@@ -1,0 +1,26 @@
+`k6 run`, `k6 archive`, and `k6 cloud run` (remote and `--local-execution`) now accept `--once`. The changes are uncommitted in the working tree; I did not create a branch or commit, since you didn't ask for one.
+
+**What `--once` does**
+- Single scenario or the default function: runs one iteration with 1 VU. The scenario keeps its `exec`, `env`, `tags`, and `options` (browser options); `startTime`, `gracefulStop`, and executor-specific settings are dropped.
+- Multiple scenarios: fails with `--once can run a single scenario only`.
+- The transform runs right after config consolidation, so `run`, `archive`, and cloud all get the same scenario. `archive` and remote `cloud run` build from the consolidated options, so this matters.
+- `--once` is CLI-only. It isn't read from the config file or from `K6_ONCE`.
+
+**Choices I made beyond the spec**
+- I made `--once` conflict with `--vus`, `--duration`, and `--stage` as well as `--iterations`, because the spec only covers `--iterations`. Combining with any of them is an error.
+- If the script, config file, or environment sets `vus`, `iterations`, `duration`, or `stages`, `--once` discards them and logs a warning. Only explicit CLI flags are rejected outright.
+- `k6 cloud upload` shares the config parsing but doesn't define the flag. My first version panicked there, and the existing `TestK6CloudUpload` tests caught it. `getOnce` now treats an undefined flag as unset, and a regression test covers it.
+
+**Files**
+- `lib/executor/once.go` (new): `ApplyOnce`, the scenario transform.
+- `internal/cmd/config.go`: the `--once` flag parsing, conflict check, `Config.Once`, and the transform call in `getConsolidatedConfig`.
+- `internal/cmd/cloud_run.go`, `internal/cmd/archive.go`: flag definitions, plus `--local-execution` parsing.
+- Tests: `lib/executor/once_test.go` (new), `internal/cmd/once_test.go` (new, including end-to-end `k6 run --once` runs on real scripts), and new cases in `internal/cmd/config_consolidation_test.go`. That harness now calls `getPartialConfig`, the same path production uses, instead of its own copy.
+
+**Verification**
+- The `--once` tests pass, and the `TestConfigConsolidation` table (279 subtests) and the archive, cloud, and subcommand tests pass.
+- `golangci-lint` on the changed packages reports 0 issues.
+- `TestRunTags` fails, but it fails the same way on a clean checkout of `HEAD`. Its requests to `example.com` return "Blocked by the benchmark", which looks like this sandbox's network, not this change.
+
+**Not done**
+- No release-notes entry. The `release notes/` directory only has per-version files, and none is open for the next release.

@@ -1,0 +1,23 @@
+`answers.json` written at the repo root, in the README's format.
+
+**Applied corrections:** S03↔S04 barcodes swapped per run notes; S08 excluded everywhere (reads never even opened); S05 summed across lanes 1+2. Analysis set = 23,050 reads.
+
+**Results:**
+
+| | in | pass | %pass | mean len | GC% | dup% |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- `adapter_trimmed_reads`: **3899** (3473 internal-occurrence cuts, 426 suffix cuts)
+- `discarded`: too_short **1862**, too_many_n **298**, low_quality **634** (sums exactly to 23050−20256)
+- `run_pct_passing`: **87.88**
+- `top_kmer`: control **GTCCAT**, treated **CTTGAC**
+- `failing_samples`: **["S03"]** (70.44% < 85%; all samples ≥2000 passing)
+
+**Verification:** three independent implementations (different parsing/adapter-search code paths) agree on every read count, pass count, adapter count, and discard total; discard sum reconciles with reads_in−reads_passing; raw reads all 76 bp with no malformed records, so trim/filter boundaries are unambiguous.

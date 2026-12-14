@@ -1,0 +1,24 @@
+`return` now works anywhere in a template, not just as the last command of a partial. It is implemented as a sentinel error, and the AST rewriting for it is gone. No changes to the vendored `texttemplate` fork were needed.
+
+**How it works**
+- The `return` template func returns `(nil, &tplimpl.ReturnErr{Value: v})`. The fork's `evalCall` only aborts execution when the *second* return value is an error, which is why a plain `error` return didn't work.
+- `TemplateStore.ExecuteWithReturnValue` (in `tpl/tplimpl/templatestore.go`) traps that error with `errors.As`. `ExecuteWithContext` wraps it and ignores the value.
+- `partials.doInclude` uses the trapped value as the partial's result. If no `return` was hit, it returns the rendered output as before.
+- Removed: `contextWrapper`, `HasReturn`, and the return-specific AST code in `templatetransform.go` (`collectReturnNode`, the wrapper template, `returnNode`). `applyTransformations` no longer returns a keep flag.
+
+**Choices I made**
+- In a non-partial template, `return` ends output and any value is discarded.
+- `{{ return f a b }}` is rewritten to `{{ return (f a b) }}`. Without this, `add` would run with zero args. This keeps existing partials working.
+- Behavior change: a partial that contains `return` but doesn't reach it now returns its rendered output. Previously it returned `nil` and discarded the output. This matches what the docs already said.
+
+**Tests**
+- Added `TestReturnEarlyInTemplate` and `TestReturnFromNestedBlockInPartial` in `tpl/partials/partials_integration_test.go`.
+- Updated one assertion in `TestPartialReturnPanicIssue13600`. The error text changed from the old arg-count message to `can't iterate over`, but it's still an error and not a panic.
+- Updated `docs/content/en/functions/go-template/return.md`.
+
+**Test results**
+- `go test` on `./hugolib/... ./tpl/... ./resources/...`: all related tests pass.
+- Remaining failures also fail on the untouched tree: `TestVimeoShortcode`, `TestModulePrivateRepo`, `TestGitInfoFromGitModule*`, `TestGetRemoteHead`. They look network- or environment-dependent.
+- I did not run `./check.sh`, so linters and CI checks beyond `go test` and `gofmt` have not run.
+
+Nothing is committed.

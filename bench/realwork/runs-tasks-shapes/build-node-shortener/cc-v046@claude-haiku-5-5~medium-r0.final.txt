@@ -1,0 +1,21 @@
+The URL shortener is built to the spec in SPEC.md. It uses only Node's standard library, and all 28 tests I wrote pass with `npm test`. I also ran the real command-line server and checked a create, a redirect with the Location header percent-encoded, and the click count on the stats page. I haven't committed anything.
+
+**Files**
+- `server.mjs`: `createServer(options)` and the command-line entry point (`--port`, `--data`, `--base-url`).
+- `lib/rules.mjs`: URL, alias and expiry validation, plus code and token generation.
+- `lib/store.mjs`: link storage.
+- `lib/limits.mjs`: the creation rate limit.
+- `lib/pages.mjs`: HTML pages, with user input escaped.
+- `test/shorty.test.mjs`: the tests.
+- `package.json`: added a `test` script (`node --test test/`).
+
+**Choices I made where the spec left room**
+- **Storage:** an append-only log, `links.log`, in the data folder. Each change is written and fsynced before its response is sent, and a restart replays the log. A last line with no newline is treated as a write that never finished and is dropped. A corrupt line in the middle stops the server from starting.
+- **Write failures:** if a write fails, the store refuses further changes and requests that would change it return 500. Reads keep working until restart.
+- **Writes block:** each write is synchronous, so the event loop pauses briefly on every change. That is simple and keeps ordering exact, but it limits throughput.
+- **Delete tokens:** stored as SHA-256 hashes, so the log never holds the token itself.
+- **Leap seconds:** `23:59:60` is rejected as an invalid expiry.
+- **Form errors:** the form's 413, 415 and 429 responses are HTML pages with the matching status, since the spec only covers the 400 and 409 form cases.
+- **HEAD:** not supported, so it gets a 405 with `Allow: GET`. Supporting it would have counted clicks on HEAD requests.
+- **Rate limit:** checked on arrival and again just before the link is created, so concurrent requests can't get past the limit of 10.
+- **Two servers on one folder:** not supported. A restart needs the old server stopped first.

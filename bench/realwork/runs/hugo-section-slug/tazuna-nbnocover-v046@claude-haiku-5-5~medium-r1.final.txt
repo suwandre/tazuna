@@ -1,0 +1,19 @@
+Sections now honour `slug` in front matter, so a localized section URL applies to the section and every page under it. The example from the issue produces `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+**Change**
+- `hugolib/page__paths.go`: a new helper `sectionSlugPath` walks the section chain and replaces each directory segment that belongs to a section with that section's slug. It reads the page's own directory, so intermediate non-section folders like `guides/` are kept.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SectionPath` field. `CreateTargetPaths` uses it in place of `Section.Base()` (section pages) and `Path.ContainerDir()` (regular pages).
+- `hugolib/section_slug_test.go` (new): `TestSectionSlugMultilingual`, an end-to-end `hugolib.Test` covering the issue's example, a nested non-section directory, and a section that exists in only one language.
+
+**Choices I made**
+- The lookup is per site, so the `es` section's own slug is what applies under `es/`.
+- Slugs are applied only to the URL. Content lookups by file path, such as `.GetPage`, are unchanged.
+- `disablePathToLower` keeps its case, because the helper works on the unnormalized path.
+- Permalink tokens like `:sections` are not slug-aware.
+- Taxonomy and term pages go through the same helper, but I did not add tests for them. Only sections were covered.
+- I did not update the docs.
+
+**Verification**
+- `go test ./resources/page/... ./hugolib/...`: everything passes except four git-module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). They fail with a 403 because the sandbox cannot reach GitHub.
+- `go vet` and `gofmt` are clean on the changed packages.
+- `./check.sh` stops at installing staticcheck, which needs network access. I could not run its full lint step.

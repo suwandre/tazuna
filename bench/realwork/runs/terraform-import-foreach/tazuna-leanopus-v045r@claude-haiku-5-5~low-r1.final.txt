@@ -1,0 +1,12 @@
+Fixed: multiple `import` blocks targeting different instances of the same resource are now all honored. Your two-block `terraform_data` case should plan as `2 to import, 0 to add`.
+
+There were two bugs:
+
+1. **Root cause, `internal/refactoring/import_statement.go`:** `FindImportStatements` keyed import blocks by config resource address. Any block after the first for the same resource was silently dropped, which is why the first `for_each` block won. The map now holds a slice per resource. The parent-module-overrides-child rule is unchanged, and blocks from the same module are all kept. `context_plan.go` iterates the slices.
+2. **`internal/terraform/node_resource_plan.go`:** Even with all blocks present, every instance was planned with `n.importTargets[0].Config`. Each expanded import address now carries its own block's config (a small `plannedImport` struct replaces the bare `cty.Value`), so each instance uses the block that targets it.
+
+**Tests:**
+- Added `TestContext2Plan_importMultipleBlocksForEach`, which uses two static import blocks for two `for_each` instances. It failed before the fix (the second instance was planned as a create) and passes now.
+- `go test ./internal/terraform/`, `./internal/refactoring/`, and the `Import` tests in `./internal/command/` all pass. `gofmt` is clean.
+
+I did not reproduce the issue with the actual `terraform_data` configuration from the report, since I only ran the Go test harness.

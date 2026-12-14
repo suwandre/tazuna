@@ -1,0 +1,24 @@
+`return` now works anywhere in any template: inside `if`, `range`, `with`, nested defines, and in pages, shortcodes and partials alike. The old AST rewrite is gone, replaced by the sentinel-error approach you suggested. The fork change is small and all in `hugo_template.go`, the file that already holds Hugo's own additions: about 40 lines, no edits to the generated `exec.go`.
+
+Tests pass in `./tpl/...` and in the hugolib/pagesfromdata return, partial and template tests, with one exception. `TestVimeoShortcode` fails, but it needs network access and fails the same way on clean `master`. `./check.sh` stopped at the staticcheck step because it couldn't install staticcheck offline, so I ran `go vet` and the tests directly instead. Nothing is committed.
+
+**How it works**
+- **The function:** `templates.Return` (alias `return`) is now in the `templates` namespace and returns `(nil, *texttemplate.ReturnError{Value, HasValue})`.
+- **In the executor:**
+  - `evalCall` re-panics a `*ReturnError` instead of wrapping it as an exec error. Because it fires during the call, the escaper html/template appends to the action never sees the sentinel.
+  - `try` re-panics it too, so it can't swallow a return.
+  - `executeWithState` recovers it, and passes it out as the error only when it carries a value.
+- **In the template store:** `ExecuteWithContextAndKey` passes the `ReturnError` through without file context, and `ExecuteWithContext` (used for non-partials) discards it.
+- **In partials:** `doInclude` uses the returned value if there is one, and otherwise the rendered output. `contextWrapper` and `ParseInfo.HasReturn` are deleted.
+- **One parse-time rewrite kept:** `{{ return dict "a" 1 }}` becomes `{{ return (dict "a" 1) }}`. Without it, Go would call `dict` with no args and pass the rest as extra args to `return`, which would break existing partials written that way.
+
+**Behaviour changes worth checking**
+- **Partial that never reaches a valued `return`:** it now returns its rendered output. Before, it returned nil and threw the output away. `{{ return }}` with no value also returns the output so far.
+- **`return` inside a define called via `{{ template }}`:** it ends the whole top-level template, not just the define.
+- **Value in a non-partial template:** `{{ return "x" }}` in a page template just stops rendering; the value is ignored.
+- **Pipes:** `{{ "x" | upper | return }}` now works. In `{{ return X | f }}`, `return` fires before `f` runs, so `f` is never called.
+- **One updated test assertion:** `TestPartialReturnPanicIssue13600` used to expect an error caused by the old rewrite ("wrong number of args for string"). Now `delimit` fails first, so the assertion checks that `delimit` error instead.
+
+**New tests**
+- `TestReturnEarlyFromPartial` in `tpl/partials` covers return from `if` and `range`, nil and falsy values, no value, `try`, nested defines, maps with escaping, `partialCached` and pipes.
+- `TestReturnEarlyFromTemplate` in `tpl/templates` covers early return in home, page and shortcode templates.

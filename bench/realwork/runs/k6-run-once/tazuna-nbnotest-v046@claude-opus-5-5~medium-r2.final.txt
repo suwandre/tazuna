@@ -1,0 +1,29 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 cloud upload` and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's settings. The new tests pass; a few older tests in the package fail, but they fail the same way on the unchanged code.
+
+**What it does**
+- **No scenarios:** runs `default()` once on 1 VU, even if the script or env vars set `vus`, `duration`, `stages` or `iterations`.
+- **One scenario:** keeps its name, `exec`, `env`, `tags` and `options` (including browser options). The executor becomes `shared-iterations` with 1 VU and 1 iteration. Everything else (`vus`, `iterations`, `duration`, `stages`, `startTime`, `gracefulStop` and executor-specific fields) is dropped.
+- **More than one scenario:** fails with `--once can run a single scenario only, but N scenarios are configured`.
+- **With `--vus`/`-u`, `--iterations`, `--duration` or `--stage`:** fails with `--once cannot be combined with --<flag>`.
+- **Exit code:** both errors exit with the invalid-config code.
+- `setup()` and `teardown()` run normally, and `--no-setup`/`--no-teardown` still work.
+- The flag is applied after all config sources are merged, so nothing can override it. The converted scenario is also what goes into archives and what is sent to the cloud.
+
+**Code**
+- `internal/cmd/once.go` (new): checks for conflicting flags and converts the scenarios.
+- `internal/cmd/test_load.go`: calls it right after the configs are merged.
+- `internal/cmd/options.go`: the new flag.
+- `internal/cmd/run.go`: a help example.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for the flag conflicts and every scenario case.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end tests:
+  - Runs a script that has only `default()`, and one with a single scenario. They check that `exec` and `env` are kept, that `tags` appear on metrics, and that setup/teardown run.
+  - Covers env-var overrides, the multiple-scenario error and each conflicting flag.
+  - Creates an archive with `k6 archive --once`, checks its options, then runs it.
+  - Checks the archive that `k6 cloud run --once` uploads.
+  - Checks the errors through `k6 cloud run`, with and without `--local-execution`.
+
+**Results:** `golangci-lint` reports 0 issues, and all the new tests pass under `-race`. These existing tests fail with or without my changes: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`. `TestBrowserPermissions` failed once in a full run, then passed 3 out of 3 times on its own, so it looks flaky.
+
+Nothing is committed yet. Per the repo guidelines it should go on a feature branch before committing.

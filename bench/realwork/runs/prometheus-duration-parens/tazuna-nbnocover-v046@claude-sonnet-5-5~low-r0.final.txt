@@ -1,0 +1,9 @@
+Parentheses around a single number in an offset or range bracket now survive `Expr.String()`. I ran `go test` on `./promql/...` and `./web/api/...` and they pass.
+
+**The fix:** `foo offset (5)`, `foo offset (5m)` and `foo[(5s)]` now print unchanged. `foo offset +(5)` prints as `foo offset (5)`, which matches how `+(5m + 1m)` already drops its `+`. `foo offset -(5)` also round-trips.
+
+**How:** `*NumberLiteral` has no `Wrapped` field, so a parenthesised single number is now stored as a unary-plus `*DurationExpr` with `Wrapped: true`. The change is in `promql/parser/parse.go` (a new `wrapNumberLiteral` helper plus a branch in `applyUnaryOpToDurationExpr`) and the `paren_duration_expr` rule in `generated_parser.y`. I regenerated `generated_parser.y.go` with `goyacc`, which reported 96 shift/reduce and 345 reduce/reduce conflicts; I did not compare that against the baseline count. The duration evaluator already handles unary plus, so evaluation is unchanged.
+
+**AST change:** `foo offset (5)` and `foo offset +(5)` used to fold into a plain `OriginalOffset` value. They now set `OriginalOffsetExpr`, and `foo offset -(5)` does the same with a negation wrapped around it. Because of that I updated the expected ASTs for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`.
+
+**New tests:** I added the issue's failing cases to `printer_test.go`.

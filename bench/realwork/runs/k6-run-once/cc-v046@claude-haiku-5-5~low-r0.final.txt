@@ -1,0 +1,24 @@
+I added `--once` to `k6 run`, `k6 cloud run`, and `k6 archive`. It runs a single iteration on one VU and keeps the script's scenario config. The new tests pass, and I checked the behavior against the built binary.
+
+**What I checked with the binary**
+- **No scenarios** (script exports `default`): runs `default()` once, on 1 VU.
+- **Single scenario**: runs with 1/1, keeps `exec: run` and its `env`.
+- **Multiple scenarios**: fails with `--once can run a single scenario only` (exit code 104, invalid config).
+- **`--once --iterations 10`**: fails with `--once cannot be combined with --iterations`.
+
+**How it works**
+- `internal/cmd/options.go`: the flag lives in the shared option set, so `run`, `cloud run`, and `archive` all get it.
+- `lib/executor/once.go`: `ApplyOnce` replaces the scenario with `shared-iterations` at 1/1. It copies the existing base config, so `exec`, `env`, `tags`, start time, graceful stop, and browser options survive. It also clears `vus`, `iterations`, `duration`, and `stages`.
+- `internal/cmd/test_load.go`: the transform runs right after config consolidation, on the consolidated options. `cloud` and `archive` read those, so they get the same behavior as `run`.
+- `lib/executor/base_config.go`: a small unexported accessor so the transform can read the base config from any executor type.
+
+**Tests**
+- `lib/executor/once_test.go`: no-scenario case, config preservation for a single scenario, multi-scenario rejection, and that the result derives without conflicts.
+- `internal/cmd/once_flag_test.go`: the flag detection and the CLI-conflict guard.
+- `go test ./lib/executor/` passes. `go test ./internal/cmd/` has one failure, `TestStdLogOutputIsSet`. It also fails on the untouched baseline, so it's pre-existing and not caused by this change.
+
+**Choices I made that you may want to change**
+- Only CLI flags (`--vus`, `--iterations`, `--duration`, `--stage`) are rejected with `--once`. Script-level `options` shortcuts and `K6_*` env vars are discarded silently.
+- `--once` is not a feature flag and has no docs or release note yet.
+- I did not exercise `k6 cloud run` or `--local-execution` end to end, since they need cloud login. They share the transformed options path, but that is inferred from the code, not run.
+- Nothing is committed. The changes are in the working tree on `master`, so you may want a feature branch before committing, per the repo's workflow.

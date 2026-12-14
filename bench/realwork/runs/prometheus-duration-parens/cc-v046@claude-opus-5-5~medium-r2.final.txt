@@ -1,0 +1,26 @@
+I fixed this: parenthesised plain duration literals in offsets, range brackets and subquery range/step now survive `Expr.String()` round-trip when `ExperimentalDurationExpr` is on. Tests pass for `./promql/...` and `./web/api/v1/`, and `golangci-lint` and `gofmt` are clean on the parser package. I haven't committed anything.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo[5m:(1m)]` | `foo[5m:1m]` | `foo[5m:(1m)]` |
+
+**How:** `*NumberLiteral` has no `Wrapped` field, so when a literal is parenthesised the parser now wraps it in a `*DurationExpr` with `Op: ADD`, no left side and `Wrapped: true`. The printer, the engine's duration evaluation and the web API translator already handle this node type, so none of them needed changes. The logic is in a new `wrapDurationExpr` in `promql/parser/parse.go`, used by both parenthesised grammar rules. I removed the old `wrapped bool` parameter from `applyUnaryOpToDurationExpr` and regenerated `generated_parser.y.go` with goyacc.
+
+**Behaviour to be aware of:**
+- **AST shape:** `foo offset (5)` used to produce a fixed `OriginalOffset`. It now produces an `OriginalOffsetExpr`, which the engine evaluates before running the query. Code that reads `OriginalOffset` or `Range` from the parser output without going through the engine will see 0 for these queries. That was already true for `foo offset (5m + 1m)`.
+- **Flag off:** `foo offset +(5)` and `foo offset -(5)` already parse without the flag. I kept the old behaviour there (folded to `5s` / `-5s`), because the new output `foo offset (5)` would fail to parse with the flag off.
+- **Positive-duration check kept:** without extra handling, `foo[(-5s)]` would only fail at evaluation time. I made it still fail at parse time with "duration must be greater than 0".
+- **Nested parentheses:** `foo offset ((5m))` prints as `foo offset (5m)`. That matches how `Wrapped` already handles multi-term expressions.
+- **`+(5)`:** this prints as `(5)`, because the Go printer drops a leading unary `+`. The web UI serialiser prints the same node as `(+5)`, which is still valid PromQL. I didn't change the UI.
+
+**Tests:**
+- Added round-trip cases to `TestExprString` in `printer_test.go`.
+- Updated the expected ASTs for `foo offset ±(5)` in `parse_test.go` and added a parse-error case for `foo[(-5s)]`.
+- Added evaluation cases to `promqltest/testdata/duration_expression.test` to check parenthesised literals give the same results as plain ones.
+
+The `goyacc` binary was in `$(go env GOPATH)/bin` but not on `PATH`, so `make parser` skips it until that directory is on `PATH`.

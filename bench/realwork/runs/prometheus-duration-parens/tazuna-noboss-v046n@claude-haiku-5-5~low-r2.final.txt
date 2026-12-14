@@ -1,0 +1,23 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. `go test` passes for `promql/...`, `rules/...` and `model/rulefmt`, and `go vet` and `golangci-lint` are clean on the parser package. Nothing is committed.
+
+**Fix**
+- The grammar (`generated_parser.y`, regenerated with the Makefile's `goyacc` command) and `parse.go` now wrap a parenthesised `*NumberLiteral` in a `*DurationExpr` with `Wrapped: true`, instead of returning the bare literal. Signed forms like `-(5)` wrap the same way.
+- The round-trip results now match the issue's table:
+  - `foo offset (5)` → `foo offset (5)`
+  - `foo offset +(5)` → `foo offset (5)`. The unary `+` is dropped, the same as the existing `+(5*2)` → `(5 * 2)` behaviour.
+  - `foo offset -(5)` → `foo offset -(5)`
+  - `foo offset (5m)` → `foo offset (5m)`
+  - `foo[(5s)]` → `foo[(5s)]`
+- Scalar contexts are unchanged: `(5)`, `-(5)`, `(5) + 1` still print as before.
+
+**Regression I caught and fixed**
+- The wrapper bypassed the `duration must be greater than 0` check, so `foo[-(5)]`, `foo[(0)]` and `foo[(-5)]` were accepted. A small `constantDurationLiteral` helper now sees through the wrapper in `positive_duration_expr`, and those inputs are rejected again.
+
+**Tests**
+- `parse_test.go`: I updated the two existing `offset +(5)` / `offset -(5)` expectations, since those offsets are now carried in `OriginalOffsetExpr` rather than folded into `OriginalOffset`. I also added three error cases for the range validation.
+- `printer_test.go`: added round-trip cases for the issue's table plus `(5m)`, `-(5m)`, `foo[(5s)]` and a mixed subquery case.
+
+**Things to know**
+- The AST shape changes for parenthesised literal offsets and ranges. Anything that inspects `OriginalOffset` directly on such queries will now see `OriginalOffsetExpr` instead.
+- Pre-existing and not fixed: `foo[-(5m + 1m)]` is still accepted at parse time, because the positive-duration check only covers literals. It's the same class of gap; I left it alone to keep this change scoped.
+- The AGENTS.md conventions for a PR (release-notes block, DCO sign-off, `[BUGFIX]` prefix) still need doing when you're ready to commit.

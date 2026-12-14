@@ -1,0 +1,190 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..e7995dc
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,26 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 949.51,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": -13586.32,
++    "long_term_net": 35361.97,
++    "taxable": 5443.91,
++    "loss_carryforward_to_2026": 2412.4
++  },
++  "rental_income": 8122.26,
++  "total_income": 164600.43,
++  "deductions": {
++    "donations": 5395.6,
++    "childcare": 6940.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 128639.61,
++  "income_tax": 22751.88,
++  "credits": {
++    "child": 4523.97,
++    "dividend": 438.16
++  },
++  "tax_paid": 20316.55,
++  "balance_due": -2526.8
++}
+diff --git a/work/calc.py b/work/calc.py
+new file mode 100644
+index 0000000..d8a45d6
+--- /dev/null
++++ b/work/calc.py
+@@ -0,0 +1,152 @@
++import csv, json, sys
++from decimal import Decimal as D, ROUND_HALF_UP
++from datetime import date
++from collections import defaultdict
++B = sys.argv[1]
++def r2(x): return x.quantize(D('0.01'), rounding=ROUND_HALF_UP)  # half away from zero for Decimal
++def dd(s): return date.fromisoformat(s)
++Y = lambda s: s.startswith('2025')
++
++# §2
++ada = D('25846.40')+D('62118.75')+D('4500')+D('1862.40') - min(D('10000'), D('2843.10')+D('7956.00'))
++joel = D('2430')+D('58312.60')+D('1200') - min(D('10000'), D('4664.99'))
++emp = r2(ada+joel); withheld = D('2612.77')+D('7821.48')+D('121.50')+D('6503.55')
++
++# §3
++lum = sum(D(r['amount'].replace(',','')) for r in csv.DictReader(open(B+'/bank/lumen_transactions.csv'))
++          if r['type'] in ('INTEREST','INTEREST_CORRECTION') and Y(r['booking_date']))
++interest_total = lum + D('148.90') + D('612.38') + D('23.07')
++interest = r2(max(D(0), interest_total - 1000))
++
++# §4
++div = D(0); dom_wh = D(0); dom_gross = D(0)
++for r in csv.DictReader(open(B+'/brokers/northgate/dividends.csv')):
++    if Y(r['pay_date']):
++        g = D(r['net']) + D(r['withheld']); assert g == D(r['gross']), r
++        div += g
++        if r['market']=='TWX': dom_wh += D(r['withheld']); dom_gross += g
++H = json.load(open(B+'/brokers/fernhill/history.json'))
++for e in H['events']:
++    if e['type']=='dividend' and Y(e['date']):
++        g = D(str(e['net'])) + D(str(e['tax_withheld'])); div += g
++        if e['market']=='TWX': dom_wh += D(str(e['tax_withheld'])); dom_gross += g
++div = r2(div)
++
++# §5
++ST = D(0); LT = D(0)
++def add(bdate, sdate, qty, bqty, bprice, bfee, sprice, sfee_part):
++    global ST, LT
++    g = qty*sprice - sfee_part - (qty*bprice + bfee*qty/bqty)
++    if (dd(sdate)-dd(bdate)).days > 365: LT += g
++    else: ST += g
++lots = {r['lot_id']: r for r in csv.DictReader(open(B+'/brokers/northgate/lots.csv'))}
++used = defaultdict(D)
++for s in csv.DictReader(open(B+'/brokers/northgate/sales.csv')):
++    if s['status']=='cancelled': continue
++    assert s['status']=='settled'
++    l = lots[s['lot_id']]; assert l['symbol']==s['symbol'] and l['account']==s['account']
++    q = D(s['quantity']); used[s['lot_id']] += q; assert used[s['lot_id']] <= D(l['quantity'])
++    assert l['trade_date'] <= s['trade_date']
++    if Y(s['trade_date']):
++        add(l['trade_date'], s['trade_date'], q, D(l['quantity']), D(l['price']), D(l['fees']), D(s['price']), D(s['fees']))
++ev = [e for e in H['events'] if e['type'] in ('buy','sell') and e['status']=='executed']
++ev.sort(key=lambda e: (e['date'], 0 if e['type']=='buy' else 1, e['id']))
++q = defaultdict(list)
++for e in ev:
++    k = (e['account'], e['symbol'])
++    if e['type']=='buy':
++        q[k].append([e, D(e['quantity'])])
++    else:
++        n = D(e['quantity']); tot = n
++        while n > 0:
++            assert q[k], e
++            b, rem = q[k][0]; t = min(n, rem)
++            if Y(e['date']):
++                add(b['date'], e['date'], t, D(b['quantity']), D(str(b['price'])), D(str(b['fee'])), D(str(e['price'])), D(str(e['fee']))*t/tot)
++            rem -= t; n -= t
++            if rem == 0: q[k].pop(0)
++            else: q[k][0][1] = rem
++ST = r2(ST); LT = r2(LT)
++cf = D('13300.22')
++st, lt = ST, LT
++if st < 0 < lt or lt < 0 < st:
++    net = st+lt
++    if st > 0: st, lt = net, D(0)
++    else: st, lt = D(0), net
++net = st+lt
++if net < 0:
++    cg = D(0); cf_out = cf - net
++else:
++    use = min(cf, net/2); cf_out = cf - use
++    a = min(use, max(st,D(0))); st -= a; use -= a
++    a = min(use, max(lt,D(0))); lt -= a; use -= a
++    cg = st + lt/2
++cg = r2(cg); cf_out = r2(cf_out)
++
++# §6
++area = D(96)/D(175)
++rent = D(0); cost = D(0)
++ded = {'repair','maintenance','insurance','property_tax','utilities','management_fee','mortgage_interest'}
++for r in csv.DictReader(open(B+'/rental/ledger.tsv'), delimiter='\t'):
++    if not Y(r['date']): continue
++    a = D(r['amount'])
++    if r['category']=='rent' and r['unit']=='A': rent += a
++    elif r['category'] in ded:
++        if r['unit']=='A': cost += a
++        elif r['unit']=='shared': cost += a*area
++rental_raw = rent + cost - D('312000')*D('0.02')*area
++rental = r2(max(D(0), rental_raw))
++
++total = emp + interest + div + cg + rental
++
++# §8
++ch = {r['charity_id']: r for r in csv.DictReader(open(B+'/receipts/registered_charities.csv'))}
++rc = list(csv.DictReader(open(B+'/receipts/receipts.csv')))
++byid = {r['receipt_id']: r for r in rc}
++eff = []
++for r in rc:
++    if r['refund_of']:
++        o = byid[r['refund_of']]
++        eff.append(dict(o, amount=r['amount'], receipt_id=r['receipt_id']))
++    elif r['category'] != 'refund':
++        eff.append(r)
++    else: raise Exception(r)
++births = {'Lina Brenner':'2007-11-30','Max Brenner':'2012-06-15','Pia Brenner':'2019-02-02','Ole Brenner':'2024-05-09'}
++def age(b, at=date(2025,12,31)):
++    b = dd(b); return at.year-b.year-((at.month,at.day)<(b.month,b.day))
++don = defaultdict(D); cc = defaultdict(D); wk = defaultdict(D)
++for r in eff:
++    if not Y(r['date']): continue
++    a = D(r['amount'])
++    if r['category']=='donation':
++        c = ch.get(r['payee_id'])
++        if c and c['registered_from'] <= r['date'] and (not c['registered_until'] or r['date'] <= c['registered_until']):
++            don[r['payee_id']] += a
++    elif r['category']=='childcare':
++        if r['person'] in births and age(births[r['person']]) < 13: cc[r['person']] += a
++    elif r['category']=='work':
++        wk[r['person']] += a
++donations = r2(min(sum(min(D(1500), v) for v in don.values()), total/10))
++childcare = r2(sum(min(D(4000), v) for v in cc.values()))
++work = r2(sum(max(D(0), v-600) for v in wk.values()))
++taxable = r2(max(D(0), total - 23000 - donations - childcare - work))
++br = [(0,24000,D(0)),(24000,96000,D('0.18')),(96000,200000,D('0.30')),(200000,340000,D('0.40')),(340000,None,D('0.47'))]
++tax = D(0)
++for lo, hi, rt in br:
++    part = max(D(0), (taxable if hi is None else min(taxable, hi)) - lo)
++    tax += r2(part*rt)
++kids = sum(1 for b in births.values() if age(b) < 18)
++child = r2(max(D(0), kids*1800 - D('0.06')*max(D(0), total-150000)))
++divcred = r2(dom_gross*D('0.10'))
++after = max(D(0), tax - child - divcred)
++paid = r2(withheld + dom_wh + 4*650)
++bal = r2(after - paid)
++f = float
++out = {"employment_income": f(emp), "interest_income_taxable": f(interest), "dividend_income": f(div),
++ "capital_gains": {"short_term_net": f(ST), "long_term_net": f(LT), "taxable": f(cg), "loss_carryforward_to_2026": f(cf_out)},
++ "rental_income": f(rental), "total_income": f(total),
++ "deductions": {"donations": f(donations), "childcare": f(childcare), "work_expenses": f(work)},
++ "taxable_income": f(taxable), "income_tax": f(tax), "credits": {"child": f(child), "dividend": f(divcred)},
++ "tax_paid": f(paid), "balance_due": f(bal)}
++print(json.dumps(out, indent=2))
++print('debug', interest_total, rent, cost, rental_raw, dict(don), dict(cc), dict(wk), kids, dom_gross, dom_wh, after, file=sys.stderr)

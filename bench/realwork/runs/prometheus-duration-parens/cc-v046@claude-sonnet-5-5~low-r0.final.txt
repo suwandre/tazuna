@@ -1,0 +1,16 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, and the `promql`, `promql/parser` and `promql/promqltest` tests pass.
+
+**The change:**
+- **Grammar:** `paren_duration_expr` in `generated_parser.y` now wraps a bare `*NumberLiteral` in a `*DurationExpr` with `Wrapped: true`. I regenerated `generated_parser.y.go` with goyacc.
+- **Parser helper:** `parse.go` has a new `wrapNumberLiteral` helper. `applyUnaryOpToDurationExpr` also uses it for `-(5)` and `+(5)`.
+- **No new AST field:** I considered a `Wrapped` field on `*NumberLiteral` and dropped it. The offset and range paths collapse a number literal into a `time.Duration`, so the flag would have been lost there anyway.
+
+**Behaviour change:** these inputs now produce `OriginalOffsetExpr` or `RangeExpr` instead of a numeric `OriginalOffset` or `Range`. The engine already evaluates those expressions in `promql/durations.go`, so query results are unchanged. I updated the expected AST for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`.
+
+**Tests:** I added round-trip cases to `TestExprString` in `printer_test.go`: `foo offset (5)`, `foo offset (5m)`, `foo offset -(5m)`, `foo offset -(5)`, `foo[(5s)]`, `foo[(5s):(1s)]` and `foo offset (5m + 1m)`.
+
+**Output differs from the issue:** `foo offset (5)` now prints as `foo offset (5)`, not `foo offset (5s)`, because the number literal keeps its original form. `foo offset +(5)` also prints with the unary plus dropped, as `(5)`. I didn't add a test for that case.
+
+**Panic in test output:** the `parser panic: index out of range [123]` message in the test output comes from `TestRecoverParserRuntime`. It was there before this change and the test passes.
+
+I haven't committed anything.

@@ -1,0 +1,17 @@
+Quoted `"{"` and `"}"` now parse as ordinary argument values, so the issue's example adapts to `"body":"{"` instead of failing.
+
+**Cause:** the lexer already kept quoted text as a single token, but the parser and dispenser compared token text to `{`/`}` without checking whether the token was quoted. A quoted `"{"` was therefore treated as a block opener.
+
+**Changes** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each returns true only for an unquoted token with that text.
+- `parse.go` and `dispenser.go`: every structural brace check now uses these helpers. I also dropped the now-redundant `wasQuoted == 0` checks in `directive()`, since the helper covers them.
+- `parse_test.go`: new table-driven `TestQuotedBracesAreLiteral` covering `"{"`, `"}"`, backtick-quoted braces, multiple quoted braces on one line, and a quoted `{` on a directive that also opens a real block.
+
+**Verification:**
+- The new test fails against the old parser and passes with the fix.
+- `go build ./...` passes; `go vet` and `golangci-lint run ./caddyconfig/...` report no issues.
+- `go test -race -short ./caddyconfig/...` passes.
+- `caddy adapt` on the issue's exact Caddyfile produces the expected JSON.
+- `caddytest/integration` has failures on macOS that also occur on the untouched baseline: `TestDialWithPlaceholderUnix` and the `UnixSocket` tests fail with `bind: invalid argument`. I believe this is the macOS socket path length limit for this temp directory, but I did not confirm that.
+
+I did not add an integration test in `caddytest`; the parser test and the CLI check cover the behavior. The project's AGENTS.md asks for disclosure of AI assistance when this goes upstream.

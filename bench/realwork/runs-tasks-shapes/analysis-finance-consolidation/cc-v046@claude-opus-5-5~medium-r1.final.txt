@@ -1,0 +1,22 @@
+I've written `answers.json` with the FY2025 consolidated figures, in the memo's format and following its rules:
+
+| Field | Value |
+|---|---|
+| revenue_usd | 32,277,713.15 |
+| cogs_usd | 9,442,096.89 |
+| gross_margin_pct | 70.75 |
+| opex_usd | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| operating_income_usd | 8,307,785.34 |
+| intercompany_revenue_eliminated_usd | 1,744,148.40 |
+| top_customers | C-5283, C-6732, C-1478 |
+| q4_vs_q3_revenue_growth_pct | 5.76 |
+| reversal_entries_excluded | 840 |
+
+Things Controlling may want to know:
+
+- **German export duplicates:** 72 entry IDs in the DE01 file appear more than once. Every repeat was identical to the first line, so I counted each ID once.
+- **Reversals:** there are 420 reversing entries (140 in each file). Every one names an entry that exists, none is itself reversed, and no entry is reversed twice. That gives 420 reversals plus 420 originals, so 840 entries left out. The reversing entries repeat the original amount with the same sign rather than the opposite sign, so simply adding them up would double-count instead of cancelling. Leaving both out, as the memo says, avoids that.
+- **Negative amounts:** 171 revenue-account entries are negative. I counted them as price adjustments that lower revenue, as rule 4 says. The only other negative amounts are on `other` accounts, which aren't in any figure.
+- **No gaps:** every month in the ledgers has an exchange rate for all three currencies, and every account is in the chart of accounts.
+
+The calculation script is at `/tmp/cons_scripts/calc.py`, outside the repo, if anyone wants to rerun it.

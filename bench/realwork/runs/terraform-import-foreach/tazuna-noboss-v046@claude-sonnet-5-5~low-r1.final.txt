@@ -1,0 +1,17 @@
+Both import blocks for a `for_each` resource are now honored. I didn't run your `terraform plan` repro; the new test only checks that both blocks are found.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import statements in a map keyed by the config resource (`terraform_data.t`). Every instance-level block for the same `for_each` resource has the same key, so the first block won and the rest were silently skipped. The "parent module overrides child" check also compared an address with itself, so it was always true.
+
+**Fix:**
+- `FindImportStatements` now returns a slice instead of a map.
+- A statement is skipped only when a different, parent module already has an import for that resource, which matches what the old comment said it intended.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was adjusted to match.
+
+**Testing:**
+- I added `TestFindImportStatements_forEachInstances` with a two-block fixture in `testdata/import-foreach`. It checks that both blocks are returned.
+- `go test` passes for `internal/refactoring` and `internal/terraform`.
+- I didn't add a plan-level test asserting "2 to import, 0 to add".
+
+One thing I noticed but left alone: `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. That's only used for generating config, so it shouldn't affect this bug.
+
+I didn't test `count`.

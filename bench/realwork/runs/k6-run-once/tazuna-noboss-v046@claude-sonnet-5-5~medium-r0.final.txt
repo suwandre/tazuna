@@ -1,0 +1,17 @@
+I added `--once`, and the new unit tests pass. I haven't run it end to end through `k6 run`, `k6 cloud run` or `k6 archive`.
+
+I ran `TestApplyOnce` plus the existing `TestConfig*` and `TestDerive*` tests in `internal/cmd`, not the whole package.
+
+**How it works**
+- `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`. `run`, `cloud run`, `archive` and the cloud upload command all use that flag set.
+- `applyOnce` is a new function in `internal/cmd/once.go`. It is called from `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`. That runs after config consolidation and before the shortcut-to-scenario derivation, which is how it avoids #883 and #2529.
+- **No scenarios:** it creates the default scenario as shared-iterations with 1 VU and 1 iteration.
+- **One scenario:** it replaces the executor with shared-iterations at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options` (browser). Every other executor field is dropped, including `startTime`, `gracefulStop` and `maxDuration`.
+- **Script-level options:** `vus`, `iterations`, `duration` and `stages` are cleared. That way they can't conflict with the replaced scenario.
+- **Multiple scenarios:** it fails with "--once can run a single scenario only…".
+- **Combined with a shortcut flag:** passing `--vus`, `--iterations`, `--duration` or `--stage` explicitly fails with "--once cannot be combined with --<flag>".
+- Errors carry the invalid-config exit code.
+
+The tests are in `internal/cmd/once_test.go`. They cover the no-scenario case, the single-scenario case (checking that exec, env, tags and browser options are kept), the multiple-scenario error, and each conflicting flag.
+
+`inspect` doesn't use the flag set, so `--once` doesn't apply there.

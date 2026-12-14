@@ -1,0 +1,18 @@
+Both import blocks are now honored for the `for_each` resource. The reporter's config plans `2 to import, 0 to add` in either declaration order, matching 1.15.9. I didn't commit anything.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the config resource, `terraform_data.t`, not by instance. The second block for the same resource hit the "already claimed by parent module" check and was silently skipped. So the first-declared block won, which is why swapping the blocks swapped the survivor.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of every import block.
+- Dedupe only happens when two blocks target the same statically known instance address, such as `module.child.test_object.foo` in root and `test_object.foo` in the child. In that case the parent's block still wins, as before.
+- Blocks with dynamic keys (`for_each` on the import block, or `t[each.key]`) are never deduped, since their targets can't be resolved from configuration.
+- `findImportTargets` in `internal/terraform/context_plan.go` iterates the slice.
+
+**Tests:**
+- Added `TestContextApply_import_multipleInstancesOfForEach` in `internal/terraform/context_apply_import_test.go`. It uses three import blocks in non-sorted order against one `for_each` resource and checks all three are planned and imported. It fails without the fix (1 planned import instead of 3) and passes with it.
+- `go test ./internal/refactoring/ ./internal/terraform/` passes, including the existing parent/child duplication test.
+- `go test ./internal/command/` has one failure, `TestInit_providerLockFileReadonly`. It also fails on the unmodified tree, so it predates this change.
+
+**Two things I didn't change:**
+- In `internal/terraform/node_resource_plan.go` (around line 354), every instance gets `n.importTargets[0].Config` as its `importConfig`, not the config matching that instance. That value only feeds HCL config generation, which doesn't support `for_each` yet, so it's latent. It should be fixed before config generation is extended to `for_each`.
+- Dedupe of dynamic-key import blocks across parent and child modules no longer happens. Previously those were collapsed at the resource level. I think that's the right trade-off, since collapsing them drops valid blocks, but it is a behaviour change in an edge case.

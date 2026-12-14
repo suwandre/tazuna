@@ -1,0 +1,13 @@
+I built `sitegen` as a package in `sitegen/` (standard library only). `python3 -m sitegen build example /tmp/ex-out` exits 0 and writes the home page, the post pages, the tag pages, the feed and `static/`. I checked that output by eye and ran one error case; I did not write an automated test suite or try many Markdown edge cases.
+
+- **Example site:** the `ideas` draft gets no page. The `tour` post gets its slug from front matter, and the feed summaries come out as plain text.
+- **Error case:** I broke a copy of the example with a bad template placeholder, an unknown front-matter key, an impossible date and a duplicate slug. It printed one `error: PATH: MESSAGE` line for each problem and exited 1. `OUT` stayed as it was. The duplicate-slug line named the earlier file, as the spec requires.
+
+I made a few choices where the spec is silent:
+- **Several problems in one post:** each problem gets its own error line, so one post can produce more than one line.
+- **Template checks:** all four templates are checked for unknown placeholders and for existence on every build, even if no page would use them.
+- **`OUT` safety:** the build refuses to run, with exit 1, if `OUT` is `SRC` or a folder containing it, because wiping it would delete the site.
+- **Language class:** a code block's language is HTML-escaped inside the `class` attribute.
+- **Usage errors:** wrong command-line arguments print a usage line and exit 2.
+
+The Markdown handling is in `sitegen/markdown.py` and the rest is in `sitegen/build.py`.

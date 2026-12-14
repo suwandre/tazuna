@@ -1,0 +1,26 @@
+Fixed: parentheses around a plain duration literal now survive `Expr.String()`. The `promql` and `promql/parser` tests pass.
+
+**Fix:** a parenthesised single number is now kept as a `*DurationExpr` with `Wrapped: true`. Because the parentheses print, `foo offset (5)` comes back as `foo offset (5)` rather than `foo offset 5s`. Values and evaluation are unchanged. The change is in two places:
+- **`generated_parser.y`:** the `paren_duration_expr` rule now wraps the number. I regenerated `generated_parser.y.go` with `make parser`; goyacc was already installed, so the new download attempt wasn't needed.
+- **`parse.go`:** `applyUnaryOpToDurationExpr` does the same for the parenthesised form handled by the `offset_duration_expr` rule (`offset -(5)`, `offset +(5)`). The "duration out of range" check is kept.
+
+**Output now, for the inputs in the issue:**
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+**Limitations:**
+- The unary `+` is still dropped, so `+(5)` prints as `(5)`. This is the same as the existing `+(5*2)` → `(5 * 2)` behaviour.
+- Nested parentheses collapse to one pair: `((1m))` prints as `(1m)`. `Wrapped` is a single bool, so this already happened for multi-term duration expressions.
+
+**Tests:**
+- **`parse_test.go`:** updated the expected AST for `foo offset +(5)` and `foo offset -(5)`. These are now stored as an offset expression instead of a fixed `OriginalOffset`; the engine resolves them at query time, as it already does for other duration expressions.
+- **`printer_test.go`:** added round-trip cases to `TestExprString`, covering offsets, a range bracket and subquery range/step.
+- **`promqltest/testdata/duration_expression.test`:** added evaluation checks for `offset (4)`, `offset +(4s)`, `offset -(4)` and `[(10s)]`.
+
+Nothing has been committed. If you open a PR, the release note would be `[BUGFIX] PromQL: Preserve parentheses around plain duration literals in duration expressions when printing.`

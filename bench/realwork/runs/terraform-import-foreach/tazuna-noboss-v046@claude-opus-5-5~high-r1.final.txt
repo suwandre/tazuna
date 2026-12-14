@@ -1,0 +1,23 @@
+I fixed it: all `import` blocks for a `for_each` or `count` resource are now honored again. Your reproduction case now plans every instance as an import instead of a create.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) collected import blocks into a map keyed by the resource's config address, which ignores instance keys. So `terraform_data.t["a"]` and `terraform_data.t["b"]` used the same key, and only the first block declared was kept. The code comment assumed two blocks in the same module for the same resource would always be a duplicate error, but that's only true when they target the same instance. Single-instance resources only ever have one block, which is why they weren't affected. This also explains why swapping the block order changed which instance got imported. The later graph-building code already handles several import targets per resource; only this collection step was dropping them.
+
+**Fix:**
+- `FindImportStatements` now returns every import block in a slice.
+- A block in a parent module still overrides child-module blocks for the same resource, as #38352 intended. It now tracks which resources the parent modules have claimed instead of deduplicating everything by resource address.
+- I also copy the module path when building each address. Before, it was built with `append` on `cfg.Path`, which could share memory between addresses once there's more than one per module.
+- `findImportTargets` in `internal/terraform/context_plan.go` now loops over the slice.
+
+**Tests:**
+- `TestFindImportStatements` (new, with a fixture under `internal/refactoring/testdata/import-statements`) checks:
+  - separate blocks per instance for a `for_each` resource in the root module;
+  - separate blocks per instance for a `count` resource in a child module;
+  - a single-instance resource;
+  - a root-module block overriding a child-module block.
+- `TestContext2Plan_importMultipleBlocksSameResource` (new) mirrors your report with both `for_each` and `count`. On the old code it fails with `test_object.a["second"]` and `test_object.b[1]` planned as `Create` (so `count` was affected too). With the fix it passes.
+
+`go vet` is clean. `go test ./internal/refactoring/... ./internal/terraform/... ./internal/backend/local/...` passes. In `./internal/command/...` two tests fail:
+- `TestInit_providerLockFileReadonly` fails the same way on the unmodified code (a provider checksum mismatch).
+- The `e2etest` package timed out after 10 minutes in `TestInitStateStoreUsingUnmanagedProvider`, an `init` test that doesn't involve imports. I didn't rerun it on the unmodified code.
+
+The repo keeps changelog entries in `.changes/v1.17/`, but I didn't add one because each needs an issue number and I don't have this issue's number.

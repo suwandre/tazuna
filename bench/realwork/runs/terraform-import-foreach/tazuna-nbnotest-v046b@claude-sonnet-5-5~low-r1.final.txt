@@ -1,0 +1,15 @@
+Only the first `import` block for each `for_each` resource was honored. All of them are honored now, so both `["a"]` and `["b"]` from your example import.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource (`terraform_data.t`), not by the block. It was written so that an import in a parent module overrides one in a child module. It also dropped any later block in the same module that targeted the same resource. That is what discarded `["b"]` without an error or warning.
+
+**Fix:**
+- `FindImportStatements` in `internal/refactoring/import_statement.go` now returns a slice instead of a map.
+- It skips a block only when a different module already claimed that resource, so parent-over-child still works.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to match.
+
+**Tests:**
+- I added `TestContext2Plan_importMultipleBlocksForEachResource` in `context_plan_import_test.go`, which imports two instances of one `for_each` resource.
+- It fails without the fix and passes with it.
+- The existing `internal/refactoring` and `internal/terraform` suites passed after the fix. I ran them before adding the new test.
+
+I didn't test `count`.

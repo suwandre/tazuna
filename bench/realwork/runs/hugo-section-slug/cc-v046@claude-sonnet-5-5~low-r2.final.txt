@@ -1,0 +1,9 @@
+Section `slug` is now applied to section URLs and to everything under them. My new test passes, but taxonomy and term pages aren't covered, and I haven't run `./check.sh`.
+
+In `hugolib`, the only failures are four tests that download modules from GitHub (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule...`). Network access is blocked here, so they fail with a 403 and my change isn't the cause. `resources/page` and `resources/page/pagemeta` pass.
+
+- **`hugolib/page__paths.go`:** `sectionPathWithSlugs` builds the section path with each section's slug in place of its directory name. Sections without a slug keep their directory name.
+- **`resources/page/page_paths.go`:** the target-path descriptor has a new `SectionPath` field. Section pages and the pages under them use it in place of the original section path.
+- **`hugolib/section_slug_test.go`:** `TestSectionSlug` checks that `help/_index.md` with `slug: ayuda` publishes to `ayuda/`. It also checks that nested bundles with their own slug (`ayuda/como/`) and plain child pages (`ayuda/other/`) move with it, and that `help/` is no longer written.
+
+I didn't test the multilingual example from the issue (`es/ayuda/`). I didn't add anything specific to taxonomy and term pages either. The title mentions them, but I only tested ordinary sections.

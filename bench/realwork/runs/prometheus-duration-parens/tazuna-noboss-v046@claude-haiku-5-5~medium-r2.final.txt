@@ -1,0 +1,29 @@
+Parentheses around a plain duration literal in offset and range positions now survive `Expr.String()`. The parser and duration tests pass, and I haven't committed anything.
+
+**Output after the fix** (with `ExperimentalDurationExpr`):
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset (-5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The `-(5)` output is `(-5)`, not `-(5)`. It re-parses to the same tree, so the round-trip is stable, but it doesn't reproduce the input's exact spelling. Matching the input exactly would need a different representation for the sign.
+
+**How it works:**
+- A parenthesised literal in a duration position is flagged in the parser. Offset, range and subquery step consumers then store it as a wrapped `DurationExpr`, the same shape the existing code uses for `(5m + 1m)`. The numeric fields are still folded as before, so parse-time errors (`foo[(0)]`, out-of-range) are unchanged.
+- `DurationExpr.String()` already prints `Wrapped`, so the printer needed no new logic apart from one ordering fix in the subquery suffix. It now prefers `StepExpr` over the folded `Step`, the same way range and offset already do.
+
+**Changes you should know about:**
+- **Visitor rounding (`promql/durations.go`):** `calculateDuration` truncated to milliseconds, while the parser rounds to nanoseconds. Because the wrapped expression is re-evaluated at query time, `foo offset (1.2345)` would have silently become 1.234s. I switched the visitor to round to nanoseconds. As a side effect, expression-form offsets like `foo offset (1.2345 + 0)` now keep their sub-millisecond part; I added a test for that.
+- **AST shape:** `foo offset (5)` and similar inputs now populate `OriginalOffsetExpr`/`RangeExpr`/`StepExpr`. Two existing `parse_test.go` expectations (`+(5)`, `-(5)`) were updated for this. The web API's AST translation output changes for these inputs too.
+- **Unexported field:** `NumberLiteral` has a new unexported `parenthesised` flag. It is not part of the exported API.
+- **Generated parser:** I edited the action code in `generated_parser.y` and `generated_parser.y.go` by hand. The repo pins goyacc v0.6.0, which isn't available offline; the v0.48 I built produces the same action code, differing only in table sentinel values. Running `make parser` with v0.6.0 should be a no-op for the actions, but CI's generated-parser check is the real confirmation.
+
+**Tests:**
+- `printer_test.go`: the issue's cases plus `+(5)`, `-(5)`, negative, subquery-step and offset-on-range variants.
+- `parse_test.go`: the `foo[(5s)]` AST, and error cases for `foo[(0)]` and `foo offset (1e300)`.
+- `durations_test.go`: sub-millisecond rounding.
+- `go test ./promql/parser/` passes in full. Targeted `promql` and `web/api/v1` duration and translation tests pass. I did not run the full `promql` or `web` packages, or `make lint`.

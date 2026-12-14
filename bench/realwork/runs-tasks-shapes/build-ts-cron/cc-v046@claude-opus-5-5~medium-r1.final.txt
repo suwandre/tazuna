@@ -1,0 +1,17 @@
+I've written the library in `src/cron.ts` and tests in `test/cron.test.ts`. All 11 tests pass with `node --test test/`, and the README example works. There is no `tsc` here, so nothing has been type-checked. The code only uses the TypeScript that Node can run directly, as the spec requires.
+
+**What it does**
+- `parse` returns the arrays the spec asks for. It also adds two extra properties, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which `nextRuns` and `matches` use to apply the "either/both" rule for day of month and day of week. A field counts as unrestricted if its text starts with `*`, exactly as the spec says, so `*,5` is unrestricted too.
+- Every invalid case in the spec throws a `CronError` saying what is wrong, including expressions that can never fire (like `0 0 30 2 *`).
+- `nextRuns` skips ahead by month, day, hour and minute instead of checking every minute. 200 runs of `0 0 29 2 *` take a few milliseconds, and the tests confirm 2100 is skipped as a leap year.
+- Years 0–99 are kept as written; JavaScript's built-in UTC date function would otherwise turn year 50 into 1950.
+
+**Decisions where the spec is silent or unclear**
+- **`7/n` in the day-of-week field is rejected.** The spec says `a/n` means `a-L/n`, and for day of week that gives `7-6`, a range whose start is after its end. Treating it as just Sunday would also be reasonable.
+- **`SAT-SUN` is rejected**, since 6 is after 0. Use `SAT-7` instead.
+- **`matches` throws a `RangeError` for an invalid `Date`**, the same way `nextRuns` does.
+- **Validation order:** the expression is checked before `from` and `count`, so a bad expression gives a `CronError` even when the other arguments are also wrong.
+- **Past the end of the `Date` range** (year 275760), `nextRuns` throws a `RangeError` rather than looping forever.
+- **Only spaces and tabs separate fields.** A newline inside an expression is an error; at the start or end it is trimmed like other whitespace.
+
+The tests include a brute-force check that compares `nextRuns` against `matches` minute by minute, which is why the suite takes about 3 seconds. Nothing is committed yet.

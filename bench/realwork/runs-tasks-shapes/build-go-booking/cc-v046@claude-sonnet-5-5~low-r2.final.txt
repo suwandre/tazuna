@@ -1,0 +1,21 @@
+The booking service is built and passes `go test -race ./...`. The tests cover the main flow and a concurrent double-booking check, but not every rule in the spec.
+
+- **What I tested:** the main flow works: rooms, bookings with offset times converted to UTC, 409s, availability, 405/404, and a delete followed by a restart on the same folder. In the concurrency test, 30 simultaneous requests for the same slot produced exactly one booking.
+- **What I didn't test:** I didn't test the `?date=` filter on the bookings list, the midnight-spanning case, or each individual 400 validation.
+
+Files:
+- `booking/handler.go` has the endpoints, validation and error mapping.
+- `booking/store.go` has the in-memory state, the locking and the persistence.
+- `cmd/rooms/main.go` serves it on `:8080` with `./data`.
+- `booking/booking_test.go` has the tests.
+
+A few behaviours worth knowing, since other services will depend on them:
+
+- **Persistence:** all state, including both id counters, is saved to `state.json` in the data folder. Each write goes to a temp file and is renamed into place. If a write fails, the change is rolled back and the request returns 500.
+- **Concurrency:** a single mutex covers the overlap check and the insert, so two requests can't book overlapping times.
+- **404 and 405 bodies:** the router's built-in 404 and 405 responses are rewritten as JSON with `Content-Type: application/json`.
+- **Ids in paths:** anything that isn't a plain positive integer, such as `abc`, `0` or `01`, gets 404.
+- **Validation order:** for bookings, the room is checked first (404), then the body (400), then capacity (422), then overlap (409).
+- **Fractional seconds:** a time with a nonzero fractional second is rejected with 400, since it isn't on a quarter hour.
+
+I haven't committed anything.

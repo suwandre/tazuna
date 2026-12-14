@@ -1,0 +1,17 @@
+Sections, taxonomy pages and term pages now accept `slug` in front matter, and their URLs and all descendant URLs follow it. The new end-to-end tests pass.
+
+**Approach:** I kept the content tree keyed by the source path and changed only how the target path is built. A new `SlugSectionPath` field on `TargetPathDescriptor` holds the current section's path with each section's slug (or its folder name, when unset) joined in order. It is set only when some section in the chain has a slug, so existing sites produce the same paths. `CreateTargetPaths` uses it for branch pages and for the directory of regular pages.
+
+**Changes:**
+- `resources/page/page_paths.go`: the new field, and its use in the section and page branches. `ExpandedPermalink` still takes precedence.
+- `hugolib/page__paths.go`: `sectionSlugPath` walks `CurrentSection().Ancestors()`, the same walk `:sectionslugs` uses, and sets the field.
+- `hugolib/page_slug_test.go` (new):
+  - `TestSlugSectionMultilingual` covers the issue's example: `help/`, `es/ayuda/`, `es/ayuda/como-frobear/`, and checks that the old `es/help/` paths are not produced.
+  - `TestSlugTaxonomyAndTermMultilingual` covers a taxonomy slug (`es/etiquetas/`) and its term page (`es/etiquetas/go/`).
+
+**Test results:**
+- `resources/page/...` passes, and `gofmt` is clean.
+- `hugolib` passes except four `TestGitInfoFromGitModule*` / `TestModulePrivateRepo` tests. They fail because this sandbox gets HTTP 403 when fetching GitHub modules. They are unrelated to this change, but I did not run them against the base commit to confirm.
+- `./check.sh` ran gofmt and then stopped at installing staticcheck, which needs network access. `go vet` passes on `hugolib` and `resources/page`.
+
+I did not commit anything.

@@ -1,0 +1,19 @@
+I implemented the library in `src/cron.ts`. I ran it only through an ad-hoc script that I haven't saved to the repo, and I wrote no test suite. There's no `tsc` here, so I didn't type-check it.
+
+What the script showed:
+- **Parsing:** every invalid-expression example I tried threw a `CronError`. These were `@reboot`, `1,,2`, `1-`, `*/0`, `1-5/2/3`, `5-3`, `MON` in the month field, `1.5`, `JANUARY`, an empty string, a four-field expression, and the never-fires cases `0 0 30 2 *` and `0 0 31 4,6,9,11 *`.
+- **Expansion:** `5-7` in day of week gave `[0, 5, 6]`, and `*/2` gave `[0, 2, 4, 6]`.
+- **Day matching:** `0 9 13 * 5` fired on the 13th and on Fridays, and `0 0 */2 * 1` fired only on Mondays that fall on an odd day.
+- **Rounding up:** from 10:00:30, `* * * * *` returned 10:01 next.
+- **Leap years:** 200 runs of `0 0 29 2 *` finished in about 1 ms and skipped 2100. From March 2096 the next two runs were in 2104 and 2108.
+
+`nextRuns` jumps over non-matching months and days rather than stepping minute by minute.
+
+Choices where the spec was silent:
+- **`7/2` in day of week:** this is an error, because `a/n` means `a-6/n` and 7 is greater than 6. `5-7/2` is fine.
+- **Day-of-month/day-of-week rule:** "starts with `*`" is read literally, so `*,5` counts as unrestricted.
+- **Never-firing check:** it applies only when day of week starts with `*`, as the spec says.
+- **Date limits:** `nextRuns` throws a `RangeError` if the next run would fall outside the range a `Date` can represent.
+- **Internal state:** the restricted/unrestricted flags are kept in a `WeakMap`, so the `Schedule` object has exactly the five documented arrays and nothing else.
+
+I didn't commit anything.

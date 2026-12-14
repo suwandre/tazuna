@@ -1,0 +1,15 @@
+I've written the 2025 figures to `answers.json` in the memo's format, using the memo's rules. I haven't checked them against any independent source, but the script ran cleanly over all six stations.
+
+Handling that affects the numbers:
+- **ST03 temperatures:** rows stamped before 2025-04-15T09:00Z are in Fahrenheit, as the changelog says, so I converted them to Celsius. `-9999` stayed as missing.
+- **Duplicates:** for repeated timestamps I kept only the first row in the file, and counted the rest across all files. That gives 235 rows dropped.
+- **Precipitation:** the `.jsonl` values are in tenths of a millimetre, so I divided them by 10.
+- **Row order:** I didn't assume rows were in time order. The script groups rows by local day rather than reading them in sequence.
+
+The main results:
+- **Longest heatwave:** ST04, 15 days from 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Complete days:** 355 to 360 per station.
+
+The script that produced the answers is `/tmp/w/a.py`, outside the repo, so it isn't saved with the project.

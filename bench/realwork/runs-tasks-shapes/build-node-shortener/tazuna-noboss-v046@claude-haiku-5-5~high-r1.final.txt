@@ -1,0 +1,23 @@
+Shorty is built to the spec in `server.mjs` and `lib/`, with Node's standard library only. All 72 tests pass (`npm test`), and I checked the server by hand with curl.
+
+**Layout**
+- `server.mjs`: `createServer(options)`, routing, the HTML and JSON handlers, and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `lib/store.mjs`: links live in `dataDir/links.log`, an append-only JSON-lines log. Each change is fsynced before its response is sent, and the log is replayed on start. Delete tokens are stored as SHA-256 hashes.
+- `lib/validate.mjs`: destination URL, alias and strict RFC 3339 expiry checks, including impossible dates.
+- `lib/limiter.mjs`: 10 successful creations per 60 seconds per client IP, with `Retry-After`.
+- `lib/pages.mjs`: HTML pages; every user value is escaped.
+- `test/`: 72 tests covering the spec's rules, plus concurrency, restart and torn-write recovery, and the CLI.
+
+**Verification**
+- The concurrency tests show 100 simultaneous clicks all counted, 20 simultaneous creations giving exactly 10 successes, and 5 simultaneous claims on one alias giving exactly one winner.
+- Restart tests cover links, click counts, delete tokens and retired codes.
+- By hand: the form page, a real 413 on an oversized body, and SIGTERM shutdown all behaved as specified.
+
+**Decisions to review**
+- **HEAD returns 405.** The spec only defines GET, so I followed it literally. Tell me if you want HEAD to behave like GET.
+- **Leap seconds (`23:59:60Z`) are rejected** as invalid expiry timestamps.
+- **A failed log write makes the store read-only until restart.** Otherwise in-memory state could drift from disk.
+- **Every change is its own fsync.** That is simple and correct, but throughput is bounded by disk sync latency. The log also grows by one line per click, with no compaction.
+- **Client identity for the rate limit is the socket address.** The `X-Forwarded-For` header is not trusted.
+
+Changes are uncommitted in the working tree; I haven't committed, since you didn't ask.

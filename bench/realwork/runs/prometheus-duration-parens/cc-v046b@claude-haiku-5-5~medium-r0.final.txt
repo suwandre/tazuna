@@ -1,0 +1,25 @@
+Parentheses around a single duration literal now survive `Expr.String()` round-trips, including `foo offset (5)`, `foo offset -(5)`, and `foo[(5s)]`. The changes are uncommitted.
+
+**Cause:** `( N )` in a duration position returned a bare `*NumberLiteral`, and the offset and range rules then flattened it to a `time.Duration`. The printer had no node left to print parentheses from. `*DurationExpr` survived only because it carries a `Wrapped` field.
+
+**Fix** (`promql/parser/`):
+- `ast.go`: `NumberLiteral` gets a `Wrapped` flag.
+- `generated_parser.y` / `.y.go`: the paren rules set `Wrapped` on a literal. The offset, range, and subquery actions call a new `splitDurationNode` helper, which routes wrapped literals through the existing `OriginalOffsetExpr`/`RangeExpr`/`StepExpr` fields. Parse-time validation such as `foo[(0)]` is unchanged.
+- `parse.go`: the helper and a wrapper builder; the unary path carries `Wrapped` through.
+- `printer.go`: prints the sign outside the parens, as in `-(5s)`.
+
+**Choices to review:**
+- `+(5)` prints as `foo offset (5)`. The unary `+` is dropped, matching `+5` and `+(5m + 1m)` today.
+- I updated the existing expectations for `foo offset +(5)` and `foo offset -(5)`, which pinned the lossy AST. They now expect the wrapped `*DurationExpr` form. This changes the AST for those inputs, so `web/api/v1` translate output for them changes too.
+- I did not regenerate with goyacc. The installed version produces different parse tables from the committed file, so I hand-mirrored the action code. The generated actions now match the `.y` source exactly.
+
+**Verification:**
+- All issue cases print with parentheses and re-parse to the same string.
+- Offset, range, and step values resolve correctly through the duration visitor.
+- `go test` passes for `promql/parser`, `promql`, `promql/promqltest`, and `web/api/v1`. `promtool` passed before the final test-file edits.
+- Added cases to `TestExprString` and the parse expectations.
+- `golangci-lint` on `promql/parser` reported no findings.
+
+**Not changed:** after evaluation, a subquery step prints its resolved value (`[(5s):1s]`) rather than the original form. That asymmetry already exists for `step()`, and it doesn't affect parse-time round-trips.
+
+I haven't committed or opened a PR. When you do, AGENTS.md needs a signed-off commit (`git commit -s`) and a `release-notes` block, which would be `[BUGFIX]` here.

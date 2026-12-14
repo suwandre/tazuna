@@ -1,0 +1,25 @@
+The QC for run 42 is in `answers.json`. Only S03 fails the acceptance threshold: 70.44% of its reads pass, below the 85% cutoff. The other six samples are fine, and 87.88% of the run's reads pass overall.
+
+I followed the run notes as well as the protocol:
+- **S03/S04 barcode swap:** S03's reads are taken from the `TTAGGCAT` file and S04's from `TGACCAGT`, as the 2026-12-02 correction says.
+- **S08 withdrawn:** it is left out of every answer, total, condition and list.
+- **S05:** its reads from lanes 1 and 2 are combined.
+
+Before running the protocol I checked the FASTQ files. All are four-line records of 76 bases, with no stray characters, no repeated read IDs, and the barcode in each read header matching its file name.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| **S03** | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Most frequent 6-mer:** GTCCAT in control, CTTGAC in treated.
+- **S07:** despite its adapter-dimer peak, it passes at 86.80%, which is close to the 85% cutoff.
+
+The analysis script is at `/tmp/qc42/qc.py` if the core wants to rerun it (`python3 -I /tmp/qc42/qc.py .`). Nothing has been committed.

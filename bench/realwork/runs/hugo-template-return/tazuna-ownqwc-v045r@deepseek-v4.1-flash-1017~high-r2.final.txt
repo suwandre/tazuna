@@ -1,0 +1,8 @@
+Implemented early `return` for all templates.
+
+- Added `texttemplate.ReturnErr` sentinel; `evalCall` traps it, `errRecover` treats it as a clean early exit, and partials capture its optional value via a context holder.
+- Removed the old partial return-template rewriting, `contextWrapper`, and return-node collection complexity.
+- Moved the `return` alias registration to the `templates` namespace and updated docs.
+- Added integration coverage for conditional/multiple returns, no-value returns, nested partials, and `try`.
+
+Verification: `go test ./tpl/templates/...` passes; `./tpl/partials/...` passed in the combined run. `./tpl/tplimpl/...` only failed on the unrelated network-dependent `TestVimeoShortcode` remote-data hash.

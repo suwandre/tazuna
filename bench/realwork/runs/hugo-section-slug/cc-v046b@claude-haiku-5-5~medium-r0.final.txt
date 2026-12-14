@@ -1,0 +1,21 @@
+Section, taxonomy, and term pages now honour `slug`. A slug on a section replaces its path segment for the section and all its descendants, as in your `help/` → `es/ayuda/` example. Nothing is committed.
+
+Results for your example layout:
+- `help/` and `help/how-to-frob/` are unchanged for `en`.
+- `es/ayuda/` and `es/ayuda/como-frobear/` are produced for `es`.
+
+Taxonomy and term slugs work the same way (`/es/etiquetas/bar/`).
+
+**What changed**
+- `hugolib/page__paths.go`: a new `withSectionSlugs` helper walks the path prefixes in the content tree. Each branch node (section, taxonomy, or term) with a slug replaces its own path element. The result is re-parsed with the shared path parser. `createTargetPathDescriptor` now uses it for both the page path and the section path.
+- The content tree and logical paths are untouched, so lookups, `.Section`, `Parent`, and so on still use the original names. Only output URLs change.
+- `hugolib/section_slug_test.go`: two end-to-end tests. One covers the multilingual section, taxonomy, and term case. The other covers `disablePathToLower` with mixed-case names, a dotted slug, and a space in a slug (sanitised to `Sub-Two`, as page slugs are).
+- Docs: `content-management/front-matter.md` and `content-management/urls.md` no longer say `slug` is inapplicable to sections, taxonomies, and terms.
+
+**Testing**
+- The new tests failed before the change and pass after it. `gofmt` and `go vet` are clean.
+- `go test ./...` has 10 failing tests, all network or module-download failures (GitHub returns 403 in this sandbox). I ran the same failing set against the original code and it fails there too.
+
+**Choices I made**
+- A slug on a page or section containing `/` creates nested directories. Page slugs already behave this way, so I left it alone.
+- I did not run `./check.sh`, which I believe includes linting I haven't run.

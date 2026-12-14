@@ -1,0 +1,17 @@
+The booking service is built as SPEC.md describes. `go vet` is clean and `go test -race -count=3 ./...` passes. I also started the real server, created a room and checked availability, the 405 and the saved data file.
+
+**What's there**
+- **`booking/handler.go`:** `NewHandler`, routing, validation and the JSON responses. I routed by hand instead of using `http.ServeMux` so that 404 and 405 also return the JSON error body.
+- **`booking/store.go`:** all state sits behind one mutex, and the capacity check, overlap check and insert happen under that lock, so concurrent requests can't book overlapping times.
+- **Persistence:** each change rewrites `state.json` in `dataDir` through a temp file and rename, so a crash can't leave half a file. The id counters are stored separately, so ids aren't reused after a delete, even across restarts. If the save fails, the change is undone and the request returns 500. A corrupt `state.json` makes `NewHandler` return an error.
+- **`cmd/rooms/main.go`:** serves on `:8080` with `./data`.
+- **`.gitignore`:** ignores `data/`.
+- **`booking/handler_test.go`:** covers every rule and the check order. It also covers UTC normalisation, quarter-hour checks after offset conversion, midnight overlap, availability merging, restart persistence, the routing errors, and 50 concurrent identical bookings (exactly one succeeds).
+
+**Where the spec was silent, I chose:**
+- Ids must be plain positive integers. `/rooms/abc`, `/rooms/07` and `/rooms/0` return 404.
+- Empty path segments like `/rooms/` return 404.
+- A wrong method on a known path returns 405 with an `Allow` header.
+- The 204 from DELETE has no `Content-Type`, since it has no body.
+- Wrong JSON types, such as `"capacity": "3"` or `2.5`, trailing data after the JSON, or a body over 1 MB, all return 400.
+- On the list and availability endpoints a missing room (404) is reported before a bad `date` (400).

@@ -1,0 +1,27 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. Every case from the issue round-trips, and the `promql` and `promql/parser` tests pass.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The leading `+` is still dropped, matching how `foo offset +(5m + 1m)` already prints. Range and step brackets in subqueries (`foo[(5m):(1m)]`) are fixed too.
+
+**How it works:** a number literal has no `Wrapped` field, so the parser now wraps a parenthesised literal in a duration expression marked `Wrapped`. That expression just returns the literal's value. Neither the printer nor the duration evaluator needed changes.
+
+**One behaviour change:** these inputs now end up as an offset or range *expression* that the engine works out at query time, instead of a fixed offset or range set by the parser. The two existing AST expectations for `foo offset ±(5)` were updated to match.
+
+**Parse-time errors are unchanged.** A new helper (`constDurationValue`) looks through parentheses and `+`/`-` to find a literal. So `foo[(0m)]`, `foo[-(5s)]` and division or modulo by `(0)` still fail with the same messages as before. I checked this against the original code.
+
+**Changes:**
+- `promql/parser/parse.go` and `generated_parser.y`: the wrapping and the helper; `generated_parser.y.go` regenerated.
+- `printer_test.go`: round-trip cases for the inputs above.
+- `parse_test.go`: the updated AST expectations, plus four parse-error cases.
+- `promqltest/testdata/duration_expression.test`: query results for `offset (4)`, `+(4)`, `-(4)`, `-(4s)` and `[(30m)]`.
+
+**Regenerating the parser:** the pinned goyacc v0.6.0 couldn't be downloaded (module lookup is disabled here), so I built goyacc from the v0.48.0 source in the module cache. Its output differs only in one marker value (`-32768` instead of `-1000`), which I changed back. Regenerating the original grammar this way gave a byte-identical file, but `make check-generated-parser` with the pinned version is worth running.
+
+Nothing is committed yet. If you want a PR, a title like `promql/parser: preserve parentheses around duration literals` with a `[BUGFIX]` release note would fit the repo conventions.

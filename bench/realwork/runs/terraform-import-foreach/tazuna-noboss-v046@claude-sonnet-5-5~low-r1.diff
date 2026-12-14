@@ -1,0 +1,108 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..38afd9b 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -21,12 +21,12 @@ type ImportStatement struct {
+ //
+ // An "import" block in a parent module overrides an import block in a child
+ // module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
++func FindImportStatements(rootCfg *configs.Config) []ImportStatement {
++	imports := findImportStatements(rootCfg, nil)
+ 	return imports
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into []ImportStatement) []ImportStatement {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,19 +36,21 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
+-		// The import block in the parent module overrides the block in the
+-		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
++		// If an import statement for this ConfigResource came from a
++		// different (parent) module, it overrides this one. Multiple blocks
++		// in the same module are fine: they target different instances.
++		overridden := false
++		for _, existing := range into {
++			if existing.AbsToResource.Equal(toAddr) && !existing.ContainingModule.Equal(cfg.Path) {
++				overridden = true
++				break
+ 			}
+ 		}
++		if overridden {
++			continue
++		}
+ 
+-		into.Put(toAddr, ImportStatement{
++		into = append(into, ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..b4b7aa7
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,18 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring_test
++
++import (
++	"testing"
++
++	"github.com/hashicorp/terraform/internal/refactoring"
++)
++
++func TestFindImportStatements_forEachInstances(t *testing.T) {
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/import-foreach")
++	got := refactoring.FindImportStatements(rootCfg)
++	if len(got) != 2 {
++		t.Fatalf("got %d import statements, want 2", len(got))
++	}
++}
+diff --git a/internal/refactoring/testdata/import-foreach/main.tf b/internal/refactoring/testdata/import-foreach/main.tf
+new file mode 100644
+index 0000000..54072eb
+--- /dev/null
++++ b/internal/refactoring/testdata/import-foreach/main.tf
+@@ -0,0 +1,13 @@
++resource "terraform_data" "t" {
++  for_each = { a = 1, b = 2 }
++}
++
++import {
++  to = terraform_data.t["a"]
++  id = "aaa"
++}
++
++import {
++  to = terraform_data.t["b"]
++  id = "bbb"
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..b77dad9 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -750,7 +750,7 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+ 	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
++	for _, ic := range importStatements {
+ 		importTargets = append(importTargets, &ImportTarget{
+ 			Config:              ic.Import,
+ 			RelModule:           ic.ContainingModule,

@@ -1,0 +1,17 @@
+Fixed: with several `import` blocks for the same `for_each` resource, only the first one was used. The other blocks were dropped without any error.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by resource address (`ConfigResource`), so it held one import block per resource. A second block for another instance of that resource hit the "already claimed" branch and was discarded.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of all import blocks. The existing rule still applies: a parent module's block for a resource overrides a child module's block for that same resource. Blocks within the owning module are all kept.
+- `internal/terraform/context_plan.go`: iterates the slice instead of `.Values()`.
+- `internal/terraform/node_resource_plan.go`: each planned instance now takes its `importConfig` from the block that produced its ID. Before, it always used `importTargets[0]`, which matters for `ProviderConfigRef` in generated config. The known-import map value now carries the config alongside the ID (new `knownImport` type).
+- `internal/terraform/context_import_test.go`: new `TestContextImport_forEachMultipleImportBlocks`. It plans two `for_each` import blocks (`["a"]`→`aaa`, `["b"]`→`bbb`) and asserts both are planned as imports with their own IDs. It failed before the fix (`["b"]` missing) and passes now.
+
+**Verification:**
+- `go test ./internal/terraform/` passes, including all import tests and the new test.
+- `go test ./internal/refactoring/` passes.
+- `go test ./internal/command/` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum mismatch during `init`. It doesn't touch import code, but I didn't confirm it fails on the base commit.
+- `gofmt` is clean.
+
+I didn't add a dedicated unit test for the parent/child override rule in `refactoring`; it's covered only by the existing nested-module tests.

@@ -1,0 +1,28 @@
+I've written `answers.json` in the project root, in the memo's format.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.40,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+**How I counted**
+- **Currency:** each entry was converted at the average rate for its own month.
+- **DE01 duplicates:** 72 lines in the German export repeat an entry id. Each repeat was an identical line, so I kept one copy of each.
+- **Reversals:** 420 entries reverse another entry, and every reversed entry is in the same file. I excluded both sides of each pair, so 840 entries in total. That is also the figure for `reversal_entries_excluded`.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 were removed from the consolidated figures. Their net revenue is the `intercompany_revenue_eliminated_usd` figure.
+- **Scope:** FY2025 is 1 Jan to 31 Dec 2025 by entry date. Accounts marked `other` are excluded.
+
+**Judgement calls to check**
+- **Top customers:** I ranked external counterparties by revenue net of contra-revenue. C-5283 leads at about $2.36M, then C-6732 at about $1.92M and C-1478 at about $1.71M. C-8630 is fourth at about $1.16M, so the third place is not close.
+- **Growth:** Q3 and Q4 are both on the external-only basis, with contra-revenue netted. Q3 is about $8.19M and Q4 about $8.66M.
+
+I did not check the figures against any independent source. The script that produced them is in `/tmp/fy25/calc.py`, outside the project folder, if the auditors want to rerun it.

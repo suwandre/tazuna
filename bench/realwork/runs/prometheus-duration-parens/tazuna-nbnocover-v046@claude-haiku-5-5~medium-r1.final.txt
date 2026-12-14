@@ -1,0 +1,25 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset, range and subquery positions. All the issue's cases round-trip, and the parser and `promql` duration tests pass. Changes are uncommitted; I didn't commit or open a PR since you didn't ask.
+
+**Root cause:** `paren_duration_expr` only recorded `Wrapped` on `*DurationExpr`. Offsets, ranges and subquery operands that are a bare `*NumberLiteral` are also collapsed into `time.Duration` (`OriginalOffset`, `Range`, `Step`), so there was nowhere to keep the parens.
+
+**Fix:**
+- **`ast.go`**: added `Wrapped bool` to `NumberLiteral`, mirroring `DurationExpr.Wrapped`.
+- **`printer.go`**: `NumberLiteral.String()` wraps its output in parens when `Wrapped` is set.
+- **`generated_parser.y`** and regenerated **`generated_parser.y.go`**: `paren_duration_expr` sets `Wrapped` on number literals. Offset, range and subquery actions wrap a parenthesised literal as a unary `+` `DurationExpr`, so the parens are kept.
+- **`parse.go`**: the unary-op helper keeps `Wrapped` on number literals, and a new `parenthesisedNumberAsExpr` helper does the wrapping.
+
+Parse-time validation (`> 0`, division by zero) still sees the bare literal, so errors don't move to evaluation time.
+
+**Choices to check:**
+- `foo offset -(5)` prints as `foo offset (-5)`, not `-(5)`. The sign is folded into the literal's value, and I kept that rather than changing the AST for negation. `-(5m + 1m)` still prints as `-(5m + 1m)`.
+- `foo offset +(5)` and `-(5)` now produce a `DurationExpr` instead of a plain `OriginalOffset`. I updated the two existing expectations in `parse_test.go` to match. Evaluated offsets are unchanged.
+- I also covered the subquery step (`foo[5m:(1m)]`), which the issue didn't list.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for all the issue's inputs plus subquery forms. I confirmed these fail before the fix.
+- `parse_test.go`: updated the two expectations above.
+- `durations_test.go`: new table-driven `TestDurationVisitorParenthesisedLiterals` checking that evaluated offsets, ranges and steps are unchanged.
+
+`go test ./promql/parser/`, the duration tests in `./promql/`, and `TestTranslate` in `./web/api/v1/` all pass. `golangci-lint` reports nothing in the files I touched. Its four findings are in files I didn't change.
+
+The parser was regenerated with the repo's pinned goyacc. Only the header path differs from the committed file, so the diff is limited to the grammar change.

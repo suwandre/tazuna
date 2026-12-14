@@ -1,0 +1,22 @@
+Wrote `answers.json`.
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80 (refund)** |
+
+Key treatments: used the corrected Westbrook statement and excluded the superseded one and the 2024 Kettle statement; capped Ada’s pension contributions at 10,000; applied FK FIFO across all years and ignored cancelled trades; counted the January 2026 rent paid early in 2025 but excluded the January 2025 rent received in 2024; excluded Max and Lina from childcare; applied the 2024 capital-loss carryforward against the post-netting long-term gain.
+
+Verification: independently recomputed every figure from the source files with `Decimal`, then validated `answers.json`’s schema and arithmetic identities (total income, taxable income, balance due) with zero residual.

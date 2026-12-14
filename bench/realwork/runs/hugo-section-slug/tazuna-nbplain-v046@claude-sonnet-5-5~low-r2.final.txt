@@ -1,0 +1,9 @@
+Sections, taxonomies and terms now honor `slug` in front matter. Descendant pages pick up the slugged path too. Your example produces `es/ayuda/` and `es/ayuda/como-frobear/`, and the English paths stay `help/` and `help/how-to-frob/`.
+
+The new tests pass. The full `hugolib` run has four failures: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. Those fail because they fetch modules from GitHub, and the sandbox returns a 403 on the network connection. I didn't run them on a clean checkout, so I can't say they fail the same way without my change. I didn't run `./check.sh`.
+
+The change is a new helper, `sectionSlugsPath`, in `hugolib/page__paths.go`. It builds the path from each ancestor section's slug, falling back to the directory name, and keeps any directories between the section and the page.
+
+It only applies when neither `url` nor a `[permalinks]` pattern is set for the page, so those still win. Permalink patterns can already use `:sectionslug`.
+
+The tests are in `hugolib/section_slug_test.go`. They cover your multilingual example, nested sections, and a taxonomy plus term with slugs.

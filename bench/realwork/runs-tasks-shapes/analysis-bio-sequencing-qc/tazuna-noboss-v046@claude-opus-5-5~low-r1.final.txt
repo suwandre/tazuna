@@ -1,0 +1,18 @@
+I've written the QC figures for run 42 to `answers.json`, in the README's format. They cover samples S01–S07, computed by the README's protocol and the corrections in `run_notes.md`.
+
+**One sample fails:** S03 is the only failing sample. Only 70.44% of its reads pass, below the 85% threshold. All other samples pass between 86.8% and 92.47% of their reads and have at least 2,358 passing reads.
+
+**Run totals:**
+- **Reads:** 23,050 in, 20,256 passing (87.88%).
+- **Discarded:** 1,862 too short, 298 with too many N's, 634 with low quality.
+- **Adapter trimming:** 3,899 reads were shortened by the adapter step.
+- **Most frequent 6-mer:** GTCCAT in control, CTTGAC in treated.
+
+**How the run notes were applied:**
+- **S03/S04 barcode swap:** the `TTAGGCAT` files are counted as S03 and the `TGACCAGT` files as S04. Both are control samples, so only the sample keys change.
+- **S08 withdrawn:** its reads (`GATCAGTC`) are left out of every answer and every total.
+- **S05:** its reads from both lanes are combined.
+
+**Checks:** every file's records were checked for the four-line structure, and every read has as many quality characters as bases. The bases contain only A, C, G, T and N. I didn't check the numbers independently (for example, with a second tool).
+
+The script is `/tmp/qc/qc.py`, outside the repo. You can re-run it with `python3 -I /tmp/qc/qc.py .`.

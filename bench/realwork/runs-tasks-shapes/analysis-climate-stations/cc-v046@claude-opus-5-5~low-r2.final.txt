@@ -1,0 +1,23 @@
+I've written `answers.json` in the format the memo gives. I ran the script once and checked the figures only by eye for plausibility; there was no independent second calculation.
+
+| Station | Complete days | Annual mean (°C) | Frost days | Heatwaves | Precip (mm) | Missing hours |
+|---|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 95 | 0 | 484.7 | 208 |
+| ST02 | 359 | 14.10 | 69 | 4 | 145.7 | 164 |
+| ST03 | 355 | 4.42 | 183 | 1 | 275.5 | 215 |
+| ST04 | 358 | 22.44 | 0 | 8 | 540.2 | 204 |
+| ST05 | 360 | −0.02 | 246 | 0 | 508.4 | 189 |
+| ST06 | 359 | 17.16 | 3 | 3 | 308.7 | 154 |
+
+- **Longest heatwave:** ST04, 15 days starting 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicate rows dropped:** 235 across all files.
+- The diurnal ranges and warmest months are in the file. ST06's warmest month is January, which fits a station at UTC+10, probably in the southern hemisphere.
+
+How I applied the rules where there was a choice:
+- **ST03 Fahrenheit:** following the changelog, I converted ST03's temperatures stamped before 2025-04-15T09:00Z from °F to °C. Its frost-day count is high, but that's consistent with its very cold winter low.
+- **Duplicates:** I removed them before limiting to local 2025, as the memo says to count across whole files. That means the 235 includes duplicates stamped outside 2025.
+- **Rows out of order:** ST05's late-uploaded hours at the end of the file are handled, because I place rows by timestamp, not by their position in the file.
+
+The script is at `/tmp/cs/a.py` if the desk wants to rerun it.

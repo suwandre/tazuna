@@ -1,0 +1,24 @@
+I've built Shorty to the spec using only Node's standard library. My 15 tests all pass (`npm test`), and I also ran the real server from the command line and checked it with curl. Nothing is committed yet.
+
+**Where things are**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })`, the routing and the command line (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `lib/store.mjs`: link storage. Each change is written to a log file in the data folder (`links.jsonl`) and flushed to disk before the response goes out. When many requests arrive at once, their changes are saved together in a single write, so simultaneous clicks are all counted. The log is rewritten into a compact copy on startup and again as it grows. A restart keeps everything: links, click counts, delete tokens and deleted codes.
+- `lib/validate.mjs`: checks for URLs, aliases and expiry timestamps, plus code and token generation using `node:crypto`.
+- `lib/html.mjs`: the pages. Anything that came from a user is HTML-escaped.
+- `test/server.test.mjs`: tests covering the spec.
+
+**What I checked beyond the unit tests**
+- 200 simultaneous clicks on one link counted 200, and a second server on the same folder read the same number.
+- After 12,000 clicks the log was compacted correctly and nothing was lost.
+- Uploads of 5 MB get a 413 straight away, both with and without a declared length.
+- If a crash cuts off the last line of the log, that line is ignored on startup.
+
+**Decisions the spec didn't settle**
+- **Concurrent creations:** the rate limit is checked again just before a link is saved. Otherwise, requests arriving together could create more than 10 links in a minute. A test confirms that 20 simultaneous requests give exactly 10 links and 10 refusals.
+- **Generated codes** can never be a reserved word. `shorten` and `Shorten` are 7 letters, so a random code could otherwise land on one.
+- **Delete tokens** are stored only as a SHA-256 hash and compared in constant time, so the data folder never holds the token itself.
+- **Redirect URLs with control characters:** besides non-ASCII characters, I also percent-encode control characters in the `Location` header. `new URL` accepts URLs containing a tab, for example, and Node would otherwise crash when sending that header.
+- **Paths that can't be a code** (e.g. `/favicon.ico`, `/stats`, `/a`) get a 404 for every method, not a 405. Paths shaped like a code, such as `POST /abcdefg`, get a 405 with `Allow: GET`.
+- **`HEAD` is not supported**, so `Allow` headers list only the methods in the spec.
+- **Client IP** comes from the connection itself; `X-Forwarded-For` is ignored because anyone can fake it. If this runs behind a reverse proxy, every client will look like the proxy and share one limit of 10 links a minute. Tell me if that's your setup and I'll change it.
+- **Leap seconds:** an expiry like `23:59:60` is accepted, as RFC 3339 allows, and rolls over to the next minute.

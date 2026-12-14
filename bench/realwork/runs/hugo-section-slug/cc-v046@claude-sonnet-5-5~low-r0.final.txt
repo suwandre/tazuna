@@ -1,0 +1,11 @@
+`slug` in a section's front matter now changes the URL of that section and everything under it. Your example produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test `TestSectionSlug` in `hugolib/page_test.go` covers your example plus a nested section and page below `ayuda`, and it passes. `./resources/page/...` passes. In `./hugolib`, four tests fail with or without my change: `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests. They look like they need a private Git repo or network access, but I didn't look at why they fail.
+
+**How it works:** the section directory is rebuilt from each ancestor's slug (or its directory name if it has none) and passed to path creation through a new `Dir` field on `TargetPathDescriptor`. It lives in `resources/page/page_paths.go` and `hugolib/page__paths.go`. If no section in the chain has a slug, nothing changes.
+
+**Not covered:**
+- **Taxonomy and term pages:** I wrote the chain walk generically, but I didn't test them. Slugs on those pages are unverified.
+- **`url` and permalinks:** an explicit `url` or a configured permalink pattern still takes precedence over the section slug.
+
+I haven't run `./check.sh`.

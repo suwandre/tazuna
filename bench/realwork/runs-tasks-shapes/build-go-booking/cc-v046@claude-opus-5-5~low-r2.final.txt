@@ -1,0 +1,21 @@
+The booking service is built and committed on `master`. It follows SPEC.md and uses only the standard library. Tests pass, including a run with Go's race detector.
+
+- **Code:** `booking/booking.go` provides `NewHandler(dataDir)`. `cmd/rooms/main.go` serves it on `:8080` with `./data` as the data folder.
+- **Saving:** all data, including both id counters, is kept in `dataDir/state.json`. Each change is written to a temporary file and then renamed over the old one, so a crash mid-write can't corrupt it. If the save fails, the request gets a 500 and nothing changes in memory.
+- **Concurrency:** one lock covers the room check, validation, the overlap check and the save, so two requests can't book overlapping times. A test fires 50 identical bookings at once and exactly one succeeds.
+- **Tests** (`booking/booking_test.go`) cover:
+  - every status code and the order the rules are checked in
+  - times sent with an offset coming back in UTC with `Z`
+  - back-to-back bookings not counting as overlapping
+  - bookings over midnight appearing under both days
+  - merged availability intervals
+  - ids not being reused after a delete or a restart
+  - the JSON content type on every response
+
+The spec didn't cover these cases, so I chose the behaviour:
+- **Bad ids:** an id that isn't a positive number (e.g. `/rooms/abc`) gets 404.
+- **Room checked first:** in the list and availability endpoints, an unknown room gives 404 before the date is checked.
+- **404 and 405 bodies:** both return a JSON error body, not just "any body".
+- **Trailing slash:** `/rooms/` is treated the same as `/rooms`.
+- **Request bodies:** limited to 1 MB, and anything after the JSON object makes it invalid (400).
+- **Same start time:** bookings that start at the same moment are listed in id order.

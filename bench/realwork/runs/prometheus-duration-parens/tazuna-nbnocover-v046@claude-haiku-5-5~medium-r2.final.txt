@@ -1,0 +1,26 @@
+Parentheses around a plain duration literal now survive `Expr.String()` round-trips in duration positions (offset and range brackets). The parser and printer tests pass, along with the targeted `promql` duration tests.
+
+**Cause:** the grammar's `paren_duration_expr` rule only recorded the parens on a `*DurationExpr`. For a bare `*NumberLiteral` it returned the literal unchanged, so the parens were lost before the printer ran.
+
+**Fix:**
+- `promql/parser/parse.go`: a new `wrapDurationLiteral` helper wraps a parenthesised literal in a `*DurationExpr` (`Op: ADD`, `Wrapped: true`). `applyUnaryOpToDurationExpr` does the same for the `-(5)` form, giving `-(5)` rather than `(-5)`. A small `plainDurationValue` helper keeps the existing "duration must be greater than 0" check for `foo[(0)]`.
+- `promql/parser/generated_parser.y` and `generated_parser.y.go`: the paren and non-positive rules use those helpers. I regenerated the `.go` file with the repo's goyacc, and the diff contains only these changes.
+
+**Results for the issue's cases:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**Tests:**
+- `printer_test.go` (`TestExprString`): added round-trip cases for the issue's inputs, plus `foo[(5s):(1s)]`, `foo offset (5) + 1`, and `foo[(5s + 1s)]`.
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations encoded the old AST, so I updated them. Added a `foo[(0)]` case to keep the parse-time error, reported at the literal's position (5–6).
+- A throwaway test confirmed the durations evaluate as before (5s, -5s, 5m, -5m, and a 5s range). I deleted it afterwards.
+
+**Behaviour change to review:** a parenthesised literal in an offset or range is now stored in `OriginalOffsetExpr` / `RangeExpr` instead of `OriginalOffset` / `Range`. Nothing outside the parser reads those expression fields except the duration visitor, which evaluates them to the same values. Code that inspects the parsed AST directly would see the difference.
+
+**Not done:** I haven't committed, branched or opened a PR, and I haven't added a release-notes block or run `make lint`. The changes are uncommitted in the working tree. Say if you want them committed as a fix commit with a `Fixes`-style PR body, following the AGENTS.md conventions.

@@ -1,0 +1,11 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+Changes:
+- Added `Token.isOpenCurlyBrace()` / `isCloseCurlyBrace()` helpers that only match unquoted braces.
+- Updated the `Dispenser` (`NextArg`, `NextBlock`, `ArgErr`) to ignore quoted braces.
+- Updated the parser’s address, directive, import, snippet, and block-token logic to ignore quoted braces for nesting/block detection.
+- Added regression tests covering the reported `:8080 { respond "{" }` config, quoted closing braces, nested blocks, and dispenser behavior.
+
+Validation:
+- `go test ./caddyconfig/...` passes.
+- `go build ./...` succeeds.

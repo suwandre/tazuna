@@ -1,0 +1,12 @@
+`slug` in a section's `_index.md` now changes the URL of that section and of every page under it. Your example gives `es/ayuda/` and `es/ayuda/como-frobear/`, while the English URLs stay `help/` and `help/how-to-frob/`.
+
+My new test passes. The wider `./resources/page/...` and `./hugolib` run has four failures: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They are in module and git-info code that this change doesn't touch, and they look like they need network access. I didn't confirm that, and I didn't run the rest of the repo.
+
+The change is a `SectionSlugs` field on `TargetPathDescriptor` in `resources/page/page_paths.go`. `sectionSlugs` in `hugolib/page__paths.go` fills it with the slugs of the page's ancestor sections, plus the page's own slug if it is a section. The path builder then swaps each matching directory segment for its slug.
+
+The new test is `TestSectionSlug` in `hugolib/section_slug_test.go`. It covers your two-language example, plus an `es` page under the section that has no slug of its own (`es/ayuda/other/`).
+
+- **Not tested:** taxonomy and term pages. The code covers them in principle, because terms and taxonomies are treated as sections here, but I didn't verify it.
+- **`url` and permalinks:** sections that set `url` or use a configured permalink pattern ignore the new slug lookup. Permalink patterns that use `:sectionslug` or `:sectionslugs` already handled slugs.
+
+I didn't run `./check.sh`.

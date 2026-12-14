@@ -1,0 +1,16 @@
+Quoted `{` and `}` no longer count as block delimiters. The example from the issue now adapts to a response body of `{`; before the change it failed with "wrong argument count or unexpected line ending after 'respond'".
+
+**Cause:** the lexer already kept quoted braces as ordinary words, but the parser and dispenser compared only `Text == "{"` or `"}"`, so a quoted `"{"` was treated as a block opener.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. They match only unquoted braces, so quoted and heredoc braces are ignored.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers address parsing, directive and block parsing, snippet/import block tracking, and `NextArg`/`NextBlock`/`ArgErr`.
+- Unquoted braces behave as before, and an unclosed block still errors.
+
+**Tests** (`caddyconfig/caddyfile/parse_test.go`):
+- `TestQuotedBracesAreNotBlockDelimiters` covers `"{"`, `"}"`, both in one directive, backtick-quoted `{`, quoted braces next to a real nested block, and the error cases where the block is never closed.
+- `TestDispenserTreatsQuotedBracesAsArguments` checks that `NextArg` returns quoted braces as arguments.
+
+**Results:** `go test -race -short ./caddyconfig/...`, `go test -short ./caddytest/integration/ -run Caddyfile`, `go build ./...`, and `gofmt` are clean. I did not run `golangci-lint`, since I didn't check whether it is installed here.
+
+I left the changes uncommitted and did not open a PR. The AGENTS.md rules require AI-assisted contributions to be disclosed, and the PR itself is yours to open.

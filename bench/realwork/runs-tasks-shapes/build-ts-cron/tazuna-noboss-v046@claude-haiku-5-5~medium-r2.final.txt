@@ -1,0 +1,27 @@
+All 17 tests pass and the README example runs. I didn't commit anything, since the request didn't ask for it.
+
+## Summary
+
+I implemented the cron library in TypeScript under `src/`, as specified in `SPEC.md`. It has no dependencies and uses only erasable syntax, so Node 26 runs it directly.
+
+**Files**
+- `src/error.ts`: `CronError`, with `name` set to `"CronError"`.
+- `src/fields.ts`: the five field definitions and parsing. It handles lists, `*`, numbers and names, ranges, and steps (`a/n` means `a-L/n`). Day-of-week 7 is folded to 0.
+- `src/cron.ts`: the public API (`parse`, `nextRuns`, `matches`, re-exporting `CronError`), macros, the day-of-month/day-of-week OR/AND rule, and the impossible-expression check.
+- `test/cron.test.ts`: 17 tests using `node:test`. Run them with `npm test`.
+- `package.json`: adds the `test` script.
+
+**How it works**
+- `nextRuns` jumps over months, days, hours and minutes that cannot match, rather than stepping minute by minute. The first search starts at the first whole minute strictly after `from`.
+- A search gives up after 401 years, which covers one full Gregorian cycle. It also stops at the largest representable `Date`, so it throws a `RangeError` rather than looping forever.
+- The impossible-expression check only applies when the day-of-week field starts with `*`, as the spec says.
+
+**Verification**
+- Tests cover parsing, the error cases, OR/AND day matching, boundary times, the 31st in seven months, leap years including 2100, and argument validation.
+- A brute-force minute scan cross-checks `nextRuns` on several expressions.
+- 200 runs of `0 0 29 2 *` take a few milliseconds.
+
+**Decisions the spec leaves open**
+- `7/n` in the day-of-week field is an error, because `a-L/n` requires a ≤ L = 6. `5-7/2` is accepted and gives `[0, 5]`.
+- `matches` throws `RangeError` for an invalid `Date`, the same as `nextRuns`.
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`. The spec allows extra properties, but code that compares a parsed schedule with `deepStrictEqual` will see them.

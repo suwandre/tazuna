@@ -1,0 +1,14 @@
+`--once` is added and works on `k6 run`, `k6 cloud run`, `k6 cloud upload` and `k6 archive`. I haven't run the flag from the CLI, only the unit tests. The new tests and the option/config tests pass. The full `internal/cmd` suite has one failure, `TestStdLogOutputIsSet`, which fails the same way without my changes.
+
+- **Flag:** it is defined with the shared option flags in `internal/cmd/options.go`, and the transform runs in `internal/cmd/test_load.go`.
+- **Timing:** the transform runs after config consolidation, as the issue asks.
+- **Scenarios:**
+  - With no scenarios, you get a `default` shared-iterations scenario with 1 VU and 1 iteration.
+  - With one scenario, it becomes shared-iterations with 1 VU and 1 iteration, keeping `exec`, `env`, `tags` and `options`.
+  - With more than one scenario, it errors with "--once can run a single scenario only".
+  - The top-level `vus`, `iterations`, `duration` and `stages` values are cleared.
+- **Conflicts:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` errors, for example "--once cannot be combined with --iterations". Both errors use the invalid-config exit code.
+- **Not checked:** the conflict check only looks at CLI flags. A script or env var that sets `vus` or `iterations` is silently overridden by `--once`.
+- **Not tested:** the unit tests in `internal/cmd/once_test.go` cover the scenario transform and the flag-conflict check, but nothing runs `k6 run script.js --once` end to end.
+
+The transform and conflict logic are in the new `internal/cmd/once.go`.

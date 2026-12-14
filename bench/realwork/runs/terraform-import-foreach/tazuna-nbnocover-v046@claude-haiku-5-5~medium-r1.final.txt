@@ -1,0 +1,15 @@
+Only the first import block per `for_each` resource was honored because the import blocks were deduplicated by resource address, not by instance. I fixed that, and the regression test now passes.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `ConfigResource`. Every block for `terraform_data.t` (`["a"]`, `["b"]`, …) collided on one key, and the same-module path silently skipped every block after the first. The dedup was meant only for a parent module's block overriding a child module's block for the same resource.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice of statements per resource. Blocks from the same module are all kept. A child module's blocks are still dropped when a parent module already targets that resource, so the override behavior is unchanged.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates over those slices.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksSameForEachResource`. It declares three static import blocks for `test_object.a[...]` and checks that all three are imported with the right IDs.
+
+**Verification:**
+- The new test fails without the fix (only `["a"]` is imported) and passes with it.
+- `go test ./internal/terraform/ ./internal/refactoring/` passes.
+- `go test ./internal/command/` has two failures in `TestInit_providerLockFileReadonly`. They also fail with my changes stashed, so they predate this fix and are unrelated to import handling.
+
+I did not add a unit test for the parent-overrides-child rule. Existing module-import tests in the terraform package still pass, but nothing covers that rule directly.

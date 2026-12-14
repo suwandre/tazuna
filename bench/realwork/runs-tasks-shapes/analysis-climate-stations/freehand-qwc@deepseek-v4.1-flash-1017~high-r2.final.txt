@@ -1,0 +1,6 @@
+`answers.json` is written and validated. It contains all memo fields for ST01–ST06, including:
+
+- 235 duplicate rows dropped across all files
+- Longest heatwave: ST04, starting 2025-08-14, 15 days
+- Coldest night: ST03, 2025-01-20, −21.83 °C
+- Wettest day: ST04, 2025-10-06, 83.5 mm

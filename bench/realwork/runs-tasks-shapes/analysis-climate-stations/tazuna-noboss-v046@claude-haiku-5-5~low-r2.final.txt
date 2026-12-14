@@ -1,0 +1,11 @@
+I wrote the 2025 station summary to `answers.json` in the memo's format. The figures come from a script I ran against the raw files; I did not write a test file for it.
+
+The data needed four corrections before the figures were right:
+- **ST03 units:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius. Missing values stay missing.
+- **ST04 duplicates:** the logger re-sends hours. I kept the first row for each timestamp and dropped the rest, 235 rows across all files.
+- **Precipitation:** the `.jsonl` files store `prcp` in tenths of a millimetre, so I divided by 10.
+- **ST04 missing hours:** its +05:30 offset puts local hours on the half hour, so I counted missing hours as 8,760 minus the distinct valid hours rather than matching against a whole-hour grid.
+
+Headline results: ST04 has the longest heatwave (15 days from 2025-08-14), ST03 has the coldest night (−21.83 °C on 2025-01-20), and ST04 has the wettest day (83.5 mm on 2025-10-06).
+
+Checking the script's output for ST03 and ST04 showed no clear errors, but I have not cross-checked the figures against an independent calculation.

@@ -1,0 +1,19 @@
+`answers.json` is written in the memo's format. `analyze.py` reproduces it deterministically.
+
+## Key rule interpretations (from the changelog and README)
+
+1. **ST03 Fahrenheit→Celsius** — this is the entry that "changes how a file must be read." Rows stamped `2025-04-15T09:00Z` onward are already Celsius; everything earlier is converted via `(F-32)×5/9`. Converted values form a continuous seasonal curve with the post-switch Celsius data, confirming the boundary is right.
+2. **JSONL precipitation** — `prcp` is tenths of a mm, so divided by 10 (CSV `precip_mm` used as-is).
+3. **Duplicates** — first row per timestamp wins, *before* any filtering; 235 rows dropped across all files (all from the JSONL stations, notably ST04, which the changelog says started re-sending hours after its June firmware update).
+4. **Local days** — timestamps shifted by each station's fixed `utc_offset`; only local-2025 rows used. ST04's `+05:30` offset is the subtle one: its local hours fall on `:30` past the UTC hour, which initially broke my `missing_hours` grid. I now enumerate real UTC hours and shift each by the offset, yielding exactly 8,760 slots.
+5. **Complete days** — ≥18 valid temperatures; the heatwave rule correctly treats an incomplete day as a terminator.
+
+## Cross-checks I ran
+
+- **`missing_hours`** reconciles exactly for all six stations as *absent rows + present `-9999` temperatures* in the local-2025 window (e.g. ST04: 134 absent + 70 invalid = 204).
+- **`duplicate_rows_dropped`** independently recomputed as `rows − unique timestamps` = 235.
+- **Longest heatwave** verified day-by-day: ST04, Aug 14–28. Aug 13 is 29.3 °C (below threshold, starting the run) and Aug 29 is 29.7 °C (ending it), so the 15-day run is correct and not clipped.
+
+One judgment call worth flagging: `warmest_month` is computed from complete days only (per rule 3, "every temperature figure" uses complete days), so a month could in principle be ranked on partial coverage — but all months have ample complete days here, so no ambiguity affects the result. ST06's warmest month being `2025-01` reflects its Southern-Hemisphere seasonality (+10:00 offset), not a bug.
+
+Totals: 235 duplicates dropped; longest heatwave ST04 starting 2025-08-14 for 15 days; coldest night ST03 on 2025-01-20 at −21.83 °C; wettest day ST04 on 2025-10-06 with 83.5 mm.

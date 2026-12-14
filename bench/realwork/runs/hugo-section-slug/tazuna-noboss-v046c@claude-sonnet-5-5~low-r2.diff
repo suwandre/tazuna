@@ -1,0 +1,130 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..febd658 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -16,6 +16,7 @@ package hugolib
+ import (
+ 	"net/url"
+ 	"path"
++	"slices"
+ 	"strings"
+ 
+ 	"github.com/gohugoio/hugo/output"
+@@ -187,6 +188,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		}
+ 	}
+ 
++	desc.SectionBase = slugSectionBase(p, desc.Section.Base())
++
+ 	opath, err := d.ResourceSpec.Permalinks.Expand(p)
+ 	if err != nil {
+ 		return desc, err
+@@ -207,3 +210,26 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// slugSectionBase returns base with each segment replaced by the slug of the
++// matching section, if set. Returns "" if nothing changed.
++func slugSectionBase(p *pageState, base string) string {
++	cs := p.CurrentSection()
++	chain := append(cs.Ancestors().Reverse(), cs)
++	chain = slices.DeleteFunc(chain, page.Page.IsHome)
++	segs := strings.Split(strings.Trim(base, "/"), "/")
++	if len(chain) != len(segs) {
++		return ""
++	}
++	changed := false
++	for i, sp := range chain {
++		if slug := sp.Slug(); slug != "" {
++			segs[i] = slug
++			changed = true
++		}
++	}
++	if !changed {
++		return ""
++	}
++	return "/" + strings.Join(segs, "/")
++}
+diff --git a/hugolib/page_test.go b/hugolib/page_test.go
+index 88a6b22..23dc540 100644
+--- a/hugolib/page_test.go
++++ b/hugolib/page_test.go
+@@ -2542,3 +2542,34 @@ isCJKLanguage: true
+ 	b.AssertFileContent("public/p500/index.html", "500|500|1")
+ 	b.AssertFileContent("public/p501/index.html", "501|600|2")
+ }
++
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["taxonomy", "term", "rss", "sitemap"]
++-- content/help/_index.md --
++---
++slug: ayuda
++---
++-- content/help/how-to/index.md --
++---
++slug: como
++---
++-- content/help/other.md --
++-- content/help/sub/_index.md --
++---
++slug: sub2
++---
++-- content/help/sub/p.md --
++-- layouts/all.html --
++{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/ayuda/index.html", true)
++	b.AssertFileExists("public/ayuda/como/index.html", true)
++	b.AssertFileExists("public/ayuda/other/index.html", true)
++	b.AssertFileExists("public/ayuda/sub2/index.html", true)
++	b.AssertFileExists("public/ayuda/sub2/p/index.html", true)
++	b.AssertFileExists("public/help/index.html", false)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..954a87b 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -15,6 +15,7 @@ package page
+ 
+ import (
+ 	"bytes"
++	"cmp"
+ 	"path"
+ 	"path/filepath"
+ 	"strings"
+@@ -45,6 +46,9 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// Section.Base() with section slugs applied, if any.
++	SectionBase string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -166,7 +170,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(cmp.Or(d.SectionBase, d.Section.Base()))
+ 		}
+ 		needsBase = false
+ 	}
+@@ -207,6 +211,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+ 			if dir := d.Path.ContainerDir(); dir != "" {
++				if d.SectionBase != "" {
++					if rest, ok := strings.CutPrefix(dir, d.Section.Base()); ok {
++						dir = d.SectionBase + rest
++					}
++				}
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

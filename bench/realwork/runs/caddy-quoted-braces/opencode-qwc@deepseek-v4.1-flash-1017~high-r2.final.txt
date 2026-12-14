@@ -1,0 +1,12 @@
+Implemented the fix so quoted/backticked brace tokens no longer affect Caddyfile block parsing.
+
+Changes:
+- Added `isBlockOpening` / `isBlockClosing` helpers that require an unquoted `{` or `}`.
+- Updated parser and dispenser block/nesting logic to use them.
+- Quoted braces are now treated as ordinary arguments, including in snippets and imports.
+- Added tests covering `respond "{"`, `respond "}"`, nested blocks, snippets, `NextArg`, and `NextBlock`.
+
+Validation:
+- `go test -race -short ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...`
+- `go vet ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...`
+- Confirmed `caddy adapt` handles the reported Caddyfile correctly.

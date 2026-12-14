@@ -1,0 +1,22 @@
+`return` now works anywhere in a template, not just as the last statement of a partial. The sentinel-error approach worked without touching the Go template fork's `exec.go`.
+
+**How it works**
+- `return` is a namespace function that returns a `tplimpl.ReturnErr{Value}` sentinel. Go's template engine already wraps function errors in an unwrappable `ExecError`, so the error travels up to Hugo.
+- `partials.doInclude` catches the sentinel and uses its value as the partial's result. If no `return` runs, it returns the rendered output as before.
+- `TemplateStore.ExecuteWithContext` (pages, shortcodes) swallows the sentinel, so a bare `{{ return }}` just ends the template early.
+- I removed the old parse-tree rewrite (`returnNode`, the `Set` wrapper, `HasReturn`, `collectReturnNode`).
+
+**Decisions to check**
+- **Legacy syntax kept.** `{{ return add . 42 }}` still works: the transform wraps everything after `return` in a pipe. Without this, existing templates broke.
+- **Nested `{{ template }}` calls.** A `return` inside a `{{ template "x" }}` call exits the whole invoking template, not just `x`. Partials are the only boundary that catches it.
+- **Behaviour change.** A partial that contains a `return` but never reaches it now yields its rendered output. Before, it yielded nil.
+- **Fork note.** Hugo's forked `safeCall` only treats a function's error as an error when it returns two values. So `Return` returns `(any, error)`; an error-only signature gets printed as text.
+
+**Tests**
+- Updated `TestPartialReturnPanicIssue13600`: `delimit` now fails before `return` runs, so the expected message changed.
+- Added `TestReturnEarlyInTemplate`, `TestReturnEarlyInPartial` and `TestReturnErrorInValuePropagates` in `tpl/templates/templates_integration_test.go`.
+- All `tpl/...` tests pass except `TestVimeoShortcode`, which also fails on the clean tree.
+- In `hugolib`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests fail, and they also fail on the clean tree (network/git setup).
+- `./check.sh` could only run its gofmt step. It cannot install `staticcheck` offline, so it stops there.
+
+I haven't changed the user-facing docs for `return`, and I haven't committed anything.

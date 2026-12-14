@@ -1,0 +1,25 @@
+Shorty is built to the spec in SPEC.md: `server.mjs` exports `createServer(options)` and runs from the command line, using only Node's standard library. All 19 tests pass with `npm test`, and I also ran the real server with curl.
+
+**Layout**
+- `server.mjs`: routing, `createServer`, and the CLI (`--port`, `--data`, `--base-url`).
+- `src/store.mjs`: an append-only `links.jsonl` log in the data folder. Each change is fsynced before its response. Writes are serialised, and a restart replays the log.
+- `src/links.mjs`: URL, alias, and RFC 3339 expiry validation, plus code generation.
+- `src/limiter.mjs`: the 10-per-60-seconds creation limit, kept in memory.
+- `src/pages.mjs`: HTML pages, with every user value escaped.
+- `test/shorty.test.mjs`: the test suite, on `node:test`.
+
+**Decisions the spec left open**
+- Delete tokens are stored as SHA-256 hashes, so the log never holds a usable token.
+- Form failures other than 400/409 (429, 413, 415) re-render the form with the error message.
+- An empty `Bearer` token gets 401, not 403.
+- `GET /api` (no trailing slash) returns a JSON 404, because it is in the `/api` namespace.
+- Only `GET` is supported on pages (no `HEAD`), so `HEAD /` returns 405 with `Allow: GET`.
+- The 429 limit is enforced at commit time, so concurrent requests cannot exceed it.
+- Location percent-encodes non-ASCII and control characters. Spaces are left alone.
+- A crash can leave a partial last line. On restart that line is dropped; a corrupt line in the middle makes the server refuse to start.
+
+**Known limits**
+- The log grows with every click and is never compacted.
+- The rate-limit state is lost on restart, which the spec allows.
+
+I also added a `test` script to `package.json` and a short section to the README. Nothing is committed; say if you want a commit.

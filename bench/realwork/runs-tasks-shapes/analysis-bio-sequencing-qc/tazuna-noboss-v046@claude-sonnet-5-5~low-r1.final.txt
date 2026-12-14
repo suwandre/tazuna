@@ -1,0 +1,13 @@
+I've written the QC results to `answers.json` in the README's format. Only S03 fails the acceptance threshold. I haven't checked the figures against an independent calculation. I did check that every FASTQ record has the four-line structure the README describes, and the script would have stopped on a malformed one.
+
+**Sample handling:**
+- I used the run notes' correction for S03 and S04: S03's reads are in `TTAGGCAT` and S04's are in `TGACCAGT`.
+- S08 is left out of every answer, as the notes say.
+- S05's reads come from both lanes (`GCCAATGA_L001` and `_L002`), and the gzip-compressed files were read directly.
+
+**Results:**
+- **S03:** 70.44% of its reads pass, below the 85% line. All other samples are above 85% and have more than 2,000 reads passing. S07, with the adapter dimers, is the next lowest at 86.8%.
+- **Run totals:** 87.88% of reads pass. 3,899 reads were shortened by adapter trimming. Discards were 1,862 `too_short`, 298 `too_many_n` and 634 `low_quality`.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The script is at `/tmp/qc/qc.py`, outside the repo. Run it as `python3 -I /tmp/qc/qc.py fastq answers.json` to regenerate the file.

@@ -1,0 +1,10 @@
+I added `--once` to the shared option flags in `internal/cmd/options.go`, so `k6 run`, `k6 cloud run`, `k6 cloud upload` and `k6 archive` all accept it. The new unit tests pass and `go vet` is clean. I didn't run the CLI end to end or run the wider `internal/cmd` tests, and nothing exercises `--once` through a real command.
+
+- **Where it applies:** the transform lives in `internal/cmd/once.go` and is called from `consolidateDeriveAndValidateConfig` in `test_load.go`. It runs after config consolidation, as the proposal asks.
+- **No scenarios:** it creates a `default` shared-iterations scenario with 1 VU and 1 iteration.
+- **Single scenario:** it keeps `exec`, `env`, `tags` and scenario `options`, and replaces the executor with shared-iterations at 1 VU and 1 iteration.
+- **Multiple scenarios:** it fails with "--once can run a single scenario only".
+- **Combined with shortcut flags:** it fails with "--once cannot be combined with --iterations", and likewise for `--vus`, `--duration` and `--stage`. Only flags passed on the command line are checked, so `vus`, `iterations`, `duration` or `stages` set in the script or a config file are silently cleared.
+- **Errors:** both error cases carry the invalid-config exit code.
+
+The tests in `internal/cmd/once_test.go` cover the no-scenario, single-scenario, multiple-scenario and flag-conflict cases.

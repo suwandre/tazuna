@@ -1,0 +1,16 @@
+Done. `answers.json` now contains the run-42 QC in the README's format, produced by a reproducible script `qc_run42.py`.
+
+**What I did**
+- Applied the run-note corrections: swapped the S03/S04 barcodes (so `TTAGGCAT` files are S03, `TGACCAGT` are S04), excluded withdrawn S08 (`GATCAGTC`) from every answer/total/condition/list, and pooled S05's L001+L002 reads.
+- Implemented the protocol exactly: leftmost full-adapter cut, otherwise longest 5–12 bp terminal adapter-prefix cut (exact matches, N mismatches), then trailing Phred<20 trimming, then the ordered filters (`too_short` <30 bp, `too_many_n` when N×20>length, `low_quality` when mean Phred<25).
+- Computed per-sample and per-condition metrics, including overlaps count for adapter trimming (3,899 reads), first-match filter attribution (1,862 / 298 / 634), GC excluding N, per-sample sequence duplicates, and 6-mer counts skipping N-windows with alphabetical tie-break.
+
+**Key results**
+- 23,050 reads in, 20,256 passing (87.88%).
+- `failing_samples`: `["S03"]` (70.44% passing, driven by adapter-dimer/short reads).
+- `top_kmer`: control `GTCCAT`, treated `CTTGAC`.
+
+**How I verified**
+- Re-implemented the whole pipeline independently (different code, exact `Fraction` arithmetic) and confirmed every field matched.
+- Unit-tested the trimmer on synthetic cases (adapter at start/end, 5–12 bp prefixes, N/mismatch negatives) and classified every real trim event; the categories sum to 3,899.
+- Checked filter ordering with multi-criteria reads (24 short+many-N, 40 many-N+low-Q, 20 short+low-Q all attributed to the earlier filter), confirmed totals reconcile (23,050 − 2,794 = 20,256), and verified no rounding ties exist at the 3rd decimal.

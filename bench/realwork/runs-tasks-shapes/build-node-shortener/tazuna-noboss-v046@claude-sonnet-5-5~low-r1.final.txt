@@ -1,0 +1,20 @@
+I built the shortener in `server.mjs`, using only Node's standard library, and both tests in `test/server.test.mjs` pass. They don't cover every part of the spec. Things I didn't test include the form pages, HTML escaping, concurrent clicks and the rest of the expiry validation.
+
+The tests cover:
+- creating links
+- redirects and click counts
+- stats pages
+- deletion and token checks
+- a server restart
+- the rate limit
+- expiry (410 on an expired link)
+- 413 and 415 responses
+- 405 with an `Allow` header
+
+**Storage:** every change (a new link, a click, a delete) is appended to `links.log` in the data folder before the response goes out. On startup the server replays that file, so links, click counts, delete tokens and used codes carry over. Delete tokens are stored only as hashes, and deleted codes stay reserved.
+
+**Rate limit:** it is per IP address. It does not read `X-Forwarded-For`, so behind a proxy all clients would share one limit.
+
+**Test runner:** if an assertion fails, the test run hangs instead of exiting. That's because the test server isn't closed when the test throws. I ran the tests in the background with a timeout to get around it.
+
+**Running it:** `node server.mjs --port 8080 --data ./data`, with `--base-url URL` optional.

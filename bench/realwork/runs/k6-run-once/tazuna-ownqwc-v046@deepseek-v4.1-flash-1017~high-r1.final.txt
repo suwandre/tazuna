@@ -1,0 +1,8 @@
+Reviewed the diff against the request — all requested behaviors are covered:
+
+- `--once` is registered on the shared execution flag set, so it's available for `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- Config plumbing (`Once` in `Config`, `Apply`, all three CLI config getters) keeps layering consistent.
+- `applyOnceMode` runs after consolidation (in `consolidateDeriveAndValidateConfig`), errors on conflicting shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`) and on >1 scenario, then emits a `shared-iterations` scenario with 1 VU / 1 iteration while preserving `exec`, `env`, `tags`, and scenario `options`, and clearing top-level `vus`/`iterations`/`duration`/`stages`.
+- Tests were added to `config_consolidation_test.go` and run against the `run`, `archive`, and `cloud run` flag sets (including conflict and multi-scenario error cases); `go test ./internal/cmd/ -run TestConfigConsolidation` passes and the package builds.
+
+No further code changes were needed.

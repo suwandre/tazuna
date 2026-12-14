@@ -1,0 +1,18 @@
+I built the shortener in `server.mjs` using only Node's standard library. A new test file, `test/server.test.mjs`, passes all 3 of its tests (run with `npm test`). I also started the server from the command line and created a link with curl, which worked.
+
+**How it works**
+- **Storage:** all links go into one file, `links.json`, in the data folder. Every new link, click and delete rewrites that file before the response goes out. It writes to a temporary file, flushes it to disk and then renames it into place, so a crash mid-write can't leave a half-written file. Because these steps run without pausing, concurrent clicks on the same link are all counted.
+- **Restarts:** the file also keeps a list of every code ever used, so deleted codes are never handed out again after a restart.
+- **Delete tokens:** only a SHA-256 hash of each token is stored, and checks compare them in constant time. The token is shown only in the response that creates the link.
+- **Codes:** generated codes are 7 random characters from `node:crypto`, retried until they don't clash with any code ever used or a reserved word.
+- **Expiry:** I wrote my own parser for `expires_at` because JavaScript's `Date.parse` accepts formats the spec rules out. It rejects dates without a time, times without a zone and dates that don't exist (like February 30), and enforces "later than now, at most 365 days ahead".
+- **Rate limit:** checked first, as the spec orders, and checked again just before a link is saved, so a burst of simultaneous requests can't get past 10 per minute.
+- **Bodies over 8 KiB:** refused with 413, either straight from the `Content-Length` header or while the body is being read.
+
+The spec doesn't settle these points, so I chose:
+- **Redirect `Location`:** non-ASCII characters are percent-encoded, as the spec asks. I also encode control characters, because Node won't send them in a header.
+- **`HEAD` requests:** not supported, so they get 405.
+- **Rate limit by IP:** it uses the address of the direct connection. Behind a reverse proxy, every client would share the proxy's address and therefore one limit.
+- **Bad codes in the path:** a path that isn't valid percent-encoding gets a 404.
+
+**Tests:** they cover the full lifecycle (create, look up, redirect with an encoded `Location`, 20 simultaneous clicks, stats page, restart, delete returning 401/403/204, then 404 everywhere). They also cover alias rules and case-sensitivity, the 400/409/413/415 errors, expiry validation and the 410 page, HTML escaping in the form, 405s with `Allow` headers, JSON 404s under `/api/`, and the rate limit with its `Retry-After` value.

@@ -1,0 +1,14 @@
+Multiple `import` blocks that target different instances of the same resource are now all honored. Before the fix, only the first block per resource was kept.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by `ConfigResource`, which is the resource without its instance key. Every import block for `terraform_data.t` (`["a"]`, `["b"]`, …) collapsed onto one key, and the `continue` branch kept the first one and dropped the rest silently. That matches the report: the surviving block is the first one declared, and the other instances are planned as creates.
+
+**Fix:**
+- `internal/refactoring/import_statement.go`: the map now stores a slice per `ConfigResource`. Blocks from the same module are all kept. A block is still dropped when a parent module already claims the same resource, which preserves the existing parent-overrides-child rule for #38352.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens those slices into individual import targets.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleForEachInstances`. It has two static import blocks for `test_object.a["a"]` and `["b"]` and checks that both instances get the right import ID. It failed before the fix (`["b"]` was planned with no import) and passes now.
+
+**Verification:**
+- `go test ./internal/terraform/ ./internal/refactoring/ ./internal/configs/...` passes, as does `go test ./internal/command/`.
+- I did not run the `terraform_data` snippet from the report through the binary, but the regression test covers the same configuration shape at the plan level.
+
+I left `importConfig: n.importTargets[0].Config` in `concreteResource` unchanged. It only supplies the provider reference for generated config, and all blocks on one resource must share a provider, so it doesn't affect this bug.

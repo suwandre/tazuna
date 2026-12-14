@@ -1,0 +1,23 @@
+Created `answers.json` in the project root.
+
+**Method (per the memo):**
+- Loaded all three ledgers, normalized dates/amounts (`1.234,56` → decimal point, DD.MM.YYYY, MM/DD/YYYY, ISO).
+- Collapsed DE01 to one entry per `Buchungs-ID` (7,812 rows → 7,740 entries; all duplicates verified identical).
+- Excluded both sides of every reversal pair globally, regardless of year (840 entries excluded).
+- Converted each entry at its own month's average rate, then filtered to FY2025 by entry date.
+- Removed all entries whose counterparty is `US01`/`DE01`/`JP01` from consolidated figures.
+
+**Results:**
+| Metric | Value |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing / R&D / G&A | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+**Verification:** Re-ran the consolidation with an independent float-based implementation and got matching figures; reconciled revenue, COGS and opex by subsidiary back to the totals, and checked gross margin/operating income for internal consistency.

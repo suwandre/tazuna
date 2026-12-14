@@ -1,0 +1,9 @@
+Quoted `"{"` and `"}"` no longer count as block braces, so `respond "{"` inside a site block now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I did not run the integration tests, `golangci-lint` or the other quality gates.
+
+- **`dispenser.go`:** a new `isUnquoted` helper checks that a token matches and wasn't quoted. `NextArg`, `NextBlock` and the nesting tracking use it.
+- **`parse.go`:** the parser's brace checks use the same helper. These cover directive and block nesting, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, and the snippet detection in the import code. The `{` check in the block-import mapping now also skips quoted tokens.
+- **`parse_test.go`:** the new `TestParseQuotedBraces` covers a quoted `"{"`, a quoted `"}"`, both together, and a quoted brace inside a nested block.
+
+The test checks that these inputs parse without error and give one block with one segment. It doesn't adapt them to JSON or run a server.
+
+Per the project's AI disclosure rule, this change was written by Claude Sonnet 5.5. You'll need to read and understand it before submitting.

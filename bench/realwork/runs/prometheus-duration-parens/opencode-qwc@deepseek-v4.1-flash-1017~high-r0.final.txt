@@ -1,0 +1,19 @@
+Implemented the fix.
+
+Summary:
+- Parenthesised duration literals now parse into a wrapped unary `DurationExpr`, preserving parentheses through `String()`.
+- Unary `+`/`-` around parenthesised literals are handled consistently.
+- `NumberLiteral` gained a `Wrapped` field, and its printer now honours it.
+- Regenerated the parser.
+- Added round-trip printer coverage and updated parser AST expectations for `foo offset +(5)` / `foo offset -(5)`.
+
+Examples now round-trip as:
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset +(5)` → `foo offset (5)`
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo offset (5m)` → `foo offset (5m)`
+- `foo[(5s)]` → `foo[(5s)]`
+
+Tests run:
+- `go test ./promql/parser ./promql ./web/api/v1 -count=1`
+- `go test ./promql/... -count=1`

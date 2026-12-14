@@ -1,0 +1,25 @@
+I've computed the run 42 QC figures following the README protocol and written them to `answers.json` in the format it specifies.
+
+**What the run notes changed:**
+- **S03 / S04 barcodes swapped:** S03 is taken from the `TTAGGCAT` file and S04 from `TGACCAGT`, not the other way round as the sample sheet says.
+- **S08 left out:** S08 was withdrawn, so it has no key and isn't in any total, condition or list. Its reads (`GATCAGTC`) are still in `fastq/` and were ignored.
+- **S05 uses two lanes:** its reads come from both L001 and L002 files, 2,550 reads in total.
+
+**Results:**
+
+| Sample | Reads in | Passing | % passing |
+|---|---|---|---|
+| S01 | 3,600 | 3,320 | 92.22 |
+| S02 | 3,200 | 2,902 | 90.69 |
+| S03 | 3,400 | 2,395 | **70.44** |
+| S04 | 3,000 | 2,749 | 91.63 |
+| S05 | 2,550 | 2,358 | 92.47 |
+| S06 | 3,800 | 3,494 | 91.95 |
+| S07 | 3,500 | 3,038 | 86.80 |
+
+- **Failing samples:** only S03, because fewer than 85% of its reads pass. Every sample has at least 2,000 passing reads.
+- **Whole run:** 87.88% of reads pass. 3,899 reads had adapter cut off. Reads discarded: 1,862 too short, 298 too many N, 634 low quality.
+- **Most common 6-mer:** `GTCCAT` in the control samples and `CTTGAC` in the treated samples. Neither was a tie.
+- The mean length, GC % and duplicate % for each sample are in the file.
+
+**Checks:** All nine FASTQ files, including the gzipped ones, have complete four-line records, 76-base reads, and bases and qualities of equal length. The barcode in every read header matches the barcode in its file name, so no reads are filed under the wrong barcode. My first run, started from the wrong folder, left an empty `fastq/answers.json`; I deleted it, so `answers.json` is the only new file in the repo. The analysis script is outside the repo at `/tmp/qc42/qc.py` if you want to rerun it.

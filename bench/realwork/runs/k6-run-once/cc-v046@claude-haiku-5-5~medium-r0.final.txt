@@ -1,0 +1,25 @@
+`--once` is implemented for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`. The changes are on branch `add-once-flag`, uncommitted, since you didn't ask for a commit.
+
+**Behaviour**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **One scenario:** replaced with a `shared-iterations` scenario at 1/1 under the same name. `exec`, `env`, `tags` and browser options are kept; `startTime`, `gracefulStop` and `maxDuration` are dropped. Top-level `vus`, `iterations`, `duration` and `stages` are cleared.
+- **Several scenarios:** errors with "--once can run a single scenario only".
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** errors with "--once cannot be combined with --X".
+
+**Choices I made where the proposal was silent**
+- The conflict check only looks at CLI flags. Values from the config file or env vars are discarded silently, as the proposal describes.
+- I did not add `--once` to `k6 cloud upload`, which also shares the option flags.
+- The no-exec case now carries an explicit `exec: "default"`. This is equivalent to before.
+
+**Changes**
+- `lib/executor/once.go`: `ApplyOnceMode`, the scenario transform.
+- `internal/cmd/once.go`: flag definition and conflict checks.
+- `internal/cmd/test_load.go`: applies the transform after scenario derivation. It also copies the result into the consolidated options, because `archive` and `cloud` build their archive from those. That was a bug I caught by running the binary: without the copy, `archive --once` silently produced an unchanged archive.
+- Flag registration in `run.go`, `cloud.go` and `archive.go`.
+- Tests: `lib/executor/once_test.go`, `internal/cmd/tests/cmd_run_once_test.go` (run and conflicts), and `TestArchiveOnceSingleScenario` in `internal/cmd/archive_test.go`.
+
+**Verification**
+- All new tests pass with `-race`, and `golangci-lint` reports 0 issues.
+- I ran the built binary: `archive --once` produces the expected `shared-iterations` 1/1 scenario, `run --once` executes one iteration, and the conflict errors fire before any network call.
+- Four existing tests fail: `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestStdLogOutputIsSet`. They fail identically on the untouched baseline, so they predate this change.
+- Not tested: an end-to-end `k6 cloud run` against Grafana Cloud, since it needs credentials. The conflict path runs before any cloud call, and the archive path it feeds is shared, but the full cloud flow is unverified.

@@ -1,0 +1,16 @@
+The `--once` flag is in place for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`. The new tests pass, and the failures left in the affected packages also fail on the untouched tree.
+
+**What changed**
+
+- **`lib/executor/execution_config_shortcuts.go`**: new `DeriveOnceScenario`. With exactly one scenario it becomes a `shared-iterations` scenario with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags`, and `options` (browser options). It drops `startTime`, `gracefulStop`, `duration`, `stages`, and the other settings. With more than one scenario it returns `--once can run a single scenario only`.
+- **`internal/cmd/config.go`**: `Once` is a CLI-only field on `Config`. It is excluded from JSON and env parsing and carried through `Config.Apply`. `deriveAndValidateConfig` applies the transform after shortcut derivation, so it runs on the consolidated config. The `--once` flag is registered on run and archive, and on cloud run via `cloudCmdFlagSet`. Cloud run's local-execution getter also reads it.
+- **`internal/cmd/test_load.go`**: `--once` combined with `--vus`, `--iterations`, `--duration`, or `--stage` fails with exit code 104 (`InvalidConfig`). I included `--vus` and `--duration` as well as `--iterations`, since they're shortcut flags that `--once` replaces. This goes slightly beyond the spec's one example, so say if you'd rather allow them.
+
+**Tests**
+
+- `lib/executor/execution_config_shortcuts_test.go`: the transform keeps exec, env, tags, and options and discards the rest. Also covers the default exec and the multiple-scenarios error.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `k6 run --once` runs the scenario's exec and not `default`. A script with no scenarios runs `default`. Multiple scenarios and the `--iterations` combination both error.
+
+Verified with `go vet` and `go test` on `lib/executor`, `internal/cmd`, `internal/cmd/tests`, and `internal/execution`.
+
+**Pre-existing failures (also fail on the untouched tree):** `TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`, and `TestDNSResolverCache`. They look environment-related (network/blocked requests). I didn't commit anything.

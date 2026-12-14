@@ -1,0 +1,10 @@
+I've written the run 42 read QC to `answers.json` in the format the README asks for. It parses and has all 11 keys.
+
+Only one sample fails the acceptance threshold: **S03**, with 70.44% of reads passing (threshold 85%).
+
+Three things in the run notes shaped the numbers:
+- **Barcode swap:** S03 and S04 are swapped relative to `samplesheet.csv`, so the `TTAGGCAT` files count as S03 and `TGACCAGT` as S04.
+- **S08 withdrawn:** the `GATCAGTC` reads are left out of every total, condition and list.
+- **S05 on two lanes:** its reads from `GCCAATGA_L001` and `GCCAATGA_L002` are combined.
+
+The figures come from a script I ran outside the data directory (`/tmp/run42-qc/qc.py`), applying the README protocol step by step. I checked that the file parses and has the required keys; I did not check the numbers against an independent implementation. `answers.json` is the only change in the repo and is not committed.

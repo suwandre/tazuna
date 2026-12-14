@@ -1,0 +1,12 @@
+`slug` in front matter now works for section, taxonomy and term pages. It replaces that path segment in the page's own URL and in the URLs of everything under it.
+
+The new test passes. In the full `./hugolib/...` and `./resources/...` run, the only failures are tests that need network or git access: module private repo, git info from modules, remote resource fetches and the proxy transport test. The sandbox blocked the network, so I didn't check whether they pass on the base commit. I didn't run `./check.sh`.
+
+The change is in two places:
+- **`hugolib/page__paths.go`:** a new `slugDir` helper builds the directory for a page with each ancestor's slug swapped in for its folder name.
+- **`resources/page/page_paths.go`:** a new `Dir` field on the target path descriptor carries that directory, so the existing path building uses it instead of the raw folder path.
+
+The test is `TestSectionTaxonomyTermSlug` in `hugolib/page_slug_section_test.go`. It covers a section with a slug, a nested section and page underneath it, a leaf bundle with its own slug, and a taxonomy and term that both have slugs. It confirms the slugged paths exist and the original `help/` path no longer does.
+
+- **Language handling:** I didn't write a multilingual test. Slugs are read per page, so your `_index.es.md` example should give `es/ayuda/` and `es/ayuda/como-frobear/`, but that isn't tested.
+- **Overrides:** a `url` or a configured permalink pattern still overrides the slug, as it does for regular pages today.

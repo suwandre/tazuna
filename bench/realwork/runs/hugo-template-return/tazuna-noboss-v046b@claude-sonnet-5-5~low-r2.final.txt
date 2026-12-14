@@ -1,0 +1,17 @@
+`return` now works as a function that returns a sentinel error, so it can be used in any template and anywhere inside one. The `tpl`, `tpl/...` and `hugolib` tests pass except `TestVimeoShortcode` and four git-module tests in `hugolib`. I ran the Vimeo test and one git-module test (`TestGitInfoFromGitModuleWithGoMod`) on the original code and both fail there too. I didn't run `./check.sh`.
+
+**How it works**
+- `return` is now a template function (`Namespace.Return` in `tpl/partials/init.go` and `partials.go`). It returns a `*tpl.ReturnError{Value}` (new, in `tpl/template.go`). Go's existing `error calling ...: %w` wrapping carries it out of template execution, so I didn't need to patch the forked `exec.go`.
+- `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` catches that error with `errors.As`. It now returns `(*tpl.ReturnError, error)`. A return is treated as a normal, successful finish.
+- `doInclude` uses the returned value if there was one, and otherwise the rendered output as before. This is what lets `return` work in regular templates and not only as the last command in a partial.
+- I removed the old return-wrapper rewrite and `ParseInfo.HasReturn`, so the template transformations are simpler.
+
+**Compatibility shim:** `{{ return add . 42 }}` still works. A small rewrite turns it into `return (add . 42)`, because a function would otherwise receive the args one by one.
+
+**Behaviour changes**
+- A partial that has `return` but hits no `return` on some path now evaluates to its rendered output. Before, it evaluated to nil.
+- `{{ return x | f }}` no longer pipes `x` through `f` before returning.
+- In a regular template, output written before an early `return` stays in the output.
+- `TestPartialReturnPanicIssue13600` now expects `error calling delimit`, because that call now fails first. It still checks that there is no panic.
+
+I added `TestReturnEarlyAndInRegularTemplates` in `tpl/partials/partials_integration_test.go`. It covers early return from a partial, a bare `return` giving nil, and early return from a regular template.

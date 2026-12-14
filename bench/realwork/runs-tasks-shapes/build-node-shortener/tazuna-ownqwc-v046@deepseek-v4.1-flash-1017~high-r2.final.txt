@@ -1,0 +1,13 @@
+Implemented the full URL shortener per SPEC.md.
+
+**What changed**
+- `server.mjs` — exports `createServer({ dataDir, now, baseUrl })`, handles all page/API routes, HTML pages, JSON errors, `Allow`/`Retry-After` headers, host/base-URL short links, and the direct-run CLI (`--port`, `--data`, `--base-url`).
+- `lib/store.mjs` — durable link storage in `dataDir/links.json`, atomic temp-file + rename writes, serialized mutations so concurrent clicks/creates/deletes are consistent, token hashes, and persistent used-code tombstones.
+- `lib/limiter.mjs` — per-IP 10-per-60s creation limiter with rounded-up `Retry-After`.
+- `lib/validation.mjs` — URL, alias, reserved-word, and RFC 3339 expiry validation, including offset/leap-year checks and 365-day bounds.
+- `lib/html.mjs` — escaped home, form success/error, stats, and status pages.
+- `package.json` — added `npm test`; README updated with CLI/base-URL/test usage.
+- `test/server.test.mjs` — 22 tests covering pages, API success/error paths, validation boundaries, expiry, redirects/clicks, escaping, deletes/auth, rate limits, concurrency, restarts, option/CLI behavior.
+
+**Verification**
+`npm test` passes all 22 tests (Node 26, standard library only). Also manually smoke-tested the CLI with nested data-directory creation and `--base-url`.

@@ -1,0 +1,19 @@
+Implemented quoted-brace handling so `"{"` and `"}"` are treated as literal tokens instead of block delimiters.
+
+Changes:
+- Updated Caddyfile parser brace detection in `caddyconfig/caddyfile/parse.go`
+- Updated dispenser block/argument handling in `caddyconfig/caddyfile/dispenser.go`
+- Added regression tests for quoted braces in directives, multiple server blocks, snippets, `NextArg`, and `NextBlock`
+
+Verified:
+```bash
+go test -race ./caddyconfig/caddyfile ./caddyconfig/httpcaddyfile
+```
+
+The reported config now adapts successfully:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```

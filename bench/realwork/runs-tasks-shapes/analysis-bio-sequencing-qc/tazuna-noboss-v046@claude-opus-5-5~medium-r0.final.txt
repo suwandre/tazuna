@@ -1,0 +1,22 @@
+I've written the read QC for run 42 to `answers.json`. One sample fails acceptance: **S03**, with only 70.44% of its reads passing. The other six pass, and the run as a whole is at 87.88% passing.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.6 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.8 | 5.3 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.8 | 71.65 | 46.07 | 5.73 |
+
+- **Adapter-trimmed reads:** 3899.
+- **Discarded:** 1862 too short, 298 with too many Ns, and 634 for low quality.
+- **Most frequent 6-mer:** GTCCAT in the control samples and CTTGAC in the treated samples.
+
+**Run-note corrections applied:**
+- **S03/S04 swap:** S03's reads come from the `TTAGGCAT` file and S04's from the `TGACCAGT` file. Conditions stay with the sample IDs.
+- **S08 withdrawn:** it is left out of every answer, total, condition and list.
+- **S05 over two lanes:** its reads are counted from both lanes (1250 + 1300).
+
+**Checks:** every FASTQ file has whole four-line records. All reads are 76 bases and use only A, C, G, T and N. Each read's header matches its file's barcode, and none of the files has Windows line endings. The script that produced these numbers is `/tmp/qc42/qc.py`, outside the repo, if you want to re-run it.

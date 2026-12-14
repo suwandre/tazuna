@@ -1,0 +1,12 @@
+Parentheses around a plain duration literal now survive `Expr.String()` round-trips. Tests pass in `promql/...`, `web/...` and `rules/...`.
+
+**How it works:** a parenthesised `*NumberLiteral` in a duration position is now wrapped in a `*DurationExpr`. That node is a unary `+` with `Wrapped: true`, which the printer already handled and the duration evaluator already treats as a no-op `+`. Previously the parser handed back the bare literal, which has nowhere to record the parens.
+
+- **`promql/parser/generated_parser.y`:** `paren_duration_expr` wraps number literals. I regenerated `generated_parser.y.go` with goyacc. The conflict counts are the same as before the change.
+- **`promql/parser/parse.go`:** `applyUnaryOpToDurationExpr` wraps the literal first when the operand was parenthesised, so `-(5)` gives a negated wrapped node. A new `wrapNumberLiteral` helper does the wrapping.
+- **`promql/parser/printer_test.go`:** `foo offset (5)`, `+(5)`, `-(5)`, `(5m)` and `foo[(5s)]` now round-trip. `+(5)` prints as `foo offset (5)`.
+- **`promql/parser/parse_test.go`:** I updated the expected ASTs for `foo offset +(5)` and `foo offset -(5)`. They now have a non-nil `OriginalOffsetExpr` instead of a plain `OriginalOffset`. I only rewrote these two ASTs (the other cases I checked via printer round-trips), so the AST change is not covered across other duration positions such as `[(5s):]`.
+
+The `foo offset (5s)` form keeps its unit-less printing from the issue's reference table, so `(5)` stays `(5)` rather than becoming `(5s)`.
+
+I didn't run `make lint`, and nothing is committed.

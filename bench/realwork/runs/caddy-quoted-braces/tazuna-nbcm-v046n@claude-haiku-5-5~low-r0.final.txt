@@ -1,0 +1,20 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The config from the issue now adapts to `"body": "{"` instead of failing.
+
+**Cause:** the lexer already records whether a token was quoted (`wasQuoted`), but the parser and dispenser matched braces by text alone, so `respond "{"` was treated as opening a block.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. They match only unquoted braces.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace check now uses those helpers. This covers address parsing, directive segments, block parsing, snippet/import nesting, and `ArgErr`.
+- Unquoted braces behave as before. Heredoc and backtick-quoted braces also count as arguments, since the lexer marks those as quoted too.
+
+**Tests:** added `TestQuotedBracesDoNotAffectBlockParsing` in `parse_test.go`. It checks the parsed segment tokens for quoted `{` and `}` in a block, and confirms nesting still works around them. It fails without the fix and passes with it.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go vet` and `gofmt -l` are clean on the changed package.
+- `caddy adapt` on the issue's config produces the expected JSON.
+
+**Not done:**
+- I did not run `golangci-lint` or the full `go test -race -short ./...` suite; only `caddyconfig/...` was covered.
+- I did not add a dispenser-level test for `NextArg` with a quoted brace; the parser test covers the path that matters.
+- I did not create a commit, branch, or PR.

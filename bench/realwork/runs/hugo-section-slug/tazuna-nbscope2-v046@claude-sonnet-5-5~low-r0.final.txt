@@ -1,0 +1,11 @@
+`slug` in a section, taxonomy or term page's front matter now changes that page's URL and the URLs of everything beneath it. Your example gives `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+My new tests pass: `TestSectionSlug` covers a section, a page bundle, a loose page, a nested section, and a plain subdirectory under a slugged section. `TestTaxonomyAndTermSlug` covers a taxonomy and a term. Both are in `hugolib/section_slug_test.go`.
+
+I ran `./resources/page/...` and `./hugolib`. The page packages pass. In `hugolib`, four tests fail: `TestGitInfoFromGitModuleWithVersionQuery`, `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithGoMod` and `TestGitInfoFromGitModuleWithGoModInSubdir`. The one error I read in full was a module download blocked by the sandbox network (HTTP 403). I assume the other three fail the same way but didn't read their output. I did not run `./check.sh`.
+
+The change is in two places:
+- **`hugolib/page__paths.go`:** a new helper builds the section path with each ancestor's slug in place of its directory name.
+- **`resources/page/page_paths.go`:** the target-path code uses that path for section pages and for the directory of regular pages.
+
+A section slug does not take effect on pages whose URL comes from a `permalinks` config or a `url` in front matter. Those keep their existing behavior.

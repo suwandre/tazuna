@@ -1,0 +1,11 @@
+Built the booking service to the spec. `go vet` is clean and `go test -race -count=2 ./...` passes.
+
+**What's there**
+- `booking/booking.go` — `Room`, `Booking`, `Interval` types plus half-open overlap, start-ordering and interval-merging helpers.
+- `booking/store.go` — state behind one mutex (create/validate/overlap-check/save all happen under it, so concurrent requests can't double-book). Persisted as `<dataDir>/state.json`, written atomically (temp file + rename) after every change; loaded on start, with counters never moving backwards; failed writes roll back the in-memory change.
+- `booking/http.go` — `NewHandler(dataDir string) (http.Handler, error)`, creating the data folder if missing. Exact path table so unknown paths give 404 and known paths with a wrong method give 405 (+ `Allow`); HEAD is served like GET. Errors are always `{"error": ...}` with `Content-Type: application/json`; empty lists are `[]`.
+- Validation follows the spec's order: room 404 → body 400 (strict JSON: malformed/trailing data/unknown fields rejected) → capacity 422 → overlap 409. Times are parsed as RFC 3339, normalised to UTC and returned with `Z`. Dates: `?date=` must be a valid `YYYY-MM-DD` (400 otherwise; required for availability), and multi-day bookings are matched per UTC day. Availability is 08:00–18:00 UTC minus the merged, clamped busy intervals. Ids are separate never-reused counters; deletes don't free an id.
+- `cmd/rooms/main.go` — serves on `:8080` with `./data` (override with `ROOMS_DATA_DIR`).
+- `booking/http_test.go`-style suite in `booking/booking_test.go` covering every endpoint and rule: name trimming/length/boundaries, case-insensitive duplicate names, every booking-body rejection case, non-quarter-hour times, the 8-hour limit, offsets → `Z`, overlap vs. touching intervals, capacity-before-overlap ordering, date filtering across midnight, availability merging/clamping, delete + no id reuse, reload persistence of rooms/bookings/counters, 404/405/Content-Type behaviour, and 40 concurrent requests racing for one slot (exactly one wins and nothing overlaps).
+
+README now documents the layout and how to run it. Nothing was committed.

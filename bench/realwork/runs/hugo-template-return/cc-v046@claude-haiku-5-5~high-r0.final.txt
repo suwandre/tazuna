@@ -1,0 +1,30 @@
+`return` now works anywhere in a template, not just as the last command in a partial. Inside a partial it returns a value. Anywhere else it stops rendering the template and keeps the output so far.
+
+**How it works**
+
+- `tpl.ReturnErr` (in `tpl/template.go`) is a sentinel error that carries the value. The `return` func returns it as an error, so no fork changes were needed: the fork already wraps function errors with `%w`.
+- `doInclude` in `tpl/partials/partials.go` traps it and uses the value as the partial's result.
+- `ExecuteWithContext` ends the template silently on it, so page, shortcode and other top-level renders stop early without failing.
+- Removed the `contextWrapper` and the `partialReturnWrapper` body rewriting, along with `HasReturn` and the related transform code.
+- Kept `return a b c` working as `return (a b c)` (`wrapReturnArgs` in `templatetransform.go`). Without it, `{{ return add . 42 }}` breaks, and `TestPartialWithReturn` pins that form.
+
+**Behavior changes to be aware of**
+
+- A partial whose `return` is not reached now returns its rendered output. Before, it returned `nil`. This only affected the old conditional-return cases, which were buggy anyway.
+- A bare `{{ return }}` yields `template.HTML("")` in text templates too. It was a plain string before. This is invisible in output.
+- `TestPartialReturnPanicIssue13600` asserted the old mangled-pipeline error text. I changed it to check for `can't iterate over`, which is the real error from `delimit`.
+
+**Tests**
+
+- New: `TestReturnNotLastInPartial`, `TestReturnFromNestedPartialDoesNotEndCaller`, `TestReturnInsideRangeInPartial`, `TestReturnWithoutValueInPartial` (in `tpl/partials`), and `TestReturnEndsRegularTemplate` (in `tpl/tplimpl`).
+- `go test` on `./tpl/...`, `./hugolib/...`, `./resources/...`, `./commands/...`: everything passes except these, which also fail on the untouched baseline, so they are environmental (network or git remotes):
+  - `TestVimeoShortcode`
+  - `TestGitInfoFromGitModule*` (3 tests) and `TestModulePrivateRepo`
+  - `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`
+- gofmt and `go vet` are clean on the changed packages. I did not run the full `./check.sh`, because it runs the whole repo's tests and installs staticcheck. Run it if you want the complete gate.
+
+**Docs**
+
+Updated `return.md`, `Include.md` and `IncludeCached.md`. The "must be last" and "first occurrence" rules are gone, and `return` is described as usable in any template.
+
+I have not committed anything.

@@ -1,0 +1,22 @@
+I built `sitegen` as specced, and `python3 -m sitegen build example /tmp/ex-out` exits 0. The 11 unit tests pass (Markdown edge cases and builds on a copy of `example/`). I haven't committed anything.
+
+I looked over the example's output by eye:
+- The home page lists the two published posts, newest first.
+- The draft `ideas` post gets no page, and the feed has the right dates and summaries.
+- `static/style.css` is copied across.
+
+The code is in `sitegen/` (`build.py` for reading, checking, rendering and writing, `markdown.py` for the Markdown subset), with the tests in `tests/test_sitegen.py`. I also added a `.gitignore` for `__pycache__` and a line in `README.md` on how to run the tests.
+
+**Error handling**
+- Every problem is checked before anything is written. If there are errors, `OUT` is not created and an existing `OUT` is left untouched.
+- Posts, templates and `site.json` are all checked, and every problem gets its own `error: PATH: MESSAGE` line. A post with several problems therefore gets several lines.
+- The spec gives exact wording only for the duplicate-slug message, so the other messages are my own wording.
+- A template with an unknown placeholder is reported even if no post uses it.
+
+**Things I decided that the spec doesn't cover**
+- **Blank lines:** a line counts as blank only if it is empty or all spaces, as the spec says, so a tab-only line becomes an empty paragraph.
+- **Missing `content/`:** this is treated as a site with no posts.
+- **`OUT` containing `SRC`:** this is refused with an error, so the build can't delete the source.
+- **Bad arguments:** these print a usage line and exit 2.
+
+Emphasis follows the spec's two passes literally: `**` first, then `*`. A few odd inputs, such as `***a***`, therefore produce mis-nested tags.

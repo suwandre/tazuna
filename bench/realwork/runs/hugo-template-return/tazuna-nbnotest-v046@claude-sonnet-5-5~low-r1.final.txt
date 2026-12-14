@@ -1,0 +1,19 @@
+`return` is now a plain template function that returns a sentinel error, and the template store traps that error. It works in any template, not just partials, and it no longer has to be the last command.
+
+**Tests:** I ran `go test` on `./hugolib/` and `./tpl/...`. The remaining failures are `TestVimeoShortcode` and four git-module tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule…`). `TestVimeoShortcode` fails the same way on the base commit. I didn't re-run the git-module tests on the base commit; I assume they fail because the sandbox has no network access. `./check.sh` did not finish: gofmt passed, but staticcheck couldn't be installed offline.
+
+**How it works**
+- `tpl.ReturnError{Value}` is the sentinel, defined in `tpl/template.go`.
+- `Namespace.Return(args...)` in `tpl/partials` returns `("", &tpl.ReturnError{...})`. The value is the first argument, or nil if there are none.
+- `ExecuteWithContextKeyAndReturn` in `tpl/tplimpl/templatestore.go` catches the error with `errors.As`. For an ordinary template, execution just stops without an error. A partial gets the value back as its result.
+- I did not need to patch Go's forked `texttemplate` package at all. It already wraps function errors with `%w`, so `errors.As` finds the sentinel.
+- The AST rewrite is gone: the return wrapper template, `returnNode`, `HasReturn` and `contextWrapper`.
+- A partial that runs to the end without calling `return` still gives its rendered output, as before.
+
+**Behaviour changes**
+- `{{ return add . 42 }}` used to work because the arguments were treated as a command. A function call can't do that, so it must now be `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` for this. Existing user templates that use the unparenthesised form will break.
+- The error message in `TestPartialReturnPanicIssue13600` changed. It now reports the real failure, `error calling delimit`, instead of the old wrapper error, so I updated the test's expected string.
+
+I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers an early return from inside `range`/`if` in a partial, a bare `return` in a partial, and a bare `return` in a regular template.
+
+A `return` inside a `{{ template "x" }}` sub-template stops the whole execution, not just that sub-template. I haven't added a test for it.

@@ -1,0 +1,11 @@
+I implemented the library in `src/` as the spec describes. All 12 tests I wrote pass under `node --test test/`, in about 1.7 seconds. Node 26.9 ran the `.ts` files directly, and there's no `tsc`, so I didn't type-check.
+
+- **`src/fields.ts`** holds `CronError`, the `Schedule` type and the parser. It handles macros, names, ranges, steps and the day-of-week 7→0 rule. It also rejects expressions that can never fire, such as `0 0 30 2 *`.
+- **`src/cron.ts`** exports `parse`, `nextRuns`, `matches`, `CronError` and `Schedule`. `nextRuns` jumps from year to month to day instead of stepping minute by minute. It uses its own calendar arithmetic, so years below 100, negative years and 2100 behave correctly. 200 runs of `0 0 29 2 *` take a few milliseconds.
+- **`test/cron.test.ts`** covers the spec's examples, a long list of invalid expressions, leap years, the day-of-month/day-of-week rules and argument validation. It also compares `nextRuns` against a brute-force minute-by-minute `matches` scan.
+
+The spec doesn't settle a few cases, so I chose:
+- **Whitespace:** leading and trailing whitespace is trimmed with `trim()`, so a trailing newline is fine. Fields are split only on spaces and tabs.
+- **`7/2` in day of week:** it means Sunday. Read literally it would be the range 7-6, which is an error.
+- **`matches` with an invalid `Date`:** it throws a `RangeError`, as `nextRuns` does.
+- **Runs past the `Date` range:** `nextRuns` throws a `RangeError` if a run would fall beyond what `Date` can represent.

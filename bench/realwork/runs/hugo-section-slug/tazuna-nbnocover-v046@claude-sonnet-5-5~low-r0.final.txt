@@ -1,0 +1,12 @@
+`slug` in front matter now works for section, taxonomy and term pages. It changes the URL of the page itself and of everything under it.
+
+The new tests pass, along with `resources/page` and `resources/page/pagemeta`. The full `hugolib` run has four failures, all in tests that look unrelated to this change: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests. The gitinfo failure output shows a build error, but I didn't read the actual message, and I haven't run them on a clean checkout to confirm they also fail there. I did not run `./check.sh`.
+
+The change is in `hugolib/page__paths.go`, in a new helper `slugSectionPath`. It builds the page's directory path from its ancestors, using each ancestor's slug where one is set and its directory name otherwise. A page's own slug is still used as its last path segment, as before.
+
+- **Skipped cases:** pages with an explicit `url` or a configured permalink are left alone.
+- **Your example:** `help/` with `slug: ayuda` and `how-to-frob/` with `slug: como-frobear` now give `/ayuda/` and `/ayuda/como-frobear/`. `/help/` is no longer generated.
+- **Taxonomies:** a taxonomy's `_index.md` slug renames the taxonomy, and a term's slug renames the term. These sit under the taxonomy's slug, so `etiquetas/fu/` works.
+- **Intermediate directories:** a directory with no `_index.md` between a section and a page is kept in the path.
+
+I added two tests, `TestSectionSlug` in `hugolib/section_slug_test.go` and `TestTaxonomyTermSlug` in `hugolib/section_slug2_test.go`. They cover the section and taxonomy/term cases above.

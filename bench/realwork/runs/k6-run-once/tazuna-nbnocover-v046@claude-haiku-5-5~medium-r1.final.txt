@@ -1,0 +1,27 @@
+`k6 run --once` now works as the proposal describes, and the affected tests pass. I haven't committed anything.
+
+**What it does**
+- **No scenarios (`export default`)**: runs `default()` with 1 VU and 1 iteration.
+- **One scenario**: replaced by a `shared-iterations` scenario with 1/1. `exec`, `env`, `tags` and `options` (browser options) are kept. Other fields are dropped, including `startTime`, `gracefulStop` and `maxDuration`, following the proposal's "discards other fields".
+- **Multiple scenarios**: errors with `--once can run a single scenario only, but N scenarios are configured`.
+- **`--vus`, `--iterations`, `--duration` or `--stage` on the CLI with `--once`**: errors with `--once cannot be combined with --<flag>`.
+- **Shortcuts set in the script or config file**: discarded with a warning, not an error.
+
+**Where the flag is registered**
+- `k6 run`, `k6 archive`, and both `k6 cloud` and `k6 cloud run` (local and remote). `k6 cloud upload` doesn't get it, because it takes no script.
+- The transform runs in `deriveAndValidateConfig`, after config consolidation, so archives and cloud runs receive the already-transformed scenarios.
+
+**Changes**
+- `lib/executor/execution_config_once.go` (new): `DeriveScenariosForOnce`.
+- `lib/executor/base_config.go`: an unexported accessor on `BaseConfig`, so every executor type exposes its common fields.
+- `internal/cmd/config.go`, `test_load.go`, `options.go`, `run.go`, `archive.go`, `cloud.go`, `cloud_run.go`: the `Once` config field, the flag, the conflict check and the wiring.
+- Tests: `lib/executor/execution_config_once_test.go` and `internal/cmd/config_once_test.go` (new).
+
+**Verification**
+- `go test -race` passes for `lib/executor` (full package) and for the `internal/cmd` tests covering config, options, archive and cloud.
+- I built the binary and ran the spec examples: default export, single scenario (checked `exec`, `env` and scenario name), two scenarios, `--iterations` and `--vus` conflicts, and no flag. All behaved as specified.
+- I did not run the full `internal/cmd` package, and I did not run `k6 archive --once` by hand. Archive goes through the same consolidation path, so it should behave the same.
+
+**Things to know**
+- Running `go test` the first time panicked in `TestConfigCmd`, because `k6 config` builds its config from a flagset without `--once`. The getter now tolerates a missing flag.
+- An earlier failed shell command left two scratch scripts (`single.js`, `multi.js`) in the repo root. I created them and have removed them.

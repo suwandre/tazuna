@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json`, using the rules in the memo. I haven't checked the figures against any outside number. Beyond a few consistency checks on the data, the only verification is that the script ran cleanly.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.3, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.4,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+- **German export:** I parsed it with the decimal comma and `DD.MM.YYYY` dates. I counted each entry id once, which removes 72 repeated lines. The repeats were exact copies, so nothing was lost.
+- **Reversals:** 840 entries were excluded. That is 420 reversing entries plus the 420 entries they reverse, counted over all dates and all three files. Every reversal names an entry that exists, and no reversal targets another reversal.
+- **Intercompany:** I treated any counterparty of US01, DE01 or JP01 as intercompany and left it out of every figure.
+- **Order of rules:** Reversals come before intercompany, as the memo lists them. Revenue is the revenue accounts minus the contra-revenue accounts. Each entry is converted at its own month's rate, and only the final numbers are rounded.
+
+The script is `/tmp/scr/solve.py`, outside the repo, so only `answers.json` is new in the folder.

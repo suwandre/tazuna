@@ -1,0 +1,243 @@
+diff --git a/docs/content/en/content-management/front-matter.md b/docs/content/en/content-management/front-matter.md
+index 9210d75..baff0ff 100644
+--- a/docs/content/en/content-management/front-matter.md
++++ b/docs/content/en/content-management/front-matter.md
+@@ -126,7 +126,7 @@ The most common front matter fields are `date`, `draft`, `title`, and `weight`,
+   <!-- markdownlint-enable MD049 -->
+ 
+ `slug`
+-: (`string`) Overrides the last segment of the URL path. Not applicable to `home`, `section`, `taxonomy`, or `term` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
++: (`string`) Overrides the last segment of the URL path. For `section`, `taxonomy`, and `term` pages, it replaces the directory name, so it also applies to all descendant pages. Not applicable to `home` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
+ 
+ `summary`
+ : (`string`) Conceptually different than the page `description`, the summary either summarizes the content or serves as a teaser to encourage readers to visit the page. Access this value from a template using the [`Summary`][] method on a `Page` object.
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..91729fa 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -109,6 +109,32 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// slugSectionPath returns the path of the branch page sec with the slugs of sec and its
++// ancestors applied, and whether any of them has a slug.
++func slugSectionPath(sec page.Page, unnormalized bool) (string, bool) {
++	if sec.IsHome() {
++		return "/", false
++	}
++
++	parent := sec.Parent()
++	parentPath, slugged := slugSectionPath(parent, unnormalized)
++	rel := strings.TrimPrefix(sectionBase(sec, unnormalized), sectionBase(parent, unnormalized))
++	if slug := sec.Slug(); slug != "" {
++		rel = path.Join(path.Dir(rel), slug)
++		slugged = true
++	}
++
++	return path.Join(parentPath, rel), slugged
++}
++
++func sectionBase(p page.Page, unnormalized bool) string {
++	pi := p.PathInfo()
++	if unnormalized {
++		pi = pi.Unnormalized()
++	}
++	return pi.Base()
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+@@ -132,6 +158,10 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
++	if sectionPath, slugged := slugSectionPath(p.CurrentSection(), p.s.Conf.DisablePathToLower()); slugged {
++		desc.SlugSectionPath = sectionPath
++	}
++
+ 	if pm.Slug() != "" {
+ 		desc.BaseName = pm.Slug()
+ 	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..2c2c247
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,126 @@
++// Copyright 2026 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import (
++	"testing"
++)
++
++func TestSectionSlugMultilingual(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++defaultContentLanguage = "en"
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/home.html --
++Home
++-- layouts/single.html --
++Single: {{ .Title }}|{{ .RelPermalink }}|
++-- layouts/list.html --
++List: {{ .Title }}|{{ .RelPermalink }}|
++-- content/help/_index.en.md --
++---
++title: Help EN
++---
++-- content/help/_index.es.md --
++---
++title: Help ES
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: Frob EN
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Frob ES
++slug: como-frobear
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileExists("public/help/index.html", true)
++	b.AssertFileExists("public/help/how-to-frob/index.html", true)
++	b.AssertFileExists("public/es/ayuda/index.html", true)
++	b.AssertFileExists("public/es/ayuda/como-frobear/index.html", true)
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Single: Frob ES|/es/ayuda/como-frobear/|")
++	b.AssertFileContent("public/es/ayuda/index.html", "List: Help ES|/es/ayuda/|")
++}
++
++func TestSectionSlugNestedAndTaxonomy(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++-- layouts/home.html --
++Home
++-- layouts/single.html --
++Single: {{ .Title }}|{{ .RelPermalink }}|
++-- layouts/list.html --
++List: {{ .Title }}|{{ .RelPermalink }}|
++-- layouts/taxonomy.html --
++Taxonomy: {{ .Title }}|{{ .RelPermalink }}|
++-- layouts/term.html --
++Term: {{ .Title }}|{{ .RelPermalink }}|
++-- content/guide/_index.md --
++---
++title: Guide
++slug: gu
++---
++-- content/guide/sub/page.md --
++---
++title: Page
++---
++-- content/guide/sub/deep/_index.md --
++---
++title: Deep
++slug: dp
++---
++-- content/guide/sub/deep/leaf.md --
++---
++title: Leaf
++---
++-- content/posts/p1.md --
++---
++title: P1
++tags: ["foo"]
++---
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: fu
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileExists("public/gu/sub/page/index.html", true)
++	b.AssertFileExists("public/gu/sub/dp/index.html", true)
++	b.AssertFileExists("public/gu/sub/dp/leaf/index.html", true)
++	b.AssertFileContent("public/gu/sub/dp/leaf/index.html", "Single: Leaf|/gu/sub/dp/leaf/|")
++	b.AssertFileExists("public/etiquetas/index.html", true)
++	b.AssertFileExists("public/etiquetas/fu/index.html", true)
++	b.AssertFileContent("public/etiquetas/fu/index.html", "Term: Foo|/etiquetas/fu/|")
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..36ad958 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,10 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// The section path with the slugs of the section and its ancestors applied,
++	// e.g. /ayuda/como-frobear. Empty if none of them has a slug.
++	SlugSectionPath string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -115,6 +119,14 @@ func (p TargetPaths) PermalinkForOutputFormat(s *helpers.PathSpec, f output.Form
+ 	return s.PermalinkForBaseURL(p.Link, baseURLstr)
+ }
+ 
++// withSlugSectionPath replaces the section prefix of dir with SlugSectionPath, if set.
++func (d TargetPathDescriptor) withSlugSectionPath(dir string) string {
++	if d.SlugSectionPath == "" {
++		return dir
++	}
++	return d.SlugSectionPath + strings.TrimPrefix(dir, d.Section.Base())
++}
++
+ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	// Normalize all file Windows paths to simplify what's next.
+ 	if helpers.FilePathSeparator != "/" {
+@@ -166,7 +178,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(d.withSlugSectionPath(d.Section.Base()))
+ 		}
+ 		needsBase = false
+ 	}
+@@ -206,9 +218,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
+-				pb.Add(dir)
+-			}
++			pb.Add(d.withSlugSectionPath(d.Path.ContainerDir()))
+ 			if d.BaseName != "" {
+ 				pb.Add(d.BaseName)
+ 			} else {

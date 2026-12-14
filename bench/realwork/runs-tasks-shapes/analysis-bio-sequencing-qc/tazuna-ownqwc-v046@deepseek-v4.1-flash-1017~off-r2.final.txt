@@ -1,0 +1,22 @@
+I wrote the QC results to `answers.json` (in the README's format) and added `qc.py`, the script that computes them from `fastq/`.
+
+**How the run notes were applied**
+- **S03/S04 barcodes swapped:** S03's reads are the `TTAGGCAT` files and S04's the `TGACCAGT` files, overriding the sheet. This matters: using the sheet order would have flagged S04 as failing instead of S03. `duplicate_pct` for the two samples also changes.
+- **S08 withdrawn:** left out of every per-sample object, total, condition and list, even though `GATCAGTC_L001.fastq` is present.
+- **S05 on lanes 1 and 2:** its reads are `GCCAATGA_L001` plus `GCCAATGA_L002` files combined (2,550 reads). Every other library uses only its lane-1 files. The mix of plain and gzipped files is handled transparently.
+
+**Protocol implementation** (`qc.py`), applied per read in the README's order:
+1. Adapter: cut at the leftmost exact `AGATCGGAAGAGC`, otherwise strip the longest 5–12 base adapter prefix at the read's end; qualities are cut with the bases.
+2. Trailing bases with quality below 20 are removed.
+3. Filters run in the order `too_short` → `too_many_n` (`N*20 > len`) → `low_quality` (mean below 25), so each discarded read counts in the first filter that catches it. 6-mers skip windows containing `N`, with ties going to the alphabetically first.
+
+**Results at a glance**
+- Run passing rate: **87.88%**; adapter-trimmed reads: 3,899.
+- Discarded: 1,862 too short, 298 too many N, 634 low quality.
+- Top 6-mer: control `GTCCAT`, treated `CTTGAC`.
+- Failing the acceptance threshold: **`["S03"]`**, at 70.44% passing — this is the `TTAGGCAT` library (the corrected S03), which also has the longest adapter load.
+
+**Verification**
+- A second, independently written implementation (different parsing and trimming logic) reproduced every value exactly.
+- Edge cases tested against the spec: adapter at the start (empty read), adapter mid-read, longest-prefix cut, a 4-base suffix (no cut), `N` blocking an adapter match, a read of exactly 30 bases, the 5% N boundary on both sides, and mean quality exactly 25 versus 24.9.
+- Confirmed the run-notes corrections change the output, and that `answers.json` is valid JSON with keys in the README's order. `python3 qc.py` regenerates it.

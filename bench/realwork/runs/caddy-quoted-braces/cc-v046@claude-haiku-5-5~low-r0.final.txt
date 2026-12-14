@@ -1,0 +1,23 @@
+Quoted `{` and `}` no longer affect block parsing. The issue's example now parses, and the regression tests pass.
+
+**Root cause:** The lexer already records whether a token was quoted (`wasQuoted`), but most of the parser and dispenser compared only the token text against `{` and `}`. So `respond "}"` closed a block early, and `respond "{"` opened one in some paths.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isBlockOpen()` and `Token.isBlockClose()`. They match only unquoted braces.
+- `caddyconfig/caddyfile/parse.go`: every structural brace check now uses these helpers. That covers site addresses, directive nesting, the import/snippet block scan and substitution, block token capture, and the open/close assertions. I also removed a now-redundant `wasQuoted == 0` check inside the directive-nesting branch.
+- `caddyconfig/caddyfile/dispenser.go`: the same change in `NextArg`, `NextBlock`, and `ArgErr`.
+- `caddyconfig/caddyfile/parse_test.go`: new table-driven `TestQuotedBracesAreNotBlockDelimiters`. It covers `"{"`, `"}"`, both together, backticks, and a mix in one block. It also checks that unquoted braces are still structural.
+
+**Verification:**
+- Before the fix, `respond "}"` failed with "Unexpected '}' because no matching opening brace". After the fix, all test cases pass.
+- `go test -race -short` passes for `caddyconfig/...` and `modules/caddyhttp/...`.
+- `gofmt` and `go vet` are clean.
+- `caddytest/integration` has 3 failures, all Unix-socket bind errors ("invalid argument"). They also fail with my changes stashed, so they predate this work and are environmental here.
+- I did not run `golangci-lint`, since it isn't installed in this environment.
+
+**Choices I made:**
+- I changed every structural check rather than only the one that failed for the issue's input, since the same bug was present across the parser.
+- The `"{}"` special case in `directive()` still compares text. It already checks `wasQuoted`, so I left it alone.
+- Quoted addresses that end in `{` still raise the "cannot end with a curly brace" error. That is a separate heuristic and outside this issue.
+
+Nothing is committed. Per the project's AI contribution rules, any PR should disclose the AI assistance and the model used, and the human author needs to be able to explain every line.

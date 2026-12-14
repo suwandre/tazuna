@@ -1,0 +1,18 @@
+Parenthesised bare numbers now keep their parentheses through `String()`. All five losing cases from the issue round-trip, and the reference cases are unchanged. `go test` passes for `./promql/...`, `./web/api/v1/...`, `./rules/...` and `./cmd/promtool/...`, and `golangci-lint` is clean on `promql/parser`. Nothing is committed.
+
+**The fix:** a `*NumberLiteral` can't record parentheses, so a parenthesised bare number is now wrapped in a `*DurationExpr` with `Wrapped: true` (a unary `+` around the literal). This matches how `(5m + 1m)` already keeps its parens.
+
+- `promql/parser/generated_parser.y`: `paren_duration_expr` wraps a bare literal. `positive_duration_expr` now uses a new helper for the `> 0` check, so `foo[(0)]` still fails at parse time. The unary-paren path (`-(5)`) is handled in `parse.go`.
+- `promql/parser/parse.go`: new `durationLiteralValue` helper, and `applyUnaryOpToDurationExpr` wraps a literal when `wrapped` is set.
+- `promql/parser/generated_parser.y.go`: regenerated with goyacc. Conflict counts match the original grammar (96 shift/reduce, 345 reduce/reduce).
+
+**Tests:**
+- `printer_test.go`: round-trip cases for `offset (5)`, `offset +(5)` (prints as `(5)`), `offset -(5)`, `offset (5m)`, `offset -(5m)`, `[(5s)]`, `[(5s):(1s)]`, and `offset (5) + 1`.
+- `parse_test.go`: `foo offset +(5)` and `foo offset -(5)` expectations updated, and a `foo[(0)]` error case added.
+
+**Behaviour changes to review:**
+- Parsed AST shape: `foo offset (5)`, `+(5)`, `-(5)` and `[(5s)]` now carry a `DurationExpr` instead of a precomputed `OriginalOffset`/`Range`. The duration visitor fills in the value during query preparation, so evaluation is unchanged. Code that inspects the raw parse result without running the visitor will see zero durations for these cases, the same as for `offset (5m + 1m)` today.
+- Error position: `foo[(0)]` now reports `4..6` instead of `4..5`-ish, since the error now points at the wrapped expression.
+- The unary `+` is dropped from `+(5)` and prints as `(5)`. That matches the existing handling of `+(5m + 1m)`.
+
+I haven't added a standalone benchmark or PR body; the AGENTS.md release-notes block and DCO sign-off are still to do when you open the PR.

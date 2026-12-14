@@ -1,0 +1,23 @@
+Section, taxonomy and term pages now honor `slug` in the URL, and it applies to all their descendant pages. The change is uncommitted in the working tree.
+
+**What changed**
+
+- `hugolib/page__paths.go`: a new `sectionSlugs` helper walks the page's ancestor path in the site's page tree and collects each branch page's slug (section, taxonomy or term), indexed by depth. It fills a new `SectionSlugs` field on the target path descriptor.
+- `resources/page/page_paths.go`: `CreateTargetPaths` swaps those slugs into the container directory (leaf pages) and the section directory (branch pages). The page's own `slug` still names the file, as before.
+
+Multilingual sites get the right result because each language has its own page tree, so `es` picks up the `es` section slug. The paginator copies the descriptor, so paginated URLs under a slugged section also get the slug.
+
+**Choices I made**
+
+- The slug replaces the directory name at the same depth, so `disablePathToLower` works without special casing.
+- `permalinks` config (`ExpandedPermalink`) and the `url` front matter keep their existing precedence and ignore section slugs.
+
+**Tests**
+
+- `hugolib/section_slug_test.go` adds `TestSlugInSectionTaxonomyAndTermPages`, which covers a multilingual section, a nested section, a leaf page, a taxonomy, a term, `RelPermalink` and pagination. It failed before the change and passes now.
+- It also adds `TestSlugInSectionWithDisablePathToLower`.
+- `go test ./resources/page/...` passes. `go test ./hugolib/` passes except four module/git tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). Those fail on the untouched base commit too, because the sandbox gets a 403 from GitHub.
+- gofmt and staticcheck are clean on both changed packages.
+- I did not run `./check.sh` end to end. It runs `go test -failfast` over all packages, so the four network failures would stop it.
+
+I did not touch docs. Hugo's user docs live in a separate repo, so the `slug` section there would need a matching update.

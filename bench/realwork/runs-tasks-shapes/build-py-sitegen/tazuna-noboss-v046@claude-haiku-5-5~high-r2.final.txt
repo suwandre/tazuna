@@ -1,0 +1,16 @@
+The generator is in place as a standard-library-only `sitegen/` package at the repository root. `python3 -m sitegen build example OUT` builds the example with exit 0, and the 46 unit and end-to-end tests pass (`python3 -m unittest`). I haven't committed anything.
+
+**What's there**
+- `sitegen/` has the CLI, site loading, post front matter, the Markdown subset, templates, the Atom feed, and the build/output step.
+- `tests/` covers the Markdown rules, front matter, placeholders, feed, ordering, drafts, static copying, error lines and exit codes, and that OUT is left alone on error.
+- I added one line to the README on running the tests.
+
+**Choices the spec left open**
+- **Several errors per post:** each problem gets its own `error:` line, so one post can produce more than one line.
+- **Missing folders:** a missing `content/` folder or missing template is an error. `static/` stays optional.
+- **Refusing dangerous OUT paths:** OUT cannot be the site folder, a parent of it, or inside `content/`, `templates/` or `static/`. Without this, `build example .` would have cleared the repository. This refusal is an extra rule the spec does not describe.
+- **Blank lines:** a line of whitespace of any kind counts as blank, not only spaces.
+- **Escaping in the feed:** XML text uses `&amp; &lt; &gt; &quot; &apos;`.
+- **Emphasis:** I followed the spec's scan literally. One consequence is that `**  x**` gets an emphasis pair that starts with an asterisk. The spec doesn't settle that case, so I didn't test it.
+
+Error messages are free text in the spec, so only the `error: PATH:` prefix and the duplicate-slug wording are fixed.

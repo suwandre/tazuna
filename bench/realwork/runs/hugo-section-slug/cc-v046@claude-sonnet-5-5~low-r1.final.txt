@@ -1,0 +1,17 @@
+`slug` now works on section, taxonomy and term pages. It replaces that section's directory name in the URL of the section and everything under it.
+
+The new test passes, and so do the `./resources/page/...` packages and the rest of `./hugolib/...`. In `./hugolib` four tests fail: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They try to download Go modules over the network, and the sandbox returns 403. I didn't run them against the unchanged code.
+
+I added `sectionSlugsPath` in `hugolib/page__paths.go`, called from `createTargetPathDescriptor`. It rebuilds the path from the section chain, using each section's slug where it has one, and falls back to the directory name otherwise.
+
+- **Precedence:** it only applies when the page has no `url` and no permalink pattern, so those still take precedence.
+- **Slugs:** they are used as written, not urlized by the new code.
+- **Not tested:** a multilingual `_index.es.md` setup like your example. I tested a single-language site; the language prefix isn't touched by this code, so I expect `es/ayuda/` to work, but I haven't run it.
+
+The test is `TestSectionSlug` in `hugolib/page_slug_section_test.go`. It checks that:
+- the section and a nested bundle get slug paths (`ayuda/` and `ayuda/como-frobear/`);
+- other pages in the section, including a nested section, follow the parent slug;
+- a taxonomy with a slug is renamed (`etiquetas/foo/`);
+- the original `help/` path no longer exists.
+
+I did not test a `slug` set on a term page itself, only on the taxonomy.

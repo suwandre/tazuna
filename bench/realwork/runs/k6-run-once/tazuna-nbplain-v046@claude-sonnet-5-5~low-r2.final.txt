@@ -1,0 +1,15 @@
+I added a `--once` flag, but it has only unit tests. I didn't run it end to end with `k6 run`, `k6 cloud run` or `k6 archive`.
+
+The new `TestApplyOnce` and `TestOnceFlagConflicts` pass. The full `go test ./internal/cmd` run has one failure, `TestStdLogOutputIsSet`. It also fails with my changes stashed, so it isn't caused by them.
+
+The flag is registered in `optionFlagSet()`, which `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud upload` all share. I didn't touch `cloud_run.go`, so `k6 cloud run --local-execution` is the case I'm least sure picks it up.
+
+The behaviour sits in `internal/cmd/once.go` and is applied in `consolidateDeriveAndValidateConfig` (`test_load.go`), after config consolidation:
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration. Any `duration`/`stages` from the script or env are cleared.
+- **Single scenario:** replaced with `shared-iterations` at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and scenario `options`, and drops everything else (`startTime`, `gracefulStop`, `maxDuration` included).
+- **Multiple scenarios:** fails with "--once can run a single scenario only…".
+- **Combined with `--vus`, `--iterations`, `--duration` or `--stage`:** fails with "--once cannot be combined with --X".
+
+One side effect: because `exec` is read through the scenario's getter, a scenario with no `exec` ends up with `exec: "default"` set explicitly. That is the same function it would have run anyway.
+
+I haven't committed anything.

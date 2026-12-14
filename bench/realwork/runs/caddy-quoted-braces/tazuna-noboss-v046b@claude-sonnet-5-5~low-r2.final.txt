@@ -1,0 +1,7 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside a server block now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`; I didn't run the rest of the repo.
+
+The change is in `parse.go` and `dispenser.go`. The parser and the dispenser's `NextArg`/`NextBlock` now only treat a brace as syntax when the token wasn't quoted. A backtick-quoted brace is covered too, since the lexer marks those as quoted.
+
+I added `TestParseQuotedBraces` in `parse_test.go`. It covers `"{"`, `"}"` and `` `{` `` as arguments inside a server block.
+
+I left the address-parsing and import/snippet brace checks in `parse.go` alone. They look at unquoted structure and I didn't touch them.

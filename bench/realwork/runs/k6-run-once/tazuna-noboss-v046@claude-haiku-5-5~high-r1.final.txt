@@ -1,0 +1,29 @@
+`--once` is in place for `k6 run`, `k6 archive`, and `k6 cloud run` (the local-execution path shares the same code). The changes are uncommitted on `master`; I didn't create a branch or commit since you didn't ask for one.
+
+**What it does**
+- A script with only `default()` runs once with 1 VU and 1 iteration.
+- A single scenario keeps its name, `exec`, `env`, `tags`, and browser `options`, and is rewritten as `shared-iterations` with 1/1. `startTime`, `gracefulStop`, `maxDuration`, and the other executor fields are reset. `setup()`/`teardown()` are untouched.
+- Multiple scenarios fail with `--once can run a single scenario only`.
+- Combining it with a shortcut flag fails with `--once cannot be combined with --<flag>`.
+
+**Choices I made beyond the proposal**
+- The conflict check covers all four shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`), not just `--iterations`.
+- `--once` is CLI-only. It isn't read from `K6_ONCE` or the config file, and it isn't serialized.
+- A script's own `options.iterations`/`vus`/`duration` do not conflict with `--once`; the rewrite replaces them, as the proposal says.
+- The rewrite is applied to both the derived and the consolidated config. `run` executes the derived config, while `archive` and `cloud` use the consolidated one (and `cloud` also reads the derived one for the execution plan).
+
+**Files**
+- `lib/executor/execution_config_shortcuts.go`: `DeriveOnceScenarios`.
+- `internal/cmd/options.go`: the `--once` flag.
+- `internal/cmd/config.go`: the `Once` field, `validateOnceFlags`, `applyOnce`.
+- `internal/cmd/test_load.go`: wiring into the shared consolidation path.
+- New tests: `lib/executor/execution_config_shortcuts_test.go`, `internal/cmd/config_once_test.go`, `internal/cmd/tests/cmd_run_once_test.go`.
+
+**Verification**
+- New tests pass, along with the existing consolidation/derivation tests and the `Cloud|Archive` integration tests.
+- `golangci-lint` reports 0 issues on the changed packages.
+- I built the binary and ran `k6 archive --once` on a scenario with `startTime`/`gracefulStop`. The archived options contain the rewritten scenario with `exec`, `env`, and `tags` kept, and the global shortcut fields cleared.
+- `TestStdLogOutputIsSet` fails in `internal/cmd`. It also fails on a clean `HEAD` worktree, so it's pre-existing (it appears to be the sandbox blocking outbound requests) and unrelated.
+
+**Not verified**
+- `k6 cloud run` end-to-end. It needs a Grafana Cloud login. The consolidated-config rewrite it relies on is unit-tested.

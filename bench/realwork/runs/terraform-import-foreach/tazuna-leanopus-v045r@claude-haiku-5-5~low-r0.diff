@@ -1,0 +1,361 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..823c824 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -4,6 +4,10 @@
+ package refactoring
+ 
+ import (
++	"slices"
++
++	"github.com/hashicorp/hcl/v2"
++
+ 	"github.com/hashicorp/terraform/internal/addrs"
+ 	"github.com/hashicorp/terraform/internal/configs"
+ )
+@@ -20,13 +24,15 @@ type ImportStatement struct {
+ // on the To address.
+ //
+ // An "import" block in a parent module overrides an import block in a child
+-// module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
+-	return imports
++// module when both target the same resource instance.
++//
++// Multiple import blocks may target different instances of the same resource
++// (for example, the instances of a for_each resource), so they are all kept.
++func FindImportStatements(rootCfg *configs.Config) []ImportStatement {
++	return findImportStatements(rootCfg, nil)
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into []ImportStatement) []ImportStatement {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,23 +42,25 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
+-		// The import block in the parent module overrides the block in the
+-		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
++		stmt := ImportStatement{
++			AbsToResource:    toAddr,
++			ContainingModule: cfg.Path,
++			Import:           mi,
++		}
++
++		// Parent modules are visited before their children, so if an earlier
++		// statement already targets the same instance, it takes precedence.
++		if key, ok := staticTargetKey(stmt); ok {
++			duplicate := slices.ContainsFunc(into, func(existing ImportStatement) bool {
++				existingKey, ok := staticTargetKey(existing)
++				return ok && existingKey == key
++			})
++			if duplicate {
+ 				continue
+ 			}
+ 		}
+ 
+-		into.Put(toAddr, ImportStatement{
+-			AbsToResource:    toAddr,
+-			ContainingModule: cfg.Path,
+-			Import:           mi,
+-		})
++		into = append(into, stmt)
+ 	}
+ 
+ 	for _, childCfg := range cfg.Children {
+@@ -61,3 +69,21 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 
+ 	return into
+ }
++
++// staticTargetKey returns the absolute address of the resource instance that
++// the import statement targets. It returns false if the To address is not
++// statically known, such as when it refers to each.key of a for_each block.
++func staticTargetKey(stmt ImportStatement) (string, bool) {
++	traversal, hclDiags := hcl.AbsTraversalForExpr(stmt.Import.To)
++	if hclDiags.HasErrors() {
++		return "", false
++	}
++	addr, addrDiags := addrs.ParseAbsResourceInstance(traversal)
++	if addrDiags.HasErrors() {
++		return "", false
++	}
++	// The To address is relative to the module containing the import block,
++	// so combine the two module paths to get the absolute target.
++	absModule := slices.Concat(stmt.ContainingModule, addr.Module.Module())
++	return absModule.String() + " " + addr.Resource.String(), true
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..b77dad9 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -750,7 +750,7 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+ 	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
++	for _, ic := range importStatements {
+ 		importTargets = append(importTargets, &ImportTarget{
+ 			Config:              ic.Import,
+ 			RelModule:           ic.ContainingModule,
+diff --git a/internal/terraform/context_plan_import_test.go b/internal/terraform/context_plan_import_test.go
+index cce43fa..ebca497 100644
+--- a/internal/terraform/context_plan_import_test.go
++++ b/internal/terraform/context_plan_import_test.go
+@@ -1351,6 +1351,72 @@ import {
+ 	}
+ }
+ 
++func TestContext2Plan_importMultipleBlocksForEach(t *testing.T) {
++	m := testModuleInline(t, map[string]string{
++		"main.tf": `
++resource "test_object" "a" {
++  for_each = toset(["first", "second"])
++  test_string = "foo"
++}
++
++import {
++  to = test_object.a["first"]
++  id = "first_id"
++}
++
++import {
++  to = test_object.a["second"]
++  id = "second_id"
++}
++`,
++	})
++
++	p := simpleMockProvider()
++	ctx := testContext2(t, &ContextOpts{
++		Providers: map[addrs.Provider]providers.Factory{
++			addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
++		},
++	})
++	p.ReadResourceResponse = &providers.ReadResourceResponse{
++		NewState: cty.ObjectVal(map[string]cty.Value{
++			"test_string": cty.StringVal("foo"),
++		}),
++	}
++	p.ImportResourceStateResponse = &providers.ImportResourceStateResponse{
++		ImportedResources: []providers.ImportedResource{
++			{
++				TypeName: "test_object",
++				State: cty.ObjectVal(map[string]cty.Value{
++					"test_string": cty.StringVal("foo"),
++				}),
++			},
++		},
++	}
++
++	plan, diags := ctx.Plan(m, states.NewState(), DefaultPlanOpts)
++	if diags.HasErrors() {
++		t.Fatalf("unexpected errors\n%s", diags.Err().Error())
++	}
++
++	wantIDs := map[string]string{
++		`test_object.a["first"]`:  "first_id",
++		`test_object.a["second"]`: "second_id",
++	}
++	gotIDs := map[string]string{}
++	for _, instPlan := range plan.Changes.Resources {
++		if instPlan.Importing == nil {
++			t.Errorf("expected %s to be imported, but it is not", instPlan.Addr)
++			continue
++		}
++		gotIDs[instPlan.Addr.String()] = instPlan.Importing.ID
++	}
++	for addr, wantID := range wantIDs {
++		if got := gotIDs[addr]; got != wantID {
++			t.Errorf("wrong import ID for %s\ngot:  %q\nwant: %q", addr, got, wantID)
++		}
++	}
++}
++
+ func TestContext2Plan_importForEachmodule(t *testing.T) {
+ 	m := testModuleInline(t, map[string]string{
+ 		"main.tf": `
+diff --git a/internal/terraform/node_resource_plan.go b/internal/terraform/node_resource_plan.go
+index d9dea66..13a640a 100644
+--- a/internal/terraform/node_resource_plan.go
++++ b/internal/terraform/node_resource_plan.go
+@@ -13,10 +13,19 @@ import (
+ 	"github.com/zclconf/go-cty/cty"
+ 
+ 	"github.com/hashicorp/terraform/internal/addrs"
++	"github.com/hashicorp/terraform/internal/configs"
+ 	"github.com/hashicorp/terraform/internal/dag"
+ 	"github.com/hashicorp/terraform/internal/tfdiags"
+ )
+ 
++// knownImport is the resolved import ID for a resource instance, along with
++// the import block that produced it. Each instance must keep its own import
++// block, since a resource may be targeted by several import blocks.
++type knownImport struct {
++	id     cty.Value
++	config *configs.Import
++}
++
+ // nodeExpandPlannableResource represents an addrs.ConfigResource and implements
+ // DynamicExpand to a subgraph containing all of the addrs.AbsResourceInstance
+ // resulting from both the containing module and resource-specific expansion.
+@@ -131,9 +140,9 @@ func (n *nodeExpandPlannableResource) DynamicExpand(ctx EvalContext) (*Graph, tf
+ }
+ 
+ // Import blocks are expanded in conjunction with their associated resource block.
+-func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, allowUnknown bool) (addrs.Map[addrs.AbsResourceInstance, cty.Value], addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], tfdiags.Diagnostics) {
++func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, allowUnknown bool) (addrs.Map[addrs.AbsResourceInstance, knownImport], addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], tfdiags.Diagnostics) {
+ 	// Imports maps the target address to an import ID.
+-	knownImports := addrs.MakeMap[addrs.AbsResourceInstance, cty.Value]()
++	knownImports := addrs.MakeMap[addrs.AbsResourceInstance, knownImport]()
+ 	unknownImports := addrs.MakeMap[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]]()
+ 	var diags tfdiags.Diagnostics
+ 
+@@ -148,7 +157,7 @@ func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, all
+ 			// if we have a legacy addr, it was supplied on the commandline so
+ 			// there is nothing to expand
+ 			if !imp.LegacyAddr.Equal(addrs.AbsResourceInstance{}) {
+-				knownImports.Put(imp.LegacyAddr, cty.StringVal(imp.LegacyID))
++				knownImports.Put(imp.LegacyAddr, knownImport{id: cty.StringVal(imp.LegacyID)})
+ 				return knownImports, unknownImports, diags
+ 			}
+ 
+@@ -201,7 +210,7 @@ func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, all
+ 					return knownImports, unknownImports, diags
+ 				}
+ 
+-				knownImports.Put(to, importID)
++				knownImports.Put(to, knownImport{id: importID, config: imp.Config})
+ 
+ 				log.Printf("[TRACE] expandResourceImports: found single import target %s", to)
+ 				continue
+@@ -279,7 +288,7 @@ func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, all
+ 					return knownImports, unknownImports, diags
+ 				}
+ 
+-				knownImports.Put(res, importID)
++				knownImports.Put(res, knownImport{id: importID, config: imp.Config})
+ 				log.Printf("[TRACE] expandResourceImports: expanded import target %s", res)
+ 			}
+ 		}
+@@ -301,7 +310,7 @@ func (n *nodeExpandPlannableResource) expandResourceImports(ctx EvalContext, all
+ 	return knownImports, unknownImports, diags
+ }
+ 
+-func (n *nodeExpandPlannableResource) concreteResource(ctx EvalContext, knownImports addrs.Map[addrs.AbsResourceInstance, cty.Value], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], skipPlanChanges bool) func(*NodeAbstractResourceInstance) dag.Vertex {
++func (n *nodeExpandPlannableResource) concreteResource(ctx EvalContext, knownImports addrs.Map[addrs.AbsResourceInstance, knownImport], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], skipPlanChanges bool) func(*NodeAbstractResourceInstance) dag.Vertex {
+ 	return func(a *NodeAbstractResourceInstance) dag.Vertex {
+ 		var m *NodePlannableResourceInstance
+ 
+@@ -317,7 +326,7 @@ func (n *nodeExpandPlannableResource) concreteResource(ctx EvalContext, knownImp
+ 
+ 				return &graphNodeImportState{
+ 					Addr:             importTarget.LegacyAddr,
+-					ID:               idValue.AsString(),
++					ID:               idValue.id.AsString(),
+ 					ResolvedProvider: n.ResolvedProvider,
+ 				}
+ 			}
+@@ -348,10 +357,10 @@ func (n *nodeExpandPlannableResource) concreteResource(ctx EvalContext, knownImp
+ 			forceReplace:             slices.ContainsFunc(n.forceReplace, a.Addr.Equal),
+ 		}
+ 
+-		if importID, ok := knownImports.GetOk(a.Addr); ok {
++		if known, ok := knownImports.GetOk(a.Addr); ok {
+ 			m.importTarget = importTarget{
+-				target:       importID,
+-				importConfig: n.importTargets[0].Config,
++				target:       known.id,
++				importConfig: known.config,
+ 			}
+ 		} else {
+ 			// We're going to check now if this resource instance *might* be
+@@ -446,7 +455,7 @@ func (n *nodeExpandPlannableResource) validForceReplaceTargets(instanceAddrs []a
+ 	return diags
+ }
+ 
+-func (n *nodeExpandPlannableResource) dynamicExpand(ctx EvalContext, knownModules []addrs.ModuleInstance, partialModules addrs.Set[addrs.PartialExpandedModule], knownImports addrs.Map[addrs.AbsResourceInstance, cty.Value], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]]) (*Graph, tfdiags.Diagnostics) {
++func (n *nodeExpandPlannableResource) dynamicExpand(ctx EvalContext, knownModules []addrs.ModuleInstance, partialModules addrs.Set[addrs.PartialExpandedModule], knownImports addrs.Map[addrs.AbsResourceInstance, knownImport], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]]) (*Graph, tfdiags.Diagnostics) {
+ 	var g Graph
+ 	var diags tfdiags.Diagnostics
+ 
+@@ -509,7 +518,7 @@ func (n *nodeExpandPlannableResource) dynamicExpand(ctx EvalContext, knownModule
+ 						// Then each of the instances is a "maybe orphan"
+ 						// instance, and we need to add a node for that.
+ 						maybeOrphanResources.Add(res.Addr.Instance(key))
+-						g.Add(n.concreteResource(ctx, addrs.MakeMap[addrs.AbsResourceInstance, cty.Value](), addrs.MakeMap[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]](), true)(NewNodeAbstractResourceInstance(res.Addr.Instance(key))))
++						g.Add(n.concreteResource(ctx, addrs.MakeMap[addrs.AbsResourceInstance, knownImport](), addrs.MakeMap[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]](), true)(NewNodeAbstractResourceInstance(res.Addr.Instance(key))))
+ 					}
+ 
+ 					// Move onto the next resource.
+@@ -645,7 +654,7 @@ func (n *nodeExpandPlannableResource) dynamicExpand(ctx EvalContext, knownModule
+ 	return &g, diags
+ }
+ 
+-func (n *nodeExpandPlannableResource) expandKnownModule(globalCtx EvalContext, resAddr addrs.AbsResource, knownImports addrs.Map[addrs.AbsResourceInstance, cty.Value], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], g *Graph) (addrs.Set[addrs.AbsResourceInstance], addrs.Set[addrs.PartialExpandedResource], addrs.Set[addrs.AbsResourceInstance], tfdiags.Diagnostics) {
++func (n *nodeExpandPlannableResource) expandKnownModule(globalCtx EvalContext, resAddr addrs.AbsResource, knownImports addrs.Map[addrs.AbsResourceInstance, knownImport], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]], g *Graph) (addrs.Set[addrs.AbsResourceInstance], addrs.Set[addrs.PartialExpandedResource], addrs.Set[addrs.AbsResourceInstance], tfdiags.Diagnostics) {
+ 	var diags tfdiags.Diagnostics
+ 
+ 	moduleCtx := evalContextForModuleInstance(globalCtx, resAddr.Module)
+@@ -690,7 +699,7 @@ func (n *nodeExpandPlannableResource) expandKnownModule(globalCtx EvalContext, r
+ 	return knownResources, partialResources, maybeOrphanResources, diags
+ }
+ 
+-func (n *nodeExpandPlannableResource) knownModuleSubgraph(ctx EvalContext, addr addrs.AbsResource, knownInstKeys []addrs.InstanceKey, haveUnknownKeys bool, knownImports addrs.Map[addrs.AbsResourceInstance, cty.Value], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]]) (*Graph, addrs.Set[addrs.AbsResourceInstance], tfdiags.Diagnostics) {
++func (n *nodeExpandPlannableResource) knownModuleSubgraph(ctx EvalContext, addr addrs.AbsResource, knownInstKeys []addrs.InstanceKey, haveUnknownKeys bool, knownImports addrs.Map[addrs.AbsResourceInstance, knownImport], unknownImports addrs.Map[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]]) (*Graph, addrs.Set[addrs.AbsResourceInstance], tfdiags.Diagnostics) {
+ 	var diags tfdiags.Diagnostics
+ 
+ 	if n.Config == nil && n.generateConfigPath != "" && knownImports.Len() == 0 {
+@@ -766,7 +775,7 @@ func (n *nodeExpandPlannableResource) knownModuleSubgraph(ctx EvalContext, addr
+ 					// to a known instance but we have unknown keys so we don't
+ 					// know for sure that it's been deleted.
+ 					maybeOrphans.Add(addr.Instance(key))
+-					graph.Add(n.concreteResource(ctx, addrs.MakeMap[addrs.AbsResourceInstance, cty.Value](), addrs.MakeMap[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]](), true)(NewNodeAbstractResourceInstance(addr.Instance(key))))
++					graph.Add(n.concreteResource(ctx, addrs.MakeMap[addrs.AbsResourceInstance, knownImport](), addrs.MakeMap[addrs.PartialExpandedResource, addrs.Set[addrs.AbsResourceInstance]](), true)(NewNodeAbstractResourceInstance(addr.Instance(key))))
+ 					continue
+ 				}
+ 
+diff --git a/internal/terraform/transform_config.go b/internal/terraform/transform_config.go
+index 1802e2b..f5ed9d5 100644
+--- a/internal/terraform/transform_config.go
++++ b/internal/terraform/transform_config.go
+@@ -239,16 +239,23 @@ func (t *ConfigTransformer) transformSingle(g *Graph, config *configs.Config) er
+ 
+ 	// If any import targets were not claimed by resources we may be
+ 	// generating configuration. Add them to the graph for validation.
++	//
++	// Several import targets may share the same resource address (e.g. one
++	// per instance of a for_each resource), so group them into a single node
++	// per resource.
++	unclaimed := addrs.MakeMap[addrs.ConfigResource, []*ImportTarget]()
+ 	for _, i := range importTargets {
++		targets, _ := unclaimed.GetOk(i.AbsToConfigResource)
++		unclaimed.Put(i.AbsToConfigResource, append(targets, i))
++	}
++
++	for _, addr := range unclaimed.Keys() {
+ 
+-		log.Printf("[DEBUG] ConfigTransformer: adding config generation node for %s", i.AbsToConfigResource)
++		log.Printf("[DEBUG] ConfigTransformer: adding config generation node for %s", addr)
+ 
+-		// TODO: if config generation is ever supported for for_each
+-		// resources, this will add multiple nodes for the same
+-		// resource
+ 		abstract := &NodeAbstractResource{
+-			Addr:               i.AbsToConfigResource,
+-			importTargets:      []*ImportTarget{i},
++			Addr:               addr,
++			importTargets:      unclaimed.Get(addr),
+ 			generateConfigPath: t.generateConfigPathForImportTargets,
+ 		}
+ 		var node dag.Vertex = abstract

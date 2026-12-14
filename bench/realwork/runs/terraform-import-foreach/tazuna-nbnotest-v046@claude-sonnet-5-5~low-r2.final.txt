@@ -1,0 +1,12 @@
+Every `import` block for a resource is now honored again, so your example plans as `2 to import, 0 to add`. I didn't run your exact `terraform_data` configuration through `terraform plan`. The new unit test and the existing `internal/terraform` tests pass.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the target resource, ignoring the instance key. Only the first block for each resource survived. That fits the report: the first block declared wins, and single-instance resources were unaffected.
+
+**Fix:**
+- `FindImportStatements` now returns a slice, so several blocks in one module can target different instances of the same resource.
+- A block in a parent module still overrides child-module blocks for the same resource, as before.
+- The one caller in `internal/terraform/context_plan.go` is updated to match.
+
+**Test:** `TestFindImportStatements_multiplePerResource` loads a fixture with two import blocks for one resource and expects both back. The fixture uses `count` with `[0]` and `[1]`, not `for_each`, because the test helper can't evaluate `toset()`. The fix doesn't depend on which one you use. I ran `go test` on `internal/refactoring` and `internal/terraform`.
+
+I didn't add a test for the parent-overrides-child rule. I checked it only by reading the code.

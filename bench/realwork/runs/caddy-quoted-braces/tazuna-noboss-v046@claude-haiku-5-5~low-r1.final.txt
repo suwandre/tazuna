@@ -1,0 +1,17 @@
+Quoted `{` and `}` no longer affect block parsing. Your example now adapts to JSON:
+
+```
+:8080 { respond "{" }  →  {"body":"{","handler":"static_response"} ...
+```
+
+**Cause:** The lexer already treated quoted text as literal, but the parser and dispenser compared token text to `"{"` and `"}"` without checking whether the token was quoted. So the `"}"` in `respond "{"` was read as a block close.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isUnquoted(s)`, which is true only for unquoted text equal to `s`.
+- `caddyconfig/caddyfile/dispenser.go` and `parse.go`: every block-structure check for `{`, `{}` and `}` now uses `isUnquoted`. This covers address parsing, directive and block parsing, the import-block nesting count, and the `openCurlyBrace`/`closeCurlyBrace` assertions. Non-brace comparisons and placeholder handling are unchanged.
+
+**Tests:** Added `TestQuotedBracesAreLiteral` in `caddyconfig/caddyfile/parse_test.go`. It covers quoted `{` and `}` as the sole argument, both together, backtick-quoted, inside a nested `route` block, and two negative cases where a quoted brace must not open or close a block. Against the original code, it fails with `Unexpected '}' because no matching opening brace` for the bug-report case. With the fix, `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` passes, and `-race` passes on the parser tests.
+
+I did not run `golangci-lint` or the full `go test -race -short ./...` suite; `gofmt` and `go vet` are clean on the changed package.
+
+I did not change `importargs.go` or the `{blocks.*}` placeholder logic, since those aren't block-structure checks. The fix is uncommitted in the working tree.

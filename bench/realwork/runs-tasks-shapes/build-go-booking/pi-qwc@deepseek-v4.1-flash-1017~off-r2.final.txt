@@ -1,0 +1,19 @@
+Done. The service is implemented in `booking/` (exporting `booking.NewHandler(dataDir)`) plus a `cmd/rooms` server.
+
+**Layout**
+- `booking/handler.go` — routing, strict JSON decoding, query parsing, JSON/error writing. Hand-rolled `switch` router gives 404 for unknown paths and 405 for wrong methods on known ones.
+- `booking/store.go` — in-memory state behind one mutex, atomic persistence to `dataDir/state.json` (temp file + rename/sync), rollback if a save fails, id counters, overlap/availability logic.
+- `booking/validate.go` — room name/capacity rules and booking body rules in exactly the spec's order; `onQuarterHour` is judged in UTC.
+- `booking/model.go`, `booking/input.go`, `booking/errors.go` — types and status-mapped errors.
+- `cmd/rooms/main.go` — serves on `:8080` with `./data`.
+
+**Behaviour details worth knowing**
+- Room-existence check happens before body parsing, so `POST /rooms/{id}/bookings` to a missing room is 404 even with a garbage body.
+- Validation order for bookings: 404 → 400 (title/start/end/quarter/order/duration/guests) → 422 (capacity) → 409 (overlap). Overlap is checked in the same critical section as insertion, so concurrent requests can never double-book.
+- Times are parsed as RFC 3339 (offsets allowed) and stored/returned normalised to UTC `Z`.
+- Half-open intervals everywhere: adjacent bookings don't conflict; a midnight-crossing booking counts on both days.
+- Availability clips to 08:00–18:00 UTC, merges overlapping/adjacent busy spans, and emits `"free": []` when fully booked.
+- Empty lists are `[]`, never `null`; every response (including 204 has no body) carries `Content-Type: application/json`.
+- Ids come from separate monotonic counters persisted with the state, so they are never reused; on load the counters are also bumped past any ids found, guarding against a hand-edited file.
+
+Tests (`go test -race ./...`) cover validation order, UTC normalisation, overlap/adjacency, date filtering across midnight, availability merging and clipping, routing/405s, delete + id reuse, reload persistence, and a 32-goroutine race that must yield exactly one booking.

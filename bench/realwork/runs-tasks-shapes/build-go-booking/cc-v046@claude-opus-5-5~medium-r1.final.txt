@@ -1,0 +1,24 @@
+I've built the booking service, and all its tests pass under Go's race detector. I also ran the real server on `:8080` with curl and checked creating a room, creating a booking, availability, a 405 response and the saved data file. Nothing is committed.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir)`, all the endpoints and the validation rules.
+- `booking/store.go`: the room and booking types, and saving/loading the data.
+- `booking/handler_test.go`: tests for each rule in the spec.
+- `cmd/rooms/main.go`: serves the handler on `:8080` with `./data` as the data folder.
+- `.gitignore`: ignores `data/`.
+
+**How it meets the spec's harder requirements**
+- **No double bookings under load:** one lock protects all the data. The overlap check, the insert and the save to disk happen together under that lock, so two concurrent requests can't both book overlapping times. The same goes for two rooms with the same name. A test fires 50 overlapping booking requests at once and checks that exactly one succeeds.
+- **Saving:** every change rewrites `dataDir/state.json`, including both id counters. The file is written to a temporary file and then swapped in, so a crash can't leave it half-written. If the save fails, the change is undone in memory and the request gets a 500, so memory and disk stay the same. A new handler on the same folder picks up where the last one stopped, and ids are never reused, even when the newest booking was deleted.
+- **Errors and content type:** I wrote a small router instead of using Go's built-in one, because the built-in one sends plain-text 404 and 405 responses and redirects some paths. So every error, including 404 and 405, is a JSON `{"error": ...}` body with `Content-Type: application/json`, and 405 responses also list the allowed methods.
+- **Booking checks run in the spec's order:** 404, then 400, then 422, then 409. Times are converted to UTC before the quarter-hour check, so `09:00+00:20` (08:40 UTC) is rejected. A booking of exactly 8 hours is allowed.
+
+**Choices where the spec was silent** (worth checking, since other services will rely on these)
+- An id that isn't a plain positive number, like `abc`, `0` or `01`, gets 404. A wrong method on a known path gets 405 before the id is checked.
+- For `GET /rooms/{id}/bookings` and `/availability`, a missing room gets 404 before `date` is checked.
+- `?date=` with an empty value, a repeated `date`, or an impossible date like `2026-02-30` gets 400.
+- Room and booking titles are stored trimmed. The 60-character name limit counts characters, not bytes.
+- Missing fields count as invalid (400), and so do wrong types, numbers with decimals, and extra data after the JSON. Fields the spec doesn't list are ignored.
+- `HEAD` requests get 405. A 204 response has no body and no content type.
+- Request bodies over 1 MB are rejected.
+- If the data file is unreadable or corrupt, `NewHandler` returns an error instead of starting empty.

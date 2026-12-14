@@ -1,0 +1,14 @@
+I've written the library in `src/cron.ts`, and it does what SPEC.md describes as far as my checks went. Those checks were a throwaway script, so no test file was added to the repo. Nothing has been committed.
+
+**What the checks covered, all passing:**
+- **Field expansion:** `*/15` in day of month gives 1, 16, 31; `5/20` in minutes gives 5, 25, 45; `5-7` in day of week gives `[0, 5, 6]`; names in any case and macros work.
+- **Day rule:** `0 9 13 * 5` fires on the 13th or on Fridays. When either day field starts with `*`, both must match: `0 0 1 * */2` gave 1 Feb, 1 Mar and 1 Aug 2026.
+- **Run times:** all the boundary examples in the spec come out right (from 10:00:00, from 09:59:59.999, from 10:00:30). 2100 is correctly skipped as a leap year.
+- **Speed:** 200 runs of `0 0 29 2 *` took about 2 ms, and 1000 runs of `0 0 29 2 1` (Feb 29 on a Monday) about 1 ms.
+- **Errors:** every invalid example in the spec throws a `CronError`. That includes "can never fire" cases like `0 0 30 2 *` and `0 0 31 4,6,9,11 *`, while `0 0 29 2 *` is accepted. A bad `count` or `from` throws a `RangeError`.
+
+**Choices where the spec is silent:**
+- **Extra properties on `Schedule`:** it also has `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, recording whether each day field starts with `*`. The spec allows extra properties.
+- **`7/n` in day of week:** this means just Sunday (`[0]`) rather than being rejected as a range from 7 down to 6.
+- **Invalid date in `matches`:** it throws a `RangeError`, the same as `nextRuns` does for an invalid `from`.
+- **Search limit:** `nextRuns` looks up to 500 years ahead for each run. It throws a `RangeError` if it finds nothing in that window or goes past the largest date JavaScript can represent. Every valid expression repeats within 400 years, so the window is only exceeded near that end of the date range.

@@ -1,0 +1,21 @@
+I've computed the run 42 QC and written it to `answers.json` in the README's format. One sample fails the acceptance threshold: **S03**, with only 70.44% of its reads passing (2,395 of 3,400). All the other samples are above 85% and have more than 2,000 passing reads.
+
+**Changes from the run notes that I applied:**
+- **S03 and S04 barcodes swapped:** S03's reads come from the `TTAGGCAT` file and S04's from `TGACCAGT`, not the other way round as the sample sheet says.
+- **S08 left out:** it has no key in any answer and isn't counted in any total, condition or list.
+- **S05 lanes combined:** its reads from lanes 1 and 2 are counted together (2,550 reads).
+- **S07 kept in:** the adapter trimming step handles its adapter-dimer problem. It ends up at 86.8% passing.
+
+**Run-wide figures:**
+
+| Measure | Value |
+|---|---|
+| Reads passing, all samples | 87.88% |
+| Reads shortened by adapter trimming | 3,899 |
+| Discarded as too short | 1,862 |
+| Discarded for too many N bases | 298 |
+| Discarded for low quality | 634 |
+| Most common 6-mer, control | `GTCCAT` |
+| Most common 6-mer, treated | `CTTGAC` |
+
+**Checks:** the script (`/tmp/qc42/qc.py`) detects gzip files by their contents rather than their names, so the compressed and plain files are both read correctly. While reading, it also checks that every record has four lines, starts with `@` and `+` where expected, and has as many quality characters as bases. All records passed these checks. I didn't check the figures any other way.

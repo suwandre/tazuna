@@ -1,0 +1,17 @@
+Done — I created `answers.json` with the 2025 household return figures.
+
+Key results:
+- Employment income: **141,605.16**
+- Taxable interest: **949.51**
+- Dividends: **8,479.59**
+- Taxable capital gains: **5,443.91** (carryforward to 2026: **2,412.40**)
+- Rental income: **8,122.26**
+- Total income: **164,600.43**
+- Deductions: donations **5,395.60**, childcare **6,940.75**, work expenses **624.47**
+- Taxable income: **128,639.61**
+- Income tax: **22,751.88**
+- Credits: child **4,523.97**, dividend **438.16**
+- Tax paid: **20,316.55**
+- **Balance due: -2,526.80** (a refund)
+
+I applied the corrected Westbrook statement, excluded other-year documents, used FIFO for Fernhill, applied refunds to their original receipts, checked charity registration dates, used the floor-area split and depreciation for the rental, and validated the JSON plus the arithmetic identities.

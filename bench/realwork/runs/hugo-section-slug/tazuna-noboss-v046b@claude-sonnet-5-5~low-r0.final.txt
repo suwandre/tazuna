@@ -1,0 +1,11 @@
+Pages, sections, taxonomies and terms now honor `slug`, and your example produces the paths you listed. The two new tests pass, and `resources/page` passes. The full `hugolib` run still has `TestModulePrivateRepo` and the four `TestGitInfoFromGitModule*` tests failing, and they fail the same way without my change. I didn't check why they fail.
+
+The change is a `slugPath` helper in `hugolib/page__paths.go`, called from `createTargetPathDescriptor`. It swaps each ancestor section's directory name for its slug and uses the page's own slug for the last segment.
+
+- **Precedence:** it only applies when the page has no `url` and no permalink pattern expands, so those still win.
+- **Fallback:** if the number of path segments doesn't match the section chain, it skips the slug handling and uses the old path. That can happen for a bundle nested inside another bundle.
+- **Tests:** they're in `hugolib/section_slug_test.go`.
+  - `TestSectionSlug` covers a localized section, a bundle inside it, and a plain page in it.
+  - `TestTaxonomyTermSlug` covers a taxonomy slug and a term slug, and only checks that the page is written under `/etiquetas`.
+
+I didn't run `./check.sh`.

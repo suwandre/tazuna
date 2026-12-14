@@ -1,0 +1,29 @@
+I've written the 2025 return to `answers.json`. The household is due a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+Main judgement calls, all taken from RULES.md:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Ada's pension contributions are capped at 10,000 T; Joel's are below the cap.
+- **Interest:** Cobalt, Harbour and Pia's youth account, plus the Lumen interest and interest correction for 2025, less the 1,000 T allowance.
+- **Capital gains:** Northgate sales use the lot each sale names; Fernhill uses first in, first out per account and security. The 2024 carryforward of 13,300.22 T is applied up to half the year's net gain.
+- **Rental:** Unit A's rent received in 2025, including the January 2026 rent paid early, less its costs. Shared costs are split 96/175 by floor area. Deposits are excluded, and so are the bathroom improvement and mortgage principal. Depreciation is 2% of the 312,000 T building.
+- **Deductions:** Only donations to charities on the register on the donation date, capped at 1,500 T per charity and 10% of total income. Childcare covers Pia and Ole only, since Max turned 13 in June 2025. Work expenses are above 600 T per adult.
+- **Credits:** Three children under 18 (Lina turned 18 in November 2025), reduced by 6% of income above 150,000 T. The dividend credit is 10% of domestic (TWX) gross dividends.
+- **Tax paid:** Employment withholding, domestic dividend withholding, and the four 650 T instalments for 2025. The 2024 balance and the 2023 refund are excluded.
+
+I checked the arithmetic by hand, including the bracket tax and the balance. I did not check the per-sale capital gain figures individually. I rounded the carryforward used to the cent before computing the amount carried to 2026, as §1.3 requires. My scratch scripts are removed, so the only change in the repo is the new `answers.json`.

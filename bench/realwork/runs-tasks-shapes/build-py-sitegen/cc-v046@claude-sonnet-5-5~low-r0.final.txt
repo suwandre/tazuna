@@ -1,0 +1,12 @@
+I've built `sitegen` as a package in `sitegen/`, using only the standard library. I ran it on `example/` and on one deliberately broken site, but I didn't test each Markdown edge case from the spec.
+
+- **Example site:** `python3 -m sitegen build example /tmp/ex-out` exits 0 and writes the home page, post pages, tag pages, `feed.xml` and `static/style.css`. I read the generated feed and one post page, and they match the spec.
+- **Broken site:** I built one with a bad date and a duplicate slug. It exited 1 and printed `error: content/a.md: invalid date '2025-02-30' (expected YYYY-MM-DD)` and `error: content/c.md: slug "q" is already used by content/b.md`. `OUT` was not created.
+
+Where the spec left room, I chose the following:
+- **One error per post:** a post with several problems gets only its first error line.
+- **Validation order:** `site.json` and the four templates are checked first, then the posts in file-name order. All of them are always validated, even if no page would use a template.
+- **Unreadable files:** a missing or unreadable template, a missing or invalid `site.json`, and a non-UTF-8 post each get an `error:` line.
+- **Duplicate slugs:** a post that fails validation for another reason still reserves its slug.
+- **Output folder:** the build exits 1 and writes nothing if `OUT` is the same as `SRC` or contains it, because clearing `OUT` would delete the source. This guard isn't in the spec.
+- **Unwritten files:** `OUT` is only cleared after the whole site has rendered, so a failure leaves it as it was.

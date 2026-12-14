@@ -1,0 +1,30 @@
+Return is in `answers.json`. They get **T 9,454.21 back** (balance due negative).
+
+Key figures:
+
+| Item | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Interest (taxable) | 949.51 |
+| Dividends (gross) | 8,479.59 |
+| Capital gains (taxable) | 5,577.69 |
+| Rental income | 36,431.56 |
+| **Total income** | **193,043.51** |
+| Deductions (donations / childcare / work) | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 157,082.69 |
+| Income tax | 14,117.89 |
+| Credits (child / dividend) | 2,817.39 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−9,454.21** |
+
+Judgment calls where the rules bite:
+- **Employment (§2.1):** Westbrook's corrected statement `_v2` replaces the original; Kettle Lane's 2024 statement excluded; Ada's pension capped at 10,000 (2,843.10 + 7,956.00 = 10,799.10).
+- **Interest (§3):** Cobalt 148.90 + Harbour 612.38 + Pia's 23.07 + Lumen's 12 monthly credits less the two `INTEREST_CORRECTION` rows (−3.12, −11.40) = 1,949.51, minus the 1,000 allowance. The 2024 Harbour certificate doesn't count.
+- **Dividends (§4.2):** paid-date basis, so the NGT lines paid 2026-01-05…01-22 (ex-date 2025) are excluded. Only TWX withholding (657.25) is tax paid.
+- **Capital gains (§5):** 12 cancelled sales in `sales.csv` and 11 cancelled Fernhill events ignored. Northgate matched by named lot; Fernhill FIFO per account+security in trade-date, trade-id order, carrying partial lot fees pro rata. Raw ST −13,341.71, LT +35,652.45; after netting LT 22,310.74. Prior-year loss 13,300.22 capped at half the net gain (11,155.37) → 2,144.85 carried to 2026.
+- **Rental (§6):** floor-area proportion 96/175. Excluded: Dec-2024 entries, the 2025 rent receipt banked 2024-12-30, Jan-2026 rent paid 2025-12-29, deposits/deposit refund, Unit B costs, `improvement` (kitchen, bathroom, solar) and `mortgage_principal`. Insurance refund reduced costs. Depreciation 312,000 × 2% × 96/175 = 3,423.09.
+- **Donations (§8.2):** reg-window checked per donation date — Lantern Literacy Trust degrades after 2025-06-30 and Greenway Tree Planters isn't registered before 2025-04-01, so those gifts drop out; Eastmere Juniors Football, Quarry Row Street Party Fund and Friends of the Old Mill aren't on the register. Per-charity cap 1,500 bites on Riverbank (1,726.50) and North Shore Lifeboats (2,000).
+- **Childcare (§8.3):** Lina (18) and Max (13 on 31-12) not eligible; Pia 4,814.50 capped at 4,000. Ole 2,940.75.
+- **Tax paid (§11):** 2025 instalments only (4 × 650); the 2024 payment and 2024 late-payment interest don't count.
+
+Verification: script run end to end on the documents (checked the 2025 Lumen interest/correction rows sum, all NG sales map to a named lot within its quantity, donation windows against the register, no refund exceeding its origin), and bracket tax re-added by hand: 36,000 × 18% + 60,000 × 30% + 44,000 × 40% + 17,082.69 × 47% = 14,117.89.

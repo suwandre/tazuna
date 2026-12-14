@@ -1,0 +1,24 @@
+The generator is built in `sitegen/` (stdlib only) and builds `example/` cleanly. All 32 tests pass. I haven't committed anything.
+
+**Run it**
+- `python3 -m sitegen build example /tmp/example-out` writes the home page, one page per published post, one page per tag with a published post, `feed.xml`, and `static/`. The `ideas.md` draft is left out, as the spec requires.
+- An invalid site prints `error: PATH: MESSAGE` lines to stderr, exits 1, and leaves `OUT` untouched. The build renders everything in memory first, so nothing is written until the site is known to be valid.
+
+**Layout**
+- `sitegen/markdown.py`: blocks and inline markup, plus the plain-text summary.
+- `sitegen/posts.py`: front matter, validation and slugs.
+- `sitegen/templates.py`: placeholder checks and single-pass rendering.
+- `sitegen/feed.py`: the Atom feed.
+- `sitegen/site.py`: loading, rendering and writing.
+- `sitegen/cli.py` and `__main__.py`: the command.
+- `tests/test_sitegen.py`: unit and end-to-end tests, run with `python3 -m unittest discover -s tests`.
+
+**Choices the spec doesn't settle**
+- **Error messages:** only the slug-collision line is fixed by the spec, so the other message wording is mine. A post with several problems gets one line per problem.
+- **Missing folders:** a missing `content/` or `templates/` file is an error, since the spec doesn't mark them optional.
+- **OUT safety:** if OUT is SRC or contains it, the build refuses with an error line instead of deleting the source.
+- **Static copy:** empty subfolders under `static/` are created in the output too.
+- **Emphasis:** the text inside `**…**` or `*…*` is not parsed for further emphasis, so `***a***` gives `<strong>*a</strong>*`. A link's text is parsed for emphasis, as the spec says.
+- **Blank lines:** a line of only tabs is not blank in Markdown, because the spec says "empty or only spaces".
+- **Escaping:** HTML uses `html.escape`; the Atom feed uses `&quot;` and `&apos;`.
+- **Whitespace:** block-level HTML is joined with newlines, which the spec allows.

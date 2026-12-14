@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions, and `go test` passes for `promql`, `promql/parser` and `promql/promqltest`.
+
+**The change:** the parser now wraps a parenthesised number in a `*DurationExpr` with `Wrapped: true`, the same way multi-term expressions already work. Before, offsets and ranges collapsed a bare literal into a `time.Duration` and dropped the parentheses. The edits are in `generated_parser.y`, its generated `generated_parser.y.go`, and `applyUnaryOpToDurationExpr` in `parse.go`.
+
+**Generated file edited by hand:** `goyacc` isn't installed here and couldn't be fetched, so I made the same edit to `generated_parser.y.go` by hand. Please run `make parser` to confirm it regenerates identically.
+
+**Outputs:**
+- `foo offset (5m)` and `foo[(5s)]` now round-trip unchanged.
+- `foo offset (5)`, `foo offset +(5)` and `foo offset -(5)` also keep their parentheses and print as written.
+- The bare form (`foo offset 5`) still prints as `5s`.
+
+**Tests:**
+- I added the five issue cases to `printer_test.go`.
+- Two existing cases in `parse_test.go` (`foo offset +(5)` and `foo offset -(5)`) expected the old collapsed AST, so I updated them to the new `OriginalOffsetExpr` form.
+- The engine's duration evaluator already handles these nodes. I didn't add a test that evaluates a query with a parenthesised offset.
+
+I haven't run `make lint`, committed anything, or opened a PR.

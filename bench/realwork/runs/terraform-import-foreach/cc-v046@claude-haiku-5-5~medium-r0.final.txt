@@ -1,0 +1,10 @@
+**`internal/command` result:** `exit=1`. One test failed, `TestInit_providerLockFileReadonly`, with a provider checksum mismatch. I reran it against the original code and it fails there too, so it predates this change. Every other test in the package passed.
+
+**The import fix:**
+- **Root cause:** `refactoring.FindImportStatements` deduplicated import blocks by resource address, so the second block for `terraform_data.t["b"]` was silently discarded.
+- **Change:** blocks with a static `to` now dedupe on the full instance address, so each instance keeps its own block. Blocks with a dynamic `to` (e.g. `each.key`) still dedupe per resource, as before. Unclaimed import targets for one resource now share a single graph node.
+- **Verification:** the report's repro now plans `"a"` and `"b"` as imports. The new plan test fails on the original code and passes with the fix. `internal/refactoring`, `internal/terraform`, and `internal/configs/...` pass.
+- **Files:** `internal/refactoring/import_statement.go`, `internal/terraform/context_plan.go`, `internal/terraform/transform_config.go`, plus the new tests and fixture and a changelog entry in `.changes/v1.17/`. The changelog has no `Issue` field, so add the issue number before merging.
+- **Still open:** a dynamic and a static block that target the same resource can both be kept, and if they resolve to the same instance the later one silently overwrites the earlier. That needs a conflict diagnostic, which I didn't add.
+
+Nothing is committed.

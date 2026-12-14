@@ -1,0 +1,31 @@
+I've written the 2025 figures to `answers.json` at the project root, in the README format. The result is a refund of **2,526.80 T**.
+
+| Line | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term net | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+Judgement calls that shaped the numbers:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her pension contributions are capped at 10,000 T. Joel's 2024 Kettle Lane statement is excluded.
+- **Interest:** Lumen Bank interest and corrections are counted alongside the certificates, including Pia's account. The 2024 Harbour certificate is excluded.
+- **Dividends:** Counted by pay date. Only TWX dividends' withholding is credited and counted as tax paid.
+- **Capital gains:** Northgate sales use their named lots; Fernhill sales are matched first-in, first-out per account and security. Cancelled trades are ignored. The 2024 carryforward of 13,300.22 T is used up to half the net gain.
+- **Rental:** Rent includes the 2,150 T January 2026 payment received on 29 December 2025. The tenant deposit and its refund are excluded, as are improvements and mortgage principal. Shared costs and depreciation use 96/175 of the floor area.
+- **Donations:** Charities not on the register on the donation date are excluded, as are donations reversed by refunds. Each charity is capped at 1,500 T.
+- **Childcare:** Only Pia and Ole count; Max was 13 at year end and Lina was 18.
+- **Child credit:** Three children are under 18 on 31 December 2025 (Lina turned 18 that month).
+- **Tax paid:** The four 2025 instalments of 650 T each from the Revenue Office statement. The 2024 balance, the 2023 refund and the 2024 late-payment interest are excluded.
+
+I checked the arithmetic by hand, including the brackets, credits and balance. I also confirmed the file matches the script's output exactly. The repository has no test suite, so there was nothing else to run. The change is uncommitted, since you didn't ask for a commit. The scratch scripts are in `/tmp/taxwork`, outside the project.

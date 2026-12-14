@@ -1,0 +1,16 @@
+I've built `sitegen` as a standard-library-only Python package. Running it on `example/` works: it builds 2 post pages, the home page, 3 tag pages (`intro`, `markdown`, `meta`), `feed.xml` and `static/style.css`. The draft post `ideas.md` was correctly left out. I checked the output by reading it rather than with a test suite, and there are no automated tests in the repo.
+
+The code is in `sitegen/cli.py`, with `sitegen/__main__.py` so `python3 -m sitegen build SRC OUT` works.
+
+**What I checked by hand:**
+- The example's post pages, the `intro` tag page and the feed all match the formats in the spec. Escaping, newest-first ordering, the trailing slash dropped from `base_url`, and the feed summaries are right.
+- Some tricky inline cases come out as I read the spec: `2 * 3 * 4` stays plain, `snake_case` stays plain, an unpaired backtick stays as text, emphasis works inside link text and inside bold, and the URL in a link is escaped.
+- With three problems in one site (an unknown placeholder in a template, an impossible date `2025-02-30` in a file with `\r\n` line endings, and a duplicate slug), it printed three `error:` lines and exited with status 1. The duplicate-slug line matches the spec's wording exactly: `slug "hello" is already used by content/hello.md`.
+
+**Where the spec left the choice to me:**
+- **Error messages:** apart from the duplicate-slug one, the wording is mine (e.g. `invalid date "…"`, `title is required`, `unknown placeholder "…"`). Each invalid post gets one line, for the first problem found in it. Lines come out in this order: `site.json`, then templates, then posts by file name.
+- **Duplicate slugs:** only posts that are otherwise valid are checked against each other.
+- **Templates:** all four are checked for unknown placeholders on every build, even one that won't be used (such as `tag.html` when no published post has tags).
+- **Feed escaping:** `&`, `<`, `>` and `"` are escaped; `'` is left as it is.
+- **Wrong command line:** it prints a usage line and exits with status 2.
+- **Writing the output:** the whole site is checked before anything is touched. Only then is `OUT` cleared and written, so a failed build leaves it as it was.

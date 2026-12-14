@@ -1,0 +1,18 @@
+I wrote `answers.json` in the repo root, in the README's format. Run 42 has one failing sample: **S03** (70.44% of reads pass, below the 85% threshold).
+
+Before computing, I applied the corrections in `run_notes.md`:
+- **Barcodes:** S03 is TTAGGCAT and S04 is TGACCAGT, the reverse of `samplesheet.csv`.
+- **S08:** withdrawn, so its GATCAGTC reads are excluded from every answer and total.
+- **S05:** its reads come from lanes 1 and 2, and both files are counted.
+
+Headline figures:
+
+| Measure | Value |
+|---|---|
+| Reads in (S01–S07) | 22,050 |
+| Run % passing | 87.88 |
+| Adapter-trimmed reads | 3,899 |
+| Discarded: too short / too many N / low quality | 1,862 / 298 / 634 |
+| Top 6-mer: control / treated | GTCCAT / CTTGAC |
+
+The per-sample values are all in `answers.json`. The calculation script is in `/tmp/rwqc_script/qc.py`, outside the data directory. It ran without assertion failures, and it skipped only the S08 reads.

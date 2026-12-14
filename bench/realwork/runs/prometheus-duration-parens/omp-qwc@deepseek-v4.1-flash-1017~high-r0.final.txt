@@ -1,0 +1,22 @@
+Implemented round-trip preservation for parenthesized single duration literals.
+
+**Changes**
+- `NumberLiteral` gains `Wrapped bool`; `String()` prints enclosing parens.
+- Duration-expression AST fields (`RangeExpr`, `StepExpr`, `OriginalOffsetExpr` on matrix/subquery/vector selectors) are now `Expr`, so a wrapped literal can be retained instead of collapsing to an evaluated `time.Duration`.
+- Grammar: `paren_duration_expr` sets `Wrapped` on `NumberLiteral`; unary `+`/`-` no longer fold the sign into a wrapped literal; wrapped literals are stored in expression fields and no longer also set the numeric field (so printing uses the expression).
+- Generated parser regenerated with goyacc.
+- Tests updated for the new ASTs and printer cases added.
+
+**Round-trip now**
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset +(5)` → `foo offset (5)` (`+` was already dropped for parenthesized durations, e.g. `+(5*2)`)
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo offset (5m)` → `foo offset (5m)`
+- `foo[(5s)]` → `foo[(5s)]`
+- Also covered: `(-5)`, subquery ranges/steps/offsets, and nested `(5m)` terms.
+
+**Verification**
+- `go test ./promql/parser/` — pass
+- `go test ./promql/... ./web/api/v1` — pass
+- `go build ./...` — pass
+- `golangci-lint run ./promql/parser/...` — no issues

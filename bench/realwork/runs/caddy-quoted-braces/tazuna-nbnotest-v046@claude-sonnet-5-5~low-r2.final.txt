@@ -1,0 +1,9 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` parses. Tests pass for `caddyconfig/caddyfile`, `caddyconfig/httpcaddyfile` and the other packages under `caddyconfig` (`go test . ../...`). I didn't run the rest of the repo's tests, lint or the integration tests. I also didn't run your `respond "{"` example through the full adapter, only through `Parse`.
+
+- **Helpers:** I added `isOpenBrace()` and `isCloseBrace()` to the dispenser. They match only unquoted braces.
+- **Where they're used:** `NextArg`, `NextBlock`, `ArgErr`, and the parser's directive, block-body and snippet-nesting handling now call them.
+- **Tests:** `TestQuotedBracesIgnoredForBlocks` in `parse_test.go` covers `"{"`, `"}"`, a backtick-quoted `{`, and a quoted brace inside a nested `handle { … }`.
+
+I haven't touched the check in `parse.go` that starts the `{block}` substitution handling. It compares the token text without checking for quotes, so a quoted `"{blocks.x}"` there is still treated as a substitution. I haven't tested whether that matters.
+
+Per the project's AI-contribution rules, if you submit this, disclose that it was AI-assisted (Claude Sonnet 5.5).

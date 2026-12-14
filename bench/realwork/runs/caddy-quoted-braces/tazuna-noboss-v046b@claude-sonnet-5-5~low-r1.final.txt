@@ -1,0 +1,14 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside a site block now parses. Tests pass for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I didn't run the integration tests or the rest of the repo.
+
+The lexer already records whether a token was quoted, so the parser and dispenser just weren't checking it. I added `isOpenBrace()` and `isCloseBrace()` on `Token` in `lexer.go`, which match only unquoted braces. I used them everywhere `parse.go` and `dispenser.go` compared a token's text to `"{"` or `"}"`:
+- server-block address parsing;
+- directive segments;
+- `blockTokens`;
+- `NextArg`, `NextBlock` and `ArgErr`;
+- snippet detection.
+
+I added `TestParseQuotedBraces` in `parse_test.go`. It covers `"{"`, `"}"` and a backtick-quoted `{` with a nested block containing a quoted `}`.
+
+I didn't touch the `{}` and `{blocks.…}` placeholder checks, since those aren't block delimiters.
+
+This change was written with AI assistance (Claude Sonnet 5.5), which the project's contribution rules ask you to disclose. You'll also need to be able to explain each line of it yourself.

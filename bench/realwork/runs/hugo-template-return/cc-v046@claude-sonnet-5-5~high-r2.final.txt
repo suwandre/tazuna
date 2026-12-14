@@ -1,0 +1,30 @@
+`return` now works in any template, not just partials, and anywhere in the template. The `tpl/...` and `hugolib/...` suites pass apart from tests that need network access or the warpc runtime (listed below).
+
+## How it works
+- **Sentinel:** `texttemplate.ReturnError{Value any}` lives in `hugo_template.go`. `evalCall` turns it into a panic, and `executeWithState` recovers it and returns it as the execution error. This is the same trapping pattern `break`/`continue` use, and the stock `exec.go` is untouched.
+- **`return` function:** `partials.Namespace.Return(args ...any)` returns the sentinel with an optional value. It takes zero or one argument.
+- **Store and partials:** `TemplateStore.ExecutePartial` returns `(value, returned, err)`. `ExecuteWithContextAndKey` swallows the sentinel, so page templates, shortcodes and the other callers of `ExecuteWithContext` just stop early. `doInclude` uses the returned value if `return` ran, otherwise the rendered output.
+- **Removed:** the partial return-wrapper rewrite (the `$`/`.` swapping, the `contextWrapper` and `ParseInfo.HasReturn`) and the "must be last command" limitation.
+- **Compatibility:** `{{ return add . 42 }}` is rewritten to `return (add . 42)` in `tplimpl` (`wrapReturnArgs`). Without it that form would now pass `add`, `.` and `42` as separate arguments.
+
+## Behaviour changes
+- Output written before a `return` in a partial is discarded; the returned value wins. A partial that doesn't hit `return` still returns its rendered output.
+- A `return` inside a `{{ define }}`, `{{ template }}` or `{{ block }}` ends the whole current execution, not just that inner template. I left it that way to avoid patching the stock `walkTemplate`.
+- `{{ return X | string }}` now stops at `return`. `TestPartialReturnPanicIssue13600` expected the old "wrong number of args for string" error. It now fails earlier, at `delimit`, so I updated its assertion; it still checks that nothing panics.
+
+## Tests
+Added to `tpl/partials/partials_integration_test.go`:
+- `TestReturnEarlyInPartial` covers conditional return, return inside `range`, bare `return`, piped `return`, `partialCached` and falsy values.
+- `TestReturnInTemplate` covers early return in `home.html` and in partials called from a page template.
+- `TestReturnTooManyArgs` covers the arity check via `partials.Return`.
+
+## Failing tests
+`go test` on `tpl/...`, `hugolib/...`, `resources/...`, `markup/...`, `commands/...` and `internal/...` fails only in these tests:
+- **`TestVimeoShortcode`:** also fails on the base commit.
+- **Git module tests and `TestModulePrivateRepo`:** hit 403s on module downloads.
+- **`TestGetRemoteHead` and `TestGetRemoteResponseHeaders`:** need network access.
+- **warpc tests (`TestGreet*`, `TestKatexParallel`):** I didn't check these against base, but they don't touch templates.
+
+`./check.sh` couldn't run staticcheck offline; `gofmt` and `go vet` are clean.
+
+I haven't committed anything.

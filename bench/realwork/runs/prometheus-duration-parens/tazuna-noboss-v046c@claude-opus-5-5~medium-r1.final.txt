@@ -1,0 +1,26 @@
+I've fixed it: in an offset or range bracket, `(N)` around a single number or duration now keeps its parentheses through `Expr.String()`. The parser, promql engine and web API test suites all pass with the change.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+
+The cases that already round-tripped print the same as before. `+(5)` keeps its parentheses but loses the `+`, which is what `foo offset +(5m + 1m)` already did.
+
+**How it works:** a number on its own has no field to remember the parentheses, so the parser now wraps it in a duration expression with the parentheses flag set (`promql/parser/parse.go`, `generated_parser.y`). It's treated as a unary `+`, which the engine's duration evaluation and the web API translation already support. I regenerated `generated_parser.y.go` with goyacc; the generated diff is just that rule.
+
+**What changes for callers:** queries like `foo offset (5m)` or `foo[(5s)]` now fill in `OriginalOffsetExpr` / `RangeExpr` instead of `OriginalOffset` / `Range`. The concrete value is filled in at query time, the same way `(5m + 1m)` already works. Anything that reads `Range` or `OriginalOffset` straight after parsing, without running the engine, will see 0 for these queries.
+
+**Error checks kept:** `foo[(0)]` and `foo[-(5s)]` still fail at parse time with "duration must be greater than 0". Without a new check they would only have failed at query time. `foo[(-5)]` was already handled and still fails at parse time.
+
+**Small extra fix:** `DurationExpr.Pretty` now leaves out the redundant `+` the same way `String()` does, so the new node doesn't print as `(+5s)`. The web UI's own query formatter would still show `(+5s)`; that's valid PromQL, but you may want to tidy it in a follow-up.
+
+**Tests:**
+- **Parser:** updated the expected trees for `foo offset +(5)` and `-(5)`, and added cases for `(5m)`, `[(5s)]`, `[(0)]` and `[-(5s)]`.
+- **Printer and Pretty:** added round-trip cases to the printer table and a check that `Pretty` matches `String()`.
+- **Engine:** added evaluation cases to `duration_expression.test` for `offset (4)`, `+(4)`, `-(4)`, `(4s)` and `[(30m)]`. They confirm the wrapped values are actually used rather than read as 0.
+
+I haven't run `make lint` or committed anything; when you commit, use `git commit -s` for the DCO sign-off.

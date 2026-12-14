@@ -1,0 +1,19 @@
+The booking service is built to SPEC.md: a `booking` package exporting `NewHandler(dataDir)`, plus a `cmd/rooms` server. `go vet` is clean, and `go test -race ./...` passes. I also ran the binary and checked a booking, a clash, availability and the 405/404 responses with curl.
+
+**Files**
+- `booking/model.go`: types, validation (trimming, RFC 3339 parsing and UTC normalisation, quarter-hour, length and guest rules), and the pure day and free-slot arithmetic.
+- `booking/store.go`: all state behind one mutex, saved to `dataDir/state.json` via temp file, fsync and rename. A failed save returns 500 and leaves no change behind.
+- `booking/handler.go`: a small router, so every error (including unknown paths and 405s) is JSON with `Content-Type: application/json`. 405s carry an `Allow` header.
+- `booking/api_test.go` covers the rules and boundaries, ordering, id non-reuse, midnight-spanning bookings, availability, error and method handling, and 40 concurrent bookings for the same slot (exactly one succeeds). `booking/store_test.go` covers restart persistence, rollback when saving fails, corrupt state, and sharing across handlers.
+- `cmd/rooms/main.go`: `-addr` (default `:8080`) and `-data` (default `./data`) flags. Also `.gitignore` and a short README.
+
+**Decisions where the spec was silent**
+- **One store per folder:** handlers created on the same `dataDir` in one process share state and lock, so two handlers can't double-book.
+- **Check order:** for `POST /rooms/{id}/bookings`, a missing room returns 404 before the body is looked at. For the list and availability endpoints, the room 404 comes before the `date` 400.
+- **Lenient input:** unknown JSON fields are ignored. A body over 1 MiB is a 400.
+- **Times and titles:** lower-case `t`/`z` in RFC 3339 are accepted. Titles are stored trimmed.
+- **Ids:** a non-numeric or zero id in a path is a 404. `HEAD` is answered like `GET`.
+
+**Not covered**
+- Several server processes on one data folder are not safe, because the lock is in-process only.
+- Room deletion isn't in the spec, so it isn't implemented.

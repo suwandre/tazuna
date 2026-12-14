@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. The `promql`, `promql/parser` and `promql/promqltest` tests pass.
+
+A parenthesised literal such as `(5)` or `(5m)` now parses into a wrapped unary-plus `*DurationExpr` (`Wrapped: true`) instead of a bare `*NumberLiteral`. This reuses the existing `Wrapped` field, so the engine evaluates it unchanged. The change is in `paren_duration_expr` in `generated_parser.y` and in `applyUnaryOpToDurationExpr` in `parse.go`, plus a small helper there. I regenerated `generated_parser.y.go` with goyacc.
+
+Resulting output:
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+Because the offset is now stored as a duration expression, `foo offset +(5)` and `foo offset -(5)` no longer fill `OriginalOffset` with a plain `time.Duration`. I changed the expected ASTs for those two cases in `TestParseExpressions` to match. I also added the five round-trip cases above to `printer_test.go`.
+
+I haven't run `make lint`. I also haven't written the commit or PR text.

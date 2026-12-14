@@ -1,0 +1,254 @@
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..501512f 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. This also applies to `section`, `taxonomy`, and `term` pages, where it affects the URL of the page and all of its descendants. This front matter field is not applicable to `home` pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..cfb26c9 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,8 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
++	"github.com/gohugoio/hugo/hugofs/files"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -117,11 +119,34 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	pageInfoPage := p.PathInfo()
+ 
+ 	pageInfoCurrentSection := p.CurrentSection().PathInfo()
+-	if p.s.Conf.DisablePathToLower() {
++	disablePathToLower := p.s.Conf.DisablePathToLower()
++	if disablePathToLower {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	if kinds.IsBranch(p.Kind()) {
++		base := baseWithSectionSlugs(p, pageInfoPage, disablePathToLower)
++		if base != pageInfoPage.Base() {
++			pageInfoCurrentSection = parseBranchPath(p, base, disablePathToLower)
++		}
++	} else if cs := p.CurrentSection(); !cs.IsHome() {
++		csInfo := cs.PathInfo()
++		if disablePathToLower {
++			csInfo = csInfo.Unnormalized()
++		}
++		csBase := csInfo.Base()
++		if base := baseWithSectionSlugs(cs, csInfo, disablePathToLower); base != csBase {
++			pagePath := pageInfoPage.Path()
++			if strings.HasPrefix(pagePath, csBase) {
++				pageInfoPage = p.s.Conf.PathParser().Parse(files.ComponentFolderContent, base+pagePath[len(csBase):])
++				if disablePathToLower {
++					pageInfoPage = pageInfoPage.Unnormalized()
++				}
++			}
++		}
++	}
++
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+ 		Kind:        p.Kind(),
+@@ -207,3 +232,43 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// baseWithSectionSlugs returns the base path of p with the slug of p and any
++// ancestor branch pages applied.
++func baseWithSectionSlugs(p page.Page, pi *paths.Path, unnormalized bool) string {
++	base := pi.Base()
++	if base == "" {
++		return ""
++	}
++
++	var transformed, prev string
++	for _, ap := range append(p.Ancestors().Reverse(), p) {
++		api := ap.PathInfo()
++		if unnormalized {
++			api = api.Unnormalized()
++		}
++		apBase := api.Base()
++		if apBase == "" || !strings.HasPrefix(apBase, prev) {
++			continue
++		}
++		transformed += strings.TrimPrefix(apBase, prev)
++		if slug := ap.Slug(); slug != "" {
++			transformed = path.Join(path.Dir(transformed), slug)
++		}
++		prev = apBase
++	}
++
++	if prev != base {
++		transformed += strings.TrimPrefix(base, prev)
++	}
++
++	return transformed
++}
++
++func parseBranchPath(p *pageState, base string, unnormalized bool) *paths.Path {
++	pi := p.s.Conf.PathParser().Parse(files.ComponentFolderContent, base+"/_index.md")
++	if unnormalized {
++		pi = pi.Unnormalized()
++	}
++	return pi
++}
+diff --git a/hugolib/page_paths_slug_test.go b/hugolib/page_paths_slug_test.go
+new file mode 100644
+index 0000000..8ea6ec8
+--- /dev/null
++++ b/hugolib/page_paths_slug_test.go
+@@ -0,0 +1,141 @@
++// Copyright 2025 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import "testing"
++
++func TestSlugForSectionTaxonomyAndTerm(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.com/"
++[taxonomies]
++tag = "tags"
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++---
++-- content/help/how-to-frob/_index.md --
++---
++title: How to frob
++slug: como-frobear
++---
++-- content/help/how-to-frob/post.md --
++---
++title: Post
++---
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: bar
++---
++-- layouts/list.html --
++Kind: {{ .Kind }}|RelPermalink: {{ .RelPermalink }}|Path: {{ .Path }}|SectionsPath: {{ .SectionsPath }}|
++-- layouts/single.html --
++Kind: {{ .Kind }}|RelPermalink: {{ .RelPermalink }}|Path: {{ .Path }}|SectionsPath: {{ .SectionsPath }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/ayuda/index.html",
++		"Kind: section|RelPermalink: /ayuda/|Path: /help|SectionsPath: /help|")
++	b.AssertFileContent("public/ayuda/como-frobear/index.html",
++		"Kind: section|RelPermalink: /ayuda/como-frobear/|Path: /help/how-to-frob|SectionsPath: /help/how-to-frob|")
++	b.AssertFileContent("public/ayuda/como-frobear/post/index.html",
++		"Kind: page|RelPermalink: /ayuda/como-frobear/post/|Path: /help/how-to-frob/post|SectionsPath: /help/how-to-frob|")
++	b.AssertFileContent("public/etiquetas/index.html",
++		"Kind: taxonomy|RelPermalink: /etiquetas/|Path: /tags|SectionsPath: /tags|")
++	b.AssertFileContent("public/etiquetas/bar/index.html",
++		"Kind: term|RelPermalink: /etiquetas/bar/|Path: /tags/foo|SectionsPath: /tags/foo|")
++
++	b.AssertFileExists("public/help/index.html", false)
++	b.AssertFileExists("public/help/how-to-frob/index.html", false)
++	b.AssertFileExists("public/help/how-to-frob/post/index.html", false)
++	b.AssertFileExists("public/tags/index.html", false)
++	b.AssertFileExists("public/tags/foo/index.html", false)
++}
++
++func TestSlugForSectionMultilingual(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.com/"
++defaultContentLanguage = "en"
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/p1.en.md --
++---
++title: P1
++---
++-- content/help/p1.es.md --
++---
++title: P1 ES
++slug: p1-es
++---
++-- content/help/how-to-frob/_index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/_index.es.md --
++---
++title: Cómo hacer frob
++slug: como-frobear
++---
++-- content/help/how-to-frob/post.en.md --
++---
++title: Post
++---
++-- content/help/how-to-frob/post.es.md --
++---
++title: Post ES
++slug: como-frobear-post
++---
++-- layouts/list.html --
++{{ .RelPermalink }}|
++-- layouts/single.html --
++{{ .RelPermalink }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "/help/|")
++	b.AssertFileContent("public/help/p1/index.html", "/help/p1/|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "/help/how-to-frob/|")
++	b.AssertFileContent("public/help/how-to-frob/post/index.html", "/help/how-to-frob/post/|")
++
++	b.AssertFileContent("public/es/ayuda/index.html", "/es/ayuda/|")
++	b.AssertFileContent("public/es/ayuda/p1-es/index.html", "/es/ayuda/p1-es/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "/es/ayuda/como-frobear/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/como-frobear-post/index.html", "/es/ayuda/como-frobear/como-frobear-post/|")
++}
+\ No newline at end of file

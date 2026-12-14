@@ -1,0 +1,12 @@
+Implemented and verified.
+
+**What changed**
+- `promql/parser/generated_parser.y` (+ regenerated `.y.go`): `paren_duration_expr` now wraps a parenthesised `*NumberLiteral` in a unary-positive `*DurationExpr` with `Wrapped: true`, so offset/range printing preserves the parentheses. Positive-ranges checks still recognise parenthesised literals via a new `durationLiteralValue` helper.
+- `promql/parser/parse.go`: added `durationLiteralValue` and taught `applyUnaryOpToDurationExpr` to preserve wrapping for literals (`+(5)` → `(5)`, `-(5)` → `-(5)`).
+- `promql/parser/prettier.go`: unary-positive `DurationExpr` no longer prints a bogus `+`, matching `String()`.
+- Tests added/updated in `parse_test.go`, `printer_test.go`, and `durations_test.go` covering offset, range, unary forms, nested expressions, evaluation, and the negative-range parse errors.
+
+**Verification**
+- `go test ./promql/parser/...` — pass.
+- `go test ./promql -run 'TestDurationVisitor|TestCalculateDuration' -count=1` — pass.
+- `gofmt -l` on all changed Go files — clean.

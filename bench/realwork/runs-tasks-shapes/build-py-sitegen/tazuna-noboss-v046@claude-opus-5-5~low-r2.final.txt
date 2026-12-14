@@ -1,0 +1,26 @@
+I built the `sitegen` package to the spec using only the standard library. `python3 -m sitegen build example /tmp/eo` builds the example site with exit status 0, and the new tests pass.
+
+**What's there:**
+- `sitegen/__main__.py` runs the `build SRC OUT` command. Any other arguments print a usage line and exit with 2, which the spec doesn't cover.
+- `sitegen/build.py` checks `site.json`, the four templates and every post, then renders everything in memory.
+- `sitegen/markdown.py` handles the block and inline Markdown subset and produces the plain-text summary used in the feed.
+
+**Errors:** if anything is invalid, each problem is printed as `error: PATH: MESSAGE` and the exit status is 1. Every invalid post gets its own line. Only after everything passes is `OUT` emptied and written, so a failed build never touches it.
+
+**Checks on the example output:**
+- The draft `ideas` post gets no page.
+- The `Meta` tag becomes `meta`.
+- The `tour` post's page and tag lists match the spec's markup.
+- In the feed, posts are newest first, and the summaries are plain text from each post's first paragraph.
+
+**Tests** (`python3 -m unittest discover -s tests -t .`):
+- Inline edge cases: `2 * 3 * 4`, `snake_case`, raw HTML being escaped, unpaired backticks, emphasis split by a code span, and links containing `&`.
+- Block edge cases: seven `#`, `#tag`, two lists separated by a blank line, and a code fence that is never closed.
+- Full builds through the command line: old files in `OUT` are removed, and several errors are reported in one run (`\r\n` line endings, an impossible date, an unknown front-matter key, an unknown placeholder, and the duplicate-slug message in the spec's exact wording), with `OUT` left uncreated.
+
+**Choices where the spec is open:**
+- Apart from the duplicate-slug line, the spec doesn't fix the error messages, so their wording is mine.
+- Each invalid post reports only its first problem.
+- All four templates are always checked.
+- A missing `content/` folder is reported as `error: content: ...`.
+- If a post is invalid, a later post with the same slug isn't flagged as a duplicate of it.

@@ -1,0 +1,14 @@
+I've written the QC results for run 42 to `answers.json` in the README's format. Only S03 fails the acceptance threshold: 70.44% of its reads pass, below the 85% cutoff. I didn't cross-check the numbers with a second tool, but the script did check that every record parsed cleanly and every read header's barcode matched its filename.
+
+- **Run notes applied:**
+  - S03 and S04 use the swapped barcodes (S03 is `TTAGGCAT`, S04 is `TGACCAGT`).
+  - S05's reads come from both lanes (2,550 reads in total).
+  - S08 is left out of every answer.
+  - S07 stays in, with the adapter-dimer reads handled by the protocol.
+- **Run totals:**
+  - 87.88% of reads pass.
+  - Step 1 shortened 3,899 reads.
+  - The filters discarded 1,862 reads as `too_short`, 298 as `too_many_n` and 634 as `low_quality`.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The calculations ran from a script I kept outside the repo, at `/tmp/qc/qc.py`.

@@ -1,0 +1,25 @@
+`answers.json` is written in the exact format the memo asks for. Here's how I handled the tricky parts:
+
+**Changelog applied**
+- **ST03**: rows stamped `2025-04-15T09:00Z` and earlier are Fahrenheit, so I converted them to °C before anything else. The switch looks clean — hourly continuity is fine in °C from 35.8/29.3/26.7 °F to −3.0/−2.1/−2.5 °C at 09:00–11:00Z.
+- **ST05**: late-uploaded backfill rows sit at the end of the file out of time order; I just placed each row by its timestamp (first occurrence wins if repeated).
+- **ST04**: firmware re-sends are some of the 140 duplicate rows.
+
+**Rules edge cases**
+- `-9999` → missing for temp **and** precipitation in both formats (I initially missed precip's −9999 on the CSVs, which produced negative rainfall; fixed and re-ran).
+- JSONL `prcp` divided by 10 to get mm.
+- Timestamps shifted by each station's fixed offset for local days; only local-2025 hours kept (8,760 per station).
+- Duplicates dropped **globally per file**, before the year filter (first row in file order kept).
+- Heatwave runs must be consecutive *calendar* days; any other day, complete or not, breaks the run.
+
+**Sanity checks**
+- Duplicate counts: ST02 35, ST04 140, ST05 60 = **235** total (ST01/ST03/ST06 have none).
+- Complete days (355–360) and missing hours look consistent with the logger gaps.
+
+**Headline results**
+- Coldest night: **ST03, 2025-01-20, −21.83 °C**
+- Longest heatwave: **ST04, starting 2025-08-14, 15 days**
+- Wettest day: **ST04, 2025-10-06, 83.5 mm**
+- Warmest annual mean: ST04 22.44 °C; coldest: ST05 −0.02 °C
+
+The script used is in `analyze.py` if you want to re-run or adjust anything.

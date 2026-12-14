@@ -1,0 +1,19 @@
+Quoted braces are now treated as literal text, so the issue's config parses and `respond "{"` produces a response body of `{`.
+
+**Root cause:** the lexer already marked `"{"` as a quoted token, but the parser and dispenser compared token text to `{`/`}` without checking that flag. A quoted `"}"` therefore closed a block early, and a quoted `"{"` opened one. Before the fix, `respond "}"` failed with "Unexpected '}' because no matching opening brace", and the same thing happened when the snippet was imported.
+
+**Changes** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted braces.
+- `parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers directive and block parsing, `blockTokens`, `NextBlock`, `NextArg`, `ArgErr`, the import-mapping check, and the snippet nesting count.
+- `parse_test.go`: added `TestQuotedBracesDoNotAffectBlockParsing`, with cases for `"{"`, `"}"`, both together, a quoted `}` inside a nested block, and an imported snippet.
+
+**Verification:**
+- `go test` for `caddyconfig/...`, `modules/caddyhttp/...`, and `caddytest/...` with `-race -short` passes.
+- `caddytest/integration` passes when run with `TMPDIR=/tmp/sk`. Under the default temp path, three Unix-socket tests fail with `bind: invalid argument`. The path is too long for a macOS socket, so this is environmental and unrelated to the change.
+- `go build ./...`, `gofmt`, `go vet`, and `golangci-lint run` are clean.
+
+**Choices I made:**
+- Quoted braces are literal everywhere in structural parsing. Placeholder substitution such as `{block}` and `{blocks.*}` still matches quoted tokens. I left that alone because it isn't block parsing.
+- A quoted `"{"` in an address position is no longer an opening brace. It now produces the existing "Site addresses cannot end with a curly brace" error. I think that's the right result, but say so if you want quoted addresses handled differently.
+
+I haven't committed anything. If you open a PR, the AGENTS.md rules require disclosing the AI assistance and naming the model. Also, the human submitter has to be able to explain every line of the change.

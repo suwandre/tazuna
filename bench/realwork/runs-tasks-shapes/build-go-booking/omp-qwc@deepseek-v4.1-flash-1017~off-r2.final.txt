@@ -1,0 +1,19 @@
+Done. Built `booking` per spec plus `cmd/rooms`.
+
+**Layout**
+- `booking/booking.go` — `NewHandler(dataDir) (http.Handler, error)`, all endpoints, validation, persistence.
+- `cmd/rooms/main.go` — serves on `:8080`, data in `./data` (`ROOMS_ADDR`/`ROOMS_DATA` override).
+- `booking/booking_test.go` — spec coverage incl. rule ordering, concurrency, reloads.
+
+**Design**
+- One `sync.Mutex` guards all state; overlap check + insert happen under it, so concurrent requests can't double-book. `byRoom` keeps per-room bookings sorted by start (binary insert).
+- Persists `dataDir/state.json` after every mutation: temp file → `fsync` → `rename` → dir `fsync`. Failed saves roll memory back (500). Load derives id counters from stored values, floored at max id + 1 so ids never repeat.
+- `http.ServeMux` method patterns for routing; a thin `jsonFallback` (header-holding `spyWriter`) turns the mux's plain-text 404/405 into `{"error": ...}` with `application/json`.
+- Times parsed with `time.RFC3339` and stored `.UTC()`; start/end rendered as `...Z`. Quarter-hour check is on the UTC value, so offsets are normalized first.
+- Booking checks execute exactly in spec order: room (404) → body (400) → capacity (422) → overlap (409). 404/405/400/409/422 all carry an error body; 204 has none.
+
+**Verification (after last edit)**
+- `go vet ./...` clean, `gofmt` clean, `go test -race -count=1 ./...` passes: 7 tests covering empty `[]` listings, trimmed/case-insensitive name conflicts, 60-rune names, all body-invalid cases, exact-8h allowed, half-open boundary at 10:00, capacity-before-overlap, midnight-spanning booking on both days, merged availability, `[]`/deleted-id gaps, restart continuity of rooms/bookings/counters, and 50 goroutines racing the same slot → exactly 1×201, 49×409.
+- Live binary check: 201/200/204/405/404/409 responses, JSON `Content-Type` everywhere, availability math, and state surviving a restart with the next id continuing at 2.
+
+Two spec readings I chose deliberately: `?date=` present-but-empty is 400 on both list and availability; malformed `/rooms/{id}` (e.g. `abc`) is 404 rather than 405.

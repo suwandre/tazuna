@@ -1,0 +1,19 @@
+I've written `answers.json`. Here's what the run looks like and the decisions that shaped it.
+
+## Key inputs from the run notes
+- **S03/S04 barcodes corrected** — S03 is `TTAGGCAT`, S04 is `TGACCAGT` (opposite of the sheet).
+- **S08 withdrawn** — `GATCAGTC` is left out entirely: no key, no totals, no conditions.
+- **S05 on two lanes** — lane 1 + lane 2 combined (2,550 reads).
+- **S07 stays in** despite the adapter-dimer peak; the protocol handles it (it has the lowest passing rate after S03, 86.8%).
+
+## Results at a glance
+- **Total:** 23,050 reads in, 20,256 pass → **87.88% run-wide**.
+- **Discarded:** too_short 1,862 · too_many_n 298 · low_quality 634 (totals match the reads in).
+- **Adapter-trimmed reads:** 3,899 across all samples (passing or not).
+- **Failing acceptance:** only **S03** (70.44% passing, mostly short after adapter trimming — the strong adapter-dimer library). All others are ≥ 85% and ≥ 2,000 reads.
+- **Top 6-mers:** control `GTCCAT`, treated `CTTGAC`.
+
+## What's in `answers.json`
+All requested fields — `reads_in`, `reads_passing`, `pct_passing`, `mean_length`, `gc_pct`, `duplicate_pct`, `adapter_trimmed_reads`, `discarded`, `run_pct_passing`, `top_kmer`, `failing_samples` — in the README's format, with 2-decimal rounding and `S08` omitted.
+
+I also left `analyze.py` in the workspace, which reproduces the figures by applying the protocol exactly (find-leftmost-adapter then 5–12 base suffix, Phred+33 trailing Q<20 trim, then the three filters in order). Let me know if you want it cleaned up or the numbers re-run with any adjusted settings.

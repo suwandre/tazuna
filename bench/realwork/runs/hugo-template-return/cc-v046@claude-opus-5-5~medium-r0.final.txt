@@ -1,0 +1,28 @@
+`return` now works anywhere: it can stop a template early in partials and regular templates, and it no longer has to be the last command. The partial return-value AST rewrite is gone, and the change to the Go template fork is small. Every test failure left in `go test ./...` also fails the same way on the base commit, because this sandbox has no network.
+
+**How it works**
+- `return` is now a real template func, `partials.Return(args ...any)`. It returns a `*texttemplate.ReturnError{Value}` sentinel holding the optional value.
+- **Changes to the fork** (`hugo_template.go`, plus one line in `exec.go`):
+  - When a function call returns `*ReturnError`, `evalCall` panics with it. The check only runs when a call returns an error, so normal calls pay nothing.
+  - The top-level execution catches that panic and hands back the value. `Executer.ExecuteWithContext` now returns `(any, error)`.
+  - `walkTemplate` also catches it, so a `return` inside `{{ template }}` or `{{ block }}` ends only that template, like a Go function. Without this, a `return` inside `define "main"` would cut off the rest of `baseof.html`.
+  - `try` passes the `return` signal through instead of turning it into an error.
+- **Changes to `templatetransform.go`:**
+  - Removed the `contextWrapper` / `.Arg` / `Set` wrapper. `.` and `$` in partials are now the real argument.
+  - The transformer now only sets `ParseInfo.HasReturn` when a partial contains `return` with a value (`{{ return x }}` or `{{ x | return }}`). It also rewrites the old unparenthesized form `{{ return add . 42 }}` to `{{ return (add . 42) }}`, so existing sites keep working.
+
+**What partials return**
+- **Partial that returns a value:** the result is that value. If execution reaches the end without a `return`, the result is `nil`. The old rewrite effectively ran the first `return` unconditionally.
+- **Bare `{{ return }}` in a normal partial or template:** rendering stops early and whatever was already rendered is kept.
+
+**Tests**
+- I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early returns, piped values, `nil`, falling off the end, a bare return in a rendering partial, return inside `range`, inside `{{ template }}`, inside `try`, `.`/`$` access, and an early return inside a `baseof` block.
+- I changed the expected error in `TestPartialReturnPanicIssue13600`. The old expectation was a side effect of the rewrite; it now checks for the real error (`error calling delimit`).
+- The tests that fail both with and without this change are `TestVimeoShortcode`, `TestCommands`, the git-module tests, the `warpc` tests and `TestGetRemote*`.
+- `./check.sh` ran gofmt (passed) but stopped when it couldn't install staticcheck (`GOPROXY=off`), so staticcheck hasn't been run.
+
+**Edge cases to know about**
+- A value returned from a `{{ template }}` call is discarded, because `{{ template }}` produces no value.
+- The `return add . 42` rewrite only applies to the partial's main tree and to `define`d templates it actually calls with `{{ template }}`.
+
+Nothing is committed yet.

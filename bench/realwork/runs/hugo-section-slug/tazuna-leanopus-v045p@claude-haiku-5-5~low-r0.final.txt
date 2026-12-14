@@ -1,0 +1,14 @@
+`slug` now works on section, taxonomy and term pages, and it applies to the URLs of all their descendants. Your help/ example produces the paths you listed.
+
+**What changed**
+
+- `hugolib/page__paths.go`: a new `sectionPath` helper builds the section's URL path from its raw path, replacing the last segment with the slug where one is set. It does this recursively for each ancestor. Non-section directories between a section and a page are kept.
+- `resources/page/page_paths.go`: `TargetPathDescriptor.Section *paths.Path` is replaced by `SectionPath string`, which carries the slugged path. Section, taxonomy, term and descendant page URLs are built from it.
+- `hugolib/section_slug_test.go`: new integration test `TestSectionSlugMultilingual`. It covers a localized section, a nested section with a slug, a page under a localized section, and a localized taxonomy and term.
+- `docs/content/en/content-management/front-matter.md`: the `slug` entry no longer says sections, taxonomies and terms are excluded.
+
+**Verification**
+
+- `go test ./resources/page/... ./hugolib/... ./output/...` passes except four `TestGitInfo*` / `TestModulePrivateRepo` tests, which also fail on the untouched code (they need network/git access).
+- The new test passes.
+- gofmt and `go vet` are clean. `./check.sh` could not install staticcheck offline, so the lint step did not run.

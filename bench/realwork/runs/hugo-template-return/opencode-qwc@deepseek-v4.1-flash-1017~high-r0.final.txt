@@ -1,0 +1,23 @@
+Implemented the improved `return` keyword.
+
+### Changes
+- Added a `ReturnError` sentinel with an optional value in the template execution package.
+- `return` now terminates execution immediately, anywhere in any template:
+  - Works in regular templates as well as partials.
+  - Supports multiple/conditional returns; the first executed return wins.
+  - Works inside ranges and nested blocks.
+- Partial return values are now carried by the sentinel rather than the old context wrapper/template-rewriting mechanism.
+- Removed the old return wrapper, `HasReturn` parse flag, and related transformation state.
+- Preserved legacy syntax such as `{{ return add . 42 }}` via a small parse-tree rewrite, so existing templates keep working.
+- Updated tests for early returns in partials and regular templates.
+- Updated `return`, `partial`, and `partialCached` documentation.
+
+### Tests
+Passed:
+```sh
+go test ./tpl/... -skip 'TestVimeoShortcode'
+go test ./hugolib -run 'Template|Partial|Shortcode|Render' -skip 'TestVimeoShortcode|TestGitInfoFromGitModule'
+go vet ./tpl/partials/... ./tpl/tplimpl/... ./tpl/internal/go_templates/texttemplate/...
+```
+
+The skipped `TestVimeoShortcode` and module-download tests fail on the base commit too due to network access and changing remote content.

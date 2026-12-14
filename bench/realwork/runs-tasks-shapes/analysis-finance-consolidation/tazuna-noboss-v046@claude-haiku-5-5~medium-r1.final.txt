@@ -1,0 +1,22 @@
+I've written `answers.json` in the format the memo asks for. The file parses as valid JSON with all nine keys, and I checked the arithmetic (operating income and gross margin) by hand.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top 3 customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+The memo's rules applied to the exports:
+
+- **DE01 duplicate lines:** 72 lines in `ledger_de01.csv` repeat an entry ID already present. They're identical copies, so I counted each entry once.
+- **Reversals (840):** 140 reversal pairs exist in each of the three ledgers, and I excluded both sides of every pair (6 × 140 = 840). All reversal targets exist in the same file.
+- **Intercompany:** 733 live entries have a counterparty of US01, DE01 or JP01 and were left out of all external figures. Only their revenue is reported in the eliminated line.
+- **FX:** each entry was converted at the average rate of its own month, using exact decimal arithmetic. Rounding happens only on the final figures.
+
+The calculations used a scratch script outside the project folder. I didn't commit `answers.json`, since you didn't ask for a commit. The repository has no test suite, so verification was limited to the reconciliation checks above.

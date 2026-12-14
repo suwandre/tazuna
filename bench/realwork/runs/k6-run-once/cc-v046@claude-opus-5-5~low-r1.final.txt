@@ -1,0 +1,18 @@
+I added the `--once` flag. The new tests pass, and every other test in `./internal/cmd/...` and `./lib/executor/` passes except four that also fail on the unmodified code: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute` and `TestRunTags`. I didn't commit anything.
+
+**How it works:**
+- **Flag:** it's defined in `internal/cmd/options.go` next to `--vus`, `--iterations` and the other run-length flags. That flag set is shared, so `--once` works with `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It is also accepted by `k6 cloud upload`, since that command uses the same flags.
+- **Conflicts:** using `--once` together with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+- **When it applies:** in `internal/cmd/test_load.go`, the change happens after all config sources (CLI, env, script, config file) have been merged and before validation. That means nothing can override it. Archives and cloud uploads also carry the changed scenario.
+- **What it does** (`internal/cmd/once.go`):
+  - With no scenarios, `default()` runs with 1 VU and 1 iteration.
+  - With one scenario, the scenario keeps its name, `exec`, `env`, `tags` and `options`, and its executor becomes `shared-iterations` with 1 VU and 1 iteration. Everything else is dropped, including `startTime` and `gracefulStop`.
+  - With more than one scenario, it fails with `--once can run a single scenario only` and the invalid-config exit code.
+  - In every case, the top-level `vus`, `iterations`, `duration` and `stages` settings are cleared.
+- **Not saved:** the setting lives only in memory and is never written to config or archives.
+
+**Tests:**
+- `internal/cmd/once_test.go` unit-tests the conversion for no scenarios, one scenario and several scenarios.
+- `internal/cmd/tests/cmd_run_once_test.go` runs k6 end to end. It checks that one scenario keeps its `exec` and `env`, that `setup()` and `teardown()` still run, that a script's own `vus`/`duration` settings are replaced, and that every error case is reported.
+
+**Gap:** none of the tests run `k6 cloud run` or `k6 archive` themselves. Those commands go through the same config step, so they should behave the same, but that isn't verified.

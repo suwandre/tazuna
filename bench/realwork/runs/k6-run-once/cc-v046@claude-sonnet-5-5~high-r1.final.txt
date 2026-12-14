@@ -1,0 +1,19 @@
+`k6 run`, `k6 archive` and `k6 cloud run` (including `--local-execution`) now take `--once`, which runs the script with 1 VU and 1 iteration. The new tests pass. In the wider `go test` runs, `TestStdLogOutputIsSet` (`internal/cmd`), `TestRunTags`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute` (`internal/cmd/tests`) and `TestDnsResolve` (`lib/netext/httpext`) fail. The first four fail the same way with my changes stashed. I didn't re-run `TestDnsResolve` on the baseline; it needs real DNS, which I assume the sandbox lacks.
+
+I didn't run `make lint`, and I didn't run `cloud run --local-execution` or a real cloud upload end to end. The only coverage there is a check that the flag is registered on `cloud run`.
+
+**How it works**
+- `DeriveOnceScenario` in `lib/executor/execution_config_shortcuts.go` does the transform. It replaces the config with one `shared-iterations` scenario with 1 VU and 1 iteration. If there is exactly one scenario it keeps that scenario's name, `exec`, `env`, `tags` and `options` (browser). It drops `startTime`, `gracefulStop` and the executor's own fields. It also clears `vus`, `iterations`, `duration` and `stages`. With two or more scenarios it returns `--once can run a single scenario only`.
+- `internal/cmd/once.go` holds the flag, and `internal/cmd/test_load.go` applies it right after config consolidation. It has to be applied to the consolidated config because `archive` and `cloud run` serialise that config, not the derived one. That also makes it override options set in the script, env or config file.
+- Combining it with `--vus`, `--iterations`, `--duration` or `--stage` gives `--once cannot be combined with --<flag>`. Both errors exit with the invalid-config code.
+- `setup()` and `teardown()` run as usual. I also added a `--once` example to `k6 run --help`.
+
+**Behaviours to be aware of**
+- The new scenario keeps the `shared-iterations` default `maxDuration` of 10 minutes, so a single iteration longer than that gets interrupted. `-i 1` behaves the same way.
+- `k6 cloud upload` shares the option flags with the other commands but does not get `--once`, since you didn't list it. Moving `onceFlagSet()` into `optionFlagSet()` would add it there.
+
+**Tests**
+- Unit tests for the transform cover no scenarios, one scenario (all preserved and discarded fields), the default-`exec` case, multiple scenarios, and that the result passes the existing shortcut derivation.
+- Integration tests run `k6 run --once`. They cover a script with shortcut options, a single scenario with `exec`/`env`/`tags` plus `setup` and `teardown`, multiple scenarios, and each conflicting flag.
+- `k6 archive --once` is tested through the archive's `metadata.json`, including the multiple-scenarios error.
+- A flag-registration test covers `run`, `archive`, `cloud run`, and the absence on `cloud upload`.

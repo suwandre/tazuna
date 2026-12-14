@@ -1,0 +1,21 @@
+I added the `--once` flag. It works with `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud run --local-execution`. My new tests pass and golangci-lint reports 0 issues. Four existing tests fail (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`), but they fail the same way with my changes removed. I tested local execution only for the error cases, not a full successful run. Nothing is committed.
+
+**How it works**
+- **Where it's added:** the flag sits with the other shared run options (`internal/cmd/options.go`). Because of that it also shows up on `k6 cloud upload` and the old `k6 cloud script.js` form.
+- **When it's applied:** right after the config from all sources (script, config file, env vars, CLI) is merged, in `internal/cmd/test_load.go`. Archives and cloud uploads store the already-converted scenario.
+- **The conversion itself** is a new function `executor.ApplyOnceMode` in `lib/executor/once.go`:
+  - **No scenarios:** runs `default()` once with 1 VU (`shared-iterations`).
+  - **One scenario:** keeps its name, `exec`, `env`, `tags` and `options` (including browser options). Everything else is dropped: executor type, start time, graceful stop, durations, stages.
+  - **More than one scenario:** fails with "--once can run a single scenario only" (invalid-config exit code).
+  - `vus`, `iterations`, `duration` and `stages` are cleared so they can't override the converted scenario.
+- **Conflicts:** `--once` together with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>".
+- `setup()` and `teardown()` still run.
+
+**Behaviour you might not expect**
+- Only the command-line shortcut flags cause an error. The same settings coming from the script's options or env vars (`K6_VUS`, `K6_ITERATIONS`) are silently ignored, because otherwise `--once` would fail on any script that sets `vus` or `iterations`.
+- The converted scenario always records an explicit `exec`, even when it was just `"default"`.
+
+**Tests added**
+- `lib/executor/once_test.go`: the conversion for each case above.
+- `internal/cmd/tests/cmd_run_once_test.go`: `k6 run` end to end (each case, setup and teardown, each conflicting flag, env vars being ignored). It also checks that a `--once` archive runs as one iteration without the flag.
+- `internal/cmd/tests/cmd_cloud_run_once_test.go`: `k6 cloud run` uploads an archive with the converted scenario, and both cloud modes report the error cases.

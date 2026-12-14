@@ -1,0 +1,29 @@
+I've completed the return. `answers.json` is written, and the full working is in `calc.py` (rerun with `python3 calc.py` to reproduce every figure).
+
+## Results
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividends | 8,479.59 |
+| Capital gains — ST / LT | 0.00 / 21,775.65 |
+| Capital gains taxable | 5,443.91 |
+| Loss carried to 2026 | 2,412.40 |
+| Rental income | 36,431.56 |
+| **Total income** | **192,909.73** |
+| Donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 156,948.91 |
+| Income tax | 31,244.67 |
+| Credits (child / dividend) | 2,825.42 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **7,664.54** |
+
+## Main judgment calls
+- **Employment:** the 2024 Kettle Lane statement is ignored (wrong year), and Westbrook's **corrected** statement replaces the original. Ada's pension contributions total 10,799.10, so only 10,000 is deducted (Joel's 4,664.99 in full).
+- **Interest:** Cobalt 148.90 + Harbour Savings 612.38 + Pia's youth account 23.07 (all household members) + Lumen 1,165.16 (interest credits less the two negative corrections) = 1,949.51, less the 1,000 allowance.
+- **Dividends:** counted by **pay date** in 2025, gross (net + withheld) — this excludes Northgate dividends paid in January 2026 and includes Fernhill's 27 paid in 2025.
+- **Capital gains:** Northgate uses the named lot; Fernhill is FIFO per account/security over the full history (cancelled trades ignored, trade date only). Result: ST −13,586.32 netted against LT +35,361.97 → LT 21,775.65. The 13,300.22 loss brought forward is used short-term first, capped at half the net gain (10,887.83), leaving <br>`ST + 50% × LT` = 5,443.91 taxable and 2,412.40 to carry forward.
+- **Rental:** rent received in 2025 (including January 2026's early payment; the deposit and deposit refund excluded). Only Unit A and its 96/175 share of shared costs count; improvements and mortgage principal are excluded; 2% depreciation on the 312,000 building only.
+- **Deductions:** only charities on the register *on the donation date* (so Lantern Literacy — deregistered 2025-06-30 — Greenway/Allotment/Football/Friends clubs never qualify), max 1,500 per charity (North Shore and Riverbank capped). Childcare only Pia and Ole (under 13; Lina and Max too old), capped at 4,000 each. Work expenses only Ada's (Joel's 289.09 is under the 600 floor).
+- **Tax paid:** withheld 17,059.30 + 657.25 domestic dividend tax + the four 2025 instalments (2,600). The 2024 payment, the 2023 refund and the 2024 late-payment interest are excluded, so **you owe 7,664.54**.

@@ -1,0 +1,34 @@
+The parentheses are now preserved for all five lost-paren cases in the issue, and `foo[(0)]`-style errors still fail as before. The targeted parser, printer, prettier, duration, and translate tests pass. I did not run `make lint` or the full parser package, and I did not commit.
+
+**Cause:** `paren_duration_expr` and the unary-paren rule both unwrapped a bare `*NumberLiteral`, so the parentheses were discarded before reaching the AST. `foo offset (5)` was stored as a plain `OriginalOffset`, leaving nothing to print.
+
+**Fix:**
+- `promql/parser/generated_parser.y`: a parenthesised bare literal is now wrapped in a `*DurationExpr` with `Wrapped: true`. The `positive_duration_expr` zero/negative check looks through that wrapper, so `foo[(0)]` and `foo[(-5)]` still error.
+- `promql/parser/parse.go`: new helpers `wrapNumberLiteral` and `literalDurationValue`. `applyUnaryOpToDurationExpr` wraps a literal when `wrapped` is true.
+- `promql/parser/generated_parser.go` regenerated with goyacc. Regenerating the unchanged grammar gave an identical file apart from the header.
+
+**Results:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+Each output re-parses to the same string.
+
+**Choices to review:**
+- **AST shape change:** `foo offset +(5)` and `-(5)` now populate `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two existing expectations in `parse_test.go`. The duration visitor evaluates them to the same values.
+- **Unary `+` is dropped on print:** `+(5)` prints as `(5)`. This matches how `+(5m + 1m)` already prints.
+- **Error ranges:** they cover the literal, not the parentheses. This matches how existing wrapped `DurationExpr` nodes report positions.
+
+**Tests added or extended:**
+- `printer_test.go` (`TestExprString`): the round-trip cases from the issue, plus `foo[(5s):(1s)]`, `foo[((5s))]`, `(5) + 1`, and `foo offset -(5m)`.
+- `parse_test.go` (`TestParseExpressions`): error cases `foo[(0)]` and `foo[(-5)]`, plus the two updated offset expectations.
+- `durations_test.go` (`TestCalculateDuration`): wrapped positive, wrapped negative allowed, and wrapped negative rejected.
+
+`go vet` reports Seek-signature warnings in `promql/value.go` and `histogram_stats_iterator*.go`. They predate this change and are not in files I touched.
+
+Per AGENTS.md, the PR will need a `release-notes` block (a `[BUGFIX]` entry), signed-off commits, and a `Fixes` line. I left the working tree uncommitted because you didn't ask for a commit.

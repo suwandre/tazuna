@@ -1,0 +1,44 @@
+Your 2025 return is in `answers.json`. On these figures you get **2,526.80 T back** (`balance_due` is −2,526.80).
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: children / dividends | 4,523.97 / 438.16 |
+| Tax already paid | 20,316.55 |
+
+**What I left out or capped, and why:**
+- **Employment:** Westbrook's corrected statement replaces the first one, and Joel's Kettle Lane statement for 2024 is ignored. Ada's pension contributions came to 10,799.10, but only 10,000 can be deducted.
+- **Interest:** this includes the Lumen account (with its two corrections taken off) and Pia's savings account. The December 2024 interest and Harbour's 2024 certificate are ignored.
+- **Dividends:** 12 Northgate dividends paid in January 2026 are left out, even though their ex-dates fall in 2025.
+- **Capital gains:**
+  - Cancelled trades are ignored.
+  - Northgate sales use the lot each sale names. Fernhill sales use the oldest purchase first, counting the whole account history.
+  - Two Northgate sales made on 30 Dec 2025 that settled in January 2026 count for 2025.
+  - Your 13,300.22 loss carried in from 2024 can only use up half of this year's net gain, so 2,412.40 is left for 2026.
+- **Rental:**
+  - Rent counts by the date you received it: January 2025's rent (paid 30 Dec 2024) is out, and January 2026's (paid early, on 29 Dec 2025) is in.
+  - Tenant deposits, both kitchen jobs, the solar panels, Unit B's bathroom and mortgage principal are not deductible.
+  - Shared costs and depreciation count at 96/175, Unit A's share of the floor area.
+  - The insurance refund reduces the insurance cost.
+- **Donations:**
+  - Not counted: four payees that aren't on the charity register; Greenway Tree Planters before it registered on 1 Apr 2025; and Lantern Literacy Trust after its registration ended on 30 Jun 2025.
+  - The 2,000 to North Shore Lifeboats is capped at 1,500.
+  - Refunds are taken off the donations they refund.
+- **Childcare:** only Pia and Ole count, because Max turns 13 and Lina 18 in 2025. Pia's costs are capped at 4,000.
+- **Work expenses:** only Ada's spending above 600 counts. Joel spent 289.09, which is under the 600.
+- **Child credit:** this covers Max, Pia and Ole. It is reduced because your total income is above 150,000.
+- **Tax paid:** your four 650 instalments count. The 2024 balance payment, the 2023 refund and the late-payment interest don't.
+
+**One rounding choice to check:** half of the year's net gain is 10,887.825, a fraction of a cent. I took it off your carried-in loss exactly and rounded only the final figure, which gives 2,412.40. Rounding the half first would give 2,412.39. The taxable gain is 5,443.91 either way.
+
+I worked everything out with scripts kept in `work/`, apart from the receipts: `cg.py` does the capital gains and `ded.py` the deductions. They're not committed, and you can delete them if you don't want them.

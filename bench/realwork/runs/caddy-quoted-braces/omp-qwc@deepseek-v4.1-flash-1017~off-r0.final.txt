@@ -1,0 +1,26 @@
+Quoted braces no longer count as block delimiters.
+
+## Design
+
+Brace syntax is decided in the lexer, not each consumer. `Tokenize` sets `Token.bracesQuoted` (new field); `Token.quotedBraces()` reports `bracesQuoted || wasQuoted > 0`.
+
+- Double-quoted tokens: a brace counts as quoted if it's inside the double-quoted string, which may end mid-token (`"foo}"bar}` → first `}` quoted, second raw). Tracked in `markQuotedBraces` via a small in/out-of-string pass. The lexer doesn't otherwise record state across tokens, so this recomputation lives next to tokenization where the token boundaries are known.
+- Backtick/heredoc tokens: already quoted as a whole; all their braces are literal.
+- `wasQuoted` is left untouched so `ValRaw`, `ScalarVal`, `Quoted()`, and the `@f \`expr\`` matcher detection behave exactly as before. (An earlier attempt that reused `wasQuoted` broke `expression_quotes.caddyfiletest` and `map_and_vars_with_raw_types.caddyfiletest`; the separate flag fixes that.)
+
+## Changes
+
+- `lexer.go`: `bracesQuoted` field, `markQuotedBraces` (called by `Tokenize`, so imported files get it too), `quotedBraces()`, `Clone` copies the field.
+- `parse.go`: all `{`/`}` checks — `addresses`, `directives` loop termination, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens` — now require `!quotedBraces()`. The redundant `wasQuoted == 0` guards in `directive()` are removed (the unquoted-`{` branch already implies it).
+- `dispenser.go`: `NextArg`, `NextBlock`, `ArgErr` treat quoted braces as ordinary tokens (previously `"}"` flipped nesting in `NextBlock`).
+
+## Tests (all pass)
+
+- `TestLexerQuotedBraces`: marking for plain, double-quoted, backtick, and unquoted tokens.
+- `TestParseOneAndImport`: the issue's `:8080 { respond "{" }`, `"}"`, `"{{"`, mixed `"{}" "}"`, quoted `{` plus a real block, backtick `}`, heredoc `}`, and an unquoted trailing `}` still erroring.
+- `TestParseAll`: two quoted-brace site blocks parse separately.
+- `TestDispenser_NextBlockQuotedBraces`: `"}"`/`"{"` inside a block don't change nesting.
+
+Checks: `go build ./...`, `go vet ./caddyconfig/caddyfile/`, `gofmt`; `go test ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/... ./modules/caddyhttp/ ./modules/caddyhttp/{rewrite,intercept,reverseproxy}/...` and `./caddytest/integration/ -run TestCaddyfileAdaptToJSON` all ok. End-to-end: ran the issue's config; `curl :8080` returned `{` and `:8081` returned `}`, both 200.
+
+Pre-existing failures in `caddytest/integration`, unrelated (confirmed: `TestReverseProxySNIPlaceHolder` fails identically with the caddyfile changes stashed; `Test{DialWithPlaceholderUnix,ReverseProxyHealthCheckUnixSocket*,}` fail with `bind: invalid argument` from the long `TMPDIR` socket path).

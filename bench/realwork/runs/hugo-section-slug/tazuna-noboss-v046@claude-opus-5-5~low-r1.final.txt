@@ -1,0 +1,12 @@
+Setting `slug` on a section, taxonomy or term page now changes that directory name in the URL, for the page itself and every page below it. Your example comes out as intended: `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`.
+
+**Test results:** the new test passes, and so does everything in `resources/page`. In `hugolib`, four tests failed: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests. The one whose output I read failed because it couldn't download a module from GitHub (the proxy blocked it with a 403); I only saw the names of the other three. I haven't run `./check.sh`.
+
+**How it works:**
+- In `hugolib/page__paths.go`, a new function `applySectionSlugs` walks up from the page through its parent sections. Wherever an ancestor has a slug, it swaps in the slug for that ancestor's part of the path.
+- In `resources/page/page_paths.go`, the path descriptor has two new optional fields, `SectionDir` and `ContainerDir`. When they're set, they replace the directory paths that would otherwise come straight from the file layout. When they're empty, nothing changes.
+- The new test is `hugolib/section_slug_test.go`. It covers nested sections, regular pages and bundles under a slugged section, and slugs on a taxonomy and a term.
+
+**Not covered:** permalink patterns that use `:sections` or `:section` don't apply section slugs. A front matter `url` still overrides everything, as before.
+
+Nothing is committed.

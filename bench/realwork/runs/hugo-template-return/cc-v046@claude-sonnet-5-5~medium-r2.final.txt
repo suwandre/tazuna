@@ -1,0 +1,20 @@
+`return` now works as an early exit in any template, not only as the last command of a partial. The `tpl` tests and my new test pass. A few other tests fail: `TestVimeoShortcode`, which also fails on the unmodified code, and four git/module tests in `hugolib`. I didn't run the four `hugolib` ones on the unmodified code, but they look unrelated (git/network). `./check.sh` stopped at the staticcheck install because there's no network here, so lint didn't run. gofmt passed.
+
+## How it works
+
+- **Sentinel error:** `texttemplate.ReturnError{Value}` is new, in `hugo_template.go`. The `return` template func (`Namespace.Return` in `tpl/partials`) returns it with an optional value.
+- **Trapping it:** in `evalCall`, a `*ReturnError` from a function call is turned into a panic. `errRecover` in `exec.go` then hands it back as the execute result instead of wrapping it. It unwinds through `if`, `range`, `with` and `template` calls.
+- **Callers:**
+  - `TemplateStore.ExecuteWithContext` treats the error as success, so a `return` in a page, shortcode or other regular template just stops it.
+  - `ExecuteWithContextAndKey`, which partials use, passes it through unchanged.
+  - `doInclude` then uses `Value` as the partial's result.
+- **Removed:** the `partialReturnWrapper` tree rewrite and the `contextWrapper` type.
+
+## Behaviour to know about
+
+- A partial that contains `return` but doesn't reach it still yields `nil`, as before. I kept `ParseInfo.HasReturn` for this.
+- `{{ return add . 42 }}` is still supported. It is rewritten to `return (add . 42)` at transform time, because the existing `TestPartialWithReturn` relies on that form.
+- `TestPartialReturnPanicIssue13600` expected `wrong number of args for string`, which came from the old rewrite. The error is now `error calling delimit`, so I updated the assertion.
+- I added `TestReturnEarly` in `hugolib/template_test.go`. It covers return from nested `range`/`if` in a regular template, a conditional return in a partial, a bare `return`, and a partial that never reaches its `return`.
+
+I didn't commit anything.

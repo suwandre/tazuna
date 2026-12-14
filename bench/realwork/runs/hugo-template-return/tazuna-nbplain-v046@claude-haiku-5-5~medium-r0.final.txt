@@ -1,0 +1,30 @@
+`return` now works anywhere in a template, not just at the end of a partial. It is implemented as a sentinel error that the forked executor traps, and the old transform rewrite is gone. The affected packages pass, except for failures that were already there or that come from the sandbox blocking network access.
+
+**How it works**
+- **Fork (`tpl/internal/go_templates/texttemplate/`)**: `ReturnError{Value, HasValue}` is the sentinel. `ExecuteWithContext` catches it at the top level and stores it in a capture pointer carried by the context. `walkTemplate` (one line in `exec.go`) catches it for `{{ template }}` calls, so `return` there ends only the invoked template. The capture is cleared for nested executions, so a `return` inside a nested render can't leak into an outer partial.
+- **`partials`**: `Namespace.Return(args ...any) (any, error)` replaces the placeholder `return` function. `doInclude` returns the captured value if one was given; otherwise it returns the rendered output. The `contextWrapper` and `HasReturn` are removed.
+- **Transform (`templatetransform.go`)**: the `return` rewrite, `wrapInPartialReturnWrapper`, and `collectReturnNode` are removed. One small rewrite remains: `return a b c` becomes `return (a b c)`, because the docs use the multi-word form (`{{ return math.ModBool . 2 }}`).
+
+**Choices you may want to revisit**
+- The signature is `(any, error)`, not `ReturnErr`. Go templates need a value plus an error to call a function and stop execution, and the value has to travel through the context because `ExecuteWithContext` returns only an error.
+- `return` with no value in a partial returns the output rendered so far. In a regular template it stops rendering and keeps the output.
+
+**Behaviour changes**
+- `return` in layouts and page templates is no longer a no-op; it stops that template.
+- `{{ return x | string }}` no longer errors, because `return` ends the template before the pipe continues. I changed one test expectation in `tpl/templates/templates_integration_test.go` to match the new error.
+
+**Tests**
+- Added 7 tests in `tpl/partials/partials_integration_test.go`: early return from a regular template, bare return in a partial, return with a value ending a partial early, return ending only the invoked `define`, nested partials, and a nested `ExecuteAsTemplate` that must not end the outer partial.
+- I checked the last of these by disabling the capture-clearing guard: it fails with the inner value leaking out, and passes once restored.
+
+**Results**
+- `go test` on `./tpl/...`, `./hugolib/`, `./resources/...`, `./markup/...`, `./commands/...` passes except for these, which fail on the untouched code or because the sandbox blocks network access:
+  - `TestVimeoShortcode`
+  - `TestModulePrivateRepo` and three `TestGitInfoFrom...` tests in `hugolib`
+  - `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`
+- `./check.sh` stops at installing staticcheck, which needs network access. I ran `gofmt` and `go vet` on the changed packages instead; both are clean.
+
+**Docs**
+- Updated `return.md`, `Include.md` and `IncludeCached.md`. They no longer say `return` is partial-only and must come last.
+
+Nothing is committed. The changes are in the working tree on `master`.

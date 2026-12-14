@@ -1,0 +1,17 @@
+Section slugs now work, including on taxonomy and term pages. The new test passes, and it fails without the implementation.
+
+**What changed**
+- `hugolib/page__paths.go`: a page's URL path now picks up the slugs of its branch ancestors (sections, taxonomies, terms, and the page itself if it's a branch). Each slugged ancestor's path segment is replaced in the page path and the current-section path, then the path is re-parsed. Descendant URLs follow automatically. Lookups by `ref` and the content map are unchanged, as with page slugs. Home pages are skipped.
+- `hugolib/page_slug_test.go`: `TestSlugInSectionsTaxonomiesAndTerms` covers your example (`help` → `es/ayuda`, `how-to-frob` → `es/ayuda/como-frobear`), plus a taxonomy slug (`tags` → `es/etiquetas`) and a term slug (`tags/foo` → `es/etiquetas/bar`). It asserts the untranslated `/es/help/` paths don't exist.
+- Docs: `urls.md`, `front-matter.md`, and `multilingual.md` no longer say slug is unsupported for sections, taxonomies, and terms. They now say it replaces the directory name for those pages.
+
+**Test results**
+- `go test ./resources/page/... ./common/paths/...`: pass. `go vet ./hugolib/`: clean. `gofmt`: clean.
+- `go test ./hugolib/`: four tests fail in this sandbox: `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, and `TestGitInfoFromGitModuleWithVersionQuery`. They need GitHub access, which returns 403 here, and they fail the same way on the untouched baseline.
+- One unexplained failure: on my first full `hugolib` run, the new slug test failed once. I couldn't reproduce it in five later runs (isolated and full package). I don't know the cause. It may be flakiness, so it's worth a look if it recurs.
+- I didn't run `./check.sh`, the lint and full-check script from AGENTS.md.
+
+**Things to be aware of**
+- Each page now walks its branch ancestors via `Parent()` when computing its target path. That's a small added cost per page at build time, and I didn't benchmark it.
+- The re-parse uses `PathParser().Parse`, which panics on error. Slugs come from front matter, so an unusual slug value could hit that path. I didn't find a case that does, but I didn't fuzz it.
+- I didn't commit anything.

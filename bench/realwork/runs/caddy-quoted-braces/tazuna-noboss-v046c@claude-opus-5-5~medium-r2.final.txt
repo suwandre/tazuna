@@ -1,0 +1,20 @@
+Quoted `"{"` and `"}"` no longer open or close blocks. The Caddyfile from the issue now adapts, and so does `respond "}"`, which also failed before (with "Unexpected '}' because no matching opening brace"). Unquoted braces still work as block delimiters.
+
+**Cause:** the parser and `Dispenser` decided whether a token was a brace by comparing its text to `{` or `}`. The lexer already records whether a token was quoted, but those checks never looked at it.
+
+**Fix** (in `caddyconfig/caddyfile`):
+- `lexer.go`: added `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`. They return true only when the text is a brace and the token wasn't quoted (double quotes, backticks or heredoc).
+- `dispenser.go`: added matching cursor helpers. `NextArg`, `NextBlock` and `ArgErr` now use them, so a quoted brace is treated as a normal argument.
+- `parse.go`: every place that looked for a block brace now uses the helpers. That covers the end of the site address list, server-block contents, single directives, collecting block tokens, brace counting when snippets are imported, and the anonymous import-block check. One existing quoted-token check became redundant, so I removed it.
+
+**Tests:**
+- `TestQuotedCurlyBracesAreNotBlockDelimiters` in `parse_test.go` covers double-quoted and backtick braces, quoted braces inside nested blocks, inside snippets, and inside a block passed to an `import`. It also checks that an unquoted stray `}` and a quoted `"{"` after a site address are still errors.
+- `TestDispenser_QuotedCurlyBraces` in `dispenser_test.go` checks that quoted braces come back as arguments from `NextArg`, sit inside `NextBlock` without changing the nesting level, and can't open a block.
+
+**Results:**
+- Both new tests fail without the fix and pass with it.
+- The `caddyfile`, `httpcaddyfile` and `caddytest` packages pass with `-race`.
+- `caddytest/integration` has 12 failures (proxy-protocol, unix-socket and SNI-placeholder tests). The same 12 fail with my change stashed, so this change didn't cause them. `TestLeafCertLoaders` failed once in the first `-race` run but not in either comparison run, so it looks flaky.
+- I didn't run `golangci-lint`.
+
+Nothing is committed. If you submit this upstream, the project's contribution rules require saying that the change was written with an AI assistant (Claude Opus 5.5).

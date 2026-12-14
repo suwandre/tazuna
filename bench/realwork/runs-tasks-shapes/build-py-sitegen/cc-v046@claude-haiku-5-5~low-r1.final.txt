@@ -1,0 +1,11 @@
+The generator is built in `sitegen/` and runs as `python3 -m sitegen build SRC OUT`. It uses only the standard library. Building `example/` exits 0 and writes the pages, feed and static files the spec describes. The 16 unit tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests`). I haven't committed anything.
+
+The package is split by concern: `posts.py` (front matter), `markdown.py` (body and summary), `render.py` (templates, lists, pages, feed), `build.py` (validation and writing), and `cli.py`.
+
+Where the spec was silent, I made these choices:
+
+- **Error messages:** the spec fixes the `error: PATH: MESSAGE` format and the slug-conflict wording. The wording of every other message is mine. Other tools that match on message text will need to be written against these.
+- **Multiple problems per post:** every problem in a post gets its own line, so one bad post can produce several.
+- **Output guard:** I added an error when OUT is the site folder or contains it. Without it, `build` would delete the source.
+- **Blank lines:** a line of only whitespace counts as blank, not only a line of spaces. The spec says "only spaces", so this is a deliberate departure.
+- **Feed indentation:** the feed follows the indentation in the spec sample. The HTML uses one element per line.

@@ -1,0 +1,15 @@
+Built the URL shortener in `server.mjs` per `SPEC.md`.
+
+**What's included:**
+
+- `createServer({ dataDir, now, baseUrl })` export, returning an unlistening `node:http` server
+- CLI: `node server.mjs --port 8080 --data ./data [--base-url URL]`
+- HTML pages: home form, shorten result/error pages with escaped values, stats page, 404/410 pages
+- JSON API: create/lookup/delete with bearer-token auth
+- Validation for URLs, aliases, RFC 3339 expiry, reserved names, size/content-type limits
+- Per-IP rate limiting (10 creations / 60s) with `Retry-After`, including safe concurrent reservations
+- Atomic, serialized persistence to `dataDir/links.json` with tombstones so codes never get reused, surviving restarts
+- Concurrency-safe click counting and saves
+- Correct `405`/`Allow` handling, API-vs-HTML 404 formatting, percent-encoded redirect `Location`, and `Cache-Control: no-store`
+
+I exercised it with integration tests covering creation, validation boundaries, expiry, redirects, stats, deletion/auth, rate limits, form escaping, unicode redirects, 50 concurrent clicks, restart persistence, and CLI startup — all passed.

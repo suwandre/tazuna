@@ -1,0 +1,21 @@
+`k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload` now accept `--once`. The new unit and integration tests and `golangci-lint` pass. `go test ./internal/cmd/...` still fails 4 tests, but all 4 fail the same way on a clean checkout (no network in this sandbox). They are `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`.
+
+## How it works
+- **Flag:** `--once` is registered in `optionFlagSet()` (`internal/cmd/options.go`), so every command that takes the shortcut flags gets it. I didn't add it to `lib.Options`, so it never ends up in archives or cloud payloads.
+- **Where it runs:** `applyOnceMode()` in `internal/cmd/config.go` runs right after `getConsolidatedConfig()` (called from `internal/cmd/test_load.go`). This is the "after consolidation" step you asked for. It sees scenarios from any source (script, env, config file) and the shortcut-option precedence logic isn't involved.
+- **No scenarios:** it creates a `default` shared-iterations scenario with 1 VU and 1 iteration.
+- **One scenario:** it replaces the executor with shared-iterations at 1 VU and 1 iteration. It keeps the name, `exec`, `env`, `tags` and scenario `options` (browser). It drops `startTime`, `gracefulStop` and the executor's own `vus`, `iterations`, `duration` and `stages`.
+- **Script shortcut options:** top-level `vus`, `iterations`, `duration` and `stages` from the script are cleared. Otherwise they would conflict with the new scenario.
+- **Several scenarios:** it fails with `--once can run a single scenario only…`. Combining it with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`. Both errors exit with `InvalidConfig` (code 104).
+- **Cloud and archive:** these paths archive the consolidated config. I ran `k6 archive --once` on a script with one `constant-vus` scenario. The archive's `metadata.json` holds a single shared-iterations scenario (1 VU, 1 iteration) with `exec`, `env` and `tags` intact. `setup()` and `teardown()` run normally in the local run, which the integration test confirms.
+
+## Tests
+- `internal/cmd/config_consolidation_test.go`: new cases run for `run`, `archive` and `cloud run`. They cover no scenarios, script-level shortcuts, one scenario, several scenarios, each conflicting flag, and `--once=false`.
+- `internal/cmd/config_test.go`: `TestApplyOnceMode` checks what is kept and what is dropped, that the input config isn't mutated, and the exit code. It also checks that commands without the flag aren't affected.
+- `internal/cmd/tests/cmd_run_test.go`: `TestRunOnce` runs the real `k6 run --once` command and checks that setup, default and teardown each run once and that `exec`, env and tags are respected. It also checks the two error cases.
+
+I didn't touch git (no branch or commit).
+
+Two things I left alone:
+- Env vars such as `K6_ITERATIONS` aren't checked for conflicts. `--once` overrides them silently, because only CLI flags are validated.
+- I haven't updated any docs or the changelog.

@@ -1,0 +1,25 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, and the `promql`, `promql/parser` and `promqltest` tests pass.
+
+I checked the cases from the issue with `ExperimentalDurationExpr` on:
+
+| Input | `Expr.String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+| `foo offset +(5)` | `foo offset (5)` |
+
+`+(5)` loses its `+`, because a unary plus has no AST node that prints its sign. The unary-plus case needed a decision: I kept the parentheses and dropped only the sign.
+
+**Fix.** `(N)` where N is a single number or duration literal now becomes a wrapped `DurationExpr`, which prints its own parentheses. Two places build it:
+- `paren_duration_expr` in `generated_parser.y`.
+- `applyUnaryOpToDurationExpr` in `parse.go`, for the `+(5)` and `-(5)` forms.
+
+**AST change.** `foo offset (5)` and `foo offset (5m)` no longer take the constant-offset fast path. They are now stored in `OriginalOffsetExpr` rather than `OriginalOffset`, so code reading those fields directly will see the difference. The parse tests for `foo offset +(5)` and `foo offset -(5)` expected `OriginalOffset`, so I updated them to expect the wrapped `OriginalOffsetExpr`.
+
+**Parser regeneration.** I rebuilt `generated_parser.y.go` with a goyacc binary built from a local source checkout, since there is no network. goyacc reported 96 shift/reduce and 345 reduce/reduce conflicts. I did not compare that against the unchanged grammar, so I can't say whether the change added any.
+
+I added five round-trip cases to `TestExprString` in `promql/parser/printer_test.go` covering the table above.
+
+I did not run `make lint`, and nothing is committed.

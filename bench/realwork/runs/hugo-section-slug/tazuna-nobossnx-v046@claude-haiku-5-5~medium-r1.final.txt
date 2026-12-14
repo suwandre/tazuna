@@ -1,0 +1,23 @@
+Section, taxonomy, and term pages now honour `slug`, and descendant URLs follow it. The change is in the working tree and not committed.
+
+**How it works**
+- A section's `slug` replaces its own directory segment in its URL and in the URL of every descendant page, term, and nested section.
+- Each ancestor segment is looked up in the page's own site tree, so each language uses its own section's slug. Untranslated segments keep their original name.
+- `hugolib/page__paths.go` gets a `dirWithSectionSlugs` helper. `resources/page/page_paths.go` takes the resulting directories as two new `TargetPathDescriptor` fields (`ContainerDir`, `SectionDir`) instead of reading the raw path.
+- Taxonomy and term pages are ordinary branch nodes in the content tree, so they get the same behaviour from the same code path.
+- No front matter parsing changed; `slug` was already parsed for every page kind.
+
+**Tests** (`hugolib/section_slug_test.go`, using `hugolib.Test` and `qt`)
+- `TestSlugInSectionPages`: the spec example across `en` and `es`, including a regular page inside the slugged section.
+- `TestSlugInTaxonomyAndTermPages`: a slugged taxonomy and a slugged term in `es`.
+- `TestSlugInSectionChangeRebuildsDescendants`: changing a section's slug on a rebuild updates its children's URLs, in both watching and running modes.
+
+I also ran a throwaway check with `disablePathToLower` and mixed-case slugs; the output kept the original case for unslugged segments. I deleted that check afterwards.
+
+**Verification**
+- `gofmt` and `go vet` are clean on `hugolib` and `resources/page`.
+- The new tests pass, and so do the targeted URL, path, section, taxonomy, term, multilingual, and rebuild tests in both packages.
+- I did not run the full `./check.sh` (full test suite plus staticcheck), so the whole repository is unverified beyond those targeted tests.
+
+**Docs**
+- `docs/content/en/content-management/urls.md` and `front-matter.md` no longer say `slug` is inapplicable to section, taxonomy, and term pages.

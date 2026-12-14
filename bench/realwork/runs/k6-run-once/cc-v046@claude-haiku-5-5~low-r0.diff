@@ -1,0 +1,301 @@
+diff --git a/internal/cmd/once_flag_test.go b/internal/cmd/once_flag_test.go
+new file mode 100644
+index 0000000..608281d
+--- /dev/null
++++ b/internal/cmd/once_flag_test.go
+@@ -0,0 +1,47 @@
++package cmd
++
++import (
++	"testing"
++
++	"github.com/spf13/cobra"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func newOnceTestCmd() *cobra.Command {
++	cmd := &cobra.Command{Use: "run"}
++	cmd.Flags().AddFlagSet(optionFlagSet())
++	return cmd
++}
++
++func TestOnceRequested(t *testing.T) {
++	t.Parallel()
++
++	cmd := newOnceTestCmd()
++	assert.False(t, onceRequested(nil))
++	assert.False(t, onceRequested(cmd))
++
++	require.NoError(t, cmd.Flags().Set("once", "true"))
++	assert.True(t, onceRequested(cmd))
++}
++
++func TestRejectOnceShortcutFlags(t *testing.T) {
++	t.Parallel()
++
++	cmd := newOnceTestCmd()
++	require.NoError(t, rejectOnceShortcutFlags(cmd))
++
++	for _, name := range []string{"vus", "iterations", "duration", "stage"} {
++		c := newOnceTestCmd()
++		value := "1"
++		if name == "duration" {
++			value = "10s"
++		} else if name == "stage" {
++			value = "10s:5"
++		}
++		require.NoError(t, c.Flags().Set(name, value))
++		err := rejectOnceShortcutFlags(c)
++		require.Error(t, err, name)
++		assert.Contains(t, err.Error(), "--"+name)
++	}
++}
+diff --git a/internal/cmd/options.go b/internal/cmd/options.go
+index 5dd9e55..6c363b6 100644
+--- a/internal/cmd/options.go
++++ b/internal/cmd/options.go
+@@ -31,6 +31,7 @@ func optionFlagSet() *pflag.FlagSet {
+ 	flags.String("execution-segment", "", "limit execution to the specified segment, e.g. 10%, 1/3, 0.2:2/3")
+ 	flags.String("execution-segment-sequence", "", "the execution segment sequence") // TODO better description
+ 	flags.BoolP("paused", "p", false, "start the test in a paused state")
++	flags.Bool("once", false, "run a single iteration with 1 VU, keeping the scenario's exec, env, tags and options")
+ 	flags.Bool("no-setup", false, "don't run setup()")
+ 	flags.Bool("no-teardown", false, "don't run teardown()")
+ 	flags.Int64("max-redirects", 10, "follow at most n redirects")
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..a414888 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -29,6 +29,7 @@ import (
+ 	"go.k6.io/k6/v2/internal/loader"
+ 	"go.k6.io/k6/v2/js/modules"
+ 	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/executor"
+ 	"go.k6.io/k6/v2/lib/fsext"
+ 	"go.k6.io/k6/v2/metrics"
+ )
+@@ -550,6 +551,18 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		return nil, err
+ 	}
+ 
++	// The --once transformation runs after consolidation so that the consolidated
++	// options (used by cloud and archive) and the derived options both see it.
++	if onceRequested(cmd) {
++		if err := rejectOnceShortcutFlags(cmd); err != nil {
++			return nil, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++		consolidatedConfig.Options, err = executor.ApplyOnce(consolidatedConfig.Options)
++		if err != nil {
++			return nil, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++
+ 	gs.Logger.Debug("Parsing thresholds and validating config...")
+ 	// Parse the thresholds, only if the --no-threshold flag is not set.
+ 	// If parsing the threshold expressions failed, consider it as an
+@@ -583,6 +596,26 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 	}, nil
+ }
+ 
++// onceRequested reports whether the --once flag was set on the command.
++func onceRequested(cmd *cobra.Command) bool {
++	if cmd == nil {
++		return false
++	}
++	f := cmd.Flags().Lookup("once")
++	return f != nil && f.Value.String() == "true"
++}
++
++// rejectOnceShortcutFlags returns an error if --once is combined with the CLI
++// shortcut flags that --once would otherwise silently override.
++func rejectOnceShortcutFlags(cmd *cobra.Command) error {
++	for _, name := range []string{"vus", "iterations", "duration", "stage"} {
++		if cmd.Flags().Changed(name) {
++			return fmt.Errorf("--once cannot be combined with --%s", name)
++		}
++	}
++	return nil
++}
++
+ // loadedAndConfiguredTest contains the whole loadedTest, as well as the
+ // consolidated test config and the full test run state.
+ type loadedAndConfiguredTest struct {
+diff --git a/lib/executor/base_config.go b/lib/executor/base_config.go
+index 0d3df9e..22e0125 100644
+--- a/lib/executor/base_config.go
++++ b/lib/executor/base_config.go
+@@ -82,6 +82,12 @@ func (bc BaseConfig) GetType() string {
+ 	return bc.Type
+ }
+ 
++// baseConfig returns a copy of the base config. Every executor config embeds
++// BaseConfig, so this is promoted to all of them; it is used by ApplyOnce.
++func (bc BaseConfig) baseConfig() BaseConfig {
++	return bc
++}
++
+ // GetStartTime returns the starting time, relative to the beginning of the
+ // actual test, that this executor is supposed to execute.
+ func (bc BaseConfig) GetStartTime() time.Duration {
+diff --git a/lib/executor/once.go b/lib/executor/once.go
+new file mode 100644
+index 0000000..253fc73
+--- /dev/null
++++ b/lib/executor/once.go
+@@ -0,0 +1,53 @@
++package executor
++
++import (
++	"fmt"
++
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++// ApplyOnce transforms the consolidated options so that the test runs with a
++// single VU and a single iteration, as requested by the --once flag.
++//
++// It must be called after the configuration layers have been consolidated and
++// before the shortcut options are derived. If the options have no scenarios,
++// a default shared-iterations scenario is created. If there is exactly one
++// scenario, it is replaced by a shared-iterations scenario with 1 VU and 1
++// iteration, while keeping its exec, env, tags, start time, graceful stop and
++// scenario options. Shortcut options (vus, iterations, duration, stages) are
++// discarded. Multiple scenarios are rejected.
++func ApplyOnce(opts lib.Options) (lib.Options, error) {
++	if len(opts.Scenarios) > 1 {
++		return opts, ExecutionConflictError("--once can run a single scenario only")
++	}
++
++	name := lib.DefaultScenarioName
++	base := NewBaseConfig(name, sharedIterationsType)
++	for scName, sc := range opts.Scenarios {
++		provider, ok := sc.(interface{ baseConfig() BaseConfig })
++		if !ok {
++			return opts, ExecutionConflictError(
++				fmt.Sprintf("--once cannot be used with scenario %q of unsupported type %q", scName, sc.GetType()),
++			)
++		}
++		name = scName
++		base = provider.baseConfig()
++	}
++
++	base.Type = sharedIterationsType
++	sic := NewSharedIterationsConfig(name)
++	sic.BaseConfig = base
++	sic.VUs = null.IntFrom(1)
++	sic.Iterations = null.IntFrom(1)
++
++	result := opts
++	result.Scenarios = lib.ScenarioConfigs{name: sic}
++	result.VUs = null.Int{}
++	result.Iterations = null.Int{}
++	result.Duration = types.NullDuration{}
++	result.Stages = nil
++	return result, nil
++}
+diff --git a/lib/executor/once_test.go b/lib/executor/once_test.go
+new file mode 100644
+index 0000000..f8c1197
+--- /dev/null
++++ b/lib/executor/once_test.go
+@@ -0,0 +1,96 @@
++package executor
++
++import (
++	"testing"
++	"time"
++
++	"github.com/sirupsen/logrus"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++func TestApplyOnceNoScenarios(t *testing.T) {
++	t.Parallel()
++
++	opts := lib.Options{
++		VUs:      null.IntFrom(1),
++		Duration: types.NewNullDuration(time.Minute, true),
++		Stages:   []lib.Stage{{Duration: types.NewNullDuration(time.Second, true)}},
++	}
++	result, err := ApplyOnce(opts)
++	require.NoError(t, err)
++
++	require.Len(t, result.Scenarios, 1)
++	sc, ok := result.Scenarios[lib.DefaultScenarioName].(SharedIterationsConfig)
++	require.True(t, ok)
++	assert.Equal(t, int64(1), sc.VUs.Int64)
++	assert.Equal(t, int64(1), sc.Iterations.Int64)
++	assert.False(t, result.VUs.Valid)
++	assert.False(t, result.Duration.Valid)
++	assert.Nil(t, result.Stages)
++}
++
++func TestApplyOnceSingleScenarioPreservesConfig(t *testing.T) {
++	t.Parallel()
++
++	orig := NewRampingVUsConfig("main")
++	orig.Exec = null.StringFrom("myFunc")
++	orig.Env = map[string]string{"FOO": "bar"}
++	orig.Tags = map[string]string{"tag": "value"}
++	orig.StartTime = types.NewNullDuration(5*time.Second, true)
++	orig.Stages = []Stage{{Duration: types.NewNullDuration(time.Minute, true), Target: null.IntFrom(10)}}
++	orig.Options = &lib.ScenarioOptions{Browser: map[string]any{"type": "chromium"}}
++
++	opts := lib.Options{
++		Scenarios: lib.ScenarioConfigs{"main": orig},
++		VUs:       null.IntFrom(10),
++	}
++	result, err := ApplyOnce(opts)
++	require.NoError(t, err)
++
++	require.Len(t, result.Scenarios, 1)
++	sc, ok := result.Scenarios["main"].(SharedIterationsConfig)
++	require.True(t, ok)
++	assert.Equal(t, "main", sc.Name)
++	assert.Equal(t, sharedIterationsType, sc.Type)
++	assert.Equal(t, "myFunc", sc.Exec.String)
++	assert.Equal(t, map[string]string{"FOO": "bar"}, sc.Env)
++	assert.Equal(t, map[string]string{"tag": "value"}, sc.Tags)
++	assert.Equal(t, 5*time.Second, sc.GetStartTime())
++	assert.Equal(t, orig.Options, sc.Options)
++	assert.Equal(t, int64(1), sc.VUs.Int64)
++	assert.Equal(t, int64(1), sc.Iterations.Int64)
++	assert.False(t, result.VUs.Valid)
++}
++
++func TestApplyOnceRejectsMultipleScenarios(t *testing.T) {
++	t.Parallel()
++
++	opts := lib.Options{Scenarios: lib.ScenarioConfigs{
++		"a": NewConstantVUsConfig("a"),
++		"b": NewConstantVUsConfig("b"),
++	}}
++	_, err := ApplyOnce(opts)
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "single scenario")
++}
++
++func TestApplyOnceResultDerivesWithoutConflict(t *testing.T) {
++	t.Parallel()
++
++	opts := lib.Options{Scenarios: lib.ScenarioConfigs{
++		"main": NewConstantVUsConfig("main"),
++	}, VUs: null.IntFrom(5)}
++	once, err := ApplyOnce(opts)
++	require.NoError(t, err)
++
++	derived, err := DeriveScenariosFromShortcuts(once, logrus.New())
++	require.NoError(t, err)
++	require.Len(t, derived.Scenarios, 1)
++	_, ok := derived.Scenarios["main"].(SharedIterationsConfig)
++	assert.True(t, ok)
++}

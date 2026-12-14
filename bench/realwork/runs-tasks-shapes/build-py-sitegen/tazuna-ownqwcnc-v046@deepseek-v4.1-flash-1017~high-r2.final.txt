@@ -1,0 +1,24 @@
+Implemented the `sitegen` package with:
+
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`
+- `sitegen/build.py` — site config, post validation, templates, output generation, Atom feed, static copying, atomic output replacement, and error collection
+- `sitegen/markdown.py` — the specified Markdown blocks and inline subset
+- `tests/test_sitegen.py` — coverage for builds, ordering, drafts, collisions, errors, escaping, feed summaries, CRLF, and static files
+
+Key behaviors implemented exactly per spec:
+
+- Validates the entire site before touching `OUT`; invalid builds leave existing output untouched.
+- Reports every invalid post and the exact slug-collision message format.
+- Enforces front-matter rules, dates, tags, drafts, slugs, and slug uniqueness across drafts.
+- Produces home, post, tag pages, feed, and byte-for-byte static copies.
+- Handles quote/unquote placeholders in a single pass without rescanning inserted values.
+- Implements Markdown blocks, code spans, links, emphasis, escaping, and feed summaries.
+
+Verified with:
+
+```bash
+python3 -m unittest discover -s tests -q
+python3 -m sitegen build example /tmp/example-final
+```
+
+All 12 tests pass, and the example builds with exit status 0.

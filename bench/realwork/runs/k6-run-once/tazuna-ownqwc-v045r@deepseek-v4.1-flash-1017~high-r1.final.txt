@@ -1,0 +1,9 @@
+Implemented `--once` for local runs, cloud runs, and archives.
+
+- Adds `--once` to the shared option flag set, parsed into a non-serialized `Options.Once` field.
+- After config consolidation, transforms the single configured scenario (or the default one) into a `shared-iterations` executor with 1 VU / 1 iteration.
+- Preserves `exec`, `env`, `tags`, and scenario `options`; discards execution-specific fields including VUs, iterations, duration, stages, startTime, and gracefulStop.
+- Rejects `--once` combined with `--vus`, `--iterations`, `--duration`, or `--stage`, and rejects multiple scenarios.
+- Added executor unit tests, consolidation tests, CLI integration tests, and archive coverage.
+
+Verification: targeted `go test` runs pass for `lib/executor`, `internal/cmd`, and the new `internal/cmd/tests` cases. The full `internal/cmd/tests` package still has an unrelated pre-existing `TestRunTags` failure, confirmed on the unmodified baseline.

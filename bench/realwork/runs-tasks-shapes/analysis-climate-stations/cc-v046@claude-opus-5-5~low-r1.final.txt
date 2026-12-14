@@ -1,0 +1,15 @@
+I've written `answers.json` in the repo root, in the memo's format. The script that produced it is at `/tmp/cs/a.py`. Its output came out consistent with the memo (for example, every station's missing hours plus valid hours add up to 8,760), but I haven't cross-checked any of the figures another way.
+
+**Changelog entry that affects the data:** ST03's logger recorded Fahrenheit until it was replaced. I converted every ST03 temperature stamped before 2025-04-15T09:00Z to Celsius before computing anything. The other changelog entries match rules the memo already covers (ST04 re-sending hours, ST05's late uploads at the end of the file), so they needed no special handling.
+
+**Headline results:**
+- **Longest heatwave:** ST04, 15 days starting 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, with a low of −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicates:** 235 duplicate rows were dropped across all files.
+
+**Two results worth a glance before the report goes out:**
+- ST05 (Summit Camp, 2,140 m) has an annual mean of −0.02 °C and 246 frost days.
+- ST06's warmest month is January. Its +10:00 offset suggests the southern hemisphere, so that is probably correct.
+
+The per-station figures (complete days, means, diurnal range, frost days, warmest month, heatwave counts, precipitation, missing hours) are all in the file.

@@ -1,0 +1,28 @@
+`--once` is implemented for `k6 run`, `k6 archive`, `k6 cloud run` (including `--local-execution`), and `k6 cloud upload`. The new and existing tests for these paths pass, and `gofmt` and `go vet` are clean. Nothing is committed.
+
+**How it works**
+
+- The shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`) are resolved first, as before. The result must be exactly one scenario, which is then rebuilt as `shared-iterations` with 1 VU and 1 iteration.
+- The scenario's name, `exec`, `env`, `tags`, and browser options are kept. `startTime` and `gracefulStop` are dropped. Script-level `vus`, `iterations`, `duration`, and `stages` are cleared.
+- The transform runs on the consolidated options, not only the derived ones. Archive and cloud runs send the consolidated options, so they need it too.
+
+**Errors** (all exit with `InvalidConfig`)
+
+- More than one scenario: `--once can run a single scenario only, but the test has N scenarios`.
+- `--once` with an explicit `--vus`, `--iterations`, `--duration`, or `--stage`: `--once cannot be combined with --<flag>`.
+
+**Choices I made beyond the proposal**
+
+- The flag lives in the shared option flag set, so `k6 cloud upload` also accepts `--once` and uploads the single-scenario version. Say if you want it limited to run, archive, and cloud run.
+- `--once` is CLI-only. It is not read from the config file or environment.
+- I did not add an example line to `k6 run --help`.
+
+**Files**
+
+- `lib/executor/execution_config_once.go`: the `DeriveOnceScenario` transform.
+- `lib/executor/execution_config_once_test.go`: unit tests for the transform.
+- `internal/cmd/options.go`: the `--once` flag and the conflict check.
+- `internal/cmd/test_load.go`: applies the transform before derivation.
+- `internal/cmd/run_once_test.go`: CLI tests for run, archive, and cloud run.
+
+**Not covered by tests:** the cloud run tests only exercise the error paths, which fail before any network call. A successful `k6 cloud run --once` against Grafana Cloud was not run, nor was `--local-execution` with a real output.

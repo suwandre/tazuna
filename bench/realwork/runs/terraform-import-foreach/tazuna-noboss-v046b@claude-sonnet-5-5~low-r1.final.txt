@@ -1,0 +1,14 @@
+Every import block for a `for_each` resource is now honored. Before the fix, only the first block per resource survived. The tests in `./refactoring` and `./terraform` pass, as does a new regression test. I didn't confirm the new test fails without the fix, and I didn't run your `terraform_data` config through the CLI.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by resource address. Two blocks for `terraform_data.t["a"]` and `["b"]` have the same resource address, so the second was silently skipped. The check meant to let a parent module's block override a child's matched every time, including for blocks in the same module.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and keeps all blocks from the same module.
+- A block is skipped only when a different, parent module already imports the same resource. That keeps the existing override behavior.
+- `findImportTargets` in `internal/terraform/context_plan.go` now iterates that slice directly.
+
+The override still works per resource, not per instance. If a parent module imports only `["a"]` and the child module imports `["b"]` of the same resource, the child's block is dropped.
+
+**Test:** the new regression test is `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`. It plans a `for_each` resource with two import blocks and checks that both instances are planned as imports with the right IDs.
+
+I also noticed that `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. It didn't cause this bug, and I left it alone. It may be worth a look if per-block settings ever differ between blocks.

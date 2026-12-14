@@ -1,0 +1,16 @@
+I didn't make further changes after the passing run; the state is unchanged. Final summary:
+
+## Summary
+
+Quoted `{` and `}` tokens (e.g. `respond "{"`) were being treated as structural block delimiters because block parsing only compared token text, ignoring whether the token was quoted.
+
+**Changes:**
+- `caddyconfig/caddyfile/lexer.go`: added unexported `Token.isOpenBrace()` / `Token.isCloseBrace()` helpers that return true only for unquoted braces.
+- `caddyconfig/caddyfile/parse.go`: replaced all structural brace comparisons in `addresses()`, `directives()`, `doImport()` (block mapping + snippet detection), `directive()`, `openCurlyBrace()`, `closeCurlyBrace()` and `blockTokens()` with the new helpers. Also skipped the "address ends with `{`" hint for quoted tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg()`, `NextBlock()` and `ArgErr()` now only treat unquoted braces as block syntax, so quoted braces are dispensed as ordinary arguments.
+
+**Tests added:**
+- `TestParseOneAndImport` cases covering `dir1 "{"`, `dir1 "}"`, and quoted braces mixed with real blocks (including `"{}"`).
+- `TestDispenser_NextBlockQuotedBraces` verifying `NextBlock` yields quoted brace tokens instead of changing nesting.
+
+**Verification:** `go build ./caddyconfig/...`, `go test ./caddyconfig/...` (all pass), and the reported Caddyfile now adapts successfully, producing `static_response` with body `{`; likewise `"}"` and `"{}"`.

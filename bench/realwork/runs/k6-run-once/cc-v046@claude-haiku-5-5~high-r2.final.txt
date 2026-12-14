@@ -1,0 +1,27 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run`. It runs one iteration on one VU and keeps the scenario's `exec`, `env`, `tags`, and browser `options`. The new tests pass, and lint reports 0 issues.
+
+**Behaviour**
+- **No scenarios:** the default per-VU scenario runs with 1 VU and 1 iteration, the same as today's default.
+- **One scenario:** it's replaced by `shared-iterations` with 1/1. The name, `exec`, `env`, `tags`, and `options` are kept. `startTime` and the other executor settings reset to defaults.
+- **Several scenarios:** rejected with exit code 104 (`InvalidConfig`).
+- **`--vus`, `--iterations`, `--duration`, or `--stage` passed on the command line:** rejected with exit code 104.
+- **Shortcut options from the script, env, or config file:** silently overridden. I read the proposal's "discards" that way; only explicit CLI flags produce an error.
+- **`setup()` / `teardown()`:** unchanged.
+
+**Where it's applied**
+The transform runs right after config consolidation, so `run`, `archive`, and remote `cloud run` all see it. Remote `cloud run` and `archive` serialize the consolidated options, so the transform had to happen there, not only on the derived config.
+
+**Verification**
+- Built the binary and ran it: a default export and a single scenario each ran exactly once, with `exec`, `env`, and `tags` preserved. The multi-scenario and `--iterations` cases exited 104. The archive contains the transformed scenario and no leftover shortcut fields.
+- New tests: `lib/executor/execution_config_shortcuts_once_test.go` (unit tests for the transform) and `internal/cmd/once_test.go` (archive contents, conflict errors, a `run` that counts one iteration, and a `cloud run` conflict check). All pass.
+- `go test -race ./lib/executor/... ./internal/cmd/...`: four tests fail (`TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`, `TestStdLogOutputIsSet`). The same four fail on a clean checkout of `HEAD`, so they're pre-existing and not caused by this change.
+- `golangci-lint run` on the changed packages: 0 issues. I ran it directly because `make lint` fetches its config from the network.
+
+**Not verified**
+- A real remote `k6 cloud run --once` needs cloud credentials, which I don't have. That path shares the code above and the archive contents I checked, but I haven't run it end to end.
+
+**Files changed**
+- Modified: `lib/executor/execution_config_shortcuts.go`, `internal/cmd/config.go`, `internal/cmd/test_load.go`, `internal/cmd/options.go`, `internal/cmd/run.go`, `internal/cmd/archive.go`, `internal/cmd/cloud.go`
+- New: `lib/executor/execution_config_shortcuts_once_test.go`, `internal/cmd/once_test.go`
+
+I haven't committed anything, since you didn't ask for a commit. CLAUDE.md asks for a feature branch off `master`; I can commit on something like `add-once-flag` if you want.

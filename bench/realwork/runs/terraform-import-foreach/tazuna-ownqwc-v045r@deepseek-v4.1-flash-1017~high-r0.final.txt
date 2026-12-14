@@ -1,0 +1,9 @@
+Implemented the import-block fix.
+
+- `refactoring.FindImportStatements` now returns all import statements instead of collapsing them into a map keyed only by `addrs.ConfigResource`.
+- Deduplication now uses the statically resolved resource **instance** address when available, so separate `for_each`/`count` instance imports are all honored. Dynamic targets fall back to config-resource deduplication across module boundaries, preserving parent-module-over-child precedence.
+- Updated `context_plan.go` to consume the slice.
+- Added plan regression tests covering `for_each`, `count`, module-scoped instances, and multiple dynamic `for_each` import blocks.
+
+Verified with:
+`go test ./internal/terraform -run 'TestContext2Plan_importMultipleBlocksSameResource|TestContext2Plan_importForEach$|TestContextApply_import_duplication' -count=1`

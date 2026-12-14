@@ -1,0 +1,16 @@
+Fixed. Both `for_each` import blocks are now honored, and the reproduction from the report plans `2 to import, 0 to add`.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `addrs.ConfigResource`. That key has no instance key, so every import block for the same resource collapsed into one entry, and the first one declared won. `findImportTargets` in `internal/terraform/context_plan.go` then only ever saw that one block. This is why the first-declared block survived, and why the second was dropped with no warning.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and keeps every import block. The parent-module-overrides-child rule is unchanged: a block is skipped only if a different module already claimed the same resource.
+- Duplicate static targets within one module were already rejected at config load (`internal/configs/module.go:522`), so keeping all same-module blocks does not allow new duplicates.
+- `findImportTargets` in `context_plan.go` iterates the slice.
+
+**Tests:**
+- Added `TestContext2Plan_importMultipleForEachInstances` to `internal/terraform/context_plan_import_test.go`. It fails on the old code (instance `["b"]` is planned as a create) and passes with the fix.
+- `go test ./internal/refactoring/ ./internal/terraform/` passes. The `TestContext2Plan_import*` tests pass.
+- `go test ./internal/command/` has two failures in `TestInit_providerLockFileReadonly`. They fail the same way on the unmodified code, so they predate this change and are unrelated.
+- I did not add a direct unit test for the parent-overrides-child rule in `refactoring`. The existing behaviour is unchanged, but nothing in the suite checks it.
+
+**Not changed:** `nodeExpandPlannableResource.concreteResource` still sets `importConfig: n.importTargets[0].Config` for every instance. That field is only used for config generation, which doesn't support `for_each` yet, so I left it alone. It would be wrong once config generation for `for_each` is added.

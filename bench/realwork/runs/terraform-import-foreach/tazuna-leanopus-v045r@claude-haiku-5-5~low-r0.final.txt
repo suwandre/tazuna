@@ -1,0 +1,18 @@
+Those two `TestInit_providerLockFileReadonly` failures also occur on the untouched baseline, so they're pre-existing and unrelated. My changes are restored.
+
+## Summary
+
+**Root cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by `ConfigResource` (the resource address without the instance key). Multiple `import` blocks for the same `for_each` resource collapsed into one entry, so only one survived. The "dedupe" comment also described the parent-overrides-child rule, but the code never actually enforced it.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice. Deduplication is by the full target *instance* address (absolute module plus resource instance), keeping the parent-over-child rule that `TestContextApply_import_duplication` relies on. Blocks whose `to` isn't static (e.g. `each.key`) are kept.
+- `internal/terraform/context_plan.go`: iterate the slice.
+- `internal/terraform/transform_config.go`: leftover unclaimed import targets are grouped per resource, so multiple blocks for one resource don't create duplicate config-generation nodes.
+- `internal/terraform/node_resource_plan.go`: the known-import map now stores the import ID together with its own `*configs.Import`. Previously every instance used `n.importTargets[0].Config`, which also gave wrong config for generated HCL.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksForEach`, which uses two static import blocks for different instances of a `for_each` resource and checks that each gets its own ID.
+
+**Verification:**
+- `go test ./internal/terraform/ ./internal/refactoring/` passes, including the new test and the existing import tests.
+- `go test ./internal/command/` has two `TestInit_providerLockFileReadonly` failures that also happen on the untouched baseline (provider checksum issue), so they're unrelated.
+
+**Not verified:** I didn't run the reporter's exact `terraform_data` repro end to end. I also didn't test the `for_each`-import case with a non-static `to` (`each.key`) under the new dedupe, beyond the existing for_each import tests passing.

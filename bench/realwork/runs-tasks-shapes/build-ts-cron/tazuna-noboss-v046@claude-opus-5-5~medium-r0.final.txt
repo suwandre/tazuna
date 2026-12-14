@@ -1,0 +1,18 @@
+I've implemented the cron library in `src/cron.ts` as the spec describes, with tests in `test/cron.test.ts`. All 7 tests pass (`node --test test/`). I couldn't type-check the code because there's no `tsc` here, so it has only been run under Node.
+
+**What's in `src/cron.ts`:**
+- **Exports:** `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` interface.
+- **Parsing:** each field is a comma-separated list of items: `*`, a number, a name, a range `a-b`, or any of these with one step `/n`. `a/n` means `a-L/n`. Names are case-insensitive and only accepted in their own field. Day-of-week 7 is stored as 0. Values come back sorted with duplicates removed. Every error case in the spec throws a `CronError` with a message saying what is wrong.
+- **Day-of-month / day-of-week rule:** a field counts as unrestricted if its text starts with `*`. If both fields are restricted, a day matches when either one does; otherwise it must match both.
+- **Expressions that can never fire:** when the day-of-week field starts with `*`, at least one listed day must exist in at least one listed month, counting February as 29 days. This is the only case that needs checking, because every other combination fires eventually.
+- **`nextRuns`:** it starts at the first whole minute after `from`, steps month by month, and checks only the possible days, hours and minutes, so long gaps aren't walked minute by minute. It searches at most 400 years, which is one full Gregorian calendar cycle. It doesn't modify `from`, and it throws a `RangeError` for a bad `count` or an invalid `from`.
+
+**Choices the spec left open:**
+- `parse` returns exactly the five fields. The "field starts with `*`" flags stay internal, so comparing a result directly to a plain `Schedule` object works.
+- `matches` throws a `RangeError` if given an invalid `Date`.
+- A day-of-week step starting at 7 (`7/2`) is rejected: by the spec's `a-L/n` rule it becomes the range `7-6`, which starts after it ends.
+- If the next run would fall past the largest date JavaScript can represent, `nextRuns` throws a `RangeError`.
+
+**Testing:** the tests cover all the examples in the spec, every listed error case, macros, the day-of-month/day-of-week rule, leap years (2100 excluded, 2400 included), the 200-run `0 0 29 2 *` timing, argument checks and that `from` is unchanged. As a separate check, I compared `nextRuns` with a minute-by-minute scan using `matches` on 397 random expressions, and they all agreed. That script lives in `/tmp` and isn't part of the repo.
+
+I also added a line to the README on how to run the tests.

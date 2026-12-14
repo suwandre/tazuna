@@ -1,0 +1,17 @@
+Implemented the improved `return`.
+
+**What changed**
+- Added `texttemplate.ReturnError`, returned by the `return` template func.
+- Template execution now traps it at execution boundaries:
+  - Stops the current template early, in regular templates and partials.
+  - Stops only the invoked template when called via `{{ template }}`.
+  - Exposes the returned value through the template store to partials.
+- Removed the old template-rewriting return machinery (`contextWrapper`, `returnNode`, `HasReturn`, partial return wrapper).
+- `return` now supports early returns, multiple return statements, and no value.
+- Updated integration tests and docs.
+
+**Verification**
+- `go test ./tpl/partials ./tpl/tplimpl ./tpl/templates -skip 'TestVimeoShortcode$'`
+- `go test ./tpl/internal/go_templates/texttemplate/...`
+
+`TestVimeoShortcode` was skipped because it asserts hashes of remotely fetched Vimeo data and fails independently of this change.

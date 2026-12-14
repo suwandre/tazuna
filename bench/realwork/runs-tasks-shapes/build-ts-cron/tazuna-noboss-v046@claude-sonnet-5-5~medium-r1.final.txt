@@ -1,0 +1,9 @@
+I've implemented the library in `src/cron.ts`, and the four tests I wrote in `test/cron.test.ts` pass under `node --test test/cron.test.ts`. The tests came out of the SPEC's own examples. Two of my first expectations were off (a Jan 29 date and a list index), so I corrected the tests; the implementation's results were right.
+
+It exports `CronError`, `parse`, `nextRuns` and `matches` with the behaviour SPEC.md describes. A few things behave in ways you might not assume:
+
+- **Dates:** `nextRuns` works out the next matching day directly, so 200 runs of `0 0 29 2 *` finish well under a second and skip 2100 correctly.
+- **`Schedule` shape:** it holds only the five arrays. The "starts with `*`" flags are kept internally rather than as extra properties, so comparing a `Schedule` to a plain object still works.
+- **Day-of-week `7/n`:** I treated `7/2` as invalid, reading it literally as `7-6/2`, which has its start after its end. The SPEC doesn't cover this case, so say if you'd rather it mean Sunday.
+- **Whitespace:** only spaces and tabs separate fields. A newline inside an expression is an error.
+- **Errors:** `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns` does for `from`. The SPEC doesn't say what `matches` should do there.

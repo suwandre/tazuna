@@ -1,0 +1,18 @@
+`slug` now works on section, taxonomy, and term pages. It changes the page's own URL and the URLs of its descendants, and the example from the proposal produces the expected paths.
+
+**Changes**
+- `hugolib/page__paths.go`: a new helper, `sectionBaseWithSlugs`, walks up the section chain and replaces each slugged directory name with its slug. `createTargetPathDescriptor` uses it, and respects `disablePathToLower`.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets `SluggedSectionBase` and `SluggedContainerDir`, and `CreateTargetPaths` uses them in place of `Section.Base()` and `Path.ContainerDir()`. `paths.Path` itself is unchanged.
+- `hugolib/slug_test.go` (new): three integration tests covering the multilingual example, nested sections with `disablePathToLower`, and taxonomy and term slugs.
+- Docs: `urls.md`, `front-matter.md`, and `multilingual.md` no longer say slug is unsupported for sections. They now say it also applies to descendant paths and that multilingual sections can use `slug`.
+
+**Verification**
+- The three new tests failed before the change and pass after it.
+- Existing tests in `hugolib` (permalink, taxonomy, path-to-lower, ugly URLs, multilingual, section, page) and all of `resources/page` pass.
+- `gofmt` and `go vet` are clean on the changed packages.
+- I did not run `./check.sh` over the whole repo, since you asked for targeted tests.
+
+**Choices I made**
+- A first attempt walked `Parent()` and dropped intermediate directories that aren't pages, such as the `news` in `news/categories`. The fix keeps the full path and substitutes only the slugged segments. The existing taxonomy tests caught the first attempt.
+- A section's slug is also used by `sectionslugs` permalink tokens, since they read `Slug()`. That is a side effect of the change, and I think it's the expected behaviour.
+- Computing the chain costs a few `Parent()` lookups per page. I didn't measure it.

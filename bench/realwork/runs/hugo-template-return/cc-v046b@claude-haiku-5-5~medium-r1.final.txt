@@ -1,0 +1,12 @@
+The background run finished with `EXIT 1`. The output file reports six failing tests across three packages, all from the run before my last change.
+
+**Failures in that run**
+
+- **`tpl/tplimpl`: `TestVimeoShortcode`.** This also fails on the untouched code, so it isn't from this change.
+- **`hugolib`: `TestPartialWithReturn`.** This one is from this change. `{{ return add . 42 }}` broke because `add` was evaluated as a zero-argument call. I fixed it by wrapping the trailing arguments in a parenthesized pipeline, the same meaning as before. The test passes now.
+- **`hugolib`: `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery`.** These fail because GitHub returns 403 from this environment. They aren't related to the change.
+- **`resources/resource_factories/create`: `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`.** The remote fetch is blocked ("Blocked by the benchmark"). Not related to the change.
+
+**Current state**
+
+I reran `./tpl/...` and `./hugolib/` after the fix. Everything passes except `TestVimeoShortcode` and the four network-dependent git/module tests. I did not rerun `./resources/...` after the fix. The only failures there were the two network tests above, and the fix only touches the `return` parse transform.

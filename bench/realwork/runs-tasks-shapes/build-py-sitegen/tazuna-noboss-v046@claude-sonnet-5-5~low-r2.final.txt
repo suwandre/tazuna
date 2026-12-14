@@ -1,0 +1,12 @@
+I built `sitegen/` as `__init__.py`, `__main__.py`, `markdown.py` and `build.py`, using only the standard library. I did not add any tests, and I only spot-checked it by hand.
+
+- **Example site:** `python3 -m sitegen build example /tmp/ex-out` exits 0. It writes the home page, the post pages for `hello` and `tour`, tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft `ideas` post is left out.
+- **Output spot-check:** the tour page, the home page and `feed.xml` match what the spec describes.
+- **Markdown:** a quick run covered plain `*` characters, emphasis, a code span containing asterisks, a link whose text and URL contain `*`, raw `<b>` being escaped, `#tag` staying plain text, a blank line splitting a list in two, and a code fence with no closing line. The paragraph summary comes out as plain text.
+- **Errors:** a post with an unknown front-matter key and a bad date reported both problems, and a duplicate slug was reported on the later file naming the earlier one. All were `error: PATH: MESSAGE` lines on stderr with exit 1, and `OUT` was not created.
+
+Some choices go beyond what the spec states:
+- A missing template or an invalid `site.json` is reported in the same `error:` format.
+- Every template is checked for unknown placeholders, even one that would not be used.
+- A `#` heading with no text, such as `# `, is written as an empty heading.
+- A post with other errors still holds its slug for the duplicate check.

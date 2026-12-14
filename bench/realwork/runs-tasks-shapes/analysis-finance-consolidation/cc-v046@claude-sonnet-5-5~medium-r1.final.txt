@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json`, in the format the memo gives.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+I applied the memo's rules as written, and a few data points are worth knowing:
+- **Duplicates:** the DE01 export repeated 72 lines. They were identical copies, so I counted each entry id once.
+- **Reversals:** every reversal pointed at an entry that exists in the exports. The 840 is the reversing entries plus the entries they cancel, counted once each.
+- **Intercompany:** I only treated counterparties matching US01, DE01 or JP01 as intercompany. About 1,000 other entries have counterparties starting with "BA". These aren't subsidiary codes, so they stay in the figures.
+- **Rounding:** I rounded only the final numbers.
+
+I ran this with a throwaway script in `/tmp/s/a.py`, not in the repo.

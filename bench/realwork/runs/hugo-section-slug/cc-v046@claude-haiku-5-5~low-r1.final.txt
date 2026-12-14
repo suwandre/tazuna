@@ -1,0 +1,18 @@
+Section, taxonomy, and term `slug` values now change the URLs of the page itself and of its descendants, in every language. The new tests pass, and `gofmt` and `go vet` are clean.
+
+For your example, `help/how-to-frob/index.es.md` with `slug: como-frobear` now lands at `es/ayuda/como-frobear/`. The taxonomy test also passes for a term slug (`tags/foo` with `slug: fu` under `es/etiquetas/fu/`).
+
+**What changed**
+- `resources/page/page_paths.go`: new `SlugDir` field on `TargetPathDescriptor`. `CreateTargetPaths` uses it in place of the raw directory, for both page and branch kinds.
+- `hugolib/page__paths.go`: `sectionSlugDir` walks the ancestor sections of the path. It replaces each segment with that section's slug, returns empty when no slug applies, and is used when building `SlugDir`.
+- `hugolib/section_slug_test.go`: two end-to-end tests, one for the section example in two languages, one for taxonomy and term slugs.
+
+**Choices I made**
+- The lookup uses the normalized path and the output uses the unnormalized path. That keeps `disablePathToLower` behavior correct.
+- `SlugDir` is only set when an ancestor has a slug, so existing URLs are unchanged.
+
+**Test results**
+- `hugolib`, `resources/page/...`, and `common/paths` pass, except four git-module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). They need GitHub access, which this sandbox blocks. `TestGitInfoFromGitModuleWithVersionQuery` also fails on the unmodified code.
+- I did not run `./check.sh`, so the full lint pass is still open.
+
+I did not commit anything and did not update the user docs for section slugs.

@@ -1,0 +1,34 @@
+I've written the 2025 return to `answers.json`. It comes out at a **refund of 2,526.80 T** (`balance_due` is −2,526.80). I computed everything with a script following RULES.md, but I haven't had anyone check it.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Taxable capital gains | 5,443.91 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits (child + dividend) | 4,523.97 + 438.16 |
+| Tax paid | 20,316.55 |
+
+The main judgment calls:
+
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Joel's 2024 Kettle Lane statement is left out.
+- **Interest:** I counted all four accounts, including the Lumen interest and its two corrections. The 2024 certificate and the December 2024 Lumen interest are excluded.
+- **Capital gains:**
+  - Northgate sales use the lots they name. Fernhill sales use first-in, first-out, with earlier years included. Cancelled trades are ignored.
+  - Short-term net is −13,586.32 and long-term net is 35,361.97. After netting, the 13,300.22 loss carried in from 2024 is capped at half the year's net gain (10,887.83). That leaves 2,412.40 to carry forward to 2026.
+- **Rental:**
+  - I used the 2025 payment dates, so January's rent (paid in 2024) is out and January 2026's rent (paid 2025-12-29) is in.
+  - Deposits, improvements and mortgage principal are excluded. Shared costs and depreciation use 96 of 175 m² (about 55%).
+- **Deductions:**
+  - Donations count only to charities registered on the donation date, and refunds are netted against the receipt they refund. The 1,500 T per-charity cap is applied.
+  - Childcare covers Pia and Ole only. Max turned 13 in June 2025 and Lina is an adult.
+  - Work expenses are each adult's costs above 600 T.
+- **Credits and tax paid:**
+  - The child credit covers Max, Pia and Ole. Lina turned 18 in 2025.
+  - Tax paid includes withholding on the employment statements that count, withholding on Tarrowmere Exchange dividends, and the four 650 T instalments for 2025. The 2024 balance payment, late-payment interest and 2023 refund don't count.
+
+I left the calculation script in `/tmp/calc/c.py` rather than in your repo. Nothing was committed.

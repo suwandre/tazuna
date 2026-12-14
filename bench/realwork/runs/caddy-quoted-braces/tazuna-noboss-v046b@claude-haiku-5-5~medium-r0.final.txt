@@ -1,0 +1,18 @@
+Quoted `{` and `}` are now treated as literal text, so the example in the issue adapts correctly. The fix is uncommitted in your working tree.
+
+**Cause:** The lexer already marked quoted tokens (`wasQuoted`), but the parser and dispenser compared only the token text. So `respond "{"` opened a block, and the real closing `}` got swallowed by the directive. The server block then failed to close, and `respond "}"` was rejected as an unmatched brace.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isOpenBrace()` and `isCloseBrace()` helpers on `Token`. They match only unquoted braces.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers the server-block address and directive parsing, `NextArg`, `NextBlock`, `ArgErr`, the open/close assertions, and the import/snippet brace counting.
+
+Unquoted braces behave as before, and the `{}` checks are unchanged.
+
+**Tests:**
+- `parse_test.go`: `TestQuotedBracesAreNotBlockDelimiters` covers quoted braces as arguments, before a real block, and inside snippets. It also checks that unclosed or stray unquoted braces still error.
+- `dispenser_test.go`: `TestDispenser_QuotedBraces` covers `NextArg`, and `NextBlock` at the top level and inside a block.
+- `caddytest/integration/caddyfile_test.go`: `TestQuotedBracesAreLiteralArguments` serves `respond /open "{"` and `respond /close "}"` and checks the bodies.
+
+The new integration test fails without the fix and passes with it. `go build ./...`, `go vet`, and `go test -race -short` on `caddyconfig/caddyfile` pass. The `caddyconfig/httpcaddyfile` package and the `TestCaddyfileAdaptToJSON` fixtures also pass.
+
+I did not run `golangci-lint`. I also did not commit anything.

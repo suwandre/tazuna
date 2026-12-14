@@ -1,0 +1,24 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The targeted tests pass. Nothing is committed.
+
+**Behavior**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **Single scenario:** replaced by `shared-iterations` at 1/1. The scenario's name, `exec`, `env`, `tags`, and `options` (browser config) are kept. `startTime`, `gracefulStop`, `maxDuration`, and other executor fields are dropped. If `exec` wasn't set, it stays unset rather than becoming an explicit `"default"`.
+- **Multiple scenarios:** error, `--once can run a single scenario only`.
+- **`--once` with `--vus`, `--iterations`, `--duration`, or `--stage`:** error, `--once cannot be combined with --<flag>`, exit code `InvalidConfig`.
+- **Script, env, or config-file shortcuts** (`vus`, `duration`, `stages`, `iterations`): silently discarded when `--once` is set.
+
+**Where it lives**
+- The transform is `executor.DeriveOnceScenario` in `lib/executor/execution_config_shortcuts.go`.
+- It runs at the end of `getConsolidatedConfig`, so the runner, archive, and cloud run all receive the same single-iteration options.
+- `Once` is a CLI-only field on `Config`, not on `lib.Options`. This keeps a script's `export const options` from setting it, and the env var and config file can't either.
+
+**Choices I made**
+- With no scenarios I used `shared-iterations` 1/1 rather than the existing `per-vu-iterations` default. Both run one iteration on one VU, so behavior is the same.
+- `--once` is not added to `k6 cloud upload`, which the spec didn't list. It would be a one-line change if you want it.
+
+**Tests**
+- `lib/executor`: `TestDeriveOnceScenario` covers the shortcut clearing, exec and env preservation, the unset-exec case, and the multi-scenario error.
+- `internal/cmd`: `TestGetOnce` covers flag validation. I added `--once` cases to the consolidation table, which runs against `run`, `archive`, and `cloud run`. I also switched that harness to `getPartialConfig` so archive and cloud run get the real flag path.
+- `internal/cmd/tests`: `TestRunOnce*` runs the real binary path. It checks one iteration, that the single scenario keeps its exec and tags, and both error cases.
+
+I ran only the targeted tests plus the archive and cloud-run tests that share the changed flag sets. I did not run the whole `internal/cmd` package or `make lint`. I also didn't add release notes or docs.

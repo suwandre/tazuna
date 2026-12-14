@@ -1,0 +1,20 @@
+Quoted `{` and `}` are now treated as ordinary arguments, so `respond "{"` parses. The `caddyfile` and `httpcaddyfile` package tests pass, and so do the Caddyfile adapt tests in `caddytest/integration`. I did not run the full `go test -race -short ./...` suite or the linter.
+
+**Cause:** the parser and dispenser decided where blocks open and close by comparing token text to `"{"` or `"}"`. They ignored whether the token was quoted.
+
+**Fix:**
+- **`lexer.go`:** added `Token.isOpenCurly()` and `Token.isCloseCurly()`, which are true only for an unquoted brace.
+- **`parse.go`:** the block-delimiter checks now use those helpers. That covers site-block opening and closing, directive segment collection, snippet and `import` scanning, and the block-capture code.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` now use the same helpers.
+
+**Behaviour to know about:** an unquoted stray `}` is still an error, and a quoted `}` no longer closes a block. Quoted `{` and `}` also work inside nested blocks, backtick strings and imported snippets. I left the existing `"{}"` placeholder handling alone.
+
+**Tests added:**
+- `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go` covers the following:
+  - quoted braces in double quotes and backticks, and nested
+  - the failure cases: a quoted `}` leaving the block unclosed, and an unquoted stray `}`
+- `TestQuotedBracesInSnippetAndBlockTokens` in `parse_test.go` covers snippet import.
+- `TestDispenser_QuotedBracesAreArguments` in `dispenser_test.go` covers the dispenser side.
+- `quoted_braces.caddyfiletest` in `caddytest/integration/caddyfile_adapt` is an end-to-end adapt test.
+
+Per `AGENTS.md`, this change was AI-assisted (Claude Sonnet 5.5) and should be disclosed that way to reviewers.

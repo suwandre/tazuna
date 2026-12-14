@@ -1,0 +1,12 @@
+Only the first import block per `for_each` resource was being honored. Your configuration should now plan as `2 to import, 0 to add`, and so should any number of blocks per resource.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by config resource (`terraform_data.t`, with no instance key). Its "parent overrides child" check also matched blocks from the same module, so the second and later blocks were skipped without any error. That explains why the first-declared block won, and why single-instance resources were fine.
+
+**Fix:**
+- `internal/refactoring/import_statement.go` now returns a `[]ImportStatement`. A block is dropped only when a different module, meaning a parent, has already claimed that resource. Blocks in the same module are all kept. I made the matching change in `findImportTargets` in `internal/terraform/context_plan.go`.
+- The new unit test `TestFindImportStatements` covers several blocks on one resource in one module, and a root module overriding a child module's block.
+- The new plan test `TestContext2Plan_importMultipleBlocksForEachResource` has three import blocks on one `for_each` resource. Before the fix, `a["y"]` and `a["z"]` planned as Create. With the fix, all three import.
+
+**Verification:** `go test` passes for `internal/terraform` and `internal/refactoring`. `internal/command` has one failure, `TestInit_providerLockFileReadonly`, and it fails identically with my changes stashed, so it isn't caused by them.
+
+I didn't test `count`. It uses the same per-resource path, so it should be fixed too, but I haven't run it.

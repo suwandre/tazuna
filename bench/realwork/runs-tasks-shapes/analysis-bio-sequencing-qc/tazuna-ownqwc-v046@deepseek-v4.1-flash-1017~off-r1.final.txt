@@ -1,0 +1,27 @@
+I computed the run 42 QC figures by applying the README protocol exactly and wrote them to `answers.json`. The internal check passes: passing reads plus the three discard counts equal total reads input (23050).
+
+**How the run notes were applied**
+- Barcodes swapped for S03/S04: S03's reads are the `TTAGGCAT` files, S04's are the `TGACCAGT` files.
+- S08 (`GATCAGTC`) is left out of everything: no key, no total, no condition, no list.
+- S05's reads are pooled across its two files, `GCCAATGA_L001` and `GCCAATGA_L002`. Every other sample is on one file.
+- Each read goes through three steps in order: cut at the adapter (full match, or a 5–12 base trailing prefix), strip trailing bases with quality below 20, then apply the three filters in order — too short, then too many Ns, then low quality — counting each discard under the first one that applies. All reads are 76 bases.
+
+**Results**
+- 7 samples, 23050 reads in, 20256 passing (87.88%).
+- Adapter trimming shortened 3899 reads; discards: 1862 too short, 298 too many Ns, 634 low quality.
+- Failing samples: `["S03"]` (70.44% passing, under 85%). S07 trimmed heavily from adapter dimers but still passes at 86.80%.
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.
+
+Per-sample figures (reads in → passing, mean passing length, GC%, duplicate%):
+
+| Sample | In | Passing | % passing | Mean len | GC% | Dup% |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+I also checked the trimming step directly: internal matches, full adapter matches and trailing prefixes of every length from 5 to 12 bases were all found, so the rules are exercised, not just the common case. Duplicate percentage is passing reads minus their distinct sequences, over passing reads.

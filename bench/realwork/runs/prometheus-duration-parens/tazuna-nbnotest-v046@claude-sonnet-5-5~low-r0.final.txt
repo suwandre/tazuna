@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions, and tests pass in `promql/parser` and `promql`. I didn't run `make lint`.
+
+I fixed it in the parser, so a parenthesised number literal in a duration position becomes a `*DurationExpr`, which already has a `Wrapped` field. I didn't add a field to `*NumberLiteral`. The new helper is `wrapNumberLiteral` in `parse.go`. I hand-edited `generated_parser.y` and `generated_parser.y.go` to match (the `paren_duration_expr` rule) instead of regenerating the parser. The `-(5)` case is handled in `applyUnaryOpToDurationExpr`.
+
+Round-trip results (`foo offset +(5)` prints as `foo offset (5)`, so the `+` is dropped):
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **AST change:** `foo offset (5)` now yields `OriginalOffsetExpr` instead of a plain `OriginalOffset` duration. The engine already evaluates this shape (it handles unary plus).
+- **Not re-verified:** I didn't check that `foo[(0)]` is still rejected with "duration must be greater than 0". That check only looked at a bare number literal, so it may now be skipped or deferred to evaluation.
+- **Tests:** I updated the expected AST for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`. I added the five round-trip cases above to `TestExprString` in `printer_test.go`.

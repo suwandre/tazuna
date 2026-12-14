@@ -1,0 +1,19 @@
+Fixed: a quoted `"{"` or `"}"` is now an ordinary argument, so your example adapts to `"body":"{"`.
+
+**Cause:** The lexer was already correct. It returns `"{"` as one quoted token. The parser and dispenser, however, compared token text to `"{"` and `"}"` without checking whether the token was quoted. So `respond "{"` opened a nested block and the parse failed.
+
+**Change:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isUnquoted(s)`, which matches only unquoted tokens.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses it, including block open/close, the `directive()` loop, `NextArg`/`NextBlock`/`ArgErr`, and the import and snippet nesting logic.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestQuotedBracesAreArguments`, a table-driven test covering `"{"`, `"}"`, multiple args, and a quoted brace inside a nested block.
+
+**Verification:**
+- Before the fix, `caddy adapt` on your example failed with `wrong argument count or unexpected line ending after 'respond'`. After it, the output is `"body":"{"`.
+- `go test -race -short ./caddyconfig/...` passes, and `./caddytest/` passes.
+- `go build ./...`, `go vet`, and `gofmt` are clean on the changed package.
+- `caddytest/integration` has three failures in the unix-socket tests (`bind: invalid argument`). They also fail on the untouched tree, so they come from this macOS environment's long temp path, not from this change.
+- I did not run `golangci-lint` or the full `go test -race -short ./...`.
+
+**Not changed:** A quoted `"{"` used as a site address still goes through the address-parsing path, which I left alone. Quoted `"{block}"` still substitutes the block, as before.
+
+I did not create an issue or PR, and I did not commit anything.

@@ -1,0 +1,241 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..870b455 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -114,13 +115,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	d := s.Deps
+ 	pm := p.m
+ 	alwaysInSubDir := p.Kind() == kinds.KindSitemap
+-	pageInfoPage := p.PathInfo()
+-
+-	pageInfoCurrentSection := p.CurrentSection().PathInfo()
+-	if p.s.Conf.DisablePathToLower() {
+-		pageInfoPage = pageInfoPage.Unnormalized()
+-		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+-	}
++	pageInfoPage := s.pagePathInfoWithSectionSlugs(p)
++	pageInfoCurrentSection := s.pagePathInfoWithSectionSlugs(p.CurrentSection())
+ 
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+@@ -207,3 +203,73 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// pagePathInfoWithSectionSlugs returns p's path with any ancestor section slugs applied.
++// This makes a section's slug affect the URL of the section and all its descendants.
++func (s *Site) pagePathInfoWithSectionSlugs(p page.Page) *paths.Path {
++	pi := p.PathInfo()
++	unnormalized := s.Conf.DisablePathToLower()
++	if unnormalized {
++		pi = pi.Unnormalized()
++	}
++
++	base := pi.Base()
++	if base == "" {
++		return pi
++	}
++
++	sections := p.CurrentSection().Ancestors().Reverse()
++	sections = append(sections, p.CurrentSection())
++
++	newBase := "/"
++	currentOldBase := ""
++	prevOldBase := ""
++
++	for _, section := range sections {
++		if section.IsHome() {
++			continue
++		}
++
++		sectionBase := section.PathInfo().Base()
++		depth := strings.Count(sectionBase, "/")
++		prefix := pathPrefixAtDepth(base, depth)
++		rel := strings.TrimPrefix(prefix, prevOldBase)
++
++		if dir := path.Dir(rel); dir != "/" && dir != "." {
++			newBase = path.Join(newBase, dir)
++		}
++
++		name := section.Slug()
++		if name == "" {
++			name = path.Base(prefix)
++		}
++		newBase = path.Join(newBase, name)
++
++		prevOldBase = prefix
++		currentOldBase = prefix
++	}
++
++	if currentOldBase == "" {
++		newBase = base
++	} else if base != currentOldBase {
++		newBase += base[len(currentOldBase):]
++	}
++
++	if newBase == base {
++		return pi
++	}
++
++	parsed := s.Conf.PathParser().Parse(pi.Component(), newBase+pi.Path()[len(base):])
++	if unnormalized {
++		return parsed.Unnormalized()
++	}
++	return parsed
++}
++
++func pathPrefixAtDepth(s string, depth int) string {
++	elems := paths.FieldsSlash(s)
++	if depth >= len(elems) {
++		return s
++	}
++	return "/" + strings.Join(elems[:depth], "/")
++}
+diff --git a/resources/page/path_integration_test.go b/resources/page/path_integration_test.go
+index bd21326..0ff0f34 100644
+--- a/resources/page/path_integration_test.go
++++ b/resources/page/path_integration_test.go
+@@ -55,6 +55,134 @@ title: p#2
+ 	b.AssertFileContentExact("public/index.html", "/|/s1/p%231/|/s2/p%232/|/tags/test%23tag%23/|")
+ }
+ 
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++defaultContentLanguage = 'en'
++defaultContentLanguageInSubdir = true
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++[taxonomies]
++tag = 'tags'
++-- layouts/list.html --
++List|{{ .Kind }}|{{ .RelPermalink }}|{{ .Path }}|
++-- layouts/single.html --
++Single|{{ .Kind }}|{{ .RelPermalink }}|{{ .Path }}|
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++-- content/help/advanced/_index.en.md --
++---
++title: Advanced
++---
++-- content/help/advanced/_index.es.md --
++---
++title: Avanzado
++slug: avanzado
++---
++-- content/help/advanced/tips.en.md --
++---
++title: Tips
++tag: [mytag]
++---
++-- content/help/advanced/tips.es.md --
++---
++title: Consejos
++slug: consejos
++tag: [mytag]
++---
++-- content/tags/_index.en.md --
++---
++title: Tags
++slug: topics
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: temas
++---
++-- content/tags/mytag/_index.en.md --
++---
++title: My tag
++slug: my-tag-en
++---
++-- content/tags/mytag/_index.es.md --
++---
++title: Mi etiqueta
++slug: mi-etiqueta
++---
++`
++
++	b := hugolib.Test(t, files)
++
++	// Section pages.
++	b.AssertFileContent("public/en/help/index.html", "List|section|/en/help/|/help")
++	b.AssertFileContent("public/es/ayuda/index.html", "List|section|/es/ayuda/|/help")
++
++	// Descendant pages and sections.
++	b.AssertFileContent("public/en/help/how-to-frob/index.html", "Single|page|/en/help/how-to-frob/|/help/how-to-frob")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Single|page|/es/ayuda/como-frobear/|/help/how-to-frob")
++	b.AssertFileContent("public/en/help/advanced/index.html", "List|section|/en/help/advanced/|/help/advanced")
++	b.AssertFileContent("public/es/ayuda/avanzado/index.html", "List|section|/es/ayuda/avanzado/|/help/advanced")
++	b.AssertFileContent("public/en/help/advanced/tips/index.html", "Single|page|/en/help/advanced/tips/|/help/advanced/tips")
++	b.AssertFileContent("public/es/ayuda/avanzado/consejos/index.html", "Single|page|/es/ayuda/avanzado/consejos/|/help/advanced/tips")
++
++	// Taxonomy and term pages.
++	b.AssertFileContent("public/en/topics/index.html", "List|taxonomy|/en/topics/|/tags")
++	b.AssertFileContent("public/es/temas/index.html", "List|taxonomy|/es/temas/|/tags")
++	b.AssertFileContent("public/en/topics/my-tag-en/index.html", "List|term|/en/topics/my-tag-en/|/tags/mytag")
++	b.AssertFileContent("public/es/temas/mi-etiqueta/index.html", "List|term|/es/temas/mi-etiqueta/|/tags/mytag")
++
++	b.AssertFileExists("public/es/help", false)
++}
++
++func TestSectionSlugDisablePathToLower(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disablePathToLower = true
++-- layouts/list.html --
++List|{{ .RelPermalink }}|
++-- layouts/single.html --
++Single|{{ .RelPermalink }}|
++-- content/MySection/_index.md --
++---
++title: My Section
++slug: My-Slug
++---
++-- content/MySection/MyPage.md --
++---
++title: My Page
++---
++`
++
++	b := hugolib.Test(t, files)
++
++	b.AssertFileContent("public/My-Slug/index.html", "List|/My-Slug/|")
++	b.AssertFileContent("public/My-Slug/MyPage/index.html", "Single|/My-Slug/MyPage/|")
++}
++
+ // Issues: 13829, 4428, 7497.
+ func TestMiscPathIssues(t *testing.T) {
+ 	t.Parallel()

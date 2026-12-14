@@ -1,0 +1,30 @@
+Implemented `--once` support end to end.
+
+## Changes
+
+**`internal/cmd/options.go`**
+- Added the `--once` boolean flag to `optionFlagSet()`, so `run`, `archive`, `cloud run` (including `--local-execution`), and `cloud upload` all accept it.
+
+**`internal/cmd/config.go`**
+- Added `onceConflictingFlags = []string{"vus", "iterations", "duration", "stage"}`.
+- Added `getOnceFlag(flags)`: returns false when the command has no `--once` flag (e.g. `inspect`), and wraps conflict errors with the `InvalidConfig` exit code (`--once cannot be combined with --<flag>`).
+- Added `applyOnce(conf)`:
+  - clears `vus`, `duration`, `iterations`, `stages`;
+  - no scenarios → sets `vus=1`, `iterations=1`, leaves the default function to run once;
+  - one scenario → replaces the executor with `shared-iterations` (`vus=1`, `iterations=1`, default max duration), preserving name, `exec`, `env`, `tags`, and scenario `options`;
+  - multiple scenarios → `--once can run a single scenario only, but N scenarios are configured: <sorted names>`.
+- Applied after config consolidation (so archive/cloud metadata get the transformed options and issues #883/#2529 aren't reintroduced).
+
+**`internal/cmd/test_load.go`**
+- `consolidateDeriveAndValidateConfig` now computes the once flag before consolidation and applies `applyOnce` to the consolidated config before scenario derivation/validation. This makes `run`, `archive`, and `cloud` all honor it, while `setup()`/`teardown()` still run normally.
+
+**Tests added**
+- `internal/cmd/config_once_test.go`: unit coverage for no-scenario, single-scenario metadata preservation, multiple-scenario error, conflict flags, and commands without the flag.
+- `internal/cmd/tests/cmd_run_once_test.go`: integration coverage for running once, preserving a single scenario's `exec`/`env`/`tags`/`options`, multiple-scenario errors, and shortcut flag conflicts.
+
+## Verification
+- `go build ./...` and `go vet ./internal/cmd/...` pass.
+- `golangci-lint run ./internal/cmd/...` → `0 issues`.
+- `go test ./internal/cmd/ ./lib/executor/` and the new `TestRunOnce*` integration tests pass.
+- Manually verified `run`, `archive`, `cloud run`, and `cloud run --local-execution` behavior.
+- Pre-existing environment-only failures remain in unrelated tests (`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILE*`) caused by the sandbox blocking HTTP/websocket traffic, not by these changes.

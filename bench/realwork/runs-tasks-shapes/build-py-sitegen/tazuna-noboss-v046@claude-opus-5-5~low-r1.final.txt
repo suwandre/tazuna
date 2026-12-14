@@ -1,0 +1,15 @@
+I built the generator in `sitegen/` using only the standard library. `python3 -m sitegen build example OUT` builds the example site with exit status 0. A small test suite I added in `tests/` passes (`python3 -m unittest discover -s tests -t .`).
+
+**What I checked:**
+- **Example output:** I read through the post pages, tag pages, home page and `feed.xml`. Drafts are left out, tags are lowercased, the trailing slash on `base_url` is dropped, the code block gets its language class, and the feed summary is the plain text of the first paragraph.
+- **Rebuilding:** files left over in an existing output folder are removed.
+- **Errors:** with several broken posts plus a template using an unknown placeholder, every problem gets its own line in the `error: PATH: MESSAGE` form and the exit status is 1. The duplicate-slug line matches the spec exactly, and nothing is written.
+- **Markdown:** tested cases include `2 * 3 * 4`, unpaired backticks, emphasis inside link text, raw HTML being escaped, and lists split by a blank line.
+
+**Choices I made where the spec is open:**
+- The spec only fixes the wording of the duplicate-slug message. My other error messages (bad date, missing front matter, unknown key and so on) are my own wording.
+- A post with several problems gets one line, for the first problem found.
+- Problems outside the posts are reported against their own path in the same format: a bad `site.json`, a missing or unreadable template, or a missing `content/` folder.
+- Calling the command the wrong way prints a usage line and exits with status 2.
+- Templates are checked for unknown placeholders even when they aren't used in a build, for example `tag.html` on a site with no tags.
+- When `**` and `*` emphasis overlap ambiguously, `**` is applied first and `*` second, following the spec's "then".

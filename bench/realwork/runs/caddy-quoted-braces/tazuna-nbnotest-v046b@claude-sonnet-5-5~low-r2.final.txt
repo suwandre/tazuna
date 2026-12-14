@@ -1,0 +1,9 @@
+Quoted `{` and `}` are now ignored as block delimiters, so your example `respond "{"` should parse. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`.
+
+The parser and dispenser compared token text to `"{"` or `"}"` without checking whether the token was quoted. I added `isOpenBrace()` and `isCloseBrace()` helpers (in `parse.go` and `dispenser.go`) that also require the token to be unquoted, and switched the block-handling code to use them. That covers server-block addresses, directive parsing, nesting, imports and snippet detection, plus `NextArg`, `NextBlock` and `ArgErr`.
+
+I added `TestQuotedBracesIgnoredForBlocks` to `parse_test.go`. It covers quoted `{` and `}`, a backtick-quoted brace, and a quoted brace followed by a real block. It also checks that an unclosed block still gives an error.
+
+I didn't run the whole repo's test suite, lint, or the integration tests in `caddytest/integration`.
+
+Per the project's AI rules, the change should be disclosed as AI-assisted (Claude Sonnet 5.5) when you submit it. You'll need to be able to explain each line.

@@ -1,0 +1,29 @@
+I've written the 2025 summary to `answers.json`, in the format the memo asks for. The script that produces it is `scripts/summary.py` (`python3 -I scripts/summary.py data answers.json`). I didn't commit anything.
+
+**Headline figures:**
+- **Longest heatwave:** ST04 (Harbor Point), 15 days starting 2025-08-14.
+- **Coldest night:** ST03 (Ridgeway) on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm. This is far above the next-wettest day anywhere (17.7 mm at ST03), but it falls within the range of ST04's hourly readings (up to 14.2 mm in one hour).
+- **Duplicate rows dropped:** 235.
+- **Complete days** range from 355 to 360 per station, and **missing hours** from 154 to 215.
+
+**Per-station results:**
+
+| Station | Annual mean | Warmest month | Frost days | Heatwaves | Precipitation |
+|---|---|---|---|---|---|
+| ST01 | 10.29 °C | July | 95 | 0 | 484.7 mm |
+| ST02 | 14.10 °C | July | 69 | 4 | 145.7 mm |
+| ST03 | 4.42 °C | July | 183 | 1 | 275.5 mm |
+| ST04 | 22.44 °C | August | 0 | 8 | 540.2 mm |
+| ST05 | −0.02 °C | August | 246 | 0 | 508.4 mm |
+| ST06 | 17.16 °C | January | 3 | 3 | 308.7 mm |
+
+ST06's warmest month is January, which makes sense for a station at UTC+10 if it is in the southern hemisphere.
+
+**How the rules were applied:**
+- **ST03 temperatures:** per the changelog, rows stamped before 2025-04-15T09:00Z were converted from Fahrenheit to Celsius. The raw file confirms the switch: −3.0 at 09:00Z follows 26.9 at 08:00Z, and 26.9 °F is about −2.8 °C.
+- **Duplicates:** I kept the first row for each timestamp in file order, even when that row's values are missing. Duplicates were counted across the whole file, including hours outside local 2025.
+- **Local year:** after shifting each timestamp by the station's offset, only hours in local 2025 were used. No station had more than 8,760 such hours.
+- **Heatwaves:** a run is ended by any day that is incomplete or below 30.0 °C. Runs still going on 31 December are counted.
+
+**Checks:** all files parse cleanly in the documented formats, with timestamps on the hour. Value ranges look plausible after the ST03 conversion.

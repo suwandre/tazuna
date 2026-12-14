@@ -1,0 +1,29 @@
+Implemented the fix.
+
+### What changed
+
+- **`internal/refactoring/import_statement.go`**
+  - `FindImportStatements` now returns a flat `[]ImportStatement` instead of deduplicating by `ConfigResource`.
+  - Multiple import blocks in the same module can now target different instances of the same `for_each`/`count` resource.
+  - Parent-module imports still override child-module imports for the same configuration object.
+
+- **`internal/terraform/context_plan.go`**
+  - Updated `findImportTargets` to consume the flat statement list.
+
+### Tests added
+
+- **`internal/refactoring/import_statement_test.go`**
+  - Verifies multiple imports for the same `for_each` resource are preserved.
+  - Verifies multiple imports within a child module are preserved.
+  - Verifies parent imports still override child imports.
+
+- **`internal/terraform/context_plan_import_multiple_blocks_test.go`**
+  - Regression test covering multiple import blocks for both `for_each` and `count` resources, asserting every targeted instance is imported with the correct ID.
+
+Validation:
+
+```text
+go test ./internal/refactoring ./internal/terraform -count=1
+ok  github.com/hashicorp/terraform/internal/refactoring
+ok  github.com/hashicorp/terraform/internal/terraform
+```

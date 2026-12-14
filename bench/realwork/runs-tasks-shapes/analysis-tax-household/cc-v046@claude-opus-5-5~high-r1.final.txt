@@ -1,0 +1,40 @@
+Your 2025 return is done and saved in `answers.json`. **You get a refund of 2,526.80 T.** Income tax is 22,751.88 T, credits take it down to 17,789.75 T, and you've already paid 20,316.55 T.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividends | 8,479.59 |
+| Capital gains: short-term / long-term / taxable | −13,586.32 / 35,361.97 / 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: children / dividends | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance** | **−2,526.80 (refund)** |
+
+I did the arithmetic with exact amounts and only rounded each figure once it was complete, as RULES.md requires. I also confirmed the main totals by hand.
+
+These choices change the numbers:
+
+- **Employment:** Westbrook's corrected statement replaces the first one, and Joel's 2024 Kettle Lane statement is left out. Ada's pension contributions came to 10,799.10, so only 10,000 is deducted.
+- **Interest:** Pia's savings account counts, because the rule covers every household member. Lumen's December 2024 interest is left out because it was booked in 2024. The two negative interest corrections reduce the total.
+- **Capital gains:**
+  - The 12 Northgate and 9 Fernhill sales that were cancelled are ignored.
+  - Fernhill doesn't say which purchase each sale came from, so I matched sales to the earliest purchases first, going back to 2022.
+  - On 6 October 2022 one Fernhill sale needed the shares bought that same day, so that purchase had to be available to it. That's the only order that works.
+  - Of last year's 13,300.22 carried-forward loss, 10,887.83 is used this year, which is the maximum of half the net gain.
+- **Rent:** the total is 25,700. That includes January 2026 rent paid on 29 December 2025 but leaves out January 2025 rent paid in December 2024. Deposits, improvements and mortgage repayments are left out. Shared building costs count at 96/175, the rented share of the floor area, and the insurance refund reduces costs.
+- **Donations:**
+  - Four charities aren't on the register, so their donations don't count: Allotment Club, Juniors Football, Street Party Fund and Old Mill.
+  - Lantern Literacy only counts until it left the register on 30 June, and Greenway Tree Planters only from when it joined on 1 April.
+  - Riverbank and North Shore Lifeboats are each capped at 1,500.
+- **Childcare:** this covers Pia (capped at 4,000) and Ole. Lina and Max aren't under 13 at the end of 2025, so their costs don't count.
+- **Work expenses:** only Ada spent more than 600.
+- **Child credit:** this is for 3 children, since Lina turned 18 on 30 November 2025.
+- **Tax paid:** only the four 2025 instalments count from the Revenue Office statement. The 2024 balance, the late-payment interest and the 2023 refund are left out.
+
+`answers.json` hasn't been committed yet.

@@ -1,0 +1,16 @@
+I fixed it. All the import blocks for a `for_each` resource are honored again, and the new tests pass.
+
+**Cause:** the module-import support added in #38352 changed how Terraform collects import blocks. `FindImportStatements` in `internal/refactoring/import_statement.go` stored them in a map keyed by the resource's address, like `terraform_data.t`. That address leaves out the instance key, so `t["a"]` and `t["b"]` landed in the same slot. Only the first block declared was kept and the rest were silently dropped. That matches everything in the report: declaration order decides which one survives, single-instance resources aren't affected, and it isn't specific to modules. `count` resources were affected the same way.
+
+**Fix:**
+- `FindImportStatements` now returns every import block, in the order they're declared (parent modules before child modules), instead of the map.
+- The behaviour #38352 wanted is kept: a parent module's import blocks still replace a child module's blocks for the same resource. Blocks in the same module are all kept now. Two blocks for the *same instance* are still rejected by the existing validation.
+- The one caller, in `internal/terraform/context_plan.go`, needed a one-line change.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksForEachInstances` in `terraform/context_plan_import_test.go` plans three import blocks for one `for_each` resource, declared out of key order. Before the fix it reproduced the bug: only `["b"]` was imported and `["a"]` and `["c"]` were planned as creates. It passes now.
+- `TestFindImportStatements` (new file `refactoring/import_statement_test.go`, with fixtures in `refactoring/testdata/import-statements/`) checks that multiple `for_each` and `count` blocks are all kept, in order, and that a parent block replaces the child's blocks for the same resource.
+- `go test` passes for `./refactoring`, `./terraform` and `./configs`.
+- In `./command`, `TestInit_providerLockFileReadonly` fails (a provider checksum mismatch). It fails the same way with my changes stashed, so it isn't caused by this fix.
+
+I haven't committed anything.

@@ -1,0 +1,14 @@
+Section, taxonomy, and term pages now honor `slug`. It replaces that path segment in the page's own URL and in every descendant's URL, which matches your example.
+
+Your `help/` example gives `/es/ayuda/` and `/es/ayuda/como-frobear/`. The English paths are unchanged.
+
+- **Where it works:** it applies to nested sections, taxonomy pages (`/es/etiquetas/`) and term pages (`/es/etiquetas/t1-es/`). A section slug also carries into pages that sit in a subdirectory with no `_index` file, and it works with `uglyURLs` and `disablePathToLower`.
+- **Permalinks win:** if a `permalinks` entry applies to the section, that expanded path is used and the slug isn't applied.
+- **Code:** `createTargetPathDescriptor` in `hugolib/page__paths.go` works out the slugged section path through a new helper, `sectionPathWithSlugs`. `CreateTargetPaths` in `resources/page/page_paths.go` uses it through a new `SectionPath` field on `TargetPathDescriptor`.
+- **Tests:** I added `TestSectionSlug` and `TestSectionSlugUglyURLsAndMixedCase` to `hugolib/page_permalink_test.go`. `TestSectionSlug` covers your multilingual example, nested sections, taxonomies and terms. The second covers `uglyURLs`, `disablePathToLower` and the no-`_index` subdirectory case.
+
+I ran `go test` on `hugolib`, `resources` and `tpl`. The new tests pass. These tests fail, and I haven't looked into them:
+- `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule…` tests in `hugolib` also fail with my changes stashed, so they aren't caused by this change.
+- `TestVimeoShortcode`, plus the `resources/resource_factories/create` tests `TestSecureBaseTransportProxyFromEnvironment`, `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`, failed in the run with my change. I didn't re-run them without it. They look network-related.
+
+I didn't run `./check.sh`, and I didn't update the docs.

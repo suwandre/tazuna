@@ -1,0 +1,28 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. The tests in `promql/...` pass.
+
+Your table now round-trips like this (`+(5)` is the one place the output differs from the input):
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+`+(5)` loses the `+`, as `+(5m + 1m)` already did, since the unary plus is dropped on parse.
+
+**Changes**
+- **New field:** `NumberLiteral` has a `Wrapped` flag. The parser sets it when a literal sits in parentheses inside a duration expression.
+- **Parser rules:** a new `durationExprOf` helper in `parse.go` wraps a parenthesised literal in a `*DurationExpr`, which already prints its parentheses. The `offset`, range and subquery rules use it. Their literal shortcut skips wrapped literals, so they take the expression path instead.
+- **Unary operators:** `applyUnaryOpToDurationExpr` builds the same wrapped `*DurationExpr` for `+(5)` and `-(5)`.
+- **Evaluation:** the evaluator already handles a unary-plus `*DurationExpr`, so the values are unchanged.
+- **Regeneration:** I regenerated `generated_parser.y.go`.
+
+**Behaviour change**
+`foo offset +(5)` and `foo offset -(5)` now set `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two expected ASTs in `parse_test.go` to match. Code that reads `OriginalOffset` directly for those inputs will now see zero.
+
+**Tests**
+I added the table's cases, plus `foo[(5s):(1s)]`, to `TestExprString` in `printer_test.go`.
+
+I didn't run `make lint`.

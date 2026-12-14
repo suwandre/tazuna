@@ -1,0 +1,19 @@
+`answers.json` is complete and verified with a second, independently written implementation. Both runs agree on every figure.
+
+**How the tricky parts were handled:**
+- **Changelog (ST03):** rows stamped before `2025-04-15T09:00Z` are Fahrenheit, converted to Celsius; the transition is continuous in the data (26.9 °F ≈ −2.8 °C → −3.0 °C), confirming the split point.
+- **JSONL precipitation:** `prcp` is tenths of a millimetre, converted to mm; the `-9999` sentinel is checked before division.
+- **Duplicates:** first row per timestamp kept, rest dropped — ST02 35, ST04 140, ST05 60 = **235**.
+- **Local days / 8,760-hour year:** timestamps shifted by each station's fixed offset before day assignment and year filtering.
+- **Complete days:** ≥18 valid hourly temperatures; temperatures never converted across missing values.
+
+Key headline results:
+
+| Item | Answer |
+|---|---|
+| Longest heatwave | ST04, 2025-08-14, 15 days |
+| Coldest night | ST03, 2025-01-20, −21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+| Duplicate rows dropped | 235 |
+
+Complete-day counts range 355–360 (ST03 355, ST05 360), and annual precipitation totals range 145.7 mm (ST02) to 540.2 mm (ST04). The analysis script is saved as `analyze.py` for reproducibility.

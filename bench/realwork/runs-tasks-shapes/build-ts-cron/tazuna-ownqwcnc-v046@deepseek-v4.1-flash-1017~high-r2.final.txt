@@ -1,0 +1,18 @@
+Implementation complete. Summary:
+
+## What changed
+
+**`src/errors.ts`** — `CronError` with `name = "CronError"`.
+
+**`src/time.ts`** — pure proleptic-Gregorian arithmetic in UTC: `daysInMonth`/`isLeapYear` (2100 correctly non-leap), `daysFromCivil` (Hinnant's algorithm, exact for years 0–99 and negatives, avoiding `Date.UTC`'s century remap), `weekdayOfDayNumber`, `minuteToMs`.
+
+**`src/fields.ts`** — field specs and parsing: comma lists, `*`, single values, `a-b`, names (`JAN`–`DEC`, `SUN`–`SAT`, case-insensitive, field-local), and one `/n` step (`*/n` from the field's first value, `a/n` = `a-L/n`, `L` = 59/23/31/12/6). Day-of-week `7` folds to `0` (`5-7` → `[0,5,6]`). Values are expanded, deduped and sorted; every malformed item (empty item, missing/zero/non-integer/duplicate step, reversed or unterminated range, bad value/name/range) throws `CronError` with a descriptive message.
+
+**`src/cron.ts`** — public `CronError`, `Schedule`, `parse`, `nextRuns`, `matches`; macros; the classic DOM/DOW rule (both restricted → OR, else AND, where a field starting with `*` is unrestricted); the "can never fire" check against real month lengths (leap February). `nextRuns` starts at the minute after `from`'s minute, then jumps months → days → hours → minutes (no minute-by-minute scanning), so 1000 February-29ths take a few milliseconds. Invalid `from`/`count` raise `RangeError`; results are whole UTC minutes strictly after `from`; `parse` hands out a fresh `Schedule` each call so callers cannot corrupt the cache.
+
+**`test/cron.test.ts`** — 21 tests covering expansion, names, macros, every invalid-expression class from the spec, DOM/DOW combinations, strictness/alignment, leap years, long gaps, validation errors, `matches`, plus a minute-by-minute cross-check.
+
+## Verification
+- `node --test` → 21/21 pass (~120 ms).
+- Randomized differential fuzzing against an independently written day-granularity reference: 7,956 transitions across random expressions, pre-epoch/20th/21st-century starts, year rollovers and multi-year gaps — no mismatches, no missed minutes.
+- The README one-liner runs correctly.

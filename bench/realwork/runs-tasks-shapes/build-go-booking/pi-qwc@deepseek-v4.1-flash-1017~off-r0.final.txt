@@ -1,0 +1,19 @@
+Done. The service is implemented and passing `go vet` and `go test -race`.
+
+## Files
+- `booking/handler.go` — routing, validation, availability, JSON responses
+- `booking/store.go` — mutex-guarded state with atomic persistence
+- `booking/booking_test.go` — tests for every rule in the spec, including concurrency and reload
+- `cmd/rooms/main.go` — serves on `:8080`, data in `./data` (`ROOMS_ADDR` / `ROOMS_DATA_DIR` override)
+
+## Key decisions where the spec left room
+- **Ordering:** room existence → body validity → capacity (422) → overlap (409), exactly as listed.
+- **Content-Type:** JSON bodies must declare `application/json` (or `*+json`); anything else is 400. Requests with no body (GET/DELETE) aren't affected. Unknown JSON fields are rejected as invalid JSON → 400.
+- **Quarter hour:** checked after converting to UTC, so `10:00+01:00` is accepted (it is 09:00Z). Seconds/nanos must be zero.
+- **8 hours:** "longer than 8 hours" → `end - start > 8h` is 400; exactly 8h is fine.
+- **Bad ids:** non-numeric ids (`/rooms/abc`) are treated as unknown paths → 404; only real resources get 405 on wrong method (with an `Allow` header).
+- **Dates:** after a room-404 check, a missing/invalid `?date=` is 400. `date` is required for availability; for the bookings list it's optional. A booking overlaps a day when `start < dayEnd && end > dayStart`, so midnight-crossing bookings appear on both days and one ending exactly at midnight doesn't leak into the next day.
+- **Availability:** the 08:00–18:00 UTC window minus the day's bookings, merged; bookings outside the window are clipped, but a `free` entry at 18:00 is never emitted. Fully booked → `"free": []`.
+- **Persistence:** one `state.json` under `dataDir` (created if missing, initial state written eagerly), saved via temp file + fsync + rename on every change. Next-id counters are stored, so ids are never reused even after deletes; on load the counters are also repaired upward defensively.
+- **Concurrency:** every mutation (and each read) runs under one mutex, and the overlap check happens inside the same critical section as the insert, so two simultaneous bookings can't both succeed (verified by a 50-goroutine race test). Mutations apply to a state copy and roll back in memory if the disk write fails.
+- **Writes:** titles and room names are trimmed; bookings always echo UTC with `Z` regardless of the offset sent.

@@ -1,0 +1,17 @@
+Every `import` block for a `for_each` resource is now honored. I added two tests that fail without the fix and pass with it. The `internal/terraform` and `internal/refactoring` packages pass. `internal/command` has one failing test, `TestInit_providerLockFileReadonly`, with a provider checksum error. It fails the same way with my changes stashed, so it isn't related.
+
+## Root cause
+`refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) collected import blocks into a map keyed by config resource, not by instance. `test_object.a["x"]` and `test_object.a["y"]` share one key, so the first block won and the rest were dropped without any diagnostic. That also explains why the first-declared block survived, and why single-instance resources and `count`-less configs were fine.
+
+The dedup was only meant to let an import block in a parent module override one in a child module. Same-module duplicates are already rejected at config load, and that check works per instance.
+
+## Changes
+- **`import_statement.go`**: `FindImportStatements` now returns every statement as a slice, parent module first. It no longer drops anything. I also capped the slice capacity on `cfg.Path` before the `append`, so `toAddr` can't alias the module path's backing array.
+- **`context_plan.go`**: it iterates over the slice.
+- **`node_resource_plan.go`**: in `expandResourceImports`, a block is skipped if an earlier block already targets the same resource instance, so parent-overrides-child now works per instance. I added this check in both the single and `for_each` import paths. A child import that a parent overrides is now skipped before its ID expression is evaluated.
+- **Tests** (`context_plan_import_test.go`):
+  - `TestContext2Plan_importMultipleBlocksForEachResource` imports three `for_each` instances through three separate blocks.
+  - `TestContext2Plan_importParentOverridesChildForEach` checks that a parent block wins for `["x"]` and the child's own block still imports `["y"]`.
+- **Changelog**: `.changes/v1.17/BUG FIXES-20261212-120000.yaml`. I filled in `Issue: "39010"` from the report's references, but I don't know which of #38352 and #39010 is the issue for this bug. Please correct the number if it's wrong.
+
+I only checked the module case with static `to` addresses. Two blocks with unknown `for_each` values that target the same partially-expanded resource would still overwrite each other in `unknownImports`. That was already true before this change, and I left it alone.

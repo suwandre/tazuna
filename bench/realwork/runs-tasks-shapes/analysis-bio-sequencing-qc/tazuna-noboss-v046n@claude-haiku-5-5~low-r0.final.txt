@@ -1,0 +1,9 @@
+I wrote the run 42 QC figures to `answers.json` in the README's format.
+
+Key results:
+- **Sample mapping:** I applied the run notes. S03 and S04 barcodes are swapped (S03 = `TTAGGCAT`, S04 = `TGACCAGT`), S05's reads are combined across lanes 1 and 2, and S08 (`GATCAGTC`) is left out of every answer.
+- **Totals:** 23,050 reads in, 20,256 passing (87.88%). 3,899 reads were adapter-trimmed. Discards were 1,862 too short, 298 too many N, and 634 low quality.
+- **Per sample:** pass rates run from 70.44% (S03) to 92.47% (S05). S03 is the only sample in `failing_samples`, because it is under 85% passing.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The figures come from a one-off script in a scratch directory, which I deleted afterwards. I checked that the output parses and has the expected keys. I did not cross-check it against a second implementation, so the numbers are only as good as that single run.

@@ -1,0 +1,28 @@
+I've built the URL shortener from SPEC.md. It's one file, `server.mjs`, using only Node's standard library, plus a test file and an `npm test` script. All 3 tests pass, and running `node server.mjs --port … --data …` from the command line served a real link-creation request correctly.
+
+**How it works**
+- `createServer({ dataDir, now, baseUrl })` returns a server that isn't listening yet. Importing the file starts nothing; running it directly reads `--port`, `--data` and the optional `--base-url`.
+- **Saving:** all data lives in `dataDir/links.json`. Every new link, click and delete rewrites that file before the response is sent. Each save writes a temporary file, flushes it to disk and then renames it over the old one, so a crash mid-save can't leave a half-written file.
+- **Concurrent requests:** saves happen one at a time, so many clicks on one link at once are all counted and the file stays intact.
+- **Codes and tokens:** the file also keeps every code ever used, so deleted codes are never reused. Delete tokens are stored only as hashes and checked with a constant-time comparison, so the raw token appears only in the response that created the link.
+- **Checks on creating a link** run in the spec's order: rate limit (429 with `Retry-After`), content type (415), body size (413), invalid input (400), taken alias (409). The rate limit is checked again just before saving, so two simultaneous requests can't both slip past the 10-per-minute limit.
+- **Expiry dates** must be RFC 3339 with a time zone. Impossible dates like February 30 are rejected, and the date must be after now and at most 365 days ahead. Expired links answer 410 but still have a stats page.
+- **Redirects** are a 302 with `Cache-Control: no-store`. Non-ASCII and control characters in the `Location` header are percent-encoded. The stored URL itself is kept exactly as given.
+- **Pages:** everything a user supplied is HTML-escaped. Wrong methods get a 405 with an `Allow` header, and unknown paths get a JSON 404 under `/api/` and an HTML 404 elsewhere.
+
+**Decisions the spec didn't settle**
+- **Codes that clash with routes:** a generated code can't be a reserved word. `shorten` is 7 letters, so it could otherwise come up as a generated code.
+- **URLs with broken text:** a URL containing invalid Unicode is rejected with 400.
+- **Expiry format:** only `T` is accepted between date and time, not a space.
+- **Second 60:** a time with second `60` is rejected.
+
+**Tests** (`npm test`) cover:
+- creating, looking up, redirecting and viewing stats for a link
+- 20 simultaneous clicks all being counted
+- restarting on the same folder keeps links and click counts
+- delete returning 401, 403, 204 and then 404, and a deleted code being refused afterwards
+- the validation errors: 400, 413, 415 and 409
+- expiry, including time zone conversion
+- the form, including escaping and refilling the submitted values
+- 405s and 404s
+- the rate limit and its `Retry-After` value

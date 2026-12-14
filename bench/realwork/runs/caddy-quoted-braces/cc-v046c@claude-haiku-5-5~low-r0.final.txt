@@ -1,0 +1,19 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The reported Caddyfile now adapts to a `static_response` with body `{`, where it used to fail.
+
+**Cause:** The lexer already marks quoted tokens (`Token.Quoted()`), but most parser and dispenser checks compared only the text to `"{"` or `"}"`. Only two checks looked at quoting, so a quoted brace was treated as a real block delimiter.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each matches the text and requires the token to be unquoted.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-delimiter check now uses those helpers. This covers address parsing, directive and block parsing, import/snippet nesting, and the dispenser's `NextArg`, `NextBlock`, and `ArgErr`.
+- `parse.go`: the `{}` end-of-line check now skips quoted tokens too, so `"{}"` is handled the same way.
+
+**Test:** `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go` covers double quotes, backticks, a quoted `}`, and quoted braces inside a nested block. It failed before the change and passes now. The change does not touch the separate `{block}` and `{blocks.*}` placeholder substitution, which is a different feature.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go vet ./caddyconfig/...` is clean, and `golangci-lint run` reports 0 issues on the `caddyfile` package.
+- `gofmt -l` reports nothing.
+
+I did not run the full `go test -race -short ./...` suite, and I did not run `go build ./...`. Both are required by the project's merge gates and are still outstanding.
+
+I have not committed anything.

@@ -1,0 +1,16 @@
+Fixed. Both `import` blocks for the `for_each` resource are now honoured. The reproduction plan now reads `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` deduplicated import blocks on `addrs.ConfigResource`, which has no instance key. Every block for `terraform_data.t[...]` collapsed into one entry, and the first declared block won. That's why swapping the blocks changed which instance was imported. The existing duplicate-block validation in `internal/configs/module.go` already compares full instance addresses, so the dedup was the only place that lost them.
+
+**Fix:** the dedup key is now the full import target address, including the instance key when it's statically known. Blocks whose key comes from `for_each` still dedupe at resource level, as before. The parent-overrides-child rule is unchanged.
+
+**Tests:**
+- New `TestFindImportStatements` in `internal/refactoring/import_statement_test.go`, with a fixture in `testdata/import-statements/`. It covers two for_each instances, a single-instance resource, and a parent block overriding a child block for the same instance. It fails on the original code and passes with the fix.
+- `go test` passes for `./internal/refactoring/...`, `./internal/configs/...`, and `./internal/terraform/`.
+- `./internal/command/` has one failure, `TestInit_providerLockFileReadonly`. It also fails on the untouched code, so it's environmental (the `hashicorp/test` checksum check).
+
+**Not changed, worth a follow-up:**
+- `node_resource_plan.go:354` sets `importConfig: n.importTargets[0].Config` for every instance. It only matters for config generation, and config generation for `for_each` resources is still a TODO in `transform_config.go`, so I left it alone.
+- Two `for_each` import blocks targeting the same resource in one module still collapse silently, since their instance keys are dynamic. Validation doesn't catch that case today.
+
+I haven't committed anything.

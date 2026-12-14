@@ -1,0 +1,16 @@
+The booking service is built and its tests pass, run with the race detector on (`go test -race ./...`).
+
+- **`booking/store.go`**: the data store. A single mutex guards every change, and the room, capacity and overlap checks happen inside it. That is what keeps concurrent requests from booking overlapping times. State is saved to `dataDir/rooms.json` through a temp file, fsync and rename. The two id counters are saved too, so ids are never reused, even after a delete. If a save fails, the change is rolled back and the request gets a 500.
+- **`booking/handler.go`**: `NewHandler(dataDir)` with hand-written routing, so 404, 405 and 400 errors all come back as JSON with `Content-Type: application/json`. It follows the spec's order: room 404, then body 400, then capacity 422, then overlap 409. Times are parsed as RFC 3339 and returned in UTC with `Z`.
+- **`cmd/rooms/main.go`**: serves the handler on `:8080` with `./data` as the data folder.
+- **`booking/booking_test.go`**: tests covering the main flow, persistence across a new handler on the same folder, and 30 concurrent bookings of the same slot (exactly one succeeds).
+
+The spec doesn't say what to do in a few cases, so I chose:
+- A non-numeric, zero or negative id in a path gives 404.
+- `GET` bookings or availability for a room that doesn't exist gives 404, checked before the `date` check.
+- Trailing garbage after the JSON body gives 400.
+- Request bodies are capped at 1 MiB.
+- A 405 response carries an `Allow` header.
+- `DELETE` on a booking that doesn't exist gives 404.
+
+I did not start the server or call it over HTTP; the tests call the handler directly.

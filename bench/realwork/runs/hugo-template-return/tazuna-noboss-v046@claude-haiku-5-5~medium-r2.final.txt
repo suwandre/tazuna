@@ -1,0 +1,24 @@
+`return` now works anywhere: partials, regular templates, inside `if`/`range`, and mid-template. The old parse-tree rewrite is gone, and the fork's `exec.go` is untouched.
+
+**How it works**
+- `return` is a real template function that returns a sentinel `*tplimpl.ReturnErr` carrying the value. Text/template's `ExecError` already unwraps errors, so the sentinel reaches Hugo without any fork changes.
+- `TemplateStore.ExecuteWithContext` (used for page and layout rendering) swallows the sentinel, so the output so far is kept and execution stops.
+- `partials.doInclude` reads the value from the sentinel. A partial that never reaches `return` still renders its output.
+- The old `contextWrapper`, `HasReturn`, and the wrapper templates in `templatetransform.go` are removed.
+- One small transform remains: `return a b c` is rewritten to `return (a b c)`. The bare multi-argument form (e.g. `return add . 42`, `return math.ModBool . 2`) is used in existing tests and docs, and a plain function call can't take it.
+
+**Behaviour changes to be aware of**
+- A `return` inside a nested `{{ template }}` ends the whole top-level template, not just the nested one. I documented this. Say if you'd rather it return only from the nested template; that would need a small patch to `walkTemplate` in the fork.
+- A partial with a `return` that is never reached now yields its rendered output, not `nil`.
+- `return` with no value yields `""`, matching the old docs.
+
+**Tests**
+- New integration tests in `tpl/partials/partials_integration_test.go` cover early exit from a regular template, control flow, no value, a partial that falls through, nested partials, `template` calls, and an error raised in the `return` argument.
+- `TestPartialReturnPanicIssue13600` now expects `can't iterate over` instead of the old arity error. The old message came from the rewrite; the new one is the real `delimit` error.
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/collections`, and the `hugolib` tests that use `return`.
+- `TestVimeoShortcode` fails, but it also fails on the untouched base commit because it needs network access.
+
+**Not done**
+- I didn't run `./check.sh`, so lint and the full suite are unverified.
+- `applyTransformations` still returns a `bool` that is always `true` now. It's dead weight that could be removed in a follow-up.
+- Docs for `return` are updated (`docs/content/en/functions/go-template/return.md`).

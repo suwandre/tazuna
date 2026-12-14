@@ -1,0 +1,33 @@
+Fixed: parentheses around a plain duration literal now survive `Expr.String()`. The tests for `promql`, `promql/parser`, `promql/promqltest`, `web/api/v1` and `cmd/promtool` pass, and `golangci-lint` reports nothing for `promql/parser`.
+
+**Fix.** `*NumberLiteral` has no `Wrapped` field. So when a literal sits inside parentheses in a duration position, the parser now wraps it in a unary-plus `*DurationExpr{Op: ADD, RHS: literal, Wrapped: true}`. The printer and the duration evaluator already handle that shape, so it prints as `(5)` and evaluates to the literal's value, with no change to the printer, the evaluator or `translate_ast.go`.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` prints as `(5)`. That matches how `+(5m + 1m)` already prints as `(5m + 1m)`, and it re-parses to the same value.
+
+**Changes:**
+- **`parse.go`:** two new helpers.
+  - `wrapDurationExpr` does the wrapping. `paren_duration_expr` and `applyUnaryOpToDurationExpr` now both use it.
+  - `durationLiteralValue` gets the constant value out of a literal, even when it's inside parentheses or behind `+`/`-`. Without it, the parse-time checks would stop firing once a literal is wrapped: "duration must be greater than 0", "division by zero" and "modulo by zero". For example, `foo[-(5m)]` and `foo offset (4d/(0))` would have turned from parse errors into errors at query time.
+- **`generated_parser.y`:** uses both helpers. I regenerated `generated_parser.y.go` with goyacc v0.6.0, the version in the Makefile. Regenerating from the original grammar gives a byte-identical file, so the regenerated diff contains only this change.
+
+**Behaviour change to note:** `foo offset (5)`, `foo offset ±(5)` and `foo[(5s)]` now set `OriginalOffsetExpr` / `RangeExpr` instead of the plain `OriginalOffset` / `Range`. The engine fills in the concrete value before the query runs, as it already does for `foo offset (5m + 1m)`, and the eval tests confirm the results don't change. Code that reads the parsed AST will see the different shape, and so will the AST JSON from `web/api/v1`.
+
+**Tests:**
+- `parse_test.go`:
+  - Updated the expected AST for `foo offset +(5)` and `foo offset -(5)`.
+  - Added `foo[(5s)]`.
+  - Added error cases for `foo[(0m)]`, `foo[-(5m)]`, `foo offset (4d/(0))` and `foo offset (4d%-(0))`. These pass before and after the change; they're there to catch the parse-time checks being skipped.
+- `printer_test.go`: round-trip cases for everything in the issue, plus `((5m))`, `(5m) + 1m`, subquery range/step `[(5m):(1m)]` and `[(5s) * 2]`. I ran them against the original parser code and they fail there, so they reproduce the bug.
+- `promqltest/testdata/duration_expression.test`: eval cases for parenthesised literals in offsets and in subquery range/step.
+
+**Not changed:** `DurationExpr.Pretty` writes unary `+` explicitly, so it would render the new node as `(+5)`. Queries don't reach it, because selectors and subqueries pretty-print their durations through `String()`. It only matters if code calls `Pretty` on the node directly, and `(+5)` still parses to the same value.
+
+I haven't committed anything. If you want a PR, a title could be `promql/parser: preserve parentheses around duration literals`, with `[BUGFIX] PromQL: Preserve parentheses around a single number or duration literal in duration expressions when printing queries.` as the release note.

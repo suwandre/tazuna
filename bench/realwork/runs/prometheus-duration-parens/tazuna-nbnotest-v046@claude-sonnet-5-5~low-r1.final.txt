@@ -1,0 +1,13 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions, and tests pass for `./promql/...`.
+
+All five cases from the issue round-trip, including `foo[(5s)]`. `foo offset +(5)` prints as `foo offset (5)`, so the `+` is dropped.
+
+- **Cause and fix:** `NumberLiteral` now has a `Wrapped` field. It is set in the `paren_duration_expr` grammar rule and printed as `(…)`. Offset and range/subquery positions used to fold a plain number into a `time.Duration`, so I changed them to keep a wrapped literal as an expression.
+- **`generated_parser.y.go`:** I regenerated it with `goyacc`, which reports 96 shift/reduce and 345 reduce/reduce conflicts. I didn't compare that to the pre-change count.
+- **Parse tree change:** `foo offset (5)` and `foo offset +(5)` now parse into `OriginalOffsetExpr` instead of `OriginalOffset`. Code reading only `OriginalOffset` would see zero for these inputs.
+- **Test update:** `foo offset -(5)` also lands in `OriginalOffsetExpr` now, so I updated the expected trees for it and for `+(5)` in `parse_test.go`.
+- **`Duration` flag:** The wrapped literal has `Duration` unset, so `(5)` prints as `(5)` rather than `(5s)`. That matches the input text.
+- **Tests added:** `printer_test.go` covers `(5)`, `+(5)`, `-(5)`, `(5m)` in offset and `[(5s)]` in a range.
+- **Not tested:** I added no engine test for evaluating these. The engine already handles a unary plus, which is how I represent them.
+
+The changes are in `ast.go`, `parse.go`, `printer.go`, `generated_parser.y` and its generated file.

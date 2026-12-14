@@ -1,0 +1,22 @@
+Section, taxonomy, and term pages now honor `slug`. A slug on a section replaces its directory segment for the section and every descendant, including nested and implicit sections. The new tests pass, and the change is a no-op for sites that don't set a slug on a section.
+
+**How it works**
+- `hugolib/page__paths.go`: a new `sectionSlugDir` walks the page's section chain (the current branch plus its ancestors, skipping home and non-branch pages). For each branch with a slug, it swaps the directory segment at that branch's depth. This works even when a directory has no `_index`.
+- `resources/page/page_paths.go`: a new `TargetPathDescriptor.SlugDir` field. `CreateTargetPaths` uses it in place of `ContainerDir()` for pages and `Section.Base()` for branch kinds. `ExpandedPermalink` and `url` still take precedence.
+
+**Tests** (`hugolib/section_slug_test.go`)
+- `TestSectionSlugMultilingual`: the example from the issue, giving `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`.
+- `TestSectionSlugNestedAndImplicitSections`: a nested section slug, and a page in a directory with no `_index`.
+- `TestTaxonomyAndTermSlug`: a taxonomy slug and a term slug.
+- The new tests failed before the change and pass after. `resources/page` tests and the targeted `hugolib` tests (`Permalink|Slug|Section|Taxonomy|Term|Multi|Path|URL|Alias|Cascade`) pass. `go vet` is clean.
+
+**Docs**
+- `front-matter.md`, `urls.md`, and `multilingual.md` no longer say `slug` is inapplicable to section, taxonomy, and term pages. They now state the new behavior, and `home` is still excluded.
+
+**Not verified**
+- `./check.sh` failed at its staticcheck install step (`GOPROXY=off`), so staticcheck did not run. gofmt passed.
+- I did not run the full `hugolib` package. The change is a no-op without a slug in the chain, but tazuna will run it.
+- Nothing is committed.
+
+**Choices I made**
+- Taxonomy and term slugs use the same generic path, so they work without extra code. Home pages stay excluded.

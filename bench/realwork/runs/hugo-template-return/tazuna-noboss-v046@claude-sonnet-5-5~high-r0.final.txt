@@ -1,0 +1,23 @@
+`return` now works anywhere in a template, not just as the last command in a partial. It stops execution at the point it's called and, in a partial, hands back the value.
+
+The new and existing return tests pass. The `./tpl/...`, `./hugolib/...`, `./resources/...` and `./commands/...` runs have failures in `TestVimeoShortcode`, `TestModulePrivateRepo`, three `TestGitInfoFromGitModule*` tests, `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`. `TestVimeoShortcode` also fails on the base commit. The others look network or git-dependent, but I didn't re-run them on the base. `./check.sh` couldn't run because it can't install staticcheck offline, so I ran `gofmt` and `go vet` by hand.
+
+**How it works**
+- `return` is now an ordinary template function (`ctx.Return` in `tpl/partials`) that returns a `*texttemplate.ReturnError` carrying the optional value.
+- In the forked `text/template`, a small hook in `evalCall` turns that error into an unwrapped panic, and `errRecover` returns it from Execute. `try` re-panics it, so `try (return x)` can't swallow it.
+- A partial returns the value if one was given. Otherwise it returns its rendered output. `TemplateStore.ExecuteWithContext` ignores the sentinel, so `return` in layouts, shortcodes and `ExecuteAsTemplate` simply ends that template.
+- I removed the old machinery: the AST rewrite (the return wrapper and `collectReturnNode`), `contextWrapper`, `ParseInfo.HasReturn`, and the `keep` result from `applyTransformations`.
+- The transformer now rewrites `{{ return add . 42 }}` into `{{ return (add . 42) }}`, so existing multi-token `return` calls keep working.
+
+**Behaviour changes**
+- A bare `{{ return }}` in a partial now stops execution and returns the output rendered so far. It used to be a no-op, and the docs claimed it returned an empty string.
+- Previously a partial containing `return` always gave the return value and discarded its output. Now a partial that never reaches a `return` gives its rendered output.
+- `{{ return (delimit . ", ") | string }}` now errors on `delimit` itself, because `return` runs before the pipe continues. I updated `TestPartialReturnPanicIssue13600` to expect `error calling delimit`.
+- `return` called with more than one argument is an error, though the transformer's wrapping means this only comes up through a pipe like `{{ 1 | return 2 }}`.
+- `return` inside a `{{ template "x" }}` call ends the whole execution, not just the called template.
+
+**Tests and docs**
+- New tests in `tpl/partials/partials_integration_test.go`:
+  - `TestReturnEarlyInPartial` covers conditional return, return inside a range, bare return, `return nil`, `return false`, `partialCached`, and return from a nested `template`.
+  - `TestReturnInRegularTemplate`, `TestReturnNotSwallowedByTry` and `TestReturnTooManyArgs` cover the other cases.
+- I updated `docs/content/en/functions/go-template/return.md` and removed the "only one `return`, at the end" wording from `Include.md` and `IncludeCached.md`.

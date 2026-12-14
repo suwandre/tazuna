@@ -1,0 +1,18 @@
+The Caddyfile from the issue (`respond "{"`) now adapts correctly: a quoted `{` or `}` is treated as a plain argument, not as the start or end of a block. The new adapter test fails without the fix and passes with it, and the full test suites for the parser and HTTP adapter packages pass.
+
+**The cause:** the lexer already records whether a token was quoted (double quotes, backticks or heredoc), but every brace check compared only the token text. So `"{"` counted as an opening brace, and `NextArg()` refused to return it as an argument.
+
+**The fix** (all in `caddyconfig/caddyfile/`):
+- **`lexer.go`:** added two small helpers on `Token` that match `{` or `}` only when the token isn't quoted.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` use those helpers. This is the change that makes `respond "{"` work, and it applies to every directive's Caddyfile parsing, not just `respond`.
+- **`parse.go`:** every place that checks for a block brace uses the helpers too: site addresses, server-block contents, directives, snippet and named-route blocks, and blocks passed to `import`. A quoted `"{}"` at the start of a new line now ends the previous directive like any other argument; before, it was wrongly attached to that directive.
+
+**Tests added:**
+- Parser cases in `TestParseOneAndImport`, including a check that unbalanced unquoted braces still give an error.
+- A new `TestQuotedBracesAreNotBlockDelimiters` covering server blocks, snippets, named routes and a quoted `"}"` that must not close a block.
+- `TestDispenser_QuotedBraces` for `RemainingArgs`, `NextBlock` and `NextArg`.
+- An adapter golden file, `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`, using the issue's example plus `"}"` and a backtick-quoted `` `{` ``.
+
+**Existing bug, not fixed:** if a file ends without the server block's closing `}` and the last token is a `}` that closes a nested block, the parser doesn't report an error. Unquoted braces did this before my change too, so I left it alone and wrote the unbalanced-brace test around it.
+
+**For the PR:** the project's `AGENTS.md` asks that AI-assisted contributions be disclosed with the agent/model used (Claude Code, Opus 5.5), and that you can explain every changed line yourself.

@@ -1,0 +1,24 @@
+Implemented sentinel-based `return`.
+
+**Design**
+- `texttemplate.ReturnError{Value any}` (`tpl/internal/go_templates/texttemplate/hugo_template.go`) is returned by `partials.Namespace.Return` as a function error.
+- `evalCall` detects it and panics, unwinding the current template through `range`/`if`/`with`.
+- `walkTemplate` swallows it, so `{{ template "x" }}` returns from `x` only.
+- `errRecover` preserves it; `TemplateStore.ExecuteWithContextAndKey` converts it to `(value, true, nil)`. `ExecuteWithContext` discards the value and returns success, giving early return in every template type.
+- `partials.Include` uses the actual `returned` flag instead of parse-time `HasReturn`, so conditionally-unexecuted returns no longer force a value.
+- Removed the old wrapper transform, `contextWrapper`, `HasReturn`, return-node collection, and `returnNode` state. Kept a minimal AST rewrite so `{{ return add . 42 }}` and `{{ return $v | upper }}` remain valid.
+
+**Semantics**
+- Works in partials and regular templates.
+- Multiple returns allowed; first executed wins, including inside branches.
+- Partial return values reach callers; regular-template return values are ignored.
+- Bare `return` in a partial still yields `template.HTML("")`.
+
+**Tests**
+- Added early-return, branch-return, non-executed-return, and regular-template return integration tests.
+- Updated `TestPartialReturnPanicIssue13600` for the new evaluation order (now errors on `delimit` rather than unreachable `string`).
+- Passed:
+  - `go test ./tpl/internal/go_templates/texttemplate/... ./tpl/partials/... ./tpl/templates/... ./tpl/tplimpl/... -skip 'TestVimeoShortcode|TestXShortcodes'`
+  - Targeted `hugolib` template/partial/decorator tests.
+  - `go vet` on all modified template packages.
+- Full `./hugolib` run only failed in module/git tests requiring unavailable network access (`github.com/bep/hugo-mod-*`); unrelated. `TestVimeoShortcode`/`TestXShortcodes` likewise require external services.

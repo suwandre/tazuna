@@ -1,0 +1,1 @@
+Nothing is left to steward: the slug change is finished and uncommitted on `master`, with no PR open, so I've stopped the autonomous loop. The regression failures I saw earlier are the git-module and remote-HTTP tests, which fail without my change too. Say when you want the change committed or a PR opened.

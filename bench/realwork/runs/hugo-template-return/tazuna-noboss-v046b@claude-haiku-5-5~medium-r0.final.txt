@@ -1,0 +1,25 @@
+`return` now works anywhere in a template, not only at the end of a partial, and the parse-time rewrite is gone. The text/template fork is untouched.
+
+**How it works**
+- `return` is a plain template function that returns a sentinel `*tpl.ReturnError` carrying the optional value. The error aborts execution through the normal text/template error path.
+- `partials.doInclude` catches it with `errors.As` and uses the value as the partial's result.
+- `TemplateStore.ExecuteWithContext`, used for pages, shortcodes and render hooks, swallows it, so `return` ends a regular template without failing the build. `ExecuteWithContextAndKey` (partials) passes it through.
+- Removed: `collectReturnNode`, the return wrapper template, `ParseInfo.HasReturn`, `contextWrapper`, and the `keep` flag on the transform.
+
+**Compatibility**
+- The old keyword accepted an expression without parentheses, so `{{ return add . 42 }}` worked. The new function would have received `add` as an uncalled argument. I kept that syntax with a small `wrapReturnArgs` rewrite, which wraps the arguments after `return` in one pipeline. Existing `TestPartialWithReturn` covers it.
+- `return` with no value now yields `nil` from a partial. The docs previously said it yielded an empty `template.HTML`.
+- `TestPartialReturnPanicIssue13600` expected the old error text. The new error is the real one from `delimit` on a `*pageState`, so I updated that expectation.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: early return from a partial (including from inside `range`), no-value return, nested partials, `partialCached`, a page template ending early, and an `errorf` that still fails the build.
+- Passing: `tpl/partials`, `tpl/templates`, `hugolib` (targeted `TestReturn|TestInclude|TestPartial`), and `go vet` on the changed packages.
+- Pre-existing failure: `TestVimeoShortcode` in `tpl/tplimpl` also fails on the base commit. I didn't touch it.
+
+**Not done**
+- `./check.sh` stopped at installing staticcheck, which needs network access. gofmt passed; staticcheck and the golangci checks still need to run.
+- No commit made, since you didn't ask for one.
+- Docs updated: `return.md`, `Include.md`, `IncludeCached.md` no longer say partial-only or must-be-last.
+
+**Edge case**
+- A pipeline after `return`, such as `return $v | string`, never runs the piped step, because `return` exits first.

@@ -1,0 +1,20 @@
+I've put the 2025 summary in `answers.json`, in the format the memo asks for. I computed it with a separate script (`/tmp/wxscripts/summary.py`), not saved in the repo, which follows the memo's rules.
+
+**Headline figures:**
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm. That is far above the next wettest day at any station (17.7 mm at ST03), so I checked the raw rows. The rain is spread over many hours, with 14.2 mm in the wettest one, and the readings look like a real storm rather than an error.
+- **Duplicate rows dropped:** 235 in total: 35 from ST02, 140 from ST04 and 60 from ST05. The other files had none.
+
+**Data handling:**
+- **ST03 unit change:** following the maintenance log, I converted ST03's temperatures from Fahrenheit to Celsius for every row before 2025-04-15T09:00Z. The data confirms the switch: readings drop from 26.9 at 08:00Z to −3.0 at 09:00Z. I didn't round the converted values; only the final figures are rounded, as the memo says.
+- **Duplicates:** wherever a timestamp appears more than once, I kept the first row in the file even when that row's values are missing, as the memo instructs.
+- **Precipitation units:** the `.jsonl` files give precipitation in tenths of a millimetre, so I divided by 10.
+- **Missing values:** `-9999` is treated as missing in every field.
+
+**Checks:**
+- All files parsed cleanly, with no malformed rows, and every timestamp falls on the hour.
+- No station has more than 8,760 local-2025 hours after duplicates are removed.
+- Temperature and precipitation ranges for each station look physically plausible.
+
+There's no second calculation to compare the figures against. I didn't commit anything.

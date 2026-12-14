@@ -15,6 +15,14 @@
   - `build_shapes.py` (`--validate`): builds `tasks-shapes/` from `shapes/*.py`, tasks by the kind of work (builds from a
     spec, analyses over data files) with generated repos under ~/bench-repos and hidden checks; `BENCH_SET=tasks-shapes`.
     `tasks-shapes/` is generated, not committed: run it once on a machine before a round (same base commits everywhere).
+  - Every Go run starts from a warm build cache: `run.py` compiles the graded packages once per task base commit into
+    `~/bench-homes/gocache-warm` (hidden from the agents) and gives each run an APFS clone of it; `BENCH_COLD_GOCACHE=1`
+    turns it off. `measure_warm.py TASK` times what it saves (the first compile 35-53% shorter on hugo and terraform).
+  - `why_failed.py TASK LABEL RUN`: rebuilds a run's tree from its saved diff, grades it as `run.py` does and prints the
+    failing tests and build errors. No model calls.
+  - Round scripts (`*-round.sh`, `claude-grid.sh`, `a-confirm.sh`, ...) record how each published round ran. Nets for
+    unattended rounds: `week_stop.py CAP SCRIPT` (stops everything when the weekly meter reaches CAP),
+    `battery-guard.sh` (no new runs below 20% on battery), `sleep-when-done.sh` (keeps the Mac awake, sleeps it after).
 - `model_check.py`: the daily model check (ROADMAP Next 5). `roles.json` holds who does what, why, and how each kind of
   role weighs benchmark categories. Sources: Artificial Analysis (key in `ARTIFICIAL_ANALYSIS_API_KEY`) and Epoch AI (no
   key, CC BY 4.0), ~1,000 models and ~80 benchmarks; each benchmark is scaled from random (0) to ceiling (1) and put in a
@@ -28,7 +36,8 @@
   since macOS keeps background jobs out of ~/Desktop; rerun install after changes) with a notification on new flags.
   `test_model_check.py` checks the scoring offline.
 - `guard.py`: start it before any run. It polls the subscription meter, pauses new runs at `GUARD_PAUSE_AT`, kills agents
-  at `GUARD_KILL_AT` and on any rise in extra-usage credits. The judge refuses to run without a fresh guard reading.
+  at `GUARD_KILL_AT` and on any rise in extra-usage credits. The judge refuses to run without a fresh guard reading. It
+  kills only bench runs (the descendants of `run.py --harness`, and orphans of them), never an interactive claude session.
 
 Tokens stay outside the repo: `~/.bench-token` (`CLAUDE_CODE_OAUTH_TOKEN`), `~/.ci-key` (CheaperInference),
 `~/.el-key` (Experiential Labs). Company tickets (`company/`) and cloned plugins (`addons/`) are never committed.

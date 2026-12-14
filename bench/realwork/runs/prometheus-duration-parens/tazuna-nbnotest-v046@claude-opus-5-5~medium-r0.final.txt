@@ -1,0 +1,34 @@
+Fixed: all five cases from the issue now round-trip with their parentheses. Tests pass in `./promql/...` and `./web/api/...`, and `golangci-lint` reports nothing on `promql/parser`. I haven't committed anything.
+
+**Cause.** When the thing in parentheses is a single number like `5` or `5m`, the parser kept only the bare number, which has no way to record that it was in parentheses. Longer expressions like `(5m + 1m)` already keep a "wrapped in parentheses" flag (`Wrapped`), which is why they printed correctly.
+
+**Fix** (in `promql/parser/parse.go` and `promql/parser/generated_parser.y`):
+- A parenthesized single number is now stored as a one-item duration expression with the parentheses flag set. This is a unary plus, which the printer and the query engine already handle. It goes into the existing offset/range expression fields and is worked out at evaluation time, just like `(5m + 1m)`. The `-(5)` and `+(5)` forms go through the same path.
+- The parser's early checks used to look only for a bare number, so the wrapping would have let some invalid queries through until evaluation. These are "duration must be greater than 0" (`foo[(0)]`, `foo[-(5s)]`) and division or modulo by zero (`5m / (0)`). A new helper, `durationLiteralValue`, looks through parentheses and unary `+`/`-` to find the number. These queries still fail at parse time, with the same error positions as before.
+- I regenerated `generated_parser.y.go` with goyacc. Regenerating the unchanged grammar first produced an identical file, so the generator version matches.
+
+**Output now:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+
+`+(5)` prints as `(5)` because a unary `+` is dropped when printing, the same way `+(5*2)` already prints as `(5 * 2)`. Double parentheses collapse to one pair (`((5m))` → `(5m)`), as they already did for longer expressions.
+
+**Tests:**
+- `printer_test.go`: round-trip cases covering offsets, ranges, subqueries, `max_of`, and the "already correct" cases from the issue. These fail on the old parser and pass now.
+- `parse_test.go`: updated the expected trees for `foo offset ±(5)`, and added parse-error cases (`foo[(0)]`, `foo[-(5s)]`, `foo[(-5s)]`, `foo[1m:-(5s)]`, `/ (0)`, `% -(0)`) to make sure these are still rejected at parse time.
+- `duration_expression.test`: added evaluation checks that `offset (4)`, `+(4)`, `-(4)` and `((4s))` give the correct results.
+
+**Things to know:**
+- With `ExperimentalDurationExpr` off, `foo offset -(5)` and `+(5)` were already accepted and still are. They are now stored as offset expressions instead of fixed offsets, but they evaluate to the same values.
+- The web UI's explain view prints a unary `+` where the Go printer drops it. So `foo offset (5)` would show there as `(+5)`. This mismatch already existed for things like `+step()`. I left it alone to keep this change scoped; it could be a small follow-up.
+
+For the PR, I'd suggest the title `promql/parser: preserve parentheses around plain duration literals` with:
+```release-notes
+[BUGFIX] PromQL: Preserve parentheses around a single duration literal (e.g. `foo offset (5m)`) when converting an expression back to a string.
+```

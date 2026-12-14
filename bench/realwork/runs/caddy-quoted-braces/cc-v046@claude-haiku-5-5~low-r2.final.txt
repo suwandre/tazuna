@@ -1,0 +1,12 @@
+Quoted braces no longer affect block parsing. The reproduction from the issue now adapts to a `static_response` with body `{`, where it used to fail with "wrong argument count or unexpected line ending after 'respond'".
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared token text to `{` and `}` without checking that flag. So `"{"` was treated as a block opener.
+
+**Changes:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. They match only unquoted `{` and `}`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace check now uses those helpers. This covers address parsing, directive and block nesting, `{block}`/`{blocks.*}` substitution in imports, snippet nesting, and the dispenser's `NextBlock`, `NextArg`, and `ArgErr`.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestParseAll` cases for `respond "{"` and `respond "}"` at top level, a quoted brace mixed with a real block on another site, and a quoted brace inside a nested `route` block.
+
+**Tests:** `go test -race -short ./caddyconfig/...` passes for both `caddyfile` and `httpcaddyfile`, and `gofmt` reports nothing. I didn't run the full repo suite or `golangci-lint`. I also didn't confirm that the new test cases fail on the unpatched code; I only confirmed the original reproduction failed before the change.
+
+**Left alone:** `importargs.go` checks for braces with `strings.Contains` on import argument strings. That is a separate path, and I didn't change it.

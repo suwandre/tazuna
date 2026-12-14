@@ -1,0 +1,19 @@
+`return` now works in any template, not just partials, and it no longer has to be the last command. The last full run of `./hugolib`, `./tpl/...` and `./resources/...` had only network- and git-dependent failures. Those same tests also fail with my changes stashed (the `TestGetRemote*` pair is network-blocked and I didn't stash-check it). I didn't run `./check.sh`.
+
+The remaining failures are:
+- `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests.
+- `TestVimeoShortcode`.
+- `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`.
+
+How it works:
+- **Sentinel:** `texttemplate.ReturnError{Value}` is new in the forked `exec.go`. When a function returns it, execution panics with it, and `errRecover` hands it back as the `Execute` error. The change to Go's package is a few lines.
+- **`return` function:** it is now a real template func, `return [val]`, in `tpl/partials/init.go`.
+- **Partials:** `doInclude` reads `Value` from the `ReturnError`. If the partial finishes without a `return`, it still returns its rendered output.
+- **Non-partial templates:** `TemplateStore.ExecuteWithContext` swallows the sentinel, so `{{ if x }}{{ return }}{{ end }}` stops the template quietly. The partial path calls `ExecuteWithContextAndKey` directly, so it still gets the value.
+- **Removed:** the return-wrapper template rewriting, `contextWrapper`, `ParseInfo.HasReturn` and `collectReturnNode`.
+
+- **Compatibility shim:** I kept one small AST rewrite, `wrapReturnArgs`. It turns `return add . 42` into `return (add . 42)`, so existing templates that used a bare command after `return` keep working.
+- **Changed test:** `TestPartialReturnPanicIssue13600` now expects the underlying `delimit` error ("can't iterate over"), because the old, odd "wrong number of args for string" error came from the removed rewrite.
+- **New test:** `TestReturnEarly` in `hugolib/template_test.go` covers an early return inside `if` and `range`, `return` with no value, a partial with no `return`, and a `return` in `home.html` cutting off the output after it.
+
+One thing to be aware of: `return (x) | string` now pipes the sentinel into `string` rather than returning the piped result. That form errors the same way as before (via `delimit`) in the test, but its meaning has changed.

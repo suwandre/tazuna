@@ -1,0 +1,23 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- Section slugs now replace the corresponding path segment in URLs for:
+  - The section/taxonomy/term page itself
+  - All descendant sections and pages
+  - Leaf bundles and nested directories without their own `_index` page
+- Existing `url` front matter and permalink patterns still take precedence.
+- Slug handling works with multilingual prefixes, `defaultContentLanguageInSubdir`, `disablePathToLower`, and ugly URLs.
+- Updated documentation to reflect that `slug` is now supported for sections, taxonomies, and terms.
+
+### Files changed
+- `hugolib/page__paths.go` — builds localized section path mappings.
+- `resources/page/page_paths.go` — uses localized paths when constructing target paths.
+- `hugolib/site_sections_slug_test.go` — new integration coverage for sections, descendants, taxonomy, and terms.
+- Updated relevant documentation under `docs/content/en/content-management/`.
+
+### Tests
+```
+go test ./resources/page ./hugolib -count=1 \
+  -skip 'TestGitInfoFromGitModuleWithVersionQuery|TestGitInfoFromGitModuleWithGoMod|TestGitInfoFromGitModuleWithGoModInSubdir|TestModulePrivateRepo'
+```
+Both packages pass. The skipped tests require GitHub access, which is blocked in this environment.

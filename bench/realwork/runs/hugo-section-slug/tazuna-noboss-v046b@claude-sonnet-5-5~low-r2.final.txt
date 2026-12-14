@@ -1,0 +1,11 @@
+Section `slug` now works for section pages and for the pages under them. The new test passes. The `hugolib` package still shows four failures, but they fail the same way with my change stashed. They are `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests, and they look network or git related. `resources/page` and its subpackages pass.
+
+Your example produces `help/`, `help/how-to-frob/`, `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+- **Behaviour:** the slug replaces the section's directory name in the URL of the section and of all descendant pages. Nested sections each use their own slug. It applies only when no `url` or permalink rule matches, so those still take precedence.
+- **Code:** the change is a new `sectionSlugsPath` helper in `hugolib/page__paths.go`, called from `createTargetPathDescriptor`.
+- **Test:** `TestSectionSlug` in `hugolib/section_slug_test.go` checks the `help` and `es/ayuda` paths from your example. It also checks that a page with no slug under a slugged section lands at `es/ayuda/other/`.
+
+I did not add slug support for taxonomy or term pages, although the title mentions them. The helper returns early for any kind other than section and page.
+
+I also haven't run `./check.sh`.

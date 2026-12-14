@@ -1,0 +1,23 @@
+`return` now works in any template, not just partials, and it stops execution early. The parse-tree rewrite that used to implement it is gone. The only remaining failures are ones that also fail on the clean tree (network and git-module tests, and `TestVimeoShortcode`).
+
+**How it works**
+- **Fork (`texttemplate`):** a new `ErrReturn` sentinel. When a template function returns it, the executor unwinds the current template silently. A `{{ template }}` call stops only that nested template, and the caller continues.
+- **Partials:** `return` is a real function that records an optional value in a context holder. `partial` returns that value if one was set, otherwise the rendered output. Inner partials don't leak values into outer ones.
+- **Removed:** the `contextWrapper`, `HasReturn`, the partial return wrapper, and the "must be last" transform.
+
+**Behaviour changes to be aware of**
+- `return` with no value in a partial now returns the output rendered so far. Previously it returned nil.
+- A partial whose `return` is never reached now returns its output. Previously it returned nil.
+- `return x` inside a nested `{{ template }}` sets the value for the enclosing partial, but only the template containing it stops. This follows from the design above. Tell me if you'd rather a nested return end the whole partial.
+
+**Compatibility**
+- `{{ return add . 42 }}` still works. The transform wraps everything after `return` in one pipeline argument, which is a small transform rather than the old rewrite.
+- `TestPartialReturnPanicIssue13600` now expects `error calling delimit` instead of the `string` arg-count error. Evaluation order changed because `return` now runs first. It still returns an error, not a panic.
+
+**Tests**
+- Added integration tests in `tpl/partials/partials_integration_test.go`: early return in partials, return without value, return in a regular template, return inside `range`, nested-template scope, and no value leaking from an inner partial.
+- `go test ./tpl/... ./hugolib/` passes except for the pre-existing failures above.
+
+**Docs:** updated `return.md` and the `Include.md` section, which previously said `return` must be the last statement.
+
+I didn't run `./check.sh`, so lint isn't verified. Nothing is committed.

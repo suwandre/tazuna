@@ -1,0 +1,24 @@
+I've written the QC results to `answers.json` in the README's format. One sample fails acceptance: **S03**, with 70.44% of reads passing against the 85% threshold. The other six pass.
+
+I computed everything with a script following the protocol step by step, on both the gzip and plain FASTQ files.
+
+How I applied the run notes:
+- **S03 and S04 barcodes:** I swapped them as the 2 December correction says. S03's reads come from `TTAGGCAT` and S04's from `TGACCAGT`. Both are controls, so the per-condition k-mers are unaffected.
+- **S05:** I counted its reads over both lanes (L001 and L002), 2,550 reads in total.
+- **S08:** I left it out entirely, with no key in any object and nothing in the totals, since it was withdrawn.
+- **S07:** It stays in. Its adapter-dimer reads are handled by the trimming step, and it passes at 86.8%.
+
+| | |
+|---|---|
+| Reads in all samples | 24,050 |
+| Run pass rate | 87.88% |
+| Reads shortened by adapter trimming | 3,899 |
+| Discarded as `too_short` | 1,862 |
+| Discarded as `too_many_n` | 298 |
+| Discarded as `low_quality` | 634 |
+| Top 6-mer, control | `GTCCAT` |
+| Top 6-mer, treated | `CTTGAC` |
+
+S03 also has the lowest duplicate rate (1.75%) and the shortest mean read length (69.08), so its library looks different from the others. That may be worth mentioning to the sequencing core.
+
+The script is at `/tmp/qcwork/qc.py`, outside the repo.

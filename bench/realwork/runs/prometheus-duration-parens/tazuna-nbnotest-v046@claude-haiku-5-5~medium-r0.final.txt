@@ -1,0 +1,29 @@
+`(N)` around a plain number in a duration position now survives `Expr.String()`. All the issue's lossy cases round-trip, and the parser, promql, promqltest, web/api/v1 and promtool test packages pass. I haven't committed anything.
+
+**Cause:** `*DurationExpr` has a `Wrapped` flag, but a bare `*NumberLiteral` has nowhere to record parentheses. The grammar returned the literal unchanged, so the parens were lost.
+
+**Fix:** In `promql/parser/parse.go` I added `parenthesiseDurationExpr`. It wraps a literal in a unary `ADD` `*DurationExpr` with `Wrapped: true`. The offset, range and step fields are typed `*DurationExpr`, so this is the representation they can hold. I also added `unwrapNumberLiteral`, so the parse-time "duration must be greater than 0" check still fires for `foo[(0)]` and `foo[-(5)]`. Both edits are in `generated_parser.y`, and I regenerated `generated_parser.y.go` with the repo's goyacc invocation. The diff is limited to the two changed actions.
+
+**Output changes, as you'd want to review them:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset (-5)` |
+| `foo offset -(5m)` | `foo offset -5m` | `foo offset (-5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+- Bare `5` has no unit, so it prints unitless: `(5)` is the faithful round-trip, and I did not print `(5s)`.
+- The `+` is dropped, matching the existing `foo offset +(5*2)` → `(5 * 2)` behaviour.
+- `-(N)` prints as `(-N)` rather than `-(N)`, because the sign is applied to the literal inside the parens. Evaluation is unchanged. If you'd rather keep `-(N)` textually, that needs a different representation for the sign, so tell me if you want it.
+- `foo offset +(5)` and `-(5)` now populate `OriginalOffsetExpr` instead of `OriginalOffset`. I updated those two `parse_test.go` expectations. The web API's AST JSON also changes for these inputs.
+
+**Tests added:**
+- `printer_test.go` (`TestExprString`): round-trip and output cases for every row of the issue's table, plus `foo offset (5s) + 1s`.
+- `parse_test.go` (`TestParseExpressions`): the `+(5)`/`-(5)` AST expectations, and error cases for `foo[(0)]` and `foo[-(5)]`.
+- `promqltest/testdata/duration_expression.test`: evaluation cases for `offset (5)`, `offset +(5)`, `offset -(5)` and `[(20)]`, so the new AST is checked against real results.
+
+`gofmt` is clean and `golangci-lint run ./promql/parser/...` reports no issues. The `parser panic` line in the test output comes from `TestRecoverParserRuntime`, which triggers a panic on purpose.
+
+**Not done:** The repo's AGENTS.md asks for a signed commit (`git commit -s`), a `release-notes` block, and a title in the `area: description` format. I haven't created a branch, commit or PR. Tell me if you want me to do that.

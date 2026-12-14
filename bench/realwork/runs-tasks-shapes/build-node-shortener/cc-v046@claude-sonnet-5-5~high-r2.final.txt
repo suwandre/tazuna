@@ -1,0 +1,22 @@
+The shortener is built to SPEC.md using only Node's standard library. I wrote a test suite with 12 tests and they all pass (`npm test`). I also ran the server by hand with curl. Nothing is committed.
+
+**Files**
+- `server.mjs` has `createServer(options)`, the routing and the CLI. Importing it starts nothing.
+- `store.mjs` holds the links.
+- `limiter.mjs`, `validate.mjs` and `pages.mjs` hold the rate limit, the input checks and the HTML.
+- `test/shorty.test.mjs` holds the tests.
+
+**How storage works**
+- Links are kept in memory and saved to an append-only log, `links.jsonl`, under `dataDir`. Every create, click and delete is written and fsynced before its response goes out, and concurrent writes share one fsync.
+- A restart replays the log, so links, click counts, delete tokens and every code ever used carry over. A torn last line from a crash is skipped.
+- Only a SHA-256 hash of each delete token is stored, so the token never appears on disk or in lookups and pages.
+- A code is claimed in the same step as its availability check, so two concurrent creations can't get the same alias, and the 10-per-minute limit holds when requests arrive together.
+
+**Choices where the spec was silent**
+- `HEAD` requests get a 405 with `Allow: GET`. The spec doesn't define `HEAD`, so I didn't let it count clicks.
+- `GET /api` (no trailing slash) gets an HTML 404, because the spec says JSON for paths under `/api/`.
+- Characters in the stored URL that can't go in a header (non-ASCII, control characters) are percent-encoded in `Location`. Everything else, including spaces, stays as stored.
+- The limiter keys on the socket's IP address and ignores `X-Forwarded-For`.
+- A `Bearer` header with no token gets 401, and one with a wrong token gets 403.
+- A trailing slash on `--base-url` is dropped, so you don't get `//` in short URLs.
+- The log is never compacted. It grows by one line per click, which is fine at this scale. Compacting at startup would risk losing writes if two servers ever shared a folder.

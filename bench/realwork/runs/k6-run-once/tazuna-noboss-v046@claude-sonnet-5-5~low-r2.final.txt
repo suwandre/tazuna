@@ -1,0 +1,13 @@
+I added `--once`. The new unit tests and the existing flag and config tests in `internal/cmd` pass. I did not run an end-to-end `k6 run script.js --once`, `k6 cloud run` or `k6 archive`, and I did not run the full package tests.
+
+- **Flag:** `--once` is defined in `optionFlagSet()` in `internal/cmd/options.go`. `run`, `cloud run` and `archive` use that flag set, and so does `cloud upload`, which therefore also accepts `--once`.
+- **Transform:** `applyOnce` in `internal/cmd/test_load.go` runs right after config consolidation and before the derive and validate step.
+- **No scenarios:** it builds a default `shared-iterations` scenario with 1 VU and 1 iteration. It also clears any `vus`, `iterations`, `duration` and `stages` options, so the script's own shortcut options are dropped too.
+- **One scenario:** it swaps in a `shared-iterations` executor with 1 VU and 1 iteration and keeps `exec`, `env`, `tags` and scenario `options`. All other executor fields are discarded.
+- **Errors:** more than one scenario fails with "--once can run a single scenario only". Combining it with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>". Both carry the invalid-config exit code.
+
+Tests are in `internal/cmd/test_load_once_test.go` and cover the no-scenario case, the single scenario with preserved fields, the multi-scenario error and the `--iterations` conflict.
+
+The transform is applied to the consolidated config, so `archive` and the cloud commands should serialize the 1/1 scenario; that goes through the same path but I haven't checked what they output.
+
+I haven't committed anything.

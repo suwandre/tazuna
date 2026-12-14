@@ -1,0 +1,18 @@
+Implemented.
+
+Summary:
+- Added `ReturnErr` sentinel and `Namespace.Return`, returning an optional value.
+- Template execution now traps `return` via a sentinel panic, capturing the value only for partial invocations.
+- `return` now works:
+  - anywhere in a template, including conditional branches and ranges,
+  - in regular templates, not just partials,
+  - with or without a value,
+  - with unparenthesized expressions like `{{ return add . 42 }}`.
+- Removed the old `HasReturn` template transformation and partial return wrapper.
+- Updated docs and tests, including early-return, falsy-value, no-value, and range cases.
+
+Validation:
+- Relevant `tpl` and `hugolib` tests pass.
+- `go vet` passes on touched packages.
+- `./check.sh ./tpl/...` could not complete because `staticcheck` installation requires network access (`GOPROXY=off`).
+- Full `./tpl/...` run only hit the unrelated network-dependent `TestVimeoShortcode` failure.

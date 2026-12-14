@@ -1,0 +1,24 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (both remote and `--local-execution`). The targeted tests pass with `-race`. I haven't committed anything.
+
+**What it does**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **One scenario:** replaced by a `shared-iterations` scenario with 1 VU and 1 iteration. The exec function, env, tags, and browser options carry over. `startTime` and `gracefulStop` are discarded.
+- **Multiple scenarios:** error `--once can run a single scenario only`.
+- **`--vus`, `--iterations`, `--duration`, or `--stage` with `--once`:** error with exit code `InvalidConfig`.
+
+**Where it lives**
+- `lib/executor/once.go`: `ApplyOnce`, the transform and its checks.
+- `internal/cmd/test_load.go`: applies the transform to the consolidated config, before derivation. Archive reads the consolidated config and run/cloud read the derived one, so both get the same scenarios.
+- `internal/cmd/options.go`, `config.go`, `cloud_run.go`, `run.go`, `archive.go`, `cloud.go`: the `--once` flag and its plumbing through `Config`. `Once` is CLI-only, so `K6_ONCE` and the config file are ignored.
+
+**Choices I made that you may want to change**
+- The conflict check runs on the consolidated options, so script-level `options` (`vus`, `iterations`, `duration`, `stages`) also trigger the error, not just CLI flags.
+- `--once` is not added to `k6 cloud upload` or `k6 inspect`, since neither runs a test.
+- When a scenario has no exec function, `exec` is set explicitly to `"default"`. This is equivalent to leaving it unset.
+
+**Tests**
+- `lib/executor/once_test.go`: each error case, the no-scenario path, the single-scenario transform, and the default exec.
+- `internal/cmd/tests/cmd_run_once_test.go`: a single-scenario run executes `fn` once with its env, a no-scenario run executes `default` once, each conflict error, and `k6 archive --once --iterations` fails.
+- The existing `TestConfig*`, `TestCloud*`, and `TestArchive*` tests in `internal/cmd` still pass.
+
+I did not run the full test suite or `make lint`. I ran `gofmt` and `go vet` on the changed packages, and both are clean.

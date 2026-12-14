@@ -1,0 +1,15 @@
+I built the booking service as the spec describes it. The tests pass under `go test -race ./...`, and `go vet` and `gofmt` are clean.
+
+- **Handler:** `booking.NewHandler(dataDir)` is in `booking/booking.go`, and `cmd/rooms/main.go` serves it on `:8080` with `./data`. It uses only the standard library.
+- **Persistence:** all state is saved to `dataDir/state.json`: rooms, bookings and both id counters. Each save writes a temp file and renames it, so a crash can't leave a half-written file. If a save fails, the in-memory change is rolled back and the request gets a 500. A new handler on the same folder picks up where the last one stopped, and ids are never reused after a delete.
+- **Concurrency:** one mutex covers the overlap check, the id assignment and the save, so concurrent requests can't book overlapping times.
+- **Rules:** validation follows the spec's order of 404, then 400, then 422, then 409. Times are converted to UTC and rejected unless they fall on a quarter hour, including fractional seconds. An 8-hour booking is accepted and a longer one is a 400.
+- **Responses:** errors are `{"error": ...}` JSON, and every JSON response carries `Content-Type: application/json`. The 204 on delete has no content type, since it has no body.
+
+The spec was silent on a few cases, so I chose:
+- A non-numeric or zero id in a path gets a 404.
+- Deleting a booking that doesn't exist gets a 404.
+- Availability checks that the room exists before it checks `date`.
+- A `?date=` that is present but empty gets a 400.
+
+**Tests:** `booking/booking_test.go` covers the main rules, UTC normalisation, availability merging, a restart that keeps the counters, and 30 concurrent identical bookings where exactly one succeeds. It doesn't cover every rule, for example the 60-character name limit and the 8-hour booking limit are untested.

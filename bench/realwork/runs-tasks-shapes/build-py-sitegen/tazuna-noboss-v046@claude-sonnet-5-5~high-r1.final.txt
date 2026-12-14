@@ -1,0 +1,15 @@
+I built `sitegen` in the standard library only. It is run as `python3 -m sitegen build SRC OUT`. The 11 tests I wrote all pass, and `example/` builds with exit 0 into the expected files, including the feed.
+
+The code is in `sitegen/`: `build.py` for the build and validation, `markdown.py` for the Markdown subset, `cli.py` for the command line. Tests are in `tests/test_sitegen.py` and run with `python3 -m unittest discover -s tests`.
+
+A build that hits an error exits 1 and leaves `OUT` untouched, whether or not it exists. Every output file is built in memory before `OUT` is cleared.
+
+**Choices where the spec was silent:**
+- **Several problems in one post:** each gets its own `error:` line, in this order: front-matter lines, title, date, tags, draft, slug. The spec says "each problem is one line" but also "every invalid post gets its line", so this is a guess; the alternative is one line per post.
+- **Slug clashes:** with three or more posts sharing a slug, the line names the first file by name. An invalid post with a valid slug still counts as the owner of that slug.
+- **Templates:** a missing template file, or a placeholder key its template doesn't have, is an error on that template's path. All four templates are checked even if no page would use them.
+- **Missing folders:** a missing `content/` is treated as no posts, and a missing `static/` is ignored.
+- **`site.json`:** a missing key or a key that isn't a string is an error. Empty strings are accepted.
+- **Output folder:** if `OUT` is `SRC` or contains it, the build refuses with an error on path `.`, so the source can't be wiped.
+
+**Markdown matching:** emphasis follows the spec literally. For example, `***a***` mis-nests as `<strong>*a</strong>*`-style output, because the strong pass runs first and the em pass then runs over its result. Links and emphasis are matched within the plain pieces between code spans. A link whose text is a code span, such as `` [`x`](u) ``, is therefore not turned into a link.

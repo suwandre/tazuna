@@ -1,0 +1,13 @@
+Fixed: all import blocks that target instances of the same `for_each` or `count` resource are now honored again, not just the first one declared.
+
+**Cause:** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`, added in 1.16 for import blocks inside modules) stored import blocks in a map keyed by the resource's address without the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` landed under the same key. When a second block for the same resource came along, the code skipped it as if it came from a parent module. It did this silently, which is why the plan looked fine. That also explains why the first-declared block won, and why single-instance resources weren't affected.
+
+**Fix:**
+- **`internal/refactoring/import_statement.go`:** the map now holds a list of import blocks per resource. Every block from the same module is kept. The intended rule from #38352 still applies: blocks in a parent module override a child module's blocks for the same resource. This works because parent modules are processed before their children.
+- **`internal/terraform/context_plan.go`:** `findImportTargets` now walks each resource's list of blocks.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`. It uses separate import blocks for two instances of a `for_each` resource and two instances of a `count` resource, and checks that exactly four changes are planned, each imported with the right ID. Without the fix it fails, with `a["second"]` and `b[1]` not imported, so `count` was affected too. With the fix it passes.
+
+**Other test runs:** `go test` passes for `./internal/refactoring/...`, `./internal/terraform/...` and `./internal/backend/local/...`, and for everything under `./internal/command/...` except two packages:
+- `TestInit_providerLockFileReadonly` in `internal/command` fails the same way with my changes stashed, so it was already failing.
+- `internal/command/e2etest` hit the 10-minute test timeout in an init test. I didn't rerun it on the unchanged code. I believe it needs network access and has nothing to do with this change, but that isn't confirmed.

@@ -1,0 +1,28 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), the older `k6 cloud`, and `k6 archive`. It does what the proposal describes. The new tests pass and lint reports 0 issues. Four existing tests in `./internal/cmd/...` fail, and they fail the same way on a clean checkout without my changes, so they look like a sandbox network problem, not a regression.
+
+**How it works**
+- The new code is in `internal/cmd/once.go`, and it's hooked into `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`.
+- The scenario is rewritten after all config layers (script, config file, env, CLI) are merged, and before scenarios are derived from shortcuts and validated. That's the "transform after consolidation" step from the proposal.
+- The rewrite is applied to the merged config itself. So `k6 archive --once` and `k6 cloud run --once` upload an archive that already contains the single 1 VU / 1 iteration scenario.
+
+**Behaviour**
+- **Script with no scenarios:** runs a `default` scenario with 1 VU and 1 iteration. Any `vus`, `duration`, `iterations` or `stages` in the script are dropped.
+- **One scenario:** it is replaced by a `shared-iterations` scenario with the same name and 1 VU / 1 iteration. It keeps `exec`, `env`, `tags` and `options` (browser settings) and drops everything else, such as `startTime`, `gracefulStop` and stages. `setup()` and `teardown()` still run.
+- **More than one scenario:** fails with `--once can run a single scenario only` (invalid-config exit code).
+- **With `--vus`/`-u`, `--iterations`/`-i`, `--duration`/`-d` or `--stage`/`-s`:** fails with `--once cannot be combined with --<flag>`.
+
+**Choices you may want to revisit**
+- Only CLI flags are rejected. Shortcut values set through env vars such as `K6_ITERATIONS` are quietly overridden by `--once`, not treated as errors.
+- There is no `K6_ONCE` env var.
+- `k6 cloud upload` doesn't get the flag, since the proposal didn't list it.
+
+**Tests**
+- `internal/cmd/once_test.go` checks the flag parsing and every conflicting flag, the scenario rewrite for each case above, and that the archive contains the rewritten scenario.
+- `internal/cmd/tests/cmd_run_once_test.go` runs the full `k6 run` command for each case. For `k6 cloud run` it checks the uploaded archive against a mock cloud server, plus the error cases with and without `--local-execution`.
+
+**The four failing tests**
+- `TestSSLKEYLOGFILEAbsolute` and `TestSSLKEYLOGFILEARelative`
+- `TestRunTags`: its requests to example.com were blocked ("Blocked by the benchmark")
+- `TestStdLogOutputIsSet`
+
+Nothing is committed, and the changes are still on `master`.

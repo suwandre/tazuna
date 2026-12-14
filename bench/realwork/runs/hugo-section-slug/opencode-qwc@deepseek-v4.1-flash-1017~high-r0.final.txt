@@ -1,0 +1,18 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- Added path rewriting so branch page paths honor their own slug and all ancestor section/taxonomy slugs.
+- Descendant section, taxonomy, term, and regular page URLs now inherit ancestor slugs automatically.
+- Preserved canonical `.Path` values while changing `.RelPermalink`/output locations.
+- Handles nested sections, leaf bundles, multilingual sites, and `disablePathToLower`.
+
+### Tests
+Added integration coverage for:
+- Multilingual nested section slugs affecting descendants.
+- Taxonomy and term slugs, including auto-generated terms.
+- Section slugs with `disablePathToLower`.
+
+Verified with:
+- `go test ./hugolib -run 'TestSectionSlug...|TestTaxonomyAndTermSlug...|TestPagePaths|TestPagePathDisablePathToLower'`
+- `go test ./resources/page`
+- `go test ./common/paths`

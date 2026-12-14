@@ -1,0 +1,17 @@
+Terraform now honors every `import` block for a `for_each` resource, not just the first one declared.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource, and that key has no instance key. `terraform_data.t["a"]` and `terraform_data.t["b"]` both mapped to `terraform_data.t`. The dedup check meant to let a parent module's import override a child's was always true, so every later block for the same resource was skipped. That also explains why the first-declared block won and why single-instance resources were fine.
+
+**Fix:**
+- `internal/refactoring/import_statement.go` now returns a slice of statements in declaration order. All blocks in the same module are kept. A parent module's import blocks still override a child module's for the same resource.
+- `internal/terraform/context_plan.go` is updated to iterate that slice.
+
+**Tests:**
+- I added `TestContext2Plan_importForEachMultipleBlocks`, which has three separate import blocks for one `for_each` resource. It fails without the fix: instances 2 and 3 are planned as Create. It passes with the fix.
+- The existing import tests in `internal/terraform` and the `internal/refactoring` tests pass.
+- I didn't add a test for the parent-overrides-child case, so that behaviour is unchecked.
+- The wider `go test ./internal/command/...` run had failures. `TestInit_providerLockFileReadonly` fails on a provider checksum mismatch, and `TestInitStateStoreUsingUnmanagedProvider` hit the 10-minute timeout. I didn't investigate them. They look init-related and unrelated to import blocks, but I didn't re-run them without my change to confirm.
+
+I didn't test `count`.
+
+One thing I left alone: `node_resource_plan.go` still passes `importTargets[0].Config` to config generation. That path only applies to single-instance, non-`for_each` imports, so it isn't affected here.

@@ -1,0 +1,30 @@
+With `ExperimentalDurationExpr` on, every case in the issue now keeps its parentheses through `Expr.String()`. The `promql/parser` and `promql` test suites pass and `golangci-lint` is clean. I haven't committed anything.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo[(5m):(1m)]` | `foo[5m:1m]` | `foo[(5m):(1m)]` |
+| `foo offset (5m) + 1m` | `foo offset 5m + 1m` | `foo offset (5m) + 1m` |
+
+`+(5)` prints as `(5)`, matching how `+(5*2)` already prints as `(5 * 2)`.
+
+**How it works:** `*NumberLiteral` has no `Wrapped` field, so a number in parentheses is now wrapped in a unary `ADD` `*DurationExpr` with `Wrapped: true`. The printer and the engine already handle that shape, so neither needed changes. The change is in `wrapDurationExpr` (`promql/parser/parse.go`), called from the `paren_duration_expr` rule in the grammar and from `applyUnaryOpToDurationExpr`. I regenerated `generated_parser.y.go` with goyacc. Before editing, I checked that the installed goyacc reproduces the checked-in file exactly.
+
+**Things to know:**
+- **The parsed tree changes shape.** With the flag on, `foo offset (5)` now sets `OriginalOffsetExpr`, and `OriginalOffset` stays 0 until the engine evaluates it. That's already how `foo offset (5m + 1m)` works. I updated the two existing test expectations for `+(5)` and `-(5)`, and added a note to the `DurationExpr` doc comment in `ast.go`.
+- **Parse-time errors still fire.** Those checks only looked for a bare `*NumberLiteral`, so wrapping would have pushed errors like `foo[(0)]`, `foo[-(5)]` and `foo[1m/(0)]` to query time. A new helper, `constantDurationValue`, sees through the parentheses and leading `+`/`-` so they're still caught when parsing.
+- **Without the flag, nothing changes.** `foo offset -(5)` and `+(5)` were already accepted without the flag and folded into `OriginalOffset`. I kept that as-is so tools that read `OriginalOffset` straight from the parser keep working.
+- **Nested parentheses collapse to one pair.** `((5m))` prints as `(5m)`, the same as the existing behaviour for `((5m + 1m))`.
+
+**Tests added:**
+- `parse_test.go`: tree checks for `(5m)`, `[(5s)]`, `+(5)` and `-(5)`, plus error cases for `(0)`, `-(5)`, `-(1s)`, `/(0)` and `%-(0s)`.
+- `printer_test.go`: round-trip cases in `TestExprString`, and a new `TestParenthesizedOffsetWithoutDurationExpr` for the flag-off path. I confirmed these fail without the fix.
+- `promqltest/testdata/duration_expression.test`: query checks for `offset (4)`, `+(4)`, `-(4)`, `((4s))` and `[(30m)]`.
+
+**Separate problem:** `DurationExpr.Pretty` would print the new wrapper as `(+5)`, and it already panics on `step()`/`range()` because it dereferences a nil `RHS`. Normal pretty-printing never reaches it, because selectors print through `String()`. I left it out of scope; it would be a good follow-up PR.
+
+A suggested PR title is `promql/parser: preserve parentheses around number literals in duration expressions`, with the release note `[BUGFIX] PromQL: Preserve parentheses around a plain duration literal, e.g. foo offset (5m), when printing an expression with experimental duration expressions enabled.`

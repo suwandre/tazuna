@@ -1,0 +1,16 @@
+Setting `slug` on a section, taxonomy or term page now changes its URL, and the URL of everything under it. The example from the issue gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/` as proposed. The new tests pass, and nothing is committed.
+
+**How it works**
+- `TargetPathDescriptor` in `resources/page/page_paths.go` has a new `Dir` field, which is the page's directory with any section slugs applied. It replaces the `Section` field, which was only used for this.
+- The new `applySectionSlugs` in `hugolib/page__paths.go` goes up from the page's current section to the root. At each section that has a slug, it swaps that section's directory name for the slug.
+- Taxonomies and terms are handled the same way, so `tags/_index.es.md` with `slug: etiquetas` gives `/es/etiquetas/` and moves its terms under it too.
+
+**Tests** (in `hugolib/page_permalink_test.go`)
+- `TestSlugInSectionTaxonomyAndTerm` covers a two-language site with the issue's layout. It also checks nested sections, a folder without its own `_index.md` under a slugged section, a non-ASCII slug, and slugs on a taxonomy and a term.
+- `TestSlugInSectionRebuild` checks that in server mode, changing a section's slug updates the URLs of the pages under it.
+
+**Test results:** `go test ./hugolib/... ./resources/... ./common/paths/...` passes except for four tests that need network access: `TestModulePrivateRepo`, `TestGetRemoteHead`, `TestGetRemoteResponseHeaders` and `TestSecureBaseTransportProxyFromEnvironment`. The last three fail the same way with my change stashed. I didn't run the full `./check.sh`.
+
+**Two things to know**
+- **Existing sites:** until now `slug` on a section's `_index.md` did nothing. Any site that already sets one will get new URLs for that section and its pages.
+- **`[permalinks]` patterns:** they still use the real directory names, so tokens like `:sections` won't show section slugs.

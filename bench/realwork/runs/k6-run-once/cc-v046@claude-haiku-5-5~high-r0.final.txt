@@ -1,0 +1,28 @@
+`k6 run`, `k6 archive`, and `k6 cloud run` (local and remote) now accept `--once`. It runs one iteration in one VU and keeps the scenario's exec, env, tags, and browser options. Changes are uncommitted in the working tree.
+
+**Results**
+- `go test ./lib/executor/` passes, including the new `TestApplyOnce` cases.
+- `go test ./internal/cmd/` passes except `TestStdLogOutputIsSet`. That test also fails on a clean `HEAD` export, because the sandbox blocks the `example.com` request it makes, so it's not caused by this change.
+- End to end, with a built binary:
+  - No scenarios: one iteration, `setup`/`teardown` still run.
+  - Single scenario: keeps `exec` and `env`, runs once.
+  - Multiple scenarios and `--iterations` both fail with the error messages from the proposal.
+  - An archive built with `--once` contains a 1/1 scenario and runs once.
+  - `cloud run --local-execution --once` passes config and stops at the missing-login check, as expected.
+- `golangci-lint` reports 0 issues, but with its default config. The project's real config is fetched remotely and isn't in the repo.
+
+**Choices I made where the proposal was open**
+- **CLI shortcut conflicts:** `--once` errors with `--vus`, `--iterations`, `--duration`, or `--stage`. The proposal only named `--iterations`, but the other three are the same kind of shortcut.
+- **Script and config-file shortcuts:** top-level `vus`, `iterations`, `duration`, and `stages` from the script or config file are discarded silently, as the proposal says. Only the CLI flags error.
+- **No-scenario case:** this uses a `shared-iterations` 1/1 scenario, not the default `per-vu-iterations`. The proposal says to replace executors with `shared-iterations`, and the behaviour is identical.
+- **Discarded fields:** `startTime` and `gracefulStop` are dropped. Exec is kept only when it was actually set.
+- **Scope:** `--once` is CLI-only, so it isn't read from the config file or env vars. It's not added to `k6 cloud upload`, which the proposal doesn't list.
+
+**Where the change lives**
+- `lib/executor/once.go` (new): the scenario transform, `ApplyOnce`.
+- `internal/cmd/config.go`: the flag, the `Config.Once` field, the conflict check, and the hook in `getConsolidatedConfig`. The hook runs after all config layers merge, so archive and cloud see the same transformed options.
+- `run.go`, `archive.go`, `cloud_run.go`: register the flag.
+- Tests: `lib/executor/once_test.go` (new), plus new cases in `internal/cmd/config_consolidation_test.go`.
+- I also changed that test harness to call `getPartialConfig` instead of building the CLI config by hand. Without that, the archive and cloud cases would have silently skipped `--once`.
+
+Not done: no commit and no feature branch, because you didn't ask for either. `CLAUDE.md` suggests a branch, so I can create one and commit if you want. I also didn't add a release note or docs.

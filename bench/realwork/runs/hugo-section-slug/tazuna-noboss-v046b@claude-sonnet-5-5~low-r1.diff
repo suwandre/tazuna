@@ -1,0 +1,85 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..4ec86d4 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -205,5 +205,44 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		}
+ 	}
+ 
++	if desc.ExpandedPermalink == "" && desc.URL == "" {
++		desc.ExpandedPermalink = sectionSlugPath(p, desc)
++	}
++
+ 	return desc, nil
+ }
++
++// sectionSlugPath returns the path for p with section names replaced by their
++// slugs, or an empty string if no section in the hierarchy has a slug.
++func sectionSlugPath(p *pageState, desc page.TargetPathDescriptor) string {
++	if p.Kind() != kinds.KindPage && p.Kind() != kinds.KindSection {
++		return ""
++	}
++	cur := p.CurrentSection()
++	if cur == nil || cur.IsHome() {
++		return ""
++	}
++	sections := append(cur.Ancestors().Reverse(), cur)
++	var elems []string
++	var hasSlug bool
++	for _, sec := range sections {
++		if sec.IsHome() {
++			continue
++		}
++		if slug := sec.Slug(); slug != "" {
++			hasSlug = true
++			elems = append(elems, slug)
++		} else {
++			entries := sec.SectionsEntries()
++			elems = append(elems, entries[len(entries)-1])
++		}
++	}
++	if !hasSlug {
++		return ""
++	}
++	if p.Kind() == kinds.KindPage {
++		rest := strings.TrimPrefix(desc.Path.ContainerDir(), desc.Section.Base())
++		elems = append(elems, rest, desc.BaseName)
++	}
++	return path.Join(elems...)
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..9fda509
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,30 @@
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["taxonomy", "term", "rss", "sitemap"]
++-- content/help/_index.md --
++---
++slug: ayuda
++---
++-- content/help/faq.md --
++-- content/help/how-to/index.md --
++---
++slug: como
++---
++-- content/help/sub/_index.md --
++-- content/help/sub/p.md --
++-- content/other/p.md --
++-- layouts/all.html --
++{{ .Kind }}
++`
++	b := Test(t, files)
++	for _, p := range []string{"ayuda/index.html", "ayuda/faq/index.html", "ayuda/como/index.html", "ayuda/sub/index.html", "ayuda/sub/p/index.html", "other/p/index.html"} {
++		b.AssertFileExists("public/"+p, true)
++	}
++	b.AssertFileExists("public/help/index.html", false)
++}

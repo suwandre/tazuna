@@ -1,0 +1,15 @@
+I've computed the return; the figures are in `answers.json`, produced by a script (`compute.py`) that reads only `documents/` and applies RULES.md.
+
+**Result:** taxable income 128,639.61 T, income tax 22,751.88 T, credits 4,962.13 T, tax already paid 20,316.55 T — so **the household is due a refund of 2,526.80 T**.
+
+How each figure was arrived at:
+- **Employment 141,605.16**: Ada's Westbrook statement used in its *corrected* version (replacing the January one); Joel's 2024 Kettle Lane statement ignored; pension contributions allowed in full (each adult under the 10,000 cap).
+- **Interest 949.51**: 2025 certificates (Cobalt 148.90, Harbour 612.38, Pia's 23.07, not the 2024 one) plus Lumen interest (1,166.51 less two corrections) = 1,949.51, less the 1,000 allowance.
+- **Dividends 8,479.59** gross, by *pay* date; domestic (TWX) gross 4,381.57, of which 657.25 tax withheld counts as paid.
+- **Capital gains**: Northgate sales go against their named lots, Fernhill by FIFO (per account/security, cancelled trades ignored, prior-years sales consumed first; shares bought and sold on the same day count as short-term). Short-term −13,586.32, long-term 35,361.97 → net gain 21,775.65. The 2024 carry-forward loss 13,300.22 is used up to half the net gain (10,887.82), leaving 2,412.40 for 2026; taxable = 50% of the remaining long-term gain = 5,443.91.
+- **Rental 8,122.26**: rent 25,700 (January 2026 rent paid early in December and the deposits excluded); Unit A costs in full, shared costs at 96/175 of floor area, Unit B and improvements not deductible (the insurance refund reduces insurance); depreciation 312,000 × 2% × 96/175 = 3,423.09.
+- **Deductions**: donations 5,395.60 (charities off the register or never on it excluded, per-charity 1,500 cap, refunds reduce them); childcare 6,940.75 (only Pia and Ole are under 13, 4,000 cap each); work expenses 624.47 (600 each for Ada and Joel over their costs).
+- **Tax/credits**: double brackets; child credit 4,523.97 (Lina, Max, Pia under 18; reduced by 6% of income over 150,000) and dividend credit 438.16.
+- **Tax paid 20,316.55**: withheld 17,059.30 + 657.25 domestic dividend tax + 2,600 of 2025 instalments (the 2024 payment, the 2023 refund and the 2024 late-payment interest are not 2025 tax).
+
+To regenerate: `python3 compute.py -w` (add `-v` for the per-donation, per-child, per-sale breakdown used to check it).

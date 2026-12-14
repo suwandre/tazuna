@@ -1,0 +1,25 @@
+Created `answers.json` with the FY2025 consolidated figures.
+
+**Key handling decisions**
+- **DE01 duplicates:** deduplicated by `Buchungs-ID` (7,812 rows → 7,740 unique entries), since an entry id is one entry.
+- **Reversals:** paired every `Storno-von` with its target and excluded both sides regardless of date — 420 reversing + 420 reversed entries = **840 unique entries** (raw-row counting would have wrongly given 842 due to DE duplicate lines).
+- **Intercompany:** excluded counterparties equal to `US01`/`DE01`/`JP01` from every figure (revenue, COGS and opex).
+- **FX:** each entry converted at its own entry month's average rate; USD at 1.
+- **Revenue:** signed `revenue` accounts minus `contra_revenue` (negative revenue rows lower it as recorded). COGS and opex summed by category; `other` ignored.
+- **Rounding:** only final values (money to cents, percentages to 2 dp); gross margin, operating income and Q4/Q3 growth computed from unrounded amounts.
+
+**Results**
+
+| Metric | Value |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex (marketing / R&D / G&A) | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+**Verification:** I implemented the calculation twice independently (different parsing/aggregation paths) and got identical totals; also checked there are no cross-file entry-id collisions, no missing/duplicated reversal targets, no chained reversals, and that revenue − COGS − opex reconciles exactly to operating income at rounded precision.

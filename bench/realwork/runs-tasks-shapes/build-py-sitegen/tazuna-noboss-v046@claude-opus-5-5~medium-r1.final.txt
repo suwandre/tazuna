@@ -1,0 +1,14 @@
+I've written the generator in `sitegen/` using only the standard library. `python3 -m sitegen build example OUT` exits 0 and produces the home page, pages for `hello` and `tour`, tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft (`ideas.md`) is left out everywhere, and I checked those files by eye against the spec.
+
+I added 9 tests in `tests/test_sitegen.py`, and they all pass (`python3 -m unittest discover -s tests -t .`). They cover the Markdown rules, CRLF input, tag handling, template placeholders, ordering, the feed, and the error cases. A failed build always exits 1 and leaves `OUT` alone: it isn't created if missing, and an existing one is untouched.
+
+**Your call:** the spec says `**TEXT**` is handled before `*TEXT*` but doesn't say what happens when the two overlap. I matched emphasis so the HTML always nests properly: `*a **b** c*` gives `<em>a <strong>b</strong> c</em>`. Following the pairing rule exactly also means `** a**` becomes `<em>* a</em>*`, which a test now records. Other tools may expect something else for odd inputs like these.
+
+**Behaviour the spec leaves open:**
+- **Error lines:** I report one line per bad post (its first problem) and one per bad template (its first unknown placeholder). Only the duplicate-slug message is worded by the spec; the others are my own wording.
+- **Duplicate slugs:** only posts that are otherwise valid are compared. The later file is reported and names the first file that used the slug.
+- **Missing pieces:** a missing `content/` folder is an error (`error: content: folder not found`), as are a missing `site.json` or template, a file that isn't UTF-8, and a bad or incomplete `site.json`. A missing `static/` folder is fine.
+- **Blank lines:** per the spec, only spaces make a Markdown line blank. A line of tabs therefore starts a paragraph.
+- **Usage:** running the command with the wrong arguments prints a usage line and exits 2.
+
+The build checks everything and reads the static files into memory before it touches `OUT`, so a build whose `OUT` is inside `SRC/static` still works.

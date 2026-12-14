@@ -1,0 +1,17 @@
+`return` now works as an early exit in any template, anywhere in it, not just as the last command of a partial. The `tpl` tests pass except `TestVimeoShortcode` in `tpl/tplimpl`. I didn't run `./check.sh`.
+
+- **`TestVimeoShortcode`:** it also fails with my changes stashed, so it isn't caused by them. Its output shows a hash mismatch rather than a template error, which I think is a network fetch, but I didn't confirm that.
+- **`hugolib`:** only `TestGitInfoFromGitModuleWithGoMod` and `TestGitInfoFromGitModuleWithGoModInSubdir` fail, both on blocked GitHub access.
+
+**Design**
+- **Sentinel error:** `ReturnError{Value any}` lives in the forked `texttemplate` package (`hugo_template.go`). Two small patches in `exec.go` trap it. `evalCall` panics with it when a function returns it, and `errRecover` hands it back to the caller of Execute. The fork diff is a few lines.
+- **`Return`:** it's now a real method in `tpl/partials` with the `return` alias. It takes an optional value and returns the sentinel.
+- **Callers:** `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` now also reports whether the template returned and with what value. Regular templates just stop; partials use the value as their result and otherwise fall back to the rendered output.
+- **Removed:** the return-wrapper template rewriting, `collectReturnNode`, `HasReturn` and `contextWrapper`.
+
+**Changed behaviour**
+- Nothing is evaluated after a `return`, including inside `range`, `if` and nested `{{ template }}` calls.
+- `TestPartialReturnPanicIssue13600` now expects `error calling delimit` instead of `wrong number of args for string`. The old message was an artifact of the removed rewriting.
+- I didn't handle `return` inside `try`, which may swallow it.
+
+**Tests:** I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early return from a partial, from within `range`, a bare `return`, a partial with no `return`, and an early return from a regular template.

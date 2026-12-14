@@ -1,0 +1,16 @@
+Fixed: import blocks for different instances of the same `for_each` resource are no longer dropped. `terraform_data.t["b"]` now gets its import in the reported configuration.
+
+**Root cause:** `refactoring.FindImportStatements` deduplicated import blocks in a `map` keyed by `ConfigResource`, which has no instance key. Every block for `terraform_data.t` collapsed into one entry, and the first one won. The dedupe was meant for a parent module's import overriding a child module's import of the same object, but it also applied within a single module, where `for_each` blocks target different instances.
+
+**Change:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice. A block is skipped only when a parent-module block targets the same resource and, when both instance keys are statically known, the same instance. Blocks in the same module are never deduplicated, since configuration loading already rejects true duplicates.
+- `internal/terraform/context_plan.go`: updated the one caller to range over the slice.
+
+**Tests:**
+- `TestFindImportStatements` (new, with fixture `testdata/import-statements`): covers both root `for_each` instances, plus a parent import overriding a child import of the same instance while the child's other instance is kept.
+- `TestContext2Plan_importMultipleBlocksSameResource` (new): plans two static import blocks for `test_object.a["first"]` and `["second"]` and checks both are imported with their IDs.
+- `go test ./internal/terraform/ ./internal/refactoring/ ./internal/configs/...` passes, and `gofmt` and `go vet` are clean.
+
+I didn't reproduce the bug with the real `terraform` binary or confirm the new tests fail on the old code. The plan test uses the mock provider, not the `terraform_data` config from the report.
+
+The `importConfig: n.importTargets[0].Config` line in `node_resource_plan.go` still picks the first block for each instance. That only affects the provider reference used for generated config. I left it alone because all import blocks for one resource must share a provider.

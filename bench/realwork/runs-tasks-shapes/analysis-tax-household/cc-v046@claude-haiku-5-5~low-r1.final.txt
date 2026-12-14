@@ -1,0 +1,30 @@
+I've written the return to `answers.json` in the format the README asks for. The household is owed a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | −13,586.32 / 35,361.97 |
+| capital_gains: taxable | 5,443.91 |
+| capital_gains: loss_carryforward_to_2026 | 2,412.39 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | −2,526.80 |
+
+I followed RULES.md and rounded to the cent only at the end of each figure. Several judgement calls shaped these numbers, so please check them:
+
+- **Westbrook salary:** I used the corrected 2026-02-03 statement and dropped the original, as §2.1 requires.
+- **Rent:** Dated by payment date, so the 2 Dec 2025 early payment for January 2026 counts, and the 30 Dec 2024 payment for January 2025 does not.
+- **Shares:** Northgate sales use the lot each sale names. Fernhill sales have no lot, so I applied first-in, first-out across its full history. Cancelled trades are ignored.
+- **Children:** Max was 13 on 31 Dec 2025, so he is excluded from childcare and the child credit. Lina was 18, so she is excluded too. Only Pia and Ole count, which gives three children under 18 for the credit (Max, Pia, Ole). The child credit reduction is 6% of total income above 150,000.
+- **Work expenses:** I counted everything in the receipts' "work" category as work-related, including the evening classes and the bookshop purchases. If some of those aren't work-related, the work figure falls.
+- **Tax paid:** Only the four 2025 instalments (2,600.00) count. The 2024 balance, the 2023 refund and the 2024 late-payment interest are excluded.
+- **Capital losses:** The 13,300.22 carried forward from the 2024 assessment is set against the gain, capped at half the net gain.
+
+The calculation scripts are in `/tmp/taxwork/`, outside the documents folder. I haven't committed anything.

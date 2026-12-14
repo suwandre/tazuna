@@ -1,0 +1,20 @@
+Section slugs now work for multilingual sites. With `_index.es.md` setting `slug: ayuda` and the child page setting `slug: como-frobear`, the site builds `es/ayuda/` and `es/ayuda/como-frobear/`, as in your example. The new end-to-end test passes, and the rest of `hugolib` and `resources/page` passes except four tests that need GitHub access, which the sandbox blocks.
+
+**What changed**
+
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SlugDir` field. `CreateTargetPaths` uses it in place of the section's or container's raw directory when it is set.
+- `hugolib/page__paths.go`: `createTargetPathDescriptor` fills `SlugDir` for section pages and for regular pages. A new helper, `sectionSlugDir`, walks the ancestor chain and substitutes each section's slug for its directory name. It returns empty when no section in the chain has a slug, so unslugged sites take the old code path.
+- `hugolib/section_slug_test.go`: new `TestSectionSlugMultilingual`, which covers the proposal's example.
+
+**Checks**
+
+- `go test ./hugolib/ ./resources/page/...`: everything passes except `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery`, and `TestModulePrivateRepo`. They fail with a 403 when fetching modules from GitHub, so they are environmental. I did not run them against the unmodified tree.
+- `gofmt` and `go vet` are clean on both packages.
+- `./check.sh` could not run here because it installs staticcheck over the network. Run it on your side before committing.
+
+**Not done**
+
+- **Taxonomy and term pages:** the title mentions them, but I did not change them. Their URLs still come from the taxonomy name and term value, so a `slug` on a term `_index` has no effect yet. I can extend the same `SlugDir` approach to them as a follow-up.
+- **Nested-section test:** the new test covers the proposal's case, one section with a page below it. It does not yet cover a slug on a section nested inside another section. The helper handles that case, but there is no test for it.
+
+I have not committed anything.

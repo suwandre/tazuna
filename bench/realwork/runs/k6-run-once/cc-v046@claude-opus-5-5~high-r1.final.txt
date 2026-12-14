@@ -1,0 +1,35 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags` and `options`. The new tests pass. Four existing tests in `internal/cmd/...` fail, but they fail the same way on the base commit because this sandbox blocks network access, so they aren't caused by this change.
+
+**What it does**
+- **No scenarios** (or explicitly empty `scenarios: {}`): any `vus`/`iterations`/`duration`/`stages` from the script, config file or env are replaced with 1 VU and 1 iteration, and `default()` runs once.
+- **One scenario**: it's replaced by a `shared-iterations` scenario with the same name and 1 VU / 1 iteration. It keeps `exec`, `env`, `tags` and `options` (browser options); everything else is dropped, including `startTime` and `gracefulStop`. Shortcut options from other config layers are cleared too, so a script-level `vus` can't silently replace the scenario.
+- **Multiple scenarios**: error, `--once can run a single scenario only, but 2 scenarios are configured: sc1, sc2`, exit code 104.
+- **With `--vus`, `--iterations`, `--duration` or `--stage` on the command line**: error, e.g. `--once cannot be combined with --iterations`, exit code 104.
+- `setup()` and `teardown()` run normally.
+
+The change is applied once all config layers are merged and before the shortcut options are turned into scenarios (`internal/cmd/test_load.go`). Because `archive` and `cloud run` write the merged options into the archive, the archive gets the 1-VU/1-iteration config too. An archive made with `k6 archive --once` runs once with plain `k6 run archive.tar`; a test checks this.
+
+**Choices to review**
+- Only shortcut values given as **command-line flags** cause an error. The same values from the script, config file or env vars (e.g. `K6_ITERATIONS=10`) are quietly overridden, since the point is to run an unchanged script once.
+- The flag is defined in the shared option flags in `options.go`, so `k6 cloud upload` gets it as well.
+- There's no `K6_ONCE` environment variable; I can add one if you want it.
+
+**Files**
+- `internal/cmd/config.go`: the flag check (`getOnceFlag`) and the scenario rewrite (`applyOnce`).
+- `internal/cmd/options.go`: the flag definition.
+- `internal/cmd/test_load.go`: applies `--once` after merging the config.
+
+**Tests**
+- `internal/cmd/config_once_test.go` (unit): flag conflicts, the no-scenario and single-scenario rewrites across several executor types, and the multiple-scenario error.
+- `internal/cmd/tests/cmd_run_once_test.go` (end-to-end):
+  - `k6 run` with no scenario, with one scenario (checks `exec`, `env`, tags, a discarded `startTime: '1h'`, and the executor reported as `shared-iterations`), and with env shortcuts overridden.
+  - The multiple-scenario and flag-conflict errors.
+  - `k6 archive --once`: checks the archive contents and that running the archive executes once.
+  - `k6 cloud run --once`: checks the uploaded archive.
+  - `k6 cloud run --local-execution --once`.
+- `golangci-lint` reports 0 issues.
+- I also ran a built binary on a `ramping-vus` script with a 1h stage. It ran `setup`, one `browse` iteration with its env, then `teardown`, and finished immediately.
+
+**Failing tests (same on the base commit)**: `TestRunTags`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute` and `TestStdLogOutputIsSet`. The first three need outbound network access, which the sandbox blocks.
+
+I didn't commit or create a branch. Say if you want me to.

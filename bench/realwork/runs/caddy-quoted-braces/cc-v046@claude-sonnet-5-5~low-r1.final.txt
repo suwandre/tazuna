@@ -1,0 +1,12 @@
+Quoted braces no longer count as block delimiters, so `respond "{"` now parses. The tests in `./caddyconfig/...` pass.
+
+I added a helper, `valIsUnquoted`, in `dispenser.go`. It matches a brace only when the token wasn't quoted. I switched the places that treat `{` or `}` as structure over to it:
+
+- **`dispenser.go`:** the argument and block handling.
+- **`parse.go`:** server-block addresses, directive collection, block open and close, token collection, and snippet and nesting detection during import.
+
+I removed the old `wasQuoted == 0` check on the `{` branch of `directive()` because it can no longer apply. I kept the check on the `{}` branch.
+
+I added `TestQuotedBracesIgnoredForBlockParsing` in `parse_test.go`. It covers `"{"`, `"}"` and a backtick-quoted brace, plus a quoted brace inside a nested `handle` block.
+
+I only ran `go test ./caddyconfig/...`, not the full suite, lint or integration tests. The change is AI-assisted (Claude Sonnet 5.5), so disclose that if you submit it.

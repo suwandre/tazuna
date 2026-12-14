@@ -1,0 +1,19 @@
+`python3 -m sitegen build SRC OUT` is written with the standard library only. The example site builds with exit 0. I also tried a broken site and some Markdown edge cases by hand, but I didn't write a test suite.
+
+The code is in `sitegen/`: `build.py` has loading, checking, rendering and writing, and `markdown.py` has the block and inline rules.
+
+**Checked by hand**
+- **Output:** the example gives `index.html`, the post pages, the tag pages, `feed.xml` and `static/style.css`, with the draft left out everywhere.
+- **Errors:** a site with a bad date, an unknown front-matter key, a duplicate slug and an unknown template placeholder reports one `error: PATH: MESSAGE` line per problem and exits 1. An existing `OUT` was left as it was, and a missing `OUT` was not created.
+- **Markdown:** `2 * 3 * 4` stays plain, and `<b>` and `snake_case` come out as spec'd. The `#tag` and seven-`#` lines stay paragraphs, a blank line splits lists, and an unclosed fence runs to the end.
+
+**Choices where the spec is silent**
+- **One error per post:** a post with several problems gets one line, for the first problem found. Template files and `site.json` also get one line each.
+- **Duplicate slugs:** only posts that are otherwise valid count when looking for duplicates.
+- **Missing `content/`:** this is an error (`error: content: folder not found`).
+- **Whitespace:** "spaces" in the spec (blank lines, closing `---` and fences) means literal spaces. "Trimmed" means Python's `strip()`.
+- **Emphasis:** `**` and `*` are matched in two plain regex passes, so odd input like `***a***` gives mis-nested tags.
+- **Refused output paths:** I added a refusal, not in the spec. If `OUT` is the site folder or contains it, or exists as a file, the build exits 1 with `error: .: ...` instead of wiping the source.
+- **Usage:** wrong arguments print a usage line and exit 2. A successful build prints nothing.
+
+I haven't committed anything.

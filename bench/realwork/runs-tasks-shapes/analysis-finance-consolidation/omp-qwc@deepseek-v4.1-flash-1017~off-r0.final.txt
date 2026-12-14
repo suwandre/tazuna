@@ -1,0 +1,9 @@
+`answers.json` written. $32.28M revenue, 70.75% GM, $8.31M operating income, +5.76% Q4/Q3.
+
+**Method:** parsed all three exports to `Decimal`; DE01 display-formatted amounts converted to numeric, 72 repeated DE01 entry ids deduplicated (identical duplicate rows), 2,367 rows → 2,295 entries with no id collisions across files. Rule 2 left out 840 entries — 420 reversal pairs, all reversal amounts equal to their target's (same sign, account, counterparty), 269 pairs straddle months so currency/month conversion matters. Working with `Decimal`, results rounded with `ROUND_HALF_UP` once at the end.
+
+**Judgment calls / risks:**
+- `reversal_entries_excluded`: 840 = 420 reversing entries + 420 targets. "How many entries rule 2 left out" includes targets; if Controlling means only the reverser rows, it's 420. Flag to them.
+- Rule 2 applies the FX of each entry's own month, so a reversal pair spanning months doesn't necessarily net to zero — handled per the memo's text.
+- `top_customers`: `V-*` counterparties (vendors/BANK) naturally don't rank; `C-1478` is third at $1.71M (C-5283 $2.36M, C-6732 $1.92M). No tie at the boundary.
+- Revenue includes 171 negative entries on revenue accounts as recorded; contra account 4900 all positive. Intercompany counterparties matched exactly (`US01`/`DE01`/`JP01`, no case variants).

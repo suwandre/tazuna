@@ -1,0 +1,27 @@
+`--once` is implemented for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`. The new tests pass, and the end-to-end runs match the proposal. I haven't committed anything; the changes are in the working tree on `master`, and CLAUDE.md asks for a feature branch before committing.
+
+**What changed**
+- `lib/executor/execution_config_shortcuts.go`: new `ApplyOnce`. It replaces the single scenario with a shared-iterations 1/1 scenario and keeps its name, exec, env, tags, and browser options. A script with no scenarios gets a default 1/1 scenario. It clears `vus`, `iterations`, `duration`, and `stages`, and it errors if there are multiple scenarios.
+- `internal/cmd/once.go`: the `--once` flag, plus validation that rejects `--vus`, `--iterations`, `--duration`, and `--stage` when combined with it.
+- `internal/cmd/test_load.go`: the rewrite runs after config consolidation and before derivation, so archive and cloud receive the rewritten config too.
+- `run.go`, `archive.go`, `cloud.go`: register the flag on those commands.
+
+**Tests**
+- `lib/executor`: new `execution_config_shortcuts_once_test.go` covers the no-scenario case, single-scenario config preservation, the multi-scenario error, and derivation after rewrite. All pass with `-race`.
+- `internal/cmd`: new `once_test.go` covers the flag-conflict validation, which passes.
+- The full `internal/cmd` run has one failure, `TestStdLogOutputIsSet`. It also fails on the untouched base commit, because it makes a real request to `example.com` that is blocked in this environment, so I left it alone.
+
+**End-to-end checks with a built binary**
+- Script exporting `default`: `setup`, one `default` call at VU=1/ITER=0, then `teardown`.
+- Single scenario: runs `exec: fn` with `env` and `tags` kept, as 1 iteration.
+- Two scenarios: rejected with exit code 104 (`InvalidConfig`).
+- `--once --iterations 10`: rejected.
+- `archive --once`: the archived options contain the shared-iterations scenario.
+
+**Choices I made**
+- I also reject `--vus`, `--duration`, and `--stage` together with `--once`, not just `--iterations`, because they conflict in the same way.
+- `--once` is not added to `k6 cloud upload`, since it doesn't go through this path.
+- Shortcut settings that come from the script, config file, or env are discarded silently, which matches the proposal's "discards" behavior.
+- The scenario's own `gracefulStop` and `startTime` are dropped, along with the other executor-specific fields.
+
+I did not add a docs entry or a release note.

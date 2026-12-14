@@ -1,0 +1,22 @@
+I've answered all nine questions in `answers.json`. I ran the calculation once from a script and did not cross-check the figures a second way.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex, marketing | $4,138,147.30 |
+| Opex, R&D | $6,072,650.41 |
+| Opex, G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+The 840 is 420 reversing entries plus the 420 entries they cancel. Each reversal named an entry that exists in the exports, and no entry was reversed twice.
+
+Some details on how I read the data:
+- **DE01 repeats:** 72 of its lines were exact repeats of another line, so I counted each entry id once.
+- **Intercompany:** I treated a counterparty of `US01`, `DE01` or `JP01` as intercompany. About 1,000 entries use the counterparty `BANK`, which is not one of our subsidiary codes, so I kept them in.
+- **Quarter growth:** the Q4 vs Q3 figure uses revenue after the intercompany and reversal exclusions.

@@ -1,0 +1,31 @@
+Implemented `--once` for single-run execution mode.
+
+### What changed
+- Added `--once` to the shared execution option flags, so it works with:
+  - `k6 run`
+  - `k6 archive`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+- Added `Once` support to `lib.Options` (including env/config consolidation) and a CLI-only `Config.Once` compatibility field.
+- Added scenario transformation after configuration consolidation:
+  - No scenarios → default `shared-iterations` scenario with 1 VU / 1 iteration.
+  - One scenario → replaced with `shared-iterations` 1/1 while preserving `exec`, `env`, `tags`, and scenario `options` (e.g. browser options).
+  - Multiple scenarios → `--once can run a single scenario only`.
+- Added shortcut conflict validation:
+  - `--once` with `--vus`, `--iterations`, `--duration`, or `--stage` returns an error such as `--once cannot be combined with --iterations`.
+- `setup()` and `teardown()` remain unaffected.
+- Archive metadata receives the transformed scenario configuration.
+
+### Tests added
+- Unit tests for once-scenario derivation and conflict handling.
+- Config consolidation tests covering default, single-scenario, multiple-scenario, shortcut conflict, env, and script-shortcut override cases.
+- Integration tests verifying `k6 run --once` preserves scenario config and runs one iteration.
+
+Focused tests pass:
+```shell
+go test ./lib/executor -run 'TestDeriveOnce|TestDeriveScenariosFromShortcutsWithOnce'
+go test ./internal/cmd -run 'TestConfigConsolidationOnce|TestConfigConsolidation$|TestDeriveAndValidateConfig'
+go test ./internal/cmd/tests -run 'TestRunOnce|TestExecutionTestOptionsDefaultValues|TestCloud'
+```
+
+Some broader package tests fail in this environment due blocked external network access, unrelated to these changes.

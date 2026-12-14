@@ -1,0 +1,17 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The example from the issue now parses and adapts.
+
+**Cause:** The lexer already tags quoted tokens (`wasQuoted`), but the parser and dispenser compared `Text` to `"{"`/`"}"` without checking it. So `respond "{"` opened a block that never closed.
+
+**Changes:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted braces.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers the directive loop, address parsing, block open/close assertions, import block extraction, the snippet nesting scan, and `Dispenser.NextArg`/`NextBlock`/`ArgErr`.
+- Quoted `"{}"` at end of line no longer hits the "Unexpected '{}' at end of line" branch, so it terminates the directive at the newline like any other argument.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go` covers quoted `{`, `}` and `{}` as arguments, mixed with real blocks. It also checks that an unclosed real block is still an error.
+- `TestQuotedBracesInDirectiveArgs` in `httptype_test.go` runs the issue's exact config through the adapter.
+- Against the original source, both fail with the reported errors. With the fix, they pass.
+
+**Verification:** `go build ./...` passes. `go test -race -short` passes for `./caddyconfig/...` and `./modules/caddyhttp/...`. `golangci-lint run ./caddyconfig/...` reports 0 issues. I did not run the full `go test ./...` suite.
+
+Nothing is committed. Per `AGENTS.md`, if you open a PR, it needs an AI-assistance disclosure naming the model.

@@ -1,0 +1,7 @@
+Implemented the URL shortener in `server.mjs` and added a stdlib-only test suite.
+
+- `createServer({ dataDir, now?, baseUrl? })` with atomic JSON persistence, used-code tombstones, click counting, delete tokens, expiry validation, rate limiting, redirects, HTML pages, and the JSON API.
+- CLI entry point only runs when `server.mjs` is executed directly.
+- Added `server.test.mjs` and an `npm test` script covering creation/redirect/stats/delete, validation and escaping, expiry boundaries, rate limits, 405/404 handling, Unicode locations, concurrency, and restart persistence.
+
+Verified with `npm test` (6/6 passing) plus separate edge and concurrency checks.

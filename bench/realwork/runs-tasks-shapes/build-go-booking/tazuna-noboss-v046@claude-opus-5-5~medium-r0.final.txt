@@ -1,0 +1,26 @@
+I've built the booking service as SPEC.md describes, using only the standard library. The tests pass, including under the race detector, and `go vet` and `gofmt` are clean. I didn't get to run the server end to end: something else on this machine was already using port 8080, so my own server never started.
+
+**What's there**
+- **`booking/booking.go`**: `NewHandler(dataDir)` and all the endpoints. Routing is done by hand so that unknown paths get 404, known paths with the wrong method get 405, and every response except the 204 on delete is JSON with `Content-Type: application/json`.
+- **`booking/store.go`**: saves everything to `dataDir/state.json`. Each save writes a temporary file and then swaps it in, so a crash can't leave a half-written file. If a save fails the request gets a 500 and the change is undone in memory. A new handler on the same folder carries on with the same rooms, bookings and id counters. If the file is corrupt, `NewHandler` returns an error rather than starting empty.
+- **`cmd/rooms/main.go`**: serves on `:8080` with `./data` as the data folder. `.gitignore` excludes `data/`.
+
+**Safe under concurrent requests**
+- The overlap check and the insert happen under the same lock, so two requests at the same moment can't both book overlapping times.
+- The booking checks run in the spec's order: 404, then 400, then 422, then 409. Bookings are treated as `[start, end)`, so back-to-back bookings are allowed.
+- Times are checked for the quarter hour after converting to UTC, and always come back in UTC with a `Z`.
+- Ids are never reused, even after a delete or a restart.
+
+**Choices the spec left open** (other services may care about these):
+- **Titles are stored trimmed**, as room names are.
+- **The whole body must be a single JSON object.** Trailing data or a top-level `null` gets a 400.
+- **`capacity` and `guests` must be whole numbers.** A value like `8.0` gets a 400.
+- **Bad ids return 404.** Path ids must be positive whole numbers made of digits only; anything else, like `abc`, `0` or `+1`, is treated as not found. A path ending in `/`, like `/rooms/`, is also an unknown path (404).
+- **`?date=` with no value gets a 400**, but leaving `date` out of the bookings list returns all bookings. Dates must be exactly `YYYY-MM-DD` and real (`2026-02-30` is rejected).
+- **A fully booked day returns `"free": []`.**
+- **`HEAD` requests get a 405.**
+- **Request bodies are limited to 1 MB.**
+
+**Tests** (`booking/booking_test.go`) cover room validation and duplicate names, routing 404s and 405s, every booking validation case and their order, overlap and adjacent bookings, delete and id reuse, list filtering including bookings over midnight, availability merging, persistence across handlers, a corrupt data file, and 50 overlapping bookings sent at once (exactly one succeeds).
+
+Nothing is committed yet.

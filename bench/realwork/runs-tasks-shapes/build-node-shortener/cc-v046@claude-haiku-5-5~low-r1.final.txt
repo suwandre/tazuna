@@ -1,0 +1,21 @@
+Shorty is built: `server.mjs` implements the spec, and all 14 tests in `test/server.test.mjs` pass under `npm test`. Everything is Node standard library only. I haven't committed anything.
+
+**Files**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })`, plus the CLI (`node server.mjs --port 8080 --data ./data [--base-url URL]`). It runs only when executed directly, not when imported.
+- `test/server.test.mjs`: tests for creation, aliases, validation, expiry, redirects and clicks, delete auth, rate limiting, form errors, routing and 405 `Allow` headers, restart persistence, and concurrency.
+- `package.json`: added `"test": "node --test test/"`.
+
+**Smoke test:** I started the real CLI with `--base-url`, created a link over the API, and got a 201 response with the right `short_url` and a delete token. The home page returned 200.
+
+**Choices I made where the spec was open**
+- **Storage:** the whole state is one `links.json` in `dataDir`, written via temp file, fsync and rename. Saves run one at a time, and every change is on disk before its response is sent. Deleted links stay as tombstones so their codes are never reused.
+- **Delete tokens:** only a SHA-256 hash is stored; comparison is constant-time.
+- **Rate limit:** the check happens before the body is read and again at the commit point, so concurrent requests can't slip past 10 per 60 seconds.
+- **Location header:** the spec says non-ASCII is percent-encoded. I also encode spaces and control characters, because a raw one would make Node reject the response header. Printable ASCII such as `<`, `>` and `"` is left as stored.
+- **URL length:** the 2048 limit counts code points, not UTF-16 units.
+- **Method-not-allowed:** I did not add `HEAD`, so `Allow` lists exactly the methods the spec documents.
+- **`short_url`:** built per response from `baseUrl`, or from the request's `Host` header if none is set. It is not stored.
+
+**Not covered**
+- Writing the whole file on every click is simple but slow under heavy traffic. A real deployment would want a proper store.
+- I didn't test the 413 path against a real slow client, only with a fixed-size body.

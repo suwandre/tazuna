@@ -1,0 +1,33 @@
+Implemented `--once` end to end.
+
+## Changes
+
+- **`internal/cmd/once.go`** (new)
+  - `isOnceMode()` detects `--once` and rejects conflicting shortcut flags (`--vus`, `--iterations`, `--duration`, `--stage`) with an `InvalidConfig` exit code.
+  - `applyOnceMode()` transforms the consolidated options:
+    - no scenarios → single default `shared-iterations` scenario at 1 VU / 1 iteration
+    - one scenario → replaces the executor while preserving `exec`, `env`, `tags`, and scenario/browser `options`
+    - multiple scenarios → `--once can run a single scenario only, but the script has N: ...`
+    - clears top-level `vus`, `iterations`, `duration`, and `stages`
+- **`internal/cmd/options.go`** — registers `--once` in the shared option flag set, covering `run`, `archive`, `cloud run`, and `cloud run --local-execution`.
+- **`internal/cmd/test_load.go`** — applies the transform to the consolidated config before derivation, so archives and cloud uploads also carry the transformed scenario.
+- **`internal/cmd/run.go`** — added a `--once` usage example.
+- **Tests**
+  - `internal/cmd/once_test.go` — conflict detection and scenario-transform unit tests.
+  - `internal/cmd/tests/cmd_run_once_test.go` — integration coverage for `run`, `archive`, and `cloud run`, including setup/teardown, env/tags/exec preservation, multiple-scenario errors, and flag conflicts.
+
+## Test results
+
+Passed:
+
+- `go build ./...`
+- `go test ./internal/cmd -skip TestStdLogOutputIsSet`
+- `go test ./lib/executor`
+- `go test ./internal/cmd/tests -run 'TestRunOnce|TestArchiveOnce|TestCloudRunOnce'`
+- `go test ./internal/cmd/tests -run 'TestCloudRunLocalExecution'`
+- Full `./internal/cmd/tests` with three environment-dependent tests skipped
+
+The full suite still reports three unrelated environmental failures, confirmed in isolation and unrelated to `--once`:
+
+- `TestRunTags` — blocked external request to `example.com`
+- `TestSSLKEYLOGFILEAbsolute` / `TestSSLKEYLOGFILERelative` — no TLS keylog output in this environment

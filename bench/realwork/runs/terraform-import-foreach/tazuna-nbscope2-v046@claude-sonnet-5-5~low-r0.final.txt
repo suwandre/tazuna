@@ -1,0 +1,12 @@
+Every `import` block targeting a `for_each` resource is now honored, not just the first. With your reproduction config you should get `2 to import, 0 to add`. I haven't run your exact `terraform plan` repro. The new test and the existing `internal/terraform` and `internal/refactoring` tests pass.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource. That key has no instance part, so `terraform_data.t["a"]` and `terraform_data.t["b"]` collided. The code skipped any block whose key was already present, which is why the first one declared won, and nothing reported the dropped block.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and keeps every block from the same module.
+- The "parent module overrides child module" behavior is unchanged: a block from a child module is skipped only when the same resource already has blocks from a different (parent) module.
+- The caller in `context_plan.go` was updated to match the slice return.
+
+**Test:** I added `TestFindImportStatements_sameResourceMultipleBlocks` in `internal/refactoring`, with a fixture of two import blocks on one `for_each` resource. It expects two statements back.
+
+I didn't try `count`, since you hadn't either. It goes through the same lookup, so it was probably affected the same way.

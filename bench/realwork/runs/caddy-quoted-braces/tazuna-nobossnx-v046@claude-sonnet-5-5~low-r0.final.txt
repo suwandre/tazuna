@@ -1,0 +1,7 @@
+Quoted `{` and `}` are no longer treated as block delimiters, so `respond "{"` inside a site block now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`.
+
+- **`parse.go`:** the parser checked token text for `{` and `}` without considering quoting, so I added a quoted-token check at each place it did that. That covers the site address list, directive and block nesting, the end-of-block check, and the snippet detection.
+- **`dispenser.go`:** `NextArg` and `NextBlock` now skip quoted braces too. Without this, a directive using the `NextArg`/`NextBlock` pattern would treat `"{"` as the start of a block.
+- **Test:** I added `TestQuotedBracesInBlocks` in `parse_test.go`. It covers quoted `{` and `}`, backtick quoting, and quoted braces next to a real nested block.
+
+I didn't change `ArgErr`. It still uses its brace message when the current token's text is `{`, even if that token was quoted, so the error wording can be off for a quoted brace.

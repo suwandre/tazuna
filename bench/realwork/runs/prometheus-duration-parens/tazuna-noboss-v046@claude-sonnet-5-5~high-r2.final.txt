@@ -1,0 +1,29 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offsets, range brackets and subquery range/step. Tests pass in `promql/parser`, `promql` and `web/api/v1`. I did not commit anything.
+
+**Output now**
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **Unary plus:** `+(5)` loses its `+` on output, the same as the existing `+(5m + 1m)` case. It's equivalent, so I left it.
+- **Bare numbers:** a bare number prints without a unit, so `(5)` stays `(5)`, not `(5s)`. That matches how `5 + 1m` already prints.
+
+**What changed**
+- **`NumberLiteral`:** it has a new `Wrapped` field, set by the parser for a parenthesised literal, and `String()` prints the parens.
+- **Selectors:** a parenthesised literal used as an offset, range or step is now stored as an expression node with `Wrapped: true`. Before, it was collapsed to a plain `time.Duration`, which is where the parentheses were lost. A negated one, like `-(5)`, is stored as a negation around the wrapped literal. The engine already evaluates these, so `promql` tests still pass.
+- **Parse errors:** the "must be greater than 0" and "division by zero / modulo by zero" checks now also see through negation and parentheses, so `foo[-(5)]` and `(5d/-(0))` still fail at parse time.
+
+I edited `generated_parser.y` and regenerated `generated_parser.y.go` with `goyacc`. Regenerating the unchanged grammar first gave an identical file.
+
+**Tests**
+- **`printer_test.go`:** added round-trip cases for the offset, range and subquery forms above, plus a nested `((5) + 1m)`.
+- **`parse_test.go`:** the AST expectations for `foo offset +(5)` and `foo offset -(5)` now use the new node shape. I added error cases for `foo[(0)]`, `foo[-(5)]` and `foo offset (4d/-(0))`.
+
+**Behaviour changes**
+- **AST shape:** `foo offset (5)` now has `OriginalOffsetExpr` set instead of `OriginalOffset`, so anything reading the AST directly will see the new shape.
+- **Positions:** error positions for these literals don't include the closing parenthesis. I left that as it was.

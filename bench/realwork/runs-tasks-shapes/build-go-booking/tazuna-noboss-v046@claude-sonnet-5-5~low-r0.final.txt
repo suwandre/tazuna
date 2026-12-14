@@ -1,0 +1,17 @@
+The booking service from SPEC.md is built, and `go vet` and `go test -race ./...` pass. I tested through the handler directly (`httptest`). I did not start the server on `:8080`.
+
+- **Handler:** `booking/booking.go` has `NewHandler(dataDir)` and all the endpoints. Routing is hand-written so unknown paths return 404 and wrong methods return 405, both with JSON errors.
+- **Concurrency:** one mutex covers every request. The overlap check and the insert happen under the same lock, so two concurrent requests can't both book overlapping times.
+- **Persistence:** all state goes to `rooms.json` under `dataDir`, with both id counters. It is written to a temp file and renamed into place. A new handler on the same folder picks up rooms, bookings and counters. If a save fails, the change is rolled back and the request gets a 500.
+- **Server:** `cmd/rooms/main.go` serves it on `:8080` with `./data`.
+- **Tests:** `booking/booking_test.go` covers the main flow:
+  - name conflicts and UTC conversion;
+  - the 422 and 409 cases and availability;
+  - delete, and counters surviving a restart;
+  - routing, and a 20-way concurrent booking race where exactly one request wins.
+
+Decisions where the spec was silent:
+- A malformed id such as `/rooms/abc` returns 404.
+- A trailing slash on a path returns 404.
+- A body with a missing required field returns 400.
+- If a save fails and the request is rolled back, the id counter is not rolled back, so ids are never reused even then.

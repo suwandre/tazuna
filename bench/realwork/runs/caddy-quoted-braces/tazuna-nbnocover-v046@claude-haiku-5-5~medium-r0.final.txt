@@ -1,0 +1,19 @@
+Quoted `{` and `}` no longer affect block parsing. The config from the issue now adapts to the expected JSON, with `respond` body `"{"`.
+
+**Cause:** the lexer already marks quoted tokens (`wasQuoted`), but the parser and dispenser compared raw token text to `"{"`/`"}"`, so a quoted `"{"` opened a block.
+
+**Fix** (`caddyconfig/caddyfile/`):
+- `lexer.go`: new unexported helper `Token.isUnquoted(text)`, true only when the token is unquoted and has that text.
+- `parse.go` and `dispenser.go`: every structural brace check now uses `isUnquoted`. That covers block open/close, `{}`, the server-block address parsing, the import block scanning, and the snippet nesting count.
+- I left alone brace checks that are not about block structure, such as environment-variable and placeholder syntax like `{$VAR}` and `{blocks.*}`, and the address-suffix check for `{`.
+
+**Tests** (`parse_test.go`): `TestQuotedBracesAreNotBlockDelimiters` covers `"{"`, `"}"`, `"{}"`, backtick-quoted `{`, and an unclosed block containing a quoted `"{"` (which must still error). The test fails on the original code and passes with the fix.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `gofmt` and `go vet` are clean on the changed package.
+- I did not run `golangci-lint` or the full `go test -race -short ./...`.
+
+**Pre-existing, not changed:** an unclosed outer block containing `respond {` / `}` on the following lines parses without error on the original code too. I left it alone since it's outside this issue.
+
+Changes are uncommitted. This is an AI-assisted change per the project's contribution rules, so the PR should disclose the AI assistance and the human operator must be able to explain every line.

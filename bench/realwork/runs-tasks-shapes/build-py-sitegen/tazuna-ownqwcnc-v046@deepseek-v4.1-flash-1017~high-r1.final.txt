@@ -1,0 +1,8 @@
+Implemented `sitegen` as a standard-library-only package:
+
+- `sitegen/markdown.py` — block parsing, inline code/links/emphasis, HTML rendering, and feed summaries.
+- `sitegen/build.py` — site/template/post validation, Markdown pages, tag pages, Atom feed, static copying, and no-write-on-error behavior.
+- `sitegen/cli.py` / `__main__.py` — `python3 -m sitegen build SRC OUT`.
+- `tests/` — 11 tests covering formatting, drafts/tags, ordering, duplicate slugs, CRLF/optional front matter, errors, and static output.
+
+Verified with `python3 -m sitegen build example /tmp/example-check`, manual error-path checks, and `python3 -m unittest discover` (11 tests passing).

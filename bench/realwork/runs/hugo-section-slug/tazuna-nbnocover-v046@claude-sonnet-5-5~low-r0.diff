@@ -1,0 +1,160 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..e3621bc 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -205,5 +205,64 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		}
+ 	}
+ 
++	if desc.URL == "" && desc.ExpandedPermalink == "" {
++		desc.ExpandedPermalink = slugSectionPath(p, desc)
++	}
++
+ 	return desc, nil
+ }
++
++// slugSectionPath returns the directory path of p with any section slugs applied,
++// or "" if no slugs are involved.
++func slugSectionPath(p *pageState, desc page.TargetPathDescriptor) string {
++	switch p.Kind() {
++	case kinds.KindTaxonomy, kinds.KindTerm:
++		var els []string
++		var found bool
++		for _, pp := range []page.Page{p.Parent(), p} {
++			if pp == nil || pp.IsHome() {
++				continue
++			}
++			if pp.Slug() != "" {
++				found = true
++				els = append(els, pp.Slug())
++			} else {
++				els = append(els, path.Base(pp.Path()))
++			}
++		}
++		if !found {
++			return ""
++		}
++		return path.Join(els...)
++	case kinds.KindPage, kinds.KindSection:
++	default:
++		return ""
++	}
++	cs := p.CurrentSection()
++	if cs == nil {
++		return ""
++	}
++	sections := append(cs.Ancestors().Reverse(), cs)
++	var els []string
++	var found bool
++	for _, sec := range sections {
++		if sec.IsHome() {
++			continue
++		}
++		if slug := sec.Slug(); slug != "" {
++			found = true
++			els = append(els, slug)
++		} else {
++			els = append(els, path.Base(sec.Path()))
++		}
++	}
++	if !found {
++		return ""
++	}
++	if p.Kind() == kinds.KindSection {
++		return path.Join(els...)
++	}
++	// Keep any intermediate directories below the section.
++	rest := strings.TrimPrefix(desc.Path.ContainerDir(), cs.Path())
++	return path.Join(append(els, rest, desc.BaseName)...)
++}
+diff --git a/hugolib/section_slug2_test.go b/hugolib/section_slug2_test.go
+new file mode 100644
+index 0000000..e67a29c
+--- /dev/null
++++ b/hugolib/section_slug2_test.go
+@@ -0,0 +1,35 @@
++package hugolib
++
++import "testing"
++
++func TestTaxonomyTermSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss", "sitemap"]
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: fu
++---
++-- content/p.md --
++---
++title: P
++tags: [foo]
++---
++-- layouts/page.html --
++{{ .RelPermalink }}
++-- layouts/taxonomy.html --
++{{ .RelPermalink }}
++-- layouts/term.html --
++{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileContent("public/etiquetas/index.html", "/etiquetas/")
++	b.AssertFileContent("public/etiquetas/fu/index.html", "/etiquetas/fu/")
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..c4fbba6
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,44 @@
++package hugolib
++
++import "testing"
++
++// See issue about slug in section pages.
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["taxonomy", "term", "rss", "sitemap"]
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++---
++-- content/help/how-to-frob/index.md --
++---
++title: Frob
++slug: como-frobear
++---
++-- content/help/other.md --
++---
++title: Other
++---
++-- content/docs/_index.md --
++---
++title: Docs
++---
++-- content/docs/a.md --
++---
++title: A
++---
++-- layouts/page.html --
++{{ .RelPermalink }}
++-- layouts/section.html --
++{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileContent("public/ayuda/index.html", "/ayuda/")
++	b.AssertFileContent("public/ayuda/como-frobear/index.html", "/ayuda/como-frobear/")
++	b.AssertFileContent("public/ayuda/other/index.html", "/ayuda/other/")
++	b.AssertFileContent("public/docs/a/index.html", "/docs/a/")
++	b.AssertFileExists("public/help/index.html", false)
++}

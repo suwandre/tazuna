@@ -1,0 +1,28 @@
+I wrote the run 42 QC figures to `answers.json` in the format the README gives. The file parses and has every key.
+
+Only S03 fails the acceptance threshold: 70.44% of its reads pass, against the 85% minimum.
+
+Per-sample results:
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+Run-level figures:
+- **Adapter-trimmed reads:** 3899.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Run % passing:** 87.88.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+How the run notes were applied:
+- **Barcodes:** S03 and S04 are mapped by the barcodes the sequencer read (TTAGGCAT for S03, TGACCAGT for S04), not the sample sheet.
+- **S05:** its reads from lanes 1 and 2 are pooled.
+- **S08:** withdrawn. Its `GATCAGTC` reads are left out of every figure and total.
+
+The QC script is in a separate scratch directory, outside the repo, and I did not commit anything.

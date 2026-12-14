@@ -1,0 +1,45 @@
+I've finished your 2025 return and saved the figures to `answers.json` in the README format. **You get a refund of 2,526.80 T:** tax after credits is 17,789.75 T and you've already paid 20,316.55 T.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Short-term / long-term gains (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance** | **−2,526.80 (refund)** |
+
+**What I left out or capped:**
+- **Employment:** Westbrook's corrected statement replaces the first one, and Joel's 2024 Kettle Lane statement is left out. Ada's pension contributions (10,799.10) are capped at 10,000.
+- **Interest:** I included Pia's youth account because the rules count every household member. Lumen's two interest corrections reduce the total. The December 2024 interest and the 2024 Harbour certificate are left out.
+- **Dividends:** All are counted gross (amount received plus tax withheld). Only the Tarrowmere Exchange ones (4,381.57 gross) give the dividend credit and count as tax paid (657.25 withheld).
+- **Capital gains:** I ignored the 12 cancelled Northgate sales and the 11 cancelled Fernhill trades. Fernhill doesn't say which purchase each sale comes from, so I matched sales to purchases oldest-first, going back to 2022.
+  - Your long-term gain absorbs the short-term loss, leaving a net gain of 21,775.65.
+  - Only half of that (10,887.825) can use up the 13,300.22 of losses brought forward from 2024. The rest carries forward to 2026.
+- **Rental:** Rent is counted on the day it was received. That leaves out January 2025's rent (paid 30 Dec 2024) and includes January 2026's (paid 29 Dec 2025). Rent received is 25,700.
+  - Not counted: the deposits, the improvements (both kitchens, the solar panels and the Unit B bathroom), mortgage principal, and Unit B's own costs.
+  - Costs for the whole building count at 96/175, the rented share of the floor area. The insurance refund reduces the insurance cost.
+- **Donations:** Not counted:
+  - gifts to organisations that aren't on the charity register (Eastmere Allotment Club, Eastmere Juniors Football, Quarry Row Street Party Fund, Friends of the Old Mill)
+  - the Lantern Literacy Trust gifts made after its registration ended on 30 June
+  - one Greenway Tree Planters gift made before it was registered
+
+  Riverbank and one other charity are capped at 1,500 each.
+- **Childcare:** Only Pia and Ole qualify, because Max turned 13 in 2025 and Lina is 18. Pia's costs are capped at 4,000.
+- **Work expenses:** Ada's costs above 600 count (624.47); Joel's 289.09 is under 600, so nothing.
+- **Child credit:** Lina turned 18 on 30 Nov 2025, so the credit covers three children.
+- **Tax paid:** The 2024 balance payment, the 2023 refund and the late-payment interest on your Revenue Office statement are not 2025 payments, so only the four 650 instalments count.
+
+**Two readings where the rules are ambiguous:**
+1. **Child credit:** I took the 6% reduction once from the combined 5,400 credit, giving 4,523.97. If it applies to each child separately, the credit would be 2,771.92 and your refund would fall by 1,752.05.
+2. **Loss carry-forward:** Half the net gain is 10,887.825, half a cent. I rounded only the final carry-forward figure, giving 2,412.40. Rounding the amount used first would give 2,412.39. Taxable gains are 5,443.91 either way.
+
+The calculation scripts are in `/tmp/taxwork/`.

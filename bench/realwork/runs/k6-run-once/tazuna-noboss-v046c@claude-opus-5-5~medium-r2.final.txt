@@ -1,0 +1,27 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's settings. The new unit tests and CLI tests pass with `-race`, and golangci-lint reports no issues on the changed packages. I haven't run the full test suite.
+
+**How it works**
+- The flag is defined with the other shared options in `internal/cmd/options.go`. Because that set of options is shared, `k6 cloud upload` and the old `k6 cloud` command also get `--once`.
+- The change is applied right after the config layers (script, config file, env vars, CLI flags) are merged, and before scenarios are derived from shortcut options (`internal/cmd/test_load.go`). The merged config is what goes into archives and to the cloud, so an archive made with `--once` still runs only once when you run it later without the flag.
+- The new code is in `internal/cmd/once.go`:
+  - **No scenarios:** a default `shared-iterations` scenario with 1 VU and 1 iteration is created. Any `vus`, `iterations`, `duration` or `stages` from the script or env are dropped.
+  - **One scenario:** it keeps its name, `exec`, `env`, `tags` and `options` (including browser options). The executor becomes `shared-iterations` with 1 VU and 1 iteration. Everything else, such as `startTime`, `gracefulStop`, `maxVUs` and stages, falls back to defaults.
+  - **Several scenarios:** the run fails with `--once can run a single scenario only`.
+  - **With `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --iterations` (all conflicting flags are listed). Both errors exit with the invalid-config code.
+  - `setup()` and `teardown()` run as usual.
+
+**Behaviour to know about**
+- Only the CLI flags count as conflicts. `K6_ITERATIONS` or `K6_VUS` set in the environment are overridden by `--once` instead of causing an error, and a test covers that.
+- When the scenario had no `exec`, the transformed scenario sets `exec: "default"` explicitly, so it appears in archive metadata. That runs the same function as before.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for the flag-conflict check and the scenario change, covering no scenarios, shortcut options only, an empty scenarios object, one scenario with every field set, and several scenarios.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end tests for:
+  - a single scenario keeping its exec, env and tags, with setup and teardown running;
+  - no scenarios;
+  - shortcut values coming from env vars;
+  - every error case under both `run` and `cloud run --local-execution`;
+  - the scenario stored in a `k6 archive` file, then running that archive;
+  - the archive uploaded by `k6 cloud run --once`.
+
+Nothing is committed yet.

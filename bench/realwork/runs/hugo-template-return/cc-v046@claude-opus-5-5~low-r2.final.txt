@@ -1,0 +1,19 @@
+`return` now works in any template and at any position, including inside `if`/`with`/`range`. It's built on a sentinel error, as you suggested, and the change to the forked Go template package is small.
+
+`go test ./tpl/... ./hugolib/... ./resources/...` passes except for 7 tests. `TestVimeoShortcode` fails on the base commit too. The other six (`TestModulePrivateRepo`, three `TestGitInfoFromGitModule…` tests, `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`) fetch remote repos or URLs, so I assume they fail for network reasons, but I didn't run them on the base commit to confirm. `./check.sh ./tpl/...` passed gofmt but then stopped: it couldn't install staticcheck with `GOPROXY=off`, so staticcheck and the full `./check.sh` were not run. Nothing is committed.
+
+**How it works**
+- **Fork changes:** `ReturnError{Value, HasValue}` lives in `texttemplate/hugo_template.go`. When a template func returns that error, `evalCall` panics with it directly instead of wrapping it as an exec error. `try` passes it through rather than catching it. At the top of execution it is recovered and returned as the error.
+- **One line in `exec.go`:** `walkTemplate` recovers the return, so `{{ return }}` inside a `{{ template }}` or `{{ block }}` only exits that template. I added a rule to `scripts/fork_go_templates/main.go` so this survives the next sync with upstream.
+- **`partials.Return`:** the `return` alias now returns `("", *ReturnError)`.
+- **Template store:** `ExecuteWithContextAndKey` now returns `(*ReturnError, error)`. Its only caller is partials. Everywhere else a return is treated as a normal, successful finish.
+- **Partial results:** a partial that returns a value gives that value. A bare `{{ return }}` gives whatever the partial rendered up to that point.
+- **Simpler transform:** the old wrapper, `contextWrapper`, `HasReturn` and the "return must be last" rule are gone. One small rewrite remains: `{{ return partial "x" . }}` becomes `{{ return (partial "x" .) }}`. Without it, Go would read `partial` as a separate argument with no parameters. Because of this rewrite, `return` always gets at most one argument.
+
+**Behaviour changes**
+- Partials are now always rendered into a buffer, even when they return a value. Before, output from a partial with `return` was thrown away unwritten.
+- In `{{ return X | f }}`, the return now happens before the pipe runs, so `f` is never called. This changed the error expected in `TestPartialReturnPanicIssue13600`: it is now the `delimit` error, and I updated the test.
+
+**Tests and docs**
+- `TestReturnEarly` covers: early return of a value, return nested in `with`/`range`, `nil`, a bare return keeping the output so far, `return partial …`, return inside a `define`, and early return in `home.html`.
+- I rewrote the `return.md` docs page for the new semantics.

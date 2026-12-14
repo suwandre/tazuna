@@ -1,0 +1,294 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..b6d06fc
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,70 @@
++{
++  "reads_in": {
++    "S01": 3600,
++    "S02": 3200,
++    "S03": 3400,
++    "S04": 3000,
++    "S05": 2550,
++    "S06": 3800,
++    "S07": 3500
++  },
++  "reads_passing": {
++    "S01": 3320,
++    "S02": 2902,
++    "S03": 2395,
++    "S04": 2749,
++    "S05": 2358,
++    "S06": 3494,
++    "S07": 3038
++  },
++  "pct_passing": {
++    "S01": 92.22,
++    "S02": 90.69,
++    "S03": 70.44,
++    "S04": 91.63,
++    "S05": 92.47,
++    "S06": 91.95,
++    "S07": 86.8
++  },
++  "mean_length": {
++    "S01": 72.35,
++    "S02": 72.07,
++    "S03": 69.08,
++    "S04": 71.85,
++    "S05": 72.22,
++    "S06": 71.93,
++    "S07": 71.65
++  },
++  "gc_pct": {
++    "S01": 49.12,
++    "S02": 44.33,
++    "S03": 49.36,
++    "S04": 50.98,
++    "S05": 43.8,
++    "S06": 48.02,
++    "S07": 46.07
++  },
++  "duplicate_pct": {
++    "S01": 6.6,
++    "S02": 5.69,
++    "S03": 1.75,
++    "S04": 6.07,
++    "S05": 5.3,
++    "S06": 4.98,
++    "S07": 5.73
++  },
++  "adapter_trimmed_reads": 3899,
++  "discarded": {
++    "too_short": 1862,
++    "too_many_n": 298,
++    "low_quality": 634
++  },
++  "run_pct_passing": 87.88,
++  "top_kmer": {
++    "control": "GTCCAT",
++    "treated": "CTTGAC"
++  },
++  "failing_samples": [
++    "S03"
++  ]
++}
+diff --git a/qc.py b/qc.py
+new file mode 100644
+index 0000000..3c857df
+--- /dev/null
++++ b/qc.py
+@@ -0,0 +1,211 @@
++#!/usr/bin/env python3
++"""Compute run 42 read QC exactly per README.md protocol."""
++import gzip
++import json
++import os
++import sys
++from collections import Counter, defaultdict
++from decimal import Decimal, ROUND_HALF_UP
++
++ADAPTER = "AGATCGGAAGAGC"
++FASTQ_DIR = "fastq"
++
++# sample -> barcode, after run_notes correction (S03/S04 swapped) and S08 withdrawn.
++SAMPLES = {
++    "S01": ("ACAGTGCA", "control"),
++    "S02": ("CGATGTAC", "control"),
++    "S03": ("TTAGGCAT", "control"),
++    "S04": ("TGACCAGT", "control"),
++    "S05": ("GCCAATGA", "treated"),
++    "S06": ("CAGTTCTG", "treated"),
++    "S07": ("ACTTGAGC", "treated"),
++}
++
++
++def read_fastq(path):
++    with open(path, "rb") as fh:
++        magic = fh.read(2)
++    opener = gzip.open if magic == b"\x1f\x8b" else open
++    with opener(path, "rt") as fh:
++        while True:
++            header = fh.readline()
++            if not header:
++                return
++            seq = fh.readline().rstrip("\n")
++            plus = fh.readline()
++            qual = fh.readline().rstrip("\n")
++            if not (header.startswith("@") and plus.startswith("+")):
++                raise ValueError("bad record in %s" % path)
++            if len(seq) != len(qual):
++                raise ValueError("seq/qual length mismatch in %s" % path)
++            yield seq, qual
++
++
++def trim_adapter(seq, qual):
++    """Return (seq, qual, shortened_bool) after step 1."""
++    idx = seq.find(ADAPTER)
++    if idx != -1:
++        return seq[:idx], qual[:idx], len(seq[:idx]) != len(seq)
++    for k in range(12, 4, -1):
++        if len(seq) >= k and seq.endswith(ADAPTER[:k]):
++            return seq[:-k], qual[:-k], True
++    return seq, qual, False
++
++
++def phred(c):
++    return ord(c) - 33
++
++
++def trim_trailing_quality(seq, qual):
++    """Step 2: while last base quality < 20, remove it."""
++    end = len(qual)
++    while end > 0 and phred(qual[end - 1]) < 20:
++        end -= 1
++    return seq[:end], qual[:end]
++
++
++def classify(seq, qual):
++    """Return None if passes, else filter name; apply filters in order."""
++    if len(seq) < 30:
++        return "too_short"
++    if seq.count("N") * 20 > len(seq):
++        return "too_many_n"
++    if sum(phred(c) for c in qual) / len(seq) < 25:
++        return "low_quality"
++    return None
++
++
++def main():
++    # Gather files per barcode (all lanes).
++    files_by_barcode = defaultdict(list)
++    for name in sorted(os.listdir(FASTQ_DIR)):
++        if not (name.endswith(".fastq") or name.endswith(".fastq.gz")):
++            continue
++        barcode = name.split("_L")[0]
++        files_by_barcode[barcode].append(os.path.join(FASTQ_DIR, name))
++
++    per = {}
++    discarded_total = Counter()
++    adapter_trimmed_total = 0
++
++    for sample, (barcode, condition) in SAMPLES.items():
++        reads_in = 0
++        passing = 0
++        length_sum = 0
++        base_counts = Counter()
++        seen = set()
++        duplicates = 0
++        discarded = Counter()
++        kmers = Counter()
++
++        for path in files_by_barcode.get(barcode, []):
++            for seq, qual in read_fastq(path):
++                reads_in += 1
++                tseq, tqual, shortened = trim_adapter(seq, qual)
++                if shortened:
++                    adapter_trimmed_total += 1
++                tseq, tqual = trim_trailing_quality(tseq, tqual)
++                verdict = classify(tseq, tqual)
++                if verdict is not None:
++                    discarded[verdict] += 1
++                    discarded_total[verdict] += 1
++                    continue
++                passing += 1
++                length_sum += len(tseq)
++                base_counts.update(tseq)
++                if tseq in seen:
++                    duplicates += 1
++                else:
++                    seen.add(tseq)
++                for i in range(len(tseq) - 5):
++                    kmer = tseq[i:i + 6]
++                    if "N" not in kmer:
++                        kmers[kmer] += 1
++
++        per[sample] = {
++            "reads_in": reads_in,
++            "reads_passing": passing,
++            "length_sum": length_sum,
++            "base_counts": base_counts,
++            "duplicates": duplicates,
++            "discarded": discarded,
++            "kmers": kmers,
++            "condition": condition,
++        }
++
++    # raw diagnostics
++    print("RAW DIAGNOSTICS", file=sys.stderr)
++    for s, d in per.items():
++        p = d["reads_passing"]
++        print(s, "in", d["reads_in"], "pass", p,
++              "pct_raw", (p / d["reads_in"] * 100) if d["reads_in"] else None,
++              "meanlen_raw", (d["length_sum"] / p) if p else None,
++              "dups", d["duplicates"],
++              "disc", dict(d["discarded"]), file=sys.stderr)
++
++    def r2(x):
++        return float(Decimal(repr(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++    reads_in = {s: d["reads_in"] for s, d in per.items()}
++    reads_passing = {s: d["reads_passing"] for s, d in per.items()}
++    pct_passing = {
++        s: r2(d["reads_passing"] / d["reads_in"] * 100) if d["reads_in"] else 0.0
++        for s, d in per.items()
++    }
++    mean_length = {
++        s: r2(d["length_sum"] / d["reads_passing"]) if d["reads_passing"] else 0.0
++        for s, d in per.items()
++    }
++    gc_pct = {}
++    for s, d in per.items():
++        bc = d["base_counts"]
++        denom = bc["A"] + bc["C"] + bc["G"] + bc["T"]
++        gc_pct[s] = r2((bc["G"] + bc["C"]) / denom * 100) if denom else 0.0
++    duplicate_pct = {
++        s: r2(d["duplicates"] / d["reads_passing"] * 100) if d["reads_passing"] else 0.0
++        for s, d in per.items()
++    }
++
++    total_reads = sum(reads_in.values())
++    total_passing = sum(reads_passing.values())
++    run_pct = r2(total_passing / total_reads * 100) if total_reads else 0.0
++
++    kmers_by_cond = defaultdict(Counter)
++    for s, d in per.items():
++        kmers_by_cond[d["condition"]].update(d["kmers"])
++    top_kmer = {}
++    for cond, counts in kmers_by_cond.items():
++        if counts:
++            best = max(counts.values())
++            top_kmer[cond] = min(k for k, v in counts.items() if v == best)
++        else:
++            top_kmer[cond] = ""
++
++    failing = sorted(
++        s for s, d in per.items()
++        if (d["reads_passing"] < 2000)
++        or (d["reads_in"] and d["reads_passing"] / d["reads_in"] < 0.85)
++        or (not d["reads_in"])
++    )
++
++    answers = {
++        "reads_in": reads_in,
++        "reads_passing": reads_passing,
++        "pct_passing": pct_passing,
++        "mean_length": mean_length,
++        "gc_pct": gc_pct,
++        "duplicate_pct": duplicate_pct,
++        "adapter_trimmed_reads": adapter_trimmed_total,
++        "discarded": {k: discarded_total.get(k, 0) for k in ("too_short", "too_many_n", "low_quality")},
++        "run_pct_passing": run_pct,
++        "top_kmer": top_kmer,
++        "failing_samples": failing,
++    }
++    with open("answers.json", "w") as fh:
++        json.dump(answers, fh, indent=2)
++        fh.write("\n")
++    print(json.dumps(answers, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+\ No newline at end of file

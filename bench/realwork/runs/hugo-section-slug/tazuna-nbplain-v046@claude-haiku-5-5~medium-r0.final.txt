@@ -1,0 +1,22 @@
+Slugs now work on section, taxonomy and term pages. The issue's example produces the expected paths, including `/es/ayuda/como-frobear/`.
+
+**What changed**
+
+- `resources/page/page_paths.go`: a new `SlugSectionPath` field on `TargetPathDescriptor`. When set, `CreateTargetPaths` swaps the section prefix of the section dir or page container dir for it. `Paginate` copies the descriptor, so pagers inherit it.
+- `hugolib/page__paths.go`: `slugSectionPath` walks from the current section up through `Parent()`. Each level keeps its real directory name unless it has a slug, so an unslugged intermediate directory keeps its name.
+- `hugolib/section_slug_test.go` (new): two end-to-end tests. One covers the issue's multilingual example. The other covers a nested section with a slug, an unslugged intermediate directory, a taxonomy page slug, and a term page slug.
+- `docs/content/en/content-management/front-matter.md`: the `slug` entry said it doesn't apply to sections, taxonomies or terms. I updated it.
+
+**Test results**
+
+- `go test ./resources/page/...` passes.
+- `go test ./hugolib/...` passes except four tests: `TestModulePrivateRepo` and three `TestGitInfoFrom...` tests. They fail because the sandbox blocks github.com (403 on `git ls-remote`), so they are not caused by this change. I did not run them on the untouched base to confirm.
+- gofmt and `go vet` are clean on the two packages.
+- `./check.sh` got as far as gofmt (OK) and then stopped, because `staticcheck@latest` can't be installed with `GOPROXY=off`. The lint step did not run.
+
+**Choices I made**
+
+- The slug applies to the section's directory name, so it also reaches descendant pages. This follows the issue's "equivalent to changing the directory name" wording.
+- Slugs are used raw, the same way page slugs already are.
+- The home page is ignored. A `slug` on `_index.md` at the root has no effect.
+- Nothing is committed. The changes are in the working tree.

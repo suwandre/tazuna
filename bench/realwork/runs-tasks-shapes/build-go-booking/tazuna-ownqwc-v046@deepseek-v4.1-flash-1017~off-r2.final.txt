@@ -1,0 +1,25 @@
+Done. The booking service is implemented, tested and passing with `-race`.
+
+## What changed
+
+**`booking/types.go`** — `Room`, `Booking`, `Interval`, `Availability` (JSON tags match the spec exactly; times serialise as UTC with `Z`), plus the overlap predicate and `freeIntervals`, which merges/clips bookings into window gaps.
+
+**`booking/store.go`** — in-memory state guarded by one mutex (so the overlap check and the insert are atomic) and persisted to `dataDir/state.json`. Writes go through a temp file + fsync + rename, so a crash never leaves a half-written file; failed saves roll back the in-memory change and answer 500. Ids are separate counters starting at 1, stored explicitly, so they are never reused after a delete and survive a reload (`nextRoom == max(stored counter, maxID+1)`).
+
+**`booking/handler.go`** — `NewHandler(dataDir string) (http.Handler, error)`:
+- All seven endpoints, with routing that distinguishes unknown paths (404) from known paths with a wrong method (405), and non-numeric / non-positive ids as 404.
+- Every response, including 204 and errors, carries `Content-Type: application/json`; errors are `{"error": "..."}`.
+- Rooms: name trimmed, 1–60 characters (counted in runes, not bytes), capacity 1–500, case-insensitive trimmed uniqueness → 409.
+- Bookings checked in spec order: 404 room → 400 body (bad JSON, trailing data after the JSON value, blank title, missing/bad RFC 3339 times, not on a UTC quarter hour, `end <= start`, over 8h, `guests < 1`) → 422 capacity → 409 half-open overlap. Offsets are normalised to UTC.
+- `?date=` filtering and availability use half-open day overlap, so overnight bookings show on both days; availability is 08:00–18:00 UTC minus bookings, with `date` required.
+- Room/bookings lists are always arrays (`[]`, never `null`), sorted by id / start.
+
+**`cmd/rooms/main.go`** — serves on `:8080` with `./data` (overridable via `ROOMS_ADDR` / `ROOMS_DATA_DIR`).
+
+## Verification
+
+- `go vet` and `gofmt` clean; `go test -race -count=1 ./...` passes, ~89% statement coverage.
+- Tests cover each endpoint's success path and error cases (every 400/404/405/409/422 rule), UTC normalisation, half-open adjacency, availability merging/clipping, persistence across handlers (ids, uniqueness, overlaps), and concurrency: 40 simultaneous identical bookings yield exactly one 201, and two handlers on one folder never both book the same slot.
+- Smoke-tested the built binary with curl: 201/204/400/405 statuses, `Z` timestamps, and `state.json` on disk after shutdown.
+
+One note: the spec doesn't define a title length limit. I chose to trim titles and not enforce a maximum, since that matches the spec exactly; `title` is stored trimmed.

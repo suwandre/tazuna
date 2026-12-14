@@ -1,0 +1,36 @@
+I've built the booking service from SPEC.md. `go vet` is clean and all tests pass, including with the race detector.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir)`, the routing, validation and all endpoints.
+- `booking/store.go`: the room and booking types, and saving/loading the data.
+- `cmd/rooms/main.go`: serves the API on `:8080` with `./data` as the data folder.
+- `booking/handler_test.go`: the tests.
+- `.gitignore`: ignores `/data/`.
+
+Nothing is committed yet.
+
+**How it behaves**
+- **Routing:** it uses its own small router rather than Go's built-in one, so 404 and 405 replies are also JSON (`Content-Type: application/json`, `{"error": ...}`). Paths with empty segments, like `/rooms/`, and ids that aren't positive numbers answer 404. 405 replies include an `Allow` header.
+- **Bookings:** checks run in the spec's order (404, 400, 422, 409). Times are converted to UTC before the quarter-hour check, so an offset like `+05:30` works when the UTC time lands on a quarter hour. A booking of exactly 8 hours is allowed. Room names count Unicode characters toward the 60 limit, not bytes.
+- **Concurrency:** one lock covers the overlap check and the save, so two simultaneous requests can never book overlapping times.
+- **Saving:** every change is written to `dataDir/state.json` via a temporary file that then replaces the old one, so a crash can't leave a half-written file. A change only takes effect once it's on disk. If saving fails, the request gets a 500 and nothing changes. On load, the id counters are never set lower than the highest stored id, so ids are not reused.
+- **Availability:** the free intervals between 08:00 and 18:00 UTC, merged and in time order. Bookings that run over midnight count for both days.
+
+**Choices the spec left open**
+- Booking titles are stored trimmed, the same way room names are.
+- A request body that isn't a JSON object (`null`, an array, trailing data), or has a wrong type such as `"capacity": "8"`, is a 400.
+- Bodies over 1 MB are rejected.
+- An empty `?date=` is a 400.
+- When the room doesn't exist and the date is also invalid, the 404 comes first.
+
+**Tests** cover:
+- room rules and the duplicate-name 409
+- routing 404s and 405s, plus the content type and error format of every response
+- each booking 400 case and the order of the checks
+- converting offsets to UTC
+- the half-open boundary (10:00 to 10:00 is not an overlap)
+- date filtering for bookings over midnight
+- the exact availability output
+- delete, and ids never being reused
+- reloading from the same folder (rooms, bookings and both counters)
+- 50 concurrent overlapping booking requests, of which exactly one succeeds

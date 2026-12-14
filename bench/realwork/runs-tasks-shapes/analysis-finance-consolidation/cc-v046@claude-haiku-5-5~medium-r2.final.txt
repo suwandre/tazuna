@@ -1,0 +1,25 @@
+I've written the FY2025 answers to `answers.json` in the repo root, in the memo's format.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+The operating income figure ties: revenue − COGS − total opex = 32,277,713.15 − 9,442,096.89 − 14,527,830.92 = 8,307,785.34.
+
+Choices I made where the memo left room:
+- **Duplicates:** the DE01 export repeats 72 lines. I counted each entry id once, as the memo says. Dropping the repeats first also means each reversal targets exactly one entry.
+- **Reversal count:** 840 is 420 reversing entries plus the 420 entries they cancel, since rule 2 leaves out both sides.
+- **Intercompany:** applied after reversals, so the eliminated figure excludes any intercompany entries that were themselves reversed.
+- **Top customers:** ranked by net revenue (revenue minus contra revenue) per external counterparty, FY2025 by entry date.
+- **Quarters:** Q3 and Q4 use entry dates, not the 2025 year filter, and use the same rules as FY2025.
+- **BANK counterparty:** the 1,071 "BANK" rows are all on `other` accounts, so they fall outside every figure.
+
+I checked the source data before computing: all account codes are in the chart, every month has an FX rate, all reversal targets exist in the same file, and the DE01 amounts parse cleanly. I kept the working scripts in `/tmp/fin_analysis/`, outside the data folder. I haven't committed anything.

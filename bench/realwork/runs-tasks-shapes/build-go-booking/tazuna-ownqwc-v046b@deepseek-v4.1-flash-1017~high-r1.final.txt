@@ -1,0 +1,19 @@
+Done. The work is complete and already verified (build + `go test -race ./...` passing), and the final diff review matches the spec.
+
+## What changed
+
+**`booking/handler.go`** — the HTTP layer:
+- `NewHandler(dataDir string) (http.Handler, error)`; manual routing so unknown paths return 404 and known paths with a wrong method return 405 (with `Allow`).
+- All endpoints: `POST/GET /rooms`, `GET /rooms/{id}`, `POST/GET /rooms/{id}/bookings`, `DELETE /bookings/{id}`, `GET /rooms/{id}/availability`.
+- Validation in spec order: room-name trimming/60-rune limit/capacity 1–500 and case-insensitive duplicate → 409; for bookings room-exists (404) before body validity (400: JSON, title, RFC 3339, UTC quarter-hour, ordering, ≤8 h, guests ≥1), then capacity (422), then half-open overlap (409).
+- Strict `YYYY-MM-DD` dates, UTC `Z` rendering, midnight-spanning bookings counted on both days, availability as `[08:00,18:00)` minus merged bookings, `[]` for empty lists, JSON errors with `Content-Type: application/json`, 204 with no body.
+
+**`booking/state.go`** — state + persistence:
+- Mutex-guarded rooms/bookings and independent id counters starting at 1, never reused; overlap check and append happen under the same lock, so concurrent bookings cannot overlap.
+- Full state written after every change via temp file + `chmod`/`fsync`/atomic rename under `dataDir`; `load` restores rooms, bookings, counters, re-derives counters defensively, and mutating operations roll back on save failure.
+
+**`booking/handler_test.go`** — endpoint, validation, ordering, 404/405, UTC normalization, persistence across handlers, id reuse, availability merging/clipping, empty-array shapes, and concurrency tests (overlapping booking attempts, duplicate room names, partial overlaps), with `-race` passing.
+
+**`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data` (flags for both).
+
+Verification: `gofmt`, `go vet ./...`, `go build ./...`, and `go test ./... -race -count=1` all pass.

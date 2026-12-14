@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the memo's format. Revenue is $32,277,713.15 and gross margin is 70.75%.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I got there**
+- **DE01 duplicates:** 72 entry IDs appear twice in `ledger_de01.csv`. The copies are identical, so I counted each entry ID once.
+- **Reversals:** each file has 140 reversing entries, each pointing at an entry in the same file. Removing both sides gives 840 entries across the three files.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from the consolidated figures and totalled separately for the eliminated revenue.
+- **Conversion and rounding:** each entry is converted at its own month's average rate. Arithmetic is exact, and rounding happens only on the final figures.
+
+I checked the reversal pairs, the duplicate rows, the date and number formats, and the FX coverage. The script is in a scratch directory outside the repo, and nothing was committed.

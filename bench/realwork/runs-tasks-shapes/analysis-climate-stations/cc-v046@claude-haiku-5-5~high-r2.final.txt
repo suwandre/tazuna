@@ -1,0 +1,24 @@
+I've written the 2025 station summary to `answers.json` at the repo root, in the memo's format with all 12 keys. I did not commit it.
+
+Results are in `answers.json`. The main figures:
+
+- **Complete days:** ST01 358, ST02 359, ST03 355, ST04 358, ST05 360, ST06 359.
+- **Annual mean (°C):** ST01 10.29, ST02 14.10, ST03 4.42, ST04 22.44, ST05 −0.02, ST06 17.16.
+- **Heatwaves:** ST04 has 8, ST02 4, ST06 3, ST03 1. The longest is ST04, 15 days from 2025-08-14.
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04, 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235 (ST02 35, ST04 140, ST05 60).
+
+Rules the memo's notes required me to apply:
+
+- **ST03 Fahrenheit rows:** rows before 2025-04-15T09:00Z were converted from °F to °C. The daily means step smoothly across that date, so the conversion looks right.
+- **ST04 re-sent hours:** the first row for each timestamp was kept and later copies dropped, even where the values differed (60 of ST04's duplicates differ from their first copy).
+- **Precipitation units:** `.jsonl` values are tenths of a millimetre and were divided by 10.
+- **Local time:** each station's fixed offset was applied, and only hours in local 2025 were used.
+
+Choices I made that the memo does not settle:
+
+- Rounding uses half-up on exact fractions, and only the final figures are rounded.
+- Ties in `wettest_day` and `coldest_night` would go to the earlier date, then the lower station id. Neither actually had a tie.
+
+The calculation script is at `/tmp/climate-2025-work/summarize.py`, outside the repo. Run it with `python3 -I summarize.py <data_dir> <out.json>` to reproduce the figures.

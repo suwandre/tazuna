@@ -1,0 +1,275 @@
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..5ed2e63 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -579,7 +579,7 @@ paren_expr      : LEFT_PAREN expr RIGHT_PAREN
+ 
+ positive_duration_expr : duration_expr
+                         {
+-                            if numLit, ok := $1.(*NumberLiteral); ok {
++                            if numLit := unwrapNumberLiteral($1.(Expr)); numLit != nil {
+                                 if numLit.Val <= 0 {
+                                     yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+                                     $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+@@ -1397,12 +1397,7 @@ duration_expr   : number_duration_literal
+ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                         {
+                             yylex.(*parser).experimentalDurationExpr($2.(Expr))
+-                            if durationExpr, ok := $2.(*DurationExpr); ok {
+-                                durationExpr.Wrapped = true
+-                                $$ = durationExpr
+-                                break
+-                            }
+-                            $$ = $2
++                            $$ = parenthesiseDurationExpr($2.(Expr))
+                         }
+                 ;
+ 
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..bbf0a70 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -1648,7 +1648,7 @@ yydefault:
+ 	case 85:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[1].node.(*NumberLiteral); ok {
++			if numLit := unwrapNumberLiteral(yyDollar[1].node.(Expr)); numLit != nil {
+ 				if numLit.Val <= 0 {
+ 					yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+ 					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+@@ -2541,12 +2541,7 @@ yydefault:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
+ 			yylex.(*parser).experimentalDurationExpr(yyDollar[2].node.(Expr))
+-			if durationExpr, ok := yyDollar[2].node.(*DurationExpr); ok {
+-				durationExpr.Wrapped = true
+-				yyVAL.node = durationExpr
+-				break
+-			}
+-			yyVAL.node = yyDollar[2].node
++			yyVAL.node = parenthesiseDurationExpr(yyDollar[2].node.(Expr))
+ 		}
+ 	}
+ 	goto yystack /* stack new state and value */
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..1a6aea9 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,10 +1214,66 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
++// parenthesiseDurationExpr marks a duration expression as wrapped in
++// parentheses so that the parentheses survive String(). *DurationExpr has a
++// Wrapped field for this, but *NumberLiteral does not, so a literal is wrapped
++// in a unary *DurationExpr instead.
++func parenthesiseDurationExpr(expr Expr) Expr {
++	switch e := expr.(type) {
++	case *DurationExpr:
++		e.Wrapped = true
++		return e
++	case *NumberLiteral:
++		return &DurationExpr{
++			Op:       ADD,
++			RHS:      e,
++			Wrapped:  true,
++			StartPos: e.PosRange.Start,
++		}
++	default:
++		return expr
++	}
++}
++
++// unwrapNumberLiteral returns the *NumberLiteral that expr consists of, looking
++// through the parentheses added by parenthesiseDurationExpr. It returns nil if
++// expr is not a plain literal.
++func unwrapNumberLiteral(expr Expr) *NumberLiteral {
++	switch e := expr.(type) {
++	case *NumberLiteral:
++		return e
++	case *DurationExpr:
++		if e.Op == ADD && e.LHS == nil && e.Wrapped {
++			if nl, ok := e.RHS.(*NumberLiteral); ok {
++				return nl
++			}
++		}
++	}
++	return nil
++}
++
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+-// (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
++// (parenthesised form), the parentheses are preserved.
+ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) Node {
++	// A parenthesised literal is a wrapper around the literal (see
++	// parenthesiseDurationExpr). Apply the sign to the literal inside the
++	// wrapper, so the parentheses are kept and the checks on the literal still
++	// apply.
++	if w, ok := expr.(*DurationExpr); ok {
++		if nl := unwrapNumberLiteral(w); nl != nil {
++			if op.Typ == SUB {
++				nl.Val *= -1
++			}
++			if durationLiteralOutOfRange(nl.Val) {
++				p.addParseErrf(op.PositionRange(), "duration out of range")
++				return &NumberLiteral{Val: 0}
++			}
++			w.StartPos = op.Pos
++			return w
++		}
++	}
++
+ 	switch e := expr.(type) {
+ 	case *DurationExpr:
+ 		if wrapped {
+@@ -1239,6 +1295,14 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 			p.addParseErrf(op.PositionRange(), "duration out of range")
+ 			return &NumberLiteral{Val: 0}
+ 		}
++		if wrapped {
++			return &DurationExpr{
++				Op:       ADD,
++				RHS:      e,
++				Wrapped:  true,
++				StartPos: op.Pos,
++			}
++		}
+ 		e.PosRange.Start = op.Pos
+ 		return e
+ 	default:
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..27940a1 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,13 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				Wrapped:  true,
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1732,13 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: -5, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				Wrapped:  true,
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -2715,6 +2725,28 @@ var testExpr = []struct {
+ 			},
+ 		},
+ 	},
++	{
++		input: `foo[(0)]`,
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 5, End: 6},
++				Err:           errors.New("duration must be greater than 0"),
++				Query:         `foo[(0)]`,
++			},
++		},
++	},
++	{
++		input: `foo[-(5)]`,
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 6, End: 7},
++				Err:           errors.New("duration must be greater than 0"),
++				Query:         `foo[-(5)]`,
++			},
++		},
++	},
+ 	{
+ 		input: `foo["5m"]`,
+ 		fail:  true,
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..1f75bd0 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -269,6 +269,39 @@ func TestExprString(t *testing.T) {
+ 		{
+ 			in: "foo offset -(step())",
+ 		},
++		{
++			in: "foo offset (5s)",
++		},
++		{
++			in: "foo offset (5)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in:  "foo offset -(5)",
++			out: "foo offset (-5)",
++		},
++		{
++			in: "foo offset (5m)",
++		},
++		{
++			in:  "foo offset -(5m)",
++			out: "foo offset (-5m)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
++		{
++			in: "foo[(5)]",
++		},
++		{
++			in: "foo[(5s + 1s)]",
++		},
++		{
++			in: "foo offset (5s) + 1s",
++		},
+ 		{
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",
+diff --git a/promql/promqltest/testdata/duration_expression.test b/promql/promqltest/testdata/duration_expression.test
+index d135d62..0074f0a 100644
+--- a/promql/promqltest/testdata/duration_expression.test
++++ b/promql/promqltest/testdata/duration_expression.test
+@@ -147,6 +147,20 @@ eval instant at 1000s metric1_total offset -4
+ eval instant at 1000s metric1_total offset (-2 ^ 2)
+   metric1_total{} 100
+ 
++# Parenthesised plain number literals in offsets are seconds.
++eval instant at 1000s metric1_total offset (5)
++  metric1_total{} 99
++
++eval instant at 1000s metric1_total offset +(5)
++  metric1_total{} 99
++
++eval instant at 1000s metric1_total offset -(5)
++  metric1_total{} 100
++
++# Parenthesised plain number literals in ranges are seconds.
++eval instant at 1000s count_over_time(metric1_total[(20)])
++  {} 2
++
+ clear
+ 
+ load 1s

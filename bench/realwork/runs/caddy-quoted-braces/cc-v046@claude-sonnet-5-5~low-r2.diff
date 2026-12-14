@@ -1,0 +1,143 @@
+diff --git a/caddyconfig/caddyfile/dispenser.go b/caddyconfig/caddyfile/dispenser.go
+index 66b9b10..331b000 100644
+--- a/caddyconfig/caddyfile/dispenser.go
++++ b/caddyconfig/caddyfile/dispenser.go
+@@ -90,7 +90,7 @@ func (d *Dispenser) NextArg() bool {
+ 	if !d.nextOnSameLine() {
+ 		return false
+ 	}
+-	if d.Val() == "{" {
++	if d.Val() == "{" && !d.curQuoted() {
+ 		// roll back; a block opening is not an argument
+ 		d.cursor--
+ 		return false
+@@ -169,9 +169,9 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 		if !d.Next() {
+ 			return false // should be EOF error
+ 		}
+-		if d.Val() == "}" && !d.nextOnSameLine() {
++		if d.Val() == "}" && !d.curQuoted() && !d.nextOnSameLine() {
+ 			d.nesting--
+-		} else if d.Val() == "{" && !d.nextOnSameLine() {
++		} else if d.Val() == "{" && !d.curQuoted() && !d.nextOnSameLine() {
+ 			d.nesting++
+ 		}
+ 		return d.nesting > initialNestingLevel
+@@ -179,18 +179,24 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 	if !d.nextOnSameLine() { // block must open on same line
+ 		return false
+ 	}
+-	if d.Val() != "{" {
++	if d.Val() != "{" || d.curQuoted() {
+ 		d.cursor-- // roll back if not opening brace
+ 		return false
+ 	}
+ 	d.Next() // consume open curly brace
+-	if d.Val() == "}" {
++	if d.Val() == "}" && !d.curQuoted() {
+ 		return false // open and then closed right away
+ 	}
+ 	d.nesting++
+ 	return true
+ }
+ 
++// curQuoted reports whether the current token was quoted,
++// in which case it is never block syntax.
++func (d *Dispenser) curQuoted() bool {
++	return d.cursor >= 0 && d.cursor < len(d.tokens) && d.tokens[d.cursor].wasQuoted != 0
++}
++
+ // Nesting returns the current nesting level. Necessary
+ // if using NextBlock()
+ func (d *Dispenser) Nesting() int {
+diff --git a/caddyconfig/caddyfile/parse.go b/caddyconfig/caddyfile/parse.go
+index 38d3b9b..a654ace 100644
+--- a/caddyconfig/caddyfile/parse.go
++++ b/caddyconfig/caddyfile/parse.go
+@@ -229,7 +229,7 @@ func (p *parser) addresses() error {
+ 		}
+ 
+ 		// Open brace definitely indicates end of addresses
+-		if value == "{" {
++		if value == "{" && token.wasQuoted == 0 {
+ 			if expectingAnother {
+ 				return p.Errf("Expected another address but had '%s' - check for extra comma", value)
+ 			}
+@@ -320,7 +320,7 @@ func (p *parser) blockContents() error {
+ func (p *parser) directives() error {
+ 	for p.Next() {
+ 		// end of server block
+-		if p.Val() == "}" {
++		if p.Val() == "}" && p.Token().wasQuoted == 0 {
+ 			// p.nesting has already been decremented
+ 			break
+ 		}
+@@ -518,7 +518,11 @@ func (p *parser) doImport(nesting int) error {
+ 			}
+ 		}
+ 
+-		switch token.Text {
++		text := token.Text
++		if token.wasQuoted != 0 {
++			text = "" // quoted braces are plain text
++		}
++		switch text {
+ 		case "{":
+ 			nesting++
+ 			if index == 1 && maybeSnippetId && nesting == 1 {
+@@ -641,7 +645,9 @@ func (p *parser) directive() error {
+ 	segment = append(segment, p.Token())
+ 
+ 	for p.Next() {
+-		if p.Val() == "{" {
++		if p.Token().wasQuoted != 0 {
++			// quoted braces are plain text, not block syntax
++		} else if p.Val() == "{" {
+ 			p.nesting++
+ 			if !p.isNextOnNewLine() && p.Token().wasQuoted == 0 {
+ 				return p.Err("Unexpected next token after '{' on same line")
+@@ -750,7 +756,8 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 		tokens = append(tokens, p.Token())
+ 	}
+ 	for p.Next() {
+-		if p.Val() == "}" {
++		quoted := p.Token().wasQuoted != 0
++		if p.Val() == "}" && !quoted {
+ 			nesting--
+ 			if nesting == 0 {
+ 				if retainCurlies {
+@@ -759,7 +766,7 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 				break
+ 			}
+ 		}
+-		if p.Val() == "{" {
++		if p.Val() == "{" && !quoted {
+ 			nesting++
+ 		}
+ 		tokens = append(tokens, p.tokens[p.cursor])
+diff --git a/caddyconfig/caddyfile/parse_test.go b/caddyconfig/caddyfile/parse_test.go
+index 9403f7a..3719318 100644
+--- a/caddyconfig/caddyfile/parse_test.go
++++ b/caddyconfig/caddyfile/parse_test.go
+@@ -1034,3 +1034,21 @@ func TestImportedSnippetDefinitionRetainsBlockPlaceholder(t *testing.T) {
+ func testParser(input string) parser {
+ 	return parser{Dispenser: NewTestDispenser(input)}
+ }
++
++func TestQuotedBracesDoNotAffectBlocks(t *testing.T) {
++	for i, input := range []string{
++		":8080 {\n\trespond \"{\"\n}",
++		":8080 {\n\trespond \"}\"\n}",
++		":8080 {\n\trespond `{`\n\theader {\n\t\tFoo \"}\"\n\t}\n}",
++		"(snip) {\n\trespond \"{\"\n}\n:8080 {\n\timport snip\n}",
++	} {
++		blocks, err := Parse("Caddyfile", []byte(input))
++		if err != nil {
++			t.Errorf("Test %d: unexpected error: %v", i, err)
++			continue
++		}
++		if len(blocks) == 0 {
++			t.Errorf("Test %d: expected server blocks", i)
++		}
++	}
++}

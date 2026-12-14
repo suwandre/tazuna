@@ -1,0 +1,19 @@
+Fixed. With two or more `import` blocks for the same `for_each` resource, every block is now honored; before, only the first one declared was kept.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored results in a map keyed by `ConfigResource`, which has no instance key. The second `import` block for `terraform_data.t` was treated as a duplicate and discarded silently. That's why the first-declared block survived regardless of key, as the report described.
+
+**Change:**
+- `FindImportStatements` now returns a slice of every import block. The parent-overrides-child rule is kept: a child-module block is skipped only when a parent block already targets the same config resource. Duplicate blocks in the same module are kept, since they now represent different instances.
+- `findImportTargets` in `internal/terraform/context_plan.go` iterates the slice.
+
+**Verification:**
+- The reproduction from the report now gives `Plan: 2 to import, 0 to add, 2 to change, 0 to destroy`, matching 1.15.9. Before the fix it gave `1 to import, 1 to add`.
+- Added `TestContext2Plan_importMultipleInstancesOfForEachResource` in `internal/terraform/context_plan_import_test.go`. It imports three instances of a `for_each` resource and checks each import ID. It fails without the fix (two instances planned as `Create`) and passes with it.
+- `go test` passes for `./internal/refactoring/`, `./internal/terraform/` and `./internal/command/ -run Import`. `gofmt` and `go vet` are clean.
+
+**Not done:**
+- Nothing is committed.
+- The reproduction's `count` and multi-module cases are untested. The report also didn't cover them.
+- `node_resource_plan.go:354` still passes `n.importTargets[0].Config` to every instance. It only feeds config generation (`-generate-config-out`), so it can produce the wrong generated block when several import blocks target one resource. I left it alone because it's outside this bug; it's worth a follow-up.
+
+**Housekeeping:** Before I found the `/tmp/repro` directory already existed, my first reproduction attempt wrote `main.tf` into it, overwriting any file of that name there. I didn't check what was there before. The `/tmp/tfbin` path also already existed, so my first build didn't go there. The reproduction itself ran in a fresh `mktemp` directory.

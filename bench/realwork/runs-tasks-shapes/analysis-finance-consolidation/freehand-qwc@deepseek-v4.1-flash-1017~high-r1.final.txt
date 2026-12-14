@@ -1,0 +1,13 @@
+Completed the FY2025 consolidation and wrote the results to `/private/var/folders/9c/yftw74s95b1gm6rfjtjql9_40000gn/T/rw-analysis-finance-consolidation-freehand-qwc@deepseek-v4.1-flash-1017~high-jon7ddwv/answers.json`.
+
+Key results:
+- Revenue: **$32,277,713.15**
+- COGS: **$9,442,096.89**
+- Gross margin: **70.75%**
+- Operating income: **$8,307,785.34**
+- Intercompany revenue eliminated: **$1,744,148.40**
+- Reversal entries excluded: **840**
+- Top customers: **C-5283, C-6732, C-1478**
+- Q4 vs Q3 revenue growth: **5.76%**
+
+The reproducible calculation script is `calc.py`.

@@ -116,11 +116,34 @@ def selftest():
 AGENTS = ["claude -p", "tazuna --run", "omp -p", "pi -p", "hermes -z", "omo -p", "empryo --headless"]
 
 
+def bench_pids():
+    """The bench's own agent processes: every descendant of a runner (`run.py --harness`), and agents left orphaned (parent
+    pid 1) that match AGENTS. Not by name alone: an interactive claude session (the user's, or the one driving the bench)
+    runs as `claude -p --input-format stream-json` exactly like tazuna's bench claude, and a name match would end it
+    (2026-12-12)."""
+    rows = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
+    procs = {}
+    for r in rows:
+        f = r.split(None, 2)
+        if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
+            procs[int(f[0])] = (int(f[1]), f[2])
+    runners = [pid for pid, (_, c) in procs.items() if "run.py --harness" in c and "grep" not in c]
+    kids, todo = set(), list(runners)
+    while todo:
+        p = todo.pop()
+        for pid, (pp, _) in procs.items():
+            if pp == p and pid not in kids:
+                kids.add(pid)
+                todo.append(pid)
+    orphans = {pid for pid, (pp, c) in procs.items() if pp == 1 and any(a in c for a in AGENTS)}
+    return sorted(kids | orphans)
+
+
 def kill_runs():
-    pids = sorted({p for pat in AGENTS for p in subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True).stdout.split()})
+    pids = bench_pids()
     for p in pids:
         try:
-            os.kill(int(p), signal.SIGTERM)
+            os.kill(p, signal.SIGTERM)
         except ProcessLookupError:
             pass
     return len(pids)

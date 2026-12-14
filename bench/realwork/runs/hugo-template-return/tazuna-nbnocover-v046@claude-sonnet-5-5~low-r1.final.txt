@@ -1,0 +1,15 @@
+`return` now works anywhere in a template, not just as the last command in a partial. The new test passes. Across `./tpl/...` and `./hugolib/...`, `TestVimeoShortcode` and four hugolib tests still fail. I didn't investigate the hugolib four, which look network- or git-related (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests). `TestVimeoShortcode` also fails with my changes stashed. I did not run `./check.sh`.
+
+**How it works**
+- `return` is now `Namespace.Return(args ...any)` in `tpl/partials/partials.go`. It returns a `*tpl.ReturnError` carrying an optional value.
+- `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` hands that error back as-is instead of wrapping it with file context.
+- `ExecuteWithContext`, used for pages, shortcodes and the like, treats it as a normal early stop. Output written so far is kept.
+- `partial` takes the returned value as its result. A bare `{{ return }}` gives nil. With no `return`, the rendered output is the result as before.
+- I removed the old rewrite machinery from `templatetransform.go`: the return wrapper template, `collectReturnNode` and `ParseInfo.HasReturn`. Partials also no longer swap `.` and `$` for a wrapper context.
+
+**Breaking change:** `return` is now an ordinary function call, so its argument must be parenthesised. `{{ return add . 42 }}` no longer works; write `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` accordingly.
+
+**Tests**
+- I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers an early return inside `if` and `range`, a return with no value, and `return` in a page template.
+- I changed the expected message in `TestPartialReturnPanicIssue13600`. The old `wrong number of args for string` error can't occur now, because `delimit` fails first.
+- I made no changes to the Go `texttemplate` fork.

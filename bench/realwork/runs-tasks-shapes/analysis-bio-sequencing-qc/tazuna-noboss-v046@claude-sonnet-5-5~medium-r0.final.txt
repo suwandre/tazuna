@@ -1,0 +1,13 @@
+`answers.json` is written for the seven analysis samples, with S08 left out as the run notes require. Only S03 fails the acceptance threshold. I haven't checked any figures against an independent calculation.
+
+- **S03:** 70.44% of its reads pass, below the 85% cutoff. S03 also has the lowest duplicate rate, 1.75%.
+- **Barcodes:** I applied the run notes' correction, so S03's reads come from the TTAGGCAT files and S04's from TGACCAGT.
+- **S05:** its reads from lanes 1 and 2 are combined.
+- **Run total:** 87.88% of reads pass across the seven samples.
+- **Discarded:** 1,862 reads were too short, 298 had too many Ns, and 634 were low quality.
+- **Adapter:** step 1 shortened 3,899 reads.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The sample read counts plus S08's implied 2,900 add up to the 25,950 records in `fastq/`, so no records were lost in reading.
+
+The script is `qc_scripts/qc.py` in the project folder. Rerun it with `python3 -I qc_scripts/qc.py fastq` from the project root.

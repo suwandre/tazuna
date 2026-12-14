@@ -1,0 +1,35 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. All `./promql/...` tests and lint pass.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The `+` in `+(5)` is still dropped. That matches how the existing `+(5*2)` already prints as `(5 * 2)`.
+
+**Approach.** I didn't add a `Wrapped` field to `*NumberLiteral`, because an offset or range made of a plain number is turned into a fixed `time.Duration` and the literal is thrown away. Instead, when a number literal is in parentheses, the parser now wraps it in a `*DurationExpr` that means "plus this number" and has `Wrapped: true`. The printer and the code that evaluates duration expressions already handle this shape, so neither needed changes.
+
+**Changes in `promql/parser/parse.go`:**
+- **`wrapDurationExpr`:** a new helper that does the wrapping. Both places that handle parentheses in duration positions now use it.
+- **`durationLiteralValue`:** a new helper that finds the value of a number even through parentheses and `+`/`-` signs. Without it, three parse-time errors would have been delayed until the query runs:
+  - `foo[(0)]` and `foo[-(5)]`: "duration must be greater than 0".
+  - `5m / (0)`: "division by zero".
+  - `5m % -(0)`: "modulo by zero".
+
+  The grammar in `generated_parser.y` now uses this helper for those checks. I regenerated `generated_parser.y.go` with goyacc v0.6.0; regenerating the original grammar first gave an identical file.
+
+**Behaviour changes to be aware of:**
+- **Different tree for these inputs.** `foo offset (5m)` and `foo[(5s)]` now set `OriginalOffsetExpr` / `RangeExpr`, which the engine works out when the query runs. Before, the parser set `OriginalOffset` / `Range` directly. This matches how `(5m + 1m)` already behaves, and parenthesised durations only parse with `ExperimentalDurationExpr` turned on. But any code that reads the parsed tree without running the engine will now see an expression instead of a fixed value. Two existing tests in `parse_test.go` (`foo offset +(5)` and `foo offset -(5)`) expected the old tree, so I updated them.
+- **Nested parentheses collapse.** `((5m))` prints as `(5m)`. Multi-term expressions already behave this way, because `Wrapped` is a true/false flag.
+
+**Tests added:**
+- **`printer_test.go`:** round-trip cases from the issue, plus `foo[(5s) + 1s]` and `foo[(5m):(1m)] offset -(1m)`. These fail on the original code and pass with the fix.
+- **`parse_test.go`:** error cases for `foo[(0)]`, `foo[-(5)]`, `foo offset (4d/(0))` and `foo offset (4d%-(0))`, to keep those errors at parse time.
+- **`duration_expression.test`:** checks that `offset (4)`, `offset -(4)` and `[(10s)]` return the same results as their unwrapped forms.
+
+The error and evaluation tests pass on the original code too; they're there to show that behaviour didn't change.
+
+I haven't committed anything. If this goes up as a PR, the release note could be `[BUGFIX] PromQL: Preserve parentheses around a plain number or duration literal in duration expressions when printing queries.`

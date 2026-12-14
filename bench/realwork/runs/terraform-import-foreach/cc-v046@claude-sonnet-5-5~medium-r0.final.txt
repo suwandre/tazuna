@@ -1,0 +1,15 @@
+Fixed: all `import` blocks targeting a `for_each` resource are now honored. Your reproduction should plan as `2 to import, 0 to add`, though I tested it with a `test_object` provider in the context tests, not your exact `terraform_data` config.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored statements in a map keyed by the config resource (`terraform_data.t`, with no instance key). Every later block for the same resource was dropped as a "duplicate". Only the first block per resource survived, which matches the first-declared-wins behavior you saw. The check meant to let a parent module's import override a child's was always true, so it also dropped same-module blocks.
+
+**Fix:** it now returns a slice of statements. A statement is skipped only when an earlier one for the same resource came from a different, parent module. Multiple blocks in the same module are all kept. The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated for the new return type.
+
+**Tests added:**
+- `TestContext2Plan_importMultipleBlocksForEachResource` plans two separate import blocks against a `for_each` resource and checks both are imported with the right IDs and no-op actions.
+- `TestFindImportStatements` plus a fixture under `internal/refactoring/testdata/import-statements/` covers same-module blocks all being kept and a parent block overriding a child's.
+
+`go test` passes for `internal/refactoring` and `internal/terraform`, and for the Import and Plan tests in `internal/command`. A full run of `internal/command` hit a provider-install checksum failure (`hashicorp/test` v1.2.3 doesn't match the lock file) that looks environmental. I didn't confirm that, because my comparison run on the original code was interrupted.
+
+One thing I left alone: `node_resource_plan.go:354` passes `n.importTargets[0].Config` as the import config for every instance. It is only used for config generation, which doesn't apply to `for_each`, so I didn't change it.
+
+I didn't commit anything or add a changelog entry under `.changes/`.

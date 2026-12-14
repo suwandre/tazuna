@@ -1,0 +1,3 @@
+That Monitor expired with no events, and nothing is still running. The integration run had already finished and I'd reported its results, so I didn't re-arm it.
+
+The state is unchanged from my last summary. The `--once` changes are uncommitted on `master`. The only failures in the touched packages are the four that also fail on clean HEAD: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute`, and `TestRunTags`.

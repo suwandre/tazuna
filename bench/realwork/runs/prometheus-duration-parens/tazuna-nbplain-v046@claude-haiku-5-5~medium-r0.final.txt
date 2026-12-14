@@ -1,0 +1,29 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. The fix is uncommitted in the working tree; I haven't created a commit or PR.
+
+**Cause:** `paren_duration_expr` and the parenthesised unary-op rule unwrapped a `*NumberLiteral` and dropped the paren marker. Only `*DurationExpr` has a `Wrapped` flag to carry it.
+
+**Fix:**
+- `promql/parser/parse.go`: new `wrapDurationExpr` helper. A `*DurationExpr` gets `Wrapped = true`. A `*NumberLiteral` becomes a unary `*DurationExpr` (`ADD`, `Wrapped`) around the same literal. `applyUnaryOpToDurationExpr` calls it when the operand was parenthesised.
+- `promql/parser/generated_parser.y` and the regenerated `generated_parser.y.go`: the paren action calls the helper. I regenerated with the repo's goyacc, and the only generated diff is that action.
+
+**Behaviour change:** A parenthesised literal in an offset is now stored in `OriginalOffsetExpr` rather than folded into `OriginalOffset`. The engine's durations visitor still computes the same offset, so evaluation is unchanged. Printing is now faithful:
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+A bare `5` prints as `5`, not `5s`, because the literal's unit flag is kept. The `+` sign is dropped, as with the existing `foo offset +(5*2)` case.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for the table above, plus `foo[(5) + 1s]`. These failed before the fix.
+- `parse_test.go`: the existing `foo offset +(5)` and `-(5)` expectations were pinned to the old folded AST, so I updated them to expect `OriginalOffsetExpr`.
+- `durations_test.go`: a unit case for a wrapped literal evaluating to 5s.
+- A temporary end-to-end check (parse, then the durations visitor) confirmed `foo offset -(5)` gives `-5s` and `foo[(5) + 1s]` gives 6s. I deleted that scratch file.
+
+`go test ./promql/parser/ ./promql/` passes. `golangci-lint` reports nothing in the changed files; its gofumpt findings are in four untouched files that were already flagged. `go vet ./promql/` has three pre-existing `Seek` signature warnings, also present on the base commit.
+
+**Not done:** I didn't run the benchmark or `make lint` target, since nothing here is a performance change. The AGENTS.md PR conventions still apply when you open the PR: `git commit -s`, a `release-notes` block (`[BUGFIX]`), and `Fixes #<issue>`. I can commit and draft the PR if you want.

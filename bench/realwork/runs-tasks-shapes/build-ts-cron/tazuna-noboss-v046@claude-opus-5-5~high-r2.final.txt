@@ -1,0 +1,23 @@
+The cron library from SPEC.md is now built under `src/`, and all 25 tests pass with `npm test` (about 0.3 s). Node runs it directly, with no packages.
+
+**Layout:**
+- `src/cron.ts` is the public module: `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` type.
+- `src/parse.ts` turns expressions into the sorted, de-duplicated value arrays and throws a `CronError` with a specific message for each kind of invalid input.
+- `src/calendar.ts` does UTC date arithmetic on whole numbers: real month lengths and Gregorian leap years. It avoids `Date.UTC`, which silently turns years 0–99 into 1900–1999.
+- `src/errors.ts` defines `CronError`.
+
+**How it behaves:**
+- **Finding the next runs:** it jumps straight to the next allowed month, day, hour or minute instead of stepping one minute at a time. 200 runs of `0 0 29 2 *` are effectively instant. Even 1000 runs of "Feb 29 that is a Sunday", which cover about 28,000 years, take milliseconds.
+- **Day-of-month vs day-of-week:** a field counts as unrestricted if its text starts with `*`, as the spec says. So `*/2` is unrestricted, but `1-31` counts as restricted even though it lists every day.
+- **`parse` output:** it returns a plain object with exactly the five fields and fresh arrays on every call, so changing one result can't affect later calls.
+
+**Choices the spec didn't cover:**
+- **`7/n` in the day-of-week field is rejected.** Read literally, `a/n` means `a-6/n`, and a range from 7 to 6 starts after it ends. `5-7` and `1-7/2` work as the spec describes.
+- **`matches` throws a `RangeError` for an invalid `Date`,** the same as `nextRuns`.
+- **Results past the largest date JavaScript can represent** (year 275760) throw a `RangeError` rather than returning an invalid `Date`.
+- **Non-string expressions throw a `CronError`.**
+- **When both the expression and the arguments are bad,** the expression error is thrown first.
+
+**Tests** (`test/cron.test.ts`) cover every example in the spec, each listed error case and many more, macros, names, whitespace, leap years (2100 is not one, 2000 is), years before 100 and before 1970, and argument checks. One test generates 300 random expressions and compares `nextRuns` against a separate slow scanner that checks each minute in turn; the two agree on every one. The README example runs as expected.
+
+I also added a `test` script to `package.json`. Nothing is committed.

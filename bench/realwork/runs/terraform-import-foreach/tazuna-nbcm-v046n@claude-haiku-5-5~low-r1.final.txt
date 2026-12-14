@@ -1,0 +1,17 @@
+Fixed: every `import` block for a `for_each` (or `count`) resource is now honored, not just the first one.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the config resource address, which has no instance key. When a second block targeted another instance of the same resource, the existing entry was kept and the new one dropped without any diagnostic. That is why the first-declared block won and the rest were planned as creates.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a `[]ImportStatement`, so all import blocks for a resource are kept. The parent-module-overrides-child rule is unchanged: a block from a different module than the one already recorded for that resource is still skipped. Multiple blocks within the same module are all kept.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the per-resource lists.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksForEach`, which has two literal-key import blocks for a `for_each` resource and checks that both instances get their import IDs. It failed before the fix with `got no import` for `["second"]`.
+
+**Verification:**
+- `go test ./internal/refactoring/ ./internal/terraform/` passes.
+- `go test ./internal/command/ -run 'Import|Plan'` passes.
+- `go vet` is clean on the changed packages.
+
+I did not run the `terraform_data` repro from the report end to end with the built binary. The new unit test covers the same path.
+
+One thing I left alone: `nodeExpandPlannableResource` still uses `importTargets[0].Config` for config generation and provider lookup. That only matters when several blocks target one resource with differing providers or generated config, which the report doesn't exercise.

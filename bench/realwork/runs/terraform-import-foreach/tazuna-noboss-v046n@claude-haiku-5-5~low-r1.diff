@@ -1,0 +1,183 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..5b2a241 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -16,17 +16,18 @@ type ImportStatement struct {
+ }
+ 
+ // FindImportStatements recurses through the modules of the given configuration
+-// and returns a set of all "import" blocks defined within after deduplication
+-// on the To address.
++// and returns all "import" blocks defined within, grouped by the configuration
++// resource they target. A single resource may have multiple import blocks, for
++// example when they target different instances of a for_each resource.
+ //
+-// An "import" block in a parent module overrides an import block in a child
+-// module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
++// An "import" block in a parent module overrides import blocks in a child
++// module when they target the same configuration resource.
++func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, []ImportStatement] {
++	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, []ImportStatement]())
+ 	return imports
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, []ImportStatement]) addrs.Map[addrs.ConfigResource, []ImportStatement] {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,23 +37,22 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
+-		// The import block in the parent module overrides the block in the
+-		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
+-			}
++		// If we already have import statements for this ConfigResource from
++		// a different module, they must have come from a parent module, since
++		// parents are visited first. The import blocks in the parent module
++		// override the blocks in the child module, so skip this one.
++		// Multiple import blocks in the same module are all kept, since they
++		// may target different instances of the resource (e.g. for_each).
++		existing, ok := into.GetOk(toAddr)
++		if ok && len(existing) > 0 && !existing[0].ContainingModule.Equal(cfg.Path) {
++			continue
+ 		}
+ 
+-		into.Put(toAddr, ImportStatement{
++		into.Put(toAddr, append(existing, ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+-		})
++		}))
+ 	}
+ 
+ 	for _, childCfg := range cfg.Children {
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..182a65c
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,48 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring_test
++
++import (
++	"testing"
++
++	"github.com/hashicorp/terraform/internal/addrs"
++	"github.com/hashicorp/terraform/internal/refactoring"
++)
++
++func TestFindImportStatements_MultipleBlocksSameResource(t *testing.T) {
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/import-statements-multiple")
++
++	rootResource := addrs.ConfigResource{
++		Module: addrs.RootModule,
++		Resource: addrs.Resource{
++			Mode: addrs.ManagedResourceMode,
++			Type: "test_resource",
++			Name: "foo",
++		},
++	}
++
++	imports := refactoring.FindImportStatements(rootCfg)
++
++	// Both import blocks in the root module target the same resource and
++	// must both be kept, otherwise for_each instances after the first are
++	// silently dropped.
++	got, ok := imports.GetOk(rootResource)
++	if !ok {
++		t.Fatalf("no import statements found for %s", rootResource)
++	}
++	if len(got) != 2 {
++		t.Fatalf("expected 2 import statements for %s, got %d", rootResource, len(got))
++	}
++
++	// The child module's block for its own resource is not overridden by
++	// anything, so it must still be present.
++	childResource := addrs.ConfigResource{
++		Module:   addrs.Module{"child"},
++		Resource: rootResource.Resource,
++	}
++	childGot, ok := imports.GetOk(childResource)
++	if !ok || len(childGot) != 1 {
++		t.Fatalf("expected 1 import statement for %s, got %d", childResource, len(childGot))
++	}
++}
+diff --git a/internal/refactoring/testdata/import-statements-multiple/child/main.tf b/internal/refactoring/testdata/import-statements-multiple/child/main.tf
+new file mode 100644
+index 0000000..fbfa153
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements-multiple/child/main.tf
+@@ -0,0 +1,7 @@
++resource "test_resource" "foo" {
++}
++
++import {
++  to = test_resource.foo
++  id = "child"
++}
+diff --git a/internal/refactoring/testdata/import-statements-multiple/main.tf b/internal/refactoring/testdata/import-statements-multiple/main.tf
+new file mode 100644
+index 0000000..b25950d
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements-multiple/main.tf
+@@ -0,0 +1,20 @@
++resource "test_resource" "foo" {
++  for_each = {
++    a = 1
++    b = 2
++  }
++}
++
++import {
++  to = test_resource.foo["a"]
++  id = "aaa"
++}
++
++import {
++  to = test_resource.foo["b"]
++  id = "bbb"
++}
++
++module "child" {
++  source = "./child"
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..da9af05 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -750,12 +750,14 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+ 	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
+-		importTargets = append(importTargets, &ImportTarget{
+-			Config:              ic.Import,
+-			RelModule:           ic.ContainingModule,
+-			AbsToConfigResource: ic.AbsToResource,
+-		})
++	for _, ics := range importStatements.Values() {
++		for _, ic := range ics {
++			importTargets = append(importTargets, &ImportTarget{
++				Config:              ic.Import,
++				RelModule:           ic.ContainingModule,
++				AbsToConfigResource: ic.AbsToResource,
++			})
++		}
+ 	}
+ 	return importTargets
+ }

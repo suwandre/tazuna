@@ -1,0 +1,223 @@
+diff --git a/internal/cmd/archive.go b/internal/cmd/archive.go
+index 859a53b..079c9b8 100644
+--- a/internal/cmd/archive.go
++++ b/internal/cmd/archive.go
+@@ -60,6 +60,8 @@ func (c *cmdArchive) flagSet() *pflag.FlagSet {
+ 	flags.SortFlags = false
+ 	flags.AddFlagSet(optionFlagSet())
+ 	flags.AddFlagSet(runtimeOptionFlagSet(false))
++	flags.Bool("once", false,
++		"archive the test to run with 1 VU and 1 iteration, keeping the exec, env, tags and options of the single scenario")
+ 	flags.StringVarP(
+ 		&c.archiveOut, "archive-out", "O", c.archiveOut,
+ 		"archive output filename. Dash (-) is a reserved value that causes the archive to be output to stdout.",
+diff --git a/internal/cmd/cloud.go b/internal/cmd/cloud.go
+index c750eeb..1d68c24 100644
+--- a/internal/cmd/cloud.go
++++ b/internal/cmd/cloud.go
+@@ -440,6 +440,8 @@ func cloudCmdFlagSet(showCloudLogs, exitOnRunning *bool) *pflag.FlagSet {
+ 	flags.SortFlags = false
+ 	flags.AddFlagSet(optionFlagSet())
+ 	flags.AddFlagSet(runtimeOptionFlagSet(false))
++	flags.Bool("once", false,
++		"run the test with 1 VU and 1 iteration, keeping the exec, env, tags and options of the single scenario")
+ 
+ 	// TODO: Figure out a better way to handle the CLI flags
+ 	flags.BoolVar(exitOnRunning, "exit-on-running", *exitOnRunning,
+diff --git a/internal/cmd/config.go b/internal/cmd/config.go
+index 617cdec..4865678 100644
+--- a/internal/cmd/config.go
++++ b/internal/cmd/config.go
+@@ -317,6 +317,54 @@ func applyDefault(conf Config) Config {
+ 	return conf
+ }
+ 
++// applyOnce transforms the consolidated scenarios so that the test runs with 1 VU and 1 iteration.
++// The only scenario, if any, keeps its exec function, env, tags and options, and is replaced by a
++// shared-iterations executor. Any other scenario setting is discarded.
++// This must run after the config consolidation, so that all the config layers are taken into account.
++func applyOnce(conf Config) (Config, error) {
++	for _, shortcut := range []struct {
++		name string
++		set  bool
++	}{
++		{"iterations", conf.Iterations.Valid},
++		{"duration", conf.Duration.Valid},
++		{"stages", len(conf.Stages) > 0},
++		{"vus", conf.VUs.Valid},
++	} {
++		if shortcut.set {
++			return conf, fmt.Errorf("--once cannot be combined with --%s", shortcut.name)
++		}
++	}
++
++	if len(conf.Scenarios) > 1 {
++		return conf, errors.New("--once can run a single scenario only")
++	}
++
++	name, sc := lib.DefaultScenarioName, lib.ExecutorConfig(nil)
++	for n, c := range conf.Scenarios {
++		name, sc = n, c
++	}
++
++	ds := executor.NewSharedIterationsConfig(name)
++	ds.VUs = null.IntFrom(1)
++	ds.Iterations = null.IntFrom(1)
++	if sc != nil {
++		ds.Exec = null.StringFrom(sc.GetExec())
++		ds.Env = sc.GetEnv()
++		ds.Tags = sc.GetTags()
++		ds.Options = sc.GetScenarioOptions()
++	}
++	conf.Scenarios = lib.ScenarioConfigs{name: ds}
++
++	return conf, nil
++}
++
++// getOnceFlag returns the value of the --once flag, or false if the command doesn't define it.
++func getOnceFlag(flags *pflag.FlagSet) bool {
++	once, err := flags.GetBool("once")
++	return err == nil && once
++}
++
+ func deriveAndValidateConfig(
+ 	conf Config, isExecutable func(string) bool, logger logrus.FieldLogger,
+ ) (result Config, err error) {
+diff --git a/internal/cmd/config_test.go b/internal/cmd/config_test.go
+index 5036e50..a756c71 100644
+--- a/internal/cmd/config_test.go
++++ b/internal/cmd/config_test.go
+@@ -205,6 +205,102 @@ func TestDeriveAndValidateConfig(t *testing.T) {
+ 	}
+ }
+ 
++func TestApplyOnce(t *testing.T) {
++	t.Parallel()
++
++	browserOpts := &lib.ScenarioOptions{Browser: map[string]any{"type": "chromium"}}
++	testCases := []struct {
++		name   string
++		conf   Config
++		err    string
++		expect func(t *testing.T, scs lib.ScenarioConfigs)
++	}{
++		{
++			name: "no scenarios",
++			conf: Config{},
++			expect: func(t *testing.T, scs lib.ScenarioConfigs) {
++				t.Helper()
++				require.Len(t, scs, 1)
++				sc := scs[lib.DefaultScenarioName].(executor.SharedIterationsConfig)
++				assert.Equal(t, "default", sc.GetExec())
++				assert.Equal(t, int64(1), sc.VUs.Int64)
++				assert.Equal(t, int64(1), sc.Iterations.Int64)
++			},
++		},
++		{
++			name: "single scenario keeps exec, env, tags and options",
++			conf: Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"s1": executor.ConstantVUsConfig{
++					BaseConfig: executor.BaseConfig{
++						Name:    "s1",
++						Type:    "constant-vus",
++						Exec:    null.StringFrom("myFn"),
++						Env:     map[string]string{"A": "1"},
++						Tags:    map[string]string{"t": "v"},
++						Options: browserOpts,
++					},
++					VUs:      null.IntFrom(10),
++					Duration: types.NullDurationFrom(time.Minute),
++				},
++			}}},
++			expect: func(t *testing.T, scs lib.ScenarioConfigs) {
++				t.Helper()
++				require.Len(t, scs, 1)
++				sc := scs["s1"].(executor.SharedIterationsConfig)
++				assert.Equal(t, "shared-iterations", sc.GetType())
++				assert.Equal(t, "myFn", sc.GetExec())
++				assert.Equal(t, map[string]string{"A": "1"}, sc.GetEnv())
++				assert.Equal(t, map[string]string{"t": "v"}, sc.GetTags())
++				assert.Equal(t, browserOpts, sc.GetScenarioOptions())
++				assert.Equal(t, int64(1), sc.VUs.Int64)
++				assert.Equal(t, int64(1), sc.Iterations.Int64)
++				assert.False(t, sc.MaxDuration.Valid)
++			},
++		},
++		{
++			name: "multiple scenarios",
++			conf: Config{Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"s1": executor.NewConstantVUsConfig("s1"),
++				"s2": executor.NewConstantVUsConfig("s2"),
++			}}},
++			err: "--once can run a single scenario only",
++		},
++		{
++			name: "iterations shortcut",
++			conf: Config{Options: lib.Options{Iterations: null.IntFrom(10)}},
++			err:  "--once cannot be combined with --iterations",
++		},
++		{
++			name: "duration shortcut",
++			conf: Config{Options: lib.Options{Duration: types.NullDurationFrom(time.Minute)}},
++			err:  "--once cannot be combined with --duration",
++		},
++		{
++			name: "stages shortcut",
++			conf: Config{Options: lib.Options{Stages: []lib.Stage{{}}}},
++			err:  "--once cannot be combined with --stages",
++		},
++		{
++			name: "vus shortcut",
++			conf: Config{Options: lib.Options{VUs: null.IntFrom(5)}},
++			err:  "--once cannot be combined with --vus",
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++			conf, err := applyOnce(tc.conf)
++			if tc.err != "" {
++				assert.EqualError(t, err, tc.err)
++				return
++			}
++			require.NoError(t, err)
++			tc.expect(t, conf.Scenarios)
++		})
++	}
++}
++
+ func TestReadDiskConfigWithDefaultFlags(t *testing.T) {
+ 	t.Parallel()
+ 	memfs := fsext.NewMemMapFs()
+diff --git a/internal/cmd/run.go b/internal/cmd/run.go
+index 6e4a886..34cbdde 100644
+--- a/internal/cmd/run.go
++++ b/internal/cmd/run.go
+@@ -509,6 +509,8 @@ func (c *cmdRun) flagSet() *pflag.FlagSet {
+ 	flags.AddFlagSet(optionFlagSet())
+ 	flags.AddFlagSet(runtimeOptionFlagSet(true))
+ 	flags.AddFlagSet(configFlagSet())
++	flags.Bool("once", false,
++		"run the test with 1 VU and 1 iteration, keeping the exec, env, tags and options of the single scenario")
+ 	return flags
+ }
+ 
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..80a559a 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -568,6 +568,13 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		}
+ 	}
+ 
++	if getOnceFlag(cmd.Flags()) {
++		consolidatedConfig, err = applyOnce(consolidatedConfig)
++		if err != nil {
++			return nil, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++
+ 	derivedConfig, err := deriveAndValidateConfig(consolidatedConfig, lt.initRunner.IsExecutable, gs.Logger)
+ 	if err != nil {
+ 		return nil, err

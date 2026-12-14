@@ -1,0 +1,26 @@
+Implemented the fix so quoted `{` and `}` are treated as ordinary token text rather than block delimiters.
+
+### Changes
+- Added `Token.IsOpenBrace()` and `Token.IsCloseBrace()` in `caddyconfig/caddyfile/lexer.go`, which return true only for **unquoted** brace tokens.
+- Updated block/nesting logic to use these helpers:
+  - `dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr`
+  - `parse.go`: address parsing, directive parsing, import/snippet handling, open/close brace assertions, and block token collection
+- Preserved existing errors for genuinely unquoted `{`, `}`, and `{}`.
+
+### Tests
+Added/updated test coverage in:
+- `caddyconfig/caddyfile/parse_test.go` — including the reported `:8080 { respond "{" }` case and quoted braces inside blocks.
+- `caddyconfig/caddyfile/dispenser_test.go` — verifies `NextBlock` ignores quoted braces for nesting.
+
+Verified with:
+
+```bash
+go test ./caddyconfig/...
+go vet ./caddyconfig/caddyfile/
+```
+
+Also confirmed the reported Caddyfile adapts successfully:
+
+```json
+{"apps":{"http":{"servers":{"srv0":{"listen":[":8080"],"routes":[{"handle":[{"body":"{","handler":"static_response"}]}]}}}}}
+```

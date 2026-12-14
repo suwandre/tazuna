@@ -1,0 +1,11 @@
+Implemented the improved `return`.
+
+- Added `tpl.ReturnErr` as a sentinel error with an optional value.
+- `return` now terminates execution immediately, in partials and regular templates, instead of being rewritten into a final-command wrapper.
+- `TemplateStore` traps the sentinel at the execution boundary; partials receive the returned value, while other templates ignore it.
+- Removed the old return-node parsing, partial wrapper transformation, `contextWrapper`, and `ParseInfo.HasReturn`.
+- Updated the `return` documentation and added integration tests for early returns, conditional returns, and value-less returns.
+
+Verification:
+- `go test ./tpl/partials/...` passes.
+- `go test ./tpl/tplimpl/...` passes except `TestVimeoShortcode`, which also fails on the unmodified baseline because it depends on remote Vimeo data.

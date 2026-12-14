@@ -1,0 +1,17 @@
+Section pages now honor `slug` in front matter. A section's slug replaces its directory name in the URL of that section and of all its descendant pages. The new test passes, but a full run of `./hugolib` and `./resources/...` has 7 failures, which I believe are caused by the sandbox blocking network access.
+
+**Changes**
+- **`resources/page/page_paths.go`**: `TargetPathDescriptor` has a new `SectionSlugs` field. It maps section paths such as `/help` to their slug. Section and descendant-page paths are built through a small `applySlugs` helper, which swaps in the slug for each matching path segment.
+- **`hugolib/page__paths.go`**: the descriptor is filled by walking from the page's current section up to the home page, collecting each section's slug.
+- **`hugolib/section_slug_test.go`**: new `TestSectionSlug`, which follows your example.
+  - `help/` and `help/how-to-frob/` stay at their existing paths.
+  - The `es` section with `slug: ayuda` is published at `es/ayuda/`.
+  - The `es` bundle with `slug: como-frobear` is published at `es/ayuda/como-frobear/`.
+  - A Spanish page with no slug of its own, `es/ayuda/other/`, also picks up the parent's slug.
+
+**Test failures**
+- **Network-dependent**: `TestGetRemoteHead` and `TestGetRemoteResponseHeaders` fail with "operation not permitted" when dialing out. `TestSecureBaseTransportProxyFromEnvironment` and the git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`) were not inspected. I assume they hit the same restriction.
+- **Not checked against a clean tree**: I did not run the suite before my change, so I haven't confirmed these fail without it.
+- **`./check.sh`**: I did not run it.
+
+**Taxonomy and term pages**: I did not write a test for them. A taxonomy page should work by the same mechanism as a section, since its path goes through the same code. A term page is unchecked: `Slug` is only read from `CurrentSection()` and its ancestors, and I didn't confirm what `CurrentSection()` returns for a term.

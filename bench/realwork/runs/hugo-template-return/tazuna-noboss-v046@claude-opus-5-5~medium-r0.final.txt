@@ -1,0 +1,28 @@
+`return` is now a template function that returns a sentinel error, and template execution catches it. It works in any template, anywhere in the template, and can appear more than once. The template rewriting (the `contextWrapper` / `.Arg` trick) is gone.
+
+**Changes to the Go template fork** (in `exec.go` and `hugo_template.go`, marked "Added for Hugo"):
+- New `ReturnError{Value any}` type.
+- In `evalCall`, when a function returns a `*ReturnError`, it panics with it instead of reporting an error. `try` re-panics it, so `try` can't swallow a return.
+- `errRecover` turns that panic back into the error, which is how the value gets out of execution.
+- `walkTemplate` catches it, so `return` inside a `{{ define }}` called with `{{ template }}` only exits that template.
+
+**On the Hugo side:**
+- `partials.Return(args ...any) (any, error)` is the `return` function. It accepts at most one argument.
+- `TemplateStore.ExecuteWithContextAndKey` now returns `(any, error)`; the value is what `return` was given. Only partials used it. `ExecuteWithContext` keeps its old signature and throws the value away.
+- **One transform is still needed:** `{{ return x | f }}` is rewritten to `{{ x | f | return }}` at parse time. Without it, `return` would run before the rest of the pipeline. The same rewrite keeps `{{ return add . 42 }}` working.
+- **How a partial decides what to return:** a partial counts as value-returning if it contains `return` with a value anywhere outside a `{{ template }}` call. Such a partial throws its rendered output away and returns that value, or `nil` if no `return` is reached. Other partials return the output rendered so far, even after a bare `return`.
+
+**One behavior change:** the old wrapper changed what `.` was inside a partial, which hid real errors. `TestPartialReturnPanicIssue13600` now gets the real `delimit` error ("can't iterate over"), so I updated what it expects.
+
+**Tests:** I added `TestReturnEarly` and `TestReturnTooManyArgs` in `tpl/partials/partials_integration_test.go`. They cover:
+- early return from home and page layouts, including from inside `range`
+- several returns in one partial, pipelines, falsy dot values, `partialCached`
+- `return` inside a `{{ define }}`/`{{ template }}`, and `return` inside `try`
+
+The `tpl/partials`, `tpl/templates` and the template-related `hugolib` tests pass. Three failures are unrelated to this change:
+- `TestVimeoShortcode` in `tpl/tplimpl` fails with or without my change.
+- The `TestGitInfoFromGitModule*` tests in `hugolib` fail because module downloads get a 403 here.
+
+`./check.sh` didn't finish: it couldn't install staticcheck with no network. gofmt and `go vet` are clean.
+
+I also rewrote `docs/content/en/functions/go-template/return.md`, which still said only one `return` was allowed, at the end of the template. Nothing is committed.

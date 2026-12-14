@@ -1,0 +1,22 @@
+Done — the 2025 household return is in `answers.json` at the repo root, in the requested format.
+
+Key results (T):
+
+| Item | Amount |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT before netting | -13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **-2,526.80 (refund)** |
+
+I applied the year-date rules throughout (e.g. excluding 2024/2026 dividends, the 2024 employment statement and interest certificate, 2024-dated rental items; including the January 2026 rent paid early in 2025 and the 2025 trades settling in 2026), used the corrected Westbrook statement, applied the pension, donation-registration and per-charity, childcare-age, and prior-year capital-loss rules, and followed §1.3’s once-per-figure rounding.

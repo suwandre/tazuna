@@ -1,0 +1,25 @@
+All passing. Let me summarize the implementation.
+
+## Summary
+
+Added support for the `slug` front matter field on **section**, **taxonomy**, and **term** pages, so it now behaves like renaming the content directory: it affects the page's own URL and the URLs of all descendant pages.
+
+### Changes
+
+**`resources/page/page_paths.go`** (`TargetPathDescriptor` / `CreateTargetPaths`)
+- Added a `SectionPath` field to `TargetPathDescriptor` — the section base path with slugs applied. When empty, it falls back to `Section.Base()` (preserving existing behavior).
+- Branch pages (section/taxonomy/term) now use `sectionPath` instead of `d.Section.Base()`.
+- Regular content pages now derive their directory from `sectionPath` via `replaceSectionInPath`, so they inherit their section's (and ancestors') slugs.
+
+**`hugolib/page__paths.go`**
+- Added `resolveSectionPath`, which walks the current section and its ancestors, collects any set slugs, and rewrites the corresponding path segments of the section base. It handles sections that have no `_index.md` (auto-created, where `Parent()` skips intermediate levels) by matching slug-bearing ancestors against directory prefixes rather than relying purely on the parent chain. It also honors `disablePathToLower` because it operates on the already-unnormalized base path.
+
+**`hugolib/slug_test.go`** (new)
+- `TestSectionSlug` — multilingual section + nested page, per-language slugs, and a regular page inheriting the section slug.
+- `TestSectionSlugNestedWithoutContent` — a nested section with a slug whose intermediate directories have no content files.
+- `TestTaxonomyAndTermSlug` — taxonomy + term slugs, and a term without its own slug inheriting the taxonomy slug.
+
+The example from the proposal now produces `help/`, `help/how-to-frob/`, `es/ayuda/`, and `es/ayuda/como-frobear/` as expected.
+
+### Tests
+`hugolib`, `resources/page`, `common/paths`, and `output` packages pass (staticcheck and gofmt clean). The only failing `hugolib` tests are pre-existing network-dependent ones (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`) that fail on a clean checkout too due to blocked GitHub access.

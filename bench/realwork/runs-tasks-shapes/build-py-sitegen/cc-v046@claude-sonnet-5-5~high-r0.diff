@@ -1,0 +1,585 @@
+diff --git a/sitegen/__init__.py b/sitegen/__init__.py
+new file mode 100644
+index 0000000..5c18986
+--- /dev/null
++++ b/sitegen/__init__.py
+@@ -0,0 +1 @@
++"""sitegen: a small static site generator (standard library only)."""
+diff --git a/sitegen/__main__.py b/sitegen/__main__.py
+new file mode 100644
+index 0000000..a551ddc
+--- /dev/null
++++ b/sitegen/__main__.py
+@@ -0,0 +1,6 @@
++import sys
++
++from .build import main
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/sitegen/__pycache__/__init__.cpython-314.pyc b/sitegen/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..217d33f
+Binary files /dev/null and b/sitegen/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/__main__.cpython-314.pyc b/sitegen/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..ac188b4
+Binary files /dev/null and b/sitegen/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/build.cpython-314.pyc b/sitegen/__pycache__/build.cpython-314.pyc
+new file mode 100644
+index 0000000..d9f8941
+Binary files /dev/null and b/sitegen/__pycache__/build.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/markdown.cpython-314.pyc b/sitegen/__pycache__/markdown.cpython-314.pyc
+new file mode 100644
+index 0000000..f09b2b0
+Binary files /dev/null and b/sitegen/__pycache__/markdown.cpython-314.pyc differ
+diff --git a/sitegen/build.py b/sitegen/build.py
+new file mode 100644
+index 0000000..c23f83a
+--- /dev/null
++++ b/sitegen/build.py
+@@ -0,0 +1,375 @@
++"""Reading a site, checking it, and writing the output (see SPEC.md)."""
++
++import datetime
++import html
++import json
++import os
++import re
++import shutil
++import sys
++
++from . import markdown
++
++TEMPLATE_KEYS = {
++    "base.html": {"site_title", "title", "body"},
++    "post.html": {"site_title", "title", "date", "slug", "tags", "content"},
++    "index.html": {"site_title", "posts"},
++    "tag.html": {"site_title", "tag", "posts"},
++}
++FRONT_KEYS = ("title", "date", "tags", "draft", "slug")
++
++_PLACEHOLDER = re.compile(r"\{\{[ \t]*([a-z_]+)[ \t]*\}\}")
++_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
++_TAG = re.compile(r"[a-z0-9-]+")
++_SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
++
++
++class Invalid(Exception):
++    """A problem with one file; the message is one line."""
++
++
++class Post:
++    def __init__(self, path, title, date, tags, draft, slug, blocks):
++        self.path = path
++        self.title = title
++        self.date = date
++        self.tags = tags
++        self.draft = draft
++        self.slug = slug
++        self.blocks = blocks
++
++    @property
++    def date_str(self):
++        return self.date.isoformat()
++
++
++# ---------------------------------------------------------------- reading
++
++def _read_text(path, rel):
++    try:
++        with open(path, "rb") as f:
++            data = f.read()
++    except FileNotFoundError:
++        raise Invalid("file not found")
++    except OSError as e:
++        raise Invalid("cannot read file: %s" % (e.strerror or e))
++    try:
++        return data.decode("utf-8")
++    except UnicodeDecodeError:
++        raise Invalid("not valid UTF-8")
++
++
++def _split_lines(text):
++    lines = text.split("\n")
++    if lines and lines[-1] == "":
++        lines.pop()
++    return [l[:-1] if l.endswith("\r") else l for l in lines]
++
++
++def load_site_config(src):
++    text = _read_text(os.path.join(src, "site.json"), "site.json")
++    try:
++        data = json.loads(text)
++    except ValueError as e:
++        raise Invalid("invalid JSON: %s" % str(e).replace("\n", " "))
++    if not isinstance(data, dict):
++        raise Invalid("must be a JSON object")
++    for key in ("title", "base_url", "author"):
++        if key not in data:
++            raise Invalid('missing key "%s"' % key)
++        if not isinstance(data[key], str):
++            raise Invalid('"%s" must be a string' % key)
++    return {
++        "title": data["title"],
++        "base_url": data["base_url"].rstrip("/"),
++        "author": data["author"],
++    }
++
++
++def parse_post(path, name):
++    text = _read_text(path, name)
++    lines = _split_lines(text)
++    if not lines or lines[0].rstrip(" ") != "---":
++        raise Invalid('front matter missing: the first line must be "---"')
++    end = None
++    for i in range(1, len(lines)):
++        if lines[i].rstrip(" ") == "---":
++            end = i
++            break
++    if end is None:
++        raise Invalid('front matter is not closed by a "---" line')
++
++    fields = {}
++    for line in lines[1:end]:
++        if line.strip() == "":
++            continue
++        if ":" not in line:
++            raise Invalid("front matter line without a colon: %s" % json.dumps(line, ensure_ascii=False))
++        key, value = line.split(":", 1)
++        key = key.strip()
++        value = value.strip()
++        if key not in FRONT_KEYS:
++            raise Invalid("unknown front matter key %s" % json.dumps(key, ensure_ascii=False))
++        if key in fields:
++            raise Invalid('front matter key "%s" given twice' % key)
++        fields[key] = value
++
++    title = fields.get("title", "")
++    if not title:
++        raise Invalid('"title" is required and must not be empty')
++
++    date_s = fields.get("date", "")
++    if not date_s:
++        raise Invalid('"date" is required')
++    date = None
++    if _DATE.fullmatch(date_s):
++        try:
++            date = datetime.date(int(date_s[:4]), int(date_s[5:7]), int(date_s[8:]))
++        except ValueError:
++            date = None
++    if date is None:
++        raise Invalid('"date" must be a real date as YYYY-MM-DD: %s' % json.dumps(date_s, ensure_ascii=False))
++
++    tags = []
++    for item in fields.get("tags", "").split(","):
++        tag = item.strip().lower()
++        if tag and tag not in tags:
++            tags.append(tag)
++    for tag in tags:
++        if not _TAG.fullmatch(tag):
++            raise Invalid('invalid tag %s: only a-z, 0-9 and "-" are allowed' % json.dumps(tag, ensure_ascii=False))
++
++    draft_s = fields.get("draft", "")
++    if draft_s == "":
++        draft = False
++    elif draft_s == "true":
++        draft = True
++    elif draft_s == "false":
++        draft = False
++    else:
++        raise Invalid('"draft" must be true or false')
++
++    slug = fields.get("slug", "")
++    if not slug:
++        base = os.path.basename(name)
++        slug = base[:-3] if base.endswith(".md") else base
++    if not _SLUG.fullmatch(slug):
++        raise Invalid("invalid slug %s: use lowercase letters and digits joined by single hyphens"
++                      % json.dumps(slug, ensure_ascii=False))
++
++    blocks = markdown.parse_blocks(lines[end + 1:])
++    return Post(name, title, date, tags, draft, slug, blocks)
++
++
++def load_templates(src, errors):
++    templates = {}
++    for name, allowed in TEMPLATE_KEYS.items():
++        rel = "templates/" + name
++        try:
++            text = _read_text(os.path.join(src, "templates", name), rel)
++        except Invalid as e:
++            errors.append((rel, str(e)))
++            continue
++        bad = None
++        for m in _PLACEHOLDER.finditer(text):
++            if m.group(1) not in allowed:
++                bad = m.group(1)
++                break
++        if bad is not None:
++            errors.append((rel, 'unknown placeholder "%s"' % bad))
++            continue
++        templates[name] = text
++    return templates
++
++
++def load_posts(src, errors):
++    cdir = os.path.join(src, "content")
++    if not os.path.isdir(cdir):
++        errors.append(("content", "folder not found"))
++        return []
++    try:
++        names = sorted(n for n in os.listdir(cdir)
++                       if n.endswith(".md") and os.path.isfile(os.path.join(cdir, n)))
++    except OSError as e:
++        errors.append(("content", "cannot read folder: %s" % (e.strerror or e)))
++        return []
++    posts = []
++    seen = {}
++    for n in names:
++        rel = "content/" + n
++        try:
++            post = parse_post(os.path.join(cdir, n), rel)
++        except Invalid as e:
++            errors.append((rel, str(e)))
++            continue
++        if post.slug in seen:
++            errors.append((rel, 'slug "%s" is already used by %s' % (post.slug, seen[post.slug])))
++            continue
++        seen[post.slug] = rel
++        posts.append(post)
++    return posts
++
++
++# -------------------------------------------------------------- rendering
++
++def render_template(template, values):
++    """Replace all placeholders in one pass; values are inserted verbatim."""
++    return _PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
++
++
++def _esc(s):
++    return html.escape(s)
++
++
++def post_list_html(posts):
++    if not posts:
++        return '<ul class="post-list"></ul>'
++    items = [
++        '<li><a href="/posts/%s/">%s</a> <time datetime="%s">%s</time></li>'
++        % (_esc(p.slug), _esc(p.title), p.date_str, p.date_str)
++        for p in posts
++    ]
++    return '<ul class="post-list">\n' + "\n".join(items) + "\n</ul>"
++
++
++def tag_list_html(tags):
++    return '<ul class="tags">%s</ul>' % "".join(
++        '<li><a href="/tags/%s/">%s</a></li>' % (_esc(t), _esc(t)) for t in tags)
++
++
++def _xml(s):
++    return html.escape(s, quote=True)
++
++
++def feed_xml(config, posts):
++    b = config["base_url"]
++    recent = posts[:10]
++    updated = (recent[0].date_str if recent else "1970-01-01") + "T00:00:00Z"
++    out = [
++        '<?xml version="1.0" encoding="utf-8"?>',
++        '<feed xmlns="http://www.w3.org/2005/Atom">',
++        "  <title>%s</title>" % _xml(config["title"]),
++        '  <link href="%s/"/>' % _xml(b),
++        '  <link rel="self" href="%s/feed.xml"/>' % _xml(b),
++        "  <id>%s/</id>" % _xml(b),
++        "  <updated>%s</updated>" % updated,
++        "  <author><name>%s</name></author>" % _xml(config["author"]),
++    ]
++    for p in recent:
++        url = "%s/posts/%s/" % (b, p.slug)
++        out.append("  <entry>")
++        out.append("    <title>%s</title>" % _xml(p.title))
++        out.append('    <link href="%s"/>' % _xml(url))
++        out.append("    <id>%s</id>" % _xml(url))
++        out.append("    <updated>%sT00:00:00Z</updated>" % p.date_str)
++        for t in p.tags:
++            out.append('    <category term="%s"/>' % _xml(t))
++        out.append("    <summary>%s</summary>" % _xml(markdown.first_paragraph_text(p.blocks)))
++        out.append("  </entry>")
++    out.append("</feed>")
++    return "\n".join(out) + "\n"
++
++
++def render_site(config, templates, posts):
++    """Return {relative output path: text} for every generated page."""
++    published = sorted((p for p in posts if not p.draft),
++                       key=lambda p: (-p.date.toordinal(), p.slug))
++    site_title = config["title"]
++
++    def page(template, values, title):
++        body = render_template(templates[template], dict(values, site_title=_esc(site_title)))
++        return render_template(templates["base.html"], {
++            "site_title": _esc(site_title), "title": _esc(title), "body": body})
++
++    files = {}
++    files["index.html"] = page(
++        "index.html", {"posts": post_list_html(published)}, site_title)
++    for p in published:
++        files["posts/%s/index.html" % p.slug] = page("post.html", {
++            "title": _esc(p.title),
++            "date": p.date_str,
++            "slug": _esc(p.slug),
++            "tags": tag_list_html(p.tags),
++            "content": markdown.render_blocks(p.blocks),
++        }, p.title)
++    tags = []
++    for p in published:
++        for t in p.tags:
++            if t not in tags:
++                tags.append(t)
++    for t in tags:
++        files["tags/%s/index.html" % t] = page("tag.html", {
++            "tag": _esc(t),
++            "posts": post_list_html([p for p in published if t in p.tags]),
++        }, "Tag: " + t)
++    files["feed.xml"] = feed_xml(config, published)
++    return files
++
++
++# ---------------------------------------------------------------- writing
++
++def _clear_dir(path):
++    for entry in os.scandir(path):
++        if entry.is_dir(follow_symlinks=False):
++            shutil.rmtree(entry.path)
++        else:
++            os.unlink(entry.path)
++
++
++def write_output(src, out, files):
++    if os.path.isdir(out) and not os.path.islink(out):
++        _clear_dir(out)
++    else:
++        if os.path.lexists(out):
++            os.unlink(out) if not os.path.isdir(out) else _clear_dir(out)
++        os.makedirs(out, exist_ok=True)
++    for rel, text in files.items():
++        dest = os.path.join(out, *rel.split("/"))
++        os.makedirs(os.path.dirname(dest), exist_ok=True)
++        with open(dest, "wb") as f:
++            f.write(text.encode("utf-8"))
++    static = os.path.join(src, "static")
++    if os.path.isdir(static):
++        shutil.copytree(static, os.path.join(out, "static"))
++
++
++def _overlaps(src, out):
++    """True if writing OUT would wipe SRC (OUT is SRC or contains it)."""
++    s = os.path.realpath(src)
++    o = os.path.realpath(out)
++    return s == o or s.startswith(o.rstrip(os.sep) + os.sep)
++
++
++def build(src, out):
++    """Build the site; return the list of (path, message) problems."""
++    errors = []
++    config = None
++    try:
++        config = load_site_config(src)
++    except Invalid as e:
++        errors.append(("site.json", str(e)))
++    templates = load_templates(src, errors)
++    posts = load_posts(src, errors)
++    if errors:
++        return errors
++    if _overlaps(src, out):
++        return [(".", "the output folder must not be the site folder or contain it")]
++    if os.path.lexists(out) and not os.path.isdir(out):
++        return [(".", "the output path exists and is not a folder")]
++    files = render_site(config, templates, posts)
++    write_output(src, out, files)
++    return []
++
++
++def main(argv):
++    try:
++        sys.stderr.reconfigure(errors="backslashreplace")
++    except (AttributeError, ValueError):
++        pass
++    if len(argv) != 3 or argv[0] != "build":
++        sys.stderr.write("usage: python3 -m sitegen build SRC OUT\n")
++        return 2
++    errors = build(argv[1], argv[2])
++    for path, message in errors:
++        sys.stderr.write("error: %s: %s\n" % (path, message))
++    return 1 if errors else 0
+diff --git a/sitegen/markdown.py b/sitegen/markdown.py
+new file mode 100644
+index 0000000..c5f00f7
+--- /dev/null
++++ b/sitegen/markdown.py
+@@ -0,0 +1,163 @@
++"""The Markdown subset of SPEC.md: block parsing, HTML output and plain text."""
++
++import html
++import re
++
++_HEADING = re.compile(r"(#{1,6}) (.*)", re.S)
++_CODE = re.compile(r"`([^`]+)`")
++_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
++_STRONG = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", re.S)
++_EM = re.compile(r"\*(?=\S)(.+?)(?<=\S)\*", re.S)
++
++
++def _is_blank(line):
++    return line.strip(" ") == ""
++
++
++def _is_item(line):
++    return line.startswith("- ") or line.startswith("* ")
++
++
++def parse_blocks(lines):
++    """Read the body lines into blocks.
++
++    Blocks: ("code", lang, code), ("h", level, text), ("ul", [items]),
++    ("p", text). Inline markup is not interpreted here.
++    """
++    blocks = []
++    para = []  # trimmed lines of the current paragraph
++    items = None  # items of the current list
++
++    def flush():
++        nonlocal para, items
++        if para:
++            blocks.append(("p", " ".join(para)))
++            para = []
++        if items is not None:
++            blocks.append(("ul", items))
++            items = None
++
++    i = 0
++    n = len(lines)
++    while i < n:
++        line = lines[i]
++        i += 1
++        if line.startswith("```"):
++            flush()
++            lang = line[3:].strip()
++            code = []
++            while i < n:
++                cur = lines[i]
++                i += 1
++                if cur.rstrip(" ") == "```":
++                    break
++                code.append(cur)
++            blocks.append(("code", lang, "\n".join(code)))
++        elif _is_blank(line):
++            flush()
++        else:
++            m = _HEADING.fullmatch(line)
++            if m:
++                flush()
++                blocks.append(("h", len(m.group(1)), m.group(2).strip()))
++            elif _is_item(line):
++                if para:
++                    flush()
++                if items is None:
++                    items = []
++                items.append(line[2:].strip())
++            else:
++                if items is not None:
++                    flush()
++                para.append(line.strip())
++    flush()
++    return blocks
++
++
++def _emphasis(text, strong, em):
++    text = _STRONG.sub(lambda m: strong(m.group(1)), text)
++    return _EM.sub(lambda m: em(m.group(1)), text)
++
++
++def _inline(text, code, link, plain):
++    """Split text into code spans, links and plain runs and join the results."""
++    out = []
++    pos = 0
++    for cm in _CODE.finditer(text):
++        out.append(_links(text[pos:cm.start()], link, plain))
++        out.append(code(cm.group(1)))
++        pos = cm.end()
++    out.append(_links(text[pos:], link, plain))
++    return "".join(out)
++
++
++def _links(text, link, plain):
++    out = []
++    pos = 0
++    for lm in _LINK.finditer(text):
++        out.append(plain(text[pos:lm.start()]))
++        out.append(link(lm.group(2), lm.group(1)))
++        pos = lm.end()
++    out.append(plain(text[pos:]))
++    return "".join(out)
++
++
++def _html_emphasis(text):
++    return _emphasis(
++        text,
++        lambda t: "<strong>" + t + "</strong>",
++        lambda t: "<em>" + t + "</em>",
++    )
++
++
++def inline_html(text):
++    esc = html.escape
++    return _inline(
++        text,
++        lambda c: "<code>" + esc(c) + "</code>",
++        lambda url, label: '<a href="%s">%s</a>' % (esc(url), _html_emphasis(esc(label))),
++        lambda t: _html_emphasis(esc(t)),
++    )
++
++
++def _plain_emphasis(text):
++    return _emphasis(text, lambda t: t, lambda t: t)
++
++
++def inline_text(text):
++    """The text as it reads: markup dropped, nothing escaped."""
++    return _inline(
++        text,
++        lambda c: c,
++        lambda url, label: _plain_emphasis(label),
++        _plain_emphasis,
++    )
++
++
++def render_blocks(blocks):
++    out = []
++    for b in blocks:
++        kind = b[0]
++        if kind == "code":
++            _, lang, code = b
++            if lang:
++                out.append('<pre><code class="language-%s">%s</code></pre>'
++                           % (html.escape(lang), html.escape(code)))
++            else:
++                out.append("<pre><code>%s</code></pre>" % html.escape(code))
++        elif kind == "h":
++            _, level, text = b
++            out.append("<h%d>%s</h%d>" % (level, inline_html(text), level))
++        elif kind == "ul":
++            out.append("<ul>%s</ul>" % "".join(
++                "<li>%s</li>" % inline_html(item) for item in b[1]))
++        else:
++            out.append("<p>%s</p>" % inline_html(b[1]))
++    return "\n".join(out)
++
++
++def first_paragraph_text(blocks):
++    for b in blocks:
++        if b[0] == "p":
++            return inline_text(b[1])
++    return ""

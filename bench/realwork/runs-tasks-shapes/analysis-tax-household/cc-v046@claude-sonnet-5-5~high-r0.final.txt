@@ -1,0 +1,40 @@
+I've filled in `answers.json` for the 2025 return. It comes out at a **refund of 2,526.80 T** (`balance_due` is −2,526.80).
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (net) | −13,586.32 / 35,361.97 |
+| Capital gains: taxable / loss carried to 2026 | 5,443.91 / 2,412.39 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+Here is how I handled the points that could easily go wrong:
+- **Employment:** I used Westbrook's corrected statement and left out the 2024 Kettle Lane statement. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** I counted the Lumen account (credits and corrections booked in 2025), Cobalt, Harbour Savings and Pia's youth account. I left out the December 2024 Lumen interest.
+- **Dividends:** Dividends count at gross, by pay date. A few paid in January 2026 are excluded. Only dividends from TWX-listed companies count as domestic.
+- **Capital gains:** Northgate sales use the lot each sale names. Fernhill sales are matched first in, first out, including earlier years, and cancelled trades are ignored. The prior-year loss of 13,300.22 T is used up to half of the net gain.
+- **Rental:**
+  - Deposits, mortgage principal, improvements and Unit B costs are excluded.
+  - The insurance refund reduces insurance cost.
+  - Shared costs and depreciation use 96/175 of the floor area.
+  - The January 2026 rent paid on 2025-12-29 counts as 2025 rent.
+- **Donations:**
+  - Donations to charities not on the register don't count.
+  - Lantern Literacy Trust counts only up to its 2025-06-30 registration end.
+  - Greenway Tree Planters counts only from its 2025-04-01 start.
+  - Per-charity caps are applied, and refunds reduce the donation they refund.
+- **Childcare:** Only Pia and Ole qualify. Max turned 13 in June, and Lina is 18. Pia is capped at 4,000 T.
+- **Child credit:** It covers Max, Pia and Ole. Lina turned 18 on 2025-11-30.
+- **Tax paid:** This is the tax withheld on employment statements and domestic dividends, plus the four 650 T instalments. The 2024 balance payment, the 2023 refund and the late-payment interest are not 2025 tax.
+
+I made two judgement calls. Pia's savings interest is included, since the rules count all household members' accounts. The Lumen account is treated as ours, since its certificate isn't in the paperwork.
+
+The calculation script is at `/tmp/taxcalc/calc.py`, outside the repo, if you want to re-run it. I haven't committed anything.

@@ -1,0 +1,11 @@
+Root cause: `FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, which discards instance keys. Every import block in the same module targeting one `for_each`/`count` resource collapsed into the first one.
+
+Fix:
+- `internal/refactoring/import_statement.go`: return an ordered `[]ImportStatement` and track target ownership per module. Multiple blocks in the same module are retained; a parent-module block still overrides all child-module blocks for the same config resource.
+- `internal/terraform/context_plan.go`: consume the slice directly.
+
+Tests added:
+- `internal/refactoring/import_statement_multiple_test.go`: same-module imports retained, child import overridden.
+- `internal/terraform/context_plan_import_test.go`: plan regression asserting both `test_object.a["a"]` and `test_object.a["b"]` are imported with their respective IDs.
+
+Verification: `go test ./internal/refactoring ./internal/terraform -count=1` — both packages pass.

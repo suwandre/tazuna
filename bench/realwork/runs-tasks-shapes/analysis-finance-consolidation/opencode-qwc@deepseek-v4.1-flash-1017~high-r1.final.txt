@@ -1,0 +1,23 @@
+Done — `answers.json` is written and verified against a second, independent recomputation from the raw exports.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.40,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+Key judgments applied:
+
+- **DE01 duplicates:** Deduplicated by `Buchungs-ID` — 72 repeated rows (2 of them were reversal entries) counted once.
+- **Reversals:** Applied across all dates, not just FY2025. This matters: 18 FY2025 entries were reversed by 2026 entries. Both sides excluded → 420 reversal pairs, **840 distinct entries**.
+- **Intercompany:** Removed from every figure, not just revenue. Besides $1,744,148.40 of intercompany revenue, there was **$3,875,611.46 of intercompany opex** (R&D and G&A) that had to be excluded.
+- **Quarters:** Q3/Q4 use consolidated net revenue after reversals and intercompany elimination; growth is 5.76%.
+- **Rounding:** Only final amounts/percentages were rounded (money to cents, percentages to 2 dp).

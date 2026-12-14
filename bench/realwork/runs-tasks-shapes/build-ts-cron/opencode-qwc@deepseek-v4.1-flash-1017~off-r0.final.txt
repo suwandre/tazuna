@@ -1,0 +1,15 @@
+I've implemented the library in `src/cron.ts`, plus a test file in `src/cron.test.ts`. All tests pass, and `node --test src/cron.test.ts` runs them without needing any packages.
+
+**What's in `src/cron.ts`**
+- `CronError`, `parse`, `nextRuns` and `matches`, matching the spec's signatures. `CronError` has `name = "CronError"` and a message that names the problem field and the bad token.
+- **Parsing:** splits on spaces and tabs and ignores leading and trailing whitespace. Fields accept `*`, values, names (`JAN`, `mon`, etc.), ranges, `<base>/n` steps (including the `a/n` = `a-L/n` form), and comma lists. Steps are validated as positive integers only. More than one step, an empty list item and a range without an end are all rejected. A day of week of 7 becomes 0, and results come out sorted and without duplicates.
+- **Macros:** the six spec macros, case-insensitive.
+- **Day-of-week and day-of-month:** a field that starts with `*` counts as unrestricted and requires both fields to match; otherwise either field can match. This is tracked with extra properties on `Schedule` (`dayOfMonthStar`, `dayOfWeekStar`, `source`), which the spec allows.
+- **Never-fires check:** rejected when no listed day of the month can exist in any listed month, counting February 29 as existing. So `0 0 30 2 *` and `0 0 31 4,6,9,11 *` throw, but `0 0 29 2 *` is valid.
+- **`nextRuns`:** searches by year → month → day → hour → minute rather than stepping minute by minute. 1000 runs of `0 0 29 2 *` take about 10 ms. It always produces whole UTC minutes strictly after `from`, doesn't modify `from`, and throws `RangeError` for an invalid `from` or for `count` outside 1–1000. It uses real month lengths and Gregorian leap years (2100 is not a leap year).
+- **`matches`:** compares the minute of `date` using UTC fields and ignores seconds and milliseconds.
+
+**Decisions where the spec is silent**
+- A failed expression is always reported as `CronError` from all three functions, even if `from` or `count` is also bad, because the spec lists both "invalid expression → `CronError`" and "invalid arguments → `RangeError`" and doesn't say which wins.
+- Dates are supported up to the end of year 9999. `nextRuns` throws `RangeError` only if it really can't produce the requested number of runs. In practice that only happens at the very top of the date range.
+- `matches` throws `RangeError` for a `Date` that is not valid or is not a `Date` at all.

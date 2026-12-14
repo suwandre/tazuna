@@ -1,0 +1,32 @@
+Fixed: quoted `{` and `}` no longer count as block delimiters, so this Caddyfile now adapts correctly:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+Before the fix it failed with `unexpected EOF`. Now it produces a `static_response` with body `{`.
+
+**Cause:** The parser and dispenser decided whether a token opened or closed a block only by its text (`Val() == "{"`). A quoted `"{"` therefore raised the nesting level and never got closed.
+
+**Fix (`caddyconfig/caddyfile`):**
+- **`lexer.go`:** added two helpers, `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`. They only match a brace that wasn't quoted with `"…"`, backticks or a heredoc.
+- **`parse.go`:** every place that treats a brace as structure now uses these helpers. That covers site-address parsing, directive scope and nesting, the brace checks before and after a block, collecting a block's tokens, the import block-mapping check, and the brace-depth tracking used for snippets during import.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` use the same helpers, so directive code that reads its arguments through the dispenser also gets `"{"` as a normal argument.
+
+**Tests added:**
+- `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go`, a table-driven test. It covers quoted braces using double quotes and backticks, quoted braces inside nested blocks, a quoted `"{}"`, a quoted argument followed by a real block, and two error cases: a quoted `}` must not close a block, and a quoted `{` must not open a site block.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go`.
+- An adapt test, `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`.
+
+Both new unit tests fail without the fix and pass with it.
+
+**Results:**
+- `go test -race -short ./caddyconfig/... ./caddytest/... ./modules/caddyhttp/...` passes.
+- `golangci-lint` reports 0 issues on the package.
+- One integration test, `TestReverseProxyHealthCheckUnixSocketWithoutPort`, fails in this workspace because the long temp-dir path goes over macOS's Unix socket path limit. It passes with `TMPDIR=/tmp`, so it isn't related to this change.
+
+**Behaviour change:** a config that relied on a quoted brace acting as a real block delimiter (for example `site "{"`) will now get a syntax error. That matches what the issue asks for.
+
+Per the project's contribution rules, mention in the PR that the change was made with AI help (Claude Opus 5.5), and make sure you can explain every line of it.

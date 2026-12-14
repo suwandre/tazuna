@@ -1,0 +1,848 @@
+diff --git a/lib/pages.mjs b/lib/pages.mjs
+new file mode 100644
+index 0000000..bc3d034
+--- /dev/null
++++ b/lib/pages.mjs
+@@ -0,0 +1,79 @@
++// Server-rendered HTML pages. Every interpolated value goes through esc().
++
++const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
++
++export function esc(value) {
++  return String(value).replace(/[&<>"']/g, (c) => ESCAPES[c]);
++}
++
++function layout(title, body) {
++  return `<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>${esc(title)} · Shorty</title>
++<style>
++body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5}
++label{display:block;margin-top:.75rem}input[type=text]{width:100%;padding:.4rem;box-sizing:border-box}
++button{margin-top:1rem;padding:.4rem 1rem}.error{color:#b00020;font-weight:600}
++code,.token{word-break:break-all}dt{font-weight:600}dd{margin:0 0 .5rem 0}
++</style>
++</head>
++<body>
++<header><a href="/">Shorty</a></header>
++<main>
++${body}
++</main>
++</body>
++</html>
++`;
++}
++
++export function formPage({ error = null, url = '', alias = '' } = {}) {
++  const err = error ? `<p class="error" role="alert">${esc(error)}</p>\n` : '';
++  return layout(
++    'Shorten a URL',
++    `<h1>Shorten a URL</h1>
++${err}<form method="post" action="/shorten">
++<label for="url">URL</label>
++<input type="text" id="url" name="url" value="${esc(url)}" required>
++<label for="alias">Custom alias (optional)</label>
++<input type="text" id="alias" name="alias" value="${esc(alias)}">
++<button type="submit">Shorten</button>
++</form>`,
++  );
++}
++
++export function createdPage(link, shortUrl, deleteToken) {
++  return layout(
++    'Link created',
++    `<h1>Your short link</h1>
++<p><a id="short-url" href="${esc(shortUrl)}">${esc(shortUrl)}</a></p>
++<dl>
++<dt>Destination</dt><dd><a id="destination" href="${esc(link.url)}">${esc(link.url)}</a></dd>
++<dt>Delete token</dt><dd><code class="token" id="delete-token">${esc(deleteToken)}</code></dd>
++</dl>
++<p>Keep the delete token: it is shown only once. Delete the link with
++<code>DELETE /api/links/${esc(link.code)}</code> and the header <code>Authorization: Bearer &lt;token&gt;</code>.</p>
++<p><a href="/${esc(link.code)}/stats">Statistics</a> · <a href="/">Shorten another URL</a></p>`,
++  );
++}
++
++export function statsPage(link, shortUrl) {
++  return layout(
++    `Stats for ${link.code}`,
++    `<h1>Statistics for <code id="code">${esc(link.code)}</code></h1>
++<dl>
++<dt>Short URL</dt><dd>${esc(shortUrl)}</dd>
++<dt>Destination</dt><dd><a id="destination" href="${esc(link.url)}">${esc(link.url)}</a></dd>
++<dt>Clicks</dt><dd><span id="clicks">${esc(link.clicks)}</span></dd>
++<dt>Created</dt><dd><time id="created-at" datetime="${esc(link.created_at)}">${esc(link.created_at)}</time></dd>
++<dt>Expires</dt><dd id="expires-at">${link.expires_at ? `<time datetime="${esc(link.expires_at)}">${esc(link.expires_at)}</time>` : 'never'}</dd>
++</dl>`,
++  );
++}
++
++export function messagePage(title, message) {
++  return layout(title, `<h1>${esc(title)}</h1>\n<p>${esc(message)}</p>\n<p><a href="/">Home</a></p>`);
++}
+diff --git a/lib/store.mjs b/lib/store.mjs
+new file mode 100644
+index 0000000..f6e14ba
+--- /dev/null
++++ b/lib/store.mjs
+@@ -0,0 +1,130 @@
++// Link storage: an in-memory index persisted as one JSON file, replaced atomically on every change.
++// Concurrent changes are coalesced: each save() resolves once a write that includes every change made before
++// the call has reached the disk.
++
++import fs from 'node:fs';
++import path from 'node:path';
++import crypto from 'node:crypto';
++
++const FILE = 'links.json';
++
++export class Store {
++  constructor(dataDir) {
++    this.dir = path.resolve(dataDir);
++    this.file = path.join(this.dir, FILE);
++    /** @type {Map<string, {code:string,url:string,created_at:string,expires_at:string|null,clicks:number,token_hash:string}>} */
++    this.links = new Map();
++    /** Codes of deleted links: never reused. */
++    this.retired = new Set();
++    this.pending = null; // {promise, resolve, reject} for the next write
++    this.writing = false;
++    this.load();
++  }
++
++  load() {
++    fs.mkdirSync(this.dir, { recursive: true });
++    let text;
++    try {
++      text = fs.readFileSync(this.file, 'utf8');
++    } catch (err) {
++      if (err.code === 'ENOENT') return;
++      throw err;
++    }
++    let data;
++    try {
++      data = JSON.parse(text);
++    } catch (err) {
++      throw new Error(`Corrupt data file ${this.file}: ${err.message}`);
++    }
++    for (const link of data.links ?? []) this.links.set(link.code, link);
++    for (const code of data.retired ?? []) this.retired.add(code);
++  }
++
++  isTaken(code) {
++    return this.links.has(code) || this.retired.has(code);
++  }
++
++  get(code) {
++    return this.links.get(code);
++  }
++
++  add(link) {
++    this.links.set(link.code, link);
++  }
++
++  /** Removes a link and retires its code for good. */
++  remove(code) {
++    const link = this.links.get(code);
++    this.links.delete(code);
++    this.retired.add(code);
++    return link;
++  }
++
++  /** Puts a removed link back (used to roll back a delete whose save failed). */
++  restore(link) {
++    this.retired.delete(link.code);
++    this.links.set(link.code, link);
++  }
++
++  serialize() {
++    return JSON.stringify({ version: 1, links: [...this.links.values()], retired: [...this.retired] });
++  }
++
++  /** Persists the current state; resolves when it (or a later state) is on disk. */
++  save() {
++    if (this.pending) return this.pending.promise;
++    let resolve, reject;
++    const promise = new Promise((res, rej) => {
++      resolve = res;
++      reject = rej;
++    });
++    this.pending = { promise, resolve, reject };
++    this.flush(); // may take this.pending synchronously
++    return promise;
++  }
++
++  async flush() {
++    if (this.writing) return; // the running loop picks up the pending write
++    this.writing = true;
++    try {
++      while (this.pending) {
++        const batch = this.pending;
++        this.pending = null;
++        const snapshot = this.serialize(); // taken after every change of this batch was made
++        try {
++          await this.writeAtomic(snapshot);
++          batch.resolve();
++        } catch (err) {
++          batch.reject(err);
++        }
++      }
++    } finally {
++      this.writing = false;
++    }
++  }
++
++  async writeAtomic(text) {
++    const tmp = `${this.file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
++    let fh;
++    try {
++      fh = await fs.promises.open(tmp, 'w', 0o600);
++      await fh.writeFile(text, 'utf8');
++      await fh.sync();
++      await fh.close();
++      fh = null;
++      await fs.promises.rename(tmp, this.file);
++    } catch (err) {
++      if (fh) await fh.close().catch(() => {});
++      await fs.promises.unlink(tmp).catch(() => {});
++      throw err;
++    }
++  }
++
++  /** Resolves once no write is pending or in progress. */
++  async idle() {
++    while (this.pending || this.writing) {
++      if (this.pending) await this.pending.promise.catch(() => {});
++      else await new Promise((r) => setImmediate(r));
++    }
++  }
++}
+diff --git a/lib/validate.mjs b/lib/validate.mjs
+new file mode 100644
+index 0000000..6a7e89e
+--- /dev/null
++++ b/lib/validate.mjs
+@@ -0,0 +1,93 @@
++// Input validation: destination URLs, aliases, expiry timestamps.
++
++export const MAX_URL_LENGTH = 2048;
++export const MAX_EXPIRY_MS = 365 * 24 * 60 * 60 * 1000;
++export const RESERVED = new Set(['api', 'shorten', 'stats', 'static', 'admin', 'login', 'new']);
++const ALIAS_RE = /^[A-Za-z0-9_-]{3,32}$/;
++
++/** Returns an error message, or null when the (already trimmed) URL is valid. */
++export function checkUrl(url) {
++  if (url === '') return 'A URL is required.';
++  if (url.length > MAX_URL_LENGTH) return `The URL must be at most ${MAX_URL_LENGTH} characters long.`;
++  let parsed;
++  try {
++    parsed = new URL(url);
++  } catch {
++    return 'That is not a valid URL.';
++  }
++  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
++    return 'Only http and https URLs can be shortened.';
++  }
++  return null;
++}
++
++/** Returns an error message, or null when the (already trimmed, non-empty) alias is valid. */
++export function checkAlias(alias) {
++  if (!ALIAS_RE.test(alias)) {
++    return 'The alias must be 3 to 32 characters from A-Z, a-z, 0-9, "_" and "-".';
++  }
++  if (RESERVED.has(alias.toLowerCase())) return `"${alias}" is a reserved word and cannot be used as an alias.`;
++  return null;
++}
++
++const RFC3339_RE =
++  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
++
++function daysInMonth(year, month) {
++  if (month === 2) {
++    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
++    return leap ? 29 : 28;
++  }
++  return [4, 6, 9, 11].includes(month) ? 30 : 31;
++}
++
++/**
++ * Parses an RFC 3339 timestamp with a time zone.
++ * Returns {ms, extra} (ms: epoch milliseconds, truncated; extra: true when sub-millisecond digits were non-zero),
++ * or null when the string is not a valid RFC 3339 date-time.
++ */
++export function parseRfc3339(s) {
++  const m = RFC3339_RE.exec(s);
++  if (!m) return null;
++  const year = Number(m[1]);
++  const month = Number(m[2]);
++  const day = Number(m[3]);
++  const hour = Number(m[4]);
++  const minute = Number(m[5]);
++  const second = Number(m[6]);
++  const frac = m[7] ?? '';
++  if (month < 1 || month > 12) return null;
++  if (day < 1 || day > daysInMonth(year, month)) return null;
++  if (hour > 23 || minute > 59 || second > 59) return null;
++  let offsetMin = 0;
++  if (!m[8]) {
++    const oh = Number(m[10]);
++    const om = Number(m[11]);
++    if (oh > 23 || om > 59) return null;
++    offsetMin = (oh * 60 + om) * (m[9] === '-' ? -1 : 1);
++  }
++  const millis = Number((frac + '000').slice(0, 3));
++  const extra = /[1-9]/.test(frac.slice(3));
++  const d = new Date(0);
++  d.setUTCFullYear(year, month - 1, day);
++  d.setUTCHours(hour, minute, second, millis);
++  const ms = d.getTime() - offsetMin * 60000;
++  if (!Number.isFinite(ms)) return null;
++  return { ms, extra };
++}
++
++/**
++ * Validates an expires_at string against the current time.
++ * Returns {error} or {iso}.
++ */
++export function checkExpiry(value, nowMs) {
++  const parsed = parseRfc3339(value);
++  if (!parsed) {
++    return { error: 'expires_at must be an RFC 3339 timestamp with a time zone, e.g. 2026-03-08T00:00:00Z.' };
++  }
++  const { ms, extra } = parsed;
++  if (ms <= nowMs) return { error: 'expires_at must be in the future.' };
++  const max = nowMs + MAX_EXPIRY_MS;
++  if (ms > max || (ms === max && extra)) return { error: 'expires_at must be at most 365 days from now.' };
++  return { iso: new Date(ms).toISOString() };
++}
+diff --git a/server.mjs b/server.mjs
+new file mode 100644
+index 0000000..4507d43
+--- /dev/null
++++ b/server.mjs
+@@ -0,0 +1,522 @@
++// Shorty: a URL shortener. See SPEC.md.
++
++import http from 'node:http';
++import crypto from 'node:crypto';
++import fs from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { Store } from './lib/store.mjs';
++import { checkUrl, checkAlias, checkExpiry } from './lib/validate.mjs';
++import { formPage, createdPage, statsPage, messagePage } from './lib/pages.mjs';
++
++const MAX_BODY = 8192;
++const RATE_LIMIT = 10;
++const RATE_WINDOW_MS = 60_000;
++const CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
++const CODE_LENGTH = 7;
++
++class HttpError extends Error {
++  constructor(status, message, headers = {}) {
++    super(message);
++    this.status = status;
++    this.headers = headers;
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Helpers
++
++function generateCode() {
++  let code = '';
++  for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
++  return code;
++}
++
++function hashToken(token) {
++  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
++}
++
++function tokenMatches(token, hash) {
++  const a = Buffer.from(hashToken(token), 'hex');
++  const b = Buffer.from(hash, 'hex');
++  return a.length === b.length && crypto.timingSafeEqual(a, b);
++}
++
++/** Percent-encodes non-ASCII characters (and ASCII control characters, which a header cannot carry). */
++function encodeLocation(url) {
++  return url.replace(/[\x00-\x1f\x7f-￿]+/g, (s) =>
++    [...Buffer.from(s, 'utf8')].map((b) => '%' + b.toString(16).toUpperCase().padStart(2, '0')).join(''),
++  );
++}
++
++function mediaType(req) {
++  const ct = req.headers['content-type'];
++  if (typeof ct !== 'string') return '';
++  return ct.split(';')[0].trim().toLowerCase();
++}
++
++function clientIp(req) {
++  let ip = req.socket.remoteAddress ?? 'unknown';
++  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
++  return ip;
++}
++
++/**
++ * Reads the request body; resolves to a Buffer, or null when it is larger than MAX_BODY. An oversized body is still
++ * read to the end (and discarded) so the client gets a clean 413 instead of a reset connection; memory stays bounded
++ * and the server's request timeout bounds the time.
++ */
++function readBody(req) {
++  return new Promise((resolve, reject) => {
++    const chunks = [];
++    let size = 0;
++    req.on('data', (chunk) => {
++      size += chunk.length;
++      if (size <= MAX_BODY) chunks.push(chunk);
++      else chunks.length = 0;
++    });
++    req.on('end', () => resolve(size > MAX_BODY ? null : Buffer.concat(chunks)));
++    req.on('error', reject);
++  });
++}
++
++const utf8 = new TextDecoder('utf-8', { fatal: true });
++
++function decodeUtf8(buf) {
++  try {
++    return utf8.decode(buf);
++  } catch {
++    return null;
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Rate limiter: successful creations per client in a sliding window.
++
++class RateLimiter {
++  constructor() {
++    this.hits = new Map(); // ip -> sorted array of creation times (ms)
++  }
++
++  recent(ip, nowMs) {
++    const list = this.hits.get(ip);
++    if (!list) return [];
++    const fresh = list.filter((t) => t > nowMs - RATE_WINDOW_MS);
++    if (fresh.length === 0) this.hits.delete(ip);
++    else if (fresh.length !== list.length) this.hits.set(ip, fresh);
++    return fresh.filter((t) => t <= nowMs);
++  }
++
++  /** Returns null when allowed, else the Retry-After value in seconds. */
++  check(ip, nowMs) {
++    const recent = this.recent(ip, nowMs);
++    if (recent.length < RATE_LIMIT) return null;
++    const oldest = Math.min(...recent);
++    return Math.max(1, Math.ceil((oldest + RATE_WINDOW_MS - nowMs) / 1000));
++  }
++
++  record(ip, nowMs) {
++    const list = this.hits.get(ip) ?? [];
++    list.push(nowMs);
++    this.hits.set(ip, list);
++  }
++
++  forget(ip, nowMs) {
++    const list = this.hits.get(ip);
++    if (!list) return;
++    const i = list.lastIndexOf(nowMs);
++    if (i !== -1) list.splice(i, 1);
++  }
++
++  /** Drops clients with nothing in the window (keeps memory bounded). */
++  sweep(nowMs) {
++    for (const ip of [...this.hits.keys()]) this.recent(ip, nowMs);
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Server
++
++export function createServer(options = {}) {
++  const { dataDir, now = () => new Date(), baseUrl } = options;
++  if (typeof dataDir !== 'string' || dataDir === '') throw new TypeError('createServer: dataDir is required');
++  const store = new Store(dataDir);
++  const limiter = new RateLimiter();
++  const fixedBase = typeof baseUrl === 'string' && baseUrl !== '' ? baseUrl.replace(/\/+$/, '') : null;
++  const nowMs = () => now().getTime();
++
++  const sweeper = setInterval(() => limiter.sweep(nowMs()), RATE_WINDOW_MS);
++  sweeper.unref();
++
++  function base(req) {
++    if (fixedBase) return fixedBase;
++    return `http://${req.headers.host ?? 'localhost'}`;
++  }
++
++  function shortUrl(req, code) {
++    return `${base(req)}/${code}`;
++  }
++
++  function linkJson(req, link) {
++    return {
++      code: link.code,
++      url: link.url,
++      short_url: shortUrl(req, link.code),
++      created_at: link.created_at,
++      expires_at: link.expires_at,
++      clicks: link.clicks,
++    };
++  }
++
++  function isExpired(link, atMs) {
++    return link.expires_at !== null && atMs >= Date.parse(link.expires_at);
++  }
++
++  // -- responses --
++
++  function send(res, status, contentType, body, headers = {}) {
++    const buf = body === null ? null : Buffer.from(body, 'utf8');
++    res.statusCode = status;
++    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
++    if (contentType) res.setHeader('Content-Type', contentType);
++    if (buf) res.setHeader('Content-Length', buf.length);
++    res.end(buf ?? undefined);
++  }
++
++  function sendJson(res, status, value, headers) {
++    send(res, status, 'application/json', value === undefined ? null : JSON.stringify(value), headers);
++  }
++
++  function sendHtml(res, status, html, headers) {
++    send(res, status, 'text/html; charset=utf-8', html, headers);
++  }
++
++  const TITLES = {
++    400: 'Invalid request',
++    401: 'Unauthorized',
++    403: 'Forbidden',
++    404: 'Not found',
++    405: 'Method not allowed',
++    409: 'Conflict',
++    410: 'Link expired',
++    413: 'Request too large',
++    415: 'Unsupported media type',
++    429: 'Too many requests',
++    500: 'Server error',
++  };
++
++  function sendError(res, api, status, message, headers) {
++    if (api) sendJson(res, status, { error: message }, headers);
++    else sendHtml(res, status, messagePage(TITLES[status] ?? 'Error', message), headers);
++  }
++
++  // -- link creation, shared by the API and the form --
++
++  /**
++   * Runs the creation checks in the order the spec gives. `parse` turns the body text into
++   * {url, alias, expiresIso} or throws HttpError(400). Returns {link, token}.
++   */
++  async function createLink(req, expectedType, parse) {
++    const ip = clientIp(req);
++    const retry = limiter.check(ip, nowMs());
++    if (retry !== null) throw new HttpError(429, 'Too many links created; try again later.', { 'Retry-After': String(retry) });
++    if (mediaType(req) !== expectedType) throw new HttpError(415, `The request body must be ${expectedType}.`);
++    const body = await readBody(req);
++    if (body === null) throw new HttpError(413, `The request body must be at most ${MAX_BODY} bytes.`);
++    const text = decodeUtf8(body);
++    if (text === null) throw new HttpError(400, 'The request body is not valid UTF-8.');
++
++    const at = nowMs();
++    const input = parse(text, at);
++
++    let code = input.alias;
++    if (code !== null && store.isTaken(code)) throw new HttpError(409, `The alias "${code}" is already taken.`);
++    // Re-checked here, synchronously with the creation, so concurrent requests cannot overshoot the limit.
++    const retryNow = limiter.check(ip, at);
++    if (retryNow !== null) {
++      throw new HttpError(429, 'Too many links created; try again later.', { 'Retry-After': String(retryNow) });
++    }
++    if (code === null) {
++      do code = generateCode();
++      while (store.isTaken(code));
++    }
++
++    const token = crypto.randomBytes(24).toString('base64url'); // 32 characters
++    const link = {
++      code,
++      url: input.url,
++      created_at: new Date(at).toISOString(),
++      expires_at: input.expiresIso,
++      clicks: 0,
++      token_hash: hashToken(token),
++    };
++    store.add(link);
++    limiter.record(ip, at);
++    try {
++      await store.save();
++    } catch (err) {
++      // Roll back; the code stays retired since it may already have reached the disk.
++      store.remove(code);
++      limiter.forget(ip, at);
++      throw err;
++    }
++    return { link, token };
++  }
++
++  function parseApiBody(text, at) {
++    let data;
++    try {
++      data = JSON.parse(text);
++    } catch {
++      throw new HttpError(400, 'The request body is not valid JSON.');
++    }
++    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
++      throw new HttpError(400, 'The request body must be a JSON object.');
++    }
++    const { url, alias, expires_at: expires } = data;
++    if (url === undefined || url === null) throw new HttpError(400, '"url" is required.');
++    if (typeof url !== 'string') throw new HttpError(400, '"url" must be a string.');
++    if (alias !== undefined && alias !== null && typeof alias !== 'string') {
++      throw new HttpError(400, '"alias" must be a string.');
++    }
++    if (expires !== undefined && expires !== null && typeof expires !== 'string') {
++      throw new HttpError(400, '"expires_at" must be a string.');
++    }
++    const cleanUrl = url.trim();
++    const urlError = checkUrl(cleanUrl);
++    if (urlError) throw new HttpError(400, urlError);
++    const cleanAlias = typeof alias === 'string' ? alias.trim() : '';
++    if (cleanAlias !== '') {
++      const aliasError = checkAlias(cleanAlias);
++      if (aliasError) throw new HttpError(400, aliasError);
++    }
++    let expiresIso = null;
++    if (typeof expires === 'string') {
++      const result = checkExpiry(expires, at);
++      if (result.error) throw new HttpError(400, result.error);
++      expiresIso = result.iso;
++    }
++    return { url: cleanUrl, alias: cleanAlias === '' ? null : cleanAlias, expiresIso };
++  }
++
++  // -- route handlers --
++
++  async function apiCreate(req, res) {
++    const { link, token } = await createLink(req, 'application/json', parseApiBody);
++    sendJson(res, 201, { ...linkJson(req, link), delete_token: token }, { Location: `/api/links/${link.code}` });
++  }
++
++  async function formCreate(req, res) {
++    let submitted = { url: '', alias: '' };
++    try {
++      const { link, token } = await createLink(req, 'application/x-www-form-urlencoded', (text) => {
++        const params = new URLSearchParams(text);
++        submitted = { url: params.get('url') ?? '', alias: params.get('alias') ?? '' };
++        const url = submitted.url.trim();
++        const urlError = checkUrl(url);
++        if (urlError) throw new HttpError(400, urlError);
++        const alias = submitted.alias.trim();
++        if (alias !== '') {
++          const aliasError = checkAlias(alias);
++          if (aliasError) throw new HttpError(400, aliasError);
++        }
++        return { url, alias: alias === '' ? null : alias, expiresIso: null };
++      });
++      sendHtml(res, 201, createdPage(link, shortUrl(req, link.code), token));
++    } catch (err) {
++      if (!(err instanceof HttpError)) throw err;
++      sendHtml(res, err.status, formPage({ error: err.message, ...submitted }), err.headers);
++    }
++  }
++
++  function apiGet(req, res, code) {
++    const link = store.get(code);
++    if (!link) throw new HttpError(404, 'No such link.');
++    sendJson(res, 200, linkJson(req, link));
++  }
++
++  async function apiDelete(req, res, code) {
++    const link = store.get(code);
++    if (!link) throw new HttpError(404, 'No such link.');
++    const auth = req.headers.authorization;
++    const m = typeof auth === 'string' ? /^Bearer +(\S+) *$/i.exec(auth) : null;
++    if (!m) throw new HttpError(401, 'A delete token is required: Authorization: Bearer <token>.', { 'WWW-Authenticate': 'Bearer' });
++    if (!tokenMatches(m[1], link.token_hash)) throw new HttpError(403, 'Wrong delete token.');
++    store.remove(code);
++    try {
++      await store.save();
++    } catch (err) {
++      store.restore(link);
++      throw err;
++    }
++    sendJson(res, 204, undefined);
++  }
++
++  async function redirect(req, res, code) {
++    const link = store.get(code);
++    if (!link) throw new HttpError(404, 'There is no link with this code.');
++    if (isExpired(link, nowMs())) throw new HttpError(410, 'This link has expired.');
++    link.clicks += 1;
++    try {
++      await store.save();
++    } catch (err) {
++      link.clicks -= 1;
++      throw err;
++    }
++    send(res, 302, null, null, { Location: encodeLocation(link.url), 'Cache-Control': 'no-store' });
++  }
++
++  function stats(req, res, code) {
++    const link = store.get(code);
++    if (!link) throw new HttpError(404, 'There is no link with this code.');
++    sendHtml(res, 200, statsPage(link, shortUrl(req, link.code)));
++  }
++
++  // -- routing --
++
++  /** Returns {api, allow, handler} for a path, or null when the path is unknown. */
++  function route(pathname) {
++    if (pathname === '/api' || pathname.startsWith('/api/')) {
++      if (pathname === '/api/links') return { api: true, methods: { POST: apiCreate } };
++      const m = /^\/api\/links\/([^/]+)$/.exec(pathname);
++      if (m) {
++        const code = m[1];
++        return {
++          api: true,
++          methods: { GET: (q, s) => apiGet(q, s, code), DELETE: (q, s) => apiDelete(q, s, code) },
++        };
++      }
++      return null;
++    }
++    if (pathname === '/') return { api: false, methods: { GET: (q, s) => sendHtml(s, 200, formPage()) } };
++    if (pathname === '/shorten') return { api: false, methods: { POST: formCreate } };
++    let m = /^\/([^/]+)\/stats$/.exec(pathname);
++    if (m) return { api: false, methods: { GET: (q, s) => stats(q, s, m[1]) } };
++    m = /^\/([^/]+)$/.exec(pathname);
++    if (m) return { api: false, methods: { GET: (q, s) => redirect(q, s, m[1]) } };
++    return null;
++  }
++
++  function decodePath(raw) {
++    // Codes only contain URL-safe characters, but decode so that e.g. %41 still matches "A".
++    return raw
++      .split('/')
++      .map((seg) => {
++        try {
++          return decodeURIComponent(seg);
++        } catch {
++          return seg;
++        }
++      })
++      .map((seg) => (seg.includes('/') ? '\0' : seg))
++      .join('/');
++  }
++
++  async function handle(req, res) {
++    let api = false;
++    try {
++      const raw = (req.url ?? '/').split('?')[0].split('#')[0];
++      const pathname = raw.startsWith('/') ? decodePath(raw) : null;
++      api = pathname !== null && (pathname === '/api' || pathname.startsWith('/api/'));
++      const r = pathname === null ? null : route(pathname);
++      if (!r) throw new HttpError(404, 'Not found.');
++      api = r.api;
++      const handler = Object.hasOwn(r.methods, req.method) ? r.methods[req.method] : null;
++      if (!handler) {
++        const allow = Object.keys(r.methods).join(', ');
++        throw new HttpError(405, `Method ${req.method} is not allowed here; use ${allow}.`, { Allow: allow });
++      }
++      await handler(req, res);
++    } catch (err) {
++      if (res.headersSent) {
++        res.destroy();
++        return;
++      }
++      if (err instanceof HttpError) {
++        sendError(res, api, err.status, err.message, err.headers);
++      } else {
++        console.error('shorty: request failed:', err);
++        sendError(res, api, 500, 'Internal server error.');
++      }
++    }
++  }
++
++  const server = http.createServer((req, res) => {
++    handle(req, res).catch((err) => {
++      console.error('shorty: unexpected error:', err);
++      res.destroy();
++    });
++  });
++  server.on('close', () => clearInterval(sweeper));
++  server.on('clientError', (err, socket) => {
++    if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
++    else socket.destroy();
++  });
++  server.store = store; // for graceful shutdown
++  return server;
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Command line: node server.mjs --port 8080 --data ./data [--base-url URL]
++
++function parseArgs(argv) {
++  const out = {};
++  for (let i = 0; i < argv.length; i++) {
++    let arg = argv[i];
++    let value;
++    const eq = arg.indexOf('=');
++    if (arg.startsWith('--') && eq !== -1) {
++      value = arg.slice(eq + 1);
++      arg = arg.slice(0, eq);
++    }
++    const take = () => {
++      if (value !== undefined) return value;
++      if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
++      return argv[++i];
++    };
++    if (arg === '--port') out.port = take();
++    else if (arg === '--data') out.data = take();
++    else if (arg === '--base-url') out.baseUrl = take();
++    else throw new Error(`unknown argument: ${arg}`);
++  }
++  return out;
++}
++
++function isMain() {
++  if (typeof import.meta.main === 'boolean') return import.meta.main;
++  if (!process.argv[1]) return false;
++  try {
++    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
++  } catch {
++    return false;
++  }
++}
++
++if (isMain()) {
++  let args;
++  try {
++    args = parseArgs(process.argv.slice(2));
++    if (args.port === undefined) throw new Error('--port is required');
++    if (!/^\d+$/.test(args.port) || Number(args.port) > 65535) throw new Error(`invalid port: ${args.port}`);
++    if (!args.data) throw new Error('--data is required');
++    if (args.baseUrl !== undefined) {
++      const u = new URL(args.baseUrl);
++      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('--base-url must be http or https');
++    }
++  } catch (err) {
++    console.error(`shorty: ${err.message}`);
++    console.error('usage: node server.mjs --port 8080 --data ./data [--base-url https://sho.rt]');
++    process.exit(2);
++  }
++  const server = createServer({ dataDir: args.data, baseUrl: args.baseUrl });
++  server.listen(Number(args.port), () => {
++    console.log(`shorty listening on port ${server.address().port}, data in ${args.data}`);
++  });
++  const shutdown = () => {
++    server.close();
++    server.closeIdleConnections?.();
++    server.store.idle().then(() => process.exit(0));
++    setTimeout(() => process.exit(0), 5000).unref();
++  };
++  process.on('SIGINT', shutdown);
++  process.on('SIGTERM', shutdown);
++}

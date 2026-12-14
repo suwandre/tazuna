@@ -1,0 +1,29 @@
+The round-trip bug is fixed. Parentheses around a duration that reduces to a single literal now survive `Expr.String()`, and the parser, `promql`, `rules`, and `web/api/v1` test suites all pass. The changes are uncommitted in the working tree.
+
+**Output now:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo[10m:(1m)]` | `foo[10m:1m]` | `foo[10m:(1m)]` |
+
+The unit-less `(5)` prints as `(5)` rather than `(5s)`, which is an exact round-trip. The `+` is dropped, as it already is for unparenthesised `+5`.
+
+**How it works:** a parenthesised literal in a duration position is now a `Wrapped` `*DurationExpr` with a unary `+` around the literal, following the existing `-(1^2)` shape. `NumberLiteral` has no wrapped flag, and `OriginalOffset`/`Range` are plain durations, so this was the smallest change that keeps the parens. The grammar changes are in `generated_parser.y`, and I regenerated `generated_parser.y.go` with the repo's `goyacc`.
+
+**Choices to review:**
+- **AST shape:** for `(N)` offsets and ranges, `OriginalOffsetExpr`/`RangeExpr`/`StepExpr` are now set, and `OriginalOffset`/`Range`/`Step` are still populated at parse time. Existing parse-time values and the `> 0` checks are unchanged. Two existing parse expectations (`offset +(5)`, `offset -(5)`) gained the new expression field.
+- **Subquery step printing:** `SubqueryExpr` now prefers `StepExpr` over the numeric `Step`, matching how ranges already behave. After preprocessing, a `step()`-based subquery therefore prints as `step()` instead of its resolved value.
+
+**Tests:**
+- `TestExprString`: nine new round-trip cases covering the issue's table and neighbours, which all failed before the fix.
+- `TestParseExpressions`: `foo[(5s)]` structure, and `foo[(0)]`/`foo[-(5)]` rejected with the positive-duration error.
+- `TestCalculateDuration`: evaluation of the wrapped plus and minus shapes, with and without negatives allowed.
+- I also checked through `PreprocessExpr` that offsets and ranges evaluate correctly and re-parse stably. That check was a temporary file, now removed.
+
+`golangci-lint` reports four gofumpt findings in files I didn't touch; the untouched baseline shows the same four. The `parser panic` line in test output is the intentional `TestRecoverParserRuntime` case.
+
+I did not commit or open a PR. If you want one, AGENTS.md needs a `area: short description` title (e.g. `promql/parser: keep parentheses around literal durations`), a `release-notes` block with `[BUGFIX]`, `Fixes #...` in the body, and `git commit -s` for DCO.

@@ -1,0 +1,21 @@
+I've written `answers.json` in the memo's format. I checked the numbers for internal consistency and that the file loads as JSON, but nobody has reviewed them independently.
+
+| Figure | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue left out | $1,744,148.40 |
+| Top three customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% (Q3 $8.19M → Q4 $8.66M) |
+| Reversal entries left out | 840 |
+
+**How I counted, following the memo's rules:**
+- **German duplicates:** 72 entry ids in the DE01 export appear on more than one line. The repeated lines are exact copies, so I counted each entry once.
+- **Reversals:** each subsidiary has 140 reversing entries, and every one names an existing entry in the same file. No entry is reversed twice, and no reversal is itself reversed. So 3 × 140 reversing entries plus their 140 originals each gives 840. Both sides are left out even when they fall in different years.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are left out of every consolidated figure. The intercompany revenue figure is the revenue those entries would have added, after reversals were removed. Bank entries count as external, but they post only to `other` accounts, so they don't appear in any figure.
+- **Currency:** each entry is converted at its own month's average rate. I kept full precision and rounded only the final numbers.
+
+The scripts I used are in `/tmp/cons/` (outside the project) if you want to rerun them; nothing in `data/` was changed.

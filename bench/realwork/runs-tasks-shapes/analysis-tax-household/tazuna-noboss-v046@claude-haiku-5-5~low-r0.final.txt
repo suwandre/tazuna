@@ -1,0 +1,28 @@
+I've written `answers.json` in the repo root. The return comes out at a **refund of 2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross, all markets) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | -13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | -2,526.80 |
+
+The calculation is in a script outside the repo (`tax-scratch/calc.py`). I checked the figures by hand where I could, and the FIFO result does not depend on how same-day purchases are ordered. The file is not committed.
+
+Judgement calls that shape the numbers:
+- **Ada's statement:** I used the corrected Westbrook statement and ignored the original. Her pension contributions total 10,799.10 T, so only the 10,000 T allowance is deducted.
+- **Interest:** Lumen Bank interest and corrections for 2025 are included, along with the three interest certificates. Pia's account counts because it belongs to a household member. The savings allowance wipes out most of it.
+- **Rent:** The January 2026 rent paid on 29 December 2025 counts as 2025 rent, because it was received in 2025. The January 2025 rent was paid in December 2024 and is excluded.
+- **Childcare:** Only Pia and Ole count, since Max turned 13 in 2025 and Lina is over 13. Pia's childcare is capped at 4,000 T.
+- **Child credit:** Three children qualify (Max, Pia, Ole), since Lina turned 18 in 2025.
+- **Tax paid:** This is the withholding on the counted statements, plus the 2025 domestic dividend withholding, plus the four 650 T instalments. The 2024 balance, 2024 late interest and the 2023 refund are excluded.

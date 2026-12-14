@@ -1,0 +1,17 @@
+I added a `--once` flag to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload`, since all four share the same option flags. The new tests pass, along with the existing config consolidation tests and `go vet`. I didn't run the full package test suites or `make lint`.
+
+**How it works**
+- The change is applied to the config after all layers are merged, and before scenarios are derived and validated. `k6 archive` and `k6 cloud run` serialize that merged config, so they get the changed scenario too.
+- **No scenarios:** the script runs `default()` as a `default` scenario with 1 VU and 1 iteration (executor `shared-iterations`).
+- **One scenario:** the scenario keeps its name, `exec`, `env`, `tags` and `options` (browser options included) and is switched to `shared-iterations` with 1 VU and 1 iteration. Everything else is dropped, including `startTime` and `gracefulStop`. The top-level `vus`, `iterations`, `duration` and `stages` are cleared as well.
+- **Several scenarios:** it fails with `--once can run a single scenario only` (invalid-config exit code).
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --<flag>`.
+- `setup()` and `teardown()` run as usual.
+
+The logic is in `internal/cmd/once.go`, the flag is defined in `options.go`, and `test_load.go` calls it.
+
+**Decision for you:** only the command-line flags are rejected. If `K6_ITERATIONS`/`K6_VUS`-style environment variables or the config file set those values, `--once` silently overrides them. Erroring there as well is a small change if you'd prefer it.
+
+**Tests**
+- `internal/cmd/once_test.go` covers the no-scenario, single-scenario and multiple-scenario cases and each conflicting flag.
+- `internal/cmd/tests/cmd_run_once_test.go` runs real scripts. It checks that the single iteration keeps the scenario's name, env and tags, that setup and teardown run, and the two error messages.

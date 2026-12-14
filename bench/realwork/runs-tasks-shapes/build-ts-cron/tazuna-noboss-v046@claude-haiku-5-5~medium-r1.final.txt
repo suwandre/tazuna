@@ -1,0 +1,17 @@
+I implemented the cron library in `src/cron.ts`, following SPEC.md. All 18 tests pass under `npm test`, which runs `node --test test/cron.test.ts`.
+
+**What's there**
+- `src/cron.ts` exports `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` interface. It is erasable TypeScript only, with no dependencies.
+- `Schedule` has the five expanded arrays from the spec. It also has two extra booleans, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, which record whether each day field starts with `*`. The day rule needs them.
+- `test/cron.test.ts` covers the spec's examples and the error cases. The `package.json` change is only the `test` script.
+
+**Behaviour**
+- Parsing handles lists, ranges, steps, the `a/n` short form, names, day-of-week 7 as Sunday, and macros. Invalid input throws `CronError` with a message saying what is wrong.
+- Impossible expressions such as `0 0 30 2 *` are rejected. The check only applies when the day-of-week field starts with `*`, as the spec says.
+- The day rule is OR when both day fields are restricted and AND otherwise.
+- `nextRuns` returns whole minutes strictly after `from` and does not modify `from`. It searches by day and skips months, so 200 runs of `0 0 29 2 *` take a few milliseconds. Bad `count` or `from` values throw `RangeError`.
+- `matches` ignores seconds and milliseconds.
+
+**Verification**
+- Tests cover the spec's boundary cases: 09:59:59.999 and 10:00:30 as the start time, Feb 29 across 2100, and the day-rule examples checked against real 2026–2027 weekdays.
+- I did not commit anything.

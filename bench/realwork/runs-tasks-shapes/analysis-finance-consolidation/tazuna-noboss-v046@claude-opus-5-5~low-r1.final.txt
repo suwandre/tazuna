@@ -1,0 +1,22 @@
+I've written the FY2025 consolidated figures to `answers.json`, in the memo's format. All amounts are in US dollars.
+
+| Question | Answer |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top 3 customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Entries left out as reversals | 840 |
+
+I worked these out with a short script that applies the memo's rules as written. I didn't check the results against anything independent.
+
+Checks on the data along the way:
+- **Repeated lines in the German export:** there were 72, and every one was an exact copy of an earlier line, so each entry was counted once.
+- **Reversals:** every reversing entry pointed to an entry that exists in the exports.
+- **Accounts and counterparties:** every account number is in the chart of accounts. The only internal counterparty codes that appear are US01, DE01 and JP01, so nothing intercompany was missed.
+
+The script is at `/tmp/s/c.py` if you want to re-run it; run it from this folder.

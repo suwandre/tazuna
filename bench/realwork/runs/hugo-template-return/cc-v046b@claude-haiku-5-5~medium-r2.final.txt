@@ -1,0 +1,30 @@
+`return` now works anywhere in a template, not just at the end of a partial. It's implemented as a sentinel error, so the Go template fork is untouched. The `tpl/...` and `hugolib/...` suites pass, except for failures that also happen on the untouched baseline (listed below).
+
+**How it works**
+- `return` is a real template function: `Namespace.Return(args ...any)` in `tpl/partials/partials.go` returns a `*tpl.ReturnError` carrying the optional value. Execution stops at the first `return` reached.
+- In a partial, `doInclude` catches the error with `errors.As` and uses its value. If there's no `return`, the partial returns its rendered output as before.
+- In any other template (page, shortcode, render hook), `TemplateStore.ExecuteWithContext` swallows the error, so the render just ends at that point.
+- The sentinel bypasses `addFileContext`, which reads source files on every error. Routing early returns through it would have made each one slower.
+- Removed the old AST rewriting in `templatetransform.go`, the `contextWrapper` type, and `ParseInfo.HasReturn`.
+
+**Decisions to review**
+- **Unparenthesized form kept.** `{{ return add . 42 }}` and `{{ return math.ModBool . 2 }}` (in the docs and existing tests) would break now that `return` is a real function. `wrapReturnArgs` in `templatetransform.go` rewrites them to `return (…)`.
+- **Partial with no reached `return`** now returns its rendered output. Previously it returned `nil`. This matches the docs' "else, the rendered output" wording, but it is a behavior change.
+- **`return` in a page template** stops that template's output without an error, which is what the issue asked for.
+- **`TestPartialReturnPanicIssue13600`** asserted the error text the old rewrite produced by accident. I changed the expectation to `can't iterate over`, the real error now. The test still checks that it errors instead of panicking.
+- **Docs** in `docs/content/en/functions/go-template/return.md` are updated for the new semantics.
+
+**Tests added**
+- `TestReturnEarlyInPartial`: early exit and fall-through output.
+- `TestReturnFromInnerPartialDoesNotEndOuterPartial`: scoping to the calling partial.
+- `TestReturnWithoutValueInPartial`: a bare `return` yields an empty value.
+- `TestReturnEarlyInTemplate` in `hugolib/template_test.go`: early exit from a regular template.
+
+**Failing tests, not caused by this change**
+- These fail the same way on the untouched baseline (`git stash`), so they come from the environment (network/git/module setup):
+  - `TestModulePrivateRepo`, `TestGitInfoFromGitModule*` (hugolib)
+  - `TestVimeoShortcode` (tpl/tplimpl)
+  - `TestGetRemoteHead`, `TestGetRemoteResponseHeaders` (resources/resource_factories/create)
+
+**Not run**
+- `./check.sh` didn't run end to end. Its `go test -failfast ./...` would stop at the baseline failures above. I ran its gofmt and vet steps (clean). staticcheck isn't installed here.

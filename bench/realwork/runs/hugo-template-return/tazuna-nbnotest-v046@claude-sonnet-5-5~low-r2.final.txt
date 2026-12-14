@@ -1,0 +1,13 @@
+`return` now works in any template, anywhere in it, and can take zero or one value. The new and updated tests pass. In `./tpl/...` and `./hugolib` the only failures left are `TestVimeoShortcode`, `TestModulePrivateRepo` and the `TestGitInfo*` tests. `TestVimeoShortcode` also fails with my changes stashed. The module and git-info tests fail on network access (403 on GitHub). I didn't run `./check.sh`.
+
+**How it works**
+- `texttemplate.ReturnError` is a sentinel error with `Value` and `HasValue`. I defined it in the forked `exec.go`, in a three-line change.
+- When a template function returns that error, `evalCall` panics with it, and `errRecover` hands it back as the error from `Execute`.
+- `partials.Return` backs the `return` alias and builds the error. `doInclude` then uses the returned value if there is one. Otherwise it uses the buffered output, so a bare `{{ return }}` just stops the partial and keeps what was already rendered.
+- `TemplateStore.ExecuteReturn` is the new entry point that exposes the sentinel to partials. `ExecuteWithContextAndKey` now discards it, so `{{ return }}` in a normal template just stops rendering there.
+- I removed the old return-node rewriting in `templatetransform.go`, along with `contextWrapper` and `ParseInfo.HasReturn`.
+
+**Syntax change**
+`return` is now an ordinary function, so `{{ return add . 42 }}` no longer works. It has to be `{{ return (add . 42) }}`. I changed `complex.tpl` in `TestPartialWithReturn` to the parenthesized form. The old pipeline quirk in `TestPartialReturnPanicIssue13600`, `return ( delimit . ", " ) | string`, now fails earlier, in `delimit`, so I changed its expected error to "error calling delimit". If you want the old unparenthesized form to keep working, that needs more work.
+
+I added `TestReturnEarly` in `hugolib/template_test.go`. It covers early returns from partials, a bare `return`, `return nil`, a return from inside `range`, and a `return` in a page template that skips the rest of the template.

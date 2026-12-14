@@ -1,0 +1,13 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It needs a real run through those commands before I'd call it done. I ran only the new unit tests plus the existing config tests in `internal/cmd`, which pass. `go vet` is clean, and I didn't run the full package.
+
+When `--once` is set, config consolidation (in `getConsolidatedConfig`) replaces the scenarios with a single `shared-iterations` scenario with 1 VU and 1 iteration. Every case is handled by `applyOnce` in `internal/cmd/config.go`:
+- **No scenarios:** it creates the `default` scenario.
+- **One scenario:** it keeps the scenario's name, `exec`, `env`, `tags` and scenario `options`. It drops `startTime`, `gracefulStop` and `maxDuration` along with the executor-specific fields. The spec lists only `vus`, `iterations`, `duration` and `stages` as discarded, so say if those three should be kept.
+- **Several scenarios:** it fails with `--once can run a single scenario only`.
+- **With a CLI shortcut:** it fails with `--once cannot be combined with --iterations` (or `--vus`, `--duration`, `--stage`). Only CLI flags trigger this. Shortcut values from the script's `options` or from environment variables are silently discarded.
+
+Both errors exit with the invalid-config code.
+
+The flag is defined in `internal/cmd/options.go`, so `archive` and `cloud upload` also accept it. I haven't checked how `cloud upload` handles it. `K6_ONCE` is not read from the environment. I did not touch the `cloud run` code that sends the script to the cloud, so I haven't confirmed the flag reaches it.
+
+The tests are in `internal/cmd/once_test.go` and cover the four cases above.

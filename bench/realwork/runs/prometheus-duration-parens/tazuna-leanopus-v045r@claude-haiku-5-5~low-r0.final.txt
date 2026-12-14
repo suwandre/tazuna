@@ -1,0 +1,15 @@
+Parenthesized plain numbers in duration positions now survive `Expr.String()`. The parser, promql, and web API tests pass.
+
+**Root cause:** A parenthesized plain number in an offset or range was collapsed into a bare `NumberLiteral`/`time.Duration`, and that has nowhere to store the parens. Only `*DurationExpr` has a `Wrapped` field.
+
+**Changes:**
+- `generated_parser.y` and the regenerated `generated_parser.y.go`: `(N)` now becomes a `Wrapped` unary `*DurationExpr` wrapping the literal instead of the bare literal.
+- `parse.go` (`applyUnaryOpToDurationExpr`): for a parenthesized literal under a unary sign, the same wrapping applies, so `+(5)` and `-(5)` keep their parens too.
+- `printer_test.go`: round-trip cases for all the issue's examples, plus `foo[(5s)] offset -(5s)`.
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations now use the `OriginalOffsetExpr` shape instead of a plain `OriginalOffset`.
+
+**Things to be aware of:**
+- **AST shape change:** `foo offset +(5)` and `foo offset -(5)` now produce `OriginalOffsetExpr` rather than `OriginalOffset`. The evaluated offset is unchanged, and `promql`'s duration evaluator and the web API tests pass. Downstream code that inspects `OriginalOffset` for these exact inputs will see a zero value.
+- **Positions:** the wrapping nodes take the literal's position range, not the parens', so error positions for these nodes point at the number.
+
+I did not run `make lint` or the benchmarks; this is a bug fix, not a perf change.

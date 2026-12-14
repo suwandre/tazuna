@@ -1,0 +1,17 @@
+`return` now works in any template, not just partials, and it can sit anywhere in the template instead of only at the end.
+
+The remaining failures in `go test ./tpl/... ./hugolib/...` are the Vimeo shortcode test and four git-module tests, which need network access. I assumed that from the 403 errors on the git-module ones; I didn't run them against the base commit to confirm. `./check.sh` stopped at the staticcheck install step because the module proxy is disabled here, so staticcheck itself didn't run.
+
+**What changed**
+- **Sentinel error:** `return` is now a real template function, `partials.Namespace.Return(args ...any) (any, error)`. It returns a `*texttemplate.ReturnError{Value}`, defined in `hugo_template.go` in our fork of Go's template package. Go's own template code is unchanged apart from two small additions:
+  - Where a function call's error is handled, `ReturnError` is turned into a panic.
+  - `errRecover` catches that panic and returns the error.
+- **Callers:** `TemplateStore.ExecuteWithContext` treats it as normal completion, so a bare `{{ return }}` ends a page or shortcode template quietly. Partials read `Value` from it.
+- **Removed:** the old AST rewrite is gone, along with the `contextWrapper`, `HasReturn` and the code that rewrote `.` and `$`.
+
+**Behaviour changes**
+- **Parentheses required:** `{{ return add . 42 }}` no longer works, because `return` is now an ordinary function and its argument must be written `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` accordingly. This could break existing user templates, so you may want to call it out in the release notes.
+- **No `return` reached:** a partial that never hits `return` now gives back its rendered output. Before, a partial that contained a `return` would give back nothing if that `return` wasn't reached.
+- **Existing test changed:** `TestPartialReturnPanicIssue13600` expected the old rewrite's quirky error, so I changed it to expect the plain `delimit` error, `can't iterate over`.
+
+I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers an early return from a home template, an early return from a partial, a return from inside `range`, and a partial with no `return`.

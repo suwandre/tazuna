@@ -1,0 +1,11 @@
+Quoted `"{"` and `"}"` no longer count as block delimiters, so `respond "{"` inside a site block now parses. The `caddyfile` and `httpcaddyfile` package tests pass.
+
+I made the change in `caddyconfig/caddyfile/parse.go`, in four places:
+- **Directive parsing:** the nesting checks in `directive()` now ignore quoted braces.
+- **Server-block end:** `directives()` no longer treats a quoted `"}"` as the end of the block.
+- **Block-token collection:** the nesting count in the code that gathers a block's tokens skips quoted braces.
+- **Snippet detection:** the nesting count in the snippet-detection pass skips quoted braces.
+
+I added two cases to `TestParseAll` in `parse_test.go`, one for `respond "{"` and one for `respond "}"`, each inside a `:8080` block.
+
+I didn't add an integration test, so the end-to-end Caddyfile adaptation of `respond "{"` isn't tested.

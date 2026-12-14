@@ -1,0 +1,23 @@
+`slug` now works on section, taxonomy and term pages. It renames that segment of the URL for the page itself and for everything below it. Your example produces exactly the paths you listed: `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`.
+
+**Tests:** the new tests pass, as do `resources/page/...` and the `hugolib` subpackages. In the full `hugolib` run, 4 tests failed (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`). All four need to reach github.com, which this sandbox blocks. `./check.sh` stopped early because it couldn't install `staticcheck` offline, so I ran `gofmt` and `go vet` myself instead; both are clean.
+
+**How it works:**
+- `hugolib/page__paths.go`: a new helper, `sectionPathWithSlugs`, walks up a section's parents and swaps in any slug it finds. Section, taxonomy and term pages use the result as their path. Regular pages swap their section's prefix for the slugged one, which also covers pages in plain subdirectories with no `_index.md`.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `Dir` field holding that slugged directory. When it's empty, path building falls back to the old behaviour.
+- A `url` set in front matter, or a permalink pattern in config, still takes precedence. I left the permalink tokens alone because `:sectionslug` and `:sectionslugs` already read section slugs.
+
+**Tests added** (in `resources/page/path_integration_test.go`):
+- Your multilingual example, plus nested sections, a page in a folder that isn't a section, a taxonomy and term with slugs, and bundle resources.
+- `disablePathToLower`, to check the slug's capitalisation is kept.
+- Server mode: editing a section's slug moves the section, its pagination and its child pages to the new URLs.
+
+I also checked that pagination and `uglyURLs` work.
+
+**Decision for you:** this changes the URLs of existing sites. Before, a `slug` in an `_index.md` was silently ignored; now it moves that section and every page under it. If you'd rather avoid that, it could be put behind a config option.
+
+**Other notes:**
+- I updated the slug section of `docs/content/en/content-management/urls.md`, which said slug doesn't apply to these page types.
+- One thing in the tests isn't from this change: a resource file with no language code (like `a.txt`) is shared between languages, so the Spanish page links to the English copy. The test uses `a.es.txt` to check the slugged resource path.
+
+Nothing is committed.

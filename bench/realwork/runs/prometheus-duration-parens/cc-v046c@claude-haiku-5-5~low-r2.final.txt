@@ -1,0 +1,19 @@
+Fixed: parentheses around a single number literal in a duration position now survive `Expr.String()`. The `promql/...` test packages pass and `golangci-lint` is clean on the parser package. The changes are uncommitted.
+
+**Cause:** the grammar returned a bare `*NumberLiteral` for `(N)`, and the offset and range rules then folded it into `OriginalOffset` or `Range`. That dropped the parentheses before printing.
+
+**Fix:** a parenthesised literal is now wrapped in a `DurationExpr` with `Wrapped` set, the same way `(5m + 1m)` is already represented. The printer needed no changes.
+- `promql/parser/parse.go`: new helpers `wrapNumberLiteralInParens` and `parenDurationExpr`; `applyUnaryOpToDurationExpr` handles the `+(N)` and `-(N)` forms.
+- `promql/parser/generated_parser.y` and `generated_parser.y.go`: the paren rule calls `parenDurationExpr`. I edited both by hand to match, without regenerating with goyacc, so running `make parser` should produce the same result.
+
+**Behaviour change:** `foo offset (5)`, `+(5)` and `-(5)` now produce `OriginalOffsetExpr` instead of `OriginalOffset`. The engine evaluates these through the same path as `(5m + 1m)`, and the promql tests pass. Anything that reads `OriginalOffset` directly will see zero for these inputs.
+
+**Output:** a bare `5` in a duration position prints as `(5)`, not `(5s)`, because it is not a unit-bearing literal. So every case in the issue round-trips exactly, including `foo offset (5)`, `foo offset -(5)` and `foo[(5s)]`.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for the issue's inputs, plus the already-working forms as regression guards.
+- `parse_test.go`: the `+(5)` and `-(5)` expectations now assert the new AST shape.
+
+`TestRecoverParserRuntime` prints a parser panic to stderr; that test panics on purpose, so the output is expected.
+
+I did not add a PR, release-notes block or `git commit -s` sign-off, since you didn't ask for a commit. AGENTS.md asks for those on a PR.

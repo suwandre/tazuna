@@ -1,0 +1,12 @@
+`answers.json` is written and independently cross-checked.
+
+Key handling decisions from the memo/changelog:
+
+- **ST03 Fahrenheit → Celsius**: rows stamped before `2025-04-15T09:00Z` converted with `(F−32)×5/9`; that boundary checked continuous (26.9°F ≈ −2.8°C, next row −3.0°C).
+- **Duplicates**: first occurrence per timestamp in each file kept, all later ones dropped — including ST04's re-sent hours and ST05's backfill block at the end. Total dropped: **235** (ST02 35, ST04 140, ST05 60).
+- **Local days**: each timestamp shifted by the station's fixed offset (including `+05:30`), keeping only local 2025.
+- **Precipitation**: JSONL `prcp` converted from tenths of mm; missing `-9999` skipped, duplicates not double-counted.
+- **Complete days / heatwaves**: ≥18 valid temps; heatwave runs broken by any non-qualifying day, including absent/incomplete days (e.g. ST01 2025-03-24, ST03 2025-06-04, ST04 2025-07-20 & 2025-10-18, ST06 2025-10-13).
+- **Rounding**: only final figures (temps 2 dp, precip 1 dp).
+
+Highlights: longest heatwave ST04 from 2025-08-14 (15 days), coldest night ST03 on 2025-01-20 (−21.83 °C), wettest day ST04 on 2025-10-06 (83.5 mm).

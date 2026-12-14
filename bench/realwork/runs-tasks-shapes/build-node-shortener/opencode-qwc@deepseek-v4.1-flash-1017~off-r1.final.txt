@@ -1,0 +1,19 @@
+I've built the URL shortener in `server.mjs` and tested it against the spec. All 29 tests in `test/shorty.test.mjs` pass (stable over repeated runs), and I also ran the real command line end to end, including a restart.
+
+**How it's laid out**
+- `server.mjs` exports `createServer({ dataDir, now, baseUrl })` and starts nothing on import. Run directly, it serves `--port`, `--data` and `--base-url` on all interfaces.
+- `package.json` gains `npm test`, and `README.md` describes running and testing it.
+
+**Behaviour highlights**
+- **Codes and aliases:** generated codes are 7 random characters from `node:crypto`; aliases are trimmed, checked for length and characters, and compared against the reserved words case-insensitively. Both share one namespace, and codes of deleted links stay reserved.
+- **Create ordering:** 429 (rate limit), 415 (content type), 413 (over 8 KiB), 400 (bad input), 409 (alias taken) — checked in that order for both the JSON API and the form, including expiry validation that rejects dates like February 30 without relying on `Date`'s silent rollover.
+- **Delete tokens:** random 32-character strings, returned once and stored only as SHA-256 hashes, compared in constant time. Checks run as 404 → 401 → 403 → 204.
+- **Redirects:** 302 with the stored URL percent-encoded in `Location` and `Cache-Control: no-store`; expired links get 410, unknown or deleted ones 404. Each click is counted and saved before the redirect is sent, so concurrent clicks are all counted.
+- **Persistence:** every change is written to `data/links.json` via a temporary file and atomic rename before the response is sent, and writes are serialised so concurrent requests can't corrupt the file. A restart resumes with links, clicks, tokens and used codes intact.
+- **Pages:** all user-supplied values are escaped everywhere, including the `Host` value used to build short URLs. The 405 pages carry the right `Allow` header.
+
+**Two things you should know**
+- **`Retry-After` rounding:** I implemented "rounded up" literally, so if the oldest creation left 10.001 s ago the header says `11`. If you read the spec as wanting `10` there, it's a one-line change.
+- **Bodies that are too large:** if a client sends more than 8 KiB, its remaining body is drained for up to a second before the connection is closed, so clients actually receive the 413. Without this, the socket was reset and the client saw a connection error instead of the response.
+
+One process was briefly listening on port 18080 during my command-line test (unrelated to the delivered code); it has been stopped.

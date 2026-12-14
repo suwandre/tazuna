@@ -1,0 +1,26 @@
+I fixed this: parentheses around a single duration literal now survive `Expr.String()`. Tests pass for `./promql/` and `./promql/parser/`. Nothing is committed yet.
+
+**Fix**
+- `foo offset (5)`, `foo offset (5m)`, `foo[(5s)]` and `foo[1m:(5s)]`: when the thing inside the parentheses is a single number, the parser now wraps it in a `DurationExpr` with `Wrapped: true`. That reuses the existing parenthesis-printing path. The change is in `paren_duration_expr` in `generated_parser.y`.
+- `foo offset -(5)` and `foo offset +(5)`: these go through a different grammar rule, so I made the same change in `applyUnaryOpToDurationExpr` (`parse.go`).
+
+**Results**
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+
+**Behaviour changes to know about**
+- **`+(5)` loses its plus sign.** The parentheses are kept but the unary `+` is dropped. That matches how the printer already handles `+(5*2)`, which prints as `(5 * 2)`.
+- **The parse tree changes for these inputs.** They are now stored as a duration expression (`OriginalOffsetExpr`) instead of a fixed offset (`OriginalOffset`). The query engine already evaluates that kind of expression, but anything that reads the parsed tree for these exact inputs will see the different shape. I updated the expected trees for `foo offset ±(5)` in `parse_test.go`.
+- **Double parentheses still collapse to one.** `((5))` prints as `(5)`. The same already happens with `((5m+1m))`, so I left it alone.
+
+**Regenerating the parser**
+- goyacc v0.6.0 wasn't installed and there was no network, so I regenerated `generated_parser.y.go` with the goyacc from the local `x/tools@v0.48.0`. That version writes a different constant (`yyFlag` as `-32768`), so I changed it back to `-1000` by hand.
+- The diff in the generated file is now only the new grammar action. It's worth running `make check-generated-parser` with the pinned goyacc to confirm.
+
+**Tests:** I added round-trip cases to `printer_test.go` for all the inputs in the table, plus `foo offset -(5m)` and `foo[1m:(5s)]`.

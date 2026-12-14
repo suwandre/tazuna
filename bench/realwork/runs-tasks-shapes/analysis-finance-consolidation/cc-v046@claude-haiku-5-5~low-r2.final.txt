@@ -1,0 +1,23 @@
+I've written the FY2025 answers to `answers.json` in the format the memo gives.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income (USD) | 8,307,785.34 |
+| Intercompany revenue eliminated (USD) | 1,744,148.40 |
+| Top 3 customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+Choices I made where the memo was open to reading:
+
+- **Duplicates:** The German export repeats 72 entry IDs. Each copy is identical, so I counted each entry once.
+- **Reversal count:** 840 is the reversing entries (420) plus the entries they cancel (420), across all three files and all dates.
+- **Intercompany:** I excluded intercompany entries from COGS and opex as well as revenue, per rule 3's "every consolidated figure".
+- **Top customers:** Ranked by net revenue (revenue minus refunds) across external counterparties.
+- **Rounding:** Applied only to the final figures, as the memo asks.
+
+The calculation scripts are in `/tmp/fy25-scripts/`, outside the project folder. The checks in them confirmed that every reversal points to an entry in the same file and that the duplicate rows are identical. I did not verify the FX rates or the account mapping against any source beyond the files provided.

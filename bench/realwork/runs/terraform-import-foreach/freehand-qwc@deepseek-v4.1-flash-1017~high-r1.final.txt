@@ -1,0 +1,23 @@
+Implemented a fix for the dropped `import` blocks.
+
+### Root cause
+
+`refactoring.FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, so multiple import blocks targeting different instances of the same `for_each`/`count` resource collapsed into one. The first block won silently.
+
+### Changes
+
+- Updated `FindImportStatements` to return all import blocks in a module, while preserving parent-module precedence over child-module imports for the same configuration resource.
+- Updated `findImportTargets` to consume the new list.
+- Added regression tests:
+  - `TestContext2Plan_importForEachMultipleBlocks`
+  - `TestContext2Plan_importCountMultipleBlocks`
+
+Both tests verify every targeted instance is imported and none is planned for creation. I also confirmed the `for_each` test fails against the original implementation.
+
+### Tests run
+
+```text
+go test ./internal/terraform ./internal/refactoring ./internal/configs -count=1
+```
+
+All passed.

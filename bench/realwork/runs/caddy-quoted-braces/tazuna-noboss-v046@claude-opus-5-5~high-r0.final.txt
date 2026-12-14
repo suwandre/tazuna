@@ -1,0 +1,28 @@
+Fixed: a quoted `{` or `}` is now treated as an ordinary argument and no longer opens or closes a block. The example from the issue now works:
+
+```caddyfile
+:8080 {
+	respond "{"
+	respond "}"
+	respond `{`
+}
+```
+
+`caddy adapt` turns it into three `respond` handlers with bodies `{`, `}` and `{`. Before the fix it failed with `wrong argument count or unexpected line ending after 'respond'`.
+
+**Change** (all in `caddyconfig/caddyfile/`):
+- **`lexer.go`:** I added two helpers, `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`. They only match a brace that wasn't quoted with double quotes, backticks or a heredoc.
+- **`dispenser.go` and `parse.go`:** every place that compared token text to `"{"` or `"}"` now uses those helpers. That covers the dispenser methods used to read block contents (`NextArg`, `NextBlock`, `ArgErr`) and all the block parsing: site addresses, server blocks, directives, snippets, named routes and block arguments passed to `import`. In `directive()`, the old `wasQuoted == 0` workaround after `{` is no longer needed, so I removed it.
+- The formatter (`caddy fmt`) already handled quoted braces correctly and is unchanged.
+
+**Tests:**
+- **`parse_test.go`:** new cases in `TestParseOneAndImport` cover quoted braces in all three quote styles, in nested blocks, and next to a real `{`. They also check that a quoted `"}"` can't close a real block.
+- **`parse_test.go`:** new `TestQuotedCurlyBracesInBlocks` covers server blocks, the global options block, snippets, snippets with `{block}`, and named routes.
+- **`dispenser_test.go`:** new `TestDispenser_QuotedCurlyBraces` covers `RemainingArgs`, `NextBlock`, `NextArg` and `ArgErr`.
+- I checked that 4 of the 6 subtests in the `parseAll` test, the new `TestParseOneAndImport` cases and the dispenser test fail without the fix.
+
+**Results:** `go test -short` passes for `./caddyconfig/...` and `./caddytest/...`. `go vet`, `gofmt` and `golangci-lint` are clean. Under `-race`, `caddyconfig` passed, but three unix-socket tests in `caddytest/integration` failed with `bind: invalid argument`. This checkout's temp path is longer than macOS allows for a socket path. They passed when I reran `./caddytest/...` without `-race` using a short `TMPDIR`. I did not run the whole repo's tests.
+
+**One gap:** import arguments are inserted as plain text, so `import snip "{"` with `respond {args[0]}` in the snippet still produces an unquoted `{`. Writing `respond "{args[0]}"` in the snippet keeps it quoted. Fixing this would mean changing how import arguments are substituted, so I left it out of this change.
+
+Nothing is committed. If you submit this upstream, the project's AGENTS.md requires saying it was written with AI help (Claude Opus 5.5, via Claude Code), and you'll need to be able to explain each line.

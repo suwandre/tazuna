@@ -1,0 +1,22 @@
+Implemented the improved `return` behavior.
+
+### What changed
+
+- Added a `ReturnErr` sentinel with an optional value and return-value capture in the template engine.
+- `return` now:
+  - Works in all templates, not just partials.
+  - Stops execution at the point it is evaluated, including inside `if`, `with`, and `range`.
+  - Supports multiple `return` statements in different branches.
+  - Preserves partial return values, including falsy values and `nil`.
+- Removed the old partial-return wrapper, `HasReturn` parse flag, and return-node lifting/transformation.
+- Added a small syntax normalization so existing shorthand such as `{{ return add . 42 }}` and `{{ return $v | string }}` still works.
+- Scoped return-value capture to the current execution so nested template executions don’t leak return values into an outer partial.
+- Updated `return` documentation and tests.
+
+### Tests
+
+- `go test ./tpl/...` passes, except `TestVimeoShortcode`.
+  - I verified `TestVimeoShortcode` also fails on the unmodified base commit; it depends on remote Vimeo data and is unrelated to these changes.
+- Relevant `hugolib` partial/return tests pass:
+  - `go test ./hugolib -run 'TestPartial|Return'`
+- Added coverage for early returns in regular templates, conditional/multiple returns in partials, return values from pipelines, and nested template executions.

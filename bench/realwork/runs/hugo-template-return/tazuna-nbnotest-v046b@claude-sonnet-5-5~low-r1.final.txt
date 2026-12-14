@@ -1,0 +1,19 @@
+`return` is now a sentinel error trapped during template execution, so it works in any template, anywhere in the template, and the template-rewriting code is gone. The affected tests pass, except for tests that were already failing without my change (below). I didn't run `./check.sh`.
+
+How it works:
+- **Sentinel:** `tpl.ReturnError` carries the optional value. The `return` function, now `partials.Namespace.Return`, returns it as an error.
+- **Go template fork:** no changes were needed. Go's executor already wraps function errors with `%w`, so `errors.As` finds the sentinel and the fork stays untouched.
+- **Execution:** the new `TemplateStore.ExecuteWithReturn` swallows the sentinel and hands back the value. `ExecuteWithContextAndKey` uses it, so a bare `{{ return }}` just stops any template (page, shortcode and so on) silently.
+- **Partials:** `include` uses `ExecuteWithReturn`. A partial that returns gets that value, which is `nil` for a bare `{{ return }}`. Otherwise it gets its rendered output as before.
+- **Removed:** the return-node collection, the `range`-based wrapper template, `contextWrapper` and `ParseInfo.HasReturn`.
+- **Old syntax kept:** `{{ return add . 42 }}` still works, via a small rewrite that wraps it as `return (add . 42)`. Without it the existing `TestPartialWithReturn` broke.
+
+Behaviour changes:
+- **Output:** a partial that prints text before returning now discards it only because the return value wins. Before, output was always discarded for partials with a return.
+- **`TestPartialReturnPanicIssue13600`:** its trigger no longer exists. It now asserts the genuine `error calling delimit` error instead of the old `string` arity error.
+
+I added `TestReturnEarly` in `tpl/partials`. It covers return inside `if` and `range`, a bare `return` in a partial, and an early `{{ return }}` in a page template.
+
+Tests failing that aren't from this change:
+- **`TestVimeoShortcode`:** also fails on the stashed baseline.
+- **Module tests:** the four `hugolib` tests (`TestGitInfoFromGitModule*` and `TestModulePrivateRepo`) fail on blocked network access to GitHub.

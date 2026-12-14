@@ -1,0 +1,20 @@
+I fixed it: a quoted `"{"` or `"}"` is now read as a plain value, so the Caddyfile from the issue (`respond "{"`) parses. Only braces without quotes open or close blocks. The parser and adapter tests pass, but the full integration suite does not (details below).
+
+**What changed** (`caddyconfig/caddyfile/`):
+- `dispenser.go`: I added two small checks, `isOpenBrace()` and `isCloseBrace()`, which match a brace only if it wasn't quoted. They replace the plain `"{"` / `"}"` comparisons in `NextArg`, `NextBlock` and `ArgErr`. So in a module's Caddyfile setup, a quoted brace now comes back as a normal argument.
+- `parse.go`: the same rule now applies everywhere the parser looks for block structure: site addresses, directive blocks, snippets and named routes, imports, and anonymous-block detection.
+- Backticks count as quotes too, so `` respond `{` `` also works.
+
+**Tests** (in `parse_test.go`):
+- `TestParseQuotedBraces` covers quoted `{` and `}` in double quotes and backticks, a quoted `}` inside a nested block, and a quoted brace inside an imported snippet. It also checks that a quoted `}` does not close a site block: leaving out the real `}` is still an error.
+- `TestDispenserQuotedBraces` checks the same behaviour through the API modules use to read their config.
+
+**Results:**
+- `go test ./caddyconfig/...` passes.
+- The Caddyfile-to-JSON tests (`TestCaddyfileAdapt*`) in `caddytest/integration` pass.
+- `go build ./...` and `gofmt` are clean.
+- The full `caddytest/integration` run fails: the ACME server tests get "connection refused" on port 9443, and `TestProxyProtocolV1WithH1` also fails. None of these parse a quoted brace, so they look environment-related, but I didn't run them on the original code to confirm.
+
+Two things I noticed but left alone because they happen without quotes too: `respond {` followed by a closing `}` on the next line gives no error, and neither does an extra `}` at the top level.
+
+If you open a PR for this, the project's contributing rules ask you to say that the change was AI-assisted (Claude Opus 5.5).

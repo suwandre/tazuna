@@ -1,0 +1,22 @@
+`slug` in front matter now works on section, taxonomy and term pages. It replaces that directory's name in the URL of the page and of everything below it. The example from the issue gives exactly the expected output:
+
+```
+help/                  es/ayuda/
+help/how-to-frob/      es/ayuda/como-frobear/
+```
+
+All tests in `./hugolib` and `./resources/...` pass except seven that need network or git access (module, git-info and remote-resource tests). I ran those seven on the original code and they fail there too. `./check.sh` ran gofmt (OK), then stopped because it couldn't download staticcheck with `GOPROXY=off`, so staticcheck never ran; I ran `go vet` instead.
+
+**How it works**
+- `hugolib/page__paths.go`: a new helper, `sectionSlugBase`, goes up from the page's current section to the home page. For each section with a slug, it replaces that section's part of the path. If no section has a slug it returns an empty string, and URLs come out exactly as before.
+- `resources/page/page_paths.go`: a new `TargetPathDescriptor.SectionSlugBase` field. List pages (sections, taxonomies, terms) use it as their path. For regular pages it replaces the section part of the containing directory. Paging links and bundle resources pick it up too.
+- A page's own `url` and configured `permalinks` patterns still take precedence. (The existing `:sectionslugs` permalink token already covers the pattern case.)
+- Each section only changes its own part of the path: in `help/nested/deeper/`, if only `help` and `nested` have slugs, `deeper` keeps its directory name.
+
+**Tests** (in `hugolib/page_permalink_test.go`)
+- `TestSlugInBranchPages`: a two-language site covering the issue's example, nested sections with and without slugs, regular pages and leaf bundles, bundle resources, and taxonomy and term pages.
+- `TestSlugInBranchPagesRebuild`: changing a section's slug in server mode updates the URLs of the pages under it.
+
+Bundle resources that have no language suffix (e.g. `data.txt`) still link to the first language's copy (`/help/how-to-frob/data.txt`) rather than the slugged path. That's how shared resources already behave and is unrelated to this change, so the test uses `data.en.txt` and `data.es.txt`.
+
+Nothing is committed. If you commit it, `// See issue 4434.` above `TestSlugInBranchPages` should be updated if that's not the right issue number.

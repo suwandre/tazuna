@@ -1,0 +1,411 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..25b59ef 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -4,6 +4,8 @@
+ package refactoring
+ 
+ import (
++	"github.com/hashicorp/hcl/v2"
++
+ 	"github.com/hashicorp/terraform/internal/addrs"
+ 	"github.com/hashicorp/terraform/internal/configs"
+ )
+@@ -16,48 +18,95 @@ type ImportStatement struct {
+ }
+ 
+ // FindImportStatements recurses through the modules of the given configuration
+-// and returns a set of all "import" blocks defined within after deduplication
+-// on the To address.
++// and returns the list of all "import" blocks defined within, after
++// deduplication on the target address.
+ //
+ // An "import" block in a parent module overrides an import block in a child
+-// module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
+-	return imports
++// module when both target the same resource instance.
++//
++// Deduplication is done on the most specific address we can determine for the
++// "to" expression: when it can be parsed statically this is the resource
++// instance address, so multiple import blocks may target different instances
++// of the same resource block (for example different keys of a for_each
++// resource). Otherwise it falls back to the resource instance with no key,
++// which is what all import blocks targeting a dynamic address have in common.
++func FindImportStatements(rootCfg *configs.Config) []ImportStatement {
++	// The map is keyed by a string form of the deduplication address, and we
++	// keep the original declaration order so that the result is stable for a
++	// given configuration.
++	seen := make(map[string]ImportStatement)
++	var order []string
++
++	findImportStatements(rootCfg, seen, &order)
++
++	ret := make([]ImportStatement, 0, len(order))
++	for _, key := range order {
++		ret = append(ret, seen[key])
++	}
++	return ret
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into map[string]ImportStatement, order *[]string) {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+-		// the absolute address of the config resource being removed.
++		// the absolute address of the config resource being imported to.
+ 		res := mi.ToResource
+ 		toAddr := addrs.ConfigResource{
+ 			Module:   append(cfg.Path, res.Module...),
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
++		key := importStatementKey(toAddr, mi.To)
++
++		// If we already have an import statement for this target, it must have
++		// come from a parent module, because duplicate import blocks in the
++		// same module result in an error.
+ 		// The import block in the parent module overrides the block in the
+ 		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
+-			}
++		if _, ok := into[key]; ok {
++			continue
+ 		}
+ 
+-		into.Put(toAddr, ImportStatement{
++		into[key] = ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+-		})
++		}
++		*order = append(*order, key)
+ 	}
+ 
+ 	for _, childCfg := range cfg.Children {
+-		into = findImportStatements(childCfg, into)
++		findImportStatements(childCfg, into, order)
++	}
++}
++
++// importStatementKey returns a string that uniquely identifies the target of
++// an import block for the purposes of deduplication across modules.
++func importStatementKey(toAddr addrs.ConfigResource, to hcl.Expression) string {
++	if inst, ok := importInstanceAddr(to); ok {
++		return "instance:" + toAddr.String() + "|" + inst.String()
++	}
++	return "resource:" + toAddr.String()
++}
++
++// importInstanceAddr attempts to statically determine the resource instance
++// address from the "to" expression of an import block. The returned address
++// is relative to the module containing the import block, as is the
++// ImportConfig.ToResource address.
++func importInstanceAddr(to hcl.Expression) (addrs.AbsResourceInstance, bool) {
++	if to == nil {
++		return addrs.AbsResourceInstance{}, false
++	}
++
++	traversal, hd := hcl.AbsTraversalForExpr(to)
++	if hd.HasErrors() {
++		return addrs.AbsResourceInstance{}, false
++	}
++
++	inst, td := addrs.ParseAbsResourceInstance(traversal)
++	if td.HasErrors() {
++		return addrs.AbsResourceInstance{}, false
+ 	}
+ 
+-	return into
++	return inst, true
+ }
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..a943c2d
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,69 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring_test
++
++import (
++	"testing"
++
++	"github.com/hashicorp/terraform/internal/addrs"
++	"github.com/hashicorp/terraform/internal/refactoring"
++)
++
++func TestFindImportStatements(t *testing.T) {
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/import-statements")
++
++	got := refactoring.FindImportStatements(rootCfg)
++
++	type result struct {
++		Module   addrs.Module
++		Resource string
++		ID       string
++	}
++	want := []result{
++		{addrs.RootModule, "test_resource.each", "a-id"},
++		{addrs.RootModule, "test_resource.each", "b-id"},
++		{addrs.RootModule, "test_resource.single", "single-id"},
++		{addrs.RootModule, "module.child.test_resource.override", "parent-id"},
++		{addrs.Module{"child"}, "module.child.test_resource.each", "x-id"},
++		{addrs.Module{"child"}, "module.child.test_resource.each", "y-id"},
++		{addrs.Module{"child"}, "module.child.test_resource.override", "overridden-id"},
++	}
++
++	if len(got) != len(want) {
++		t.Fatalf("wrong number of import statements\ngot:  %d\nwant: %d", len(got), len(want))
++	}
++
++	for i, stmt := range got {
++		if stmt.Import == nil || stmt.Import.ID == nil {
++			t.Fatalf("import statement %d has no ID expression", i)
++		}
++
++		// The ID expression is a literal string in the fixtures, so we can
++		// compare the source directly instead of evaluating it.
++		id, diags := stmt.Import.ID.Value(nil)
++		if diags.HasErrors() {
++			t.Fatalf("invalid ID expression: %s", diags.Error())
++		}
++
++		wantModule := want[i].Module
++		if !stmt.ContainingModule.Equal(wantModule) {
++			t.Errorf("wrong containing module for import statement %d\ngot:  %s\nwant: %s", i, stmt.ContainingModule, wantModule)
++		}
++		if got, want := stmt.AbsToResource.String(), want[i].Resource; got != want {
++			t.Errorf("wrong target for import statement %d\ngot:  %s\nwant: %s", i, got, want)
++		}
++		if got, want := id.AsString(), want[i].ID; got != want {
++			t.Errorf("wrong import ID for statement %d\ngot:  %s\nwant: %s", i, got, want)
++		}
++	}
++}
++
++func TestFindImportStatementsEmpty(t *testing.T) {
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/remove-statements")
++
++	got := refactoring.FindImportStatements(rootCfg)
++	if len(got) != 0 {
++		t.Fatalf("expected no import statements, got %d", len(got))
++	}
++}
+diff --git a/internal/refactoring/testdata/import-statements/child/main.tf b/internal/refactoring/testdata/import-statements/child/main.tf
+new file mode 100644
+index 0000000..cf65d63
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/child/main.tf
+@@ -0,0 +1,24 @@
++resource "test_resource" "each" {
++  for_each = { x = "x", y = "y" }
++}
++
++# these target a different resource than the blocks in the parent module,
++# so they are not overridden
++import {
++  to = test_resource.each["x"]
++  id = "x-id"
++}
++
++import {
++  to = test_resource.each["y"]
++  id = "y-id"
++}
++
++# this is overridden by the import block for the same resource instance in
++# the parent module
++import {
++  to = test_resource.override
++  id = "overridden-id"
++}
++
++resource "test_resource" "override" {}
+diff --git a/internal/refactoring/testdata/import-statements/main.tf b/internal/refactoring/testdata/import-statements/main.tf
+new file mode 100644
+index 0000000..f820a6f
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/main.tf
+@@ -0,0 +1,34 @@
++resource "test_resource" "single" {}
++
++resource "test_resource" "each" {
++  for_each = { a = "a", b = "b", c = "c" }
++}
++
++# multiple import blocks targeting different instances of the same
++# for_each resource must all be kept
++import {
++  to = test_resource.each["a"]
++  id = "a-id"
++}
++
++import {
++  to = test_resource.each["b"]
++  id = "b-id"
++}
++
++# single instance resource
++import {
++  to = test_resource.single
++  id = "single-id"
++}
++
++# this overrides the import block for the same resource instance in the
++# child module
++import {
++  to = module.child.test_resource.override
++  id = "parent-id"
++}
++
++module "child" {
++  source = "./child"
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..dbc4cae 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -749,8 +749,7 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ // config.
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+-	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
++	for _, ic := range refactoring.FindImportStatements(config) {
+ 		importTargets = append(importTargets, &ImportTarget{
+ 			Config:              ic.Import,
+ 			RelModule:           ic.ContainingModule,
+diff --git a/internal/terraform/context_plan_import_test.go b/internal/terraform/context_plan_import_test.go
+index cce43fa..2eb06d7 100644
+--- a/internal/terraform/context_plan_import_test.go
++++ b/internal/terraform/context_plan_import_test.go
+@@ -1351,6 +1351,118 @@ import {
+ 	}
+ }
+ 
++// Multiple import blocks can target different instances of the same for_each
++// resource. All of them must be honored, not just the first one encountered.
++func TestContext2Plan_importMultipleBlocksForEach(t *testing.T) {
++	for name, imports := range map[string]string{
++		"first_then_second": `
++import {
++  to = test_object.a["first"]
++  id = "first_id"
++}
++
++import {
++  to = test_object.a["second"]
++  id = "second_id"
++}
++`,
++		"second_then_first": `
++import {
++  to = test_object.a["second"]
++  id = "second_id"
++}
++
++import {
++  to = test_object.a["first"]
++  id = "first_id"
++}
++`,
++	} {
++		t.Run(name, func(t *testing.T) {
++			m := testModuleInline(t, map[string]string{
++				"main.tf": `
++locals {
++  things = {
++    first = "first_id"
++    second = "second_id"
++  }
++}
++
++resource "test_object" "a" {
++  for_each = local.things
++  test_string = "foo"
++}
++` + imports,
++			})
++
++			p := simpleMockProvider()
++			ctx := testContext2(t, &ContextOpts{
++				Providers: map[addrs.Provider]providers.Factory{
++					addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
++				},
++			})
++			p.ReadResourceResponse = &providers.ReadResourceResponse{
++				NewState: cty.ObjectVal(map[string]cty.Value{
++					"test_string": cty.StringVal("foo"),
++				}),
++			}
++			p.ImportResourceStateResponse = &providers.ImportResourceStateResponse{
++				ImportedResources: []providers.ImportedResource{
++					{
++						TypeName: "test_object",
++						State: cty.ObjectVal(map[string]cty.Value{
++							"test_string": cty.StringVal("foo"),
++						}),
++					},
++				},
++			}
++
++			diags := ctx.Validate(m, &ValidateOpts{})
++			if diags.HasErrors() {
++				t.Fatalf("unexpected errors\n%s", diags.Err().Error())
++			}
++
++			plan, diags := ctx.Plan(m, states.NewState(), DefaultPlanOpts)
++			if diags.HasErrors() {
++				t.Fatalf("unexpected errors\n%s", diags.Err().Error())
++			}
++
++			firstAddr := mustResourceInstanceAddr(`test_object.a["first"]`)
++			secondAddr := mustResourceInstanceAddr(`test_object.a["second"]`)
++
++			importIDs := map[string]string{
++				firstAddr.String():  "first_id",
++				secondAddr.String(): "second_id",
++			}
++
++			seen := 0
++			for _, instPlan := range plan.Changes.Resources {
++				wantID, ok := importIDs[instPlan.Addr.String()]
++				if !ok {
++					t.Errorf("unexpected change for %s", instPlan.Addr)
++					continue
++				}
++				seen++
++
++				if instPlan.Importing == nil {
++					t.Errorf("expected %s to be imported, got action %s", instPlan.Addr, instPlan.Action)
++					continue
++				}
++				if got := instPlan.Importing.ID; got != wantID {
++					t.Errorf("wrong import ID for %s\ngot:  %s\nwant: %s", instPlan.Addr, got, wantID)
++				}
++				if got, want := instPlan.Action, plans.NoOp; got != want {
++					t.Errorf("wrong planned action for %s\ngot:  %s\nwant: %s", instPlan.Addr, got, want)
++				}
++			}
++
++			if seen != len(importIDs) {
++				t.Errorf("expected %d resource instance changes, got %d", len(importIDs), seen)
++			}
++		})
++	}
++}
++
+ func TestContext2Plan_importForEachmodule(t *testing.T) {
+ 	m := testModuleInline(t, map[string]string{
+ 		"main.tf": `

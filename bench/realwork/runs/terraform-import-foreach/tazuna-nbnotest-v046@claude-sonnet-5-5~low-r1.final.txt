@@ -1,0 +1,15 @@
+Fixed: every `import` block for a `for_each` resource is now honored, not just the first.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`). The key has no instance index, so `t["a"]` and `t["b"]` shared one slot. The first block was kept and later ones were skipped. That skip was meant for the case where a parent module's import overrides a child module's, but it also fired for two blocks in the same module.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of statements.
+- A block is skipped only when a block from a different (parent) module already targets the same resource. Blocks in the same module are all kept.
+- `findImportTargets` in `internal/terraform/context_plan.go` now iterates that slice.
+
+**Tests:**
+- I added `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`. It checks that both `for_each` instances are planned as imports with the right IDs. I didn't run it against the old code, so I haven't seen it fail there.
+- `go test ./internal/refactoring ./internal/terraform` passes.
+- `./internal/command` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum error during `init`. My change doesn't touch `init`, but I didn't run it on a clean checkout to confirm it fails there too.
+
+I didn't test `count`.

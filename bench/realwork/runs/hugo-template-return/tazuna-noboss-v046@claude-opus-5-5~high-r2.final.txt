@@ -1,0 +1,27 @@
+`return` now works anywhere in any template and can be used more than once. It's implemented as a sentinel error, as you suggested, and the old template-rewriting wrapper is gone. The changed packages' tests pass. Seven tests fail in `tpl/tplimpl`, `hugolib` and `resources/.../create`, but they need network access and fail the same way without my changes. `./check.sh` didn't finish because it couldn't install staticcheck offline, so I ran `go vet` instead.
+
+**How it works**
+- `return` is now `templates.Return` (alias `return`). It returns a `*texttemplate.ReturnError` holding an optional value; I moved it out of the partials namespace since it's no longer partial-specific.
+- In the template fork, `evalCall` turns that error into a panic. It's caught where the current template invocation ends:
+  - In a `{{ template }}` or `{{ block }}`, only that template stops. So returning early inside `define "main"` still renders the rest of `baseof.html`.
+  - At the top level, a return without a value just ends execution. A return with a value is handed back as the error, and `partials` reads the value from it.
+- `try` passes the return through instead of catching it.
+
+**Keeping the fork maintainable:** `exec.go` only has two functions renamed (`walkTemplate` and `errRecover` become `*Old`), with the same renames added to `scripts/fork_go_templates/main.go`. The new versions live in `hugo_template.go`, the same way `evalCall` and friends are already overridden.
+
+**Behaviour you should know about**
+- **Old syntax still works:** a small rewrite at parse time turns `{{ return add . 42 | string }}` into `{{ add . 42 | string | return }}`. Without it, `return add . 42` would be parsed as passing three arguments to `return`.
+- **`{{ return }}` with no value** stops execution and the partial returns what it had rendered so far. That matches what the code did before; the old docs wrongly said it returned an empty string.
+- **Return values are only allowed in partials.** Returning a value from a layout, shortcode, or a `define` called with `template` is an error that points to the exact line.
+- **One existing test changed:** `TestPartialReturnPanicIssue13600` expected an error that only happened because of the old rewrite. The same template now works, so the test checks the output instead.
+
+**Tests:** I added `TestReturn` and `TestReturnErrors` in `tpl/templates/templates_integration_test.go`. They cover:
+- early return in a layout, inside `block`/`define`, inside `range`, and in a shortcode
+- several conditional returns in one partial, and returning a falsy value
+- `try`, pipelines, and the old multi-argument syntax
+- HTML escaping of returned values
+- the three error cases
+
+**Docs:** I updated `return.md`, `Include.md` and `IncludeCached.md` to remove the "single return, at the end" rule and to add an early-return example.
+
+Nothing is committed yet.

@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json`, following the memo's rules.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` marketing | 4,138,147.30 |
+| `opex_usd` rnd | 6,072,650.41 |
+| `opex_usd` g_and_a | 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+- **DE01 repeats:** the German export had 72 repeated lines. They were exact copies, so I counted each entry id once.
+- **Reversals:** all 840 excluded entries are 420 reversal pairs, and every reversal pointed to an entry that exists.
+- **Checks:** every account in the ledgers is in the chart of accounts.
+- **Rounding:** I rounded only the final figures, as the memo says.
+
+I ran the calculation with a throwaway script in `/tmp/c.py`, so nothing else was added to the folder.

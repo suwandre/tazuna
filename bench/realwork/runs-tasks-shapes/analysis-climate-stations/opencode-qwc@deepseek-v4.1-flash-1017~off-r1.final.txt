@@ -1,0 +1,18 @@
+I've computed all the figures and written them to `answers.json` in the memo's format. The script that produces them is `analyze.py` in the repo root.
+
+How I handled the tricky points from the memo and changelog:
+
+- **ST03 Fahrenheit fix**: rows stamped `2025-04-15T09:00Z` and later are Celsius; every earlier row was converted from °F before analysis. The jump in the raw file (`20.7` → `-3.0`) confirms the flip lands exactly there.
+- **Missing values**: `-9999` treated as missing in every field of every file, including CSV precipitation (which had to be excluded or the annual totals went wildly negative). JSONL precipitation divided by 10 (tenths of a mm); its `-9999` also excluded.
+- **Duplicates**: kept only the first row per timestamp **within each file** (before filtering to 2025), so dropped duplicates include re-sends anywhere in the file, not just 2025. Total dropped: **235**.
+- **Local days**: shifted every UTC timestamp by each station's fixed offset, then kept only local-year 2025 and grouped by local calendar date. Backfilled hours at file end and out-of-order rows are handled since grouping is by timestamp, not position.
+- **Complete days**: ≥18 valid temps; daily mean/max/min and all temperature stats use complete days only. Precipitation sums all used values regardless of completeness.
+- **Heatwaves**: runs over the full 365-day calendar, broken by any incomplete/incomplete-adjacent day (not just by months), keeping runs ≥3.
+
+Key global results:
+- **Longest heatwave**: ST04, starting 2025-08-14, 15 days.
+- **Coldest night**: ST03, 2025-01-20, −21.83 °C.
+- **Wettest day**: ST04, 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped**: 235.
+
+One note worth flagging to the data desk: ST02's annual precipitation (145.7 mm) is far below the others, which is consistent with it being the "Dry Flats" station rather than an error, but you may want to confirm it matches expectations for the report.

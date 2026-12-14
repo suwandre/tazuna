@@ -1,0 +1,15 @@
+Section, taxonomy and term pages now honour `slug`. The slug replaces the directory name in the URL of the page itself and of every descendant, and the content tree keys are unchanged, so translations still line up.
+
+**Changes**
+- `hugolib/page__paths.go`: new `sectionSlugPath` builds the section's path with each slugged section's directory swapped for its slug. It is set on the target path descriptor for every page.
+- `resources/page/page_paths.go`: new `SectionSlugPath` field on `TargetPathDescriptor`. Section URLs use it, and page URLs use it in place of the container directory.
+- `hugolib/page_section_slug_test.go`: two new integration tests:
+  - `TestSectionSlugMultilingual` reproduces the example from the issue: `help/` becomes `es/ayuda/` and `es/ayuda/como-frobear/`.
+  - `TestSectionSlugTaxonomyAndTerm` checks that a slugged `tags` taxonomy becomes `etiquetas/`.
+- `docs/content/en/content-management/urls.md`: the slug section no longer says it doesn't apply to section, taxonomy and term pages.
+
+**Verification**
+- `go test ./hugolib/ -run 'TestSectionSlug|TestPermalink'` passes.
+- The full `./hugolib/` run passes except four `TestGitInfoFrom…`/`TestModulePrivateRepo` tests, which fail because GitHub returns 403 in this sandbox.
+- Under `./resources/...` and `./tpl/...`, failures are only in remote-fetch and Vimeo tests, which also need network access.
+- I did not run `./check.sh`, so the repo's lint checks have not been run.

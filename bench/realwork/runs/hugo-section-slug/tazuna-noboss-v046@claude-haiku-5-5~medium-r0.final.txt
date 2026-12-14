@@ -1,0 +1,28 @@
+Section `slug` now works, and it changes the URLs of the section and all its descendants, including in multilingual sites. Taxonomy and term pages also pick it up, since they go through the same path logic.
+
+**What changed**
+
+- `hugolib/page__paths.go`: when the current section's slug-aware directory differs from its source directory, the page's and the section's `PathInfo` are rebased onto the slug-aware directory via the path parser. `CreateTargetPaths`, permalinks and relative links all follow from that, so no URL-building code changed.
+  - `sectionTargetDir` builds the directory from the section chain. Each section contributes its path relative to the previous section, and its slug replaces the last element.
+  - It uses the relative form because taxonomy and term nodes can span several directory elements (`news/categories`). My first version took only the last path element and broke four existing tests. The fix made them pass again.
+- `hugolib/page_permalink_test.go`: four end-to-end tests.
+  - `TestSectionSlugLocalizesDescendantURLs`: multilingual, with a slugged section and a slugged nested section.
+  - `TestSectionSlugAppliesToTaxonomyAndTermPages`.
+  - `TestSectionSlugWithDisablePathToLower`: covers the unnormalized-path branch.
+  - I confirmed the first two fail without the change.
+- `docs/content/en/content-management/front-matter.md`: the `slug` entry said it doesn't apply to section, taxonomy or term pages. It now says it does, and that it also applies to descendant pages.
+
+**Verification**
+
+- The new tests pass.
+- The four tests that regressed during development pass after the fix.
+- `TestPermalink` and the other targeted hugolib and `resources/page` tests pass.
+- `gofmt` and `go vet` are clean.
+
+I did not run the full `hugolib` package or `./check.sh`. The change touches every page's target path, so the full package run is worth doing before merging. Tazuna will run the changed packages' tests.
+
+**Choices I made**
+
+- The slug replaces only the last directory element of a section, not a whole multi-element path. This matters only for taxonomy and term nodes.
+- A slug on a `taxonomy` or `term` page also changes the URLs of the terms below it, same as for sections. I went with that because the issue title names both kinds of page.
+- The proposal's example uses `how-to-frob/index.es.md` with a page `slug`. That was already supported, and the rebasing combines with it to give `es/ayuda/como-frobear/`. The section-slug test covers the nested-section case.

@@ -1,0 +1,15 @@
+I implemented the cron library in `src/cron.ts`, following SPEC.md, and added tests in `test/cron.test.ts`. All 6 tests pass with `node --test test/`.
+
+**What it does:**
+- **`parse`** handles everything the spec lists: lists, ranges, steps (`*/n`, `a-b/n`, `a/n`), case-insensitive month and day names, `7` read as Sunday, and the macros. It throws a `CronError` with a specific message for each invalid case in the spec, including expressions that can never fire like `0 0 30 2 *`.
+- **`Schedule`** has the five sorted arrays the spec describes, plus two extra true/false properties: whether the day-of-month field and the day-of-week field start with `*`. These decide whether a day must match either field or both.
+- **`nextRuns`** jumps straight to the next allowed month, day, hour and minute rather than stepping minute by minute. 200 runs of `0 0 29 2 *` (crossing the non-leap 2100) took about 12 ms. It throws a `RangeError` for a bad `count` or an invalid `from`, and never changes `from`.
+- **`matches`** applies the same day rule and ignores seconds and milliseconds.
+
+**What the tests cover:** field expansion, every invalid example in the spec, the "strictly after" boundary cases, the either/both day rules, leap years and speed, argument checks, and that `from` isn't modified.
+
+**Choices to know about:**
+- I followed the spec literally on `a/n` in the day-of-week field: `7/2` means `7-6/2`, so it's rejected because the range starts after it ends. Some cron tools accept it.
+- JavaScript's built-in UTC date function treats years 0–99 as 1900–1999, so I added a small helper to get those years right.
+- If a schedule would run past the latest date JavaScript can represent, `nextRuns` throws a `RangeError` rather than returning fewer than `count` dates.
+- `matches` throws a `RangeError` for an invalid `Date`; the spec doesn't say what should happen there.

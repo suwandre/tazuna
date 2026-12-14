@@ -1,0 +1,15 @@
+`return` now works as an early exit in any template, not just as the last command of a partial. The `tpl/...` and `hugolib` tests pass except `TestVimeoShortcode` in `tpl/tplimpl` and four git/module tests in `hugolib`. `TestVimeoShortcode` also fails on the unmodified code. I didn't re-run the four git/module tests (`TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*`) without my changes, but they look unrelated (git/module setup). I did not run `./check.sh`.
+
+I did it with a sentinel error, as you suggested, and it needed no change to the forked Go template package.
+
+- **Sentinel error:** `tpl.ReturnError` (in `tpl/template.go`) carries the optional value. The `return` function is now `partials.Namespace.Return`, which returns that error, registered with the `return` alias in `tpl/partials/init.go`. Go's executor already wraps function errors with `%w`, so `errors.As` finds it.
+- **Partials:** `doInclude` catches the error and uses its value as the result. If a partial contains `return` but never reaches it, the result is nil.
+- **Regular templates:** `TemplateStore.ExecuteWithContext` swallows the error, so `{{ return }}` stops rendering and the output so far is kept.
+- **Removed:** the `contextWrapper` and the template rewriting that moved `$` and `.` onto the partial's argument.
+- **Kept:** the transform still sets `HasReturn` and rewrites `{{ return add . 42 }}` into `{{ return (add . 42) }}`, because existing partials rely on that syntax.
+
+A `return` inside a `define`d or `template`-called block ends the whole outer template, not just the block.
+
+I changed `TestPartialReturnPanicIssue13600` to expect `can't iterate over`. Its old expectation, `wrong number of args for string`, came from the removed rewrite. With `return` as a plain function, the `delimit` call fails first.
+
+I added `TestReturnEarly` in `tpl/partials/return_integration_test.go`. It covers early and late return in a partial, `{{ return }}` with no value in a partial, and an early return in a regular template.

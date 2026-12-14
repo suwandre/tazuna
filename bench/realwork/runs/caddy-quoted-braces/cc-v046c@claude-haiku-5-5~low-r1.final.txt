@@ -1,0 +1,20 @@
+Quoted `{` and `}` no longer affect block parsing. `respond "{"` now adapts and serves `{`, and the `respond "}"` case works the same way.
+
+**Root cause:** The lexer and the parser's token loop already handled quoted tokens correctly. The bug was in the code that matched braces by their text alone. The directive-segment loop in `parse.go`, `blockTokens`, and the `Dispenser` helpers (`NextArg`, `NextBlock`, `ArgErr`) all compared `Val() == "{"` or `"}"` and ignored whether the token was quoted. So a quoted `"{"` was counted as a block opener.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isUnquoted(s)`, which is true only when the text matches and the token was not quoted.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace-value check now uses `isUnquoted`. I left the `{}` and address-suffix checks alone, since neither changes block nesting.
+
+**Tests:**
+- `TestParseQuotedBraces` in `caddyconfig/caddyfile/parse_test.go` covers quoted `{` and `}` alone, as a pair, with backticks, and inside a nested block. It also includes a control case where an unclosed site block must still error.
+- `TestQuotedBracesDoNotAffectBlockParsing` in `caddytest/integration/caddyfile_test.go` checks end-to-end responses of `{` and `}`.
+- Both new tests fail without the fix and pass with it.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/... ./modules/caddyhttp/...` passes.
+- `go test -race -short ./caddytest/integration/ -run 'Caddyfile|Quoted|Adapt'` passes.
+- `go vet` and `golangci-lint run` report no issues on the changed packages.
+- I did not run the full `./caddytest/integration/` suite.
+
+I did not commit or open a PR. The project's AGENTS.md asks that AI-assisted contributions be disclosed to reviewers, naming the model, and that the human submitter can explain every line. Please keep that in mind before you submit.

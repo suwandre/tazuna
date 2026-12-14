@@ -1,0 +1,19 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The config tests pass, and the end-to-end runs match the proposal.
+
+**Changes**
+- **`internal/cmd/config.go`**: new `applyOnce`. It errors if `--iterations`, `--duration`, `--stage`, or `--vus` is set, and if there is more than one scenario. Otherwise it replaces the scenario with a `shared-iterations` 1/1 executor that keeps `exec`, `env`, `tags`, and `options`. With no scenarios, it creates a default 1/1 shared-iterations scenario. Also new: `getOnceFlag`.
+- **`internal/cmd/test_load.go`**: `consolidateDeriveAndValidateConfig` applies `applyOnce` after config consolidation and before shortcut derivation. `setup()`/`teardown()` are untouched.
+- **Flag registration**: `--once` is added to `run`, `archive`, and `cloudCmdFlagSet` (used by `cloud run`). I did not put it in `optionFlagSet`, because that would also expose it on `cloud upload`, which never reads it.
+- **`internal/cmd/config_test.go`**: new `TestApplyOnce` covering no scenarios, a single scenario that keeps its settings, multiple scenarios, and each shortcut conflict.
+
+**Verification**
+- `go test ./internal/cmd/` filtered to the config tests and `go test ./lib/executor/` pass. `go vet` is clean.
+- Built the binary and ran it against scratch scripts:
+  - A single scenario with `--once` ran one iteration, and `setup`/`teardown` ran.
+  - A `default`-only script with `--once` ran fine.
+  - Multiple scenarios gave "--once can run a single scenario only".
+  - `--once --iterations 10` gave "--once cannot be combined with --iterations", exit code 104.
+  - `k6 archive --once` succeeded.
+- Full `go test ./internal/cmd/` has one failure, `TestStdLogOutputIsSet`. It fails because the request to `example.com` is blocked ("Blocked by the benchmark"), so it is a network/sandbox issue. I did not confirm it against a clean checkout.
+
+I did not run `make lint` or add an end-to-end test under `internal/cmd/tests/`.

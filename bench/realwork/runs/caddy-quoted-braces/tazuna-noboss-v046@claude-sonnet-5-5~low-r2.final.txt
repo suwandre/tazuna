@@ -1,0 +1,9 @@
+Quoted `{` and `}` are no longer treated as block delimiters, so `respond "{"` inside a site block now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`.
+
+The tokens already record whether they were quoted, so the fix checks that in the places that count or match braces:
+- **`parse.go`:** server-block key parsing, directive parsing, block-token collection, the open/close brace assertions, and the nesting count used for snippet detection.
+- **`dispenser.go`:** `NextBlock`.
+
+I added `TestParseQuotedBraces` in `parse_test.go`. It covers quoted `{` and `}`, both together, inside a nested `handle` block, and with backtick quoting.
+
+I didn't touch the `"anonymous blocks are not supported"` check on a bare `{` inside an import's block. A quoted `"{"` as the first token of a block there would still hit that error.

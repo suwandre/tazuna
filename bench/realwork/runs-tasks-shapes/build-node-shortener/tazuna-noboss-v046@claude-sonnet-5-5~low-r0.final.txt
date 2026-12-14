@@ -1,0 +1,23 @@
+I built the shortener in `server.mjs` using only Node's standard library. A single smoke test in `test/server.test.mjs` passes. Most of the spec's table rows, error cases and edge cases were never exercised.
+
+The test covers these:
+- **API:** creating a link with an alias, an expiry given with a time-zone offset, and a trimmed non-ASCII URL.
+- **Aliases:** case-sensitive codes (`Docs` and `docs`), a taken alias returning 409, and a reserved alias returning 400.
+- **Dates:** an invalid date (June 31) returning 400.
+- **Redirects:** concurrent clicks all being counted, and the percent-encoded `Location` header.
+- **Persistence:** a restart that keeps the click count.
+- **Deleting:** a missing token returning 401, a wrong one 403, a correct one 204, then 404 afterwards.
+- **Other checks:** a 405 on `PUT /api/links`, and the rate limit returning 429 with `Retry-After: 60`.
+
+Not covered by any test or manual run:
+- The HTML pages and the form at `POST /shorten`.
+- The stats page.
+- The 410 page for expired links.
+- The 413 and 415 responses.
+- Running it from the command line with `node server.mjs --port … --data …`.
+
+How I made some choices:
+- **Storage:** every new link, click and delete is appended to `links.jsonl` under `dataDir` before the response is sent, and the file is replayed on start. Deleted codes stay in that history, so they are never reused. Only a hash of each delete token is stored.
+- **Rate limit:** it is checked first, as the spec orders it, and checked again just before the link is saved. Concurrent requests from one IP therefore can't exceed 10 in 60 seconds.
+- **HEAD requests:** `HEAD` gets a 405, because the spec lists only `GET` for the pages.
+- **Durability:** I did not call `fsync`, so a process crash is safe but a power loss could lose the last few writes.

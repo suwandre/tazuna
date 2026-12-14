@@ -1,0 +1,19 @@
+`answers.json` is written at the repo root, in the README's format, covering S01–S07.
+
+**Sample S03 fails the acceptance threshold:** only 70.44% of its reads pass (threshold is 85%), so it is in `failing_samples`. Its barcode is TTAGGCAT per the run notes, and the README's rule is the lab's own. S07 passes at 86.8%, close to the line; it has the adapter-dimer peak the notes mention.
+
+Headline figures:
+- **Run:** 23,050 reads in, 20,256 pass (87.88%).
+- **Discarded:** too_short 1,862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3,899.
+- **Top 6-mer:** control `GTCCAT`, treated `CTTGAC`.
+
+Choices I made from the README and run notes:
+- **Barcodes:** I used the corrected S03/S04 barcodes (S03 = TTAGGCAT, S04 = TGACCAGT), not the sample sheet's.
+- **S08 excluded:** withdrawn per the notes, so it's left out of every per-sample key and every total.
+- **S05 across lanes:** I combined L001 and L002.
+- **Rounding:** percentages and means are rounded half-up to 2 decimals, computed exactly. The failing check uses the unrounded percentage, as the README asks.
+
+Read counts match the line counts of each file, and passing plus discarded reads add up to the total. The parser reported no malformed records.
+
+The script is in `$TMPDIR/run42_qc_script/qc.py`, outside the data directory. I did not commit `answers.json`.

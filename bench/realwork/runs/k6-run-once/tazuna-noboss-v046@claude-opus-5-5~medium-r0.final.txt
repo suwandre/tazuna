@@ -1,0 +1,27 @@
+I added `--once` to `k6 run`, `k6 cloud run` (with or without `--local-execution`) and `k6 archive`. All the new tests pass and `golangci-lint` reports no issues. Four existing tests fail in the full package runs, but each fails the same way with my changes removed (details at the end).
+
+**How it works**
+- The flag sits in the shared option flags (`internal/cmd/options.go`), so every command listed above has it. `k6 cloud upload` and the legacy `k6 cloud` command share those flags, so they get it too.
+- The rewrite happens right after config consolidation, in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), before scenarios are derived. That avoids the layer-ordering problems from #883 and #2529.
+- The rewritten options also replace the ones saved in archives and uploaded to the cloud, so `archive` and `cloud run` keep 1 VU / 1 iteration as well.
+
+**Behaviour (`internal/cmd/once.go`)**
+- **No scenarios:** any `vus`, `duration` or `stages` from the script, config file or env vars are replaced, and `default()` runs once with 1 VU.
+- **One scenario:** it becomes a `shared-iterations` scenario with 1 VU and 1 iteration, keeping its name, `exec`, `env`, `tags` and `options` (browser). Everything else is dropped, including `startTime`, `gracefulStop` and executor-specific fields. A top-level `vus` is cleared so it can't override the scenario.
+- **More than one scenario:** fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with e.g. `--once cannot be combined with --iterations`.
+- Both errors exit with the `InvalidConfig` exit code. `setup()` and `teardown()` run as normal.
+
+**Things to check**
+- Only the command-line flags are rejected. Values from `K6_ITERATIONS`, `K6_VUS` and similar env vars are silently replaced instead, since the request only mentioned flags.
+- There's no `K6_ONCE` environment variable.
+- For `--local-execution`, the tests cover only the error cases. A successful run uses the same code path as `k6 run`, but I didn't build a test for it because it needs a lot of cloud mocking.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for the flag checks and the rewrite, plus a test that the archive saves the rewritten scenario.
+- `internal/cmd/tests/cmd_run_once_test.go`: `k6 run` end to end, covering the no-scenario, env-var, single-scenario and multiple-scenario cases and each conflicting flag.
+- `internal/cmd/tests/cmd_cloud_run_test.go`: checks the archive uploaded by `cloud run --once`, and the error cases with and without `--local-execution`.
+
+**Existing failures:** `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestStdLogOutputIsSet` fail on the base commit too. The SSL key log comes out empty, and `TestStdLogOutputIsSet` gets an extra warning from a blocked request.
+
+I haven't committed anything.

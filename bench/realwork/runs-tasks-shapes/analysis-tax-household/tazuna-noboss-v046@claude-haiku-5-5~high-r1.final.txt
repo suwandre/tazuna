@@ -1,0 +1,33 @@
+I've written the 2025 return figures to `answers.json` in the README's format. I didn't commit anything, since you didn't ask for that.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Capital gains taxable / loss carried to 2026 | 5,443.91 / 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 (refund) |
+
+**Main judgement calls, all per RULES.md:**
+- **Employment:** Westbrook's corrected statement replaces the original. Ada's pension (10,799.10) is capped at 10,000. The 2024 Kettle Lane statement is excluded.
+- **Interest:** includes Pia's youth account and the Lumen interest credited in 2025, including the two negative corrections. The 2024 Harbour certificate is excluded.
+- **Capital gains:** Northgate sales use the lot named in the broker's records. Fernhill sales use FIFO across the full history from 2022. Cancelled trades are ignored. The 2024 assessment's loss of 13,300.22 is used up to half the net gain.
+- **Rental:** Unit A rent received in 2025 is included, including the 29 Dec payment for January 2026. Shared costs are apportioned at 96/175 of floor area. Depreciation is 2% of the building cost on the same basis. The deposit, improvements and mortgage principal are excluded.
+- **Donations:** five receipts are excluded. Three charities are not on the register, and Lantern Literacy and Greenway were outside their registration dates. Refunds are applied to their original receipt's charity and date.
+- **Childcare:** only Pia and Ole count, since Max was 13 on 31 Dec 2025.
+- **Child credit:** three children are under 18 (Lina turned 18 in November).
+- **Tax paid:** the Revenue Office instalments for 2025 total 2,600.00. The 2024 balance, late-payment interest and 2023 refund are excluded.
+
+**Verification:** I computed everything in a separate script, which I deleted afterwards. The totals and the balance reconcile with the rules. I hand-checked one capital gains lot, recomputed the rental figure independently, and confirmed that the same-day trade ordering doesn't change the result.
+
+**Please check:**
+- The Fernhill dividend list gives only one date per dividend. I treated it as the payment date.
+- The Lumen account's running balance is about −55,000 at year end, yet it shows positive monthly interest. That's unusual, so it may be worth checking with the bank. I counted the interest as the rules require.

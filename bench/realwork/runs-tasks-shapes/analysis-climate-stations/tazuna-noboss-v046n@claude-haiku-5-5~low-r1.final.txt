@@ -1,0 +1,14 @@
+I've written the 2025 station summary to `answers.json`, in the memo's format with all twelve questions answered.
+
+Handling of the data traps in the memo and changelog:
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z were converted from °F to °C. Without this, ST03 would show absurd values; with it, it has 183 frost days, which is plausible.
+- **Duplicates:** for every file, only the first row per timestamp is kept and the rest are dropped. That dropped 235 rows in total.
+- **Precipitation units:** the `.jsonl` files (ST02, ST04, ST06) give precipitation in tenths of a millimetre and are divided by 10.
+- **Late rows (ST05) and missing values:** rows are sorted by timestamp, so out-of-order rows are handled, and `-9999` is treated as missing in every field.
+
+Headline results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+
+I verified the output by inspecting the values against the data and the changelog. I did not write a separate automated test suite, since the task was a one-off computation. The computation script is in `/tmp/rw-scripts-h45/compute.py`, outside the repository; `answers.json` is the only new file in the repo.

@@ -1,0 +1,13 @@
+Only the first import block per `for_each` resource was honored because `FindImportStatements` keyed its result by resource address. Each resource could hold only one import block, so the rest were overwritten or skipped with no diagnostic. Fixed; the new regression test passes.
+
+**Changes**
+- `internal/refactoring/import_statement.go`: the map value is now a slice, so every import block targeting a resource in the same module is kept. The rule that a parent module's block wins over a child's for the same resource is unchanged.
+- `internal/terraform/context_plan.go`: `findImportTargets` appends every statement, not just one per resource.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleStaticTargetsForEach`, which reproduces the report (two static import blocks for `test_object.a["a"]` and `["b"]`). It failed before the fix and passes now.
+
+**Verification**
+- `go test ./internal/refactoring/ ./internal/terraform/` passes.
+- `go test ./internal/command/` has one failing test, `TestInit_providerLockFileReadonly`. It fails the same way with my change stashed, so it predates this work.
+
+**Not addressed**
+- `concreteResource` still sets `importConfig` from `n.importTargets[0].Config` for every instance. That field only feeds `-generate-config-out`, so it doesn't affect the import itself. It could pick the wrong block's config for a multi-block `for_each` when generating config, but I didn't change it.

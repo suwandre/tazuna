@@ -1,0 +1,7 @@
+Quoted `"{"` and `"}"` (and backtick-quoted ones) no longer count as block delimiters, so `respond "{"` now parses. The tests pass for `./caddyconfig/...`. I didn't run the repo-wide test suite, lint or the integration tests.
+
+I made the changes in `caddyconfig/caddyfile/parse.go` and `dispenser.go`. Each place that checked for a brace by its text now also checks that the token wasn't quoted. That covers server-block parsing, the nesting counts in `NextArg`/`NextBlock`, and the open/close-brace assertions.
+
+I added `TestQuotedBracesIgnoredForBlocks` to `parse_test.go`. It covers `"{"`, `"}"`, a backtick-quoted `{`, and a quoted `{` inside a nested block.
+
+The AGENTS.md disclosure rules apply to this change, so tell reviewers it was AI-assisted (Claude Sonnet 5.5). You should also read through the edits so you can explain each line.

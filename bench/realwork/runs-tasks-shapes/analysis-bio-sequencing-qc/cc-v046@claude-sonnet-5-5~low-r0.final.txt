@@ -1,0 +1,15 @@
+I've written the QC for run 42 to `answers.json` in the README's format. One sample fails the acceptance threshold: S03, with 70.44% of its reads passing (the limit is 85%).
+
+I applied the run notes before computing anything:
+- **Barcode swap:** I used the corrected barcodes. S03 is `TTAGGCAT` and S04 is `TGACCAGT`, the reverse of the sample sheet.
+- **S05:** it includes both lanes, `GCCAATGA_L001` and `GCCAATGA_L002`.
+- **S08:** it is withdrawn, so it has no key and is in no total, condition or list.
+- **S07:** I kept it in. It passes at 86.8%, above the threshold, so the adapter-dimer problem doesn't make it fail.
+
+Run-wide figures:
+- **Run pass rate:** 87.88% across the seven samples.
+- **Adapter trimming:** 3,899 reads were shortened by the adapter step.
+- **Discarded reads:** 1,862 were too short, 298 had too many Ns and 634 were low quality.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+I computed these with a script at `/tmp/qcs/qc.py`, outside the project. It reads the FASTQ files and applies the protocol as written.

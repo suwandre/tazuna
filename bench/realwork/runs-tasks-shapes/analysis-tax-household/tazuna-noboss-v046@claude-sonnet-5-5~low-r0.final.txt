@@ -1,0 +1,35 @@
+I've worked out the 2025 return and written it to `answers.json`. On these figures you get a refund of 2,526.80 T. I haven't checked the amounts against anything outside your documents.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Taxable capital gains | 5,443.91 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions (donations / childcare / work) | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits (child / dividend) | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+The capital gains split is a short-term net of −13,586.32 and a long-term net of 35,361.97. The loss carried forward to 2026 is 2,412.40.
+
+Some judgement calls that affect the numbers:
+- **Corrected employer statement:** I used Westbrook's corrected statement for Ada and ignored the original.
+- **2024 documents:** I left out the Kettle Lane 2024 statement, the 2024 Harbour interest certificate, and 2024 lines in the bank and rental records.
+- **Pension contributions:** Ada's came to 10,799.10 T, so I capped them at 10,000 T as the rules say.
+- **Interest:** I included Pia's youth account and counted the two Lumen interest corrections as reductions.
+- **Max's childcare:** Max turns 13 in June 2025, so his childcare doesn't count. Lina is 18, so she gets neither the childcare deduction nor the child credit.
+- **Child credit:** It covers Max, Pia and Ole, and is reduced because total income is above 150,000 T.
+- **Rental:**
+  - The January 2025 rent was paid on 30 December 2024, so it isn't 2025 income.
+  - The tenant deposits are excluded.
+  - Improvements and mortgage principal aren't deducted.
+  - Costs of the whole building are split by the rented floor area, 96 of 175 m².
+- **Tax paid:** I counted only the four 2025 instalments (2,600 T). The 2024 balance, the late-payment interest and the 2023 refund belong to other years.
+- **Fernhill sales:** These were matched first in, first out, including earlier years' sales, and cancelled trades were ignored.
+
+I wrote the calculation as a throwaway script, `/tmp/calc.py`, outside the project, and it is what generated `answers.json`. I didn't add any tests.

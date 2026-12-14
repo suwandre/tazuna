@@ -1,0 +1,17 @@
+I've built the generator in `sitegen/` using only the standard library. The example site builds correctly and all 25 tests in `tests/test_sitegen.py` pass.
+
+**Running it on `example/`:** the build exits with status 0. It produces the home page, pages for `hello` and `tour`, tag pages `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft `ideas.md` and its tag get no page. Trailing slashes on `base_url` are dropped, the tag `Meta` becomes `meta`, and link URLs and code are HTML-escaped as the spec says.
+
+**Errors:** an invalid site is not built. Each problem prints `error: PATH: MESSAGE` with PATH relative to SRC, and the exit status is 1. Every bad post gets a line, and a reused slug prints the spec's exact message, e.g. `slug "hello" is already used by content/a.md`. All checks run before anything is written, so on an error OUT is not created and an existing OUT is left untouched. Wrong command-line arguments print a usage line and exit with 2.
+
+**Tests:** they cover the front matter rules (`\r\n` line ends, duplicate or unknown keys, real dates, tag and slug rules), every Markdown and inline rule, template placeholders, full builds compared against exact expected output, the 10-post feed limit and the empty feed. Other tests check that errors are reported without writing anything, and that `example/` builds. Run them with `python3 -m unittest discover -s tests`.
+
+**Where the spec left a choice, I picked:**
+- **One error line per invalid post:** a post with several problems reports only the first one found. A post that already failed is not also checked for a duplicate slug.
+- **Trimming:** "trimmed", "blank" and "trailing spaces allowed" use Python's general whitespace handling, so a line holding only a tab counts as blank.
+- **Bold before italics:** `**…**` is replaced first, then `*…*`, both over the whole text. Unusual input like `***a***` can therefore produce tags that are not properly nested.
+- **Feed escaping:** `&`, `<` and `>` are escaped in text, plus `"` in attributes.
+- **Required folders:** a missing `content/` folder or template is an error; a missing `static/` is allowed. A file named `.md` with a leading BOM fails the "first line is `---`" check.
+- **Clearing OUT:** its contents are emptied rather than the folder being deleted. If OUT is a regular file, it is replaced by a folder.
+
+I also added a `.gitignore` for `__pycache__/` and a line in the README on how to run the tests. Nothing has been committed.

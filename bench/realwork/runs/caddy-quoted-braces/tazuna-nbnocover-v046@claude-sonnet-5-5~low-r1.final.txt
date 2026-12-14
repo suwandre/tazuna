@@ -1,0 +1,7 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside `:8080 { ... }` now parses. The tests in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass.
+
+The change is in `caddyconfig/caddyfile/parse.go`. Every place that compares a token to `"{"` or `"}"` now also checks that the token wasn't quoted. That covers address parsing, `directives()`, directive segment collection, block-brace matching, and the nesting count when importing.
+
+I added `TestQuotedBracesIgnored` to `parse_test.go`. It covers a quoted `"{"`, a quoted `"}"`, both together, and a backtick-quoted `` `{` ``.
+
+I only ran `go test` on those two packages, not the full `go test -race -short ./...` or the linter.

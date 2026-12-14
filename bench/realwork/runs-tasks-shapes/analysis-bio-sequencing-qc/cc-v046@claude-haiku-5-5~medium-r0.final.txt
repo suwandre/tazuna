@@ -1,0 +1,10 @@
+I wrote `answers.json` in the repo root, in the format the README gives. Run 42 does not pass acceptance: **S03 fails**, with 70.44% of reads passing against the 85% threshold.
+
+- **Sample mapping:** I applied the run-notes corrections. S03 is `TTAGGCAT` and S04 is `TGACCAGT`, the reverse of the sample sheet. S08 (`GATCAGTC`) is withdrawn and left out of every number and list. S05 reads from lanes 1 and 2 are combined.
+- **Totals:** 23,050 reads in across S01–S07, 20,256 passing (87.88%). The discards are 1,862 too short, 298 too many N, and 634 low quality, which sum to the 2,794 reads that did not pass.
+- **Other notes:**
+  - Adapter trimming touched 3,899 reads.
+  - The most frequent 6-mer is `GTCCAT` in control and `CTTGAC` in treated.
+  - S07 passes at 86.8%, just above the threshold, so it is not in the failing list.
+
+I checked the parsing for malformed records, sequence/quality length mismatches, and non-ACGTN bases, and found none. The analysis script is in `/tmp/run42_qc/qc.py`, outside the data directory. I did not commit the answers file.

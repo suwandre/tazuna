@@ -1,0 +1,26 @@
+`k6 run`, `k6 cloud run`, and `k6 archive` now accept `--once`, which runs one iteration of the configured scenario with its exec, env, tags, and browser options intact. The related tests pass, including end-to-end `k6 run --once` runs.
+
+**Behaviour**
+- **No scenarios:** runs `default()` once as a `shared-iterations` 1/1 scenario.
+- **Single scenario:** keeps exec, env, tags, and scenario options; resets VUs, iterations, duration, stages, start time, and graceful stop.
+- **Multiple scenarios:** errors with `--once can run a single scenario only, but N scenarios are configured`.
+- **Combined with `--iterations`, `--duration`, `--stage`, or `--vus`:** errors with ``--once` cannot be combined with `iterations``.
+- **`setup()`/`teardown()`:** run as normal.
+
+**Choices I made**
+- The conversion runs in `deriveAndValidateConfig`, after config consolidation, so every path that uses it gets the behaviour. That covers `run`, `cloud run` (including `--local-execution`), and `archive`.
+- `--once` is registered on `run`, `cloud run`, and `archive`, not on the shared option flags. `cloud upload` doesn't derive scenarios, so it would have accepted the flag and ignored it.
+- The conflict check looks at the consolidated options, so `vus`/`iterations`/`duration`/`stages` set in the script, env, or config file also trigger the error, not just the CLI flags. I read that as the consistent choice, but it is a judgment call.
+- `--once` is not read from the config file or env vars, so it can't become a persistent setting.
+- Converted scenarios set `exec` explicitly, so the default function is recorded as `default` rather than left unset.
+
+**Files**
+- `lib/executor/execution_config_shortcuts.go`: new `ToSingleIteration` helper.
+- `internal/cmd/config.go`, `options.go`, `run.go`, `cloud.go`, `archive.go`: flag, `Once` field, validation, and wiring.
+- New tests: `lib/executor/execution_config_shortcuts_test.go`, `internal/cmd/config_once_test.go`, `internal/cmd/tests/cmd_run_once_test.go`.
+
+**Not verified**
+- I did not run `k6 cloud run` against the cloud. The flag is wired through the same derive path, but that is untested.
+- I did not run the full `./internal/cmd` or `./internal/cmd/tests` suites, or `make lint`. I ran only the tests covering this change, plus the existing config and archive tests that share the code.
+
+Nothing is committed. You're on `master`, and the project guidelines say to work on a feature branch and commit only when asked, so I left the changes uncommitted.

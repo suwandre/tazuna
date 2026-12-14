@@ -1,0 +1,108 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..01438f6 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -192,6 +192,10 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		return desc, err
+ 	}
+ 
++	if opath == "" {
++		opath = sectionSlugsPath(p, desc.BaseName)
++	}
++
+ 	if opath != "" {
+ 		opath, _ = url.QueryUnescape(opath)
+ 		opath = path.Clean(opath)
+@@ -207,3 +211,39 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sectionSlugsPath returns the path for p with section slugs applied,
++// or an empty string if no section in the chain has a slug.
++func sectionSlugsPath(p *pageState, baseName string) string {
++	var chain page.Pages
++	if kinds.IsBranch(p.Kind()) {
++		if p.IsHome() {
++			return ""
++		}
++		chain = append(p.Ancestors().Reverse(), p)
++	} else {
++		cs := p.CurrentSection()
++		chain = append(cs.Ancestors().Reverse(), cs)
++	}
++
++	var hasSlug bool
++	elems := make([]string, 0, len(chain)+1)
++	for _, e := range chain {
++		if e.IsHome() {
++			continue
++		}
++		if slug := e.Slug(); slug != "" {
++			hasSlug = true
++			elems = append(elems, slug)
++		} else {
++			elems = append(elems, path.Base(e.Path()))
++		}
++	}
++	if !hasSlug {
++		return ""
++	}
++	if !kinds.IsBranch(p.Kind()) {
++		elems = append(elems, baseName)
++	}
++	return "/" + path.Join(elems...)
++}
+diff --git a/hugolib/page_slug_section_test.go b/hugolib/page_slug_section_test.go
+new file mode 100644
+index 0000000..c19b7d2
+--- /dev/null
++++ b/hugolib/page_slug_section_test.go
+@@ -0,0 +1,47 @@
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss", "sitemap"]
++defaultContentLanguage = "en"
++defaultContentLanguageInSubdir = false
++[languages.en]
++[languages.es]
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: Frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Frobear
++slug: como-frobear
++---
++-- content/help/other.es.md --
++---
++title: Other
++---
++-- layouts/all.html --
++{{ .Kind }}|{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/help/index.html", true)
++	b.AssertFileExists("public/help/how-to-frob/index.html", true)
++	b.AssertFileExists("public/es/ayuda/index.html", true)
++	b.AssertFileExists("public/es/ayuda/como-frobear/index.html", true)
++	b.AssertFileExists("public/es/ayuda/other/index.html", true)
++}

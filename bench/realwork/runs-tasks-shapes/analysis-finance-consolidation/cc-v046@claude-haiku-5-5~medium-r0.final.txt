@@ -1,0 +1,29 @@
+I've written `answers.json` in the format the memo gives. It parses as valid JSON.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.40,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+**Data issues I handled:**
+- **DE01 duplicates:** 72 entry IDs appear twice with identical content. I kept one copy of each, per the memo's rule that an entry id is one entry.
+- **DE01 number format:** I parsed `1.234,56` as 1234.56 and handled the negative values.
+- **Reversals:** Every reversing entry points to an entry in the same subsidiary, and none are chained. That gives 420 reversing entries and 420 reversed entries, so 840 excluded. I applied this across all dates before filtering to FY2025, as the memo asks.
+- **Intercompany:** Counterparties US01, DE01 and JP01 are treated as intercompany. Entries with counterparty `BANK` are treated as external, not intercompany.
+- **FX:** Each entry is converted at the average rate for its own entry-date month. Every entry had a matching rate.
+
+**Interpretation choices:**
+- `reversal_entries_excluded` counts both the reversing entries and the entries they reverse (840). If the board pack means only the reversing entries, the answer would be 420.
+- `top_customers` ranks external `C-` counterparties by net FY2025 revenue after refunds. Every revenue entry in the data is on a `C-` counterparty.
+- Percentages are computed from unrounded totals and then rounded to two decimals.
+
+I computed these with a script kept outside the project folder, so the repo only contains `answers.json`. I didn't check the results against any independent source, such as a consolidation tool or the prior year's pack.

@@ -1,0 +1,14 @@
+Built the complete shortener with `server.mjs` exporting `createServer`, plus focused modules under `src/`:
+
+- `src/store.mjs` — in-memory `Map` state, atomic snapshot writes (`tmp` + `rename`), serialized save chain, persisted used-code tombstones, click counts, delete tokens.
+- `src/validate.mjs` — URL validation, alias/reserved rules, cryptographic 7-char generation, strict RFC 3339 expiry parsing with calendar/offset/boundary checks.
+- `src/pages.mjs` — server-rendered home/form/create/stats/404/410/error pages with exact HTML escaping.
+- `src/rate-limit.mjs` — per-IP 10-per-60s limiter with correct `Retry-After` rounding.
+- `server.mjs` — routing, 405 `Allow` handling, ordered creation checks (429 → 415 → 413 → 400 → 409), form and JSON flows, auth, redirects with non-ASCII-safe `Location`, `no-store`, CLI startup.
+
+Verification run after the final edit:
+
+- Full harness: 20 scenario groups passed — API/form creation, alias rules, reserved/case sensitivity, URL trimming/2048 limit, RFC3339 valid/invalid/offset cases, expiry at exact boundary, 410 vs stats vs lookup, clicks, deletion auth order, code reuse prevention, persistence across restart (including tokens/clicks/tombstones), HTML escaping, 405/404 routing, content-type/body-limit precedence, exact 8192-byte boundary, chunked bodies.
+- Concurrency: 60 simultaneous redirects counted and persisted; 30 concurrent creates capped at 10 successes; 10 simultaneous identical-alias claims yielded exactly one 201 and nine 409s.
+- Extra edge checks passed: `__proto__`-style aliases, CR/LF `Location` encoding, keep-alive after 405-with-body, immediate `dataDir` creation, 1 MiB bodies returning 413/415 promptly.
+- CLI smoke test: `node server.mjs --port 0 --data …` served the home page and created a link successfully.

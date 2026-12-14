@@ -1,0 +1,29 @@
+I've filled in `answers.json` at the project root, in the format the README gives. The return shows a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 (refund) |
+
+Choices that shaped the numbers:
+- **Ada's corrected Westbrook statement** replaces the original, and her pension is capped at 10,000 T.
+- **Interest** includes the Lumen account (with its corrections), Harbour, Cobalt and Pia's youth account.
+- **Capital gains:** Northgate sales use their named lots. Fernhill sales are matched first in, first out across all years. Cancelled trades are ignored.
+- **Childcare:** Max was 13 on 31 December 2025, so he is excluded. Pia's childcare is capped at 4,000 T.
+- **Refunds** take the original receipt's date and category, so they only count in 2025 if the original did.
+- **Rental:** the January 2026 rent paid on 29 December 2025 counts, because the rule uses the payment date. Shared costs are split 96/175.
+- **Tax paid** uses only the four 2025 instalments (2,600 T). The 2024 balance and the 2023 refund are excluded.
+
+I checked the arithmetic by hand, including the brackets, the child credit and the employment totals. I did not add a test suite, since the repo has none. The calculation script lives outside the project in a scratch folder, so nothing else was changed.

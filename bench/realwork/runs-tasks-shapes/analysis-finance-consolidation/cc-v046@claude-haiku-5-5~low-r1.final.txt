@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the format the memo gives. The file is valid JSON.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+I followed the memo's rules as written:
+- **Duplicates:** the German export repeats 72 lines. I kept one row per entry id, as the memo requires.
+- **FX:** each entry is converted at the average rate for its own month.
+- **Reversals:** 420 entries reverse another entry, so 840 entries are left out in total. I counted both sides, since the memo says to leave out both the reversing entry and the one it reverses.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from the consolidated figures and reported separately.
+- **Rounding:** only the final figures are rounded.
+
+The calculation script is in `/tmp/fy25_script/consolidate.py`, outside the data folder. I did not commit anything.

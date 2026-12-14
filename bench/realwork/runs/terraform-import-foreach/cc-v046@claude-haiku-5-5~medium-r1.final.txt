@@ -1,0 +1,17 @@
+Multiple import blocks for one `for_each` resource are now all honored. The reported reproduction now plans `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) keyed its results by `addrs.ConfigResource`, which has no instance key. Every import block for `terraform_data.t` collapsed onto one entry, and the first one declared won. The rest were skipped with no diagnostic. That explains the "first declared, not lowest key" behavior in the report.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of every import block in configuration order. The only dedupe left is the intended one: a parent module's import overrides a child module's import that targets the same resource.
+- `internal/terraform/context_plan.go` iterates the slice instead of the old map.
+- Same-module duplicates with identical static addresses are still rejected by `configs/module.go`, so this doesn't allow real duplicates.
+
+**Tests:**
+- `internal/terraform/context_plan_import_multi_test.go` (new): reproduces the bug with two static import blocks on a `for_each` resource. It failed before the fix and passes now.
+- `internal/refactoring/import_statement_test.go` (new): covers keeping multiple blocks in one module, and parent-over-child override.
+- `go test` passes for `./internal/refactoring/`, `./internal/configs/`, `./internal/terraform/`, and `./internal/command/` (import-related tests).
+
+**Not changed:** `node_resource_plan.go` still passes `n.importTargets[0].Config` as the `importConfig` for every instance. That field only supplies the provider alias when config is generated. It can be wrong when the blocks use different provider aliases, but it does not cause the dropped import. I left it alone to keep this change focused.
+
+I didn't add a `.changes` entry or CHANGELOG line, since I wasn't sure of the repo's convention for this. The changes are uncommitted in the working tree.

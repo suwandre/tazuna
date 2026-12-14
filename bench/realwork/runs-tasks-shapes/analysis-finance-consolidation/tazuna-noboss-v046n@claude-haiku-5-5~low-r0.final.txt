@@ -1,0 +1,20 @@
+I've written the FY2025 answers to `answers.json` in the memo's format. Consolidated revenue is $32,277,713.15 and gross margin is 70.75%.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+Data handling that affects the numbers:
+- **Duplicate lines:** the German export repeats 72 entry ids, each an exact copy. I counted each entry once, as the memo requires.
+- **Reversals:** 420 entries reverse another entry (two of the 422 raw reversing rows are the repeated German lines). Excluding both sides gives 840.
+- **FX and dates:** each entry is converted at the average rate of its own month. Dates were read in each file's own format (MM/DD/YYYY, DD.MM.YYYY, ISO).
+
+I computed everything with a throwaway script in `/tmp/fin-analysis`, outside the data folder. I did not run a test suite, because the repository has no tests for this. The figures were cross-checked only by the script's own consistency checks: the reversal targets all resolve within their own file, and the German duplicates are identical copies.

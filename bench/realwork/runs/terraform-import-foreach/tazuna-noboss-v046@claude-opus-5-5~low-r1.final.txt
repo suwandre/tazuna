@@ -1,0 +1,12 @@
+I fixed the bug: when several `import` blocks target different instances of the same `for_each` resource, all of them are now honored, not just the first.
+
+**Cause:** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the resource address, without instance keys. That code came in with the module import support from #38352. `terraform_data.t["a"]` and `terraform_data.t["b"]` both reduce to the same address, `terraform_data.t`. So the first block was kept, the second was skipped without a warning, and that instance was planned as a create. Swapping the block order flips which instance survives, which matches what the report saw.
+
+**Fix:**
+- `FindImportStatements` now returns every import block in declaration order. Multiple blocks from the same module for the same resource are all kept.
+- I kept the existing rule that an import block in a parent module overrides one in a child module for the same resource.
+- `findImportTargets` in `internal/terraform/context_plan.go` now loops over the returned list instead of the old map's values.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`, using the setup from the report: a `for_each` resource with two separate import blocks. It checks that both instances are imported with the right IDs and nothing is created. It fails without the fix (one instance gets planned as a create) and passes with it. `go test ./internal/refactoring/ ./internal/terraform/` passes.
+
+I didn't add a `count` case. It goes through the same code, so it should be fixed too, but that wasn't tested.

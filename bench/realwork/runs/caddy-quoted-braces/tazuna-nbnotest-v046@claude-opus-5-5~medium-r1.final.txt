@@ -1,0 +1,26 @@
+Your example now works: a quoted `"{"` or `"}"` (in double quotes, backticks or a heredoc) is treated as a plain value, and only unquoted braces open or close blocks. `caddy adapt` turns your Caddyfile into a `static_response` handler with body `"{"`.
+
+**The fix** is in `caddyconfig/caddyfile`:
+- **New helpers:** `isOpenCurlyBrace()` / `isCloseCurlyBrace()`, added on `Token` (`lexer.go`) and on `Dispenser` (`dispenser.go`). They return true only when the brace token was not quoted.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` now use the helpers. So inside a module's Caddyfile setup, `"{"` is read as an argument and a quoted `"}"` no longer closes the block.
+- **`parse.go`:** every place that tracks blocks now uses the helpers too:
+  - site address parsing
+  - `directives`, `directive` and `blockTokens`
+  - the open/close brace checks
+  - the brace counting in `doImport`, used for snippets and import blocks
+  - the "anonymous blocks" check
+- **Cleanup:** I removed a `wasQuoted == 0` check in `directive()` that the new helper makes redundant.
+
+I searched the rest of the repo and found no other code comparing tokens against a raw `"{"` or `"}"`.
+
+**One behaviour change:** a quoted brace can no longer stand in for a real one. For example, `:8080 "{"` used to open a site block and now gives an error. I doubt anyone relies on that, but it is technically a breaking change.
+
+**Tests:**
+- **`TestQuotedBracesDoNotAffectBlocks`** in `parse_test.go` covers quoted `{` and `}`, backticks, nested blocks, snippets, and the two error cases where a quoted brace is used as a real one.
+- **`TestDispenser_QuotedBraces`** in `dispenser_test.go` covers `NextArg` and `NextBlock`.
+- Both new tests fail without the fix and pass with it.
+- `go build ./...` and `go vet` are clean.
+- `go test -race -short` passes for `./caddyconfig/...` and `./modules/caddyhttp/...`. In `caddytest/integration`, three Unix-socket reverse proxy tests fail with `bind: invalid argument`. They fail the same way without my change: on macOS, the temp directory path here is too long for a Unix socket. They aren't related to this fix.
+- I didn't run `golangci-lint`.
+
+Nothing is committed. If this goes upstream, the project's CONTRIBUTING rules require the PR to say it was AI-assisted (Claude Opus 5.5), and you need to be able to explain every line.

@@ -1,0 +1,16 @@
+Implemented the `return` improvements.
+
+Summary of changes:
+- Added a runtime `texttemplate.ReturnErr` sentinel that unwinds template execution immediately.
+- `return` now works in all templates, not just partials.
+- Early returns work inside conditionals, ranges, and before the end of a template.
+- Multiple `return` statements are supported; the first one reached wins.
+- Partial return values are captured directly at runtime; the old return-node rewriting/wrapper and `HasReturn` tracking were removed.
+- Preserved existing syntax such as `{{ return add . 42 }}` and support for no-value/`nil` returns.
+- Updated the `return` documentation and tests.
+- Updated the existing pipeline-return test to reflect the new early-return behavior.
+
+Tests run:
+- `go test ./tpl/...` passed except unrelated remote-data-dependent `TestVimeoShortcode`.
+- Relevant `hugolib` tests pass.
+- Full `hugolib` run only failed network-dependent module/git tests and the same unrelated Vimeo hash test.

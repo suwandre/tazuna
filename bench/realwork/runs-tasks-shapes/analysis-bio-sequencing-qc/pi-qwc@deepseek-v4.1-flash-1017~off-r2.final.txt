@@ -1,0 +1,14 @@
+Totals are consistent (20,256 passing + 2,794 discarded = 23,050 reads in).
+
+`answers.json` written, computed by `qc.py` per the protocol with the run-note corrections applied:
+
+- **Barcodes swapped** for S03/S04 (S03 = `TTAGGCAT`, S04 = `TGACCAGT`).
+- **S08 excluded** entirely; **S05** combines both lanes (`GCCAATGA_L001` + `L002`).
+
+Key results:
+- `run_pct_passing`: 87.88% (20,256 / 23,050)
+- `adapter_trimmed_reads`: 3,899
+- `discarded`: too_short 1,862 · too_many_n 298 · low_quality 634
+- `failing_samples`: `["S03"]` (70.44% passing, below the 85% threshold)
+- `top_kmer`: control `GTCCAT`, treated `CTTGAC`
+- Lowest margin: S07 at 86.80% passing (adapter-dimer library, still above threshold)

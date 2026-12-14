@@ -1,0 +1,14 @@
+I've built the generator as the `sitegen/` package (`__main__.py`, `build.py`, `markdown.py`), using only the standard library. `python3 -m sitegen build example /tmp/ex2` exits 0 and writes the home page, two post pages, three tag pages, the feed and `static/style.css`. The draft post "Ideas" gets no page. The six tests in `tests/test_sitegen.py` pass. They cover Markdown edge cases, error lines, the duplicate-slug message, nothing being written after an error, and the draft and tag rules.
+
+The checks above were my own; I haven't checked the output against any other tool.
+
+**Choices where the spec is ambiguous:**
+- **One error line per post:** a post with several problems gets one line, for the first one found. The spec says each problem is one line, so a post with two problems may be expected to produce two.
+- **Slug owners:** a post counts as the owner of its slug even if it has other errors.
+- **Blank lines:** a line containing only a tab is not blank. It starts a paragraph, because the spec says "only spaces".
+- **Emphasis:** I match `**` first and then `*` on the resulting text, as the spec describes. So `***a***` comes out with badly nested tags (`<strong><em>a</strong></em>`).
+
+**Additions beyond the spec:**
+- **Bad arguments:** a wrong command line prints a usage message and exits 2.
+- **Output folder guard:** it refuses to build if `OUT` is or contains `SRC`, so it can't delete the source.
+- **Other errors:** a bad or missing `site.json` or template is reported as `error: PATH: MESSAGE` like post errors. This includes a template placeholder the template doesn't have.

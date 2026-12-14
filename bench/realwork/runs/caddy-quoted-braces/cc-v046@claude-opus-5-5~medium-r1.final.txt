@@ -1,0 +1,21 @@
+Quoted `{` and `}` are now treated as plain text instead of block braces. The Caddyfile from the issue now adapts correctly: `respond "{"` produces a response with body `{`.
+
+**Cause:** the parser and the `Dispenser` decided where blocks start and end by checking a token's text (`Val() == "{"`). They never checked whether the token had been quoted, even though the lexer already records that.
+
+**Fix** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: two small unexported helpers, `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`. They return true only when the text is `{` or `}` and the token was not quoted with `"…"`, backticks or a heredoc.
+- `dispenser.go`: `NextArg`, `NextBlock` and `ArgErr` use the helpers. This matters because module `UnmarshalCaddyfile` code relies on these, so `respond "{"` now reaches the `respond` handler as an argument.
+- `parse.go`: every brace check uses the helpers too. That covers site addresses, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and the snippet nesting count in `doImport`. One existing check in `directive()` that partly handled quoted braces became redundant and is simplified.
+
+`caddy fmt` already handled quoted braces correctly, so it needed no change.
+
+**Tests added:**
+- `parse_test.go`: new cases in `TestParseOneAndImport` covering quoted `{` and `}` as arguments (with and without other arguments, backtick-quoted, and inside nested blocks), plus a new `TestSnippetsWithQuotedCurlyBraces` for snippets and imports.
+- Two error cases: a quoted `"}"` can't close a block, and a quoted `"{"` used as a site address is still rejected (by the existing "addresses cannot end with a curly brace" check).
+- `dispenser_test.go`: new `TestDispenser_QuotedCurlyBraces` for `RemainingArgs`, `NextBlock` and `NextArg` with quoted braces.
+
+**Results:**
+- `go test -race ./caddyconfig/caddyfile/` passes, and golangci-lint reports 0 issues on the package.
+- `go test -race -short` across `caddyconfig/...`, `caddytest/...` and `modules/caddyhttp/...` passes except three Unix-socket tests in `caddytest/integration`. Those fail the same way with my change stashed; the socket path in this temp directory is too long for macOS.
+
+Nothing is committed. Under the project's contribution rules, if you submit this as a PR you'll need to say that it was AI-assisted (Claude Opus 5.5), and you should be able to explain every line yourself.

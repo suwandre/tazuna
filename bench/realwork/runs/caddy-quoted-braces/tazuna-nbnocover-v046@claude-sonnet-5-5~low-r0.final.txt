@@ -1,0 +1,7 @@
+Quoted `{` and `}` (double-quoted or backtick) are no longer treated as block delimiters, so `respond "{"` inside a site block now parses. The `caddyfile` and `httpcaddyfile` package tests pass. I didn't run the lint or integration gates from AGENTS.md.
+
+- **Parser (`parse.go`):** every place that counts or matches braces now skips quoted tokens. That covers address parsing, directive parsing, snippet and block nesting, and the helper that collects the tokens inside a `{ ... }` block.
+- **Dispenser (`dispenser.go`):** `NextArg`, `NextBlock` and `ArgErr` now go through two small helpers, `isOpenBrace` and `isCloseBrace`. These ignore quoted braces, so module `UnmarshalCaddyfile` code also won't mistake `"{"` for a block opener.
+- **Test:** I added `TestQuotedBracesIgnoredForBlocks` in `parse_test.go`. It covers `"{"`, `"}"`, a backtick `{`, and `"{" "}"` together inside a site block.
+
+I haven't touched the lexer's handling of unquoted tokens, and the check that rejects an address ending in `{` is unchanged. Per the contribution rules, this change is AI-assisted (Claude Sonnet 5.5), and that should be disclosed to reviewers.

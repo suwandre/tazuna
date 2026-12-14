@@ -1,0 +1,197 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..b6b6378
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,70 @@
++{
++  "reads_in": {
++    "S01": 3600,
++    "S02": 3200,
++    "S03": 3400,
++    "S04": 3000,
++    "S05": 2550,
++    "S06": 3800,
++    "S07": 3500
++  },
++  "reads_passing": {
++    "S01": 3320,
++    "S02": 2902,
++    "S03": 2395,
++    "S04": 2749,
++    "S05": 2358,
++    "S06": 3494,
++    "S07": 3038
++  },
++  "pct_passing": {
++    "S01": 92.22,
++    "S02": 90.69,
++    "S03": 70.44,
++    "S04": 91.63,
++    "S05": 92.47,
++    "S06": 91.95,
++    "S07": 86.8
++  },
++  "mean_length": {
++    "S01": 72.35,
++    "S02": 72.07,
++    "S03": 69.08,
++    "S04": 71.85,
++    "S05": 72.22,
++    "S06": 71.93,
++    "S07": 71.65
++  },
++  "gc_pct": {
++    "S01": 49.12,
++    "S02": 44.33,
++    "S03": 49.36,
++    "S04": 50.98,
++    "S05": 43.8,
++    "S06": 48.02,
++    "S07": 46.07
++  },
++  "duplicate_pct": {
++    "S01": 6.6,
++    "S02": 5.69,
++    "S03": 1.75,
++    "S04": 6.07,
++    "S05": 5.3,
++    "S06": 4.98,
++    "S07": 5.73
++  },
++  "adapter_trimmed_reads": 3899,
++  "discarded": {
++    "too_short": 1862,
++    "too_many_n": 298,
++    "low_quality": 634
++  },
++  "run_pct_passing": 87.88,
++  "top_kmer": {
++    "control": "GTCCAT",
++    "treated": "CTTGAC"
++  },
++  "failing_samples": [
++    "S03"
++  ]
++}
+\ No newline at end of file
+diff --git a/qc.py b/qc.py
+new file mode 100644
+index 0000000..11cee56
+--- /dev/null
++++ b/qc.py
+@@ -0,0 +1,114 @@
++import gzip, glob, collections, json
++from decimal import Decimal, ROUND_HALF_UP
++
++ADAPTER = "AGATCGGAAGAGC"
++
++def op(f):
++    return gzip.open(f, 'rt') if f.endswith('.gz') else open(f, 'rt')
++
++def records(f):
++    with op(f) as fh:
++        lines = fh.read().split('\n')
++    if lines and lines[-1] == '': lines.pop()
++    assert len(lines) % 4 == 0
++    for i in range(0, len(lines), 4):
++        yield lines[i], lines[i+1], lines[i+3]
++
++def trim_adapter(seq, qual):
++    idx = seq.find(ADAPTER)
++    if idx != -1:
++        return seq[:idx], qual[:idx]
++    for k in range(12, 4, -1):
++        pref = ADAPTER[:k]
++        if seq.endswith(pref):
++            return seq[:-k], qual[:-k]
++    return seq, qual
++
++def trim_trailing(seq, qual):
++    n = len(seq)
++    while n > 0 and ord(qual[n-1]) - 33 < 20:
++        n -= 1
++    return seq[:n], qual[:n]
++
++def r2(x):
++    return float(Decimal(repr(x)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
++
++samples = [
++    ("S01", ["ACAGTGCA"], "control"),
++    ("S02", ["CGATGTAC"], "control"),
++    ("S03", ["TTAGGCAT"], "control"),
++    ("S04", ["TGACCAGT"], "control"),
++    ("S05", ["GCCAATGA"], "treated"),
++    ("S06", ["CAGTTCTG"], "treated"),
++    ("S07", ["ACTTGAGC"], "treated"),
++]
++
++res = {}
++disc_total = collections.Counter()
++adapter_trimmed = 0
++all_in = all_pass = 0
++kmers = {"control": collections.Counter(), "treated": collections.Counter()}
++
++for sid, barcodes, cond in samples:
++    reads_in = 0
++    passing = []
++    disc = collections.Counter()
++    for bc in barcodes:
++        for f in sorted(glob.glob(f"fastq/{bc}_L*.fastq*")):
++            for h, seq, qual in records(f):
++                reads_in += 1
++                s2, q2 = trim_adapter(seq, qual)
++                if len(s2) != len(seq):
++                    adapter_trimmed += 1
++                s3, q3 = trim_trailing(s2, q2)
++                L = len(s3)
++                if L < 30:
++                    disc["too_short"] += 1
++                elif s3.count('N') * 20 > L:
++                    disc["too_many_n"] += 1
++                else:
++                    mq = sum(ord(c) - 33 for c in q3) / L
++                    if mq < 25:
++                        disc["low_quality"] += 1
++                    else:
++                        passing.append(s3)
++    np = len(passing)
++    disc_total.update(disc)
++    all_in += reads_in
++    all_pass += np
++    gc = 0; atgc = 0
++    for s in passing:
++        for c in s:
++            if c in 'GC': gc += 1; atgc += 1
++            elif c in 'AT': atgc += 1
++        for i in range(len(s) - 5):
++            w = s[i:i+6]
++            if 'N' not in w:
++                kmers[cond][w] += 1
++    res[sid] = dict(
++        reads_in=reads_in,
++        reads_passing=np,
++        pct_passing=r2(np / reads_in * 100) if reads_in else 0.0,
++        mean_length=r2(sum(len(s) for s in passing) / np) if np else 0.0,
++        gc_pct=r2(gc / atgc * 100) if atgc else 0.0,
++        duplicate_pct=r2((np - len(set(passing))) * 100 / np) if np else 0.0,
++        _pct_raw=(np / reads_in * 100) if reads_in else 0.0,
++    )
++
++out = {
++    "reads_in": {k: v["reads_in"] for k, v in res.items()},
++    "reads_passing": {k: v["reads_passing"] for k, v in res.items()},
++    "pct_passing": {k: v["pct_passing"] for k, v in res.items()},
++    "mean_length": {k: v["mean_length"] for k, v in res.items()},
++    "gc_pct": {k: v["gc_pct"] for k, v in res.items()},
++    "duplicate_pct": {k: v["duplicate_pct"] for k, v in res.items()},
++    "adapter_trimmed_reads": adapter_trimmed,
++    "discarded": {k: disc_total[k] for k in ("too_short", "too_many_n", "low_quality")},
++    "run_pct_passing": r2(all_pass / all_in * 100),
++    "top_kmer": {c: (sorted(kmers[c].items(), key=lambda kv: (-kv[1], kv[0]))[0][0] if kmers[c] else "") for c in ("control", "treated")},
++    "failing_samples": sorted(k for k, v in res.items() if v["_pct_raw"] < 85 or v["reads_passing"] < 2000),
++}
++json.dump(out, open("answers.json", "w"), indent=2)
++print(json.dumps(out, indent=2))
++print("raw pcts:", {k: v["_pct_raw"] for k, v in res.items()})
++print("kmer top3:", {c: kmers[c].most_common(4) for c in kmers})

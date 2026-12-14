@@ -1,0 +1,3 @@
+Created `answers.json` at the repo root with the 2025 station summary in the memo’s schema.
+
+Key handling: local-day/year shifting, first-in-file duplicate removal (235 rows), ST03’s Fahrenheit-to-Celsius transition on `2025-04-15T09:00Z`, missing `-9999` values, JSON precipitation tenths, complete-day temperature statistics, and final rounding. Verified every figure with an independent second implementation; all results matched.

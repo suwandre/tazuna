@@ -1,0 +1,24 @@
+Shorty is built to the spec: HTML pages, the JSON API, expiry, delete tokens, the rate limit, and a journal-backed store that survives restarts. Node standard library only, no npm packages. All 26 tests pass with `npm test`, and I also smoke-tested the CLI with curl.
+
+Nothing is committed. The changes are in the working tree (`server.mjs`, `lib/`, `test/`, plus edits to `package.json` and `README.md`).
+
+**Layout**
+- `server.mjs`: `createServer({dataDir, now, baseUrl})`, routing, handlers, and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `lib/links.mjs`: validation, RFC 3339 parsing, code generation, token hashing, Location encoding, HTML escaping.
+- `lib/store.mjs`: in-memory state plus an append-only `journal.jsonl` in `dataDir`.
+- `lib/ratelimit.mjs`, `lib/pages.mjs`.
+
+**Choices I made where the spec left room**
+- **Storage:** every change is written with a positional write and `datasync` before it is applied and answered. A torn last line from a crash is dropped on startup. A corrupt line in the middle makes startup fail rather than silently losing data.
+- **Concurrency:** all mutations run one at a time, so two requests cannot take the same alias or both pass the rate limit. Reads use memory and never wait. The cost is one fsync per click, so click throughput is bounded by disk sync speed.
+- **Delete tokens:** stored as SHA-256 hashes and compared in constant time.
+- **Generated codes** never equal a reserved word. Without this, a generated `shorten` would collide with the `/shorten` route.
+- **`Allow` headers** list exactly the methods each route supports. I did not add HEAD, so HEAD gets a 405.
+- **Location header:** printable ASCII is kept as is. Everything else (non-ASCII, spaces, control characters) is percent-encoded, so a stored URL with a newline cannot inject headers.
+- **Client IP** for the rate limit comes from the socket address only. `X-Forwarded-For` is ignored.
+- **Length limit:** 2048 is counted in code points.
+- **Stats page:** the destination link carries the stored URL, which is always http or https.
+
+**Tests:** `test/server.test.mjs` covers each section of the spec: creation, redirects and click counts, aliases, URL and expiry validation (including leap days and the 365-day bound), 410 at the exact expiry instant, delete auth, rate limiting and `Retry-After`, the 8 KiB limit, form errors and escaping, 404/405 behaviour, restart persistence, torn-line recovery, and concurrent aliases and clicks.
+
+**Not done:** the journal grows with every click and is never compacted, so startup replay time grows with total traffic. Compaction would be the next step if that matters.

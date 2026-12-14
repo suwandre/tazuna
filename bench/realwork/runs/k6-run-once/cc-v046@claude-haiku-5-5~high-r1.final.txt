@@ -1,0 +1,30 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The new tests pass, and the four failing tests in the broader run also fail on the untouched base commit.
+
+**What it does**
+- **No scenarios, or one scenario:** the scenario becomes `shared-iterations` with 1 VU and 1 iteration. Its `exec`, `env`, `tags`, and browser `options` are kept. `startTime`, `gracefulStop`, `maxDuration`, and the executor-specific fields are dropped.
+- **Shortcut options** (`vus`, `iterations`, `duration`, `stages` from the script or config) are discarded.
+- **Multiple scenarios:** rejected with `--once can run a single scenario only, but N scenarios are configured` (exit code `InvalidConfig`).
+- **CLI conflicts:** `--once` combined with `--iterations` is rejected, as the proposal asks. I extended the same error to `--vus`, `--duration`, and `--stage`, since those would otherwise be silently ignored.
+
+**Where it lives**
+- `internal/cmd/once.go` (new): the flag, the conflict check, and the rewrite (`applyOnceMode`).
+- `internal/cmd/test_load.go`: the rewrite runs on the consolidated options, after all config layers merge. Because `archive` and `cloud run` ship those consolidated options, the rewritten scenario also reaches the cloud.
+- `run.go`, `archive.go`, `cloud_run.go`: register the flag.
+
+**Choices I made that you may want to change**
+- `--once` is a CLI-only flag. It isn't read from the config file or from an env var (`K6_ONCE`).
+- `cloud upload` doesn't accept `--once`, since the proposal doesn't list it.
+- I didn't add a release-notes entry because I don't know the target version.
+
+**Tests**
+- Unit tests in `internal/cmd/once_test.go`: the flag helper, the rewrite (defaults, shortcuts, exec/env/tags/options preservation, multi-scenario rejection, no input mutation), and an archive check of the serialized options.
+- End-to-end tests in `internal/cmd/tests/cmd_run_once_test.go`: shortcut options ignored, the single scenario's exec actually runs, multi-scenario and conflicting-flag rejection, and `cloud upload` not accepting the flag.
+- I also built the binary and checked the same cases by hand.
+- `golangci-lint` reports 0 issues. That used default settings, because the repo's `.golangci.yml` is fetched remotely and I couldn't pull it, so treat that as a partial lint.
+
+**Pre-existing failures (not caused by this change)**
+- `TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, and `TestSSLKEYLOGFILEARelative` fail on the base commit too. I checked each in a clean worktree, since I can't tell from here why they fail in this environment.
+
+**Not done**
+- I didn't run `k6 cloud run` against a live cloud. The non-local path uses the same consolidated options that the archive test checks, so that test covers its input, but the upload itself is untested.
+- The change is on a new branch, `add-once-flag`, and is not committed. Say if you want it committed.

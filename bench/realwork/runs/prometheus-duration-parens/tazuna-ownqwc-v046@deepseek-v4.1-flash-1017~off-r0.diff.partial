@@ -1,0 +1,361 @@
+diff --git a/promql/parser/ast.go b/promql/parser/ast.go
+index 49608a1..82f73b7 100644
+--- a/promql/parser/ast.go
++++ b/promql/parser/ast.go
+@@ -164,6 +164,9 @@ type NumberLiteral struct {
+ 	Val float64
+ 
+ 	Duration bool // Used to format the number as a duration.
++	// Wrapped is set when the literal was used as a duration expression and was
++	// wrapped in parentheses, e.g. "foo offset (5)" or "foo[(5s)]".
++	Wrapped  bool
+ 	PosRange posrange.PositionRange
+ }
+ 
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..1615624 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -1397,12 +1397,7 @@ duration_expr   : number_duration_literal
+ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                         {
+                             yylex.(*parser).experimentalDurationExpr($2.(Expr))
+-                            if durationExpr, ok := $2.(*DurationExpr); ok {
+-                                durationExpr.Wrapped = true
+-                                $$ = durationExpr
+-                                break
+-                            }
+-                            $$ = $2
++                            $$ = yylex.(*parser).wrapDurationExpr($2.(Node))
+                         }
+                 ;
+ 
+diff --git a/promql/parser/lex.go b/promql/parser/lex.go
+index ca2cbff..0f29514 100644
+--- a/promql/parser/lex.go
++++ b/promql/parser/lex.go
+@@ -313,6 +313,11 @@ type Lexer struct {
+ 	gotDuration bool // Whether we got a duration after [ was opened.
+ 	stringOpen  rune // Quote rune of the string currently being read.
+ 
++	// offsetExprOpen is true after the offset keyword, until the first token of
++	// the offset duration expression is emitted. It makes the lexer switch to
++	// lexDurationExpr, like it does after [.
++	offsetExprOpen bool
++
+ 	// series description variables for internal PromQL testing framework as well as in promtool rules unit tests.
+ 	// see https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/#series
+ 	seriesDesc     bool           // Whether we are lexing a series description.
+@@ -971,6 +976,7 @@ func (l *Lexer) scanDurationKeyword() bool {
+ 		default:
+ 			l.backup()
+ 			word := strings.ToLower(l.input[l.start:l.pos])
++			debugTrace("scanDurationKeyword: word", word, "bracket", l.bracketOpen)
+ 			if tok, ok := durationKeywordTokens[word]; ok {
+ 				l.emit(tok)
+ 				return true
+@@ -1142,6 +1148,10 @@ Loop:
+ 						break Loop
+ 					}
+ 				}
++				if kw == OFFSET && !l.bracketOpen {
++					// The offset modifier is followed by a duration expression.
++					l.offsetExprOpen = true
++				}
+ 				l.emit(kw)
+ 			case !strings.Contains(word, ":"):
+ 				l.emit(IDENTIFIER)
+@@ -1154,6 +1164,11 @@ Loop:
+ 	if l.seriesDesc && l.peek() != '{' {
+ 		return lexValueSequence
+ 	}
++	if l.offsetExprOpen {
++		skipSpaces(l)
++		l.offsetExprOpen = false
++		return lexDurationExpr
++	}
+ 	return lexStatements
+ }
+ 
+@@ -1204,6 +1219,7 @@ func isAlpha(r rune) bool {
+ func lexDurationExpr(l *Lexer) stateFn {
+ 	switch r := l.next(); {
+ 	case r == eof:
++		debugTrace("lexDurationExpr: eof at", l.pos)
+ 		return l.errorf("unexpected end of input in duration expression")
+ 	case r == ']':
+ 		l.emit(RIGHT_BRACKET)
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..a5928c2 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,9 +1214,22 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
++// wrapDurationExpr marks a duration expression node, which may be a
++// *DurationExpr or a *NumberLiteral, as wrapped in parentheses. It is used to
++// preserve the parentheses when printing the expression again.
++func (p *parser) wrapDurationExpr(expr Node) Node {
++	switch e := expr.(type) {
++	case *DurationExpr:
++		e.Wrapped = true
++	case *NumberLiteral:
++		e.Wrapped = true
++	}
++	return expr
++}
++
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+-// (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
++// (parenthesised form), the Wrapped flag is set on the node.
+ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) Node {
+ 	switch e := expr.(type) {
+ 	case *DurationExpr:
+@@ -1239,6 +1252,7 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 			p.addParseErrf(op.PositionRange(), "duration out of range")
+ 			return &NumberLiteral{Val: 0}
+ 		}
++		e.Wrapped = wrapped
+ 		e.PosRange.Start = op.Pos
+ 		return e
+ 	default:
+diff --git a/promql/parser/printer.go b/promql/parser/printer.go
+index 703dd09..b1ca8a1 100644
+--- a/promql/parser/printer.go
++++ b/promql/parser/printer.go
+@@ -256,15 +256,7 @@ func (node *Call) ShortString() string {
+ 
+ func (node *MatrixSelector) atOffset() (string, string) {
+ 	vecSelector := node.VectorSelector.(*VectorSelector)
+-	offset := ""
+-	switch {
+-	case vecSelector.OriginalOffsetExpr != nil:
+-		offset = fmt.Sprintf(" offset %s", vecSelector.OriginalOffsetExpr)
+-	case vecSelector.OriginalOffset > time.Duration(0):
+-		offset = fmt.Sprintf(" offset %s", model.Duration(vecSelector.OriginalOffset))
+-	case vecSelector.OriginalOffset < time.Duration(0):
+-		offset = fmt.Sprintf(" offset -%s", model.Duration(-vecSelector.OriginalOffset))
+-	}
++	offset := writeOffset(vecSelector.OriginalOffsetExpr, vecSelector.OriginalOffset)
+ 	at := ""
+ 	switch {
+ 	case vecSelector.Timestamp != nil:
+@@ -296,22 +288,26 @@ func (node *MatrixSelector) String() string {
+ 	case smoothed:
+ 		extendedAttribute = " smoothed"
+ 	}
+-	rangeStr := model.Duration(node.Range).String()
+-	if node.RangeExpr != nil {
+-		rangeStr = node.RangeExpr.String()
+-	}
+-	str := fmt.Sprintf("%s[%s]%s%s%s", vecSelector.String(), rangeStr, extendedAttribute, at, offset)
+-
+-	return str
++	b := bytes.NewBuffer(make([]byte, 0, 256))
++	b.WriteString(vecSelector.String())
++	b.WriteByte('[')
++	writeRangeExpr(b, node.RangeExpr, node.Range)
++	b.WriteByte(']')
++	b.WriteString(extendedAttribute)
++	b.WriteString(at)
++	b.WriteString(offset)
++	return b.String()
+ }
+ 
+ func (node *MatrixSelector) ShortString() string {
+ 	at, offset := node.atOffset()
+-	rangeStr := model.Duration(node.Range).String()
+-	if node.RangeExpr != nil {
+-		rangeStr = node.RangeExpr.String()
+-	}
+-	return fmt.Sprintf("[%s]%s%s", rangeStr, at, offset)
++	b := bytes.NewBuffer(make([]byte, 0, 64))
++	b.WriteByte('[')
++	writeRangeExpr(b, node.RangeExpr, node.Range)
++	b.WriteByte(']')
++	b.WriteString(at)
++	b.WriteString(offset)
++	return b.String()
+ }
+ 
+ func (node *SubqueryExpr) String() string {
+@@ -324,21 +320,7 @@ func (node *SubqueryExpr) ShortString() string {
+ 
+ // getSubqueryTimeSuffix returns the '[<range>:<step>] @ <timestamp> offset <offset>' suffix of the subquery.
+ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+-	step := ""
+-	if node.Step != 0 {
+-		step = model.Duration(node.Step).String()
+-	} else if node.StepExpr != nil {
+-		step = node.StepExpr.String()
+-	}
+-	offset := ""
+-	switch {
+-	case node.OriginalOffsetExpr != nil:
+-		offset = fmt.Sprintf(" offset %s", node.OriginalOffsetExpr)
+-	case node.OriginalOffset > time.Duration(0):
+-		offset = fmt.Sprintf(" offset %s", model.Duration(node.OriginalOffset))
+-	case node.OriginalOffset < time.Duration(0):
+-		offset = fmt.Sprintf(" offset -%s", model.Duration(-node.OriginalOffset))
+-	}
++	offset := writeOffset(node.OriginalOffsetExpr, node.OriginalOffset)
+ 	at := ""
+ 	switch {
+ 	case node.Timestamp != nil:
+@@ -348,21 +330,73 @@ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+ 	case node.StartOrEnd == END:
+ 		at = " @ end()"
+ 	}
+-	rangeStr := model.Duration(node.Range).String()
+-	if node.RangeExpr != nil {
+-		rangeStr = node.RangeExpr.String()
++	b := bytes.NewBuffer(make([]byte, 0, 64))
++	b.WriteByte('[')
++	writeRangeExpr(b, node.RangeExpr, node.Range)
++	b.WriteByte(':')
++	switch {
++	case node.StepExpr != nil:
++		node.StepExpr.writeTo(b)
++	case node.Step != 0:
++		b.WriteString(model.Duration(node.Step).String())
+ 	}
+-	return fmt.Sprintf("[%s:%s]%s%s", rangeStr, step, at, offset)
++	b.WriteByte(']')
++	b.WriteString(at)
++	b.WriteString(offset)
++	return b.String()
++}
++
++// writeOffset writes the offset modifier, if set, to b.
++func writeOffset(offsetExpr *DurationExpr, offset time.Duration) string {
++	b := bytes.NewBuffer(make([]byte, 0, 32))
++	switch {
++	case offsetExpr != nil:
++		b.WriteString(" offset ")
++		offsetExpr.writeTo(b)
++	case offset > 0:
++		b.WriteString(" offset ")
++		b.WriteString(model.Duration(offset).String())
++	case offset < 0:
++		b.WriteString(" offset -")
++		b.WriteString(model.Duration(-offset).String())
++	}
++	return b.String()
++}
++
++// writeRangeExpr writes a range, either as a duration expression or as a
++// duration, to b.
++func writeRangeExpr(b *bytes.Buffer, rangeExpr *DurationExpr, r time.Duration) {
++	if rangeExpr != nil {
++		rangeExpr.writeTo(b)
++		return
++	}
++	b.WriteString(model.Duration(r).String())
+ }
+ 
+ func (node *NumberLiteral) String() string {
++	b := bytes.NewBuffer(make([]byte, 0, 32))
++	node.writeTo(b)
++	return b.String()
++}
++
++func (node *NumberLiteral) writeTo(b *bytes.Buffer) {
++	var s string
+ 	if node.Duration {
+ 		if node.Val < 0 {
+-			return fmt.Sprintf("-%s", model.Duration(-node.Val*1e9).String())
++			s = fmt.Sprintf("-%s", model.Duration(-node.Val*1e9).String())
++		} else {
++			s = model.Duration(node.Val * 1e9).String()
+ 		}
+-		return model.Duration(node.Val * 1e9).String()
++	} else {
++		s = strconv.FormatFloat(node.Val, 'f', -1, 64)
+ 	}
+-	return strconv.FormatFloat(node.Val, 'f', -1, 64)
++	if !node.Wrapped {
++		b.WriteString(s)
++		return
++	}
++	b.WriteByte('(')
++	b.WriteString(s)
++	b.WriteByte(')')
+ }
+ 
+ func (node *ParenExpr) String() string {
+@@ -416,16 +450,6 @@ func (node *VectorSelector) String() string {
+ 	case node.Smoothed:
+ 		b.WriteString(" smoothed")
+ 	}
+-	switch {
+-	case node.OriginalOffsetExpr != nil:
+-		b.WriteString(" offset ")
+-		node.OriginalOffsetExpr.writeTo(b)
+-	case node.OriginalOffset > time.Duration(0):
+-		b.WriteString(" offset ")
+-		b.WriteString(model.Duration(node.OriginalOffset).String())
+-	case node.OriginalOffset < time.Duration(0):
+-		b.WriteString(" offset -")
+-		b.WriteString(model.Duration(-node.OriginalOffset).String())
+-	}
++	b.WriteString(writeOffset(node.OriginalOffsetExpr, node.OriginalOffset))
+ 	return b.String()
+ }
+diff --git a/promql/parser/zz_debug_test.go b/promql/parser/zz_debug_test.go
+new file mode 100644
+index 0000000..8ffdda7
+--- /dev/null
++++ b/promql/parser/zz_debug_test.go
+@@ -0,0 +1,26 @@
++package parser
++
++import (
++	"fmt"
++	"testing"
++)
++
++func debugTrace(args ...any) { fmt.Println(args...) }
++
++func TestDebugParse(t *testing.T) {
++	p := NewParser(Options{ExperimentalDurationExpr: true})
++	_, err := p.ParseExpr("foo offset step()")
++	t.Log(err)
++	p2 := NewParser(Options{ExperimentalDurationExpr: true})
++	_, err = p2.ParseExpr("foo[step()]")
++	t.Log(err)
++}
++
++func TestDebugParse2(t *testing.T) {
++	for _, in := range []string{"foo offset step()", "foo offset (5m + 1m)", "foo offset (5m)"} {
++		p := newParser(in, Options{ExperimentalDurationExpr: true})
++		_, err := p.parseExpr()
++		t.Logf("%q -> %v", in, err)
++		p.Close()
++	}
++}
+diff --git a/promql/parser/zz_repro_test.go b/promql/parser/zz_repro_test.go
+new file mode 100644
+index 0000000..d11713b
+--- /dev/null
++++ b/promql/parser/zz_repro_test.go
+@@ -0,0 +1,18 @@
++package parser
++
++import (
++	"fmt"
++	"testing"
++)
++
++func TestReproParens(t *testing.T) {
++	p := NewParser(Options{ExperimentalDurationExpr: true, EnableExperimentalFunctions: true})
++	for _, in := range []string{"foo offset (5)", "foo offset +(5)", "foo offset -(5)", "foo offset (5m)", "foo[(5s)]", "foo offset (5m + 1m)", "foo[(5s + 1s)]", "foo offset (+5)"} {
++		e, err := p.ParseExpr(in)
++		if err != nil {
++			fmt.Printf("%-24q -> ERR %v\n", in, err)
++			continue
++		}
++		fmt.Printf("%-24q -> %q\n", in, e.String())
++	}
++}

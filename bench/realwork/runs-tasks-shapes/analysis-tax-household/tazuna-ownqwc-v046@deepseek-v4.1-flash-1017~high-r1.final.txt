@@ -1,0 +1,13 @@
+Done — the return is in `answers.json`.
+
+Key results (T):
+- Total income: **164,600.43**
+- Taxable income: **128,639.61**
+- Income tax: **22,751.88**
+- Credits: **4,962.13**
+- Tax paid: **20,316.55**
+- Balance due: **−2,526.80** (a refund)
+
+I applied the main traps in the paperwork: the corrected Westbrook statement replaced the original, 2024 statements/certificates were excluded, pension contributions were capped per adult, Northgate sales used their named lots while Fernhill used FIFO, cancelled trades were ignored, capital losses were netted/capped per §5, rental used cash-basis 2025 receipts/costs with shared costs at 96/175 and 2% building depreciation, and donations/childcare/work costs were capped as required.
+
+I verified `answers.json` parses as valid JSON and that the saved figures reconcile: total income, taxable income, bracket tax, credits, tax paid and the final refund all recompute correctly.

@@ -1,0 +1,10 @@
+Summary:
+- Root cause: `refactoring.FindImportStatements` stored import blocks in a map keyed by `addrs.ConfigResource`, which collapses all instance-level imports for the same `for_each`/`count` resource into one entry, so only the first block survived.
+- Fix: return all import statements in a slice, preserving multiple blocks from the same module. Parent-module imports still override child-module imports targeting the same configuration resource.
+- Updated `Context.findImportTargets` for the new slice return type.
+- Added `TestContext2Plan_importMultipleInstances`, covering both `for_each` and `count` resources with multiple import blocks, asserting every target is imported with the correct ID.
+
+Verified with:
+```
+go test ./internal/refactoring ./internal/terraform -run 'TestContext2Plan_importMultipleInstances|TestContextApply_import_duplication|TestContextApply_import_in_module|TestContextApply_import_in_nested_module|TestContextApply_import_in_expanded_module|TestContext2Plan_importForEach' -count=1
+```

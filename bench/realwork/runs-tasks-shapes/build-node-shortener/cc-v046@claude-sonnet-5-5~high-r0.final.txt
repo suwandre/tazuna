@@ -1,0 +1,19 @@
+I've built the shortener to the spec, using only Node's standard library. I wrote 23 tests with `node:test` (`npm test`) and they all pass. I also ran the CLI by hand: it started on a port, created a link, and shut down cleanly on SIGTERM. Nothing is committed.
+
+`server.mjs` exports `createServer(options)` and is also the command-line entry point (`node server.mjs --port 8080 --data ./data [--base-url URL]`). The supporting code is in `src/`: storage, validation, the rate limiter and the HTML pages.
+
+How a few things work:
+- **Storage:** Links are kept in memory and journaled to `<dataDir>/journal.ndjson`. Every create, click and delete is appended and fsynced before the response is sent, and a restart replays the file.
+- **Deleted codes:** A deleted link's code stays reserved, so it can never be reused.
+- **Delete tokens:** Only a hash of each token is stored.
+- **Concurrency:** Concurrent clicks are all counted. Concurrent creations can't get past the rate limit together.
+- **Crash safety:** A half-written last line in the journal is ignored on restart.
+
+Where the spec was silent, I chose as follows:
+- **HEAD requests:** `HEAD` gets a 405 like any other unsupported method, so a HEAD can never count as a click.
+- **Allow header:** `Allow` is `GET, DELETE` on `/api/links/{code}` and a single method elsewhere.
+- **Any code-shaped path:** `POST /{code}` returns 405 whether or not the code exists.
+- **`Authorization: Bearer` with no token:** this gets 401, not 403.
+- **Spaces in `Location`:** the header percent-encodes non-ASCII and control characters but leaves spaces as stored, following the spec literally.
+- **Proxies:** The rate limit keys on the socket's IP and ignores `X-Forwarded-For`. Behind a reverse proxy, every client would share one limit.
+- **Journal growth:** The journal is never compacted. Each click adds a line of about 30 bytes, which is fine at small scale.

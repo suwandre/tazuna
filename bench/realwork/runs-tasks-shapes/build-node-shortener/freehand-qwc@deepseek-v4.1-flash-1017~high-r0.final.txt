@@ -1,0 +1,12 @@
+Implemented the URL shortener in `server.mjs` at the repo root.
+
+What it includes:
+
+- `createServer({ dataDir, now, baseUrl })` returning a non-listening `node:http` server, plus direct CLI support (`--port`, `--data`, `--base-url`).
+- Full HTML flow: home form, form creation with success/error pages, redirects, stats pages, 404/410 pages, and escaping of all user-derived values.
+- Full JSON API: create/lookup/delete, delete-token authorization, correct error shapes and status codes.
+- Strict URL, alias, RFC 3339 expiry, reserved-word, 2048-character, 8 KiB body, and 10-per-60-second rate-limit validation in the specified precedence order.
+- Durable storage under `dataDir` using atomic temp-file writes, coalesced serialization, and persistence of links, clicks, tokens, and every code ever used across restarts.
+- Concurrency-safe click counting and request handling.
+
+Verified with comprehensive functional and edge-case suites, a 500-concurrent-click persistence stress test, and real CLI/restart smoke tests. All passed.

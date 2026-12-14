@@ -1,0 +1,12 @@
+`return` now works anywhere in a template, not just as the last command in a partial. The new test `TestReturnEarly` passes. The `tpl/...`, `hugolib` and `commands` test runs still show five failures. Vimeo and the four git-module tests need network or git access in this sandbox. I confirmed `TestVimeoShortcode` fails on a clean checkout too, but I didn't run the four git-module tests on one. `./check.sh` stopped because staticcheck can't be installed offline, so I only have the `gofmt` result, which was OK.
+
+- **How it works:** `return` calls `Namespace.Return` in `tpl/partials`, which hands back a `*tpl.ReturnError` carrying the optional value. Go's `text/template` already propagates function errors, so I didn't need to patch the forked exec package.
+- **Partials:** `Include` catches that error and uses its value as the partial's result. Any output written before the `return` is discarded.
+- **Other templates:** `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` swallows the error and ends execution quietly.
+- **Removed:** The old transform is gone, along with the `$` and dot rewriting, `contextWrapper` and `HasReturn`.
+- **Compatibility:** `{{ return add . 42 }}` still works, because the transform wraps the arguments into `return (add . 42)`.
+- **Behaviour change:** `TestPartialReturnPanicIssue13600` used `{{ return ( delimit . ", " ) | string }}`, which now fails earlier with a `delimit` error instead of a `string` arg-count error. I loosened its expected message to match.
+
+`return` inside a `{{ template "x" }}` call ends the whole enclosing execution, not just that block. I left it that way.
+
+`TestReturnEarly` is in `tpl/partials/return_test.go` and covers early return in a partial, inside a `range`, and in a plain template.

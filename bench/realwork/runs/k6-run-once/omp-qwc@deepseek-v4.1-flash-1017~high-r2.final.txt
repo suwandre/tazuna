@@ -1,0 +1,12 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive`, and env `K6_ONCE`.
+
+**Changes**
+- `lib/options.go`: added `Once` option, merged in `Options.Apply`.
+- `internal/cmd/options.go`: registered `--once`; rejects explicit `--vus`, `--iterations`, `--duration`, `--stage` combinations with `InvalidConfig`.
+- `internal/cmd/config.go`: detects shortcut conflicts from config file/env layers; applies `--once` after consolidation.
+- `lib/executor/execution_config_shortcuts.go`: `ApplyOnce` replaces the single scenario with `shared-iterations` at 1 VU/1 iteration, preserving scenario name, `exec`, `env`, `tags`, and `options` (browser), discarding other executor fields and shortcut options.
+- Tests: executor unit tests plus CLI tests for default runs, env activation, exec/setup/teardown preservation, archive round-trip, multiple-scenario errors, and shortcut conflicts.
+
+**Verified**
+- `go test ./lib/executor/ ./internal/cmd/ ./internal/cmd/tests/ ./lib/ -count=1` — all pass.
+- `go vet` on the same packages — clean.

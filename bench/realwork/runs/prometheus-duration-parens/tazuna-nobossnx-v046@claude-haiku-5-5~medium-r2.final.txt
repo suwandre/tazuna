@@ -1,0 +1,24 @@
+Parentheses around a single literal inside `offset` and range brackets now survive `Expr.String()`. The fix is in the grammar and parser, and I added regression tests. I did not commit, open a PR, or run `make lint`.
+
+**Output now**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**Approach:** `NumberLiteral` has no `Wrapped` field, and `OriginalOffsetExpr` is typed `*DurationExpr`. So a parenthesised literal is now wrapped in a unary `*DurationExpr` with `Wrapped: true`, the same way parenthesised multi-term expressions already work. The grammar and helpers are in `promql/parser/generated_parser.y` and `parse.go`. I regenerated `generated_parser.y.go` with the repo's goyacc, and it matches the committed output apart from the header.
+
+**Decisions to review**
+- `+(5)` prints as `(5)`, dropping the unary plus. That matches the existing `+(5*2)` → `(5 * 2)` behaviour. Keeping `+` would need a separate change.
+- A parenthesised literal is now stored as `OriginalOffsetExpr` or `RangeExpr` at parse time, not as a resolved `OriginalOffset`. Code that calls only `ParseExpr` and reads `OriginalOffset` will see 0. `PreprocessExpr` resolves it as before. I updated the two existing `parse_test.go` expectations for `+(5)` and `-(5)` to match.
+- I kept the parse-time error for zero or negative parenthesised ranges, such as `foo[(0)]` and `foo[-(5)]`. Without an extra check, they would only fail at query time. `Pretty` also needed a change so unary plus doesn't print a stray `+`.
+
+**Tests:** I added round-trip cases to `TestExprString`, parse expectations and error cases to `TestParseExpressions`, Pretty cases to `TestDurationExprPretty`, and evaluation cases to `TestCalculateDuration`. These pass, along with `TestVectorSelector_String`, `TestExprPretty`, `TestUnaryPretty`, `TestParenExprPretty`, `TestNewParser`, and `TestDurationVisitor` in `promql/`. I did not run the full packages. `go vet` on `promql/parser` is clean. `go vet ./promql/` reports `Seek` signature warnings in `histogram_stats_iterator.go` and `value.go`, which I didn't touch.
+
+**Housekeeping:** While running an edge-case check, I accidentally ran `git stash` in a command that then hung. I stopped it and restored the stash. The tree now holds only my intended changes, and the stash list is empty. A scratch test file I used was also removed.
+
+Still to do before a PR: `make lint`, a `release-notes` block, and a `[BUGFIX]` title such as `promql/parser: keep parentheses around literal durations`.

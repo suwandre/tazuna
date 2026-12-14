@@ -1,0 +1,9 @@
+Implemented the cron library in `src/cron.ts` with:
+- `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` interface.
+- Full five-field grammar: names, ranges, steps, wildcards, macros, DOW `0`/`7` normalization, UTC handling, and all specified validation errors.
+- Classic DOM/DOW restricted-field OR semantics, including the “starts with `*`” rule.
+- Efficient calendar-jumping `nextRuns` that handles leap years and long gaps without minute-by-minute scans.
+
+Added `test/cron.test.ts` covering parsing, macros, invalid expressions, day-field rules, leap years, strict-after behavior, argument validation, and `matches` seconds handling.
+
+Verified with `tsc -p tsconfig.json` and `node --test test/cron.test.ts` — 48 tests pass.

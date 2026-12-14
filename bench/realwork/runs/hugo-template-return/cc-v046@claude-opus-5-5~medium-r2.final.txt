@@ -1,0 +1,27 @@
+`return` now works in any template and can appear anywhere, including inside `if`, `with` and `range` blocks. It uses the sentinel-error approach you sketched, and the change to the forked `exec.go` is 7 lines.
+
+**Tests:** all of `./tpl/...` and `./hugolib/...` pass except `TestVimeoShortcode`, `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests. Those also fail on the base commit; the four module/git ones need network access. `go vet` is clean, but `./check.sh` stopped after gofmt because it couldn't install staticcheck with `GOPROXY=off`, so staticcheck hasn't run.
+
+**How it works**
+- **The function:** `templates.Return(args ...any) (any, error)`, aliased as `return`, returns a `*texttemplate.ReturnError{Value, HasValue}`. It moved from the `partials` namespace to `templates`. More than one argument is an error.
+- **Fork changes:**
+  - In `hugo_template.go`, `evalCall` records the `ReturnError` on the execution state instead of failing.
+  - In `exec.go`, `evalPipeline` raises it once the pipeline finishes. That keeps the old meaning of `{{ return $x | upper }}`, which returns the uppercased value.
+  - It is caught at two points: the top-level execution, and `walkTemplate`. So inside `{{ template }}` or `{{ block }}`, `return` ends only that sub-template, much like a function return.
+  - `try` passes it through rather than catching it.
+- **Escaper gotcha:** html/template appends its escapers (`| _html_template_*`) to the pipeline, so the first version returned an escaped string. The pipeline now stops at those escaper commands once `return` has been called.
+- **Partials:** they always render into a buffer. If the template returned a value, that value is used; otherwise the rendered output is. `contextWrapper` and `ParseInfo.HasReturn` are gone.
+- **`TemplateStore`:** `ExecuteWithContextAndKey` passes the `ReturnError` back unchanged for partials. `ExecuteWithContext` drops it, so a value returned from a non-partial is ignored.
+- **The old transform is gone:** no more wrapper template, return-node collection or command deletion. The only thing left is a small rewrite at parse time, `return f a b` → `return (f a b)`. Without it, existing templates like `{{ return add . 42 }}` broke (`TestPartialWithReturn` caught this).
+
+**Behaviour changes to be aware of**
+- A bare `{{ return }}` used to do nothing. It now stops execution, and a partial returns whatever it had rendered so far.
+- In a `with partial` decorator, if the partial never calls `inner`, the `with` body runs as normal template code. A `return` there now ends the calling template.
+- `TestPartialReturnPanicIssue13600` now fails at `delimit` instead of `string`, because `return` evaluates its argument as a function call now. I updated the expected error.
+
+**Tests and docs**
+- New `TestReturnEarly` in `tpl/templates/templates_integration_test.go`. It covers early return in a regular template and inside `block "main"`, return inside `range` and `if`, piped values, bare return, `nil`, `partialCached`, and `{{ template }}`.
+- New `TestReturnTooManyArgs` in the same file.
+- I rewrote `docs/content/en/functions/go-template/return.md` to drop the "only in partials" and "must be last" rules.
+
+Nothing is committed.

@@ -1,0 +1,21 @@
+Implemented section, taxonomy, and term `slug` support.
+
+Changes:
+- `hugolib/page__paths.go`
+  - Applies section slugs to the section’s own path and all ancestor segments.
+  - Applies translated section paths to descendant regular pages while preserving non-section directories.
+  - Honors `disablePathToLower`.
+- `resources/page/page_paths.go`
+  - Uses the slug-aware `SectionPath` for branch pages and `PathDir` for non-branch pages.
+- Tests in `hugolib/site_url_test.go`
+  - Multilingual section + leaf bundle slug case from the request.
+  - Nested sections and regular descendants.
+  - Taxonomy and term slug case.
+- Updated URL/front matter/multilingual docs.
+
+Verification:
+- `go test ./hugolib -run 'TestSectionSlug|TestSectionSlugNested|TestTaxonomyAndTermSlug' -count=1` — pass.
+- `go test ./hugolib -count=1 -skip 'TestRebuildVariationsAssetsPostCSSImport|TestModulePrivateRepo|TestGitInfoFromGitModule'` — pass.
+- `go test ./resources/page -count=1` — pass.
+- `go vet ./hugolib ./resources/page` — pass.
+- Full `hugolib` run only failed network-dependent module/PostCSS tests (`ECONNREFUSED`/`EPERM`), unrelated to these changes.

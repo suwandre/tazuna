@@ -1,0 +1,25 @@
+Quoted `{` and `}` are now ordinary arguments, so the issue's Caddyfile adapts correctly. I didn't commit anything.
+
+**Cause:** The lexer already marks quoted tokens, but the parser compared token text to `"{"` and `"}"` without checking that. In `respond "{"`, the quoted brace bumped the nesting count, so the server block's real closing `}` was swallowed and the parse failed.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isOpenBrace()` and `isCloseBrace()`. Each returns true only for an unquoted token with that text.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses these helpers. That covers address parsing, block open/close, directive segmentation, snippet and import nesting, and the `NextArg`, `NextBlock`, and `ArgErr` helpers.
+- I removed a now-redundant `wasQuoted == 0` check in `directive()`.
+
+**Tests:**
+- `parse_test.go`: new table-driven `TestQuotedBracesDoNotAffectBlockParsing`. It covers the issue case, quoted `}`, backtick quotes, quoted braces in nested blocks, and an unclosed block that must still error.
+- `caddytest/integration/caddyfile_adapt/quoted_braces_not_block_delimiters.caddyfiletest`: an end-to-end adapt fixture with the issue's Caddyfile.
+- Without the source fix, the new parser test and the adapt fixture fail. With it, they pass.
+
+**Verification:**
+- `go build ./...` and `go vet` on the changed packages pass.
+- `go test -race -short` passes for `./caddyconfig/...` and `./caddytest/integration/`.
+- `golangci-lint` reports 0 issues on the changed packages.
+- Three reverse-proxy Unix-socket tests fail under the default macOS temp dir with `bind: invalid argument`. They pass with `TMPDIR=/tmp`, so the cause is the socket path length, not this change.
+
+**Behavior changes to know about:**
+- A quoted `"{"` used as a block opener no longer opens a block. Nothing in the repo relied on that, and the existing "workaround with quotes" tests still pass.
+- Import `{block}` and `{blocks.*}` substitution still matches quoted tokens. I left it alone because it isn't brace-structure parsing, but say if you want it changed too.
+
+Changes are in `caddyconfig/caddyfile/{lexer,parse,dispenser,parse_test}.go` plus the new fixture. If you open a PR, CONTRIBUTING.md requires disclosing the AI assistance.

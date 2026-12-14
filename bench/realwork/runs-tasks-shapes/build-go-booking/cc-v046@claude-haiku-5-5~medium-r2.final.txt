@@ -1,0 +1,26 @@
+The service is built and all tests pass. I left the work uncommitted, since you didn't ask for a commit.
+
+**What's there**
+
+- `booking/handler.go`: `NewHandler(dataDir) (http.Handler, error)` with all seven endpoints, the validation order from the spec (404 before 400 before 422 before 409), and the availability and date-filter logic.
+- `booking/store.go`: persistence. All state lives in `dataDir/state.json`, written atomically (temp file, fsync, rename). The id counters are saved with the data, so ids are never reused across deletes or restarts.
+- `booking/booking_test.go`: tests for each rule in the spec, including restart persistence, a 50-goroutine race for one slot (exactly one 201), and a failed save leaving memory unchanged.
+- `cmd/rooms/main.go`: serves `:8080` with `./data`.
+
+`go vet` and `gofmt` are clean, and `go test -race ./...` passes. The module is stdlib only, as the spec requires.
+
+**Choices the spec didn't settle, so you know what other services will see**
+
+- Non-numeric or zero ids in paths (`/rooms/abc`, `/rooms/0`) return 404, not 400.
+- Unknown paths and wrong methods also return JSON error bodies. 405 includes an `Allow` header.
+- Unknown JSON fields are ignored. Trailing data after the JSON value is a 400.
+- Booking titles are stored trimmed.
+- Lowercase `t`/`z` in timestamps are accepted, per RFC 3339.
+- A 204 response has no Content-Type, since it has no JSON body.
+- A save failure returns 500 `{"error": ...}` and leaves the in-memory state unchanged.
+
+**Limits**
+
+- Every mutation rewrites the whole state file, and lookups are linear scans. That's fine for a small service but will get slow with a lot of data.
+- The tests use `httptest`, not a live server. My attempt to smoke-test the binary failed because something else on this machine already holds port 8080, so I didn't exercise the real listener.
+- `TestFailedSaveLeavesStateUnchanged` relies on a read-only directory, so it skips if run as root.

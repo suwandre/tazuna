@@ -1,0 +1,20 @@
+Fixed. Multiple `import` blocks for the same `for_each` resource are now all honored. The issue's config now plans `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) keyed its results by `ConfigResource`, which drops the instance key. When a second import block targeted the same resource, the `continue` branch silently discarded it. The "override" check was meant to detect parent-module duplicates, but it fired for any repeat, so only the first block per resource survived. The `Duplicate import configuration` validation only catches identical `to` addresses, so the dropped block produced no error.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice per resource. Blocks from the same module are all kept. A parent module's blocks still override a child module's for the same resource, as before.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices.
+- `internal/terraform/transform_config.go`: the leftover-import loop (for resources not in config) would now create one node per block. I grouped them so each resource still gets a single node carrying all its blocks.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksSameResource`, with three import blocks for a `for_each` resource. It fails on the original code (only `first` is imported) and passes with the fix.
+
+**Tests:**
+- `go test` passes for `internal/terraform`, `internal/refactoring`, and `internal/configs/...`.
+- `internal/command` has one failure, `TestInit_providerLockFileReadonly`. It also fails on the untouched baseline, so it's pre-existing and unrelated.
+- `gofmt` and `go vet` are clean on the changed packages.
+
+**Not covered:** I didn't add a unit test for the parent/child module override in `FindImportStatements` itself. Existing module-import tests pass, but that specific path has no new direct coverage.
+
+**Left unchanged:** the generated-config path still uses the first import block's config. That only matters for config generation, which isn't supported for `for_each` resources (there's a TODO for it).
+
+Nothing is committed. The changes are in the working tree on `master`.

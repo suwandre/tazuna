@@ -1,0 +1,14 @@
+Implemented slug support for branch pages and their descendants.
+
+- `hugolib/page__paths.go`: target paths now replace each ancestor branch segment (section, taxonomy, term) with its `slug`, while preserving existing `url` behavior and `disablePathToLower` casing.
+- Added integration tests in `hugolib/page_slug_test.go` covering:
+  - localized section and child page URLs
+  - bilingual `en`/`es` section slugs, including leaf bundle pages
+  - taxonomy and term slugs, including term links from content pages
+  - `disablePathToLower` case preservation
+
+Verified with:
+
+```bash
+go test ./hugolib -run 'TestSectionSlug|TestTaxonomyAndTermSlug' -count=1
+```

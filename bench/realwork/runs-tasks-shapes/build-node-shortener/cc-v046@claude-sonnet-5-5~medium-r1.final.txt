@@ -1,0 +1,26 @@
+I built the shortener in `server.mjs` and `store.mjs`, using only Node's standard library. I checked it by hand against a running server with curl. There is no automated test suite, and I did not test every spec rule.
+
+What the manual checks showed:
+- Creating a link through the API works, including an alias and a timezone-offset expiry.
+- The redirect percent-encodes non-ASCII and space characters in `Location`.
+- Taken and reserved aliases are refused.
+- `PUT /api/links` returns 405 with an `Allow` header.
+- A bad form submission returns the form with the input escaped and the values filled back in.
+- Deleting a link behaves as the spec says: 401 with no token, 403 with a wrong one, then 204. The code then returns 404.
+- The rate limit refused the 9th creation in my run, not the 11th, because earlier requests in that run had already used some of the 10 slots.
+- Click counts and links survived a server restart.
+
+I did not exercise these paths:
+- the 410 for an expired link
+- the 413 and 415 responses
+- concurrent clicks
+- `--base-url`
+
+Three behaviours the spec doesn't settle:
+- **Methods:** only `GET` is supported on pages, with no `HEAD`, so a `HEAD` request gets 405. This keeps a `HEAD` from counting as a click.
+- **Delete tokens:** only a SHA-256 hash of each token is stored on disk.
+- **Client IP:** the rate limit uses the socket address and ignores `X-Forwarded-For`, so behind a reverse proxy every client would share one limit.
+
+Three other processes are still running from before this session: `node server.mjs` on ports 18089, 18391 and 0. I didn't start them, so I left them alone. The `/tmp/shd` folder is my test data.
+
+I haven't committed anything.

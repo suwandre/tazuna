@@ -1,0 +1,17 @@
+Implemented the round-trip fix for parenthesized duration literals.
+
+### Changes
+- Added `wrapDurationExpr` to preserve parentheses around `*NumberLiteral` duration operands by wrapping them in a unary positive `*DurationExpr`.
+- Applied wrapping in both:
+  - parenthesized duration expressions, and
+  - unary duration operations such as `+(5)` and `-(5)`.
+- Preserved parse-time validation for positive durations like `foo[(0)]` and `foo[-(5s)]`.
+- Updated `DurationExpr.Pretty` so synthetic unary-positive wrappers don’t print a stray `+`.
+- Added printer round-trip cases for all reported failing inputs and updated the affected parser AST expectations.
+
+### Verification
+```bash
+go test ./promql/...
+```
+
+All relevant `promql` packages pass.

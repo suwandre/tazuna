@@ -1,0 +1,40 @@
+I've filled in `answers.json`. Your 2025 return comes out with a **refund of 2,526.80 T**: tax after credits is 17,789.75 T, and you've already paid 20,316.55 T.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividends (gross) | 8,479.59 |
+| Capital gains: short-term / long-term before netting | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance** | **−2,526.80 (refund)** |
+
+These choices changed the numbers, so they're worth checking:
+
+- **Employment:** I used Westbrook's corrected statement and ignored the first one. I left out Joel's 2024 Kettle Lane statement. Ada's pension contributions add up to 10,799.10, but only 10,000 is allowed.
+- **Interest:** this includes Pia's savings account, because the rules count every household member. The two Lumen interest corrections reduce it, and the December 2024 interest is excluded.
+- **Dividends:** these are counted by payment date, so the ones paid in January 2026 are out. Only dividends from the Tarrowmere Exchange (TWX) count as domestic, for both the credit and the tax withheld.
+- **Capital gains:**
+  - Each sale belongs to the year of its trade date, and cancelled trades are ignored.
+  - Northgate sales use the lot the broker names. Fernhill sales are matched to purchases first in, first out, replaying the account from the start.
+  - The long-term gain absorbs the short-term loss. You can use only 10,887.83 of the 13,300.22 loss carried from 2024, because the rules cap it at half the year's net gain. The rest carries to 2026.
+- **Rental:**
+  - Rent counts by the date received, so it includes January 2026 rent paid early on 29 Dec 2025 and excludes January 2025 rent received in December 2024.
+  - Shared building costs are deducted in proportion to Unit A's floor area (96 of 175 m²).
+  - Not deducted: the deposits, the improvements (kitchen, solar panels, the Unit B bathroom), mortgage principal and Unit B's own costs.
+  - The insurance refund reduces the insurance cost.
+- **Donations:**
+  - Not counted: donations to organisations not on the charity register, Lantern Literacy donations after it left the register on 30 June, and the January gift to Greenway before it registered.
+  - Riverbank Food Share and North Shore Lifeboats are each capped at 1,500.
+  - Refunds were taken off the receipt they refund.
+- **Childcare:** only Pia and Ole count. Max turned 13 in 2025 and Lina is 18. Pia's costs are capped at 4,000.
+- **Child credit:** this is for Max, Pia and Ole only, since Lina turned 18 on 30 Nov 2025.
+- **Tax paid:** this is the four 2025 instalments plus tax withheld. It leaves out the January 2025 payment of the 2024 balance, the late-payment interest and the 2023 refund.

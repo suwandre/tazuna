@@ -1,0 +1,18 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, and `go test ./promql/... ./web/...` passes.
+
+I checked the outputs for these inputs with `ExperimentalDurationExpr` on:
+
+| Input | `String()` before | `String()` now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+- **Approach:** instead of adding a `Wrapped` field to `*NumberLiteral`, a parenthesised number literal is now parsed as a `Wrapped` unary-plus `*DurationExpr`. That reuses the paren-printing path that multi-term expressions already use. The helper is `wrapNumberLiteral` in `promql/parser/parse.go`. It is called from the `paren_duration_expr` rule and from `applyUnaryOpToDurationExpr`.
+- **`goyacc` not installed:** I made the same edit by hand in both `generated_parser.y` and `generated_parser.y.go`. Please regenerate with `make parser` to confirm the two files match.
+- **Changed AST:** `foo offset (5)` now sets `OriginalOffsetExpr` rather than `OriginalOffset`, so code reading only `OriginalOffset` won't see these offsets. I updated the two expected ASTs in `parse_test.go` (`foo offset +(5)` and `foo offset -(5)`) to match.
+- **Tests added:** five round-trip cases in `TestExprString` in `printer_test.go`, one per table row above.
+- **Unchanged:** `+(5)` still prints as `(5)`, so the unary plus is dropped, though it is semantically the same.
+- **Not done:** I didn't run `make lint`, and nothing is committed.

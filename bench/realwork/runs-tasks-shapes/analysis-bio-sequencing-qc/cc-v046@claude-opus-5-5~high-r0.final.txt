@@ -1,0 +1,24 @@
+I've written `answers.json` in the README's format. **One sample, S03, fails the acceptance threshold:** only 70.44% of its reads pass, below the 85% cutoff.
+
+The run notes changed three things, and I applied them:
+- **S03 and S04 barcodes swapped.** S03's reads come from the `TTAGGCAT` file and S04's from `TGACCAGT`. Both are control samples, so the per-condition answers don't change. But S03's failure and its numbers come from the `TTAGGCAT` file. Under the uncorrected sample sheet, S04 would have been the one flagged.
+- **S08 left out.** It was withdrawn, so it has no key and isn't counted in any total, condition or list.
+- **S05 uses both lanes.** Its count is L001 + L002 (1,250 + 1,300 = 2,550 reads).
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| **S03** | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Whole run:** 87.88% of reads pass.
+- **Most frequent 6-mer:** `GTCCAT` in control (1,528 vs. 854 for the next) and `CTTGAC` in treated (1,092 vs. 670). Neither is a tie.
+- **S07** (the one with the adapter-dimer peak) passes at 86.80%.
+
+The input files are clean: every one has 4-line records of 76 bases with no stray characters. I checked that no percentage or mean falls exactly on a rounding boundary, so the rounded values don't depend on the rounding method. The script that computes these is at `/tmp/qc42/qc.py` if the core wants to re-run it; it isn't in the repo.

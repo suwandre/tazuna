@@ -1,0 +1,206 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..bd76308 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -132,6 +132,10 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
++	if !p.IsHome() && (p.Kind() == kinds.KindPage || kinds.IsBranch(p.Kind())) {
++		desc.PathLink = p.pathLink()
++	}
++
+ 	if pm.Slug() != "" {
+ 		desc.BaseName = pm.Slug()
+ 	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+@@ -207,3 +211,57 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// pathLink returns the page's link path with any section slugs applied.
++func (p *pageState) pathLink() string {
++	pi := p.PathInfo()
++	if p.IsBranch() {
++		return sectionPathLink(p)
++	}
++
++	currentSection := p.CurrentSection()
++	var dir string
++	if currentSection.IsHome() {
++		dir = pi.ContainerDir()
++	} else {
++		dir = path.Join(sectionPathLink(currentSection), relativePath(currentSection.Path(), pi.ContainerDir()))
++	}
++
++	base := p.Slug()
++	if base == "" {
++		base = pi.BaseNameNoIdentifier()
++	}
++
++	return path.Join(dir, base)
++}
++
++// sectionPathLink returns the link path for a branch page with any section slugs applied.
++func sectionPathLink(p page.Page) string {
++	parent := p.Parent()
++
++	var name string
++	if p.Slug() != "" {
++		name = p.Slug()
++	} else if parent != nil && !parent.IsHome() {
++		name = relativePath(parent.Path(), p.Path())
++	} else {
++		name = strings.TrimPrefix(p.Path(), "/")
++	}
++
++	if parent == nil || parent.IsHome() {
++		return name
++	}
++	return path.Join(sectionPathLink(parent), name)
++}
++
++// relativePath returns child relative to parent, both being slash separated paths.
++func relativePath(parent, child string) string {
++	if parent == "" || parent == "/" {
++		return strings.TrimPrefix(child, "/")
++	}
++	parent = strings.TrimSuffix(parent, "/") + "/"
++	if child == strings.TrimSuffix(parent, "/") {
++		return ""
++	}
++	return strings.TrimPrefix(child, parent)
++}
+diff --git a/hugolib/site_sections_test.go b/hugolib/site_sections_test.go
+index 779c380..364f7f2 100644
+--- a/hugolib/site_sections_test.go
++++ b/hugolib/site_sections_test.go
+@@ -182,3 +182,91 @@ title: content/s1.md
+ 	b.AssertFileContent("public/s1.html", "content/s1.md")
+ 	b.AssertFileContent("public/s1/p1.html", "content/s1/p1.md")
+ }
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.com/"
++defaultContentLanguage = 'en'
++
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++
++[taxonomies]
++tag = 'tags'
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++-- content/help/basics/_index.en.md --
++---
++title: Basics
++---
++-- content/help/basics/_index.es.md --
++---
++title: Básicos
++slug: basicos
++---
++-- content/help/basics/intro.en.md --
++---
++title: Intro
++---
++-- content/help/basics/intro.es.md --
++---
++title: Introducción
++---
++-- content/tags/_index.en.md --
++---
++title: Tags
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/red/_index.en.md --
++---
++title: Red
++---
++-- content/tags/red/_index.es.md --
++---
++title: Rojo
++slug: rojo
++---
++-- layouts/all.html --
++{{ .Title }}|{{ .RelPermalink }}|{{ .Path }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "Help|/help/|/help|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "How to frob|/help/how-to-frob/|/help/how-to-frob|")
++	b.AssertFileContent("public/help/basics/index.html", "Basics|/help/basics/|/help/basics|")
++	b.AssertFileContent("public/help/basics/intro/index.html", "Intro|/help/basics/intro/|/help/basics/intro|")
++	b.AssertFileContent("public/es/ayuda/index.html", "Ayuda|/es/ayuda/|/help|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Cómo frobear|/es/ayuda/como-frobear/|/help/how-to-frob|")
++	b.AssertFileContent("public/es/ayuda/basicos/index.html", "Básicos|/es/ayuda/basicos/|/help/basics|")
++	b.AssertFileContent("public/es/ayuda/basicos/intro/index.html", "Introducción|/es/ayuda/basicos/intro/|/help/basics/intro|")
++	b.AssertFileContent("public/tags/index.html", "Tags|/tags/|/tags|")
++	b.AssertFileContent("public/es/etiquetas/index.html", "Etiquetas|/es/etiquetas/|/tags|")
++	b.AssertFileContent("public/es/etiquetas/rojo/index.html", "Rojo|/es/etiquetas/rojo/|/tags/red|")
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..3135771 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -71,6 +71,10 @@ type TargetPathDescriptor struct {
+ 	// URL from front matter if set. Will override any Slug etc.
+ 	URL string
+ 
++	// PathLink is the page's link path with any section slugs applied.
++	// If set, it is used instead of Path and Section when building links.
++	PathLink string
++
+ 	// Used to create paginator links.
+ 	Addends string
+ 
+@@ -162,9 +166,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 
+ 	if d.Type == output.HTTPStatus404HTMLFormat || d.Type == output.SitemapFormat || d.Type == output.RobotsTxtFormat {
+ 		pb.noSubResources = true
+-	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
++	} else if d.Kind != kinds.KindPage && d.URL == "" && (d.PathLink != "" || d.Section.Base() != "/") {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.PathLink != "" {
++			pb.Add(d.PathLink)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -205,6 +211,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if !kinds.IsBranch(d.Kind) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.PathLink != "" {
++			pb.Add(d.PathLink)
+ 		} else {
+ 			if dir := d.Path.ContainerDir(); dir != "" {
+ 				pb.Add(dir)

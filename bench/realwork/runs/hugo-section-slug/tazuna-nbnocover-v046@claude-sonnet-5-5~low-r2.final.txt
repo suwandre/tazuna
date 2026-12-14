@@ -1,0 +1,14 @@
+`slug` in a section's `_index.md` now changes the URL of that section and everything under it. Your `help/` example comes out as `ayuda/` and `ayuda/como/`, with no `help/` output left.
+
+The new `TestSectionSlug` (in `hugolib/page_test.go`) passes. It covers the section page, a leaf-bundle child with its own slug, and a plain child page. In the full `hugolib` run, four tests fail: `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir` and `TestModulePrivateRepo`. I didn't confirm they fail without my change. The visible errors come from the git-module tests, which look like they need the network. I haven't run `./check.sh`.
+
+The change itself:
+
+- **`hugolib/page__paths.go`:** a new `sectionDirWithSlugs` walks from the page's section up to the home page and uses each section's slug where one is set. It returns nothing if no ancestor has a slug, so existing sites build the same paths as before.
+- **`resources/page/page_paths.go`:** a new `Dir` field on `TargetPathDescriptor` carries that slug-based path. Section pages and regular pages both use it in place of their normal directory.
+
+Not covered:
+
+- **Taxonomy and term pages:** the helper treats them like sections, but I didn't write a test for them, so slug on those pages is unconfirmed.
+- **Your `es/` layout:** I didn't test the language-prefixed case from your example (`es/ayuda/...`).
+- **Explicit `url` or a `permalinks` pattern:** these still take precedence over the slug.

@@ -1,0 +1,14 @@
+Implemented the cron library in `src/cron.ts`.
+
+It includes:
+
+- `CronError` with `name = "CronError"`
+- `parse` with full field/macro/range/step/name support and validation
+- `Schedule` with sorted, deduplicated arrays
+- Classic day-of-month/day-of-week wildcard semantics
+- Never-fire detection, including February 29 handling
+- UTC `nextRuns` with strict-after-minute behavior, Gregorian leap years, and fast jumps across long gaps
+- UTC `matches` ignoring seconds/milliseconds
+- `RangeError` checks for `count` and `from`
+
+Verified against comprehensive spec examples, edge cases, brute-force fuzz comparisons, leap-century handling, timezone independence, and the 200-run leap-day performance requirement (completed in a few milliseconds).

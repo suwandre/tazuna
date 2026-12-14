@@ -1,0 +1,22 @@
+`answers.json` written. Consolidated FY2025 (calendar 2025 by entry date, USD at each entry month's average rate):
+
+| Metric | USD |
+|---|---:|
+| Revenue (net of contra) | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Marketing | 4,138,147.30 |
+| R&D | 6,072,650.41 |
+| G&A | 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+
+Top external customers: `C-5283`, `C-6732`, `C-1478`. Q4/Q3 consolidated revenue growth: 5.76%. Reversal entries excluded across all dates: 840.
+
+Treatment notes:
+- **DE01 deduped by `Buchungs-ID`**: 7,812 rows → 7,740 entries; duplicates are byte-identical. This matters for the reversal count (840 entries, not 842 lines).
+- **Rule 2 applied globally before the year filter**: 22 reversal pairs are cross-year; both the reverser and the target are excluded regardless of date.
+- **Rule 3 applied to every figure**, not just revenue: 551 FY2025 intercompany entries removed (revenue 1,744,148.40; opex 3,875,611.46; COGS 0).
+- Revenue uses `revenue − contra_revenue`; negative revenue amounts lower it as recorded. `other` accounts excluded. Final-only rounding.
+
+Verification: computed independently twice (Decimal/dict-based and float/csv.reader-based), matching to the cent; `answers.json` then validated for schema and internal arithmetic (opex sum, gross margin, operating income).

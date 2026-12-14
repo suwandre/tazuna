@@ -1,0 +1,23 @@
+The shortener is built to SPEC.md in `server.mjs` plus four small modules under `lib/`, using only `node:http`, `node:fs` and `node:crypto`. The 44 tests in `npm test` all pass.
+
+**What's there**
+- **Pages:** the home form, the form POST (201 / 400 / 409 with the form refilled), redirects with `Cache-Control: no-store`, the 410 and 404 pages, and the stats page with `<span id="clicks">`. All user input is HTML-escaped.
+- **JSON API:** create, lookup and delete, with the spec's check order: 429, then 415, 413, 400, 409. Deletes check existence, then 401, then 403.
+- **Limits:** 10 successful creations per IP per 60 seconds, with `Retry-After`. Refused requests are not counted, and concurrent creations cannot overshoot the limit.
+- **Persistence:** every change is appended to `dataDir/links.jsonl` and fsynced before the response. Deleted codes stay as tombstones so they are never reused. A restart replays the journal.
+- **CLI:** `node server.mjs --port 8080 --data ./data [--base-url URL]`. Importing the module starts nothing.
+
+**Verification**
+- Unit tests for the rules and the rate limiter.
+- HTTP tests against a live server on a random port: every status code, expiry with a fixed clock, restart persistence, a torn last line from a crash, a corrupt journal refusing to start, 200 concurrent clicks all counted, concurrent duplicate aliases giving one winner, and a client disconnecting mid-body.
+
+**Judgment calls to review**
+- **`Location` encoding:** I percent-encode every character outside printable ASCII, not only non-ASCII. Raw spaces or control characters in a header are invalid, and a control character could split the header.
+- **Expiry format:** I accept RFC 3339 with `T` or `t` and `Z` or `z`. A space instead of `T` is rejected.
+- **Reserved words:** a reserved alias is a 400, since it fails the alias rules. Generated codes also skip reserved words, which matters for `shorten`.
+- **Method handling:** HEAD is not supported, so it gets a 405 with `Allow: GET`. Adding HEAD would be a small change if you want it.
+- **Delete tokens:** stored as SHA-256 digests, so the data folder holds no usable tokens.
+- **Durability cost:** writes are synchronous and fsynced, which blocks the event loop for about 3 ms per change. The journal also grows by one line per click, with no compaction.
+- **Added:** an `npm test` script in `package.json`, and a short README update.
+
+Nothing is committed.

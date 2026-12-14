@@ -1,0 +1,19 @@
+Parentheses around a single literal in duration position now survive `Expr.String()`. All the cases in the issue round-trip, and the targeted tests pass. Nothing is committed.
+
+**Cause:** the grammar's `paren_duration_expr` and `(unary_op (...))` rules unwrapped a `*NumberLiteral` and dropped the parens. Only `*DurationExpr` has a `Wrapped` field, so the information was lost.
+
+**Fix:**
+- `promql/parser/parse.go`: new `wrapDurationExpr` helper. A `*DurationExpr` gets `Wrapped = true`. A `*NumberLiteral` is wrapped in a unary `ADD` `*DurationExpr` with `Wrapped = true`. The printer already renders that as `(operand)`, and the evaluator already treats unary `ADD` as its operand.
+- `applyUnaryOpToDurationExpr` no longer takes the `wrapped` flag; the grammar wraps before applying the operator.
+- `promql/parser/generated_parser.y` updated and `generated_parser.y.go` regenerated with the repo's goyacc. The regenerated file differs only in the header comment, so the committed file was already in sync.
+
+**Behaviour change to be aware of:** `foo offset (5)` now stores the value in `OriginalOffsetExpr` rather than `OriginalOffset`. `PreprocessExpr` fills in `OriginalOffset`/`Range` as it already does for other duration expressions, so query results are unchanged; I checked that offsets of `5s`, `-5s`, `5m` evaluate correctly. The web AST endpoint output for these queries also changes. I updated the existing `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go` to match the new AST.
+
+**Tests:**
+- `printer_test.go`: new cases in `TestExprString` for `(5)`, `+(5)`, `-(5)`, `(5m)`, `-(5m)`, `(-5)`, `[(5s)]`, `[-(5s)]`, `[(5s):(1s)]`. They failed before the change.
+- `go test -run 'TestExprString|TestParseExpressions|TestPretty|TestDurationExprPretty|TestDurationVisitor|TestCalculateDuration' ./promql/parser/ ./promql/` passes. Also `go test -run 'Duration|Offset|Durations|TranslateAST'` on `./promql/`, `./promql/parser/` and `./web/api/v1/` passes. `go vet` on the parser package is clean.
+- I did not run `make lint` / golangci-lint.
+
+**Not fixed (pre-existing, separate issue):** after `PreprocessExpr`, `SubqueryExpr.getSubqueryTimeSuffix` prefers `Step` over `StepExpr`, so `foo[(5s):(1s)]` prints `foo[(5s):1s]` once preprocessed. Parse-only round-trip is correct. Swapping that preference is a small follow-up if you want it here.
+
+**Before opening a PR:** per AGENTS.md this needs a `release-notes` block (a `[BUGFIX]` line), a signed-off commit (`git commit -s`), and `make lint`. I left the tree uncommitted since you didn't ask for a commit.

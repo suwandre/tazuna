@@ -1,0 +1,24 @@
+The booking service is built to SPEC.md. `go vet` and `go test -race` pass, and a real `cmd/rooms` binary answered correctly on `:8080`. I haven't committed anything.
+
+**Layout**
+- `booking/handler.go` has `NewHandler`, routing, validation and the JSON responses.
+- `booking/store.go` holds the state, the locking and the saving to disk.
+- `booking/handler_test.go` has the tests.
+- `cmd/rooms/main.go` serves on `:8080` with `./data`, and `.gitignore` excludes `data/`.
+
+**How the spec's rules are met**
+- **Routing:** I wrote the router by hand rather than using `http.ServeMux`. The mux's 404 and 405 replies are plain text, and the spec wants every JSON response to be `application/json`.
+- **Errors:** Unknown paths give 404 and a wrong method on a known path gives 405 with an `Allow` header, both with a JSON `{"error": ...}` body. A malformed id such as `abc`, `0` or `-1` is a 404.
+- **Check order:** A booking request goes room 404, then body 400, then capacity 422, then overlap 409. The room check happens before the body is read, so garbage sent to a missing room still gets 404.
+- **Concurrency:** The capacity and overlap checks and the insert happen under a single store lock. A race test with 60 goroutines fighting over overlapping slots ends with exactly one booking created.
+- **Times:** Times are parsed as RFC 3339, converted to UTC, and must land on a quarter hour in UTC. A `+05:30` offset is accepted when the UTC result is on a quarter hour, and fractional seconds are rejected.
+- **Availability:** `date` is required, and a fully booked day returns `"free": []` rather than `null`. Bookings over midnight count for both days.
+- **Persistence:** The whole state is written to `dataDir/state.json` through a temp file, fsync and rename. Both id counters are saved, so ids are not reused even when the newest row was deleted before a restart. If a write fails, the in-memory change is rolled back and the client gets a 500. A corrupt state file makes `NewHandler` return an error rather than start empty.
+
+**Calls where the spec was silent**
+- A missing room beats a bad `?date=`, so an unknown room gives 404 before a bad date gives 400.
+- Booking titles are stored trimmed.
+- Ids must be canonical decimals, so `007` is a 404.
+- `HEAD` gets 405, since the spec says a wrong method is 405.
+- Request bodies are capped at 1 MiB, and anything over that gets 400.
+- Years outside 1–9999 after conversion to UTC are rejected with 400.

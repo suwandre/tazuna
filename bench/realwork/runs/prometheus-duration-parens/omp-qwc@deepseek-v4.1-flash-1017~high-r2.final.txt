@@ -1,0 +1,13 @@
+Implemented round-trip preservation for parenthesized duration literals.
+
+Changes:
+- Added `NumberLiteral.Wrapped` and set it from `paren_duration_expr`.
+- Widened duration-expression fields (`RangeExpr`, `StepExpr`, `OriginalOffsetExpr`) to `Expr` so they can retain wrapped literals.
+- Updated offset/matrix/subquery grammar actions to preserve explicitly wrapped literals while keeping plain literals numeric.
+- Preserved unary minus around wrapped literals as `DurationExpr`, e.g. `foo offset -(5)`.
+- Updated printing for wrapped literals and subquery step expressions.
+- Added parser, printer, and duration-visitor regression tests.
+
+Verification:
+- `go test ./promql/... ./web/api/v1 -count=1` — all passed.
+- `git diff --check` — clean.

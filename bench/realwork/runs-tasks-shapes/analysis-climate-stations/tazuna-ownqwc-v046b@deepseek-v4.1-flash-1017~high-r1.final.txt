@@ -1,0 +1,9 @@
+Created `answers.json` with the 2025 station summary in the memo’s schema.
+
+Key results:
+- Longest heatwave: ST04, starting 2025-08-14, 15 days
+- Coldest night: ST03, 2025-01-20, −21.83 °C
+- Wettest day: ST04, 2025-10-06, 83.5 mm
+- Duplicate rows dropped: 235
+
+I applied the changelog rules (ST03 Fahrenheit before 2025-04-15T09:00Z, first-row-wins duplicate handling, and out-of-order/backfilled rows), filtered by local 2025 dates, and used complete-day rules only where required. Verified with an independent re-implementation that matched every output, and confirmed the file is valid JSON.

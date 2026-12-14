@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json`. The data was clean, so I didn't need to make any judgement calls beyond the memo's rules.
+
+| | FY2025 (USD) |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | 4,138,147.30 |
+| Opex: R&D | 6,072,650.41 |
+| Opex: G&A | 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Reversal entries excluded | 840 |
+
+What I checked in the data:
+- **Duplicates:** the German export had 72 repeated lines. They were all exact copies, so I counted each entry id once.
+- **Reversals:** every reversal points to an entry that exists in the exports, and no reversal cancels another reversal. The 840 entries left out are both halves of each pair, across all three files and all dates.
+- **Accounts and counterparties:** every ledger account is in the chart of accounts. The only counterparties that are our own companies are exactly US01, DE01 and JP01; those entries were left out as intercompany.
+
+I worked in exact decimals and rounded only the final figures. The script is at `/tmp/cons/a.py` if Controlling wants to rerun it.

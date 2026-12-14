@@ -1,0 +1,18 @@
+The booking service is built in `booking/` (package `booking`, module `example.com/rooms`), with a `cmd/rooms/main.go` that serves it on `:8080` from `./data`. It uses only the standard library. `go vet` is clean, `gofmt` reports nothing, and `go test -race ./...` passes all 13 test functions. Nothing is committed.
+
+**Layout**
+- `booking/booking.go`: `NewHandler(dataDir string) (http.Handler, error)`, routing, validation, and the endpoints.
+- `booking/store.go`: loading and saving state.
+- `booking/booking_test.go`: covers the rules in the spec, including check order, half-open overlaps, UTC conversion, availability, date filters, id non-reuse, restart persistence, corrupt state, and 50 concurrent bookings for one slot (exactly one succeeds).
+
+**How it works**
+- All state sits behind one `RWMutex`. Each change rewrites the full state to `state.json` in `dataDir` (temp file, fsync, rename) before the lock is released. If the write fails, the in-memory change is rolled back.
+- Booking checks run in the spec's order: room exists (404), body valid (400), capacity (422), overlap (409). A missing room wins over an invalid body.
+- Every response is JSON, including 404 and 405. A 405 sets `Allow`.
+
+**Choices the spec left open**
+- Booking `title` is stored trimmed, as `name` is. The spec only says trimming is used for the empty check, so say if you want it stored as sent.
+- Non-numeric or zero ids in paths return 404.
+- Unknown JSON fields are ignored. A body with trailing data after the JSON value is a 400.
+- Data is held in memory and the whole file is rewritten on each change. That is fine for a small service but would not scale to a large one.
+- There is no file lock on `dataDir`. Two live handlers on the same folder would overwrite each other's writes. I left it out because a lock would make a second `NewHandler` on the same folder fail, which the spec's restart behaviour does not allow.

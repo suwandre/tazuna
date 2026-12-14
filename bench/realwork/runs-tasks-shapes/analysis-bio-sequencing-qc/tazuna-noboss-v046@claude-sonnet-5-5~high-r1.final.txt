@@ -1,0 +1,23 @@
+I've written the QC results to `answers.json` in the README's format. S03 is the only sample that fails the acceptance threshold. Only 70.44% of its 3,400 reads pass, against the 85% cutoff.
+
+I wrote one script that applies the protocol to every read. It's saved outside the repo at `/tmp/qc/qc.py`. I haven't cross-checked the numbers by any other route.
+
+I applied these corrections from `run_notes.md`:
+- **S03 and S04 barcodes:** I swapped them. S03's reads come from the `TTAGGCAT` file and S04's from `TGACCAGT`.
+- **S08:** I left it out of every answer and every total, because it was withdrawn.
+- **S05:** I combined its reads from lanes 1 and 2 (2,550 reads in total).
+- **S07:** I kept it in. It passes at 86.8%, above the cutoff.
+
+Run-wide results:
+
+| Figure | Value |
+|---|---|
+| Reads shortened by adapter trimming | 3,899 |
+| Discarded as too short | 1,862 |
+| Discarded for too many Ns | 298 |
+| Discarded for low quality | 634 |
+| Run passing rate | 87.88% |
+| Top 6-mer, control | `GTCCAT` |
+| Top 6-mer, treated | `CTTGAC` |
+
+The per-sample figures are in `answers.json`.

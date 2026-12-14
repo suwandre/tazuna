@@ -1,0 +1,20 @@
+The booking service is built per SPEC.md. All 18 tests pass under `go test -race`, and `go vet` and `gofmt` are clean. I haven't committed anything.
+
+**What's in the repo**
+- `booking/handler.go`: `NewHandler(dataDir) (http.Handler, error)`, the router, request validation and JSON responses. Routing is hand-written, so 404s and 405s both come back as JSON `{"error": ...}` with `Content-Type: application/json`, and 405 sets an `Allow` header.
+- `booking/store.go`: in-memory state behind one `sync.RWMutex`, plus persistence to `dataDir/state.json`. Each change writes a temp file, fsyncs it, and renames it over the old file. A failed save leaves memory unchanged, so the API never reports a change that wasn't saved.
+- `booking/booking_test.go`: covers each rule in the spec (validation order, quarter-hour and 8-hour limits, half-open overlap, capacity 422, UTC normalisation, date filtering across midnight, availability merging and clamping to 08:00–18:00, id non-reuse, persistence across restarts, corrupt state, and 50 concurrent bookings of one slot yielding exactly one 201).
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `.gitignore`: ignores `data/`.
+
+**Decisions the spec left open**
+- Non-numeric or zero ids in the path (`/rooms/abc`) return 404, the same as an unknown resource.
+- `HEAD` is served by the GET handler.
+- Request bodies must be exactly one JSON object and are capped at 1 MB. Unknown fields are ignored.
+- The 204 from DELETE carries no `Content-Type`, since it has no body.
+- Room names are length-checked in runes, so 60 characters means 60 characters, not bytes.
+- Bookings and room lists are returned as `[]` when empty, never `null`.
+
+**Limits to know about**
+- Writes rewrite the whole state file on every change. That's fine for a small service but would need a different store at scale.
+- Only one handler should own a data folder at a time. Two processes sharing a folder would overwrite each other's state, since there is no cross-process lock.

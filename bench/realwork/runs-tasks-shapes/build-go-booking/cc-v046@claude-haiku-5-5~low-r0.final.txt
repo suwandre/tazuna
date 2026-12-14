@@ -1,0 +1,19 @@
+The booking service is built in `booking/`, with a runnable entry point at `cmd/rooms/main.go`. `go vet` is clean and `go test -race` passes all eight tests. Nothing is committed.
+
+**Layout**
+- `booking/handler.go`: `NewHandler(dataDir)`, routing, JSON responses, and error mapping.
+- `booking/rules.go`: body validation, RFC 3339 and quarter-hour checks, and the free-time calculation.
+- `booking/store.go`: in-memory state under a mutex, with write-through persistence.
+- `booking/booking_test.go`: covers each spec rule over HTTP, plus restart persistence and 50 concurrent bookings of one slot (exactly one succeeds).
+
+**Behaviour**
+- Every change is written to `dataDir/state.json` before the response. The write goes to a temp file, is fsynced, then renamed into place. If the write fails, the in-memory state is left unchanged and the client gets a 500.
+- Ids come from two counters persisted with the data, so they are never reused, including after a delete.
+- Booking checks run in the spec's order: room existence (404) before body validation (400), then capacity (422), then overlap (409).
+
+**Choices the spec left open**
+- Routing is hand-written rather than `http.ServeMux`, so unknown paths and wrong methods return JSON 404 and 405 (the 405 also sets `Allow`).
+- Booking titles are stored trimmed, as room names are.
+- A non-numeric or zero id in a path returns 404.
+- `HEAD` is served as `GET`.
+- Request bodies are capped at 1 MiB, and a body with trailing JSON is rejected with 400.

@@ -1,0 +1,12 @@
+Implemented `src/cron.ts` with the full spec:
+
+- `Schedule`, `CronError`, `parse`, `nextRuns`, `matches`
+- Five-field parsing with values, names, ranges, steps, `*/n`, `a/n`, and macros
+- Correct `OR`/`AND` day-of-month/day-of-week semantics
+- `CronError` for all invalid-expression cases, including impossible month/day combinations
+- Efficient UTC jumping across months/days/hours rather than scanning minutes
+- Gregorian leap-year handling, including 2100 non-leap behavior
+- `RangeError` validation for `count` and `from`
+- Strictly-after-`from`, whole-minute results, no duplicates
+
+Verified with targeted spec tests, randomized differential tests against a naive minute scanner, performance checks, and `tsc --noEmit`. Temporary test files were removed.

@@ -1,0 +1,11 @@
+`slug` in a section's front matter now changes the URL of that section and of every page under it. This also works for taxonomy pages, though I only tested sections and pages.
+
+I added `TestSectionSlug`, which covers a section with a slug, a bundle inside it with its own slug, a plain page, and a sub-section without a slug. It passes: the section is published at `/ayuda/`, the bundle at `/ayuda/como-frobear/`, and the plain page and sub-section under `/ayuda/` as well. There is no `public/help/` directory. I did not test multilingual sites, so the `es/ayuda/` layout from your example is unchecked.
+
+The rest of `hugolib` and `resources/page` pass, apart from four git-module and private-repo tests. They fail identically with my changes stashed, so they aren't caused by this change.
+
+The change is in two places: `hugolib/page__paths.go` builds the section path with slugs swapped in for the directory names, and `resources/page/page_paths.go` uses that path instead of the directory path.
+
+In my test, a section or page with no title and no content was not written to disk, so the test pages have titles.
+
+I did not run `./check.sh`.

@@ -1,0 +1,5 @@
+Quoted `{` and `}` are now treated as plain values, so `respond "{"` parses. The tests in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass. I didn't run the rest of the repo's tests, lint or an integration test.
+
+- **Dispenser and parser:** the brace checks in `caddyconfig/caddyfile/dispenser.go` and `parse.go` now only count a brace if the token wasn't quoted. This covers `NextArg`, `NextBlock`, the server-block address loop, block contents, and the snippet and import scan. I added two small helpers, `isUnquoted` and `unquotedText`, in `dispenser.go`.
+- **Test:** I added `TestQuotedBracesIgnored` in `parse_test.go`. It covers a quoted `"{"`, a quoted `"}"`, both together, and a backtick-quoted brace, all inside a server block.
+- **Not checked:** I didn't test quoted braces inside imported snippets or in a global options block, and I didn't look at `formatter.go`, which has its own brace handling.

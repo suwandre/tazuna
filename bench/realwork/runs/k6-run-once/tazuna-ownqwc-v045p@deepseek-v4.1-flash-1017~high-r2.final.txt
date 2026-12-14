@@ -1,0 +1,12 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive`, and the other commands sharing the option flag set.
+
+What changed:
+- Registered the `--once` flag in `optionFlagSet()`.
+- After config consolidation and before scenario derivation, `--once` now:
+  - errors when combined with `--vus`, `--iterations`, `--duration`, or `--stage`;
+  - errors if more than one scenario is configured (`--once can run a single scenario only`);
+  - replaces execution settings with one `shared-iterations` scenario using 1 VU and 1 iteration;
+  - preserves the scenario name, `exec`, `env`, `tags`, and `options` (including browser options).
+- Added unit tests for the transformation, field preservation, multiple-scenario error, and all shortcut-flag conflicts.
+
+Verification: `go test ./internal/cmd/ -run 'TestApplyOnce' -count=1` passes, and the package builds and vets cleanly.

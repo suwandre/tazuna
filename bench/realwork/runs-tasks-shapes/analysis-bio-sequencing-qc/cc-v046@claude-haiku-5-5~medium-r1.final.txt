@@ -1,0 +1,19 @@
+I wrote `answers.json` in the repo root, following the README's format. **S03 fails the run's acceptance threshold**: only 70.44% of its reads pass (threshold 85%), so it should be looked at before the libraries go to the analysis group.
+
+Key figures:
+
+- **Failing samples:** `["S03"]`. Its reads are the TTAGGCAT files, per the 2026-12-02 correction.
+- **Run totals:** 23,050 reads in, 20,256 pass (87.88%). Adapter trimming changed 3,899 reads. Discarded: 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mers:** `GTCCAT` for control, `CTTGAC` for treated.
+- **Per-sample pass rates:** S01 92.22%, S02 90.69%, S04 91.63%, S05 92.47%, S06 91.95%, S07 86.80%. S07 is close to the 85% line, but it passes.
+
+Choices I made from the README and run notes:
+
+- **Barcodes:** I used the corrected map, so S03 is TTAGGCAT and S04 is TGACCAGT, the opposite of `samplesheet.csv`.
+- **S08:** left out of every number, per the notes. Its GATCAGTC reads are not counted in any total.
+- **S05:** its reads from lanes 1 and 2 are combined.
+- **Quality and filters:** quality filters use the trimmed read, and the mean-quality check is an exact integer comparison.
+
+I computed everything with a script at `/tmp/rw_qc_script/qc.py`, outside the data directory. I checked the inputs first: no CRLF line endings, all headers valid, every record's sequence and quality lengths match, and the discarded plus passing counts sum to the total reads.
+
+`answers.json` is untracked and I did not commit it. Say if you want a commit.

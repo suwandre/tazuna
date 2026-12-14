@@ -1,0 +1,29 @@
+I implemented the whole spec in `src/`, and all 28 tests pass. A fuzz run of 400 random expressions gave the same answers as a minute-by-minute brute-force search.
+
+**Files**
+- `src/cron.ts`: the public module, with `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` type. It also handles macros, splitting into fields, the "can never fire" check, and the either/both rule for day-of-month and day-of-week.
+- `src/fields.ts`: parses each field (lists, ranges, steps, `a/n`, names, day-of-week 7 → 0), with error messages that say what is wrong.
+- `src/calendar.ts`: UTC calendar arithmetic with Gregorian leap years.
+- `src/errors.ts`: the `CronError` class.
+- `test/cron.test.ts`: the test suite. I also added `"test": "node --test"` to `package.json`, so `npm test` runs it.
+
+**How `nextRuns` works:** it jumps to the next matching month, then day, hour and minute, rather than stepping minute by minute. 200 runs of `0 0 29 2 *` take about 2 ms, and 1000 runs of "Feb 29 that is a Sunday" take about 13 ms.
+
+**Choices where the spec leaves room** (each one is in the tests):
+- **What counts as unrestricted:** I followed the spec literally, so any field whose text starts with `*` counts. That includes `*,5`.
+- **`7/2` in day-of-week:** this is invalid. The spec says `a/n` means `a-L/n`, which here is `7-6/2`, a range whose start is after its end. `SAT-SUN` is invalid for the same reason.
+- **The "can never fire" check:** it only applies when day-of-week starts with `*`. In every other case a match always exists eventually, because every real date (Feb 29 included) falls on every weekday in some year.
+- **`parse` result:** it returns only the five arrays, as fresh copies, so deep-equality checks against the documented shape work.
+- **Bad dates:**
+  - `matches` with an invalid `Date` throws a `RangeError`, the same as `nextRuns`.
+  - `nextRuns` throws a `RangeError` if the next run would fall after the latest date JavaScript can represent, in the year 275760.
+  - A non-string expression throws a `CronError`.
+- **Years 0–99:** these work correctly. I did the date arithmetic myself because `Date.UTC` treats those years as 1900–1999.
+
+**Bug found during testing:** the first full test run hung. When `from` was the latest possible `Date`, adding a minute produced an invalid date and the search looped forever. It now throws a `RangeError` straight away, and there's a test for it.
+
+**How I verified it**
+- **Test suite:** the spec's examples and every invalid form it lists, plus month lengths, leap years (2100 isn't one, 2400 is), speed limits, argument checks, dates before 1970 and the year limit.
+- **Brute-force comparison:** the suite checks `nextRuns` and `matches` minute by minute against plain `Date` code.
+- **Calendar check:** my date arithmetic is compared against `Date` across thousands of years.
+- **Separately:** the fuzz run and the README example, which gives the expected Monday 09:00 / 09:15 / 09:30 runs.

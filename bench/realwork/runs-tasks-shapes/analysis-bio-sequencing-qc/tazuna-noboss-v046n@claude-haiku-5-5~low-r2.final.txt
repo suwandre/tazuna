@@ -1,0 +1,14 @@
+I wrote `answers.json` in the repository root, following the README's format. Run 42 has one failing sample: S03, at 70.44% passing (below the 85% threshold).
+
+Before computing, I applied the run notes' corrections:
+- **S03 and S04 barcodes are swapped** in `samplesheet.csv`. I used TTAGGCAT for S03 and TGACCAGT for S04, as the 2026-12-02 note says.
+- **S08 is excluded** from every number and list, as the 2026-12-03 note requires.
+- **S05 spans two lanes** (L001 and L002), so I combined both files for it.
+
+Headline figures:
+- **Run:** 87.88% of reads pass.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3899.
+- **Top 6-mers:** control `GTCCAT`, treated `CTTGAC`.
+
+The script is in `/tmp/rw_qc_script/qc.py`, outside the data directory. I ran it with `python3 -I` and checked that every file was read and that each record had four lines. I did not add tests, since this was a one-off calculation.

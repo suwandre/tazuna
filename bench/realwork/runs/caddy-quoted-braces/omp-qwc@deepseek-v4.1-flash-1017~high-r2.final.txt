@@ -1,0 +1,14 @@
+Fixed quoted `{`/`}` being treated as block delimiters.
+
+- Added `Token.isOpenBrace()` / `Token.isCloseBrace()` in `caddyconfig/caddyfile/lexer.go`, requiring `wasQuoted == 0`.
+- Replaced raw `Val() == "{"` / `"}"` structure checks in `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`) and `parse.go` (addresses, directives, `directive`, `blockTokens`, `doImport`, brace assertions).
+- Added tests:
+  - Parse cases for `respond "{"`, `respond "}"`, and quoted braces inside nested blocks.
+  - Snippet definition/import containing a quoted brace.
+  - `NextBlock` and `NextArg` quoted-brace behavior.
+
+Checks run after final edit:
+- `go test ./caddyconfig/caddyfile/...` — pass
+- `go test ./caddyconfig/...` — pass
+- `go test -race ./caddyconfig/caddyfile/...` — pass
+- `gofmt -l` and `git diff --check` — clean

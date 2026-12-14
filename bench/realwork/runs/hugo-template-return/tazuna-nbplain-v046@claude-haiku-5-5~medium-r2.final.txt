@@ -1,0 +1,22 @@
+`return` now works anywhere in a template, not only at the end of a partial. It stops execution at the call and can return a value from any template. The Go fork in `tpl/internal/go_templates` is untouched.
+
+**How it works**
+- `return` is a real template function, `Namespace.Return(args ...any) (any, error)` in `tpl/partials`. It returns a `tplimpl.ReturnErr{Value}` error, which unwinds through `if`, `range`, and nested templates.
+- `TemplateStore.ExecuteWithContextAndKey` passes that error through unwrapped. `partials.doInclude` reads the value from it. `TemplateStore.ExecuteWithContext`, the top-level entry point, swallows it, so a layout or shortcode just stops rendering.
+- Removed: the partial-only AST rewrite, the `contextWrapper`, `ParseInfo.HasReturn`, and the return-wrapper template. The transform now only wraps `return f a b` in parentheses, so existing templates like `{{ return add . 42 }}` still work.
+- A partial's output before `return` is discarded, as before. A bare `{{ return }}` yields `""`, matching the docs.
+
+**Decisions to check**
+- I kept the parenthesis-wrapping transform instead of requiring `return (f a b)`, to avoid breaking existing templates.
+- `ReturnErr` is exported from `tplimpl` because `partials` needs it.
+
+**Tests and docs**
+- New integration tests in `tpl/partials/partials_integration_test.go`: early return from a top-level template, return from inside `range` in a partial, and a nested partial return that leaves the caller running.
+- `TestPartialReturnPanicIssue13600` asserted on a side effect of the old transform (`string` called with zero args). I changed it to expect `can't iterate over`, which is the real error now.
+- `return.md` and `IncludeCached.md` no longer say `return` must be last.
+
+**Test results**
+- `go test ./tpl/... ./hugolib/...` and the template-transform package all pass, except four tests that fail identically on the base commit, so they are not from this change: `TestVimeoShortcode`, `TestModulePrivateRepo`, and `TestGitInfoFromGitModuleWith{GoMod,VersionQuery,GoModInSubdir}`.
+- `./check.sh` passed gofmt. Its staticcheck step failed because it can't download staticcheck offline (`GOPROXY=off`). `go vet` on the changed packages is clean.
+
+Nothing is committed.

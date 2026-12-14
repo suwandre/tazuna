@@ -1,0 +1,19 @@
+I've built the generator as the `sitegen/` package, using only the standard library. `python3 -m sitegen build example OUT` produces the home page, both published post pages, the tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft (`ideas.md`) is left out everywhere. The 21 tests in `tests/` pass (`python3 -m unittest discover -s tests -t .`). Beyond those, I checked by hand that the feed stops at 10 entries, that it parses as valid XML, and how escaping comes out in titles, summaries and links. Nothing is committed yet.
+
+**How it works**
+- **Errors:** every input is read and checked before anything is written. If there's any problem, each one gets an `error: PATH: MESSAGE` line on stderr, the exit status is 1, and `OUT` is left alone. The duplicate-slug line uses the spec's exact wording.
+- **Templates:** placeholders are replaced in one pass, so a post containing `{{ title }}` keeps it. A template using a key it isn't allowed is an error even if that template wouldn't be used in this build.
+- **Text handling:** post and template files are read as raw bytes and decoded as UTF-8, so `\r\n` in templates is copied unchanged. A `\r` on its own inside a line is kept as text.
+- **Markdown:** emphasis follows the spec's pairing rule literally. One result is surprising: `** **` becomes `<em>* *</em>`, because the inner text `* *` is non-empty and has no whitespace at either end. Common Markdown tools would leave it alone. I followed the spec.
+
+**Choices I made where the spec is silent.** Only the duplicate-slug message has a fixed wording; the others are my own.
+- A post with several problems gets one line, for the first problem found.
+- Duplicate slugs are only checked among posts that are otherwise valid. Duplicates are reported on the later file by name; for example, `hello.md` is reported against `b.md`.
+- The output order is `site.json`, then the templates (`base`, `index`, `post`, `tag`), then the posts in file-name order.
+- A missing `content/` folder is an error, because the spec marks only `static/` as optional. A missing `site.json` key or a non-string value is also an error; extra keys in `site.json` are ignored.
+- In the feed, text escapes `& < >` and attributes also escape `"`.
+- Front-matter blank lines are lines that are empty after trimming. Fence and `---` lines only allow trailing spaces, not tabs. A UTF-8 byte-order mark is not stripped, so a post that starts with one fails the "first line is `---`" check.
+- A wrong command line prints a usage message and exits with status 2.
+- If `OUT` already exists, its contents are emptied rather than the folder being deleted and recreated. If `OUT` is a file, it is replaced. All input is read into memory first, so building into a folder inside `SRC` still produces correct output, and an `OUT` inside `static/` doesn't get copied into itself.
+
+I also added a `.gitignore` for `__pycache__/`.

@@ -1,0 +1,8 @@
+`slug` in a section's front matter now changes that section's URL and the URLs of everything under it. I tested a single-language site with a nested slugged section; the multilingual example from your proposal isn't covered.
+
+The new `TestSectionSlug` passes. The full `hugolib` run has four failures, which I haven't checked against a clean checkout: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. The traces I saw come from Git module and network setup, not from path handling. `resources/page/...` passes.
+
+- **Change:** `createTargetPathDescriptor` in `hugolib/page__paths.go` now builds the section path from each ancestor section's slug, falling back to its directory name. This only happens when a section in the hierarchy has a slug and no permalink config or `url` applies. A new helper, `sectionSlugPath`, does the work.
+- **Covered:** section pages and regular pages, including a page's own `slug` and leaf bundles. In the test, `help/_index.md` with `slug: ayuda` gives `ayuda/`, `ayuda/faq/`, `ayuda/como/` and `ayuda/sub/p/`, and `help/` is not generated.
+- **Not covered:** taxonomy and term pages, which the title mentions. The helper skips those kinds, so `slug` has no effect on them yet.
+- **Precedence:** a `url` or a matching `[permalinks]` rule still wins over a section slug.

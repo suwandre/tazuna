@@ -1,0 +1,31 @@
+I've done the return and written `answers.json` in the README format.
+
+```json
+{
+  "employment_income": 141605.16,
+  "interest_income_taxable": 949.51,
+  "dividend_income": 8479.59,
+  "capital_gains": {"short_term_net": -13586.32, "long_term_net": 35361.97,
+                    "taxable": 5443.91, "loss_carryforward_to_2026": 2412.4},
+  "rental_income": 36431.56,
+  "total_income": 192909.73,
+  "deductions": {"donations": 5395.6, "childcare": 8260.75, "work_expenses": 624.47},
+  "taxable_income": 155628.91,
+  "income_tax": 30848.67,
+  "credits": {"child": 2825.42, "dividend": 438.16},
+  "tax_paid": 20316.55,
+  "balance_due": 7268.54
+}
+```
+
+**You owe 7,268.54 T.**
+
+Key judgement calls the rules forced:
+
+- **Employment (§2):** used Westbrook's *corrected* statement (not the first one), and included Brightwater (2025 employment, statement issued 2026). Ignored the 2024 Kettle Lane statement. Ada's pension contributions total 10,799.10 T, so only 10,000 was deducted; Joel's 4,664.99 fully. Tax withheld: 17,059.30.
+- **Interest (§3):** Lumen interest including the two negative corrections (1,165.16) + Harbour 612.38 + Pia's account 23.07 (child, but §3.2 says *all* household members' accounts) + Cobalt 148.90 = 1,949.51; less the 1,000 allowance → 949.51.
+- **Dividends (§4):** by pay date in 2025, gross = net + withheld, from both brokers (81 dividends). Only TWX dividends' withholding (657.25) is tax paid and gives a 10% credit.
+- **Capital gains (§5):** Northgate used the named lots; Fernhill used FIFO per account and security over the *full* history from 2022, with cancelled trades ignored entirely. ST −13,586.32 nets against LT 35,361.97; the 2024 loss of 13,300.22 is capped at half the net gain (10,887.83, SH first), leaving taxable 5,443.91 and 2,412.40 to carry forward.
+- **Rental (§6):** 16 payments of 2,150 = 34,400, including the January 2026 rent paid early on 2025-12-29 and the January 2025 rent received in Dec 2024 is excluded per date. Deposits/refunds excluded, improvements (kitchen, solar, Unit B bathroom) and mortgage principal excluded, the 62.40 insurance refund reduces insurance, and `shared` costs at 96/175. Depreciation 312,000 × 2% × 96/175 = 3,423.09.
+- **Deductions (§8):** donations to registered charities on the donation date, per charity capped at 1,500 (Riverbank and North Shore each trimmed), refunds netted against their receipt — Lantern Literacy was struck off on 2025-06-30, so its Dec donation (and its refunded Jan one) don't count. Childcare only for Max, Pia, Ole (Lina turns 18 in 2025, so her camp is excluded), 4,000/child cap applied to Pia. Work costs: only Ada's 1,224.47 clears the 600 threshold (Joel's 289.09 doesn't).
+- **Tax/credits/tax paid:** joint brackets doubled; child credit 3 × 1,800 less 6% of income above 150,000; tax paid = 17,059.30 + 657.25 + four 650 instalments. The 2024 late-payment interest and 2023 refund are not 2025 payments.

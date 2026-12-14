@@ -1,0 +1,17 @@
+`return` now works as an early exit in any template, not just as the last command of a partial. The tests I ran pass, except two things I didn't get to the bottom of, listed below.
+
+It works the way you proposed. `return` calls `Return(args ...any) (any, error)`, which returns a `*texttemplate.ReturnError{Value}`. I added that type to the forked `texttemplate` package. `evalCall` in `exec.go` turns it into a panic and `errRecover` hands it back from `Execute` as-is. That is about 15 lines in the fork. The other changes:
+- **Partials:** `doInclude` in `tpl/partials/partials.go` catches the error and uses its value as the partial's result. A partial that never returns still gives its rendered output.
+- **Other templates:** `TemplateStore.ExecuteWithContext` swallows the error, so a `return` in a page, shortcode or other template just stops rendering there.
+- **Removed:** the transform that rewrote partials around the return node, `HasReturn`, and `contextWrapper`.
+
+**Breaking change:** `return` used to run everything after it as a command, so `{{ return add . 42 }}` worked. It's now an ordinary function, so arguments need parentheses: `{{ return (add . 42) }}`. I changed `TestPartialWithReturn` to the new form. `TestPartialReturnPanicIssue13600` guarded a panic that only the old transform could cause, so I changed its expected error to `error calling delimit`. It no longer checks what it was written for.
+
+I added `TestReturnEarly` to `tpl/partials/partials_integration_test.go`. It covers an early return with a value in a partial, a bare `return` in a partial, and a bare `return` in `home.html` that skips the rest of the page.
+
+- **`TestVimeoShortcode`:** this fails in `tpl/tplimpl`. It also fails with my changes stashed, so it isn't from this work.
+- **`hugolib` failures:** `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule…` tests failed in the broader run. I didn't look into them or check them against the base commit, but they look unrelated to templates.
+
+A `return` inside a `{{ template "x" }}` call exits the whole execution, not just that sub-template.
+
+I didn't run `./check.sh`.

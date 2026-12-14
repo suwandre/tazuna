@@ -1,0 +1,15 @@
+Multiple `import` blocks targeting different instances of the same `for_each` resource now all get honored. Only the first one was kept before.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the configuration resource, not by instance. When a second block targeted the same resource, it hit the "already claimed" check and was silently skipped. The first block's address was the only one ever planned, which is why the surviving block depended on declaration order.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice of import statements per resource. A block is still skipped when a parent module has already claimed that configuration resource, which preserves the existing override rule. Blocks within the same module are all kept.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates over every statement in each slice.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksSameForEachResource`. It uses three static import blocks for a `for_each` resource and asserts that each instance is planned as an import with its own ID.
+
+**Verification:**
+- The new test fails on the original code (only `["first"]` is imported, the other two are planned as creates) and passes with the fix.
+- `go test ./internal/terraform/ ./internal/refactoring/ -count=1` passes, and so does `go test ./internal/command/ -run Import`.
+- `gofmt -l` reports nothing for the changed files.
+
+I did not run the exact reproduction from the report against a real provider. The unit test uses the same configuration shape.

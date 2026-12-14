@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the memo's format.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+How I counted, following the memo's rules:
+- **Duplicates:** 72 DE01 lines repeat an entry id. All copies were identical, so each entry is counted once.
+- **Reversals:** 420 entries reverse another entry, and every target is in the data. That gives 840 rows excluded, across all dates.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from the consolidated figures and reported separately as the eliminated revenue.
+- **FX and dates:** amounts are converted at the average rate of each entry's own month, and FY2025 is filtered by entry date.
+
+Verification: the script reads all three exports and prints the intermediate totals. I also checked that operating income and gross margin agree with the other figures in the file. I did not run any tests, since the folder has none. The script is in a temp directory outside the project, and nothing else in the repo was changed.

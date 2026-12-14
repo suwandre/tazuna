@@ -1,0 +1,38 @@
+`return` now works the way you described: it can be used in any template, anywhere in the template. The old approach of rewriting the template tree has been replaced by a sentinel error that's caught during execution. Tests pass in `tpl/...` and `hugolib/...`, except for some network/git tests, covered below.
+
+**Changes to the Go template fork**
+- **`texttemplate/hugo_template.go`**:
+  - Adds a `ReturnError{Value, HasValue}` sentinel and `ContextWithReturnValue`, which gives a partial a place to receive its return value.
+  - `evalCall` passes a `*ReturnError` straight up as a panic instead of wrapping it in an `ExecError`. `try` doesn't swallow it.
+  - `executeWithState` catches it, stores the value if one was given, and ends execution normally.
+- **`texttemplate/exec.go`**: one marked line in `walkTemplate`, so a `return` inside a `{{ define }}`d template only exits that template.
+
+That's the whole footprint in the fork, so it shouldn't make it harder to maintain.
+
+**Hugo side**
+- **`partials.Return(args ...any)`** is the real `return` func now. It errors if given more than one argument.
+- **`doInclude`**:
+  - If a return value was set, the partial returns it.
+  - Otherwise, if the partial uses `return` with a value somewhere but didn't reach it, the result is `nil`, as before.
+  - Otherwise it returns the rendered output. So `{{ return }}` with no value stops early and keeps whatever was rendered up to that point.
+- **Template transform**: the wrapper template, `contextWrapper` and the command-deletion logic are gone. One small rewrite is left: `{{ return a b | c }}` becomes `{{ a b | c | return }}`. Without it, `return add 1 2` and `return X | string` would break, because existing templates expect the whole pipeline to be the return value.
+
+**Behaviour changes**
+- `return` can now appear anywhere, including inside `range`, `with` and nested partials.
+- In regular templates and shortcodes, `return` just stops rendering early.
+- `TestPartialReturnPanicIssue13600` now gets a cleaner error (`error calling delimit…` instead of `wrong number of args for string…`), and I updated what it expects.
+
+**Tests**
+- **`TestReturnEarly`** covers:
+  - returning early from inside `range`/`if`
+  - nested partials and dot/`$` handling
+  - a bare `return`, and a `return` that's never reached
+  - HTML and text partials
+  - a `define`d template
+  - early exit in a home template
+- **`TestReturnTooManyArgs`** covers the error case.
+
+**Failures that also happen without this change**
+- `TestVimeoShortcode` fails on the base commit too; it fetches remote data.
+- In `hugolib`, `TestModulePrivateRepo` and the `TestGitInfoFromGitModule*` tests fail, and they look network/git-dependent. I didn't run these on the base commit to confirm.
+- `staticcheck` didn't run: it couldn't be installed because `GOPROXY=off`.

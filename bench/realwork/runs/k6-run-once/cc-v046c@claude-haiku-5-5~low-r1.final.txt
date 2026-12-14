@@ -1,0 +1,27 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`), but it's not committed. The new tests pass, and the only failures in the suites I ran also fail on the untouched base.
+
+**Behavior**
+- **No scenarios:** runs `default()` as a `shared-iterations` scenario with 1 VU and 1 iteration.
+- **One scenario:** replaces its executor with `shared-iterations` 1/1 and keeps `exec`, `env`, `tags`, browser options, `startTime` and `gracefulStop`. Script-level `vus`, `iterations`, `duration` and `stages` are discarded.
+- **Multiple scenarios:** errors with `--once can run a single scenario only, but N scenarios were specified`.
+- **Shortcut flags on the command line** (`--vus`, `--iterations`, `--duration`, `--stage`): error with `--once cannot be combined with --<flag>`.
+
+**Changes**
+- `lib/options.go`: new `Once` field, applied in `Apply`. It's tagged `json:"-"` so it doesn't leak into archives.
+- `internal/cmd/options.go`: the `--once` flag and the conflict check.
+- `lib/executor/execution_config_shortcuts.go`: `deriveOnceScenario`, called at the top of `DeriveScenariosFromShortcuts`, which already runs after config consolidation. That covers the requirement to transform after consolidation.
+- `lib/executor/base_config.go`: an unexported accessor so the single-scenario case can copy the full base config.
+- `internal/cmd/once_flag_test.go`: table cases run against `run`, `archive`, and `cloud run`, covering each behavior above.
+
+**Tests**
+- `go test -race ./lib/...` passes except `lib/netext/httpext` `TestDnsResolve`, which fails with a nil-pointer panic in the sandbox.
+- `go test ./internal/cmd/` passes except `TestStdLogOutputIsSet`, which fails because a request is blocked by the test harness.
+- I stashed my changes and reran both failing tests on the base commit; they fail there too.
+- `go vet` and `gofmt -s` are clean on the touched packages.
+
+**Choices to review**
+- `--once` is registered in the shared option flag set, so `k6 cloud upload` also accepts it. It has no effect there, since that command doesn't run the derivation.
+- I kept `startTime` and `gracefulStop` from the original scenario, since the proposal didn't list them as discarded.
+- `--once` only reads the command-line shortcut flags for conflicts. Shortcut values from the script or environment are discarded silently, as the proposal describes, rather than erroring.
+
+I didn't create a branch or commit, since you didn't ask for either.

@@ -1,0 +1,7 @@
+Quoted `"{"` and `"}"` no longer count as block delimiters, so your example now parses: `:8080 { respond "{" }`. The `caddyfile` and `httpcaddyfile` package tests pass. `caddytest/integration` shows failures in the `TestProxyProtocol*` tests. They fail the same way with my changes stashed, so they aren't caused by this fix.
+
+I added `Token.isOpenBrace()` and `Token.isCloseBrace()` in `lexer.go`, which only match an unquoted brace. I swapped them in for the raw `Val() == "{"` and `"}"` checks in `parse.go` and `dispenser.go`. That covers block nesting, `NextArg`, `NextBlock`, `ArgErr`, import and snippet handling, and the site-address checks.
+
+I added two tests to `parse_test.go`: `TestQuotedBracesIgnoredForBlocks` and `TestQuotedBraceAsAddressNotBlockOpen`. The first covers quoted and backtick braces in parsed blocks and the dispenser. The second covers a quoted `"{"` used as a site address. I did not run `golangci-lint` or the full `go test -race -short ./...`.
+
+This change was AI-assisted (Claude Sonnet 5.5), so disclose that in any PR. You'll need to be able to explain every line yourself.

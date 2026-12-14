@@ -1,0 +1,39 @@
+Your 2025 return is in `answers.json`. The result is a **refund of 2,526.80 T**: you owe 17,789.75 T of tax after credits and have already paid 20,316.55 T.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term / taxable | −13,586.32 / 35,361.97 / 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+**What I left out or capped, and why:**
+- **Employment:** Westbrook's corrected statement replaces the first one. Joel's 2024 Kettle Lane statement isn't counted. Ada's pension contributions total 10,799.10, so they are capped at 10,000.
+- **Interest:** Lumen's two interest corrections reduce the total, and the December 2024 interest isn't counted. Pia's youth account (23.07) is included because the rules count every household member's accounts.
+- **Capital gains:**
+  - Cancelled trades are ignored.
+  - Northgate sales use the lot each sale names. Fernhill sales are matched oldest purchase first, starting from the first trades in its history.
+  - After setting the short-term loss against the long-term gain, the net gain is 21,775.65. Half of that (10,887.825) is the most of last year's 13,300.22 loss you can use, so the rest carries forward.
+- **Rental:**
+  - Rent counts by the date you received it, so January 2025's rent (paid in December 2024) is out and January 2026's early payment is in.
+  - The deposits, the improvements (kitchen, solar panels, Unit B bathroom) and mortgage principal aren't deductible.
+  - Costs for the whole building count at 96/175, Unit A's share of the floor area. The insurance refund reduces the insurance cost.
+- **Donations:** Four charities aren't on the register: Eastmere Allotment Club, Juniors Football, Quarry Row Street Party Fund and Friends of the Old Mill.
+  - Lantern Literacy only counts until 30 June, when its registration ended.
+  - Greenway Tree Planters' January donation is out because it registered on 1 April.
+  - North Shore Lifeboats is capped at 1,500 and Riverbank Food Share's total (1,726.50) is too, after the 73.50 refund. The 10%-of-income limit doesn't bite.
+  - Donations dated 2024 or 2026 aren't counted.
+- **Childcare and child credit:** Max is 13 and Lina is 18 at the end of 2025, so only Pia and Ole count for childcare. Pia's is capped at 4,000. Lina is too old for the child credit, which covers Max, Pia and Ole and is reduced because total income is over 150,000.
+- **Work expenses:** Joel's work costs total 289.09, under the 600 threshold, so only Ada's amount above 600 counts.
+- **Tax paid:** This covers the four 2025 instalments, the tax withheld on all counted employment statements, and tax withheld on Tarrowmere Exchange dividends. The 2024 balance payment, the late-payment interest and the 2023 refund belong to other years and aren't included.
+
+**One rounding call to check:** the usable loss came out at exactly half a cent (10,887.825). I didn't round it, so the 2026 carryforward is 2,412.395, which rounds to 2,412.40. Rounding the usable loss first would give 2,412.39. The taxable gain is 5,443.91 either way.

@@ -1,0 +1,9 @@
+`slug` in a section's front matter now changes the URL of that section and of everything under it. Your `help/` example produces `es/ayuda/` and `es/ayuda/como-frobear/` for the Spanish pages.
+
+- **Tests:** I added `TestSectionSlug` in `hugolib/section_slug_test.go`. It covers your `help/` example, a plain Spanish page under the slugged section, and that the English paths and the old `es/help/` path are unchanged. It passes, and the `resources/page` packages pass.
+- **Failing tests:** `hugolib` still has four failures: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests. They fail the same way without my change, so they aren't caused by it. I didn't look into why they fail.
+- **Not checked:** I didn't add or run a test for taxonomy or term pages. The change walks the page's parents, so it should apply to them, but that is untested. I also didn't run `./check.sh`.
+- **How it works:**
+  - `createTargetPathDescriptor` in `hugolib/page__paths.go` collects the slugs of the page's ancestor sections (and its own, if it's a section).
+  - A new `SectionSlugs` field on `TargetPathDescriptor` carries them into `CreateTargetPaths`, which swaps the matching path segments for the slug.
+  - A section that sets `url` explicitly still uses that `url` as before.

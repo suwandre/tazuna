@@ -1,0 +1,30 @@
+I added `--once` to `k6 run`, `k6 cloud run`, `k6 archive` and `k6 cloud upload`. The new and related tests pass with `-race`, and `golangci-lint` reports 0 issues. I haven't committed anything.
+
+**Behaviour**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **Single scenario:** rewritten to `shared-iterations` with 1/1. Its name, `exec`, `env`, `tags` and browser `options` are kept. Its executor type and other settings (`duration`, `maxDuration`, `startTime`, `gracefulStop`, …) are dropped.
+- **Multiple scenarios:** errors with `--once can run a single scenario only, but N scenarios are defined`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** errors with `--once cannot be combined with …`. The check only looks at flags given on the command line.
+- **`setup()` and `teardown()`:** unchanged.
+
+**Where it lives**
+- `lib/executor/once.go`: `ApplyOnce`, the scenario rewrite.
+- `internal/cmd/options.go`: the `--once` flag, added to the shared option flag set.
+- `internal/cmd/config.go`: flag reader, conflict check, and the `deriveAndValidateConfig` step. The rewrite runs after shortcut derivation, so the exec function is still validated.
+- `internal/cmd/test_load.go`: wires it into the shared consolidation path.
+
+**A gap I found and fixed:** `archive` and the cloud upload embed the consolidated options, not the derived ones. Without a fix, `k6 archive --once` would have produced an archive that runs the full scenario. When `--once` is set, the rewritten execution fields are now copied into the consolidated options. A test reads back the archive's `metadata.json` to check this.
+
+**Choices I made:**
+- The conflict check covers `--vus` as well as `--iterations`, `--duration` and `--stage`, since all of them define the execution.
+- `--once` is registered in the shared flag set, so `k6 cloud upload --once` also accepts it. The spec didn't mention that command.
+
+**Tests:**
+- `lib/executor/once_test.go`: the rewrite, the preserved and dropped fields, the error cases, and that the input isn't mutated.
+- `internal/cmd/config_test.go`: derive and validate with `once`, the flag reader, and the conflict messages.
+- `internal/cmd/run_test.go`: an end-to-end `TestRunOnce` that counts `console.log` calls.
+- `internal/cmd/archive_test.go`: the archive contents.
+
+**Not verified:**
+- `k6 cloud run` against a real or mocked cloud backend. The shared path and the derived options it sends both carry the change, but I didn't run it.
+- `k6 run archive.tar --once`. It should work because the archive now stores the rewritten scenario, but I didn't test it.

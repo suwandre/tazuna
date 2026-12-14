@@ -1,0 +1,28 @@
+`answers.json` written.
+
+**Run-notes adjustments applied**
+- S03↔S04 barcode swap (`S03` = `TTAGGCAT`, `S04` = `TGACCAGT`).
+- S08 dropped from every key, total, condition and list.
+- S05 pooled across `GCCAATGA_L001` + `_L002` (1250 + 1300 = 2550 reads).
+
+**Results**
+
+| | S01 | S02 | S03 | S04 | S05 | S06 | S07 |
+|---|---|---|---|---|---|---|---|
+| reads_in | 3600 | 3200 | 3400 | 3000 | 2550 | 3800 | 3500 |
+| reads_passing | 3320 | 2902 | 2395 | 2749 | 2358 | 3494 | 3038 |
+| pct_passing | 92.22 | 90.69 | 70.44 | 91.63 | 92.47 | 91.95 | 86.80 |
+| gc_pct | 49.12 | 44.33 | 49.36 | 50.98 | 43.80 | 48.02 | 46.07 |
+| top_kmer | control: `GTCCAT` | | | | treated: `CTTGAC` | | |
+
+`adapter_trimmed_reads` 3899; `discarded` too_short 1862, too_many_n 298, low_quality 634; `run_pct_passing` 87.88; `failing_samples` `["S03"]` (70.44%, both thresholds failed).
+
+**Verification**
+- Accounting closes exactly: 23 050 reads in − 20 256 passing = 2794 = 1862 + 298 + 634. No discarded read double-counted, so "first failing filter" precedence holds.
+- Record counts per file divisible by 4 and header/base/plus/quality line counts equal in every file; gzip detection by magic bytes, not extension.
+- Adapter path exercised both ways: internal occurrences (S07 counts 686 in-lane) and 5–12-base 3′ prefixes (S07 ends `…GCTTGAAAAAAA` → 8-base prefix trimmed, leaving quality-only trailing A's to step 2).
+- Duplicate kmer counts cross-checked with `grep -c`/`uniq` on raw lane S07.
+
+**Risks**
+- `[INFERENCE]` S03's 70% is mostly adapter-dimer/failure of that library, not a protocol artifact — S07's adapter burden is similar yet passes at 86.8%, so S03's losses are quality/short reads.
+- `top_kmer` built by summing 6-mer windows over each condition's passing reads pooled; ties resolved alphabetically as specified (none were tied at the top).

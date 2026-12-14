@@ -1,0 +1,19 @@
+Section `slug` now applies to the section and all its descendants, so the example in the issue produces `es/ayuda/como-frobear/`. The new tests pass, and the related existing tests in `hugolib` and `resources/page` still pass.
+
+**Change** (`hugolib/page__paths.go`): when building a page's target path, the section's directory is rebuilt with each slugged section in the chain substituted in. The rewritten path is used both for the section's own URL and for its descendants. Taxonomy and term pages go through the same code, since they are branch pages too.
+
+Two things I handled beyond the simple case:
+- **Virtual intermediate sections.** For `x/y/z/p`, where `y` has no `_index` file, the parent lookup skips `y`. The helper keeps the unslugged segments between the nearest real section and the one with the slug, so they aren't dropped.
+- **`disablePathToLower`.** The rewrite runs on the original-case path and keeps the case-preserving variant, so the existing case handling still holds.
+
+**Tests** (`hugolib/page__paths_test.go`, new file), all end-to-end with `hugolib.Test`:
+- `TestSectionSlugAppliesToDescendants`: the issue's example, plus a slug above a virtual intermediate section.
+- `TestSectionSlugTaxonomyAndTermPages`: a term slug under the `es` language.
+- `TestSectionSlugWithDisablePathToLower`: mixed-case directories with a slug.
+
+The first two fail without the change and pass with it.
+
+**Not done:**
+- I didn't run `./check.sh`. I ran the targeted `go test` set and `go vet`/`gofmt` on `hugolib`, which is what you asked for.
+- AGENTS.md mentions `hdebug.Printf`, but that package doesn't exist in this repo. I used a temporary `fmt.Printf` to debug and removed it.
+- No commit made, since you didn't ask for one.

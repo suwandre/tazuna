@@ -1,0 +1,21 @@
+I added `--once` to `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud upload`. It runs the script with 1 VU and 1 iteration. The new unit tests and the new `TestRunOnce` integration tests pass.
+
+I did not run `k6 cloud run` or `--local-execution` end to end. I also didn't run the whole `internal/cmd/tests` package, only `TestRunOnce`.
+
+In `internal/cmd`, `go test` has one failure, `TestStdLogOutputIsSet`. It fails the same way with my changes stashed.
+
+- **How it works:** The flag is defined in the shared option flag set in `internal/cmd/options.go`. `applyOnce` in `internal/cmd/test_load.go` runs right after config consolidation. The transform lives in the new `lib/executor/once.go`.
+- **No scenarios:** the script's `options` shortcuts (`vus`, `iterations`, `duration`, `stages`) are dropped. `default()` runs once as a `shared-iterations` scenario.
+- **Single scenario:** it becomes `shared-iterations` with 1 VU and 1 iteration. It keeps its name, `exec`, `env`, `tags` and scenario `options` (including browser options). Its other fields are discarded.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Combined flags:** passing `--vus`, `--duration`, `--iterations` or `--stage` with `--once` fails with `--once cannot be combined with --<flag>`. Both errors exit with the invalid-config code.
+
+Only those four CLI flags are rejected. `vus`, `iterations`, `duration` or `stages` set in the script's `options` or via env vars are silently discarded rather than raising an error.
+
+The new tests are in `lib/executor/once_test.go`. `TestRunOnce` in `internal/cmd/tests/cmd_run_test.go` covers:
+- a script with only `default()`
+- a single scenario with a custom `exec`
+- the multiple-scenario error
+- the conflicting-flag error
+
+I haven't committed anything.

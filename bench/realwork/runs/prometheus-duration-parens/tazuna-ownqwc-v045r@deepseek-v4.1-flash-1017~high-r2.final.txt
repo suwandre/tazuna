@@ -1,0 +1,18 @@
+Implemented the fix.
+
+### Changes
+- Parenthesized plain duration literals are now wrapped in a unary `+` `*DurationExpr` with `Wrapped` set, so `toString()` preserves the parentheses:
+  - `foo offset (5)` → `foo offset (5)`
+  - `foo offset +(5)` → `foo offset (5)`
+  - `foo offset -(5)` → `foo offset -(5)`
+  - `foo offset (5m)` → `foo offset (5m)`
+  - `foo[(5s)]` → `foo[(5s)]`
+- Added `wrapDurationExpr` and `durationLiteral` helpers in `promql/parser/parse.go`.
+- Updated grammar actions in `generated_parser.y` / `generated_parser.y.go` so positive-duration, division/modulo-by-zero, and parenthesized-duration checks look through the wrapper.
+- Added parser, printer, and PromQL evaluation tests covering offset, range, subquery, unary, nested, and error cases.
+
+### Verification
+- `go test ./promql/parser/... -count=1`
+- `go test ./promql/ ./promql/promqltest/... -count=1`
+
+All passed.

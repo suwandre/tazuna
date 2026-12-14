@@ -1,0 +1,14 @@
+Fixed: every import block for a `for_each` resource is now honored. I didn't run your `terraform_data` config through the CLI. A new regression test covers the same scenario, and the `internal/refactoring` and `internal/terraform` test packages pass. I didn't confirm that the new test fails without the fix.
+
+**Cause:** `refactoring.FindImportStatements` keyed import blocks by the target config resource, so `terraform_data.t` was one key for both `["a"]` and `["b"]`. Its "parent overrides child" dedup check compared an address with itself, so it was always true. The first block won, and every later block for the same resource was dropped silently.
+
+**Fix** (`internal/refactoring/import_statement.go`, with a one-line caller update in `internal/terraform/context_plan.go`):
+- `FindImportStatements` now returns a slice and tracks which module owns the imports for each resource.
+- Multiple import blocks in the same module are all kept.
+- A block in a child module is still skipped when a parent module already has one for that resource.
+
+**Test:** `TestContext2Plan_importMultipleBlocksForEach` in `context_plan_import_test.go` uses two separate `import` blocks for a two-instance `for_each` resource. It checks that both instances get the right import ID.
+
+**Not fixed:** `node_resource_plan.go` still passes `importTargets[0].Config` as the import config for every instance. This now matters more, since a resource can have several import blocks. I left it alone because I didn't confirm it causes wrong behavior. It is only used for provider-ref and error-subject details as far as I read.
+
+I haven't tested `count`.

@@ -1,0 +1,223 @@
+diff --git a/docs/content/en/content-management/front-matter.md b/docs/content/en/content-management/front-matter.md
+index 9210d75..772fae0 100644
+--- a/docs/content/en/content-management/front-matter.md
++++ b/docs/content/en/content-management/front-matter.md
+@@ -126,7 +126,7 @@ The most common front matter fields are `date`, `draft`, `title`, and `weight`,
+   <!-- markdownlint-enable MD049 -->
+ 
+ `slug`
+-: (`string`) Overrides the last segment of the URL path. Not applicable to `home`, `section`, `taxonomy`, or `term` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
++: (`string`) Overrides the last segment of the URL path. For `section`, `taxonomy`, and `term` pages, overrides that segment for the page and its descendants. Not applicable to the `home` page. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
+ 
+ `summary`
+ : (`string`) Conceptually different than the page `description`, the summary either summarizes the content or serves as a teaser to encourage readers to visit the page. Access this value from a template using the [`Summary`][] method on a `Page` object.
+diff --git a/docs/content/en/content-management/multilingual.md b/docs/content/en/content-management/multilingual.md
+index a05d341..627be95 100644
+--- a/docs/content/en/content-management/multilingual.md
++++ b/docs/content/en/content-management/multilingual.md
+@@ -88,7 +88,7 @@ Because paths and file names are used to handle linking, all translated pages wi
+ To localize URLs:
+ 
+ - For a regular page, set either [`slug`][] or [`url`][] in front matter
+-- For a section page, set [`url`][] in front matter
++- For a section, taxonomy, or term page, set [`slug`][] or [`url`][] in front matter
+ 
+ For example, a French translation can have its own localized slug.
+ 
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..9ca8c45 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. For a `section`, `taxonomy`, or `term` page, the slug replaces that segment for the page and all its descendants. This front matter field is not applicable to the `home` page.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..cd296c0 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -109,6 +109,36 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// localizedSectionPath returns the path of sec with the slug of each section
++// in its hierarchy used in place of the section name, or "" if none has a slug.
++func localizedSectionPath(sec page.Page, unnormalized bool) string {
++	var (
++		out, prevBase string
++		hasSlug       bool
++	)
++	for _, s := range append(sec.Ancestors().Reverse(), sec) {
++		if s.IsHome() {
++			continue
++		}
++		pi := s.PathInfo()
++		if unnormalized {
++			pi = pi.Unnormalized()
++		}
++		base := pi.Base()
++		rel := strings.TrimPrefix(base, prevBase)
++		if slug := s.Slug(); slug != "" {
++			hasSlug = true
++			rel = path.Join(path.Dir(rel), slug)
++		}
++		out = path.Join(out, rel)
++		prevBase = base
++	}
++	if !hasSlug {
++		return ""
++	}
++	return out
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+@@ -132,6 +162,13 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
++	if localized := localizedSectionPath(p.CurrentSection(), s.Conf.DisablePathToLower()); localized != "" {
++		desc.LocalizedDir = localized
++		if !kinds.IsBranch(p.Kind()) {
++			desc.LocalizedDir += strings.TrimPrefix(pageInfoPage.ContainerDir(), pageInfoCurrentSection.Base())
++		}
++	}
++
+ 	if pm.Slug() != "" {
+ 		desc.BaseName = pm.Slug()
+ 	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+diff --git a/hugolib/page_permalink_test.go b/hugolib/page_permalink_test.go
+index d5ae693..5b18dc4 100644
+--- a/hugolib/page_permalink_test.go
++++ b/hugolib/page_permalink_test.go
+@@ -201,3 +201,86 @@ path = '/books/**'
+ 
+ 	b.AssertFileContent("public/shelf/my-book/index.html", "RelPermalink: /shelf/my-book/")
+ }
++
++func TestSectionSlugLocalizesDescendantPaths(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org"
++defaultContentLanguage = "en"
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Como frobear
++slug: como-frobear
++---
++-- layouts/page.html --
++Page: {{ .Title }}|{{ .RelPermalink }}|
++-- layouts/section.html --
++Section: {{ .Title }}|{{ .RelPermalink }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "Section: Help|/help/|")
++	b.AssertFileContent("public/es/ayuda/index.html", "Section: Ayuda|/es/ayuda/|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "Page: How to frob|/help/how-to-frob/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Page: Como frobear|/es/ayuda/como-frobear/|")
++	b.AssertFileExists("public/es/help/index.html", false)
++}
++
++// Taxonomy and term pages use the same section path logic.
++func TestSectionSlugLocalizesTaxonomyAndTermPaths(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org"
++defaultContentLanguage = "en"
++[taxonomies]
++tag = "tags"
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/p1.es.md --
++---
++title: P1
++tags: [foo]
++---
++-- layouts/home.html --
++Home: {{ .RelPermalink }}|
++-- layouts/taxonomy.html --
++Taxonomy: {{ .RelPermalink }}|
++-- layouts/term.html --
++Term: {{ .RelPermalink }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/es/etiquetas/index.html", "Taxonomy: /es/etiquetas/|")
++	b.AssertFileContent("public/es/etiquetas/foo/index.html", "Term: /es/etiquetas/foo/|")
++	b.AssertFileExists("public/es/tags/index.html", false)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..f234504 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -77,6 +77,11 @@ type TargetPathDescriptor struct {
+ 	// The expanded permalink if defined for the section, ready to use.
+ 	ExpandedPermalink string
+ 
++	// Set when a section in the hierarchy has a slug: the section path
++	// (for branch pages) or the container dir (for regular pages) with
++	// section names replaced by their slugs.
++	LocalizedDir string
++
+ 	// Some types cannot have uglyURLs, even if globally enabled, RSS being one example.
+ 	UglyURLs bool
+ }
+@@ -165,6 +170,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.LocalizedDir != "" {
++			pb.Add(d.LocalizedDir)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -206,7 +213,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			dir := d.Path.ContainerDir()
++			if d.LocalizedDir != "" {
++				dir = d.LocalizedDir
++			}
++			if dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

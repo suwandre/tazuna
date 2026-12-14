@@ -1,0 +1,485 @@
+diff --git a/src/cron.ts b/src/cron.ts
+new file mode 100644
+index 0000000..3faea43
+--- /dev/null
++++ b/src/cron.ts
+@@ -0,0 +1,282 @@
++// Five-field cron expressions (and @macros), evaluated in UTC. See SPEC.md.
++
++export class CronError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = "CronError";
++  }
++}
++
++export interface Schedule {
++  minute: number[]; // 0-59
++  hour: number[]; // 0-23
++  dayOfMonth: number[]; // 1-31
++  month: number[]; // 1-12
++  dayOfWeek: number[]; // 0-6, 0 is Sunday
++  // Whether the field is restricted, i.e. does not start with "*".
++  dayOfMonthRestricted: boolean;
++  dayOfWeekRestricted: boolean;
++}
++
++interface FieldSpec {
++  name: string;
++  min: number; // smallest accepted value
++  max: number; // largest accepted value
++  first: number; // value that "*" starts from
++  last: number; // value that "*" and "a/n" end at
++  names?: string[]; // names, indexed from `offset`
++  offset?: number;
++}
++
++const MONTH_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
++const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
++const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]; // February counts 29 days
++
++const FIELDS: FieldSpec[] = [
++  { name: "minute", min: 0, max: 59, first: 0, last: 59 },
++  { name: "hour", min: 0, max: 23, first: 0, last: 23 },
++  { name: "day of month", min: 1, max: 31, first: 1, last: 31 },
++  { name: "month", min: 1, max: 12, first: 1, last: 12, names: MONTH_NAMES, offset: 1 },
++  { name: "day of week", min: 0, max: 7, first: 0, last: 6, names: DAY_NAMES, offset: 0 },
++];
++
++const MACROS = new Map<string, string>([
++  ["@yearly", "0 0 1 1 *"],
++  ["@annually", "0 0 1 1 *"],
++  ["@monthly", "0 0 1 * *"],
++  ["@weekly", "0 0 * * 0"],
++  ["@daily", "0 0 * * *"],
++  ["@midnight", "0 0 * * *"],
++  ["@hourly", "0 * * * *"],
++]);
++
++function parseValue(token: string, field: FieldSpec): number {
++  if (/^\d+$/.test(token)) {
++    const n = Number(token);
++    if (n < field.min || n > field.max) {
++      throw new CronError(`${field.name} value ${token} is out of range ${field.min}-${field.max}`);
++    }
++    return n;
++  }
++  const index = field.names?.indexOf(token.toUpperCase()) ?? -1;
++  if (field.names !== undefined && index >= 0) {
++    return index + (field.offset ?? 0);
++  }
++  throw new CronError(`invalid ${field.name} value "${token}"`);
++}
++
++function parseStep(text: string, item: string): number {
++  const step = Number(text);
++  if (!/^\d+$/.test(text) || step === 0) {
++    throw new CronError(`invalid step "${text}" in "${item}": must be a positive integer`);
++  }
++  return step;
++}
++
++// Expands one list item (`*`, `a`, `a-b`, `a/n`, `*/n`, `a-b/n`) into raw values.
++function parseItem(item: string, field: FieldSpec): number[] {
++  const parts = item.split("/");
++  if (parts.length > 2) {
++    throw new CronError(`more than one step in "${item}"`);
++  }
++  const [range, stepText] = parts;
++  if (range === "") {
++    throw new CronError(`missing value before step in "${item}"`);
++  }
++  if (stepText === "") {
++    throw new CronError(`missing step in "${item}"`);
++  }
++  const step = stepText === undefined ? 1 : parseStep(stepText, item);
++
++  let start: number;
++  let end: number;
++  if (range === "*") {
++    start = field.first;
++    end = field.last;
++  } else if (range.includes("-")) {
++    const bounds = range.split("-");
++    if (bounds.length !== 2) {
++      throw new CronError(`invalid range "${range}" in "${item}"`);
++    }
++    if (bounds[0] === "") {
++      throw new CronError(`missing start of range in "${item}"`);
++    }
++    if (bounds[1] === "") {
++      throw new CronError(`missing end of range in "${item}"`);
++    }
++    start = parseValue(bounds[0], field);
++    end = parseValue(bounds[1], field);
++    if (start > end) {
++      throw new CronError(`range start is after its end in "${item}"`);
++    }
++  } else {
++    start = parseValue(range, field);
++    // "a/n" is short for "a-last/n".
++    end = stepText === undefined ? start : field.last;
++    if (start > end) {
++      throw new CronError(`range start is after its end in "${item}"`);
++    }
++  }
++
++  const values: number[] = [];
++  for (let v = start; v <= end; v += step) {
++    values.push(v);
++  }
++  return values;
++}
++
++function parseField(text: string, field: FieldSpec): number[] {
++  const values = new Set<number>();
++  for (const item of text.split(",")) {
++    if (item === "") {
++      throw new CronError(`empty list item in ${field.name} field "${text}"`);
++    }
++    for (const v of parseItem(item, field)) {
++      // Day of week 7 is Sunday, same as 0.
++      values.add(field.name === "day of week" && v === 7 ? 0 : v);
++    }
++  }
++  return [...values].sort((a, b) => a - b);
++}
++
++export function parse(expr: string): Schedule {
++  if (typeof expr !== "string") {
++    throw new CronError("cron expression must be a string");
++  }
++  const text = expr.trim();
++  if (text === "") {
++    throw new CronError("empty cron expression");
++  }
++
++  let source = text;
++  if (text.startsWith("@")) {
++    const macro = MACROS.get(text.toLowerCase());
++    if (macro === undefined) {
++      throw new CronError(`unknown macro "${text}"`);
++    }
++    source = macro;
++  }
++
++  const fields = source.split(/[ \t]+/);
++  if (fields.length !== 5) {
++    throw new CronError(`expected 5 fields, got ${fields.length} in "${text}"`);
++  }
++
++  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map((f, i) => parseField(f, FIELDS[i]));
++  const dayOfMonthRestricted = !fields[2].startsWith("*");
++  const dayOfWeekRestricted = !fields[4].startsWith("*");
++
++  // A day-of-week field that starts with "*" needs a listed day of month that exists in a listed month.
++  if (!dayOfWeekRestricted) {
++    const exists = dayOfMonth.some((d) => month.some((m) => d <= DAYS_IN_MONTH[m - 1]));
++    if (!exists) {
++      throw new CronError(`expression can never fire: "${text}"`);
++    }
++  }
++
++  return {
++    minute,
++    hour,
++    dayOfMonth,
++    month,
++    dayOfWeek,
++    dayOfMonthRestricted,
++    dayOfWeekRestricted,
++  };
++}
++
++// Whether the day of `date` (UTC) matches the day-of-month and day-of-week fields.
++function dayMatches(s: Schedule, date: Date): boolean {
++  const dom = s.dayOfMonth.includes(date.getUTCDate());
++  const dow = s.dayOfWeek.includes(date.getUTCDay());
++  if (s.dayOfMonthRestricted && s.dayOfWeekRestricted) {
++    return dom || dow;
++  }
++  return dom && dow;
++}
++
++// Epoch milliseconds of a UTC wall-clock time; out-of-range parts roll over.
++function utcMs(year: number, month: number, day: number, hour = 0, minute = 0): number {
++  const d = new Date(0);
++  d.setUTCFullYear(year, month, day);
++  d.setUTCHours(hour, minute, 0, 0);
++  return d.getTime();
++}
++
++const MINUTE_MS = 60_000;
++const MAX_DATE_MS = 8.64e15;
++// Every valid expression fires within a 400-year Gregorian cycle; the search gives up after 800 years.
++const SEARCH_SPAN_MS = 800 * 366 * 86_400_000;
++
++// First whole minute at or after `from` (epoch ms) that fires, or undefined if none is found.
++function findNext(s: Schedule, from: number): number | undefined {
++  const limit = Math.min(from + SEARCH_SPAN_MS, MAX_DATE_MS);
++  let t = from;
++  while (t < limit) {
++    const d = new Date(t);
++    const y = d.getUTCFullYear();
++    const mo = d.getUTCMonth();
++    const day = d.getUTCDate();
++    const h = d.getUTCHours();
++    const mi = d.getUTCMinutes();
++
++    if (!s.month.includes(mo + 1)) {
++      t = utcMs(y, mo + 1, 1);
++      continue;
++    }
++    if (!dayMatches(s, d)) {
++      t = utcMs(y, mo, day + 1);
++      continue;
++    }
++    const hour = s.hour.find((x) => x >= h);
++    if (hour === undefined) {
++      t = utcMs(y, mo, day + 1);
++      continue;
++    }
++    if (hour !== h) {
++      t = utcMs(y, mo, day, hour);
++      continue;
++    }
++    const minute = s.minute.find((x) => x >= mi);
++    if (minute === undefined) {
++      t = utcMs(y, mo, day, h + 1);
++      continue;
++    }
++    return utcMs(y, mo, day, h, minute);
++  }
++  return undefined;
++}
++
++export function nextRuns(expr: string, from: Date, count: number): Date[] {
++  if (!(from instanceof Date) || Number.isNaN(from.getTime())) {
++    throw new RangeError("from must be a valid Date");
++  }
++  if (!Number.isInteger(count) || count < 1 || count > 1000) {
++    throw new RangeError(`count must be an integer from 1 to 1000, got ${count}`);
++  }
++  const s = parse(expr);
++
++  const runs: Date[] = [];
++  // Strictly after `from`: start at the next whole minute.
++  let t = Math.floor(from.getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
++  while (runs.length < count) {
++    const next = findNext(s, t);
++    if (next === undefined) break;
++    runs.push(new Date(next));
++    t = next + MINUTE_MS;
++  }
++  return runs;
++}
++
++export function matches(expr: string, date: Date): boolean {
++  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
++    throw new RangeError("date must be a valid Date");
++  }
++  const s = parse(expr);
++  return (
++    s.minute.includes(date.getUTCMinutes()) &&
++    s.hour.includes(date.getUTCHours()) &&
++    s.month.includes(date.getUTCMonth() + 1) &&
++    dayMatches(s, date)
++  );
++}
+diff --git a/test/cron.test.ts b/test/cron.test.ts
+new file mode 100644
+index 0000000..97ba694
+--- /dev/null
++++ b/test/cron.test.ts
+@@ -0,0 +1,191 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { CronError, matches, nextRuns, parse } from "../src/cron.ts";
++
++const iso = (dates: Date[]) => dates.map((d) => d.toISOString());
++
++test("parse expands fields", () => {
++  const s = parse("*/15 9-17 * * MON-FRI");
++  assert.deepEqual(s.minute, [0, 15, 30, 45]);
++  assert.deepEqual(s.hour, [9, 10, 11, 12, 13, 14, 15, 16, 17]);
++  assert.deepEqual(s.dayOfMonth.length, 31);
++  assert.deepEqual(s.month.length, 12);
++  assert.deepEqual(s.dayOfWeek, [1, 2, 3, 4, 5]);
++});
++
++test("step forms", () => {
++  assert.deepEqual(parse("5/20 * * * *").minute, [5, 25, 45]);
++  assert.deepEqual(parse("* * */15 * *").dayOfMonth, [1, 16, 31]);
++  assert.deepEqual(parse("* * 10-30/7 * *").dayOfMonth, [10, 17, 24]);
++  assert.deepEqual(parse("* * * * */2").dayOfWeek, [0, 2, 4, 6]);
++  assert.deepEqual(parse("* * * * 1/2").dayOfWeek, [1, 3, 5]);
++});
++
++test("day of week 7 is Sunday, names are case-insensitive", () => {
++  assert.deepEqual(parse("0 0 * * 5-7").dayOfWeek, [0, 5, 6]);
++  assert.deepEqual(parse("0 0 * jan,Feb,DEC *").month, [1, 2, 12]);
++  assert.deepEqual(parse("0 0 * * sat,Sun").dayOfWeek, [0, 6]);
++});
++
++test("lists are sorted and deduplicated", () => {
++  assert.deepEqual(parse("5,1,5,0-1 * * * *").minute, [0, 1, 5]);
++});
++
++test("whitespace and macros", () => {
++  assert.deepEqual(parse("  0\t0   *  * *\t").hour, [0]);
++  assert.deepEqual(parse("@DAILY").minute, [0]);
++  assert.deepEqual(parse("@hourly").hour.length, 24);
++  assert.deepEqual(parse("@midnight"), parse("@daily"));
++  assert.deepEqual(parse("@annually").month, [1]);
++});
++
++test("invalid expressions throw CronError", () => {
++  const bad = [
++    "",
++    "   ",
++    "* * * *",
++    "* * * * * *",
++    "@reboot",
++    "@constructor",
++    "60 * * * *",
++    "* 24 * * *",
++    "* * 0 * *",
++    "* * 32 * *",
++    "* * * 13 *",
++    "* * * * 8",
++    "1.5 * * * *",
++    "* * * JANUARY *",
++    "* * * MON *",
++    "* * * * JAN",
++    "1,,2 * * * *",
++    "1, * * * *",
++    "5-3 * * * *",
++    "1- * * * *",
++    "*/0 * * * *",
++    "*/ * * * *",
++    "/5 * * * *",
++    "*/1.5 * * * *",
++    "1-5/2/3 * * * *",
++    "5/0 * * * *",
++    "* * * * 7/2",
++    "0 0 30 2 *",
++    "0 0 31 4,6,9,11 *",
++    "0 0 * * *-1",
++    "-5 * * * *",
++  ];
++  for (const expr of bad) {
++    assert.throws(() => parse(expr), CronError, `expected "${expr}" to be invalid`);
++  }
++});
++
++test("CronError has its name", () => {
++  try {
++    parse("nope");
++    assert.fail("should throw");
++  } catch (err) {
++    assert.ok(err instanceof CronError);
++    assert.equal((err as Error).name, "CronError");
++  }
++});
++
++test("0 0 29 2 * is valid", () => {
++  assert.deepEqual(parse("0 0 29 2 *").dayOfMonth, [29]);
++});
++
++test("day of month and day of week: OR when both restricted", () => {
++  const runs = nextRuns("0 9 13 * 5", new Date("2026-12-01T00:00:00Z"), 4);
++  assert.deepEqual(iso(runs), [
++    "2026-12-04T09:00:00.000Z", // Friday
++    "2026-12-11T09:00:00.000Z", // Friday
++    "2026-12-13T09:00:00.000Z", // the 13th
++    "2026-12-18T09:00:00.000Z", // Friday
++  ]);
++});
++
++test("AND when either day field is unrestricted", () => {
++  // Mondays in 2026-12: 7, 14, 21, 28.
++  const mondays = nextRuns("0 0 * * 1", new Date("2026-12-01T00:00:00Z"), 2);
++  assert.deepEqual(iso(mondays), ["2026-12-07T00:00:00.000Z", "2026-12-14T00:00:00.000Z"]);
++
++  // Mondays on odd days: 7 (odd), 14 (even), 21 (odd), 28 (even).
++  const oddMondays = nextRuns("0 0 */2 * 1", new Date("2026-12-01T00:00:00Z"), 2);
++  assert.deepEqual(iso(oddMondays), ["2026-12-07T00:00:00.000Z", "2026-12-21T00:00:00.000Z"]);
++});
++
++test("1st that is a Sun/Tue/Thu/Sat", () => {
++  // 2027-02-01 is a Monday; 2027-03-01 is a Monday; 2027-04-01 Thursday.
++  const runs = nextRuns("0 0 1 * */2", new Date("2027-01-01T00:00:00Z"), 1);
++  assert.deepEqual(iso(runs), ["2027-04-01T00:00:00.000Z"]);
++});
++
++test("nextRuns is strictly after from, in whole minutes", () => {
++  assert.deepEqual(
++    iso(nextRuns("0 * * * *", new Date("2026-12-13T10:00:00Z"), 1)),
++    ["2026-12-13T11:00:00.000Z"],
++  );
++  assert.deepEqual(
++    iso(nextRuns("0 * * * *", new Date("2026-12-13T09:59:59.999Z"), 1)),
++    ["2026-12-13T10:00:00.000Z"],
++  );
++  assert.deepEqual(
++    iso(nextRuns("* * * * *", new Date("2026-12-13T10:00:30Z"), 1)),
++    ["2026-12-13T10:01:00.000Z"],
++  );
++});
++
++test("nextRuns returns count dates, earliest first, and does not mutate from", () => {
++  const from = new Date("2026-12-13T10:00:30.500Z");
++  const runs = nextRuns("*/20 * * * *", from, 5);
++  assert.equal(runs.length, 5);
++  assert.deepEqual(iso(runs), [
++    "2026-12-13T10:20:00.000Z",
++    "2026-12-13T10:40:00.000Z",
++    "2026-12-13T11:00:00.000Z",
++    "2026-12-13T11:20:00.000Z",
++    "2026-12-13T11:40:00.000Z",
++  ]);
++  assert.equal(from.toISOString(), "2026-12-13T10:00:30.500Z");
++});
++
++test("real month lengths and leap years", () => {
++  // 31st exists in seven months: Jan Mar May Jul Aug Oct Dec.
++  const runs = nextRuns("0 0 31 * *", new Date("2026-01-01T00:00:00Z"), 7);
++  assert.deepEqual(
++    iso(runs).map((s) => s.slice(0, 10)),
++    ["2026-01-31", "2026-03-31", "2026-05-31", "2026-07-31", "2026-08-31", "2026-10-31", "2026-12-31"],
++  );
++
++  // 2100 is not a leap year, 2000 is.
++  assert.deepEqual(iso(nextRuns("0 0 29 2 *", new Date("2096-03-01T00:00:00Z"), 1)), [
++    "2104-02-29T00:00:00.000Z",
++  ]);
++  assert.deepEqual(iso(nextRuns("0 0 29 2 *", new Date("1999-03-01T00:00:00Z"), 1)), [
++    "2000-02-29T00:00:00.000Z",
++  ]);
++});
++
++test("200 runs of 0 0 29 2 * are fast", () => {
++  const start = Date.now();
++  const runs = nextRuns("0 0 29 2 *", new Date("2026-01-01T00:00:00Z"), 200);
++  assert.equal(runs.length, 200);
++  assert.ok(Date.now() - start < 1000);
++  assert.equal(runs[0].toISOString(), "2028-02-29T00:00:00.000Z");
++});
++
++test("nextRuns argument validation", () => {
++  const d = new Date(0);
++  assert.throws(() => nextRuns("* * * * *", d, 0), RangeError);
++  assert.throws(() => nextRuns("* * * * *", d, 1001), RangeError);
++  assert.throws(() => nextRuns("* * * * *", d, 1.5), RangeError);
++  assert.throws(() => nextRuns("* * * * *", new Date(NaN), 1), RangeError);
++  assert.equal(nextRuns("* * * * *", d, 1000).length, 1000);
++  assert.throws(() => nextRuns("bad", d, 1), CronError);
++});
++
++test("matches ignores seconds and milliseconds", () => {
++  assert.equal(matches("30 10 * * *", new Date("2026-12-13T10:30:59.999Z")), true);
++  assert.equal(matches("30 10 * * *", new Date("2026-12-13T10:31:00Z")), false);
++  assert.equal(matches("0 0 13 * 5", new Date("2026-12-04T00:00:00Z")), true); // Friday
++  assert.equal(matches("0 0 13 * 5", new Date("2026-12-14T00:00:00Z")), false);
++  assert.equal(matches("0 0 * * 1", new Date("2026-12-13T00:00:00Z")), false); // Sunday
++});

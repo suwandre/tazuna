@@ -1,0 +1,16 @@
+The library is in `src/cron.ts` and follows SPEC.md. It exports `CronError`, `parse`, `nextRuns` and `matches`, uses only erasable TypeScript, and needs no packages. I also added tests in `test/cron.test.ts`. All 8 pass with `node --test test/` in about 0.6 s. I haven't committed anything.
+
+**How it works**
+- **Parsing:** each field is parsed strictly by the spec's rules, and every invalid case listed there throws a `CronError` whose message names the field and the bad item. An expression that can never fire, like `0 0 30 2 *`, is rejected when it's parsed.
+- **Finding runs:** `nextRuns` skips whole months, days and hours that can't match rather than going minute by minute. 200 runs of `0 0 29 2 *` take about 2 ms, correctly skip 2100 and include 2400.
+- **Dates:** the calendar maths uses the Gregorian rules directly rather than JavaScript's `Date.UTC`. That avoids `Date.UTC` reading years 0–99 as 1900–1999, so early and negative years work too.
+- **Extra properties:** `Schedule` also has `dayOfMonthStar` and `dayOfWeekStar`, which record whether those fields start with `*`. The spec allows extra properties, and the either-or versus both rule for days depends on them.
+
+**Tests:** besides the examples from the spec, the tests compare `nextRuns` against a simple minute-by-minute search for several expressions, and check the error cases, the `RangeError` cases, `from` not being modified, and leap years.
+
+**Decisions where the spec is silent or unclear:**
+- `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns` does.
+- If the expression and the arguments are both invalid, the `CronError` for the expression is thrown first.
+- `7/2` in the day-of-week field is rejected. The spec says `a/n` means `a-L/n`, which here gives `7-6`, and a range whose start is after its end is invalid.
+- A step larger than the field, like `*/100`, is allowed and gives just the first value.
+- If the next run would be later than the latest date JavaScript can represent (around the year 275760), `nextRuns` throws a `RangeError` instead of returning a wrong date.

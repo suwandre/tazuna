@@ -1,0 +1,22 @@
+The booking service is built to the spec in `booking/`, with a server in `cmd/rooms/`. `go vet` is clean and `go test -race ./...` passes. I also ran the real binary over curl and checked the main endpoints and the saved file.
+
+**What's there**
+- `booking/booking.go`: `NewHandler(dataDir)` and all seven endpoints, with the validation order from the spec (room 404, then body 400, then capacity 422, then overlap 409).
+- `booking/store.go`: state held in memory and saved as `state.json` in `dataDir`. Each write goes to a temp file, is fsynced and renamed into place. A failed save returns 500 and leaves the in-memory state unchanged.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `booking/booking_test.go`: covers each rule, the error ordering, the 405/404 cases, restart persistence, corrupt-state handling, a failed save, and 60 concurrent bookings for the same slot (exactly one succeeds).
+- `README.md` has a short usage section, and `.gitignore` excludes `/data/`.
+
+**Choices the spec left open**
+- Every error is a JSON body, including the 404 for unknown paths and the 405 (which also carries an `Allow` header). The routing is hand-written for this reason.
+- Ids must be canonical positive integers, so `/rooms/01` and `/rooms/0` are 404.
+- Titles are stored trimmed, the same as room names.
+- On the list and availability endpoints the room 404 is checked before the `date` 400.
+- Deleting an unknown booking returns 404.
+- A corrupt or inconsistent `state.json` makes `NewHandler` fail rather than being overwritten.
+
+**Limits**
+- The whole state is rewritten on every change. That is fine for a small service but will get slow with a lot of data.
+- The lock only covers one process. Two servers on the same `dataDir` would not coordinate.
+
+I haven't committed anything, since you didn't ask for a commit.

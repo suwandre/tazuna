@@ -1,0 +1,24 @@
+Quoted braces no longer affect block parsing. The issue's example now adapts to a static response with body `{` instead of failing.
+
+**Cause:** The lexer already keeps a quoted `"{"` as a plain token and records that it was quoted. The parser and dispenser compared token text to `{` and `}` without checking that flag, so `respond "{"` opened a block.
+
+**Fix:** I added `Token.isUnquoted(text)` in `caddyconfig/caddyfile/lexer.go` and used it everywhere the parser or dispenser decides block structure:
+- `parse.go`: the address and block-open checks, the server-block close in `directives()`, `directive()` (including `{}`), `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, the snippet-argument nesting count, and the import mapping loop.
+- `dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr`.
+
+I left alone the address-suffix check (`Site addresses cannot end with a curly brace`) and the `{block}` / `{blocks.*}` placeholders, since neither is block syntax.
+
+**Tests:**
+- `TestParseQuotedBraces` in `parse_test.go` covers `"{"`, `"}"`, `"{}"`, backtick-quoted `{`, a real block containing a quoted brace, and an unclosed server block after a quoted `{`.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go` covers quoted braces as arguments and as non-openers for `NextBlock`.
+- Both new tests fail on the original code and pass with the fix.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go build ./...` and `go vet` on the package are clean.
+- `golangci-lint run` on the package reports 0 issues.
+- I did not run the full `go test -race -short ./...` or the integration tests.
+
+**Notes:**
+- Quoted braces only affect block parsing now. Unquoted braces behave as before.
+- I did not commit or open a PR. Per the repo's `AGENTS.md`, any PR needs AI-assistance disclosure, and I'd name the model in it.

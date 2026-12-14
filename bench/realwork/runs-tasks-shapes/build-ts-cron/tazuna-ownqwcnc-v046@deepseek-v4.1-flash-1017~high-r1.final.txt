@@ -1,0 +1,12 @@
+Done. Implemented the library in `src/cron.ts`, with tests in `test/cron.test.ts`.
+
+**Design**
+- Field parsing expands each comma item (star / value / range / any + `/n`) with per-field value ranges, name tables, and open-ended `a-L/n`; day-of-week `7` normalises to `0`. Feasibility is checked at parse time only when the day-of-week field is unrestricted (`0 0 30 2 *` fails, `0 0 29 2 *` passes).
+- `Schedule` exposes exactly the five documented arrays (sorted, deduped); restriction flags and value sets are kept in a separate internal structure, so no extra properties leak onto the returned object.
+- `nextRuns` hops month → day → hour → minute, jumping whole months/days instead of scanning minutes, so leap-day and year gaps are cheap. It starts at the first whole minute strictly after `from`, keeps UTC arithmetic safe for years 0–99, and guards against unrepresentable dates.
+- Day matching implements the classic rule: `dom || dow` when both fields are restricted, `dom && dow` when either starts with `*`.
+
+**Verified**
+- `npm test` (node:test, no dependencies): 19 tests covering expansions, macros, whitespace, all documented error cases, strict-after/whole-minute semantics, leap years incl. 2100, 200 Feb-29 runs (<10 ms), the dom/dow rule, `RangeError` validation, and `matches` second/millisecond handling.
+- `tsc -p tsconfig.json` typechecks cleanly.
+- Independently cross-checked `nextRuns` against a brute-force minute scanner for 150 random expressions plus manual probes (month-end rollover, year 50, negative epochs, invalid/max dates).

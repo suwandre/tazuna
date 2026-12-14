@@ -1,0 +1,17 @@
+Implemented the library in `src/cron.ts`.
+
+**What it provides**
+- `CronError` with `name = "CronError"` and explanatory messages.
+- `parse` returning exactly the five expanded, sorted, deduplicated arrays; extra matching state kept in a `WeakMap` so `Schedule` stays a clean data object.
+- Full field syntax: `*`, values, names, ranges, `/n` steps, `a/n` shorthand, `0`/`7` Sunday normalization, macros.
+- Classic day-of-month/day-of-week OR rule with `*`-prefix unrestricted detection.
+- Never-fire validation (`30 2 *`, `31 4,6,9,11 *`, …).
+- `nextRuns` with strict-after whole-minute semantics, UTC/Gregorian leap rules, field-skipping rather than minute scanning, `RangeError` for bad `count`/`from`, and no mutation of `from`.
+- `matches` ignoring seconds/milliseconds.
+- Guards for unrepresentable date ranges and invalid cursors.
+
+**Verification**
+- `tsc -p tsconfig.json` → exit 0, no diagnostics.
+- Temporary Node test script (removed afterward) covering parsing, all spec-listed invalid forms, macros, names/steps, DOM/DOW OR+AND examples, strict-after boundaries, `matches`, `RangeError` cases, `from` immutability, year `0-99` handling, leap-day sequencing across 2100, and Date-range overflow.
+- Performance: 200 runs of `0 0 29 2 *` in ~0.5 ms; 1000 runs of `* * * * *` in ~0.5 ms.
+- README-style import smoke test succeeded.

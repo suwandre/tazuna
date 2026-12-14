@@ -1,0 +1,31 @@
+The URL shortener is built to SPEC.md, using only Node's standard library. All 37 tests pass (`npm test`) and passed on five repeat runs. Nothing is committed yet.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now?, baseUrl? })` and holds the routing and the command line. Importing it starts nothing; `node server.mjs --port 8080 --data ./data [--base-url …]` serves on all interfaces and shuts down cleanly on SIGINT/SIGTERM.
+- `lib/store.mjs`: storage. Links are kept in memory and every change is written to `dataDir/links.jsonl` and flushed to disk before the response goes out. Changes that arrive together are saved in one write. The file is rewritten safely when it grows large or after a failed write. A half-written last line from a crash is ignored on startup.
+- `lib/validate.mjs`: checks for the URL, alias and expiry date.
+- `lib/rate-limit.mjs`: the 10-links-per-60-seconds limit per client IP.
+- `lib/pages.mjs`: the HTML pages, with every user value escaped.
+
+**How it behaves in edge cases**
+- **Parallel requests:** a burst of 25 creations from one client produces exactly 10 links and 15 refusals (429). A request is only refused when the client really has 10 successful creations; if its other requests are still in progress, it waits for them to finish first.
+- **Write failures:** if saving fails (say, the disk is full), the request gets a 500 and the change is undone in memory. The next write rewrites the whole file, so a failed write leaves no damaged lines behind. A failed create still uses up its code, so that code is never handed out again.
+- **Corrupt data file:** a damaged record in the middle of the file stops the server from starting, rather than it quietly dropping data.
+- **Delete tokens:** stored only as SHA-256 hashes and compared in constant time.
+- **Redirects:** in `Location`, control characters are percent-encoded as well as non-ASCII ones, so a stored URL can't inject headers.
+
+**Review**
+A separate reviewer checked the code against the spec clause by clause and found five real problems, all now fixed and covered by tests:
+- API 404s for paths with broken percent-encoding came back as HTML instead of JSON.
+- The rate limiter counted creations still in progress as successes, so it could refuse a client with fewer than 10 links.
+- One kind of failure while rewriting the data file could leave the server unable to save anything until restarted.
+- Expiry times with sub-millisecond fractions were wrong at the exact boundaries.
+- A link could be visible very briefly before its creation was saved.
+
+**Decisions where the spec is open**
+- **`HEAD` requests** get a 405 with `Allow: GET`, because the spec lists the allowed methods exactly.
+- **Spaces in `Location`:** a space in a stored URL is left as-is, since the spec only asks for non-ASCII characters to be encoded.
+- **Expiry fractions** finer than a millisecond are rounded up, so `…:00.0005Z` is stored as `…:00.001Z`.
+- **Odd `Authorization` headers:** a `Bearer` header with extra words after the token counts as a wrong token (403), not a missing one (401).
+- **URL length** is counted in JavaScript string length (UTF-16 units). A URL made mostly of emoji is rejected before it reaches 2048 visible characters.
+- **Client IP** is the connection's own address. `X-Forwarded-For` is ignored, so behind a reverse proxy every client would share one rate limit.

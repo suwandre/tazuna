@@ -1,0 +1,262 @@
+diff --git a/analyze.py b/analyze.py
+new file mode 100644
+index 0000000..8a19cbc
+--- /dev/null
++++ b/analyze.py
+@@ -0,0 +1,166 @@
++import csv, json, os, datetime as dt
++
++BASE = os.path.dirname(os.path.abspath(__file__))
++MISSING = -9999
++
++def parse_offset(s):
++    sign = 1 if s[0] == '+' else -1
++    h, m = s[1:].split(':')
++    return sign * dt.timedelta(hours=int(h), minutes=int(m))
++
++stations = []
++with open(os.path.join(BASE, 'data/stations.csv')) as f:
++    for r in csv.DictReader(f):
++        stations.append(dict(id=r['station_id'], offset=parse_offset(r['utc_offset']), file=r['file']))
++
++dup_total = 0
++results = {}
++
++for st in stations:
++    path = os.path.join(BASE, 'data/obs', st['file'])
++    rows = []  # (epoch_seconds, temp_raw, precip)
++    if path.endswith('.csv'):
++        with open(path) as f:
++            for r in csv.DictReader(f):
++                t = dt.datetime.strptime(r['time_utc'], '%Y-%m-%dT%H:%MZ').replace(tzinfo=dt.timezone.utc)
++                ep = int(t.timestamp())
++                temp = float(r['temp'])
++                pr = float(r['precip_mm'])
++                pr = None if pr == MISSING else pr
++                rows.append((ep, temp, pr, r['time_utc']))
++    else:
++        with open(path) as f:
++            for line in f:
++                line = line.strip()
++                if not line:
++                    continue
++                o = json.loads(line)
++                pr = o['prcp']
++                pr = None if pr == MISSING else pr / 10.0
++                rows.append((o['ts'], float(o['temp']), pr, None))
++
++    # dedupe: first occurrence of each timestamp counts
++    seen = set()
++    uniq = []
++    for r in rows:
++        if r[0] in seen:
++            dup_total += 1
++            continue
++        seen.add(r[0])
++        uniq.append(r)
++
++    offset = st['offset']
++    days = {}  # local date -> list of temps, precip
++    temps_valid = {}  # local date -> count
++    missing = 0
++    for ep, temp, pr, raw in uniq:
++        local = dt.datetime.fromtimestamp(ep, tz=dt.timezone.utc) + offset
++        if local.year != 2025:
++            continue
++        d = local.date()
++        day = days.setdefault(d, {'temps': [], 'precip': []})
++        # ST03 Fahrenheit before 2025-04-15T09:00Z
++        if st['id'] == 'ST03' and ep < int(dt.datetime(2025, 4, 15, 9, 0, tzinfo=dt.timezone.utc).timestamp()):
++            if temp != MISSING:
++                temp = (temp - 32) * 5 / 9
++        if temp == MISSING:
++            missing += 1
++        else:
++            day['temps'].append(temp)
++        if pr is not None:
++            day['precip'].append(pr)
++
++    total_hours = sum(len(v['temps']) + 0 for v in days.values())
++    # missing = 8760 - valid temps
++    valid_total = sum(len(v['temps']) for v in days.values())
++    missing = 8760 - valid_total
++
++    daily = {}
++    for d in sorted(days):
++        v = days[d]
++        t = v['temps']
++        rec = {'complete': len(t) >= 18,
++               'precip': sum(v['precip'])}
++        if rec['complete']:
++            rec['mean'] = sum(t) / len(t)
++            rec['max'] = max(t)
++            rec['min'] = min(t)
++        daily[d] = rec
++
++    complete = [d for d in daily if daily[d]['complete']]
++    annual_mean = sum(daily[d]['mean'] for d in complete) / len(complete)
++    drange = sum(daily[d]['max'] - daily[d]['min'] for d in complete) / len(complete)
++    frost = sum(1 for d in complete if daily[d]['min'] < 0.0)
++
++    months = {}
++    for d in complete:
++        months.setdefault(d.strftime('%Y-%m'), []).append(daily[d]['mean'])
++    warmest = max(sorted(months), key=lambda m: sum(months[m]) / len(months[m]))
++
++    # heatwaves: runs over calendar days (all days in year must be considered; missing days break)
++    all_days = [dt.date(2025, 1, 1) + dt.timedelta(days=i) for i in range(365)]
++    runs = []
++    cur = None
++    for d in all_days:
++        hot = d in daily and daily[d]['complete'] and daily[d]['max'] >= 30.0
++        if hot:
++            if cur is None:
++                cur = [d]
++            else:
++                cur.append(d)
++        else:
++            if cur is not None:
++                runs.append(cur)
++                cur = None
++    if cur is not None:
++        runs.append(cur)
++    waves = [r for r in runs if len(r) >= 3]
++
++    results[st['id']] = {
++        'complete_days': len(complete),
++        'annual_mean_c': round(annual_mean, 2),
++        'mean_diurnal_range_c': round(drange, 2),
++        'frost_days': frost,
++        'warmest_month': warmest,
++        'heatwaves': len(waves),
++        'annual_precip_mm': round(sum(v['precip'] for v in daily.values()), 1),
++        'missing_hours': missing,
++        '_waves': waves,
++        '_daily': daily,
++    }
++
++# global aggregates
++longest = None
++for sid, r in results.items():
++    for w in r['_waves']:
++        key = (-len(w), w[0], sid)
++        if longest is None or key < longest[0]:
++            longest = (key, {'station': sid, 'start': w[0].isoformat(), 'days': len(w)})
++
++coldest = None
++wettest = None
++for sid, r in results.items():
++    for d, rec in r['_daily'].items():
++        if rec['complete']:
++            if coldest is None or (rec['min'], sid) < (coldest[1], coldest[0]):
++                coldest = (sid, rec['min'], d)
++        if wettest is None or (rec['precip'], sid) > (wettest[1], wettest[0]):
++            wettest = (sid, rec['precip'], d)
++
++out = {
++    'complete_days': {s: results[s]['complete_days'] for s in results},
++    'annual_mean_c': {s: results[s]['annual_mean_c'] for s in results},
++    'mean_diurnal_range_c': {s: results[s]['mean_diurnal_range_c'] for s in results},
++    'frost_days': {s: results[s]['frost_days'] for s in results},
++    'warmest_month': {s: results[s]['warmest_month'] for s in results},
++    'heatwaves': {s: results[s]['heatwaves'] for s in results},
++    'longest_heatwave': longest[1],
++    'coldest_night': {'station': coldest[0], 'date': coldest[2].isoformat(), 'min_c': round(coldest[1], 2)},
++    'annual_precip_mm': {s: results[s]['annual_precip_mm'] for s in results},
++    'wettest_day': {'station': wettest[0], 'date': wettest[2].isoformat(), 'precip_mm': round(wettest[1], 1)},
++    'missing_hours': {s: results[s]['missing_hours'] for s in results},
++    'duplicate_rows_dropped': dup_total,
++}
++with open(os.path.join(BASE, 'answers.json'), 'w') as f:
++    json.dump(out, f, indent=2)
++print(json.dumps(out, indent=2))
+\ No newline at end of file
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..07bb12e
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,82 @@
++{
++  "complete_days": {
++    "ST01": 358,
++    "ST02": 359,
++    "ST03": 355,
++    "ST04": 358,
++    "ST05": 360,
++    "ST06": 359
++  },
++  "annual_mean_c": {
++    "ST01": 10.29,
++    "ST02": 14.1,
++    "ST03": 4.42,
++    "ST04": 22.44,
++    "ST05": -0.02,
++    "ST06": 17.16
++  },
++  "mean_diurnal_range_c": {
++    "ST01": 7.54,
++    "ST02": 11.71,
++    "ST03": 9.33,
++    "ST04": 6.77,
++    "ST05": 7.44,
++    "ST06": 10.11
++  },
++  "frost_days": {
++    "ST01": 95,
++    "ST02": 69,
++    "ST03": 183,
++    "ST04": 0,
++    "ST05": 246,
++    "ST06": 3
++  },
++  "warmest_month": {
++    "ST01": "2025-07",
++    "ST02": "2025-07",
++    "ST03": "2025-07",
++    "ST04": "2025-08",
++    "ST05": "2025-08",
++    "ST06": "2025-01"
++  },
++  "heatwaves": {
++    "ST01": 0,
++    "ST02": 4,
++    "ST03": 1,
++    "ST04": 8,
++    "ST05": 0,
++    "ST06": 3
++  },
++  "longest_heatwave": {
++    "station": "ST04",
++    "start": "2025-08-14",
++    "days": 15
++  },
++  "coldest_night": {
++    "station": "ST03",
++    "date": "2025-01-20",
++    "min_c": -21.83
++  },
++  "annual_precip_mm": {
++    "ST01": 484.7,
++    "ST02": 145.7,
++    "ST03": 275.5,
++    "ST04": 540.2,
++    "ST05": 508.4,
++    "ST06": 308.7
++  },
++  "wettest_day": {
++    "station": "ST04",
++    "date": "2025-10-06",
++    "precip_mm": 83.5
++  },
++  "missing_hours": {
++    "ST01": 208,
++    "ST02": 164,
++    "ST03": 215,
++    "ST04": 204,
++    "ST05": 189,
++    "ST06": 154
++  },
++  "duplicate_rows_dropped": 235
++}
+\ No newline at end of file

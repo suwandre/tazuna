@@ -1,0 +1,19 @@
+`return` now works in any template, anywhere in it, and stops execution right where it's called. The old partial-only rewrite that wrapped the whole template is gone. The tests touching this pass except `TestVimeoShortcode`, which fails the same way on the base commit because it needs network access. I couldn't run `./check.sh`: staticcheck can't be downloaded offline, so I ran gofmt, `go vet` and the tests by hand. Nothing is committed.
+
+**How it works**
+- **Template function:** `return` is now an alias for a new `templates.Return(args ...any)`. It used to live in the partials namespace. It returns a `*ReturnError{Value}` sentinel, roughly as you sketched.
+- **Fork changes:** the edits to the Go template fork are small and all but one line are in `hugo_template.go`:
+  - `evalCall` panics with the sentinel when a function returns it.
+  - `executeWithState` catches it and passes `Value` back through `Executer.ExecuteWithContext`, which now returns `(any, error)`.
+  - `try` passes it through instead of catching it.
+  - `walkTemplate` is overridden the same way as `evalCall` (the original is renamed `walkTemplateOld` in `exec.go`, and I added that rename to `scripts/fork_go_templates/main.go`). This means a `return` inside a template called with `template` or `block` ends only that template. For example, `{{ return }}` in `define "main"` skips the rest of main, but the rest of baseof still renders.
+- **Partials:** `ExecuteWithContextAndKey` now returns the value. A partial that contains any `return` with a value returns that value, or `nil` if execution ends without reaching one. A partial with only a bare `{{ return }}` returns its rendered output up to that point. The `contextWrapper`/`.Arg` wrapper is gone.
+- **What's left of the AST work:** detecting partials that return a value, and rewriting `{{ return a b | c }}` to `{{ return (a b | c) }}`. The rewrite keeps the existing `{{ return add . 42 }}` style working.
+
+**Behaviour changes**
+- **Different error in `TestPartialReturnPanicIssue13600`:** `{{ return (delimit . ", ") | string }}` now reports the real error from `delimit` instead of the old odd "wrong number of args for string". I updated the test.
+- **`return` inside `if`/`range` now really returns.** Before, the first `return` was moved to the end of the partial and always ran.
+
+**Tests and docs**
+- Added `TestReturnEarly` and `TestReturnTooManyArgs` in `tpl/templates/templates_integration_test.go`. They cover early return in baseof/`block`, page templates, shortcodes, `range`/`if`, falsy values, pipelines, nested `template` calls, `try` and `partialCached`.
+- Rewrote `docs/content/en/functions/go-template/return.md`, which documented the old limits.

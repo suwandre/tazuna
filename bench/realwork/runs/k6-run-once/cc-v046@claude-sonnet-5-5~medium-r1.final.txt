@@ -1,0 +1,13 @@
+`--once` is added and works for `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload`. I haven't run it end to end against a real script. The new unit tests pass. The only failing test in `internal/cmd` is `TestStdLogOutputIsSet`, and it fails the same way without my changes (stashed and re-ran). The failure looks network-related, not caused by the flag.
+
+- **Flag:** `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`, so every command that uses those option flags gets it.
+- **When it applies:** `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go` applies it after the config layers are consolidated and before shortcuts are derived, as the issue asks. `k6 archive` and the cloud commands therefore see the transformed scenario.
+- **Conflicts:** `applyOnce` in `test_load.go` rejects `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage`. The error reads `--once cannot be combined with --iterations`.
+- **Scenario transform:** `executor.ApplyOnce` in `lib/executor/execution_config_shortcuts.go` does the transform.
+  - With no scenarios, it creates the default scenario as shared-iterations with 1 VU and 1 iteration.
+  - With one scenario, it keeps the name, `exec`, `env`, `tags` and scenario `options`, and swaps the executor for shared-iterations with 1/1. Everything else is dropped, including `startTime` and `gracefulStop`.
+  - With more than one scenario, it returns `--once can run a single scenario only`.
+  - It also clears the `vus`, `iterations`, `duration` and `stages` options.
+- **Tests:** `lib/executor/once_test.go` covers the three scenario cases. `TestApplyOnceFlagConflicts` in `internal/cmd/test_load_test.go` covers the flag conflicts.
+
+I haven't committed anything. `--once` is still only a plain bool flag, with no `--once=false` special handling beyond that.

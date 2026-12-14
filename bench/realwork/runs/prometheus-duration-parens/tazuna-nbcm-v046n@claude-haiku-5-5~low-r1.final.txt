@@ -1,0 +1,27 @@
+Parentheses around a plain duration literal now survive `Expr.String()` round-trips in offset and range positions. `go test ./promql/...` and `./rules/...` pass.
+
+**Root cause:** the parser stored a bare `*NumberLiteral` as a plain `OriginalOffset`/`Range` value and discarded the node, so the printer had nothing to print the parens from. The fix:
+
+- **`ast.go`**: `NumberLiteral` gets a `Wrapped` flag, mirroring `DurationExpr`.
+- **`generated_parser.y` / `.go`**: the parenthesised rules set `Wrapped` on literals as well as duration expressions.
+- **`parse.go`**: a new `durationExprOf` helper stores a wrapped literal as an identity unary `ADD` `*DurationExpr` around it. Unwrapped literals keep the existing fast path. Offset and range sites use the helper.
+- **`printer.go`**: `NumberLiteral.String()` writes `(5)` or, for negatives, `-(5)`, keeping the sign outside as `DurationExpr` does.
+
+**Results:**
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo offset (5m)` and `foo[(5s)]` round-trip.
+- `foo offset +(5)` → `foo offset (5)`. The `+` is dropped, as it already is for `+(5m + 1m)`. I kept that consistent rather than special-casing it.
+
+**Things to review:**
+- **AST shape change:** `foo offset (5)` now yields `OriginalOffsetExpr` with `OriginalOffset` 0 until the duration visitor runs, the same as `offset (5m + 1m)` today. I updated the two existing parse-table entries (`+(5)`, `-(5)`) to match. Anyone reading the raw parser output for these inputs will see this change.
+- **Generated parser:** the pinned `goyacc` v0.6.0 isn't installed here, and the local binary produces different tables. I hand-edited the action code in `generated_parser.y.go` to mirror the `.y` file. The grammar rules and tables are unchanged, so this should match a regeneration, but it's worth running `make parser` in CI or locally to confirm.
+
+**Tests:**
+- `printer_test.go`: the issue's full table, both lost-paren and already-working cases.
+- `parse_test.go`: the two updated expectations.
+- `durations_test.go`: a new table test checking that the visitor evaluates wrapped offsets and ranges to the right values, including negatives.
+
+Also, `go vet ./promql/...` already fails on pre-existing `Seek` signature warnings in `histogram_stats_iterator.go` and `value.go`. I didn't touch those.
+
+Nothing is committed. Per AGENTS.md, the commit should be signed off with `-s`, and the PR needs a `release-notes` block (likely `[BUGFIX]`). Say the word and I'll commit and draft the PR.

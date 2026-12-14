@@ -1,0 +1,23 @@
+Implemented `--once`.
+
+**Behavior**
+- Added `--once` to the shared execution flag set, so it is available on `k6 run`, `k6 archive`, `k6 cloud run`, and `k6 cloud run --local-execution`.
+- Transformation happens in `getConsolidatedConfig` after all config layers merge:
+  - No scenarios → one `shared-iterations` scenario named `default`.
+  - One scenario → that scenario's name, `exec`, `env`, `tags`, and `options` are preserved; executor is replaced with `shared-iterations`, `vus: 1`, `iterations: 1`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - Combined with `--iterations`, `--vus`, `--duration`, or `--stage` → explicit error.
+- Top-level `vus`, `iterations`, `duration`, and `stages` are discarded, including script-provided values.
+- `setup()`/`teardown()` are untouched, and archives/cloud uploads receive the transformed scenario config.
+
+**Files**
+- `internal/cmd/options.go`
+- `internal/cmd/config.go`
+- `internal/cmd/cloud_run.go`
+- Tests: `config_consolidation_test.go`, `config_test.go`, `archive_test.go`, `internal/cmd/tests/cmd_run_test.go`
+
+**Verification**
+- `go test ./internal/cmd/ -count=1` — pass
+- `go test ./internal/cmd/tests/ -count=1` — pass
+- `go vet ./internal/cmd/...` — pass
+- `golangci-lint run ./internal/cmd/...` — 0 issues

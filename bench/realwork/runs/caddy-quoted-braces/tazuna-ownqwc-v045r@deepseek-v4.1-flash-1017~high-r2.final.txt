@@ -1,0 +1,12 @@
+Implemented quoted-brace handling in Caddyfile parsing.
+
+**Changes**
+- Updated `Dispenser` (`NextArg`, `NextBlock`, `ArgErr`) so quoted `{`/`}` tokens are treated as regular arguments, not block delimiters.
+- Updated parser logic for server blocks, directives, snippets/named routes, imports, and brace assertions to check `Token.Quoted()`.
+- Added regression tests covering quoted braces in directive arguments and block nesting, including the issue’s `respond "{"` case.
+
+**Verification**
+- `go test ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...`
+- `go build ./caddyconfig/... ./modules/caddyhttp/...`
+
+Both pass.

@@ -1,0 +1,26 @@
+The design holds up. Done — here's the summary.
+
+## What I built
+
+**`booking/store.go`** — state and persistence
+- All state (rooms, bookings, both id counters) in one `state.json` under `dataDir` (created with `MkdirAll`), written atomically via temp file + `fsync` + rename, with in-memory rollback if a write fails.
+- A single mutex guards every read and mutation, so the room lookup, capacity check, overlap check, id assignment and save for a booking all happen atomically — two concurrent requests can never book the same slot.
+- Loading is defensive: counters are bumped past any existing id and never start below 1, and booking times are re-parsed so the file format (public `start`/`end` strings) is the same on disk as on the wire.
+
+**`booking/validation.go`** — rules
+- Room name trimmed, 1–60 characters (by rune, so multibyte names aren't rejected early), capacity 1–500; names compared trimmed and `EqualFold`.
+- Booking checks in spec order (404 room → 400 body → 422 capacity → 409 overlap), quarter-hour check on UTC minutes/seconds, `end > start`, max 8 h (exactly 8 h allowed), guests ≥ 1.
+- Strict `YYYY-MM-DD` parsing (rejects `2026-3-2`, `2026-02-30`, timestamps), half-open overlap, 24 h day for `?date=`, and availability as window 08:00–18:00 minus clipped/merged bookings in time order.
+
+**`booking/handler.go`** — API
+- All seven endpoints; every response, success or error, is `application/json` (errors use `{"error": "..."}`); unknown paths 404, known paths with a wrong method 405 even when the path id is junk; non-numeric ids are 404.
+- Strings/ints are decoded into pointers so a missing `name`, `capacity`, `title` or `guests` is a 400 rather than silently zero.
+
+**`cmd/rooms/main.go`** — serves on `:8080` from `./data`.
+
+## Verification
+`go vet` and `go test -race ./...` pass. Tests cover each endpoint and every named rule and error case (including rule ordering, offsets normalizing to UTC, touching intervals, midnight-spanning bookings, id non-reuse, persistence across `NewHandler` and 40-way concurrent booking of the same slot yielding exactly one 201). I also ran the binary end-to-end, restarted it on the same folder, and confirmed rooms, bookings and both counters resume.
+
+Two bugs the tests caught and I fixed: `export()` was zeroing the parsed times that availability relied on, and an out-of-window booking wasn't being clipped correctly before merging.
+
+Nothing is committed — say the word if you'd like a commit or PR.

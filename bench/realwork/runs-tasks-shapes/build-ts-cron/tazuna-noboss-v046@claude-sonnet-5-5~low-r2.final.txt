@@ -1,0 +1,21 @@
+I implemented the cron library in `src/cron.ts`, with tests in `test/cron.test.ts`. The four tests pass under `node --test test/`.
+
+It exports `CronError`, `parse`, `nextRuns` and `matches` as the spec describes. I wrote the tests from the spec's own examples, so they check my reading of it. They cover:
+- the field syntax and macros;
+- the invalid-expression list;
+- the day-of-month/day-of-week rules;
+- the `nextRuns` boundary cases;
+- the 2100 non-leap year;
+- the `RangeError` cases.
+
+The test for 200 runs of `0 0 29 2 *` checks that they finish in under a second.
+
+**Extra properties:** `Schedule` carries two extra booleans, `dayOfMonthAny` and `dayOfWeekAny`. They record whether each day field starts with `*`, which decides between the "either" and "both" day rules.
+
+**Whitespace:** only spaces and tabs count as whitespace. An expression containing a newline is rejected as an invalid field.
+
+**Ambiguous case:** the spec doesn't say what `7/2` means in the day-of-week field. I read it as just Sunday (`[0]`).
+
+**Invalid dates:** `matches` throws a `RangeError` for an invalid `Date`. The spec doesn't say what it should do there.
+
+**Date limit:** `nextRuns` throws a `RangeError` if it would run past roughly year 275000, near the limit of `Date`.

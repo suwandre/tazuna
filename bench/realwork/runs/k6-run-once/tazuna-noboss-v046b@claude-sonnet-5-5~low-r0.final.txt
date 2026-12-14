@@ -1,0 +1,12 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. The new unit tests and the existing option/config tests in `internal/cmd` pass. I haven't run the full `internal/cmd` suite, an end-to-end script run, or a cloud run.
+
+- **Flag:** `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`. `run`, `archive`, `cloud run` (including `--local-execution`) and `cloud upload` all share that flag set, so they all get it.
+- **Where it applies:** the transform runs right after config consolidation in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`). The logic itself is in the new `internal/cmd/once.go`.
+- **No scenarios:** the config becomes 1 VU and 1 iteration, with any duration or stages cleared.
+- **One scenario:** it is replaced by a `shared-iterations` scenario with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and `options`, and drops the executor-specific fields (`startTime` and `gracefulStop` go back to defaults). The top-level `vus`, `iterations`, `duration` and `stages` are cleared.
+- **Several scenarios:** it fails with `--once can run a single scenario only`.
+- **Combined with shortcut flags:** it fails with `--once cannot be combined with --<flag>` if you also pass `--vus`, `--iterations`, `--duration` or `--stage`. Both errors use the invalid-config exit code.
+
+The unit tests in `internal/cmd/once_test.go` cover the three scenario cases and the flag-conflict error. They test the transform and the validation directly rather than a full `k6 run`.
+
+`--once` only checks for conflicts with the CLI flags. If `K6_ITERATIONS` or a similar env var is set, `--once` silently overrides it instead of raising an error.

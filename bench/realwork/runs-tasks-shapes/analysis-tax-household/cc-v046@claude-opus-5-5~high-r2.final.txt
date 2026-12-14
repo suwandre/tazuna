@@ -1,0 +1,47 @@
+I've filled in `answers.json` with your 2025 return. You should get a **refund of 2,526.80 T**: income tax after credits is 17,789.75 T, and you've already paid 20,316.55 T. I checked the main totals again by hand after the script ran, and they match.
+
+| Figure | Talens |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital losses carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** (refund) |
+
+**Decisions that affect the result:**
+- **Employment:** I used Westbrook's corrected statement and left out the original. Joel's 2024 Kettle Lane statement doesn't count. Ada's pension contributions came to 10,799.10, so only the 10,000 cap was deducted.
+- **Children's ages:**
+  - Lina turned 18 in November, so she gets no child credit and her summer camp isn't childcare.
+  - Max turned 13 in June, so his after-school club isn't childcare. He still counts for the child credit (3 children).
+  - Pia's childcare (4,814.50) was capped at 4,000.
+- **Interest:** Pia's savings account interest is included, since the rules cover every household member. The two Lumen corrections reduce the total. The 2024 Harbour certificate is left out.
+- **Dividends** are counted by payment date, so 8 Northgate dividends declared in December 2025 but paid in January 2026 are excluded.
+- **Shares:**
+  - Cancelled trades are ignored, and sales belong to the year of their trade date, not their settlement date.
+  - Fernhill doesn't say which purchase each sale came from, so I matched shares first in, first out per account and stock, going back through all earlier years.
+  - Of the 13,300.22 loss carried in from 2024, you can use only half of this year's net gain: 10,887.825.
+- **Rental:**
+  - Rent counts by the date it was received. January 2025's rent (paid 30 Dec 2024) is excluded and January 2026's (paid 29 Dec 2025) is included, for 25,700 in total.
+  - Deposits, the improvements (kitchen, solar panels, Unit B bathroom), mortgage principal and Unit B's costs are not deducted.
+  - Whole-building costs and depreciation are taken at 96/175 (Unit A's share of the floor area). The insurance refund reduces the insurance cost.
+- **Donations:**
+  - Several donations don't count:
+    - gifts to organisations not on the charity register (Allotment Club, Juniors Football, Old Mill, Street Party Fund)
+    - Greenway gifts made before it was registered
+    - Lantern gifts made after its registration ended
+  - Riverbank Food Share and North Shore Lifeboats were each capped at 1,500.
+- **Work expenses:** Ada's 1,224.47 is above the 600 threshold, leaving 624.47 deductible. Joel's 289.09 is below it, so nothing.
+- **Refunds and tax paid:**
+  - Refunded receipts are netted against the original receipt, which reduces some donations, Pia's and Ole's childcare and Joel's work expenses.
+  - Tax paid includes the four 2025 instalments (2,600) and tax withheld on Tarrowmere Exchange (domestic) dividends. It excludes the 2024 balance payment, the late-payment interest and the 2023 refund.
+
+The calculation script is in a temporary folder outside the project, so nothing else in the repo was changed.

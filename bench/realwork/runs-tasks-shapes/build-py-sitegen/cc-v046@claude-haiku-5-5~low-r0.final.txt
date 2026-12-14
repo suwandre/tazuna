@@ -1,0 +1,24 @@
+The generator is built in `sitegen/` and builds `example/` with exit 0. The 23 tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests`). Nothing is committed.
+
+**Layout**
+- `sitegen/cli.py`: the `build SRC OUT` command.
+- `sitegen/source.py`: reads and checks `site.json`, templates, posts and static files.
+- `sitegen/md.py`: the Markdown subset, blocks and inline markup.
+- `sitegen/build.py`: pages, tag pages, the Atom feed, and writing `OUT`.
+
+**Checked against the spec**
+- All problems are reported in one run, one `error: PATH: MESSAGE` line each, exit 1. `OUT` is untouched on error.
+- Duplicate slugs name the earliest file that holds the slug.
+- Output is cleared before writing, and `static/` is copied byte for byte, including subfolders.
+- Posts sort newest first, then slug A to Z. Drafts are excluded from pages, lists, tag pages and the feed.
+- The feed holds the 10 newest published posts. Its `updated` is `1970-01-01T00:00:00Z` when there are no posts.
+- Feed summaries are the first paragraph's text with markup removed.
+
+**Choices the spec doesn't settle**
+- Error wording beyond the spec's examples is mine.
+- A missing `content/`, `templates/` file or `site.json` is an error. `static/` is optional.
+- I added one error the spec doesn't list: `OUT` may not be `SRC` or contain it. Without this, `build X X` would delete the site.
+- Within a paragraph, an `*` that is the first of a `**` may open an emphasis, following the spec's literal rule. So `** a**` renders as `<em>* a</em>*`.
+
+**Not verified**
+- Output matches the spec by reading and by the tests. I haven't checked it against any external consumer.

@@ -1,0 +1,146 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..1592f5e 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -192,6 +192,10 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		return desc, err
+ 	}
+ 
++	if opath == "" && desc.URL == "" {
++		opath = slugPath(p)
++	}
++
+ 	if opath != "" {
+ 		opath, _ = url.QueryUnescape(opath)
+ 		opath = path.Clean(opath)
+@@ -207,3 +211,49 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// slugPath returns the section path with directory names replaced by
++// section slugs (and the page's own slug for pages), or "" if no slug applies.
++func slugPath(p *pageState) string {
++	var cur page.Page = p
++	isPage := p.Kind() == kinds.KindPage
++	if isPage {
++		cur = p.CurrentSection()
++	}
++	chain := cur.Ancestors().Reverse()
++	chain = append(chain, cur)
++	var chainPages page.Pages
++	for _, c := range chain {
++		if !c.IsHome() {
++			chainPages = append(chainPages, c)
++		}
++	}
++	segs := strings.FieldsFunc(cur.SectionsPath(), func(r rune) bool { return r == '/' })
++	if p.Kind() == kinds.KindTerm || p.Kind() == kinds.KindTaxonomy {
++		segs = strings.FieldsFunc(p.PathInfo().Base(), func(r rune) bool { return r == '/' })
++	}
++	if len(segs) != len(chainPages) {
++		return ""
++	}
++	if isPage && p.PathInfo().ContainerDir() != "/"+strings.Join(segs, "/") && len(segs) > 0 {
++		return ""
++	}
++	var found bool
++	for i, c := range chainPages {
++		if slug := c.Slug(); slug != "" {
++			segs[i] = slug
++			found = true
++		}
++	}
++	if !found {
++		return ""
++	}
++	if isPage {
++		name := p.PathInfo().BaseNameNoIdentifier()
++		if p.Slug() != "" {
++			name = p.Slug()
++		}
++		segs = append(segs, name)
++	}
++	return strings.Join(segs, "/")
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..5959598
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,75 @@
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss","sitemap"]
++defaultContentLanguage = "en"
++defaultContentLanguageInSubdir = false
++[languages.en]
++[languages.es]
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: Frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Frobear
++slug: como-frobear
++---
++-- content/help/other.es.md --
++---
++title: Otro
++---
++-- layouts/all.html --
++{{ .Title }}|{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/help/index.html", true)
++	b.AssertFileExists("public/help/how-to-frob/index.html", true)
++	b.AssertFileExists("public/es/ayuda/index.html", true)
++	b.AssertFileExists("public/es/ayuda/como-frobear/index.html", true)
++	b.AssertFileExists("public/es/ayuda/other/index.html", true)
++}
++
++func TestTaxonomyTermSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss","sitemap"]
++[taxonomies]
++tag = "tags"
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: bar
++---
++-- content/p1.md --
++---
++title: P1
++tags: [foo]
++---
++-- layouts/all.html --
++{{ .Title }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/etiquetas/index.html", true)
++	b.AssertFileExists("public/etiquetas/bar/index.html", true)
++}

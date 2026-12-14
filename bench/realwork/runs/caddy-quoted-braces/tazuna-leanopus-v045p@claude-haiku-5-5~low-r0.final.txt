@@ -1,0 +1,12 @@
+Quoted `{` and `}` are now treated as literal arguments, so the issue's example `:8080 { respond "{" }` parses.
+
+**Root cause:** The lexer already records whether a token was quoted (`wasQuoted`), but the block-delimiter checks compared only the token text. A `"{"` argument was therefore treated as opening a block.
+
+**Changes**
+- `caddyconfig/caddyfile/parse.go`: the `{`/`}` checks in `addresses`, `directive`, `directives`, `doImport`, and the block-capture helper now skip quoted tokens.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr` likewise ignore quoted braces.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestParseAll` cases for `respond "{"`, `respond "}"`, a mix of both with a nested block, and an unclosed block that must still error.
+
+**Verification:** `go test ./caddyconfig/...` passes (both `caddyfile` and `httpcaddyfile`), and `gofmt` and `go vet` are clean on the changed package. I did not run the full `go test -race ./...` suite or `golangci-lint`.
+
+I did not run the new test cases against the unmodified code to confirm they fail before the fix.

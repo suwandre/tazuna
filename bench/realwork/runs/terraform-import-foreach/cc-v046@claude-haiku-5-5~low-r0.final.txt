@@ -1,0 +1,16 @@
+Fixed. Both import blocks are now honored for the `for_each` reproduction: `terraform plan` reports `Plan: 2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by configuration resource address, not by block. Its dedup assumed two blocks for the same resource in one module was an error, which is false for `for_each` resources. The second block hit the dedup branch and was silently dropped, so the first declared block won. That's why the report's ordering swap flipped which instance was imported.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now `[]ImportStatement`, keeping every block for a resource within a module. The parent-over-child rule is unchanged: parents are visited first, so a child's block is skipped only when an ancestor already supplied one for that resource.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the grouped statements.
+- `internal/terraform/node_resource_plan.go`: a related bug I found while tracing this. Each instance's import was given `n.importTargets[0].Config`, so its provider config reference came from the first block regardless of which block produced it. The map value now carries `{id, config}`, so each instance uses its own block's config. This doesn't fix the reported symptom by itself, but it matters once several blocks reach the same node.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksSameForEachResource`, run in both declaration orders. I checked it fails without the production fix (`planned for create; its import block was dropped`) and passes with it.
+
+**Verification:**
+- `go test` passes for `./internal/terraform/` (full package), `./internal/refactoring/`, and `./internal/command/ -run Import`.
+- `go vet` and `gofmt` are clean on the changed packages.
+- I built the binary and ran the reproduction from the report before and after the change.
+
+I didn't commit, and I didn't add a changelog entry. I also didn't test `count` or import blocks in modules beyond the existing suite. The existing parent-over-child override behavior is untouched.

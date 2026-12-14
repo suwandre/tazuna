@@ -1,0 +1,12 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+Changes:
+- Compute slug-adjusted section paths from each page’s branch ancestors.
+- Apply those paths to branch pages and descendant page URLs, preserving intermediate non-section directories.
+- Respect `disablePathToLower`.
+- Added a multilingual integration test covering sections, nested sections, regular pages, taxonomies, and terms.
+
+Validation:
+- `go test ./resources/page` passes.
+- `go test ./hugolib -run TestSectionSlugs` passes.
+- Full `./hugolib` run only fails in network-dependent module/git tests because outbound access is blocked; no feature-related failures.

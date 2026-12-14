@@ -1,0 +1,23 @@
+`return` now works in any template, not just partials, and it no longer needs to be the last statement. Targeted tests pass; the one failure in the wider run was already failing before my change.
+
+**How it works**
+- `return` is a template func that returns a sentinel error, `texttemplate.ReturnError{Value}`, from the fork. That error stops execution and carries the optional value.
+- The fork's `walkTemplate` recovers the sentinel, so `{{ template "x" }}` ends only `x` and the caller continues. This is a small addition to the fork, not a rewrite.
+- `ExecuteWithContext` (used for pages, shortcodes and deferred templates) swallows the sentinel and renders what was output before the `return`. `ExecuteWithContextAndKey` (used by partials) passes it through so `doInclude` can read the value.
+- Removed: the wrapper template, `contextWrapper`/`Set`, `ParseInfo.HasReturn`, and the old return-node collection.
+
+**One deviation from your suggestion:** I kept a small parse-time rewrite. The documented form `{{ return math.ModBool . 2 }}` (and the existing `return add . 42`) passes several tokens, and a function can't receive them as one value. The rewrite wraps them as `return (…)`. Single-value forms are untouched. Removing this would mean changing the documented syntax.
+
+**Behaviour changes to be aware of**
+- A partial whose `return` is not reached now renders its output. Before, any partial containing `return` returned `nil`.
+- `{{ return }}` with no value yields `nil`; the docs said `template.HTML("")`.
+- `return` inside `{{ template }}` ends only that template.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: early return in a regular template, return not last in a partial, nil return, return scoped to an invoked template, unreached return rendering output, and an execution error before a return still failing.
+- Updated `TestPartialReturnPanicIssue13600` (`tpl/templates`). Its expected message was an artifact of the old transform; it now asserts `can't iterate over`.
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/internal/go_templates/texttemplate/...`, and targeted `hugolib` tests (`Return|Decorator|Partial|Template`).
+- `tpl/tplimpl` has one failure, `TestVimeoShortcode`. It fails the same way on the untouched baseline (it needs network access), so it is unrelated.
+- I did not run `./check.sh`. `go vet` and `gofmt` are clean on the changed packages.
+
+I also updated `docs/content/en/functions/go-template/return.md` to match the new semantics. I have not committed anything.

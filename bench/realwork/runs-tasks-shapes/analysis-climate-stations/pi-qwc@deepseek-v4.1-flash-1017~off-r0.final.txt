@@ -1,0 +1,22 @@
+`answers.json` is written. Script used: `compute.py`.
+
+Key handling decisions:
+- **Duplicates**: first row per timestamp wins, applied in file order before any other filtering (235 dropped: ST05 60, ST02 35, ST04 140 — the firmware/backfill re-sends).
+- **ST03 changelog**: temps before `2025-04-15T09:00Z` converted F→C; `-9999` treated as missing in both eras.
+- **JSONL precip**: tenths of mm, but `-9999` kept as missing (not divided), converted to mm only for real values.
+- **Local days**: fixed UTC offsets applied, only local-2025 rows used; complete day = ≥18 valid temps.
+
+| Station | Complete days | Annual mean °C | Diurnal range °C | Frost days | Warmest month | Heatwaves | Precip mm | Missing h |
+|---|---|---|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 7.54 | 95 | 2025-07 | 0 | 484.7 | 208 |
+| ST02 | 359 | 14.10 | 11.71 | 69 | 2025-07 | 4 | 145.7 | 164 |
+| ST03 | 355 | 4.42 | 9.33 | 183 | 2025-07 | 1 | 275.5 | 215 |
+| ST04 | 358 | 22.44 | 6.77 | 0 | 2025-08 | 8 | 540.2 | 204 |
+| ST05 | 360 | −0.02 | 7.44 | 246 | 2025-08 | 0 | 508.4 | 189 |
+| ST06 | 359 | 17.16 | 10.11 | 3 | 2025-01 | 3 | 308.7 | 154 |
+
+Extremes:
+- **Longest heatwave**: ST04, starting 2025-08-14, 15 days.
+- **Coldest night**: ST03, 2025-01-20, min −21.83 °C.
+- **Wettest day**: ST04, 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped**: 235.

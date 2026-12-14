@@ -1,0 +1,23 @@
+`k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive` now accept `--once`. It runs the test with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags`, and browser `options`. The changed packages pass `go test -race`, and `golangci-lint` reports 0 issues.
+
+**Behavior**
+- **No scenarios:** runs `default()` once.
+- **One scenario:** replaces its executor with `shared-iterations` 1/1 and keeps the preserved fields. `startTime` and `gracefulStop` are discarded.
+- **Multiple scenarios:** fails with `--once can run a single scenario only`.
+- **Script, env, or config-file shortcuts** (`vus`, `iterations`, `duration`, `stages`) are silently discarded.
+- **CLI shortcut flags** (`--vus`, `--iterations`, `--duration`, `--stage`) fail with `--once cannot be combined with --<flag>`. The proposal only named `--iterations`; I applied the same rule to the other three because `--once` would silently ignore them.
+- **`archive`** stores the rewritten 1/1 scenario in the archive, so the archive runs once as well.
+
+**Where it lives**
+- `lib/executor/once.go`: `ApplyOnce`, which rewrites the consolidated options before shortcut derivation.
+- `internal/cmd/options.go`: the flag, plus the conflict check.
+- `internal/cmd/test_load.go`: the wiring, applied after config consolidation.
+- `run.go`, `cloud.go`, `archive.go`: register the flag. `cloud upload` does not get it.
+
+**Tests**
+- `lib/executor/once_test.go`: unit tests for each transform case and the multi-scenario error.
+- `internal/cmd/tests/cmd_run_once_test.go`: CLI tests for no-scenario, single-scenario exec and env, the multi-scenario error, each shortcut conflict, and the archive round-trip.
+
+I did not test the live cloud upload path, only the shared config path that `cloud run` uses. The repo has no docs to update for the flag.
+
+The changes are uncommitted on `master`. CLAUDE.md asks for a feature branch, and you didn't ask me to commit, so I left that to you.

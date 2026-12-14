@@ -1,0 +1,12 @@
+`python3 -m sitegen build SRC OUT` now works, with only the standard library. I ran it on `example/` and it exits 0 with the expected files: the home page, two post pages, tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft post `ideas` gets no page and is left out of the home page and feed. The five tests in `tests/test_sitegen.py` pass; they cover the example build, error reporting, the "nothing written on error" rule and an unknown placeholder, plus a few inline-Markdown cases.
+
+The code is in `sitegen/`: `build.py` (reading, checking, rendering, writing and the CLI) and `markdown.py` (the Markdown subset).
+
+Where the spec was silent, I chose as follows:
+- **One error per post:** each invalid post gets one `error:` line, naming the first problem found. A duplicate slug is reported on the later file and names the earlier one.
+- **Unknown placeholders:** these are reported as `error: templates/NAME.html: unknown placeholder "key"`, one line per distinct key. All four templates are checked even when no page would use them.
+- **Output folder:** if `OUT` is the same as `SRC` or contains it, the build is refused. Otherwise the clear-and-rewrite step could delete the source.
+- **Usage errors:** a wrong command line exits with status 2 and a usage message.
+- **Emphasis next to emphasis:** I applied `*…*` inside the text of `**…**` as separate pieces, so the HTML stays well formed. `***x***` therefore comes out as `<strong>*x</strong>*`, which follows the spec's "nearest close" rule literally.
+
+I did not test emphasis edge cases beyond the few above, or malformed `site.json` and non-UTF-8 files, beyond reading the code.

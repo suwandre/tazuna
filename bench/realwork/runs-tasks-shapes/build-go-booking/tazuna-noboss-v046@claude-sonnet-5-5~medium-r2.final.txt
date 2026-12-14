@@ -1,0 +1,14 @@
+The booking service from SPEC.md is built, and `go vet` and `go test -race ./...` both pass.
+
+- **Code:** all the logic is in `booking/booking.go`, with `NewHandler(dataDir)` as the entry point. `cmd/rooms/main.go` serves it on `:8080` using `./data`. It uses the standard library only.
+- **Tests:** `booking/booking_test.go` covers room and booking validation, the order in which the booking checks run (404, 400, 422, 409), date filtering, availability and persistence. It also checks that ids are not reused after a delete. A concurrency test sends 30 simultaneous requests for the same slot, and exactly one succeeds.
+- **Persistence:** state is saved to a single `data.json` file under `dataDir`. Each write goes to a temp file that is then renamed over the old one. If a write fails, the in-memory change is rolled back and the request returns 500.
+
+The spec was silent on a few cases, so I chose these:
+- **Ids:** a non-numeric or zero id in a path returns 404.
+- **Quarter hour:** times with fractional seconds are rejected as not on a quarter hour, so `09:00:00.5Z` gives 400.
+- **Request bodies:** a body with trailing content after the JSON is a 400, and bodies over 1 MB are rejected.
+- **Routing:** unknown paths return a JSON 404 and wrong methods return a JSON 405, both with an `Allow` header on the 405. A trailing slash counts as an unknown path.
+- **Check order:** on a booking request the room is looked up before the body is read. For the list and availability endpoints, a missing room returns 404 before a bad `date` returns 400.
+
+One small leftover: the booking-id counter is stored in the data file under a clumsy Go field name, `NextBookByID`, though its JSON key is `next_booking_id`. It works, but I'd rename it before other services read the file.

@@ -1,0 +1,19 @@
+`return` now works anywhere in a template, not just as the last command of a partial, and no changes to the forked `texttemplate` package were needed. The template-transform rewrite is gone.
+
+**How it works**
+- `return` is a template func that returns a `*tplimpl.ReturnError` carrying the value. Go's template engine already turns a func error into an `ExecError`, which unwraps, so `errors.As` finds it.
+- In a partial, `doInclude` catches that error and uses its value as the result. Nested partials each catch their own return, so an inner `return` doesn't leak into the outer partial.
+- In a top-level template (a page or layout), `ExecuteWithContextAndKey` swallows the error and stops rendering there, keeping the output rendered so far.
+- Removed: the `returnNode` rewrite in `templatetransform.go`, `contextWrapper`, and `ParseInfo.HasReturn`.
+
+**Behavior changes to know about**
+- **Breaking:** `{{ return add . 42 }}` no longer works. It must be `{{ return (add . 42) }}`. The old rewrite accepted the unparenthesized form. I updated the one existing test that used it and noted the parentheses in `return.md`.
+- A partial that never reaches a `return` now renders its output. Before, it returned `nil`.
+- A bare `{{ return }}` now yields `nil`. The docs previously said it returned an empty `template.HTML`, which I changed.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: early return inside a loop, nested partials not leaking, bare return, fall-through rendering, and a regular template stopping early.
+- Updated `TestPartialReturnPanicIssue13600` to expect the real `delimit` error now that the panic path is gone.
+- `tpl/partials`, `tpl/templates`, and the `hugolib` return/partial/shortcode/decorator tests pass.
+- Pre-existing failures on the base commit, unrelated to this change: `TestVimeoShortcode`, `TestModulePrivateRepo`, and the `TestGitInfoFromGitModule*` tests.
+- `./check.sh` ran gofmt (clean), but its staticcheck step couldn't install offline, so the lint pass is not verified.

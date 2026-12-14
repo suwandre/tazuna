@@ -1,0 +1,15 @@
+`return` now works as an early exit in any template, not only as the last command of a partial. The `return` tests I ran pass. `TestVimeoShortcode` fails with and without my change. The four git-module tests in `hugolib` fail on network access (CONNECT 403). I did not run `./check.sh`.
+
+**How it works**
+- `return` panics with a sentinel `*texttemplate.ReturnError` carrying the optional value. The fork's `evalCall` (`hugo_template.go`) raises it, and `errRecover` (`exec.go`) hands it back as the execution error. `try` re-panics it, so `try` can't swallow a return.
+- A partial that hits `return` yields that value. If it never reaches one, it yields its rendered output, where before it yielded nil.
+- In a regular template, `return` just stops rendering with no error, e.g. `{{ if … }}{{ return }}{{ end }}`.
+- `partials.Return` is registered as the `return` func.
+- The old machinery is gone: the return-node transformation, the `partialReturnWrapper` template, `contextWrapper`, and `ParseInfo.HasReturn`. Partials no longer rewrite `$` and `.`.
+
+**Compatibility**
+- `{{ return add . 42 }}` used to work because the template was rewritten. A small transform now rewrites it to `return (add . 42)`, so existing partials keep working. It applies when the first argument is a function name.
+
+**Tests**
+- I added `TestReturnEarly`. It covers early return from a partial, return inside `range`, a bare `return`, nested partials, and `return` in a top-level template.
+- I changed the assertion in `TestPartialReturnPanicIssue13600`. The template now fails earlier, on `delimit`, so it expects `error calling delimit` instead of the `string` arity error. It still checks that this doesn't panic.

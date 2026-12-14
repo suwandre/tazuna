@@ -1,0 +1,11 @@
+`slug` now works in front matter for sections, taxonomies and terms. Whatever a section's slug is replaces its directory name in the URL, for the section itself and for every page under it. Your example gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test, `hugolib/page_slug_section_test.go`, covers your example plus a nested section with no slug of its own (`/es/ayuda/sub/`), a page inside it, and a taxonomy and term with slugs (`/es/etiquetas/fu/`). It passes, and so do the `resources/page` tests. In `hugolib`, four tests fail, and all four are module/git tests that couldn't download from GitHub (network blocked, 403): `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. I didn't run `./check.sh`.
+
+How it works:
+- **`resources/page/page_paths.go`:** I added a `Dir` field to `TargetPathDescriptor`. When it's set, it replaces the section directory for list pages and the containing directory for regular pages.
+- **`hugolib/page__paths.go`:** a new `sectionSlugDir` walks up the page's parent sections, using each section's slug or its directory name. It only fills in `Dir` if at least one section in the chain has a slug, so sites without section slugs get the same URLs as before.
+
+A `url` or a `permalinks` pattern still overrides section slugs.
+
+Nothing is committed.

@@ -1,0 +1,19 @@
+I've built Shorty to the spec using only Node's standard library. The 25 tests I wrote with Node's built-in runner (`npm test`) all pass, and I also tried a running server by hand with `curl`. Nothing is committed yet.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing. `node server.mjs --port 8080 --data ./data [--base-url URL]` serves on all interfaces and shuts down cleanly on Ctrl-C or SIGTERM. It also handles routing, the 405 `Allow` headers, the creation checks in the spec's order (429, 415, 413, 400, 409) and the rate limit.
+- `lib/store.mjs`: saves links to `DATA/links.jsonl`, one line per new link, click or delete. Each change is written before its response is sent. On startup the file is replayed and rewritten in compact form (also done while running once it grows large). A half-written last line left by a crash is ignored.
+- `lib/validate.mjs`: checks URLs and aliases, parses expiry times strictly (rejects February 30, a missing time zone and a date with no time), and makes the codes and delete tokens. Codes are 7 random characters and never reuse a past code; tokens are 32 random characters and only a hash of each is stored.
+- `lib/pages.mjs`: the HTML pages. Every value written into a page is escaped.
+- `test/server.test.mjs`, plus an `npm test` script and usage notes in the README.
+
+**What the tests cover:** every row in the spec's tables, the rate limit with a fixed clock (including `Retry-After`), 25 simultaneous creations (exactly 10 succeed), 200 simultaneous clicks (all counted, and still there after a restart), deleted codes never reused across restarts, HTML escaping, non-ASCII characters and line breaks in `Location`, the command line, and that importing starts nothing.
+
+**Behaviour the spec doesn't pin down:**
+- **Reserved words:** `/api`, `/admin`, `/new` and the like give 404 for every method, because they can never be codes. `POST /abc` gives 405 whether or not that link exists.
+- **HEAD:** not supported, so it gets 405. The spec only lists the methods each path supports.
+- **Rate limit:** it is checked again at the moment the link is saved, so requests that arrive at the same time can't get past 10. It uses the connection's IP and ignores `X-Forwarded-For`, which clients can fake. Behind a reverse proxy, every client would therefore share one limit.
+- **Oversized bodies:** the server reads and discards bodies up to 1 MiB so the client gets a clean 413. For anything larger it answers 413 and closes the connection.
+- **Disk sync:** each change is written to the file before the response, so a process crash or restart loses nothing. It isn't flushed to disk on every request, though, so a power failure could lose the last few changes. Adding that is a one-line change, at some cost in speed.
+
+Do you want me to commit this on a new branch and open a PR against `main`?

@@ -1,0 +1,14 @@
+Both `import` blocks are now honored for a `for_each` resource. The plan for your `terraform_data` example should show `2 to import, 0 to add`. I ran the Go tests for the two packages I changed. I didn't run your configuration through a built `terraform` binary.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource (`terraform_data.t`), not by instance. That key was meant to let a parent module's import block override a child module's. It also threw away every later block aimed at another instance of the same resource in the same module. That matches your report: the first block declared won, and the second instance was planned as a create. A resource with a single instance wasn't affected.
+
+**Fix:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of all import blocks. It only skips a block when a different module already claimed that resource, which preserves the parent-overrides-child rule.
+- `internal/terraform/context_plan.go`: the one caller now iterates over the slice instead of the map.
+
+**Tests:**
+- I added `TestContext2Plan_importMultipleBlocksForEachResource`. It has two separate `import` blocks targeting `a["first"]` and `a["second"]`.
+- The new test fails without the fix: the second instance has no import.
+- It passes with the fix, and `go test ./internal/refactoring ./internal/terraform` passes.
+
+I didn't test `count`. The fix doesn't depend on the instance-key type, so it should behave the same.

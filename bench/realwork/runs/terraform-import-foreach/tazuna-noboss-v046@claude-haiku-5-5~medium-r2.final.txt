@@ -1,0 +1,18 @@
+Multiple `import` blocks for different instances of the same resource are now all honored. The plan from the report gives `2 to import, 0 to add`.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `ConfigResource`, meaning the resource without its instance key. Every block after the first for the same resource was silently dropped. The config transformer never saw them, so the instance was planned as a create. This also explains the "first declared wins" ordering in the report.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a flat slice of all import blocks. A child-module block is skipped only when a parent-module block targets the same statically known instance, which keeps the documented parent-overrides-child rule. Same-module duplicates are already rejected in `internal/configs/module.go`.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slice instead of calling `.Values()`.
+- Tests:
+  - `internal/refactoring/import_statement_test.go` with fixture `testdata/import-statements/`. It covers for_each blocks in the root module and a parent block overriding one instance of a child module's for_each resource.
+  - `TestContext2Plan_importMultipleInstancesOfForEachResource` in `internal/terraform/context_plan_import_test.go`, which reproduces the report's plan. I checked that it fails on the original code with `terraform_data`-style `["b"]` unplanned as an import, and passes with the fix.
+
+**Verification:**
+- `go test` passes for `./internal/refactoring/`, `./internal/configs/`, and `./internal/terraform/`. `go vet` and `gofmt` are clean.
+- `./internal/command/` has one failure, `TestInit_providerLockFileReadonly`, which also fails on the untouched base commit (a provider checksum error unrelated to imports).
+
+**Caveats:**
+- If a parent and a child module both use dynamic `to` expressions targeting the same resource, both blocks are now kept, where previously the child was dropped. The fix only dedupes when the target instance is statically known, since dynamic targets can't be compared at this stage.
+- `concreteResource` still takes `importConfig` from `n.importTargets[0]`. That only affects the provider reference used when generating config, so I left it alone; it may be worth a follow-up.

@@ -1,0 +1,9 @@
+Quoted braces no longer count as block delimiters, so `respond "{"` now parses. The `caddyfile` and `httpcaddyfile` package tests pass, including a new one. I didn't run the full `go test -race -short ./...` suite or the linter.
+
+**Cause:** the Caddyfile parser tested token text against `"{"` and `"}"` without checking whether the token had been quoted.
+
+**Fix:** in `caddyconfig/caddyfile/dispenser.go` I added two helpers, `isOpenBrace()` and `isCloseBrace()`, which match only unquoted braces. I swapped them into the brace checks in `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`) and `parse.go` (the server-block, directive-segment and brace-matching code). In `parse.go` I also made the address, snippet-detection and anonymous-block checks ignore quoted braces. Backtick-quoted and heredoc tokens count as quoted too.
+
+**Test:** `TestParseQuotedBraces` in `parse_test.go` covers `"{"`, `"}"`, a backtick `{`, and a quoted `}` inside a nested block.
+
+I didn't add tests for the other places I changed the brace checks, such as snippet detection and address parsing.

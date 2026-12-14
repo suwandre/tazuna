@@ -1,0 +1,16 @@
+Implemented the `sitegen` package in Python using only the standard library.
+
+Files added:
+- `sitegen/__init__.py`
+- `sitegen/__main__.py`
+- `sitegen/cli.py`
+- `sitegen/build.py`
+- `sitegen/markdown.py`
+
+Verified with:
+
+```bash
+python3 -m sitegen build example /tmp/sitegen-example-out
+```
+
+The example builds successfully, producing the home page, post pages, tag pages, Atom feed, and copied static files. I also ran additional checks covering drafts, tag filtering, ordering, Markdown rendering, feed summaries, error handling, duplicate slugs, and output-directory preservation on failure.

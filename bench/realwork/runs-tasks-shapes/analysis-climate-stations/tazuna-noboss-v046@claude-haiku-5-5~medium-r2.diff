@@ -1,0 +1,275 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..69a328a
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,82 @@
++{
++  "complete_days": {
++    "ST01": 358,
++    "ST02": 359,
++    "ST03": 355,
++    "ST04": 358,
++    "ST05": 360,
++    "ST06": 359
++  },
++  "annual_mean_c": {
++    "ST01": 10.29,
++    "ST02": 14.1,
++    "ST03": 4.42,
++    "ST04": 22.44,
++    "ST05": -0.02,
++    "ST06": 17.16
++  },
++  "mean_diurnal_range_c": {
++    "ST01": 7.54,
++    "ST02": 11.71,
++    "ST03": 9.33,
++    "ST04": 6.77,
++    "ST05": 7.44,
++    "ST06": 10.11
++  },
++  "frost_days": {
++    "ST01": 95,
++    "ST02": 69,
++    "ST03": 183,
++    "ST04": 0,
++    "ST05": 246,
++    "ST06": 3
++  },
++  "warmest_month": {
++    "ST01": "2025-07",
++    "ST02": "2025-07",
++    "ST03": "2025-07",
++    "ST04": "2025-08",
++    "ST05": "2025-08",
++    "ST06": "2025-01"
++  },
++  "heatwaves": {
++    "ST01": 0,
++    "ST02": 4,
++    "ST03": 1,
++    "ST04": 8,
++    "ST05": 0,
++    "ST06": 3
++  },
++  "longest_heatwave": {
++    "station": "ST04",
++    "start": "2025-08-14",
++    "days": 15
++  },
++  "coldest_night": {
++    "station": "ST03",
++    "date": "2025-01-20",
++    "min_c": -21.83
++  },
++  "annual_precip_mm": {
++    "ST01": 484.7,
++    "ST02": 145.7,
++    "ST03": 275.5,
++    "ST04": 540.2,
++    "ST05": 508.4,
++    "ST06": 308.7
++  },
++  "wettest_day": {
++    "station": "ST04",
++    "date": "2025-10-06",
++    "precip_mm": 83.5
++  },
++  "missing_hours": {
++    "ST01": 208,
++    "ST02": 164,
++    "ST03": 215,
++    "ST04": 204,
++    "ST05": 189,
++    "ST06": 154
++  },
++  "duplicate_rows_dropped": 235
++}
+diff --git a/scripts/__pycache__/summarize_2025.cpython-314.pyc b/scripts/__pycache__/summarize_2025.cpython-314.pyc
+new file mode 100644
+index 0000000..f8fbfff
+Binary files /dev/null and b/scripts/__pycache__/summarize_2025.cpython-314.pyc differ
+diff --git a/scripts/summarize_2025.py b/scripts/summarize_2025.py
+new file mode 100644
+index 0000000..d48bf48
+--- /dev/null
++++ b/scripts/summarize_2025.py
+@@ -0,0 +1,177 @@
++"""Compute the 2025 station summary described in README.md.
++
++Usage: python3 -I scripts/summarize_2025.py [data_dir]
++"""
++import csv
++import json
++import sys
++from collections import defaultdict
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++DATA = Path(sys.argv[1] if len(sys.argv) > 1 else "data")
++MISSING = -9999
++# ST03 logger swap: rows stamped before this UTC time are Fahrenheit.
++ST03_SWITCH = datetime(2025, 4, 15, 9, 0, tzinfo=timezone.utc)
++
++
++def parse_offset(text):
++    sign = 1 if text[0] == "+" else -1
++    hours, minutes = text[1:].split(":")
++    return sign * timedelta(hours=int(hours), minutes=int(minutes))
++
++
++def number(value):
++    """Return the value as a float, or None if it is missing (-9999)."""
++    x = float(value)
++    return None if x == MISSING else x
++
++
++def read_rows(path):
++    """Yield (utc_datetime, temp_or_None, precip_mm_or_None) per raw row, in file order."""
++    if path.suffix == ".csv":
++        with path.open(newline="") as fh:
++            for r in csv.DictReader(fh):
++                ts = datetime.strptime(r["time_utc"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
++                yield ts, number(r["temp"]), number(r["precip_mm"])
++    else:
++        with path.open() as fh:
++            for line in fh:
++                if not line.strip():
++                    continue
++                r = json.loads(line)
++                ts = datetime.fromtimestamp(r["ts"], tz=timezone.utc)
++                temp = None if r["temp"] == MISSING else float(r["temp"])
++                prcp = None if r["prcp"] == MISSING else r["prcp"] / 10.0  # tenths of a mm
++                yield ts, temp, prcp
++
++
++def clean_temp(temp, ts, station):
++    """Convert ST03's pre-swap Fahrenheit readings to Celsius."""
++    if temp is None:
++        return None
++    if station == "ST03" and ts < ST03_SWITCH:
++        return (temp - 32.0) * 5.0 / 9.0
++    return temp
++
++
++def main():
++    stations = []
++    with (DATA / "stations.csv").open(newline="") as fh:
++        for r in csv.DictReader(fh):
++            stations.append(r)
++
++    duplicates_dropped = 0
++    # per station: local hour -> (temp, precip)
++    hours = {}
++    for s in stations:
++        sid = s["station_id"]
++        offset = parse_offset(s["utc_offset"])
++        seen = set()
++        local_hours = {}
++        for ts, temp, prcp in read_rows(DATA / "obs" / s["file"]):
++            if ts in seen:  # re-sent hour: the first row in the file counts
++                duplicates_dropped += 1
++                continue
++            seen.add(ts)
++            local = ts + offset
++            if local.year != 2025:
++                continue
++            local_hours[local.replace(tzinfo=None)] = (clean_temp(temp, ts, sid), prcp)
++        hours[sid] = local_hours
++
++    # Build per-station daily stats.
++    result = {k: {} for k in [
++        "complete_days", "annual_mean_c", "mean_diurnal_range_c", "frost_days",
++        "warmest_month", "heatwaves", "annual_precip_mm", "missing_hours",
++    ]}
++    heat_runs = []   # (length, start_date_str, station)
++    coldest = None   # (min_c, date, station)
++    wettest = None   # (precip, date, station)
++
++    for s in stations:
++        sid = s["station_id"]
++        local_hours = hours[sid]
++        # Each observation is one hour; local times can be off the hour (e.g. +05:30).
++        days = defaultdict(lambda: {"temps": [], "precip": 0.0})
++        for hour, (temp, prcp) in sorted(local_hours.items()):
++            day = days[hour.date()]
++            if temp is not None:
++                day["temps"].append(temp)
++            if prcp is not None:
++                day["precip"] += prcp
++        missing = 8760 - sum(len(info["temps"]) for info in days.values())
++
++        complete = {}
++        for d, info in sorted(days.items()):
++            if len(info["temps"]) >= 18:
++                temps = info["temps"]
++                complete[d] = {
++                    "mean": sum(temps) / len(temps),
++                    "max": max(temps),
++                    "min": min(temps),
++                }
++
++        result["complete_days"][sid] = len(complete)
++        means = [c["mean"] for c in complete.values()]
++        result["annual_mean_c"][sid] = round(sum(means) / len(means), 2) if means else None
++        ranges = [c["max"] - c["min"] for c in complete.values()]
++        result["mean_diurnal_range_c"][sid] = round(sum(ranges) / len(ranges), 2) if ranges else None
++        result["frost_days"][sid] = sum(1 for c in complete.values() if c["min"] < 0.0)
++
++        by_month = defaultdict(list)
++        for d, c in complete.items():
++            by_month[d.strftime("%Y-%m")].append(c["mean"])
++        best = max(by_month.items(), key=lambda kv: (sum(kv[1]) / len(kv[1]), -int(kv[0][-2:])))
++        result["warmest_month"][sid] = best[0]
++
++        # Heatwave runs: consecutive calendar days, each complete with max >= 30.0.
++        run = []
++        heatwaves = 0
++        run_days = sorted(days.keys())
++        for d in run_days + [None]:
++            hot = d is not None and d in complete and complete[d]["max"] >= 30.0
++            if hot and (not run or d - run[-1] == timedelta(days=1)):
++                run.append(d)
++                continue
++            if len(run) >= 3:
++                heatwaves += 1
++                heat_runs.append((len(run), run[0].isoformat(), sid))
++            run = [d] if hot else []
++        result["heatwaves"][sid] = heatwaves
++
++        for d, c in complete.items():
++            key = (c["min"], d.isoformat(), sid)
++            if coldest is None or key < coldest:
++                coldest = key
++
++        result["annual_precip_mm"][sid] = round(sum(info["precip"] for info in days.values()), 1)
++        for d, info in days.items():
++            key = (-info["precip"], d.isoformat(), sid)
++            if wettest is None or key < wettest:
++                wettest = key
++
++        result["missing_hours"][sid] = missing
++
++    # Longest heatwave: max length, then earlier start, then lower station id.
++    longest = min(heat_runs, key=lambda r: (-r[0], r[1], r[2])) if heat_runs else None
++
++    out = {
++        "complete_days": result["complete_days"],
++        "annual_mean_c": result["annual_mean_c"],
++        "mean_diurnal_range_c": result["mean_diurnal_range_c"],
++        "frost_days": result["frost_days"],
++        "warmest_month": result["warmest_month"],
++        "heatwaves": result["heatwaves"],
++        "longest_heatwave": {"station": longest[2], "start": longest[1], "days": longest[0]} if longest else None,
++        "coldest_night": {"station": coldest[2], "date": coldest[1], "min_c": round(coldest[0], 2)} if coldest else None,
++        "annual_precip_mm": result["annual_precip_mm"],
++        "wettest_day": {"station": wettest[2], "date": wettest[1], "precip_mm": round(-wettest[0], 1)} if wettest else None,
++        "missing_hours": result["missing_hours"],
++        "duplicate_rows_dropped": duplicates_dropped,
++    }
++    print(json.dumps(out, indent=2))
++
++
++if __name__ == "__main__":
++    main()

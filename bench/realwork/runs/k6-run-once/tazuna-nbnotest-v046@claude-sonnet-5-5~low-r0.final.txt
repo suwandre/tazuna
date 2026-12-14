@@ -1,0 +1,13 @@
+I added `--once` to `k6 run`, `k6 archive` and `k6 cloud run`, including `--local-execution`. The new `TestApplyOnce` tests pass, but the full `internal/cmd` run has one failure, `TestStdLogOutputIsSet`. That test also fails with my changes stashed, so it isn't caused by them. I didn't run any command with the flag end to end.
+
+- **Flag:** it's registered in the shared option flag set (`internal/cmd/options.go`), so all three commands pick it up.
+- **Where it applies:** the transform runs in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), right after config consolidation. Cloud and archive both use that consolidated config, so they get the 1/1 scenario too.
+- **The transform (`internal/cmd/once.go`):**
+  - **No scenarios:** the script runs `default()` as a single `shared-iterations` scenario with 1 VU and 1 iteration.
+  - **One scenario:** it becomes `shared-iterations` with 1/1. It keeps `exec`, `env`, `tags` and scenario `options`, and drops `startTime`, `gracefulStop` and the other executor fields.
+  - **Several scenarios:** it fails with `--once can run a single scenario only…`.
+  - **Combined with `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --X`.
+  - **Script-level shortcuts:** the `vus`, `iterations`, `duration` and `stages` options (from the script, env or config file) are cleared. This is my reading of the proposal and it isn't covered by a test.
+- **Tests:** `internal/cmd/once_test.go` covers the no-scenario, single-scenario, multi-scenario and conflicting-flag cases.
+
+One side effect: for a single scenario that had no explicit `exec`, the config now carries `exec: "default"` explicitly. It runs the same function, but it will show up if you inspect the archive.

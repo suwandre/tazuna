@@ -1,0 +1,15 @@
+I've written the 2025 station summary to `answers.json` in the memo's format. I haven't cross-checked it against an independent calculation or sanity-checked the results beyond reading them once.
+
+**Handling of the changelog and the data rules:**
+- **ST03 temperatures:** Rows stamped before 2025-04-15T09:00Z are in Fahrenheit, so I converted them to Celsius. `-9999` stays missing.
+- **Duplicates:** For each timestamp only the first row in the file counts. I dropped 235 duplicate rows across all files, including rows outside 2025.
+- **ST04:** Its logger re-sends hours since June, so it contributes duplicates.
+- **Units and local time:** The `.jsonl` precipitation was converted from tenths of a millimetre to mm. Each timestamp was shifted by the station's offset and only local-2025 rows were kept.
+- **Heatwave tie-break:** I handled ties the way the memo says: earlier start, then lower station id.
+
+**Headline results:**
+- **Longest heatwave:** ST04, 15 days starting 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, at -21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+
+The script I used is `/tmp/s/a.py`, outside the repo, so it isn't saved with the project.

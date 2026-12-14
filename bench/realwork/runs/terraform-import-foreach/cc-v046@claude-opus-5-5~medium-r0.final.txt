@@ -1,0 +1,12 @@
+I fixed the bug: when several `import` blocks target different instances of the same `for_each` (or `count`) resource, all of them are now used again.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`), added along with support for import blocks inside modules, stored import blocks in a map keyed by resource address without the instance key. So `t["a"]` and `t["b"]` had the same key, and every block after the first was silently skipped. This matches what you saw: the first block declared wins, regardless of key order, and single-instance resources are unaffected.
+
+**Fix:** `FindImportStatements` now returns a list of every import block, in the order they're declared. The intended rule that a parent module's import blocks override a child module's for the same resource still holds. It now drops a block only when an ancestor module has already declared imports for that resource, never because of another block in the same module. The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, needed a one-line change.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksSameForEachResource` in `internal/terraform/context_plan_import_test.go` has three separate import blocks on one `for_each` resource, declared out of key order. Without the fix it fails: only the first-declared instance is imported and the other two are planned as `Create`, exactly as in the report. With the fix, all three are imported with the right IDs.
+- `TestFindImportStatements` in `internal/refactoring/import_statement_test.go`, with a fixture under `testdata/import-statements/`, checks that multiple blocks are kept in both the root and a child module, including a `count` resource, and that a root block still overrides a child block for the same resource.
+- `go test` passes for `./internal/refactoring/` and `./internal/terraform/`, and for the import tests in `./internal/command/` (`-run Import`).
+
+I also added a changelog entry, `.changes/v1.16/BUG FIXES-20261212-120000.yaml`. It references issue `39010`, which is only my guess from the report's references, so please change it to this issue's number. Nothing has been committed.

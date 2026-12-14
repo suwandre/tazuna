@@ -1,0 +1,16 @@
+`return` now works as an early exit in any template, not just as the last command of a partial. The remaining test failures are network-dependent and not caused by this change.
+
+- **How it works:** `return` is now a normal template function that returns a sentinel error, `tpl.ReturnError`, carrying an optional value. No change to Go's `text/template` execution package was needed. Its "error calling …" wrapping uses `%w`, so the sentinel is found with `errors.As`.
+- **Regular templates:** the sentinel is swallowed in `ExecuteWithContext`, and the template stops with whatever output it had produced so far.
+- **Partials:** `doInclude` catches it and uses its value as the partial's result. A bare `{{ return }}` gives nil, which prints as an empty string. Output written before the return is discarded when a value is returned.
+- **Removed:** the old AST rewriting (`partialReturnWrapper`, `returnNode`, `HasReturn`, `contextWrapper`) is gone.
+- **Kept for compatibility:** `{{ return add . 42 }}` still works. A small rewrite turns it into `return (add . 42)`.
+- **Tests:** I added `TestReturnEarly`. It covers early return in a regular template, conditional and in-`range` returns in partials, and a bare return.
+- **Changed test:** `TestPartialReturnPanicIssue13600` now expects `error calling delimit`, because the old "wrong number of args for string" error no longer occurs.
+
+`go test ./tpl/... ./hugolib/` passes except for these, which fail on clone/network access:
+
+- **`TestVimeoShortcode`:** also fails on the stashed baseline.
+- **`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`:** fail on a 403 fetching from GitHub. I did not run these against the baseline.
+
+I haven't run `./check.sh`.

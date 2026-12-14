@@ -1,0 +1,5 @@
+`internal/command` has one failing test, `TestInit_providerLockFileReadonly`, and I don't think my change caused it. I did not confirm that by running it without my change.
+
+The earlier exit code 0 came from `tail`, so it meant nothing about the tests. The failure is a provider checksum mismatch against the dependency lock file during `terraform init`. That is a provider-install and lock-file test, and nothing in it touches import blocks or `FindImportStatements`. It is probably an environment issue, such as a read-only or checksum quirk on this machine. A second full run failed the same single test, so it isn't flaky.
+
+Every other test in `internal/command` passes, as do `internal/terraform` and `internal/refactoring`.

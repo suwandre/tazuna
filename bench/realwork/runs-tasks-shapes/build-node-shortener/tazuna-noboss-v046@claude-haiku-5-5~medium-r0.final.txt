@@ -1,0 +1,22 @@
+Shorty is built to the spec, using only Node's standard library. The 18 tests pass, and a manual run of the CLI behaved correctly. I haven't committed anything.
+
+**What's there**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })` returns an unstarted `http.Server`. It also holds the routing, the HTML and JSON handlers, the per-client rate limit and the CLI (`node server.mjs --port 8080 --data ./data [--base-url URL]`).
+- `store.mjs`: links live in memory and are persisted to `dataDir/links.log`, one JSON event per line (create, click, delete). Each write is fsynced before the response goes out, and restarting replays the log. Codes that were ever issued are never reused, deleted ones included.
+- `links.mjs`: URL, alias and RFC 3339 expiry validation, code generation with `crypto`, delete tokens, and the `Location` encoding.
+- `pages.mjs`: HTML pages with escaping of all user-supplied values.
+- `test/shorty.test.mjs`: end-to-end tests over real HTTP with a fixed clock. `npm test` runs them.
+
+**Decisions the spec left open**
+- Delete tokens are stored as SHA-256 hashes and compared in constant time. The plain token is only returned at creation.
+- `/shorten` is a reserved path, and `GET`/`POST` on the same routes return 405 with an `Allow` header. `HEAD` is not supported, so it gets a 405.
+- Generated codes skip the reserved words (`shorten` is seven letters and could otherwise be generated).
+- Errors from `/shorten` (415, 413, 429) are HTML pages, since the form is an HTML endpoint.
+- The `Location` header percent-encodes control characters as well as non-ASCII, because Node rejects raw control characters in headers. Spaces are left as they are.
+- A torn last line in the log (from a crash mid-write) is dropped on startup. A corrupt line in the middle stops startup, so data is never silently lost.
+
+**Verification**
+- `npm test`: 18 of 18 pass. They cover creation and lookup, redirects and click counting, 50 concurrent clicks surviving a restart, expiry (410 with stats still available), delete auth order (404 → 401 → 403), alias and reserved-word rules, expiry parsing (offsets, leap days, the 365-day bound), the check order (429 → 415 → 413 → 400 → 409), the rate limit and `Retry-After`, escaping, and 404/405 routing.
+- Manual smoke run of the CLI: create, a 413 on a 9 KB body, the 302 redirect with `Location`, the click count on the stats page, and the log file contents.
+
+I also added a `test` script to `package.json` and a short section to the README.

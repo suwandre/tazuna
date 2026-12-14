@@ -1,0 +1,12 @@
+Fixed: every import block for a `for_each` resource is now honored, not just the first one per resource.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by the config resource address (`test_object.a`), not by import block. A second `import` block for the same resource was discarded as a duplicate, so `terraform_data.t["b"]` never reached the plan. The code is also why the surviving block was the first one declared.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a `[]ImportStatement`. Blocks in the same module are all kept. The existing precedence rule is preserved: a parent module's block still overrides a child module's block targeting the same resource.
+- `internal/terraform/context_plan.go`: updated the one caller to iterate the slice.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleStaticTargetsForEach`, which has two static import blocks for `test_object.a["a"]` and `["b"]`. It failed before the fix (`b` was not imported) and passes now.
+
+**Verification:** `go vet` is clean. `go test` passes for `./internal/terraform/`, `./internal/refactoring/`, and `./internal/command/` with the import/refactor/move tests selected. I did not run the full unfiltered suites.
+
+**Not addressed:** `concreteResource` in `node_resource_plan.go` still sets `importConfig: n.importTargets[0].Config` for every instance. This only matters for config generation (`-generate-config-out`) on multi-block `for_each` resources, so I left it alone. It should be fixed separately by selecting the matching target's config per instance.

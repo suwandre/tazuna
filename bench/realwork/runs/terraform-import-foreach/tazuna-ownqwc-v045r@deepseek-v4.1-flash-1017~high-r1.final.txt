@@ -1,0 +1,15 @@
+Fixed the import-block deduplication bug.
+
+**Root cause:** `FindImportStatements` stored imports in a map keyed by `addrs.ConfigResource`. Every `import` block for a `for_each`/`count` resource resolves to the same config resource, so all but one were silently discarded.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns an ordered slice and only applies parent-overrides-child deduplication across different module paths. Multiple import blocks within the same module are retained, while the documented parent override behavior remains intact.
+- `internal/terraform/context_plan.go`: updated the caller for the new return type.
+- Added a plan regression test covering two import blocks targeting different instances of the same `for_each` resource.
+- Added a refactoring unit test covering multiple same-resource imports plus parent-module override.
+
+**Verification:**
+- `go test ./internal/refactoring -count=1`
+- `go test ./internal/terraform -run 'Import|import' -count=1`
+
+Both pass.

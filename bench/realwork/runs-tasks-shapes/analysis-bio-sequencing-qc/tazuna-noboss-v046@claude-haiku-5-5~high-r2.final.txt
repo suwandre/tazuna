@@ -1,0 +1,21 @@
+I wrote the run 42 QC answers to `answers.json` in the repo root. Only that file is new; the reads and notes are unchanged.
+
+Two sample S03 results need attention before hand-off:
+- **S03 fails the acceptance threshold:** only 70.44% of its reads pass (threshold 85%), so it is listed in `failing_samples`.
+- **Barcodes were swapped in the sample sheet:** I used the corrected mapping from `run_notes.md` (S03 = `TTAGGCAT`, S04 = `TGACCAGT`).
+
+Other handling:
+- **S08 excluded:** its reads (`GATCAGTC`) are left out of every answer, as the notes instruct.
+- **S05 across two lanes:** both `GCCAATGA` files are included.
+
+Headline numbers, with S08 excluded:
+
+| Item | Value |
+|---|---|
+| Reads in (run) | 23,050 |
+| Reads passing (run) | 20,256 (`run_pct_passing` 87.88%) |
+| Adapter-trimmed reads | 3,899 |
+| Discarded: too_short / too_many_n / low_quality | 1,862 / 298 / 634 |
+| Top 6-mer: control / treated | GTCCAT / CTTGAC |
+
+I computed the figures with a script kept outside the data directory, following the protocol step by step. I checked it three ways: the record count per file matches the line count, the adapter-trimmed total matches an independent pass over the reads (3,899), and the discard and passing totals reconcile to 23,050 reads.

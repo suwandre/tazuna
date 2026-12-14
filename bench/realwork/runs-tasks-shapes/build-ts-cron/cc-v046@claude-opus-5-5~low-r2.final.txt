@@ -1,0 +1,13 @@
+I've written the library in `src/cron.ts`. I checked it with a throwaway script, not a test suite, and every case I tried matched the spec: the examples in the spec, all the invalid expressions it lists, and the timing requirement. 200 runs of `0 0 29 2 *` plus 200 of `0 0 29 2 1` took 5 ms together. The repo has no test file.
+
+**How it works:**
+- **Parsing:** it handles lists, ranges, steps, the short `a/n` step form, month and day names in any case, a day of week of 7 counting as Sunday (so `5-7` gives `[0, 5, 6]`), and the macros. Each error message says what is wrong, for example `range "5-3" in minute field has start after end`.
+- **Extra `Schedule` properties:** the spec allows these. I added `dayOfMonthStar` and `dayOfWeekStar`, which record whether each field starts with `*`. Those flags decide whether a day has to match both day fields or just one.
+- **Expressions that can never fire:** when the day-of-week field starts with `*`, `parse` rejects any expression where none of the listed days exists in any of the listed months, using each month's longest length (February 29 counts).
+- **`nextRuns`:** it skips whole months that aren't listed and checks one day at a time, so it never steps through minutes. Dates are built so that years 0–99 aren't silently turned into 1900–1999.
+
+**Behaviour the spec doesn't cover:**
+- **Search limit:** if `nextRuns` goes 401 years without finding a run, it throws a `RangeError`. The calendar repeats every 400 years, so a gap that long means the expression never fires again. Rare valid schedules still work: Feb 29 falling on a Monday recurs about every 28 years, and 200 of those runs come back fine.
+- **Invalid date in `matches`:** if `date` is not a valid `Date`, `matches` throws a `RangeError`.
+
+Nothing is committed yet.

@@ -1,0 +1,15 @@
+The cron library is in `src/cron.ts` and exports `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` type as SPEC.md describes. It uses only erasable TypeScript and no packages. All 9 tests in `test/cron.test.ts` pass with `npm test`; I added that script to `package.json`.
+
+**How it works:**
+- **Parsing:** each field is expanded into a sorted list of values with no duplicates. Every invalid case listed in the spec throws a `CronError` saying what's wrong, including expressions that can never fire, like `0 0 30 2 *`. The macros are supported and are case-insensitive.
+- **Day of month and day of week:** when both fields are restricted, a day matches if either one matches. If either field starts with `*`, the day must match both.
+- **`nextRuns`:** it skips whole months and days that can't match, and jumps straight to the next valid hour and minute. That makes 200 runs of `0 0 29 2 *` take a few milliseconds, and it handles real month lengths and Gregorian leap years (2100 is not one). Dates are worked out with plain arithmetic rather than `Date.UTC`, which would misread years 0–99.
+- **Arguments:** a bad `count` or an invalid `from` throws a `RangeError`, and `from` is never modified. `matches` ignores seconds and milliseconds.
+
+**Testing:** the tests cover every example in the spec, every listed kind of invalid expression, both day-matching rules, leap years (from 2096 the next February 29 is in 2104), timing, 1000-run ordering and argument checks. I also ran a one-off check comparing `nextRuns` against a minute-by-minute scan with `matches` on random start dates, and found no differences.
+
+**Choices where the spec is silent:**
+- **`7/n` in the day-of-week field:** the spec says `a/n` means `a-6/n` there, and `7-6` starts after its end, so this throws a `CronError`.
+- **Extra properties on `Schedule`:** `parse` returns only the five fields, so the result compares equal to a plain object with exactly those fields.
+- **`matches` with an invalid date:** it throws a `RangeError`, the same as `nextRuns`.
+- **Runs past the latest date JavaScript can hold (year 275760):** `nextRuns` throws a `RangeError` instead of returning invalid dates or looping forever.

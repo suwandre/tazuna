@@ -1,0 +1,24 @@
+I've written the run 42 QC figures to `answers.json`. One library fails acceptance: **S03**, with only 70.44% of its reads passing.
+
+How I applied the run notes:
+- **S03/S04 barcode swap:** S03's figures come from the `TTAGGCAT` file and S04's from `TGACCAGT`, as the 2026-12-02 correction says.
+- **S08 withdrawn:** S08 (`GATCAGTC`) is left out entirely. It has no key and is not counted in the run totals, the treated k-mer or the failing list.
+- **S05 on two lanes:** S05 combines both lanes, 1,250 + 1,300 = 2,550 reads.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Whole run:** 87.88% of reads pass.
+- **Most frequent 6-mer:** `GTCCAT` in the control samples and `CTTGAC` in the treated samples. Neither was a tie.
+- **Failing samples:** `["S03"]`. S05 is the closest to the 2,000-passing-read minimum at 2,358, but it still passes.
+
+Before running the protocol I checked all nine FASTQ files. They are well-formed: every record has four lines, all reads are 76 bases, and the barcodes in the headers match the file names. The script I used is at `/tmp/qc42/qc.py` if the core wants to rerun it. I have not committed anything.

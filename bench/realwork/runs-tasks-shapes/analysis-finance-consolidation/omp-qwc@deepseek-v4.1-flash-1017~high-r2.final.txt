@@ -1,0 +1,19 @@
+Wrote `answers.json`.
+
+Key treatments:
+- DE01 deduplicated by `Buchungs-ID` (72 repeated lines).
+- 420 reversal pairs excluded on both sides — 840 entries across all dates — before the FY2025 date filter.
+- Intercompany counterparties (`US01`, `DE01`, `JP01`) removed from revenue, COGS and opex.
+- Monthly FX applied by entry month; rounding only at output.
+
+| Metric | USD |
+|---|---:|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+
+Top customers: `C-5283`, `C-6732`, `C-1478`. Q4/Q3 revenue growth: `5.76%`. Reversal entries excluded: `840`.
+
+Verification: `answers.json` parses as valid JSON, and a clean recomputation from the raw exports matches every field exactly.

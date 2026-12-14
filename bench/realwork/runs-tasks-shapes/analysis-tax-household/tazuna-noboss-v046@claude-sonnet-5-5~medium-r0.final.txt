@@ -1,0 +1,41 @@
+I've filled in `answers.json`. On these figures you get a refund of 2,526.80 T. I haven't had anyone else check the figures. I did recompute the income tax and the child credit by hand and they match.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Short-term net | −13,586.32 |
+| Long-term net | 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Donations deducted | 5,395.60 |
+| Childcare deducted | 6,940.75 |
+| Work expenses deducted | 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit | 4,523.97 |
+| Dividend credit | 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+These are the judgement calls that affect the numbers:
+
+- **Employment:** I used Ada's corrected Westbrook statement and ignored the earlier one. Ada's pension contributions total 10,799.10 T, so only 10,000 T of them is deducted.
+- **Interest:** this includes Pia's youth account, the Cobalt account and the 2025 Lumen interest, less the two interest corrections.
+- **Capital gains:**
+  - Northgate sales use the lot each sale names.
+  - Fernhill sales are matched first in, first out, including purchases from earlier years.
+  - Cancelled trades are ignored.
+  - The short-term loss is set against the long-term gain. The carried-forward losses are then used up to the half-of-net-gain cap, which leaves 2,412.40 T to carry forward.
+- **Rental:**
+  - I excluded the deposit and its refund, the improvements, mortgage principal, Unit B costs, and the January 2026 rent.
+  - Shared costs and depreciation are taken at 96/175, the share of the floor area that is rented.
+- **Childcare:** only Pia and Ole count. Max turned 13 in June 2025, so his costs don't count. Lina's one receipt doesn't count either, as she is 18.
+- **Child credit:** I gave it for Max, Pia and Ole. Lina is 18, so no credit for her.
+- **Donations:** only donations to charities registered on the date given count. Each charity is capped at 1,500 T. Refunds reduce the receipt they refer to.
+- **Tax paid:** this is the withholding on the counted employment statements, the tax withheld on the domestic dividends, and the four 2025 instalments of 650 T each. I left out the 2024 payment and the late-payment interest.
+
+I didn't add tests. The calculation script is in `/tmp/calc/tax.py`, outside the project folder.

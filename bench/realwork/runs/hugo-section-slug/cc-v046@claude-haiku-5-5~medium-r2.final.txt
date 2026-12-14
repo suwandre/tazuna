@@ -1,0 +1,17 @@
+`slug` now works on section, taxonomy, and term pages. A section's slug replaces its path segment for the section and everything beneath it. The issue's example produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, and `/es/ayuda/como-frobear/`.
+
+**Changes**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SectionDir` field. It replaces the old `Section.Base()` and `Path.ContainerDir()` lookups when building output paths.
+- `hugolib/page__paths.go`: `createTargetPathDescriptor` computes `SectionDir`. The new helper `sectionDirWithSlugs` walks the `Parent()` chain and swaps in each ancestor section's slug. Taxonomy and term pages are branch nodes in the same tree, so they go through the same path.
+- `hugolib/section_slug_test.go`: new `TestSlugInSectionTaxonomyAndTermPages`. It covers the issue's example, a nested section with its own slug, a page under that nested section, and taxonomy and term slugs in `es`, plus checks that the old paths no longer exist.
+- `docs/content/en/content-management/urls.md`: removed "section, taxonomy, term" from the list of pages where `slug` doesn't apply, and added a short example.
+
+**Verification**
+- The new test passes, and so do `resources/page/...` and `hugolib/...` except for the network tests below.
+- `go vet` passes on the changed packages.
+- Full `go test ./...` fails only in tests that need GitHub or other network access (module downloads, `TestVimeoShortcode`, `TestCommands/mod_npm`). I checked the ones I compared against the untouched baseline, and they fail there too.
+- `./check.sh` can't finish here because it tries to install staticcheck and the sandbox has no network. I didn't run staticcheck.
+
+**Not done**
+- I haven't committed anything.
+- The design choice to note: slugs are applied by walking the ancestor chain, so an ancestor's slug only affects that language's site. A translation without its own section `_index` keeps the unslugged path, as it does today.

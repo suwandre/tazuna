@@ -1,0 +1,22 @@
+Quoted `"{"` and `"}"` are now treated as ordinary values instead of block delimiters. The config from the issue now adapts correctly, and so do `respond "}"` and `header X "}"`. `caddy fmt` leaves them unchanged.
+
+**Cause:** the Caddyfile parser decided whether a token opened or closed a block by comparing its text to `{` or `}`. It ignored whether the token had been quoted, even though the lexer already records that.
+
+**Fix** (in `caddyconfig/caddyfile`):
+- **`lexer.go`:** two new helpers, `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`, which match only unquoted braces.
+- **`dispenser.go`:** two cursor helpers built on those. `NextArg`, `NextBlock` and `ArgErr` use them, so plugin parsers that use the `Dispenser` API also see a quoted brace as an argument.
+- **`parse.go`:** every brace check now uses the helpers. That covers site addresses, server blocks, directive nesting, snippet and named-route token collection, and block arguments passed to `import`. One quote check in `directive()` became redundant and is removed.
+
+The fix also changes one existing case: the documented workaround `dir1 "{" a b "}"` previously counted the quoted `{` toward nesting. Now it is plain arguments, and the test for it still passes.
+
+**Tests added:**
+- **`parse_test.go`:** quoted `{` and `}` as directive arguments, quoted braces inside real blocks and next to real braces, and two cases that must still fail: a quoted brace trying to open or close a site block.
+- **`dispenser_test.go`:** `TestDispenser_NextBlockQuotedBraces` checks `NextArg` and `NextBlock` with quoted braces as arguments and as subdirective tokens.
+
+**Results:**
+- `go test -race ./caddyconfig/...` passes, as do the other `./modules/...` packages apart from one flaky `caddytls` test.
+- `caddytest/integration` has 12 failures (the proxy-protocol, unix-socket and SNI-placeholder tests). The same 12 fail on the unmodified code.
+- `TestAvoidDuplicateAutomation` in `caddytls` fails intermittently both with and without this change, and doesn't use Caddyfile parsing.
+- I didn't run `golangci-lint`.
+
+Per the project's contribution rules, if you submit this upstream, say in the PR that it was written with an AI agent (Claude Opus 5.5), and make sure you can explain every changed line.

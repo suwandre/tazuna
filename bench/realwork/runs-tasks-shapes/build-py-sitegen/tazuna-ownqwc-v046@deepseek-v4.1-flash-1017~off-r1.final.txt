@@ -1,0 +1,11 @@
+I've built the generator as a stdlib-only `sitegen/` package with a `tests/` suite; `python3 -m sitegen build example /tmp/out` produces the expected site and all 27 tests pass.
+
+**Design:** split by concern — `posts.py` (front matter + validation), `markdown.py` (blocks, inline, summaries), `templates.py` (one-pass `{{ key }}` substitution), `build.py` (loading, checks, page/feed rendering, atomic output swap), `cli.py` (arg handling). All problems are collected before anything is written, so a failed build never touches `OUT`.
+
+**Key details handled:**
+- **Front matter:** `\n`/`\r\n` lines with no extra line after a final newline, `---` with trailing spaces, split at first colon, blank lines skipped; an optional key with an empty value counts as not given (so `slug: ` falls back to the file name). Every invalid post gets its own `error: content/X.md: …` line; duplicate slugs are reported on the later file by name, naming the earlier one.
+- **Output:** lists are sorted by date desc then slug; `OUT` (existing dir *or* file) is replaced by building in a temp sibling and renaming, so failures leave it untouched; `static/` is copied byte for byte.
+- **Markdown:** fences (trailing-space close, unclosed to EOF, optional language class), headings (no `#tag`, no 7 `#`), non-nesting lists separated by blank lines, paragraph joining/termination rules; inline order code spans → escape → links → `**`/`*` emphasis that won't match across code spans or links and only pairs non-empty, non-space-bounded text (`2 * 3 * 4`, `snake_case` stay plain).
+- **Feed:** Atom with 10 newest, tags as `<category term>`, `1970-01-01T00:00:00Z` when empty, summaries as plain text of the first paragraph (markup dropped, link URLs omitted, not HTML-escaped), XML-escaped text/attributes.
+
+**Verified:** unit tests finish immediately. The Python tests cover the Markdown and template edge cases, and end-to-end builds cover drafts, empty feeds, the ten-entry cap, output replacement, CRLF files, and every error case (each invalid post, duplicate slug, unknown placeholders per template, missing/bad `site.json`, missing templates), checking exit status, exact stderr lines, and that `OUT` is not created or modified. I also smoke-tested the CLI directly for error output, replacing a file path as `OUT`, and a site without `static/`.

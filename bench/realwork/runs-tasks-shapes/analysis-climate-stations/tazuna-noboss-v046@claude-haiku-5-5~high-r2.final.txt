@@ -1,0 +1,22 @@
+I wrote the 2025 summary to `answers.json` in the project root, in the memo's format. The numbers come from `scripts/compute_summary.py`, which you can re-run with `python3 -I scripts/compute_summary.py data answers.json`.
+
+Headline figures:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235 (ST02 35, ST04 140, ST05 60).
+
+The data had four traps, which the script handles:
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z are converted from °F to °C. The `-9999` missing marker is left unconverted.
+- **Duplicates:** the first row per timestamp in file order is kept, which matters for ST05's late-uploaded hours at the end of the file.
+- **ST04 re-sends:** handled by the same duplicate rule.
+- **ST02, ST04, ST06 precipitation:** the jsonl `prcp` values are in tenths of a millimetre and are divided by 10. The `-9999` check runs before that division. My first run got this wrong and produced negative precipitation totals, which I fixed and re-ran.
+
+Checks: the duplicate count matches an independent count across all six files. The top precipitation day, coldest night and the warmest-month and longest-heatwave rankings have no ties at the top. I did not write unit tests, since this is a one-off report calculation with no existing test suite.
+
+Judgement calls you may want to confirm with the data desk:
+- The duplicate count covers all rows in all files, including any outside 2025.
+- Missing hours include hours absent from the file entirely, not just `-9999` temperatures.
+- Precipitation counts every hour with a valid precipitation value, including hours whose temperature is missing or whose day is incomplete.
+
+I left `scripts/compute_summary.py` in the repo next to the answers so the figures can be reproduced. Nothing is committed.

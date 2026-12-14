@@ -1,0 +1,36 @@
+I've filled in `answers.json` for 2025. You get a refund of **2,526.80 T**: income tax after credits is 17,789.75 T and you've already paid 20,316.55 T. I checked the figures by recomputing them in scripts and re-adding the totals, but nothing else tests them.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Short-term capital gains (net) | −13,586.32 |
+| Long-term capital gains (net) | 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Donations deduction | 5,395.60 |
+| Childcare deduction | 6,940.75 |
+| Work expenses deduction | 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit | 4,523.97 |
+| Dividend credit | 438.16 |
+
+Here are the choices that shaped the numbers:
+- **Employment:** I used Westbrook's corrected statement instead of the original. Ada's pension contributions (10,799.10 T) are capped at 10,000 T. The 2024 Kettle Lane statement is left out.
+- **Interest:** I counted Cobalt, Harbour joint, Pia's youth account and the Lumen interest booked in 2025, net of the two corrections. That totals 1,949.51 T, so 949.51 T is taxable after the 1,000 T allowance. I took Lumen to be your household account.
+- **Dividends:** I included only dividends paid in 2025. Eight Northgate dividends paid in January 2026 are left out. Gross dividends are 8,479.59 T, of which 4,381.57 T are domestic (TWX). The 657.25 T withheld on the domestic ones counts as tax paid.
+- **Capital gains:**
+  - Northgate sales use the lot each sale names, and Fernhill sales use first in, first out.
+  - Cancelled trades are ignored.
+  - The short-term loss nets against the long-term gain, leaving a net gain of 21,775.65 T.
+  - The prior-year loss of 13,300.22 T can only offset half of that, so 2,412.40 T is carried forward.
+- **Rental:** Rent counts by the date received, so January 2025's rent (paid in December 2024) is out and January 2026's rent (paid 29 December 2025) is in. Deposits, the improvements, Unit B costs and mortgage principal are excluded. Shared costs are taken at 96/175 and the insurance refund reduces the insurance cost.
+- **Donations:** Only donations to charities registered on the donation date count. That excludes Lantern Literacy Trust, which was not registered on the 2025 dates, and several others. Refunds reduce the receipts they name. The per-charity 1,500 T cap applies to two charities.
+- **Childcare:** Only Pia and Ole qualify. Max turned 13 in June 2025, and Lina is an adult. Pia's costs are capped at 4,000 T.
+- **Work expenses:** Only Ada is over the 600 T threshold.
+- **Child credit:** Three children count, because Lina turned 18 on 30 November 2025.
+- **Tax paid:** This is 20,316.55 T: employer withholding (Ada's corrected figure, Joel's two employers), dividend withholding and the four 2025 instalments (2,600 T). The 2024 balance, late interest and the 2023 refund are excluded.

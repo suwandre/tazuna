@@ -1,0 +1,16 @@
+Sections, taxonomy and term pages now honour `slug`, and the example from the issue produces the paths it asks for. The change is uncommitted in the working tree.
+
+**What changed**
+- `hugolib/page__paths.go`: new `slugDir` helper walks the path and substitutes each branch's `slug` for its directory name. `createTargetPathDescriptor` uses it to fill a new `Dir` field.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets `Dir`, which replaces the raw `Section.Base()` (for section URLs) and `Path.ContainerDir()` (for page URLs) when building the target path.
+- `hugolib/page_slug_section_test.go`: new `TestSlugInSectionTaxonomyAndTermPages`, an end-to-end test in the multilingual setup from the issue. It also covers a `tags` taxonomy page and a term page, both with slugs. It checks `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`, and that the untranslated `/es/help/...` path doesn't exist.
+
+**Verification**
+- The new test passes, and `gofmt` is clean.
+- `go test ./resources/page/...` passes.
+- `go test ./hugolib/...` has four failures: `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery` and `TestModulePrivateRepo`. They fail identically on the untouched baseline, so they're environment-related (git/network), not from this change.
+- I did not run `./check.sh`, which AGENTS.md asks for when done. I also did not add a docs entry for the new `slug` behaviour.
+
+**Choices I made**
+- Slugs apply only to the URL directory structure. `.Path`, `GetPage` lookups and `:sections` permalink tokens are unchanged.
+- A translation without its own slug keeps the default directory name, so `es/help/...` appears if the Spanish section has no slug.

@@ -1,0 +1,28 @@
+Fixed: parentheses around a plain number in duration position now survive `Expr.String()`. All cases in the issue round-trip, and the parse-time range errors for `(0)` and `-(5)` still fire.
+
+```
+foo offset (5)     -> foo offset (5)
+foo offset +(5)    -> foo offset (5)      (the unary + is dropped, as `+(5*2)` already is)
+foo offset -(5)    -> foo offset -(5)
+foo offset (5m)    -> foo offset (5m)
+foo[(5s)]          -> foo[(5s)]
+```
+
+**The change**
+- A parenthesised plain number is now wrapped in a `*DurationExpr` with `Wrapped: true`, the same mechanism multi-term expressions already use. The printer then keeps the parens.
+- `applyUnaryOpToDurationExpr` (`promql/parser/parse.go`) does the same for `-(N)` and `+(N)`. The sign goes on an outer unary node, so `-(5)` is not double-negated.
+- `positive_duration_expr` now checks literal-only shapes like `(0)` and `-(5)` at parse time, so those errors don't move to evaluation.
+- I regenerated `generated_parser.y.go` with the local `goyacc`, not the Makefile-pinned v0.6.0. The conflict counts match the original grammar and the generated diff is limited to the actions.
+
+**Behaviour change to review**
+`foo offset (5)`, `+(5)` and `-(5)` used to set `OriginalOffset` directly at parse time. They now set `OriginalOffsetExpr`, and the value is filled in by `PreprocessExpr`, as already happens for `offset (5m + 1m)`. I checked end to end that the engine path resolves all of these correctly. Anything that inspects a freshly parsed AST without preprocessing will now see `OriginalOffset == 0` for these forms.
+
+**Tests**
+- `parse_test.go`: updated the stale `+(5)` and `-(5)` expectations. Added `(5)`, `(-5)`, `foo[(0)]` (error) and `foo[-(5)]` (error).
+- `printer_test.go`: round-trip cases for the issue's inputs plus `[(5)]` and `[(5s):(1s)]`.
+- `durations_test.go`: wrapped literal, wrapped zero, and negated wrapped literal.
+- Passing: the targeted parser, pretty-printer, `promql` duration, and `web/api/v1` AST translation tests. gofmt is clean and golangci-lint reports nothing in the changed files. The lint and vet findings elsewhere are in files I didn't touch.
+
+**Not done**
+- I haven't committed. AGENTS.md asks for signed-off commits, split by concern, and the PR body needs a `release-notes` block. Suggested note: `[BUGFIX] PromQL: Preserve parentheses around plain number literals in duration expressions when printing.`
+- I didn't add a CHANGELOG entry.

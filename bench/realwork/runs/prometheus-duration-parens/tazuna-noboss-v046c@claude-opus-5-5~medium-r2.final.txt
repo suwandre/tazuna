@@ -1,0 +1,23 @@
+Parentheses around a single number or duration literal in an offset or range position now survive `Expr.String()`. Every case in the issue's table round-trips. The parser tests, the promql evaluation tests and golangci-lint all pass on `promql/parser`. I haven't committed anything.
+
+**Fix:** `NumberLiteral` has no field to remember that it was in parentheses. So when the parser sees `(N)` in a duration position, it now wraps the literal in a `DurationExpr` that applies unary plus and has `Wrapped: true`. That evaluates to the same value and prints as `(N)`. This is done in a new helper, `wrapDurationExpr` in `promql/parser/parse.go`, which is used by the `paren_duration_expr` rule and by `applyUnaryOpToDurationExpr` for the `-(…)` and `+(…)` forms. I regenerated `generated_parser.y.go` with goyacc; the grammar itself is unchanged, only the rule actions.
+
+**Parse-time errors still fire.** Some checks used to look only for a bare `*NumberLiteral` and would have missed the wrapped form: "duration must be greater than 0" (ranges and subquery steps), "division by zero" and "modulo by zero". A second helper, `constantDurationLiteral`, looks through parentheses and unary `+`/`-`, so these still fail at parse time:
+- `foo[(0)]`
+- `foo[-(5s)]`
+- `foo[1m:(-5s)]`
+- `foo offset (4d/(0))`
+- `foo offset (4d%-(0))`
+
+**Behaviour changes to know about:**
+- **Different AST:** `foo offset (5)` now produces `OriginalOffsetExpr` instead of a constant `OriginalOffset`. The engine works out the value when the query runs, just as it already did for `foo offset (5m + 1m)`. I changed the two existing test expectations (`foo offset +(5)` and `foo offset -(5)`) to match.
+- **`+` is dropped:** `foo offset +(5)` prints as `foo offset (5)`. This matches how unary plus already prints elsewhere, e.g. `+(5*2)` → `(5 * 2)`.
+- **Nested parens collapse:** `((5m))` prints as `(5m)`, the same as nested parens around multi-term duration expressions today.
+- **Parens kept in sums too:** `foo[(5s)+1s]` now prints `foo[(5s) + 1s]` rather than `foo[5s + 1s]`.
+
+**Tests added:**
+- `printer_test.go`: round-trip cases for offsets, ranges and subqueries.
+- `parse_test.go`: the parse-error cases above.
+- `promqltest/testdata/duration_expression.test`: evaluation cases confirming parenthesised literals give the same results as plain ones. I made sure these really run: a deliberately wrong expected value made them fail.
+
+A suggested PR title is `fix(PromQL): preserve parentheses around duration literals in String()`, with release note `[BUGFIX] PromQL: Preserve parentheses around a plain duration literal (e.g. `foo offset (5m)`) when printing expressions.`

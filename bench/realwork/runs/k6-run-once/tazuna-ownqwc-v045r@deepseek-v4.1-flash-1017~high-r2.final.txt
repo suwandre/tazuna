@@ -1,0 +1,18 @@
+Implemented `--once` for single-run execution.
+
+### What changed
+- Added the `--once` flag to the shared option flag set, so it works with `k6 run`, `k6 archive`, `k6 cloud run`, and `k6 cloud run --local-execution`.
+- Added `Once` to `lib.Options` and `internal/cmd.Config`, including config merging.
+- Added post-consolidation transformation:
+  - No scenarios → creates `default` `shared-iterations` with 1 VU / 1 iteration.
+  - One scenario → replaces its executor with `shared-iterations`, preserving `exec`, `env`, `tags`, and scenario `options`.
+  - Multiple scenarios → `--once can run a single scenario only`.
+  - CLI execution shortcuts (`--vus`, `--iterations`, `--duration`, `--stage`) → `--once cannot be combined with ...`.
+  - Script/env execution shortcuts are discarded in favor of `--once`.
+- Kept `Once` out of archives and serialized options.
+- Added config-consolidation tests covering the no-scenario, single-scenario, multi-scenario, and shortcut-conflict paths.
+
+### Verification
+- `go test ./internal/cmd -run TestConfigConsolidation -count=1` ✅
+- `go test ./lib ./lib/executor -count=1` ✅
+- `go test ./internal/cmd -count=1` runs all tests except the environment-dependent `TestStdLogOutputIsSet`, which fails because outbound HTTP requests are blocked in this sandbox (“Blocked by the benchmark”), unrelated to these changes.

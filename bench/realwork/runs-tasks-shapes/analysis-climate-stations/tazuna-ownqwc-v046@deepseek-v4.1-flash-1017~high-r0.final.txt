@@ -1,0 +1,13 @@
+Done. `answers.json` is written, generated reproducibly by `analysis.py`.
+
+**Key rule applications**
+- Rows shifted by each station's fixed offset; only local-2025 rows used; 8,760 local hours per station.
+- `-9999` treated as missing per field (so `missing_hours` counts those plus absent hours).
+- Duplicates: first row per timestamp kept, later ones dropped file-wide → **235** (`ST02` 35, `ST04` 140, `ST05` 60).
+- `ST03`: temperatures before `2025-04-15T09:00Z` read as Fahrenheit and converted (missing stays missing); Celsius afterwards.
+- `.jsonl` `prcp` divided by 10 (tenths of mm); precip sums all used hours; temperatures use only complete days (≥18 valid hours).
+- Heatwaves are maximal runs of consecutive complete days with max ≥ 30.0 °C, counted per run ≥ 3 days; runs break on any non-qualifying/incomplete/missing day.
+
+**Headline results**: 355–360 complete days per station; warmest months follow hemisphere (northern July/Aug, ST06 January); 8 heatwaves at ST04, longest heatwave ST04 2025-08-14, 15 days (unique, no tie); coldest night ST03 2025-01-20 (−21.83 °C); wettest day ST04 2025-10-06 (83.5 mm).
+
+**Verification**: an independently written second implementation reproduced every figure (complete days, means, ranges, frost days, months, heatwave runs, precip, missing/duplicate counts); per-day valid-hour counts never exceed 24; no ties exist for coldest night, wettest day, longest heatwave or any warmest month, so the unspecified tie-breaks don't affect the output.

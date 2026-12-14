@@ -1,0 +1,24 @@
+I've built `sitegen` as specified in SPEC.md, using only the Python standard library. `python3 -m sitegen build example OUT` exits 0 and writes the home page, two post pages (the draft `ideas.md` is left out), three tag pages, `feed.xml` and `static/style.css`. I checked the generated pages and feed by hand against the spec. I also added 15 unittest tests, and all pass (`python3 -m unittest`).
+
+**What's in it**
+- `sitegen/markdown.py`: the Markdown subset. Inline markup runs in the spec's order: code spans, then escaping, then links, then `**…**` and then `*…*`. The same pass also produces the plain text used for the feed summary.
+- `sitegen/build.py`: reads `site.json`, the templates and the posts, builds every page in memory, and only then clears and writes `OUT`.
+- `sitegen/cli.py` and `__main__.py`: the `build SRC OUT` command.
+- `tests/test_sitegen.py`: covers the example site, replacing `OUT`, byte-for-byte static copies, drafts and ordering, CRLF files, inserted values not being expanded again, the 10-post feed limit and the empty feed, every kind of error, and Markdown edge cases.
+
+**Errors**
+- Each line has the form `error: PATH: MESSAGE` and the exit status is 1.
+- The duplicate-slug message matches the spec exactly.
+- If there is any error, `OUT` is not created, and an existing `OUT` is left exactly as it was.
+- All problems are reported in one run: `site.json`, then the templates, then the posts in file-name order.
+
+**Choices I made where the spec is silent** (other tools might depend on these):
+1. **Message wording.** The spec only fixes the duplicate-slug message, so I wrote the others (e.g. `invalid date "2025-02-30" (expected a real date as YYYY-MM-DD)`, `line 4: unknown key "foo"`, `unknown placeholder "nope"`).
+2. **One line per file.** A post or template with several problems gets one line, for the first problem found. I read "every invalid post gets its line" as one line per post.
+3. **Duplicate slugs only count valid posts.** A post that already has another error doesn't claim its slug.
+4. **`content/` is required.** If it's missing, that's an error, because the spec only marks `static/` as optional.
+5. **"Blank" means empty or spaces only**, as the spec says. A line holding only a tab counts as paragraph text.
+6. **`***a***` gives badly nested HTML** (`<strong><em>a</strong></em>`). That is what following the spec's two passes literally produces, so I left it.
+7. **`OUT` inside `SRC/static/`.** The static copy skips it, so rebuilding there doesn't copy the old output into the new one.
+
+I also added a `.gitignore` for `__pycache__/` and a line in the README on how to run the tests. Nothing is committed.

@@ -1,0 +1,15 @@
+Both import blocks are now honored: `terraform plan` for the reported config should show `2 to import, 0 to add`. I reproduced the bug with a new test before fixing it, and that test now passes.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) deduplicated import blocks by `addrs.ConfigResource`, which has no instance key. The second block for `terraform_data.t` hit the "already seen" branch and was silently dropped. That's why the first-declared block won, and why the other instances were planned as creates.
+
+**Changes:**
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns a slice of every import block. The only dedup left is the original parent-overrides-child rule: a block is skipped only if an ancestor module already targets the same resource. Multiple blocks in one module, targeting different keys, are all kept. This matches the existing validation, which only rejects identical static `to` addresses.
+- **`internal/terraform/context_plan.go`**: `findImportTargets` iterates the slice.
+- **`internal/terraform/transform_config.go`**: The config-generation fallback now creates one node per unconfigured resource, carrying all its import targets. Without this, multiple blocks for one missing resource would have produced duplicate nodes.
+- **`internal/terraform/context_plan_import_test.go`**: Added `TestContext2Plan_importMultipleInstancesOfSameResource`, which has three static import blocks for a `for_each` resource and checks each instance gets its own ID. It failed before the fix with `["b"]` and `["c"]` planned as Create.
+
+**Verification:**
+- `go test` passes for `internal/refactoring`, `internal/configs`, and `internal/terraform`, including the new test. The existing parent-override test (`context_apply_import_test.go`) still passes.
+- `internal/command` has one failure, `TestInit_providerLockFileReadonly`, a provider-checksum test. It also fails with my changes stashed, so it's pre-existing and unrelated.
+
+**Not addressed:** `node_resource_plan.go:354` still passes `n.importTargets[0].Config` to every instance. It only feeds config generation, so it doesn't cause the reported bug, but it would give the wrong config to instances targeted by later blocks if generation ever runs on such a resource. I left it alone to keep this change focused. I haven't committed anything.

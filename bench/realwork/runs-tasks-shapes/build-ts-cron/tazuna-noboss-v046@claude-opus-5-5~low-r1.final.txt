@@ -1,0 +1,24 @@
+I've written the library in `src/cron.ts`, with tests in `test/cron.test.ts`. All tests pass with `npm test`; I added that script to `package.json`.
+
+**Parsing (`parse`)**
+- Handles everything the spec lists: lists, ranges, steps, the `a/n` shorthand, month and weekday names in any letter case, and the macros.
+- Day-of-week 7 is read as Sunday (0). The values in each field come back sorted with no duplicates.
+- Every invalid input throws a `CronError` with a message saying what is wrong. That includes expressions that can never fire, such as `0 0 30 2 *`.
+- The returned `Schedule` has two extra fields, `dayOfMonthRestricted` and `dayOfWeekRestricted`. They record whether each day field starts with `*`, which decides whether a day must match either field or both.
+
+**Finding runs (`nextRuns`)**
+- Instead of stepping minute by minute, the search jumps over months, days and hours that can't match. 200 runs of `0 0 29 2 *` take a few milliseconds, and 2100 is correctly skipped as a non-leap year.
+- It starts at the first whole minute strictly after `from` and doesn't change `from`.
+- It throws a `RangeError` if `count` isn't an integer from 1 to 1000 or `from` isn't a valid `Date`.
+
+**Choices the spec left open**
+- `matches` throws a `RangeError` for an invalid `Date`, the same way `nextRuns` does.
+- `7/n` in the day-of-week field is rejected, because it means the range 7–6, which starts after it ends.
+- Leading zeros such as `05` are accepted as plain decimal numbers.
+- Years 0–99 are handled as real years. JavaScript's `Date.UTC` would otherwise treat them as 1900–1999.
+
+**What the tests cover**
+- The parsing and timing examples from the spec, plus a long list of invalid expressions.
+- The either/both rule for the two day fields.
+- The skip over 2100 for February 29, and a timing check on the 200-run case.
+- That `from` is left unchanged, and the `RangeError` cases.

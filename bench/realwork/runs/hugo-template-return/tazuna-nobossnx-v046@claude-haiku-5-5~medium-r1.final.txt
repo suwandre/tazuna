@@ -1,0 +1,14 @@
+`return` now works in any template, not just partials, and it stops execution at the point it's called. The template-execution fork is untouched: the sentinel travels as an ordinary error wrapped by `ExecError`, so `errors.As` can find it.
+
+The targeted tests pass: `tpl/partials`, `tpl/templates`, `tpl/tplimpl`, and the `hugolib` return/rebuild/partial tests. `gofmt` and `go vet` are clean. I did not run `./check.sh`, which is the full lint and test pass, so that is still open. Nothing is committed.
+
+What changed:
+
+- **Sentinel** (`tpl/tplimpl/templatestore.go`): `ReturnErr{Value}` is returned by the `return` function. `ExecuteWithContextAndKey` lets it through without adding file context. `ExecuteWithContext`, used for ordinary page and layout rendering, treats it as a normal finish.
+- **Function** (`tpl/partials/partials.go`, `init.go`): `Namespace.Return` replaces the placeholder. With no argument it yields `template.HTML("")`, as the docs describe. With more than one argument it errors with `return takes at most one value, got N`.
+- **Partials** (`doInclude`): it now always captures output in a buffer. A `ReturnErr` supplies the result; otherwise the rendered output is used. The `contextWrapper` and `HasReturn` machinery is gone.
+- **Parse rewrite** (`tpl/tplimpl/templatetransform.go`): the "must be last" rewrite is removed. I kept one small rewrite. The documented form `{{ return math.ModBool . 2 }}` passes unparenthesized arguments, so `groupReturnArgs` wraps them in a pipe. It copies the existing parse nodes rather than building new ones, because the parser's unexported tree pointer has to stay set for error locations.
+- **Tests**: I added end-to-end tests for early exit in a regular template, early exit from a range inside a partial, a `return` that is not last, a nested partial, a bare `return`, and the too-many-values error. I also changed one existing expectation in `TestPartialReturnPanicIssue13600`. The old message came from the removed rewrite; the new one (`error calling delimit`) is the real failure, and the test still guards the panic.
+- **Docs**: `return.md` and `Include.md` no longer say `return` must be last or that only the first one runs.
+
+Decision for you: the unparenthesized form stays supported because the docs use it. Dropping it would be a breaking change, and the wrapping rewrite is about 20 lines.

@@ -1,0 +1,16 @@
+I've built the booking service, and the tests I wrote for it pass, including under `-race`. I haven't committed anything.
+
+**What's there**
+- `booking/handler.go` has `NewHandler(dataDir)`, the routing, validation and JSON responses. It uses only the standard library.
+- `booking/store.go` holds the state in memory behind one lock. The overlap check and the insert are a single locked step, so concurrent requests can't double-book. Every change is saved to `dataDir/state.json` before it takes effect (written to a temp file, synced, then renamed over the old one). If the save fails, the change is undone and the request gets a 500.
+- Reopening the same folder restores rooms, bookings and both id counters. A corrupt `state.json` makes `NewHandler` return an error, and an empty `dataDir` is also an error.
+- `cmd/rooms/main.go` serves the handler on `:8080` with `./data`. I added a `.gitignore` for `data/`.
+- `booking/handler_test.go` covers each rule in the spec, the 404/400/422/409 order, persistence across handlers, and 50 concurrent requests for the same slot (exactly one succeeds).
+
+**Choices the spec left open**
+- A non-numeric or zero id in a path, such as `/rooms/abc`, answers 404.
+- A route with an unsupported method answers 405 with an `Allow` header. 404 and 405 bodies are JSON errors.
+- For `GET /rooms/{id}/bookings` and `/availability`, the room check (404) comes before the `date` check (400).
+- Booking titles are stored exactly as sent. They are only checked for being empty after trimming, because the spec says nothing about trimming them. Room names are stored trimmed.
+- A request body over 1 MB answers 400.
+- If two handlers are live on the same folder at once, they don't coordinate. The spec only asks that a new handler picks up where the last one stopped.

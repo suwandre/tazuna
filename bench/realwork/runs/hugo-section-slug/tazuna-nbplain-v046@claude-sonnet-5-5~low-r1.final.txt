@@ -1,0 +1,11 @@
+Section pages now honor `slug`, and the slug carries through to every descendant section and page. For your example, the Spanish pages come out at `/ayuda/` and `/ayuda/como-frobear/`.
+
+The new test `TestSectionSlug` in `hugolib/section_slug_test.go` passes. It covers a slugged section, a slugged bundle page under it, a nested slugged section, and a plain page under that nested section.
+
+The full `hugolib` run has failures, but they're the same ones that fail without my change: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They look like network or git-module tests, but I didn't check why they fail. `resources/page` passes. I haven't run `./check.sh`.
+
+I only tested sections, not taxonomy and term pages, though the issue title mentions them. The new code applies to any branch page, so they may work, but I haven't tried them.
+
+The change adds a `Dir` field to `TargetPathDescriptor`. It holds the page's directory with ancestor section slugs substituted, and `CreateTargetPaths` uses it in place of the raw section path. The code is in `hugolib/page__paths.go` (the new `sluggedDir`) and `resources/page/page_paths.go`.
+
+A permalink config for the section (`ExpandedPermalink`) still overrides the slug, as before.

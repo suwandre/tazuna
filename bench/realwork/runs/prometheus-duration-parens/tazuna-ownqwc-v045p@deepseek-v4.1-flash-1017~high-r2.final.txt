@@ -1,0 +1,8 @@
+Implemented the fix.
+
+- Added `Wrapped` to `NumberLiteral` and made `NumberLiteral.String()` emit parentheses when set.
+- Updated the parser so wrapped literals stay as duration expressions in offset, range, and subquery positions (via an identity `DurationExpr`), preserving parens instead of folding them into `time.Duration`.
+- Updated unary duration handling so `-(5)` prints as `-(5)`, while `(-5)` stays `(-5)`.
+- Regenerated `generated_parser.y.go` and updated/added parser and printer tests covering all reported cases.
+
+Verified with `go test ./promql/parser` and the duration visitor tests in `./promql`.

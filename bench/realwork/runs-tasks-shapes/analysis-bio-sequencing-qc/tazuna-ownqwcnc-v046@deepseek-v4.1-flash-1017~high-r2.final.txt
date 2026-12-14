@@ -1,0 +1,18 @@
+`answers.json` is written and validated (counts are internally consistent: 2,794 discarded + 20,256 passing = 23,050 reads in).
+
+## What I did
+
+Implemented the README protocol exactly, over the 9 FASTQ files (all 76 bp, Phred+33, no malformed records), with `run_notes.md` overriding the sample sheet:
+
+- **Barcode swap applied:** S03 = `TTAGGCAT` files, S04 = `TGACCAGT` files (notes of 2026-12-02).
+- **S08 (`GATCAGTC`) excluded everywhere** — not a key, not in any total, condition pool or list (notes of 2026-12-03).
+- **S05** = both lanes (`GCCAATGA_L001` + `L002`, 2,550 reads); all others lane 1.
+- Per read: leftmost full adapter (`AGATCGGAAGAGC`) cut, else longest trailing adapter prefix of 5–12 bases (426 reads); then trailing bases with Q<20 removed; then filters in order with strict boundaries (length <30, `N*20 > length`, mean Q <25) — the 84 reads sitting exactly on the 5% N boundary and 10 reads with mean Q exactly 25 correctly pass. GC excludes N from the denominator; duplicates use first-occurrence semantics; 6-mers skip N-containing windows, ties broken alphabetically (no ties occurred).
+
+## Key results
+
+- Run pass rate: **87.88%**; adapter-trimmed reads: **3,899**; discarded: 1,862 too_short, 298 too_many_n, 634 low_quality.
+- **`failing_samples`: ["S03"]** — 2,395/3,400 reads pass (70.44%, below 85%). This is a consequence of the barcode correction: the `TTAGGCAT` library (now S03) has the elevated N/low-quality content, whereas under the uncorrected sheet S04 would have failed instead.
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.
+
+Verified with an independent second implementation (recounted adapter cases, boundary reads, k-mer margins, and high-precision rounding — no metric fell near a .00x5 rounding boundary).

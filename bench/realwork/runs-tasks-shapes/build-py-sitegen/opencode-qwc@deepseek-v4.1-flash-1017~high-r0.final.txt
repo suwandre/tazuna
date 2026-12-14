@@ -1,0 +1,7 @@
+Implemented the static site generator in `sitegen/` using only the Python standard library:
+
+- `sitegen/markdown.py` — block parsing, inline Markdown, HTML escaping, and feed summary extraction
+- `sitegen/builder.py` — site loading, front matter validation, duplicate slug detection, template rendering, output generation, static copying, and errors
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`
+
+Verified against `example/`, including builds into existing output directories, feed generation, drafts, tag pages, static assets, duplicate slug errors, and no-write-on-error behavior.

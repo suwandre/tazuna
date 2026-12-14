@@ -1,0 +1,15 @@
+Import blocks for different instances of the same resource are now all honored. The reproduction case now plans `2 to import, 0 to add` instead of dropping the second block.
+
+**Root cause:** `refactoring.FindImportStatements` was meant to let a parent module's import block override a child module's block for the same resource. It keyed results only by the config resource address, though, so any second import block for that resource was treated as a duplicate and silently discarded. That includes `to = terraform_data.t["b"]` in the same module.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: returns a flat `[]ImportStatement`. A block is skipped only if a different module already claimed that resource (so parent-overrides-child still works). Blocks in the same module are all kept.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slice.
+- `internal/terraform/transform_config.go`: import targets for a resource with no config (config-generation path) now share one graph node. Otherwise keeping several targets would create duplicate nodes for the same address.
+- Tests:
+  - `TestContext2Plan_importForEachMultipleInstances` (new): two for_each import blocks in one plan. It fails on the original code, where `["b"]` is missing.
+  - `TestFindImportStatements` (new, with `testdata/import-statements`): checks both for_each blocks are kept and a parent block overrides the child's for the same resource.
+
+**Verification:** `go test` passes for `./internal/refactoring/` and `./internal/terraform/` (including the import-related tests). `gofmt` is clean. `./internal/command/` has one failure, `TestInit_providerLockFileReadonly`, which also fails on the unmodified code.
+
+**Not changed:** `node_resource_plan.go` still sets `importConfig` from `n.importTargets[0].Config` for every instance. That field is only read when generating config, which requires a resource with no config, and `for_each` config generation is already a TODO. So it doesn't affect this bug, but it's worth fixing if config generation for `for_each` is ever added.

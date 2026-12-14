@@ -1,0 +1,8 @@
+Implemented the fix.
+
+- Parenthesised numeric duration literals are now represented as a wrapped `*DurationExpr` (unary `+`), so `(N)`, `-(N)`, and `+(N)` survive `Expr.String()` in offset and range/subquery positions.
+- Preserved parse-time validation of non-positive durations, including wrapped literals such as `foo[(-5)]`, `foo[(0)]`, and `foo[-(5)]`.
+- Regenerated `generated_parser.y.go` from the grammar.
+- Updated parse expectations and added round-trip cases in `printer_test.go` for `(5)`, `+(5)`, `-(5)`, `(5m)`, `[(5s)]`, and subqueries.
+
+Verified with `go test ./promql/...`.

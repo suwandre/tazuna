@@ -1,0 +1,19 @@
+I built the booking service from SPEC.md, and its tests pass with `go test -race ./...`.
+
+- **What's there:**
+  - `booking/handler.go` has the routing, validation and responses.
+  - `booking/store.go` has the in-memory state and persistence.
+  - `booking/booking_test.go` has the tests.
+  - `cmd/rooms/main.go` serves on `:8080` with `./data`.
+- **Persistence:** every change is written to `<dataDir>/rooms.json` before the response is sent. The write goes to a temp file, is synced and renamed into place. If the write fails, the in-memory change is rolled back and the request gets a 500. The id counters are saved too, so ids are not reused after a delete. A new `NewHandler` on the same folder carries on from there. A corrupt state file makes `NewHandler` return an error.
+- **Concurrency:** one mutex covers the room check, the capacity check, the overlap check and the write. A test fires 40 identical booking requests at once and exactly one succeeds.
+- **Validation:** the checks run in the spec's order (404, then 400, then 422, then 409). Room names are limited to 60 characters, counted as characters rather than bytes.
+- **Choices the spec didn't settle:**
+  - A malformed id, or `DELETE` of a booking that doesn't exist, returns 404.
+  - Unknown fields in a request body are ignored.
+  - A `capacity` or `guests` value that isn't a whole number returns 400.
+  - A 405 response includes an `Allow` header.
+  - Unknown paths and wrong methods also get a JSON error body.
+- **Tests:** they cover the main flow, offset normalisation to UTC, quarter-hour and duration limits, over-midnight bookings, availability merging (including a fully booked day, which gives `[]`), persistence across handlers, id non-reuse and the concurrent case.
+
+I haven't started the `cmd/rooms` server by hand.

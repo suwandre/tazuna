@@ -1,0 +1,21 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. `go test ./promql/...` passes.
+
+Results for the reported cases:
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5s)` |
+| `foo offset +(5)` | `foo offset (5s)` |
+| `foo offset -(5)` | `foo offset -(5s)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+Two things differ from the input text:
+- **Unit:** bare numbers print as `5s`, as before the change.
+- **Unary plus:** `+(5)` prints as `(5s)`, dropping the `+`. That is what `+(5m + 1m)` already did, so I left it.
+
+`*NumberLiteral` has no `Wrapped` field, so I wrapped the lone literal in a `*DurationExpr` with `Op: ADD` and `Wrapped: true`. The change is in the `paren_duration_expr` grammar rule and in `applyUnaryOpToDurationExpr` in `parse.go`. I regenerated `generated_parser.y.go` with goyacc.
+
+The AST for these inputs changes. `foo offset (5)` and `foo offset -(5)` now set `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two existing `TestParseExpressions` cases for `foo offset +(5)` and `foo offset -(5)` to expect that. I added the five round-trip cases above to `TestExprString`. The parser tests don't cover `foo[(5s)]`'s AST shape.
+
+I didn't commit anything.

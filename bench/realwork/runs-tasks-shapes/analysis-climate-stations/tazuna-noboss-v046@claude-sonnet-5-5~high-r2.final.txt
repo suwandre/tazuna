@@ -1,0 +1,15 @@
+I've written the 2025 summary to `answers.json` in the memo's format. I computed it with a script, `/tmp/work/calc.py`, kept outside the repo. I haven't compared the figures against any reference numbers.
+
+**How the rules were applied:**
+- **ST03 temperatures:** the changelog says ST03.csv switched from Fahrenheit to Celsius at 2025-04-15T09:00Z. I converted every earlier row to Celsius.
+- **Duplicates:** I kept only the first row for each timestamp in each file and dropped the rest, whatever their values. That removed 235 rows across all files, including rows outside 2025.
+- **Units and missing values:** `-9999` was treated as missing. The `.jsonl` precipitation values were divided by 10 to give mm.
+- **Local days:** each timestamp was shifted by the station's UTC offset, and only local-2025 rows were used.
+- **Rounding:** I did the arithmetic in exact fractions and rounded only the final figures.
+
+**Headline results:**
+- **Longest heatwave:** 15 days at ST04, starting 2025-08-14.
+- **Coldest night:** ST03, 2025-01-20, at -21.83 °C.
+- **Wettest day:** ST04, 2025-10-06, with 83.5 mm.
+
+The memo's questions each have a single answer, so there were no ties to break.

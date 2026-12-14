@@ -1,0 +1,16 @@
+Sections, taxonomies and term pages now honour `slug` in front matter, and the slug applies to the page's own path and every descendant's. The new tests pass, and they fail on the unchanged code.
+
+**What changed**
+- `hugolib/page__paths.go`: a new helper, `sluggedSectionDir`, walks from the page's section up to the root and replaces each section's directory segment with its `slug` when one is set. It returns an empty string when no section in the chain has a slug, so sites without slugs get exactly the old paths.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SluggedDir` field, used in place of the raw directory when set. An explicit `ExpandedPermalink` still takes precedence.
+- `hugolib/section_slug_test.go`: two end-to-end tests:
+  - `TestSectionSlugAppliesToSectionAndDescendants` checks the example from the issue (`help/` → `es/ayuda/` and `es/ayuda/como-frobear/`) and that the English paths are unchanged.
+  - `TestSectionSlugAppliesToTaxonomyAndTerm` checks a taxonomy slug (`es/etiquetas/`) and a term slug (`es/etiquetas/fu/`).
+
+**Verification**
+- `go test` passes for the new tests, `TestPermalink*`, `TestRelativeURLInFrontMatter`, and the `resources/page` package.
+- `gofmt` and `go vet` are clean on the touched packages.
+- I did not run `./check.sh`, since it's the full repo check.
+
+**Known limitation**
+- A section whose path comes from a permalink pattern (`ExpandedPermalink`) keeps that pattern, so its slug has no effect on the output path there. The existing `:slug`/`:sections` permalink tokens already read section slugs, so those stay consistent.

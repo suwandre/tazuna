@@ -1,0 +1,18 @@
+Implemented the fix.
+
+### Root cause
+`refactoring.FindImportStatements` stored imports in a map keyed by `addrs.ConfigResource`. Multiple import blocks targeting different instances of the same `for_each`/`count` resource therefore collided, so only the first block was retained.
+
+### Changes
+- Changed `FindImportStatements` to return all import statements in declaration order.
+- Preserved parent-module precedence: an import block in a parent module still overrides child-module imports targeting the same configuration resource.
+- Kept all import blocks within the same module, since they may target different resource instances.
+- Updated `Context.findImportTargets` for the new return type.
+- Added a regression test covering two import blocks targeting different instances of the same `for_each` resource.
+
+### Tests run
+```bash
+go test ./internal/configs ./internal/refactoring ./internal/terraform -count=1
+```
+
+All pass.

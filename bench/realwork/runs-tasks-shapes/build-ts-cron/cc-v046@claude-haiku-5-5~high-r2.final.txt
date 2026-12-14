@@ -1,0 +1,20 @@
+The library is in place under `src/` and all 25 tests pass. `tsc --noEmit` with the existing tsconfig is clean, and nothing is committed.
+
+**Files**
+- `src/cron.ts`: the public API — `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` type.
+- `src/fields.ts`: expression parsing, macros, validation and the never-fires check.
+- `src/error.ts`: the `CronError` class.
+- `test/cron.test.ts`: tests written with the built-in `node:test`. Run with `node --test test/cron.test.ts`.
+
+**Verification**
+- The 25 tests cover each rule in SPEC.md: names, steps, `7` as Sunday, macros, whitespace, every invalid-expression case, the day-matching rules, the whole-minute boundaries, month lengths, Gregorian leap years, and the argument errors.
+- A differential check against a brute-force minute-by-minute scan passed on 400 random expressions and start dates. That scan lives outside the repo.
+- The 200-run leap-day case takes about 8 ms. The worst sparse case I tried (1000 runs of Feb 29 falling on a Sunday) takes about 260 ms.
+
+**Choices where the spec was silent or literal**
+- `0 0 * * 7/2` is rejected. The spec says `a/n` means `a-L/n` with `L = 6` for day of week, so `7-6/2` is a start-after-end error. Say if you want `7/n` to mean Sunday alone.
+- "Starts with `*`" is a literal text check on the field, so `*,5` counts as unrestricted. This matches classic cron.
+- A non-string expression throws `CronError`.
+- `matches` throws `RangeError` for an invalid `Date`. The spec only defined this for `nextRuns`.
+- If the next run would fall beyond the largest representable `Date` (year 275760), `nextRuns` throws `RangeError` rather than returning fewer than `count` dates or hanging.
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which the spec allows.

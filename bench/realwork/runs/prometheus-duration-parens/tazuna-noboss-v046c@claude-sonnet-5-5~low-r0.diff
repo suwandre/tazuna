@@ -1,0 +1,217 @@
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..776f42a 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -1402,6 +1402,11 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
++                            if n, ok := $2.(*NumberLiteral); ok {
++                                // Keep the parentheses on round-trip.
++                                $$ = &DurationExpr{Op: ADD, RHS: n, Wrapped: true, StartPos: $1.Pos, EndPos: $3.Pos + 1}
++                                break
++                            }
+                             $$ = $2
+                         }
+                 ;
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..6f31273 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -2546,6 +2546,11 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
++			if n, ok := yyDollar[2].node.(*NumberLiteral); ok {
++				// Keep the parentheses on round-trip.
++				yyVAL.node = &DurationExpr{Op: ADD, RHS: n, Wrapped: true, StartPos: yyDollar[1].item.Pos, EndPos: yyDollar[3].item.Pos + 1}
++				break
++			}
+ 			yyVAL.node = yyDollar[2].node
+ 		}
+ 	}
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..58c7159 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1240,6 +1240,10 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 			return &NumberLiteral{Val: 0}
+ 		}
+ 		e.PosRange.Start = op.Pos
++		if wrapped {
++			// Keep the parentheses on round-trip.
++			return &DurationExpr{Op: ADD, RHS: e, Wrapped: true, StartPos: op.Pos}
++		}
+ 		return e
+ 	default:
+ 		p.addParseErrf(op.PositionRange(), "expected number literal or duration expression")
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..566d406 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,19 +1716,48 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				Wrapped:  true,
++				RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 11, End: 14}},
++				StartPos: 11,
++				EndPos:   0,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+ 			PosRange: posrange.PositionRange{Start: 0, End: 15},
+ 		},
+ 	},
++	{
++		input: "foo offset (5)",
++		expected: &VectorSelector{
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				Wrapped:  true,
++				RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 12, End: 13}},
++				StartPos: 11,
++				EndPos:   14,
++			},
++			LabelMatchers: []*labels.Matcher{
++				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
++			},
++			PosRange: posrange.PositionRange{Start: 0, End: 14},
++		},
++	},
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				Wrapped:  true,
++				RHS:      &NumberLiteral{Val: -5, PosRange: posrange.PositionRange{Start: 11, End: 14}},
++				StartPos: 11,
++				EndPos:   0,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1746,6 +1775,98 @@ var testExpr = []struct {
+ 			},
+ 		},
+ 	},
++	{
++		input: "foo + bool bar",
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 4, End: 9},
++				Err:           errors.New("bool modifier can only be used on comparison operators"),
++				Query:         "foo + bool bar",
++			},
++		},
++	},
++	{
++		input: "foo + bool 10",
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 4, End: 9},
++				Err:           errors.New("bool modifier can only be used on comparison operators"),
++				Query:         "foo + bool 10",
++			},
++		},
++	},
++	{
++		input: "foo and bool 10",
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 4, End: 11},
++				Err:           errors.New("bool modifier can only be used on comparison operators"),
++				Query:         "foo and bool 10",
++			},
++			ParseErr{
++				PositionRange: posrange.PositionRange{End: 15},
++				Err:           errors.New(`set operator "and" not allowed in binary scalar expression`),
++				Query:         "foo and bool 10",
++			},
++		},
++	},
++	// Test Vector selector.
++	{
++		input: "foo",
++		expected: &VectorSelector{
++			Name: "foo",
++			LabelMatchers: []*labels.Matcher{
++				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
++			},
++			PosRange: posrange.PositionRange{Start: 0, End: 3},
++		},
++	},
++	{
++		input: "min",
++		expected: &VectorSelector{
++			Name: "min",
++			LabelMatchers: []*labels.Matcher{
++				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "min"),
++			},
++			PosRange: posrange.PositionRange{Start: 0, End: 3},
++		},
++	},
++	{
++		input: "foo offset 5m",
++		expected: &VectorSelector{
++			Name:           "foo",
++			OriginalOffset: 5 * time.Minute,
++			LabelMatchers: []*labels.Matcher{
++				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
++			},
++			PosRange: posrange.PositionRange{Start: 0, End: 13},
++		},
++	},
++	{
++		input: "foo offset -7m",
++		expected: &VectorSelector{
++			Name:           "foo",
++			OriginalOffset: -7 * time.Minute,
++			LabelMatchers: []*labels.Matcher{
++				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
++			},
++			PosRange: posrange.PositionRange{Start: 0, End: 14},
++		},
++	},
++	{
++		input: `http_requests{group="production"} + on(instance) group_left(job,instance) cpu_count{type="smp"}`,
++		fail:  true,
++		errors: ParseErrors{
++			ParseErr{
++				PositionRange: posrange.PositionRange{Start: 34, End: 72},
++				Err:           errors.New("label \"instance\" must not occur in ON and GROUP clause at once"),
++				Query:         `http_requests{group="production"} + on(instance) group_left(job,instance) cpu_count{type="smp"}`,
++			},
++		},
++	},
+ 	{
+ 		input: `foo OFFSET 1h30m`,
+ 		expected: &VectorSelector{
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..deebb86 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -245,6 +245,9 @@ func TestExprString(t *testing.T) {
+ 			in:  "1048576",
+ 			out: "1048576",
+ 		},
++		{in: "foo offset (5)", out: "foo offset (5)"},
++		{in: "foo offset (5m)", out: "foo offset (5m)"},
++		{in: "foo offset +(5)", out: "foo offset (5)"},
+ 		{
+ 			in: "foo[step()]",
+ 		},

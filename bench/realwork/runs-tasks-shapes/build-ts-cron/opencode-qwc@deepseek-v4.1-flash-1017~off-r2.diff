@@ -1,0 +1,590 @@
+diff --git a/src/calendar.ts b/src/calendar.ts
+new file mode 100644
+index 0000000..9c5ed43
+--- /dev/null
++++ b/src/calendar.ts
+@@ -0,0 +1,86 @@
++// Gregorian calendar arithmetic on UTC instants. Instants are milliseconds since the epoch,
++// but throughout this module we work with whole UTC minutes to stay clear of overflow limits.
++
++export const MS_PER_MINUTE = 60_000;
++export const MINUTES_PER_HOUR = 60;
++export const HOURS_PER_DAY = 24;
++export const MINUTES_PER_DAY = MINUTES_PER_HOUR * HOURS_PER_DAY;
++
++function mod(a: number, n: number): number {
++  const r = a % n;
++  return r < 0 ? r + n : r;
++}
++
++function floorDiv(a: number, n: number): number {
++  return Math.floor(a / n);
++}
++
++export function isLeapYear(year: number): boolean {
++  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
++}
++
++const DAYS_IN_MONTH_COMMON = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
++
++export function daysInMonth(year: number, month: number): number {
++  if (month === 2) return isLeapYear(year) ? 29 : 28;
++  return DAYS_IN_MONTH_COMMON[month - 1]!;
++}
++
++/** Days since 1970-01-01 for a Gregorian civil date (proleptic, any year). */
++export function daysFromCivil(year: number, month: number, day: number): number {
++  const y = month <= 2 ? year - 1 : year;
++  const era = floorDiv(y, 400);
++  const yoe = y - era * 400; // 0..399
++  const mp = (month + 9) % 12; // March = 0
++  const doy = floorDiv(153 * mp + 2, 5) + day - 1; // days since March 1
++  const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
++  return era * 146097 + doe - 719468;
++}
++
++/** Gregorian civil date for a count of days since 1970-01-01. */
++export function civilFromDays(days: number): { year: number; month: number; day: number } {
++  const z = days + 719468;
++  const era = floorDiv(z, 146097);
++  const doe = z - era * 146097; // 0..146096
++  const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
++  const y = yoe + era * 400;
++  const doy = doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100));
++  const mp = floorDiv(5 * doy + 2, 153);
++  const day = doy - floorDiv(153 * mp + 2, 5) + 1;
++  const month = mp < 10 ? mp + 3 : mp - 9;
++  return { year: month <= 2 ? y + 1 : y, month, day };
++}
++
++/** Day of week for a count of days since 1970-01-01: 0 = Sunday. 1970-01-01 was a Thursday. */
++export function dayOfWeek(days: number): number {
++  return mod(days + 4, 7);
++}
++
++/** Floor of an instant (ms) to its UTC minute, as whole minutes since the epoch. */
++export function floorMinute(ms: number): number {
++  return Math.floor(ms / MS_PER_MINUTE);
++}
++
++/** Whole UTC minutes since the epoch -> UTC fields. */
++export function fieldsOf(minute: number): { year: number; month: number; day: number; hour: number; wday: number } {
++  const days = Math.floor(minute / MINUTES_PER_DAY);
++  const rest = minute - days * MINUTES_PER_DAY;
++  const { year, month, day } = civilFromDays(days);
++  return { year, month, day, hour: Math.floor(rest / MINUTES_PER_HOUR), wday: dayOfWeek(days) };
++}
++
++/** First whole minute of a Gregorian date, in minutes since the epoch. */
++export function startOfDay(year: number, month: number, day: number): number {
++  return daysFromCivil(year, month, day) * MINUTES_PER_DAY;
++}
++
++/** Last whole minute of the civil year `year`. */
++export function endOfYear(year: number): number {
++  return startOfDay(year + 1, 1, 1) - 1;
++}
++
++/** Adds whole months to a (year, month) pair; month stays 1-12. */
++export function addMonths(year: number, month: number, months: number): { year: number; month: number } {
++  const total = year * 12 + (month - 1) + months;
++  return { year: Math.floor(total / 12), month: mod(total, 12) + 1 };
++}
+\ No newline at end of file
+diff --git a/src/cron.ts b/src/cron.ts
+new file mode 100644
+index 0000000..d461a35
+--- /dev/null
++++ b/src/cron.ts
+@@ -0,0 +1,290 @@
++import {
++  HOURS_PER_DAY,
++  MINUTES_PER_DAY,
++  MINUTES_PER_HOUR,
++  addMonths,
++  dayOfWeek,
++  daysInMonth,
++  fieldsOf,
++  floorMinute,
++  startOfDay,
++} from "./calendar.ts";
++import { CronError } from "./errors.ts";
++import {
++  DAY_OF_MONTH,
++  DAY_OF_WEEK,
++  FIELD_NAMES,
++  HOUR,
++  MINUTE,
++  MONTH,
++  parseField,
++} from "./field.ts";
++import type { Schedule } from "./types.ts";
++
++export { CronError } from "./errors.ts";
++export type { Schedule } from "./types.ts";
++
++/** The largest `count` that `nextRuns` accepts. */
++const MAX_COUNT = 1000;
++
++/** A Date cannot represent anything past this year, so the search stops there. */
++const LIMIT_YEAR = 275_760;
++
++const MACROS: ReadonlyMap<string, string> = new Map([
++  ["@yearly", "0 0 1 1 *"],
++  ["@annually", "0 0 1 1 *"],
++  ["@monthly", "0 0 1 * *"],
++  ["@weekly", "0 0 * * 0"],
++  ["@daily", "0 0 * * *"],
++  ["@midnight", "0 0 * * *"],
++  ["@hourly", "0 * * * *"],
++]);
++
++/** A Schedule plus the restrictions the parser noted along the way. */
++interface Compiled {
++  schedule: Schedule;
++  /** Both day fields are restricted, so a day matches when either one lists it. */
++  eitherDay: boolean;
++}
++
++/**
++ * Parses a five-field cron expression (or one of the `@macros`) into its expanded schedule.
++ *
++ * @throws CronError if the expression is invalid.
++ */
++export function parse(expr: string): Schedule {
++  const { schedule } = compile(expr);
++  return {
++    minute: [...schedule.minute],
++    hour: [...schedule.hour],
++    dayOfMonth: [...schedule.dayOfMonth],
++    month: [...schedule.month],
++    dayOfWeek: [...schedule.dayOfWeek],
++  };
++}
++
++function compile(expr: string): Compiled {
++  if (typeof expr !== "string") {
++    throw new CronError(`a cron expression must be a string, got ${typeof expr}`);
++  }
++
++  let text = expr.trim();
++  if (text === "") {
++    throw new CronError("the cron expression is empty");
++  }
++
++  if (text.startsWith("@")) {
++    const macro = MACROS.get(text.toLowerCase());
++    if (macro === undefined) {
++      throw new CronError(`unknown macro "${text}"`);
++    }
++    text = macro;
++  }
++
++  // Fields are separated by one or more spaces or tabs; anything else stays inside a field
++  // and is rejected there as an invalid value.
++  const pieces = text.split(/[ \t]+/);
++  if (pieces.length !== 5) {
++    throw new CronError(
++      `expected 5 fields (${FIELD_NAMES.join(" ")}), got ${pieces.length} in "${expr}"`,
++    );
++  }
++
++  const minute = parseField(MINUTE, pieces[0]!);
++  const hour = parseField(HOUR, pieces[1]!);
++  const dayOfMonth = parseField(DAY_OF_MONTH, pieces[2]!);
++  const month = parseField(MONTH, pieces[3]!);
++  const dayOfWeek = parseField(DAY_OF_WEEK, pieces[4]!);
++
++  const schedule: Schedule = {
++    minute: minute.values,
++    hour: hour.values,
++    dayOfMonth: dayOfMonth.values,
++    month: month.values,
++    dayOfWeek: dayOfWeek.values,
++  };
++
++  // The classic rule: a field starting with "*" is unrestricted. When either day field is
++  // unrestricted, a day must match both; otherwise either may match.
++  const eitherDay = !dayOfMonth.unrestricted && !dayOfWeek.unrestricted;
++
++  assertCanFire(schedule, expr);
++  return { schedule, eitherDay };
++}
++
++function assertCanFire(schedule: Schedule, expr: string): void {
++  // A day counts when it exists in at least one listed month; February 29 exists in leap years.
++  const possible = schedule.dayOfMonth.some((day) =>
++    schedule.month.some((month) => daysInMonth(2_000, month) >= day),
++  );
++  if (!possible) {
++    throw new CronError(
++      `the expression "${expr}" can never fire: none of the days ${schedule.dayOfMonth.join(", ")} ` +
++        `exists in the months ${schedule.month.join(", ")}`,
++    );
++  }
++}
++
++function includes(sorted: number[], value: number): boolean {
++  // Uses a binary search; the lists hold at most 60 values.
++  let low = 0;
++  let high = sorted.length;
++  while (low < high) {
++    const mid = (low + high) >> 1;
++    if (sorted[mid]! < value) low = mid + 1;
++    else high = mid;
++  }
++  return low < sorted.length && sorted[low] === value;
++}
++
++interface TimeOfDay {
++  minutes: number[];
++  hours: number[];
++}
++
++/**
++ * The first time of day (in minutes past midnight) strictly after `after`,
++ * or -1 when that day has none left.
++ */
++function nextTimeOfDay(time: TimeOfDay, after: number): number {
++  // First hour from the cursor's hour on, inclusive, that the expression fires in.
++  let hour = Math.floor(after / MINUTES_PER_HOUR);
++  let minute = after - hour * MINUTES_PER_HOUR;
++  while (hour < HOURS_PER_DAY && !includes(time.hours, hour)) {
++    hour++;
++    minute = -1;
++  }
++  if (hour === HOURS_PER_DAY) return -1;
++
++  let candidate = nextAfter(time.minutes, minute);
++  if (candidate !== undefined) return hour * MINUTES_PER_HOUR + candidate;
++
++  // No later minute in this hour; continue from the next listed hour.
++  hour++;
++  while (hour < HOURS_PER_DAY && !includes(time.hours, hour)) hour++;
++  if (hour === HOURS_PER_DAY) return -1;
++  candidate = nextAfter(time.minutes, -1);
++  return hour * MINUTES_PER_HOUR + candidate!;
++}
++
++function nextAfter(values: number[], current: number): number | undefined {
++  for (const value of values) {
++    if (value > current) return value;
++  }
++  return undefined;
++}
++
++/**
++ * The first matching minute strictly after `after`, or undefined when there is none.
++ *
++ * Walks whole months and days, at most about 400 days per year considered, so decades-long
++ * gaps cost milliseconds; it never steps through time minute by minute.
++ */
++function firstRunAfter(compiled: Compiled, after: number): number | undefined {
++  const { schedule, eitherDay } = compiled;
++  const time: TimeOfDay = { minutes: schedule.minute, hours: schedule.hour };
++  // The earliest time of day, used for days that lie wholly after the cursor.
++  const firstTime = time.hours[0]! * MINUTES_PER_HOUR + time.minutes[0]!;
++
++  const matchesDay = (day: number, wday: number): boolean => {
++    const domHit = includes(schedule.dayOfMonth, day);
++    const dowHit = includes(schedule.dayOfWeek, wday);
++    return eitherDay ? domHit || dowHit : domHit && dowHit;
++  };
++
++  let { year, month } = fieldsOf(after);
++  while (year <= LIMIT_YEAR) {
++    if (includes(schedule.month, month)) {
++      const monthStart = startOfDay(year, month, 1);
++      const length = daysInMonth(year, month);
++      // Skip the days of this month that end at or before the cursor.
++      const firstDay = Math.max(1, Math.floor((after - monthStart) / MINUTES_PER_DAY) + 1);
++      for (let day = firstDay; day <= length; day++) {
++        const dayStart = monthStart + (day - 1) * MINUTES_PER_DAY;
++        if (!matchesDay(day, dayOfWeek(monthStart / MINUTES_PER_DAY + day - 1))) continue;
++
++        if (after < dayStart + MINUTES_PER_DAY - 1) {
++          // The cursor is inside this day: pick the first time strictly after it,
++          // or move on when this day's remaining hours are all ruled out.
++          const at = nextTimeOfDay(time, after - dayStart);
++          if (at >= 0) return dayStart + at;
++          continue;
++        }
++        return dayStart + firstTime;
++      }
++    }
++    ({ year, month } = addMonths(year, month, 1));
++  }
++  return undefined;
++}
++
++function checkCount(count: number): void {
++  if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) {
++    throw new RangeError(`count must be an integer from 1 to ${MAX_COUNT}, got ${String(count)}`);
++  }
++}
++
++function checkDate(date: unknown, label: string): asserts date is Date {
++  if (!(date instanceof Date)) {
++    throw new TypeError(`${label} must be a Date, got ${date === null ? "null" : typeof date}`);
++  }
++  if (Number.isNaN(date.getTime())) {
++    throw new RangeError(`${label} is an invalid Date`);
++  }
++}
++
++/**
++ * The next `count` times the expression fires, strictly after `from`, earliest first.
++ *
++ * Seconds and milliseconds of `from` are ignored for the comparison: a run at `from`'s
++ * whole minute is never included, and a run after that minute is.
++ *
++ * @throws CronError if the expression is invalid.
++ * @throws RangeError if `count` is not an integer from 1 to 1000, or `from` is an invalid Date.
++ */
++export function nextRuns(expr: string, from: Date, count: number): Date[] {
++  const compiled = compile(expr);
++  checkCount(count);
++  checkDate(from, "from");
++
++  const results: Date[] = [];
++  // Strictly after `from`: start from its whole minute, which `firstRunAfter` excludes.
++  let cursor = floorMinute(from.getTime());
++
++  for (let i = 0; i < count; i++) {
++    const hit = firstRunAfter(compiled, cursor);
++    if (hit === undefined) {
++      throw new RangeError(
++        `"${expr}" has no further occurrences after ${new Date(cursor * 60_000).toISOString()}`,
++      );
++    }
++    results.push(new Date(hit * 60_000));
++    cursor = hit;
++  }
++
++  return results;
++}
++
++/**
++ * Whether the expression fires in the minute of `date`; seconds and milliseconds are ignored.
++ *
++ * @throws CronError if the expression is invalid.
++ */
++export function matches(expr: string, date: Date): boolean {
++  const { schedule, eitherDay } = compile(expr);
++  checkDate(date, "date");
++
++  const minute = floorMinute(date.getTime());
++  const { month, day, hour, wday } = fieldsOf(minute);
++  const minuteOfHour = minute % MINUTES_PER_HOUR;
++
++  const domHit = includes(schedule.dayOfMonth, day);
++  const dowHit = includes(schedule.dayOfWeek, wday);
++
++  return (
++    includes(schedule.minute, minuteOfHour) &&
++    includes(schedule.hour, hour) &&
++    includes(schedule.month, month) &&
++    (eitherDay ? domHit || dowHit : domHit && dowHit)
++  );
++}
+\ No newline at end of file
+diff --git a/src/errors.ts b/src/errors.ts
+new file mode 100644
+index 0000000..7e87713
+--- /dev/null
++++ b/src/errors.ts
+@@ -0,0 +1,9 @@
++/** Thrown for every invalid cron expression. */
++export class CronError extends Error {
++  constructor(message: string) {
++    super(message);
++    // Keep instanceof working even when the class is compiled down.
++    Object.setPrototypeOf(this, new.target.prototype);
++    this.name = "CronError";
++  }
++}
+\ No newline at end of file
+diff --git a/src/field.ts b/src/field.ts
+new file mode 100644
+index 0000000..bad5a8d
+--- /dev/null
++++ b/src/field.ts
+@@ -0,0 +1,146 @@
++import { CronError } from "./errors.ts";
++import type { FieldSpec, ParsedField } from "./types.ts";
++
++export const FIELD_NAMES = ["minute", "hour", "day-of-month", "month", "day-of-week"] as const;
++
++const MONTH_NAMES: readonly string[] = [
++  "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
++  "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
++];
++
++const DAY_NAMES: readonly string[] = [
++  "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT",
++];
++
++export const MINUTE: FieldSpec = { name: "minute", min: 0, max: 59 };
++
++export const HOUR: FieldSpec = { name: "hour", min: 0, max: 23 };
++
++export const DAY_OF_MONTH: FieldSpec = { name: "day-of-month", min: 1, max: 31 };
++
++export const MONTH: FieldSpec = { name: "month", min: 1, max: 12, names: MONTH_NAMES };
++
++// 0 and 7 are both Sunday; 7 is folded onto 0 when the field is expanded.
++export const DAY_OF_WEEK: FieldSpec = { name: "day-of-week", min: 0, max: 7, names: DAY_NAMES };
++
++const DIGITS = /^[0-9]+$/;
++const LETTERS = /^[A-Za-z]+$/;
++
++function fail(spec: FieldSpec, item: string, problem: string, source: string): never {
++  throw new CronError(
++    `invalid ${spec.name} field "${source}": ${problem} (item "${item}")`,
++  );
++}
++
++/** Reads a single value of the field: a decimal number, or a name valid in this field. */
++function readValue(spec: FieldSpec, text: string, item: string, source: string): number {
++  if (DIGITS.test(text)) {
++    const value = Number(text);
++    if (value < spec.min || value > spec.max) {
++      fail(spec, item, `value ${text} is outside ${spec.min}-${spec.max}`, source);
++    }
++    return value;
++  }
++
++  if (LETTERS.test(text)) {
++    const needle = text.toUpperCase();
++    if (spec.names && spec.names.includes(needle)) {
++      return spec.names.indexOf(needle) + spec.min;
++    }
++    const allowed = spec.names ? ` (allowed names: ${spec.names.join(", ")})` : " (this field has no names)";
++    fail(spec, item, `"${text}" is not a number or a name of this field${allowed}`, source);
++  }
++
++  fail(spec, item, `"${text}" is neither a number nor a name`, source);
++}
++
++/** Expands one comma-separated item of a field. */
++function expandItem(spec: FieldSpec, item: string, source: string): number[] {
++  const parts = item.split("/");
++  if (parts.length > 2) {
++    fail(spec, item, "a step may only be given once", source);
++  }
++
++  let step = 1;
++  if (parts.length === 2) {
++    const stepText = parts[1]!;
++    if (stepText === "") {
++      fail(spec, item, "step is missing", source);
++    }
++    if (!DIGITS.test(stepText)) {
++      fail(spec, item, `step "${stepText}" is not a positive integer`, source);
++    }
++    step = Number(stepText);
++    if (!Number.isSafeInteger(step) || step < 1) {
++      fail(spec, item, `step "${stepText}" is not a positive integer`, source);
++    }
++  }
++
++  const base = parts[0]!;
++  let low: number;
++  let high: number;
++
++  if (base === "*") {
++    low = spec.min;
++    high = spec.max;
++  } else {
++    const range = base.split("-");
++    if (range.length > 2) {
++      fail(spec, item, "a range has exactly one \"-\"", source);
++    }
++    const startText = range[0]!;
++    if (startText === "") {
++      fail(spec, item, parts.length === 2 && item.startsWith("/") ? "no start value for the step" : "empty value", source);
++    }
++    low = readValue(spec, startText, item, source);
++    if (range.length === 1) {
++      // "a/n" means "a-L/n"; a lone value is just itself.
++      high = parts.length === 2 ? spec.max : low;
++    } else {
++      const endText = range[1]!;
++      if (endText === "") {
++        fail(spec, item, "range has no end", source);
++      }
++      high = readValue(spec, endText, item, source);
++      if (low > high) {
++        fail(spec, item, `range start ${low} is after its end ${high}`, source);
++      }
++    }
++  }
++
++  const values: number[] = [];
++  for (let value = low; value <= high; value += step) {
++    values.push(value);
++  }
++  return values;
++}
++
++/**
++ * Parses one field of cron text into its expanded values.
++ * Throws a CronError for any invalid text.
++ */
++export function parseField(spec: FieldSpec, text: string): ParsedField {
++  if (text === "") {
++    throw new CronError(`the ${spec.name} field is empty`);
++  }
++
++  const values: number[] = [];
++  for (const item of text.split(",")) {
++    if (item === "") {
++      throw new CronError(`invalid ${spec.name} field "${text}": empty list item`);
++    }
++    values.push(...expandItem(spec, item, text));
++  }
++
++  if (spec === DAY_OF_WEEK) {
++    // 7 is Sunday, same as 0; fold it before sorting and deduplicating.
++    for (let i = 0; i < values.length; i++) {
++      if (values[i] === 7) values[i] = 0;
++    }
++  }
++
++  values.sort((a, b) => a - b);
++  const unique = values.filter((value, index) => index === 0 || value !== values[index - 1]);
++
++  return { values: unique, unrestricted: text.startsWith("*") };
++}
+\ No newline at end of file
+diff --git a/src/types.ts b/src/types.ts
+new file mode 100644
+index 0000000..22662e4
+--- /dev/null
++++ b/src/types.ts
+@@ -0,0 +1,24 @@
++/** Expanded values of a cron expression, one entry per field: sorted, unique, in the field's own domain. */
++export interface Schedule {
++  minute: number[];
++  hour: number[];
++  dayOfMonth: number[];
++  month: number[];
++  /** 0-6, 0 is Sunday. */
++  dayOfWeek: number[];
++}
++
++export interface FieldSpec {
++  /** How the field is named in error messages. */
++  name: string;
++  min: number;
++  max: number;
++  /** Three-letter names, indexed from `min`. */
++  names?: readonly string[];
++}
++
++export interface ParsedField {
++  values: number[];
++  /** True when the field text starts with `*` (after any leading whitespace). */
++  unrestricted: boolean;
++}
+\ No newline at end of file

@@ -1,0 +1,20 @@
+The docs context you just sent is about the Tailwind front-end in `docs/`. My last edit was a Markdown line in the Hugo docs, so nothing in it changes what I'm doing.
+
+`slug` in section, taxonomy, and term front matter now changes the URL of the page and of everything under it. The issue's example now produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, and `/es/ayuda/como-frobear/`.
+
+**Changes**
+- `hugolib/page__paths.go`: a new helper, `sectionPathWithSlugs`, walks up `Parent()` and replaces each slugged section's directory segment with its slug. The result goes into a new `DirPath` field on the target path descriptor. For branch pages it is built from the page's own path, and for regular pages from its container directory, starting at its parent.
+- `resources/page/page_paths.go`: `TargetPathDescriptor.Section *paths.Path` is replaced by `DirPath string`, and `CreateTargetPaths` uses it in both places where it previously read the section or container directory.
+- `hugolib/section_slug_test.go` (new): two end-to-end tests. One covers the issue's example, a nested section slug, and the absence of the old `/es/help/` paths. The other covers a taxonomy slug (`tags` → `etiquetas`) and its terms.
+- `docs/content/en/content-management/front-matter.md`: the `slug` entry now says it applies to section and taxonomy pages and their descendants. It previously said section and taxonomy pages were excluded.
+
+**Verification**
+- `go vet` and `gofmt` are clean for the changed packages.
+- `go test ./resources/page/...` passes.
+- `go test ./hugolib/` passes except four git-module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). They fail with 403s from github.com in this sandbox, and I confirmed they fail the same way on the untouched tree.
+- I did not run `./check.sh`. It runs staticcheck, which needs network access to install, and I did not want to start that here.
+
+**Choices I made**
+- Slugs are applied to path segments verbatim, the same way page `slug` already feeds `BaseName`. The final path is sanitized as before.
+- `PathInfo` and the content tree are unchanged. Only URL generation is affected, so `.Path` and page lookup keep their logical paths.
+- Nothing is committed.

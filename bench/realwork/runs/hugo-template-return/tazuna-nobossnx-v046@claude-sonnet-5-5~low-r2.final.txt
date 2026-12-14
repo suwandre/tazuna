@@ -1,0 +1,17 @@
+`return` now works as early return in any template, not just as the last command of a partial. The tests I ran pass, except `TestModulePrivateRepo` in `hugolib`, which fails the same way with my changes stashed. I ran `./tpl/...` and the `./hugolib` package, but not `./check.sh` or the rest of the repo.
+
+**How it works**
+- `{{ return }}` and `{{ return x }}` now call a template function that returns a sentinel `*tpl.ReturnError` carrying the optional value (`tpl/template.go`).
+- The error propagates up through Go's template execution because it is wrapped with `%w`. I didn't touch the forked `texttemplate` package.
+- `TemplateStore.ExecuteWithContextAndKeyReturn` catches the sentinel and treats it as a normal finish. It hands back the value. `ExecuteWithContextAndKey` is a thin wrapper around it, so existing callers are unchanged.
+- Partials that contain `return` still discard their output and yield the returned value. `partial` returns nil if execution ends without reaching a `return`, as before.
+- The old AST rewrite is gone: the `$_hugo_dot`/`range` wrapper and `contextWrapper`. `$` and `.` are no longer rebound.
+- I kept the `return add . 42` form (a function call without parentheses) working. The transform wraps those arguments into one sub-command.
+
+**Behavior change**
+`TestPartialReturnPanic` (the old issue 13600 test) previously expected an error from `return ( delimit . ", " ) | string`. Now `return` runs first and the `| string` is never evaluated. The test now expects the real error from `delimit` instead.
+
+**Tests**
+- I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early return with a value from a partial, a bare `return` in a partial, and an early return in `home.html`.
+
+I haven't tested `return` inside a `with` or `range` block, or in an html/template whose branches end in different escaping contexts.

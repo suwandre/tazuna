@@ -1,0 +1,18 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+### Changes
+- Added slug-aware path resolution in `hugolib/page__paths.go`.
+  - Applies slugs from the page’s section/taxonomy/term ancestors.
+  - Affects the page itself and all descendant pages.
+  - Preserves explicit `url` and permalink precedence.
+  - Handles multilingual, multihost, ugly URLs, and `disablePathToLower`.
+- Added `PathOverride` to `TargetPathDescriptor` and honored it in branch and regular page path construction in `resources/page/page_paths.go`.
+- Added integration tests covering:
+  - Multilingual section slugs with nested sections and bundle pages.
+  - Taxonomy and term slugs, including auto-generated terms.
+- Updated URL, front matter, and multilingual documentation.
+
+### Tests
+- `go test ./resources/page -count=1` — passed.
+- Focused `go test ./hugolib` tests for section/taxonomy slugs, permalinks, and nested taxonomies — passed.
+- Full `go test ./hugolib` was also run; the only failures were existing network-dependent module/git tests because outbound GitHub access is blocked.

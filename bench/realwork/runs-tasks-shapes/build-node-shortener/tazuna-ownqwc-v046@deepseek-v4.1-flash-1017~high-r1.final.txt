@@ -1,0 +1,22 @@
+I've completed the implementation and verified it end to end.
+
+## What changed
+
+**`server.mjs`** — exports `createServer({ dataDir, now, baseUrl })` returning an unlistened `node:http` server, plus a CLI entry point (`--port`, `--data`, `--base-url`, `--help`). It handles:
+- Pages: `GET /`, `POST /shorten` (201 success page with full short URL, destination and one-time delete token; 400/409 re-render the form with escaped values), `GET /{code}` (302 with `Location`, non-ASCII/control characters percent-encoded, `Cache-Control: no-store`, click increment; 410 expired; 404 missing), `GET /{code}/stats` (code, destination link, `<span id="clicks">`, created, expiry/“never”).
+- JSON API: `POST /api/links`, `GET /api/links/{code}`, `DELETE /api/links/{code}` (Bearer token, 404/401/403/204), always `application/json`.
+- Exact check order: rate limit (429 + `Retry-After`) → content type (415) → 8 KiB body (413) → invalid input (400) → taken alias (409).
+- Unknown paths 404 (JSON under `/api/`), unsupported methods 405 with `Allow`, input trimmed/validated per spec, `node:crypto` 7-char codes, reserved aliases, RFC 3339 expiry validation with real calendar dates and offsets.
+
+**`lib/store.mjs`** — durable JSON store under `dataDir`, updated through an exclusive promise queue with atomic temp-file+rename writes. Persists links, clicks, delete tokens and all codes ever used (deleted codes stay taken).
+
+**`lib/validate.mjs`** — URL, alias, and RFC 3339 expiry validation.
+
+**`lib/rate-limit.mjs`** — per-IP sliding 60-second window with `Retry-After` rounding.
+
+**`lib/html.mjs`** — page rendering with escaping of `& < > " '` everywhere user data appears.
+
+**Tests** — `npm test` (added to `package.json`) runs 50 tests using `node:test`: all pages, API success/error paths, validation and expiry edge cases, content-type/size boundaries, rate limits and ordering, 404/405 routing, escaping, CLI flags, restart persistence (links, clicks, tokens, used codes), and concurrency (40 simultaneous clicks all counted, one winner for concurrent aliases, limiter cap under concurrency).
+
+## Verification
+`npm test` → 50 tests, 50 pass, 0 fail. I also smoke-tested relative CLI startup (`node server.mjs --port 0 --data …`), creation, redirect, and the on-disk `links.json`.

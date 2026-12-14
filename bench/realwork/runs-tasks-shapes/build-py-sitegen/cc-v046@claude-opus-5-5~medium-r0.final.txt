@@ -1,0 +1,19 @@
+I've built `sitegen` with only the Python standard library. `python3 -m sitegen build example OUT` exits 0 and writes the home page, both published posts, three tag pages, the feed and the static file (byte-identical to the source). The draft `ideas.md` is left out. Nothing is committed yet.
+
+**How I tested it:** I checked by hand against the spec rather than with a test suite:
+- **Invalid sites:** every bad post got its own `error: content/X.md: …` line, including the exact wording for a reused slug. The exit status was 1, a missing `OUT` was not created and an existing one was left untouched.
+- **Valid site:** `\r\n` line endings and trailing spaces on the `---` lines, tags lowercased and de-duplicated, empty optional values, drafts (and a tag only a draft uses) left out, sorting by date then slug, the feed capped at 10, plus HTML and XML escaping. The feed parses as valid XML.
+- **Markdown edge cases:** `2 * 3 * 4`, `snake_case`, a backtick with no partner, `{{ title }}` written inside a post, and emphasis inside links.
+
+**Where I had to choose, because the spec doesn't say:**
+- **One line per invalid post:** a post with several problems reports only the first, checked in the order title, date, tags, draft, slug. The reused-slug line only appears on a post that is otherwise valid.
+- **Duplicate slugs:** a post with other errors still claims its slug if the slug itself is valid, so a later file using that slug gets the "already used" error.
+- **Whole-site errors:** problems in `site.json` (missing key, not a string, bad JSON), a missing or unreadable template, an unknown placeholder (one line per template), and a missing `content/` are all reported together with the post errors, all before anything is written.
+- **Wording:** apart from the reused-slug format the spec gives, the error messages are my own.
+- **Nested emphasis:** I never let `*…*` close across a `**…**` boundary, so `***a***` becomes `<strong>*a</strong>*` rather than broken HTML. `*a **b** c*` still gives `<em>a <strong>b</strong> c</em>`.
+- **`** a **`:** because the spec only requires the text between the asterisks to start and end with non-whitespace, this becomes `<em>* a *</em>`.
+- **Blank lines:** following the spec's "empty or only spaces", a line containing only a tab is not blank.
+- **Feed escaping:** text escapes `&`, `<` and `>`, and attributes also escape `"`.
+- **Bad command line:** wrong arguments print a usage line and exit 2.
+
+The code is in `sitegen/build.py` (loading, checks, page rendering and writing) and `sitegen/markdown.py`. `sitegen/cli.py` and `sitegen/__main__.py` handle the command line.

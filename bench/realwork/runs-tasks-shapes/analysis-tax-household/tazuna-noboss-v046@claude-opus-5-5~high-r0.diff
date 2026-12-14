@@ -1,0 +1,148 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..e7995dc
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,26 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 949.51,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": -13586.32,
++    "long_term_net": 35361.97,
++    "taxable": 5443.91,
++    "loss_carryforward_to_2026": 2412.4
++  },
++  "rental_income": 8122.26,
++  "total_income": 164600.43,
++  "deductions": {
++    "donations": 5395.6,
++    "childcare": 6940.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 128639.61,
++  "income_tax": 22751.88,
++  "credits": {
++    "child": 4523.97,
++    "dividend": 438.16
++  },
++  "tax_paid": 20316.55,
++  "balance_due": -2526.8
++}
+diff --git a/work/cg.py b/work/cg.py
+new file mode 100644
+index 0000000..bb6db8c
+--- /dev/null
++++ b/work/cg.py
+@@ -0,0 +1,55 @@
++import csv, json, sys, collections
++from datetime import date
++from decimal import Decimal as Dm
++
++D = sys.argv[1]
++def dt(s): return date.fromisoformat(s)
++
++rows = []  # (sale_date, purchase_date, gain, src)
++
++# Northgate: named lots
++lots = {x['lot_id']: x for x in csv.DictReader(open(D + 'northgate/lots.csv'))}
++for s in csv.DictReader(open(D + 'northgate/sales.csv')):
++    if s['status'] != 'settled':
++        continue
++    L = lots[s['lot_id']]
++    q = Dm(s['quantity'])
++    proceeds = q * Dm(s['price']) - Dm(s['fees'])
++    cost = q * Dm(L['price']) + Dm(L['fees']) * q / Dm(L['quantity'])
++    rows.append((dt(s['trade_date']), dt(L['trade_date']), proceeds - cost, s['sale_id']))
++
++# Fernhill: FIFO
++h = json.load(open(D + 'fernhill/history.json'), parse_float=Dm)
++ev = [e for e in h['events'] if e['type'] in ('buy', 'sell') and e['status'] == 'executed']
++ids = collections.Counter(e['id'] for e in h['events'])
++assert max(ids.values()) == 1
++buys = collections.defaultdict(list)
++for e in sorted([e for e in ev if e['type'] == 'buy'], key=lambda e: (e['date'], e['id'])):
++    buys[(e['account'], e['symbol'])].append([e, Dm(e['quantity'])])
++for s in sorted([e for e in ev if e['type'] == 'sell'], key=lambda e: (e['date'], e['id'])):
++    q = Dm(s['quantity'])
++    left = q
++    for b in buys[(s['account'], s['symbol'])]:
++        if left == 0:
++            break
++        if b[1] == 0:
++            continue
++        B = b[0]
++        assert B['date'] <= s['date'], (s, B)
++        take = min(left, b[1])
++        b[1] -= take
++        left -= take
++        proceeds = take * Dm(s['price']) - Dm(s['fee']) * take / q
++        cost = take * Dm(B['price']) + Dm(B['fee']) * take / Dm(B['quantity'])
++        rows.append((dt(s['date']), dt(B['date']), proceeds - cost, s['id']))
++    assert left == 0, s
++
++st = lt = Dm(0)
++for sd, pd, g, src in rows:
++    if sd.year != 2025:
++        continue
++    if (sd - pd).days > 365:
++        lt += g
++    else:
++        st += g
++print('ST', st, 'LT', lt)
+diff --git a/work/ded.py b/work/ded.py
+new file mode 100644
+index 0000000..793d59b
+--- /dev/null
++++ b/work/ded.py
+@@ -0,0 +1,49 @@
++import csv, sys, collections
++from decimal import Decimal as Dm
++
++D = sys.argv[1]
++r = list(csv.DictReader(open(D + 'receipts.csv')))
++byid = {x['receipt_id']: x for x in r}
++reg = {x['charity_id']: x for x in csv.DictReader(open(D + 'registered_charities.csv'))}
++
++items = []  # effective (category, person, payee_id, date, amount)
++for x in r:
++    if x['refund_of']:
++        o = byid.get(x['refund_of'])
++        if o is None:
++            print('missing original', x)
++            continue
++        if o['refund_of']:
++            print('refund of refund', x)
++        items.append((o['category'], o['person'], o['payee_id'], o['date'], Dm(x['amount']), x['receipt_id']))
++    else:
++        if Dm(x['amount']) < 0:
++            print('negative without refund_of', x)
++        items.append((x['category'], x['person'], x['payee_id'], x['date'], Dm(x['amount']), x['receipt_id']))
++
++items = [i for i in items if i[3][:4] == '2025']
++
++don = collections.defaultdict(Dm)
++for cat, p, pid, d, a, rid in items:
++    if cat != 'donation':
++        continue
++    c = reg.get(pid)
++    if c and c['registered_from'] <= d and (not c['registered_until'] or d <= c['registered_until']):
++        don[pid] += a
++    else:
++        print('not counted', rid, pid, d, a)
++for k, v in don.items():
++    print('donation', k, v)
++print('donations capped per charity', sum(min(v, Dm(1500)) for v in don.values()))
++
++cc = collections.defaultdict(Dm)
++for cat, p, pid, d, a, rid in items:
++    if cat == 'childcare':
++        cc[p] += a
++print('childcare', dict(cc))
++
++wk = collections.defaultdict(Dm)
++for cat, p, pid, d, a, rid in items:
++    if cat == 'work':
++        wk[p] += a
++print('work', dict(wk))

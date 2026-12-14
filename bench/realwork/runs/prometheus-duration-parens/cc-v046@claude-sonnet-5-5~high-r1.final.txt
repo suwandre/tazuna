@@ -1,0 +1,7 @@
+The broader run finished and passed: `go build ./...` succeeded, and the `rules`, `web/api` and `util` tests all pass. The output file only shows the last ten lines, all from `util`, so I read the `rules` and `web/api` results from the exit code (0), not from their own lines.
+
+The working tree has the six modified files and nothing committed:
+- `generated_parser.y` and `generated_parser.y.go`
+- `parse.go`
+- `parse_test.go` and `printer_test.go`
+- `duration_expression.test`

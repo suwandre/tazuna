@@ -1,0 +1,36 @@
+Done. Here's a summary of the change.
+
+## Summary
+
+Quoted `"{"` and `"}"` (and backtick/heredoc braces) were being treated as structural block delimiters by the Caddyfile parser, so configs like:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+failed. The fix makes only *unquoted* single-brace tokens count as block opens/closes.
+
+### Root cause
+Several brace-sensitive spots in the parser/dispenser compared `token.Text == "{"` / `"}"` without checking whether the token was quoted. `respond "}"` was therefore seen as closing the enclosing block.
+
+### Changes
+- **`caddyconfig/caddyfile/lexer.go`** — added two small helpers on `Token`: `isOpenBlock()` and `isCloseBlock()`, which are true only for an unquoted `{`/`}`. These become the single source of truth for "is this a structural brace".
+- **`caddyconfig/caddyfile/parse.go`** — used the helpers in address parsing (incl. the "missing space before `{`" check), `doImport` snippet tracking, `directive()` brace/nesting handling, and `blockTokens()`.
+- **`caddyconfig/caddyfile/dispenser.go`** — used the helpers in `NextArg`, `NextBlock`, and `ArgErr`.
+
+### Tests
+- `TestTokenIsBlock` (lexer) — table test for the new helpers across `{}`, quoted `"`/`` ` ``/heredoc braces, and non-brace tokens.
+- `TestParseOneAndImport` — new cases for quoted `{`/`}` in directives, addresses, snippets, backtick, and heredoc, plus quoted-brace-as-address.
+- `TestDispenser_QuotedBraces` — verifies quoted braces are ordinary args and don't affect `NextArg`/`NextBlock`/`RemainingArgs`/nesting.
+- `TestQuotedBraces` (httpcaddyfile) — adapts the reported config and asserts the `static_response` body is literally `{` / `}`; this test **fails on the unpatched code**, confirming it's a real regression guard.
+
+### Verification
+- `go test -race -short ./caddyconfig/...` and `./modules/caddyhttp/...` pass; `go build ./...`, `go vet`, `gofmt` clean.
+- `go vet`/tests also pass across wider `./...`; the only failures were Unix-socket `bind: invalid argument` errors in `caddytest/integration`, which are environment-specific (temp path too long) and reproduce identically on the untouched baseline.
+- End-to-end via the CLI: `caddy adapt` and `caddy fmt` handle `respond "{"` and `respond "}"` correctly.
+
+One note: during testing I saw a single, non-reproducible failure in an unrelated httpcaddyfile address-validation path; I could not reproduce it in ~90 subsequent runs (including race + shuffled seeds), and the baseline also never failed, so I couldn't tie it to this change.
+
+Per the repository's AI contribution rules: this change was AI-assisted, should be disclosed in any review, and a human must be able to explain every line and sign the CLA.

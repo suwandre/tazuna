@@ -1,0 +1,27 @@
+Implemented the fix.
+
+### What changed
+- Parenthesized plain duration literals are now represented as a wrapped unary `*DurationExpr`, since `*NumberLiteral` has no `Wrapped` field.
+- Updated both parser paths:
+  - standalone `(N)` in duration positions
+  - unary forms such as `+(N)` and `-(N)`
+- Preserved positive-duration validation through the wrapper.
+- Updated `Pretty` printing so the synthetic unary `+` is not rendered.
+- Regenerated `generated_parser.y.go` from `generated_parser.y`.
+
+The issue’s cases now round-trip, including:
+- `foo offset (5)`
+- `foo offset +(5)`
+- `foo offset -(5)`
+- `foo offset (5m)`
+- `foo[(5s)]`
+
+### Tests
+Added printer round-trip coverage and updated parser AST expectations.
+
+Verified with:
+```bash
+go test ./promql/parser
+go test ./promql/...
+```
+All passed.

@@ -1,0 +1,24 @@
+`return` now works in any template and can appear anywhere, not only as the last command in a partial. The code-side tests pass, except for failures that also happen on the untouched base commit.
+
+**How it works**
+- `return` is a real template function that returns a `*tpl.ReturnError` sentinel as its second value (`(any, error)`). text/template only treats the second value as an error, so a bare `error` return would be silently rendered.
+- Partials (`doInclude`) catch the sentinel and use its value. A bare `return` gives an empty `template.HTML`, as documented.
+- `TemplateStore.ExecuteWithContext`, used by pages, shortcodes and `ExecuteAsTemplate`, treats the sentinel as a normal early end of that template.
+- Removed the parse-tree rewriting for return: `collectReturnNode`, the return wrapper template, `contextWrapper`, and `ParseInfo.HasReturn`.
+
+**Breaking change:** `return` is now an ordinary function call, so calls need parentheses. `{{ return add . 42 }}` must become `{{ return (add . 42) }}`. I updated the one test and the docs that used the old form.
+
+**Limitation:** a `return` inside a block invoked with `{{ template "x" }}` ends the whole calling template, not just `x`. Fixing that would need changes in the text/template fork.
+
+**Tests**
+- Added `TestReturnStopsRegularTemplate` in `hugolib/template_test.go`, covering early return from a page template, return value from a partial, and output-only partial calls.
+- Updated `TestPartialReturnPanicIssue13600` to the new semantics. Its old error assertion came from the parse rewrite.
+- Passing: `./tpl/...` (except the Vimeo test), and the `hugolib` return, partial and decorator tests.
+- Still failing, but they also fail on the base commit:
+  - `TestVimeoShortcode`: needs network access.
+  - `TestGitInfoFromGitModule*` and `TestModulePrivateRepo`: git/module tests.
+  - `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`: remote fetches.
+
+**Not finished**
+- `./check.sh` ran gofmt and then failed at installing staticcheck, because the sandbox has no module proxy access. Lint did not run, so run `./check.sh` in an environment that can install the tools.
+- Docs: updated `return.md` and `Include.md` for the new rules. `templates/types.md` still has an inline partial example, which is still valid.

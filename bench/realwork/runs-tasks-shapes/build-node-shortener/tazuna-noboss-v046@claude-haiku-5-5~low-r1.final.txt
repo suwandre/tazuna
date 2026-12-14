@@ -1,0 +1,16 @@
+I built Shorty in `server.mjs` as specified, using only Node's standard library. All 11 tests pass (`npm test`), and a live smoke test of `node server.mjs --port … --data …` returned the home page and created a link through the API.
+
+What's in place:
+- **Module**: `createServer({ dataDir, now, baseUrl })` returns an unstarted `http.Server`. Importing it starts nothing. Running it directly serves on all interfaces with `--port` (default 8080), `--data` (default `./data`) and optional `--base-url`.
+- **Storage**: one `links.json` in `dataDir`, rewritten atomically (temp file, fsync, rename) after every change. Writes are queued and each response waits for its write, so a restart picks up links, clicks, delete tokens and every code ever used. Deleted links stay as tombstones so their codes are never reused.
+- **Codes and tokens**: generated codes are 7 characters from `node:crypto` and checked against all existing codes. Delete tokens are 32 random characters; only their SHA-256 hash is stored, and the plain token appears only in the creating response.
+- **Validation**: the order of checks is rate limit (429), content type (415), body size (413), input (400), then alias conflict (409). RFC 3339 expiry parsing rejects missing zones and impossible dates. Reserved aliases are compared case-insensitively.
+- **Rate limit**: 10 creations per IP per 60 seconds, held in memory. Refused requests aren't counted, and `Retry-After` is the rounded-up wait for the oldest creation to leave the window. The limit is checked again at insert time, so concurrent requests can't slip past it.
+- **Pages and API**: the HTML pages escape all user values. Errors are JSON under `/api/` and HTML elsewhere. Unsupported methods get 405 with an `Allow` header.
+
+Choices the spec left open:
+- `Location` percent-encodes non-ASCII and control characters but leaves ordinary ASCII (including spaces) as stored.
+- Only `GET` is served on read routes; `HEAD` gets a 405.
+- `expires_at` accepts `T`, lowercase `t`/`z`, or a space as the date/time separator. Leap-second `:60` is rejected.
+
+The tests are in `test/shorty.test.mjs`. They cover the redirect, stats, delete and lookup flows, aliases, expiry, rate limiting with a fixed clock, check order, form escaping, restart persistence and 50 concurrent clicks.

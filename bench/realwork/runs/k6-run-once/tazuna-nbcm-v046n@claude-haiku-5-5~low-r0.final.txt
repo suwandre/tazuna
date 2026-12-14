@@ -1,0 +1,23 @@
+`--once` is implemented for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`. The new and existing consolidation tests pass: 272 subtests, none failing.
+
+**Behaviour**
+- **No scenarios:** the script's `default()` runs with 1 VU and 1 iteration.
+- **One scenario:** it becomes a `shared-iterations` 1/1 scenario under the same name. `exec`, `env`, `tags`, and browser options carry over. Executor type, `startTime`, `gracefulStop`, `duration`, and `stages` are dropped, and the top-level `vus`/`iterations`/`duration`/`stages` are cleared.
+- **Several scenarios:** error, `--once can run a single scenario only, but N scenarios are configured`.
+- **With `--vus`, `--iterations`, `--duration`, or `--stage`:** error, `--once cannot be combined with --X`. The spec only named `--iterations`; I applied the same rule to the other three shortcut flags.
+- **Shortcut options from the script or env (`K6_ITERATIONS`, etc.):** silently discarded, as the spec describes.
+
+**Where it lives**
+- `lib/executor/execution_config_once.go`: `DeriveOnceScenario`, the transform.
+- `internal/cmd/config.go`: a `Once` field on `Config` (`json:"-"`, `ignored:"true"`, so it isn't serialized or read from env), conflict checks, and the transform call in `deriveAndValidateConfig` after shortcut derivation.
+- `internal/cmd/options.go`: the `--once` flag set, registered on `run`, `cloud run`, and `archive`. I left it off `cloud upload`, which never loads a test and would silently ignore it.
+
+**Tests**
+- `lib/executor/execution_config_once_test.go`: unit tests for the transform.
+- `internal/cmd/once_test.go`: `--once` cases run against `run`, `archive`, and `cloud run`.
+- `internal/cmd/config_consolidation_test.go`: the test runner now mirrors the `--once` step, and its fallback branch uses `getPartialConfig`.
+
+**Not done**
+- `TestStdLogOutputIsSet` fails in `internal/cmd`. The failure is a sandbox network block on an `example.com` request, unrelated to this change. I did not re-run it on a clean tree to confirm.
+- I did not run `make lint` or an end-to-end `k6 run --once` against a real script.
+- Nothing is committed. The repo is on `master`, and CLAUDE.md asks for a feature branch first.

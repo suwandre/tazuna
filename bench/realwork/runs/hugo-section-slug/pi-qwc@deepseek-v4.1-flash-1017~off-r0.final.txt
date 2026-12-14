@@ -1,0 +1,21 @@
+Done. Summary of the change:
+
+## Implementation
+
+**`hugolib/page__paths.go`**
+- Added `sectionPathWithSlugs`, which walks the section's path elements and replaces each one with the corresponding ancestor page's `slug` (when set). It only applies slugs for sections that actually exist as pages, so implicit sections (directories without `_index.md`) keep their directory names.
+- `createTargetPathDescriptor` now sets the descriptor's `SectionPath` using this helper. The slug is not written to `PathInfo`, so `Page.Path` remains stable.
+
+**`resources/page/page_paths.go`**
+- New `TargetPathDescriptor.SectionPath` field holding the slug-adjusted section path.
+- Branch pages (sections, taxonomies, terms) use `SectionPath` instead of `Section.Base()`.
+- Added `pathDir()` for regular pages which applies section slugs to the section part of the page's container dir, inherited through descent.
+
+Because the section path is snapshotted per-level, nested section slugs compose correctly and are inherited by descendant sections and regular pages. Taxonomy and term pages get the same behavior for free.
+
+## Tests (`hugolib/page_test.go`)
+- `TestSectionSlug` — the example from the issue (multilingual section + nested section slugs, including inheritance by descendant pages).
+- `TestSectionSlugTopLevel` — a top-level section slug.
+- `TestTaxonomyAndTermSlug` — taxonomy and term slugs.
+
+All `hugolib`, `resources/page` and `common` tests pass; the only failures are the four pre-existing network-dependent git-module tests (they fail identically on the base commit in this offline sandbox).

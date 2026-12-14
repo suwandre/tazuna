@@ -1,0 +1,30 @@
+`return` now works anywhere in a template, not just at the end of a partial. It is implemented as a sentinel error, and the fork needed no patches. Nothing is committed.
+
+**How it works**
+- `return` is a template func returning `(string, error)`. The error is a `tplimpl.ReturnErr{Value}`. `text/template` aborts execution when a func returns an error as its second result, so `return` stops whatever is running.
+- `ExecuteWithContextAndKey` passes the sentinel through unwrapped. `partials.doInclude` turns it into the partial's result, and `ExecuteWithContext` (page and shortcode rendering) swallows it, so a bare `return` in a page just ends rendering.
+- A partial with a value returns that value. A partial without one returns the output rendered so far, which matches the old behavior.
+
+**Removed**
+- The tail-only parse-tree rewrite, `contextWrapper`, the `.`/`$` rewriting, and `ParseInfo.HasReturn`.
+
+**One addition**
+- The docs use the unparenthesized form `{{ return math.ModBool . 2 }}`. So `wrapReturnArgs` rewrites `return a b c` to `return (a b c)` at parse time. This is the only piece that still touches the parse tree.
+
+**Behavior changes to know about**
+- In a page or shortcode template, `return` used to print nothing and continue. It now stops rendering.
+- Inside a partial, `.` and `$` are the partial's argument, the same as in any other template. They are no longer rewritten.
+- `TestPartialReturnPanicIssue13600` now expects `can't iterate over` instead of the old `wrong number of args` message, because `.` is no longer rewritten. The test still checks that the error is reported rather than panicking.
+
+**Tests and docs**
+- Added tests in `tpl/partials/partials_integration_test.go`:
+  - early return from a partial, including through `partialCached` and a nested `template` call;
+  - `return` in a page template;
+  - `return` without a value in a partial.
+- Rewrote `docs/content/en/functions/go-template/return.md`. It drops the "must be last" and "first occurrence" rules and documents early return and the regular-template case.
+
+**Verification**
+- `go vet` and `gofmt` are clean on the changed packages.
+- `tpl/...`, `hugolib/...`, and `docshelper` match the clean baseline: the only failures are `TestVimeoShortcode`, `TestModulePrivateRepo`, and three `TestGitInfoFromGitModule*` tests, all of which also fail on untouched `HEAD`.
+- The full `go test ./...` run shows no new failures. Every failure also fails on an untouched worktree, including `TestCommands`, `TestGreet`, `TestKatexParallel`, and the `warpc` and `create` packages.
+- I did not run `./check.sh`. It needs staticcheck, which isn't installed and would be fetched over the network, and its `-failfast` run stops on those pre-existing failures.

@@ -1,0 +1,20 @@
+The fix is in place. Both import blocks are now honored, and the report's configuration plans `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` deduplicated import blocks by `ConfigResource`, which is the resource address without the instance key. Any second block for the same resource was dropped. Its only purpose was parent-over-child module overrides, but it also collapsed distinct instances like `["a"]` and `["b"]`. Which block survived depended on map iteration order, so the report's "declared first wins" observation fits.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice in declaration order. A block is dropped only when an ancestor module's block targets the same object: the same resource with the same static instance key, or either side being dynamic (`for_each`/`each.key`), which keeps the old behavior for those cases.
+- `internal/terraform/context_plan.go`: updated the single caller for the slice return type.
+- `internal/terraform/transform_config.go`: unclaimed import targets are grouped into one config-generation node per resource. Without this, multiple targets for one resource would have created duplicate nodes for the same address. This also removes the TODO that described that case.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksForEach` (new): reproduces the report. It failed before the fix (1 of 3 imports planned) and passes now.
+- `TestContext2Plan_importMultipleBlocksGenerateConfig` (new): checks that keyed import blocks with config generation still produce an error rather than being silently dropped.
+- `TestFindImportStatements` (new, with fixture `testdata/import-statements`): covers distinct keys surviving, parent overrides for static and `for_each` child blocks, and non-overlapping child blocks being kept.
+
+**Verification:**
+- `go test` passes for `./internal/terraform/`, `./internal/refactoring/`, `./internal/configs/` (full packages), and `./internal/command/ -run Import`.
+- `go vet` and `gofmt` are clean on the changed packages.
+- I built the binary and ran the report's `terraform_data` configuration: the plan output matches the expected result.
+
+**Not addressed:** `concreteResource` still uses `importTargets[0].Config` for every instance, and the node's provider ref is taken from the first block. These only matter if different blocks specify different `provider` arguments or generate config for one instance. I didn't change them, since config generation already rejects keyed targets, but they are the same "first block wins" pattern and could be a follow-up.

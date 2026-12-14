@@ -1,0 +1,10 @@
+Wrote `answers.json` in the memo's format, all 12 sections × 6 stations.
+
+Key handling and results:
+- **ST03**: converted rows before `2025-04-15T09:00Z` from °F; verified continuity across the switch (−2.83 °C → −3.0 °C).
+- **Duplicates**: first row in file kept per timestamp → 235 dropped (ST02 35, ST04 140, ST05 60).
+- **Local days**: fixed offsets applied, including fractional `+05:30`; 8,760-hour accounting reconciles for every station.
+- **Precip**: JSONL tenths converted to mm; `-9999` excluded.
+- Extremes: longest heatwave ST04 `2025-08-14`, 15 days; coldest night ST03 `2025-01-20`, −21.83 °C; wettest day ST04 `2025-10-06`, 83.5 mm.
+
+Verification run after the final edit: cross-checked with an independent implementation, audited per-station 8,760-hour coverage (`valid + missing = 8760`), duplicate counts, monthly means, and threshold edge cases (daily max exactly 30.0 °C and daily min 0.0 °C). `answers.json` parses with 12 keys and all six station ids in every per-station map.

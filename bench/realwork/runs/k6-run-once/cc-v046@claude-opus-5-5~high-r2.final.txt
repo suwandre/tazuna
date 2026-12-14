@@ -1,0 +1,26 @@
+I added the `--once` flag. It works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution` and `k6 archive`, and the new tests pass. Nothing is committed yet.
+
+**How it works**
+
+- **Where:** the flag is defined in `internal/cmd/options.go` and the logic is in a new file, `internal/cmd/once.go`. It changes the scenarios once all config sources (script, config file, env, CLI) have been merged, and before k6 turns shortcut options into scenarios. Because it changes the merged config, an archive or cloud upload stores the 1-VU, 1-iteration scenario. Running that archive later without `--once` still runs once.
+- **No scenarios:** script-level `vus`, `iterations`, `duration` and `stages` are replaced with 1 VU and 1 iteration. That becomes the usual `default` shared-iterations scenario.
+- **One scenario:** it is rebuilt as a `shared-iterations` scenario with 1 VU and 1 iteration. Its name, `exec`, `env`, `tags` and `options` (including browser options) are kept. Everything else, such as `startTime`, `gracefulStop`, `stages` and `startVUs`, is dropped, as are any top-level shortcut options. `setup()` and `teardown()` still run.
+- **Errors:** k6 exits with the invalid-config code (104) on:
+  - more than one scenario: `--once can run a single scenario only, but the script has N scenarios`
+  - `--once` used with `--vus`/`-u`, `--iterations`/`-i`, `--duration`/`-d` or `--stage`/`-s`: `--once cannot be combined with --<flag>`
+
+**Tests**
+
+- `internal/cmd/once_test.go` covers the transformation for each kind of script, that the original scenario config is left untouched, the multiple-scenario error and the flag conflicts.
+- `internal/cmd/tests/cmd_run_once_test.go` runs the commands end to end:
+  - `k6 run` with no scenarios and with a single scenario. The single-scenario test checks that `exec`, env and tags reach the iteration and that it runs exactly once.
+  - `k6 archive --once`, checking the archive's stored options, then running that archive.
+  - `k6 cloud run --once`, checking the archive sent to a mock cloud server.
+  - The error cases for `run`, `archive`, `cloud run` and `cloud run --local-execution`.
+- With `-race`, `./internal/cmd/...` and `./lib/executor/` pass except four tests: `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestStdLogOutputIsSet`. These fail the same way on a clean checkout of the base commit, so they look like environment problems rather than this change.
+- `golangci-lint` reports 0 issues and `gofmt` is clean.
+
+**Decisions for you**
+
+- **Env vars aren't rejected:** only the CLI shortcut flags are refused with `--once`. If `K6_VUS` or `K6_ITERATIONS` are set in the environment, `--once` silently overrides them. Rejecting them too would be a small change if you'd prefer that.
+- **`k6 cloud upload` also gets `--once`:** the flag sits in the option set all these commands share. It behaves there the same as in `cloud run`.

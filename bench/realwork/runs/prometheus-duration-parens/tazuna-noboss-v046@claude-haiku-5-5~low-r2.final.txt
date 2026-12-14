@@ -1,0 +1,20 @@
+Parenthesised number literals in duration positions now survive `String()` round-trips, so `foo offset (5)`, `foo offset -(5)` and `foo[(5s)]` keep their parentheses. The targeted tests in `promql/parser` and `promql` pass. I haven't committed anything.
+
+**The fix**
+- A `*NumberLiteral` can't record parentheses, so a parenthesised literal is now stored as a wrapped `DurationExpr` (`wrapParenDurationLiteral` in `promql/parser/parse.go`). For `-(N)` the sign goes on an outer `SUB`, matching how `-(5m + 1m)` is already represented.
+- I edited `generated_parser.y` and regenerated `generated_parser.y.go` with the repo's `goyacc` command. The only header difference is the output path comment.
+- The `> 0` check in `positive_duration_expr` now also sees wrapped literals, so `foo[(0)]`, `foo[(-5)]` and `foo[-(5)]` still fail at parse time with the same position as before.
+
+**Output choices to review**
+- `foo offset (5)` prints `foo offset (5)`, not `(5s)`. A bare `5` is plain seconds and the printer doesn't add a unit, so this is the faithful round-trip.
+- `foo offset +(5)` prints `foo offset (5)`, dropping the `+`. This matches how the existing code already prints `+(5m + 1m)`.
+
+**Behaviour change**
+- `foo offset (N)`, `+(N)` and `-(N)` now produce an `OriginalOffsetExpr` instead of a folded `OriginalOffset`. The engine's duration visitor evaluates it, so query results are unchanged. Two existing AST expectations in `parse_test.go` encoded the old shape and I updated them.
+
+**Tests**
+- `printer_test.go`: the issue's failing cases plus the cases that already round-tripped.
+- `parse_test.go`: the updated AST expectations, and error cases for `foo[(0)]`, `foo[(-5)]`, `foo[-(5)]` and `foo[(0s)]`.
+- `durations_test.go`: a new table test that parses and runs the visitor, checking the evaluated offsets and ranges.
+
+Pre-existing `go vet` warnings about `Seek` signatures in `promql/` are unrelated to this change.

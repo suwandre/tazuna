@@ -1,0 +1,31 @@
+I've written the answers to `answers.json` in the project root, in the memo's format. The file parses and has all nine keys. I didn't commit it.
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.40,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+**Data issues I handled before applying the memo's rules:**
+- **Duplicate rows:** the German export repeats 72 lines. Each repeat is identical to its original, so I kept one copy of each entry ID. That leaves 23,220 entries.
+- **Reversals:** all 420 reversing entries point to an entry in the same file, and no entry is reversed twice. Excluding both sides gives 840 entries. The reversing entries' amounts are not exact negatives of their targets, but the memo says to drop both sides regardless, so that doesn't change the result.
+- **Formats:** I checked the amount and date formats in all three exports. Every row parsed, and FX rates exist for every entry month.
+
+**Choices I made:**
+- Each entry is converted at the average rate for its own month.
+- Intercompany entries are removed from every figure, including COGS and opex, not just revenue. Counterparties `US01`, `DE01` and `JP01` are the intercompany codes. `BANK` only appears on `other` accounts, so it doesn't affect the figures.
+- Negative revenue entries are kept as recorded, as the memo says.
+- Only the final numbers are rounded to cents or two-decimal percentages. The intermediate values are kept at full precision.
+- `top_customers` ranks counterparties by net FY2025 revenue, and only `C-` codes have revenue entries.
+
+I checked the arithmetic independently: operating income equals revenue minus COGS minus the three opex categories, and gross margin and growth follow from the stated formulas.
+
+The analysis scripts are in `/tmp/fin_analysis/`, outside the repo.

@@ -1,0 +1,22 @@
+I built the generator as the `sitegen/` package, using only the standard library. `python3 -m sitegen build example /tmp/ex-out` exits 0 and writes the files I expected: the home page, the two published posts (the `ideas` draft is left out), tag pages for `intro`, `markdown` and `meta`, the feed and `static/style.css`. I read through the pages and the feed and they match the spec. The 9 unit tests in `tests/test_sitegen.py` all pass.
+
+**Layout:**
+- `sitegen/markdown.py` handles the Markdown: code blocks, headings, lists, paragraphs, code spans, escaping, links and emphasis. It also produces the plain-text first paragraph used as the feed summary.
+- `sitegen/build.py` reads and checks `site.json`, the four templates and the posts, then renders the pages and the feed.
+- `sitegen/__main__.py` is the command. It returns 0 on success; on an invalid site it prints `error: PATH: MESSAGE` lines and returns 1. A wrong command line gets a usage message and exit 2, which the spec doesn't define.
+
+**Exact-output details that are handled:**
+- Files are read as raw bytes, so Windows line endings (`\r\n`) are handled exactly as the spec says, and templates are copied as they are.
+- Placeholders are replaced in one pass, so text like `{{ title }}` inside a post stays as written.
+- The whole site is checked and rendered in memory before anything is written. On error, `OUT` is neither created nor touched; on success, its old contents are removed first.
+- The feed never reads the clock.
+
+**Choices I made where the spec is silent** (worth checking if other tools match on them):
+- **Error wording:** only the duplicate-slug message is fixed by the spec; the other messages are my own wording, e.g. `invalid date "2025-02-30": not a calendar date`. Errors print in this order: `site.json`, then templates, then posts by file name.
+- **One error per file:** a post or template with several problems reports only the first one.
+- **Duplicate slugs:** they are only checked between posts that are otherwise valid. An invalid post doesn't block its slug for later files.
+- **Overlapping emphasis:** `*TEXT*` can wrap around a `**strong**` (`*a **b** c*` gives em around strong), but a pair that would cross the edge of a strong is left as plain asterisks. This keeps the HTML well nested: `**a *b** c*` gives `<strong>a *b</strong> c*`.
+- **Blank lines:** a line counts as blank only if it is empty or contains only spaces, as the spec words it. A line of only tabs therefore starts a paragraph.
+- **Missing folders:** if `content/` is missing, that's reported as an error at path `content`. A missing `static/` is fine, since the spec makes it optional.
+
+I also added `tests/__init__.py` and a `.gitignore` for `__pycache__/`. Nothing is committed.

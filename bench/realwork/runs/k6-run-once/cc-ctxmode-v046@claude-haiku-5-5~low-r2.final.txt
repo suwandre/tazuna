@@ -1,0 +1,24 @@
+I added `--once` to k6. It runs a script with 1 VU and 1 iteration and keeps the scenario's exec, env, tags and browser options. The new tests pass, and I checked the behaviour with a built binary. I did not commit anything.
+
+**Behaviour (verified with the built binary):**
+- **No scenarios (script exports `default`):** runs `default()` once. Exit 0.
+- **Single scenario:** replaced by a `shared-iterations` scenario with 1 VU and 1 iteration. The name, `exec`, `env`, `tags` and `options` carry over. Exec and env were checked at runtime.
+- **Multiple scenarios:** exits 104 with "the --once flag can only run a single scenario, but 2 scenarios are defined".
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** exits 104 with "the --once flag cannot be combined with --iterations".
+
+**Changes:**
+- `internal/cmd/options.go`: registers `--once` in `optionFlagSet()`. That covers `run`, `archive`, `cloud run` and `cloud upload`, since they all share it.
+- `internal/cmd/test_load.go`: when `--once` is set, rejects conflicting shortcut flags, then rewrites the consolidated options before shortcut derivation runs. `setup()` and `teardown()` are unaffected.
+- `lib/executor/once.go`: `DeriveOnceScenario`, the transform itself.
+- Tests: `lib/executor/once_test.go` and `internal/cmd/once_flag_test.go`.
+
+**Choices I made where the request was open:**
+- Shortcut options that come from the script or env (not the CLI) are discarded silently. Only explicit CLI shortcut flags raise the conflict error. This follows the proposal's "discards `vus`, `iterations`…" wording.
+- I did not add `--once` to `inspect`, since that command has no run to modify.
+
+**Test results:**
+- `lib/executor` passes under `-race`.
+- `internal/cmd` has one failure, `TestStdLogOutputIsSet`. It makes a real HTTP request to `example.com`, which the sandbox blocks ("Blocked by the benchmark"), and that adds an extra log line. It doesn't touch this change, but I didn't re-run it on a clean `master` to confirm it was already failing.
+- `gofmt -s` and `go vet` are clean.
+
+I did not run `make lint`, which needs golangci-lint.

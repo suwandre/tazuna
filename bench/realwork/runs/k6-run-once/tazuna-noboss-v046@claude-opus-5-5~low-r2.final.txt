@@ -1,0 +1,22 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 cloud upload` and `k6 archive`. The new tests pass and `go vet` is clean, but I couldn't try the actual binary: the sandbox blocks running freshly built executables. So the behaviour is checked through the in-process command tests only, and archive output has no test of its own. Nothing is committed yet.
+
+**How it works**
+- The flag is in the shared option flags in `internal/cmd/options.go`.
+- The change happens right after config consolidation and before thresholds and scenario derivation (`internal/cmd/test_load.go`). Because it changes the consolidated config, cloud uploads and archives also save the one-scenario version.
+- `applyOnce` in `internal/cmd/config.go`:
+  - **No scenarios:** creates a `default` scenario using `shared-iterations` with 1 VU and 1 iteration. Any `vus`, `iterations`, `duration` or `stages` set in the script are dropped.
+  - **One scenario:** replaces it with a `shared-iterations` scenario under the same name, with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and `options` (which holds the browser settings).
+  - **More than one scenario:** fails with `--once can run a single scenario only`.
+- Combining `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+- Both errors exit with the invalid-config code.
+- `setup()` and `teardown()` still run as usual.
+
+The first version also set the top-level VU count to 1. A test showed this made k6 ignore the script's scenarios and run `default()` instead of the scenario's `exec` function, so top-level VUs are now left unset.
+
+**Tests**
+- `internal/cmd/config_once_test.go`: unit tests for the no-scenario, one-scenario (checking exec, env, tags and options are kept) and multi-scenario cases.
+- `internal/cmd/tests/cmd_run_once_test.go`: runs `k6 run` and checks:
+  - `default()` runs exactly once even when the script sets 5 VUs and a 10s duration, and setup and teardown still run.
+  - A `constant-arrival-rate` scenario runs its `exec` function once, with its env and tags intact.
+  - The multi-scenario error.
+  - Each of the four flag-conflict errors.

@@ -1,0 +1,19 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. Every case in the issue's table prints the way it was written (`+(5)` prints as `(5)`, the same way `+(5*2)` already prints as `(5 * 2)`). Tests pass for `./promql/...` and `./web/api/v1/`, and lint is clean for `promql/parser`. Nothing is committed yet.
+
+**This was worse than cosmetic.** Dropping the parentheses could change what a query means. `foo offset (100) + 2` used to print as `foo offset 100 + 2`, which parses as `(foo offset 100) + 2`. The existing tests already show the two evaluate differently: 89 vs 92. It now prints as `foo offset (100) + 2`.
+
+**The fix:** a parenthesised literal is now stored as a `DurationExpr` with a no-op unary `+` and `Wrapped` set, instead of a bare `NumberLiteral`. The existing printer already knew how to print that, and the engine, the web API's AST translation and the UI already handle it, so none of them needed changes.
+- `paren_duration_expr` in `generated_parser.y` wraps a bare literal, and `applyUnaryOpToDurationExpr` in `parse.go` does the same for `-(5)` and `+(5)`.
+- I added a small helper, `constantDurationValue`, so that `foo[(0)]`, `foo[-(5)]` and `foo[(-5)]` still fail with "duration must be greater than 0" when the query is parsed, not when it runs. The error positions are unchanged.
+- I added a comment on the `DurationExpr` type describing this representation.
+
+**Behaviour change for anyone reading the AST directly:** for these forms, the offset or range now goes into `OriginalOffsetExpr`, `RangeExpr` or `StepExpr`, and is only filled in when the engine prepares the query. `foo offset (5m + 1m)` already worked this way. The engine always does this step, so query results don't change, but other tools that read `OriginalOffset` straight after parsing would now see 0. This includes `foo offset -(5)` and `+(5)`, which are accepted even without `ExperimentalDurationExpr`. That last part isn't new, but you might want to look at it separately.
+
+**Regenerating the parser:** goyacc v0.6.0 couldn't be downloaded offline. I built goyacc from the cached `x/tools` v0.48.0 and changed one constant back to v0.6.0's value. With that, regenerating the original grammar reproduces the committed file exactly, so the only changes in `generated_parser.y.go` come from my two grammar edits. Running `make parser` will confirm.
+
+**Tests:**
+- **`parse_test.go`:** I updated the two existing `foo offset ±(5)` cases to the new tree shape. I also added cases for `foo offset (5m)` and `foo[(5s)]`, and error cases for `foo[(0)]` and `foo[-(5)]`.
+- **`printer_test.go`:** I added the issue's cases plus combinations with offsets, subqueries, `min_of`, and `(5) + 1`. The test loop now also re-parses each printed result to check that it is valid and prints the same again.
+- **`duration_expression.test`:** new cases check the actual values for `offset (100)`, `+(100)`, `-(100)`, `(100) + 2`, `[(30m)]` and a subquery `[(30s):(10s)]`.
+
+The new parser and printer tests fail on the old code and pass with the fix.

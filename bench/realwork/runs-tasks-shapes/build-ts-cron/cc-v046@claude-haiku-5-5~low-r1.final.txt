@@ -1,0 +1,16 @@
+I implemented the library in `src/cron.ts` and added a test suite in `test/cron.test.ts`. All 16 tests pass under Node 26 (`node --test test/cron.test.ts`). The README example runs and prints the next five runs. I have not run a type check, since there is no `tsc`; the code uses only erasable syntax, which Node runs directly.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches` with the signatures in SPEC.md, plus the `Schedule` and `Schedule` field types.
+- Parsing covers the full grammar: names, ranges, steps (`a/n` as `a-last/n`), lists, macros (case-insensitive), `7` as Sunday, and the impossible-date check when day-of-week is unrestricted.
+- Day matching uses OR when both day fields are restricted and AND when either starts with `*`.
+- `nextRuns` skips whole months, days and hours that cannot match, so 200 runs of `0 0 29 2 *` take about 10 ms.
+
+**Choices I made that you may want to check**
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which the day-matching rule needs. The spec allows extra properties.
+- `nextRuns` throws a `RangeError` if a run would fall past the largest JavaScript `Date`, instead of returning fewer than `count` dates.
+- A safety guard stops the search after 401 years with no match and returns fewer dates. I believe no expression that passes validation can reach it, because the calendar repeats every 400 years. Treat that as a reasoned claim, not a proven one.
+- `nextRuns` checks the expression before the `from` and `count` arguments, so an invalid expression reports a `CronError` even when the other arguments are also bad.
+- The test file is named `test/cron.test.ts`, outside `src/`, so it is not part of the library surface.
+
+Nothing is committed.

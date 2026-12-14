@@ -1,0 +1,123 @@
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..e1b81a7 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -1402,7 +1402,7 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
+-                            $$ = $2
++                            $$ = wrapNumberLiteral($2.(*NumberLiteral), $1.Pos, $3.Pos+1)
+                         }
+                 ;
+ 
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..7d494a5 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -2546,7 +2546,7 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
+-			yyVAL.node = yyDollar[2].node
++			yyVAL.node = wrapNumberLiteral(yyDollar[2].node.(*NumberLiteral), yyDollar[1].item.Pos, yyDollar[3].item.Pos+1)
+ 		}
+ 	}
+ 	goto yystack /* stack new state and value */
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..dc45bff 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,6 +1214,12 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
++// wrapNumberLiteral represents a parenthesised number literal in a duration
++// expression as a wrapped unary plus, so that the parentheses are preserved.
++func wrapNumberLiteral(nl *NumberLiteral, start, end posrange.Pos) *DurationExpr {
++	return &DurationExpr{Op: ADD, RHS: nl, Wrapped: true, StartPos: start, EndPos: end}
++}
++
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+ // (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
+@@ -1232,6 +1238,14 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
++		if wrapped {
++			// Keep the parentheses so that the expression round-trips.
++			inner := wrapNumberLiteral(e, e.PosRange.Start, e.PosRange.End)
++			if op.Typ == SUB {
++				return &DurationExpr{Op: SUB, RHS: inner, StartPos: op.Pos}
++			}
++			return inner
++		}
+ 		if op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..c63628c 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,8 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name:               "foo",
++			OriginalOffsetExpr: &DurationExpr{Op: ADD, RHS: &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}}, Wrapped: true, StartPos: 13, EndPos: 14},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1727,8 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name:               "foo",
++			OriginalOffsetExpr: &DurationExpr{Op: SUB, RHS: &DurationExpr{Op: ADD, RHS: &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}}, Wrapped: true, StartPos: 13, EndPos: 14}, StartPos: 11},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..5025304 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -141,6 +141,34 @@ func TestExprString(t *testing.T) {
+ 		{
+ 			in: `up > bool 0`,
+ 		},
++		{
++			in:  `foo offset (5)`,
++			out: `foo offset (5)`,
++		},
++		{
++			in:  `foo offset +(5)`,
++			out: `foo offset (5)`,
++		},
++		{
++			in:  `foo offset -(5)`,
++			out: `foo offset -(5)`,
++		},
++		{
++			in:  `foo offset (5m)`,
++			out: `foo offset (5m)`,
++		},
++		{
++			in:  `foo[(5s)]`,
++			out: `foo[(5s)]`,
++		},
++		{
++			in:  `foo[(5s):(1s)]`,
++			out: `foo[(5s):(1s)]`,
++		},
++		{
++			in:  `foo offset (5m + 1m)`,
++			out: `foo offset (5m + 1m)`,
++		},
+ 		{
+ 			in: `a offset 1m`,
+ 		},

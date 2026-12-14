@@ -1,0 +1,14 @@
+Implemented `sitegen` in `sitegen/` using only the standard library.
+
+Key pieces:
+- `posts.py` — UTF-8/CRLF handling, front matter validation, tags, drafts, slugs, duplicate-slug errors.
+- `markdown.py` — fenced code, headings, lists, paragraphs, code spans, links, emphasis, summaries.
+- `templates.py` — one-pass placeholders, unknown-key errors, correct text vs. HTML values.
+- `render.py` — post/index/tag pages, exact post/tag list HTML, Atom feed with 10-post limit and epoch fallback.
+- `cli.py` — validation-first build, output reset, static byte-copy, exit statuses.
+
+Verified after the final edit:
+- Full custom verification suite passed: Markdown edge cases, front-matter errors, all-invalid-post reporting, exact duplicate-slug message, one-pass placeholders, draft/tag exclusion, static copying, feed limits/epoch, output preservation on errors.
+- `python3 -m sitegen build example /tmp/example-out` exited 0 and produced the expected pages, tags, feed, and static file.
+- Generated `feed.xml` parsed successfully with `xml.etree.ElementTree`.
+- `python3 -m compileall -q sitegen` passed.

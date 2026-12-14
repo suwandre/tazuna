@@ -1,0 +1,31 @@
+Parentheses around a single duration literal now survive `Expr.String()` round-trips, and all the issue's "loses parens" cases print correctly. `go test` passes for `promql/parser`, `promql`, and `promql/promqltest`. I did not commit anything, since you didn't ask for a commit.
+
+**Root cause:** `*NumberLiteral` has no `Wrapped` flag, so `(5)` in a duration position reduced to a bare literal and the parentheses were discarded.
+
+**Fix:**
+- **`promql/parser/parse.go`:** added `parenthesizeDurationExpr`. A parenthesised `*DurationExpr` gets `Wrapped` as before. A parenthesised `*NumberLiteral` is wrapped in a unary `ADD` `*DurationExpr` with `Wrapped` set. That node already prints its parentheses and the evaluator already handles unary `ADD`, so no evaluator change was needed.
+- **`promql/parser/generated_parser.y`:** the paren rules call the helper. `applyUnaryOpToDurationExpr` lost its `wrapped` parameter because the wrapping now happens before it is called. `positive_duration_expr` looks through the wrapper, so `foo[(0)]` still errors with "duration must be greater than 0".
+- **`promql/parser/generated_parser.y.go`:** regenerated.
+
+**Results:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**Choices to check:**
+- `+(5)` prints as `(5)`, dropping the `+`. This matches how `+(5*2)` already prints, and the value is the same. I didn't add `+` back.
+- The offset is now stored as `OriginalOffsetExpr` rather than a folded `OriginalOffset`, so the duration is computed by the visitor. The existing `TestParseExpressions` cases for `+(5)` and `-(5)` were updated to the new AST.
+
+**Tests:**
+- `printer_test.go`: added the issue's cases to the existing table, plus `(5) + 1`, `foo[5m:(1)]`.
+- `durations_test.go`: new `TestDurationVisitorParenthesizedLiterals` checks evaluated values for the wrapped forms.
+
+**Things to know:**
+- I regenerated the parser with goyacc v0.6.0, built from the local module cache, because the Makefile pins v0.6.0 and the network was blocked. Regenerating the unmodified grammar with it gives a table that differs in packed-table ordering from the committed file, so `generated_parser.y.go` shows a larger diff than the grammar change alone. Regenerate with the project's own goyacc before merging if you want a clean diff.
+- `go vet ./promql/...` reports `Seek` signature warnings in `histogram_stats_iterator.go`, `value.go`, and its test. They predate this change and I left them alone.
+- AGENTS.md asks for a `release-notes` block, a `Fixes #...` line, DCO sign-off, and `make lint` before a PR. None of that is done. I can prepare the commit and PR body when you're ready.

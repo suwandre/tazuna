@@ -1,0 +1,14 @@
+Reviewed the final tree against SPEC.md; everything in the spec is implemented and covered. No code changed in this last step, so the earlier results stand.
+
+## What was built
+
+**`booking/` package** (`NewHandler(dataDir string) (http.Handler, error)`):
+- `handler.go` — hand-written router for `/rooms`, `/rooms/{id}`, `/rooms/{id}/bookings`, `/rooms/{id}/availability`, `/bookings/{id}`. Unknown paths → JSON 404, known path/wrong method → JSON 405 with `Allow`; every response carries `Content-Type: application/json` (errors as `{"error": "..."}`, 204 has an empty body).
+- `store.go` — mutex-guarded state (`rooms`, `bookings`, two id counters) persisted atomically to `dataDir/state.json` (temp file + fsync + rename); `NewHandler` creates the dir, loads prior state, and rolls forward counters so ids are never reused. Failed writes roll back in-memory changes.
+- Rules: room name trimmed, 1–60 chars, capacity 1–500, case-insensitive/trimmed uniqueness → 409. Bookings checked in spec order: 404 room → 400 body (JSON, title, RFC 3339, UTC quarter hours with zero seconds, end > start, ≤ 8h, guests ≥ 1) → 422 capacity → 409 half-open overlap. All timestamps stored/returned as UTC `Z`. Booking lists sorted by start; `?date=` filters overlapping that UTC day (overnight bookings appear on both); availability is 08:00–18:00 UTC minus clipped/merged bookings.
+
+**`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data`.
+
+**Tests** (`booking/handler_test.go`, `booking/persistence_test.go`): every endpoint and error case, validation boundaries, duplicate names, overlap variants including touching and cross-midnight, date filtering/availability edge cases, id non-reuse, 404/405 routing, reload continuation, corrupt/empty state files, and concurrent booking/room-creation races.
+
+Verified with `gofmt`, `go vet`, `go build ./...`, `go test ./...`, and `go test -race -count=1 ./...` — all pass.

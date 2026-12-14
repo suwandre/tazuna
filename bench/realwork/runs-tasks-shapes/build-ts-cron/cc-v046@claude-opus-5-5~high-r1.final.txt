@@ -1,0 +1,19 @@
+The library is in `src/cron.ts` and does everything SPEC.md describes. I added tests in `test/cron.test.ts`, and all 15 pass with `npm test`, in under a second. Nothing is committed.
+
+**What it does**
+- **Exports:** `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` type. It uses only erasable TypeScript, so Node runs it directly.
+- **Extra fields on `Schedule`:** I added `dayOfMonthRestricted` and `dayOfWeekRestricted`. These record whether each field starts with `*`, which decides whether a day must match either field or both.
+- **`nextRuns` speed:** it skips whole months that aren't listed and whole days that don't match, then jumps straight to the next listed hour and minute. 200 runs of `0 0 29 2 *` take a few milliseconds, including the 8-year gap from 2096 to 2104 (2100 is not a leap year).
+- **Date handling:** it works out dates itself instead of going through `Date`, so it gives correct answers before 1970, for years 0–99 and for negative years.
+- **Errors:** `nextRuns` throws a `RangeError` for a bad `count` or an invalid `from`. Every bad expression throws a `CronError` that names the field and the item, for example `Minute value "60" is out of range 0-59 in item "60"`.
+
+**How it's tested:** the tests cover every example in the spec, all the listed invalid inputs, both day-matching rules, leap years and month lengths, the `count` and `from` checks, and that `from` isn't modified. One test also checks `nextRuns` against a simple day-by-day, minute-by-minute search on about 300 random expressions.
+
+**Decisions to check.** The spec doesn't settle these; I followed its wording literally:
+1. **`7/2` in the day-of-week field is rejected.** `a/n` means `a-6/n` there, and 7 is greater than 6. If you'd rather it meant Sunday only, that's a one-line change.
+2. **Any field that starts with `*` counts as unrestricted**, including something like `*,5`. A full range written as `0-6` counts as restricted, which matches classic cron.
+3. **Leading and trailing whitespace can be any kind** (newlines included). Between fields, only spaces and tabs are allowed.
+4. **`matches` throws a `RangeError` for an invalid `Date`.** The spec doesn't cover this.
+5. **`nextRuns` throws a `RangeError` if the next run would fall after the last date JavaScript can represent** (year 275760). It can't return the requested number of dates in that case.
+
+I also added a `test` script to `package.json` and a line to the README saying how to run the tests.

@@ -1,0 +1,28 @@
+All five cases from the issue now keep their parentheses on `Expr.String()`. The parser package, `promql` and the AST-translation tests in `web/api/v1` all pass.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The leading `+` in `+(5)` is still dropped, the same way `+(5*2)` already prints as `(5 * 2)`. The cases that already round-tripped are unchanged.
+
+**The fix:** a number literal has no `Wrapped` flag, so when one appears in parentheses in a duration position, the parser now wraps it in a duration expression with a unary `+` and `Wrapped: true`. The printer and evaluator already handle unary `+`, so the value is the same. There's a new helper for this in `promql/parser/parse.go`, used by the parenthesised grammar rule and by `-(…)`/`+(…)`.
+
+**Behaviour changes to know about:**
+- **The AST is different for these inputs.** `foo offset (5m)` used to put `5m` directly into `OriginalOffset` at parse time. It now sets `OriginalOffsetExpr`, and the engine works out the value at query time, as it already did for `(5m + 1m)`. One small effect: the evaluator truncates to milliseconds while the old path rounded to nanoseconds, so sub-millisecond literals like `(1.0001)` now come out slightly differently.
+- **Some errors still happen at parse time.** Without extra handling, `foo[(0)]`, `foo[-(5s)]` and `foo[5m:(-1m)]` would only have failed when the query ran. Another small helper recognises a literal that only has parentheses and `+`/`-` around it, so these still fail with "duration must be greater than 0" when parsed.
+
+**Grammar file:** I edited `generated_parser.y` and copied the identical action code into `generated_parser.y.go` by hand. The only `goyacc` on this machine is an unknown version that encodes the parser tables differently from the committed file. The two outputs differed only in one table constant, so I applied just the action-code diff and the tables are untouched. Running `make parser` with v0.6.0 is worth doing to confirm.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for everything in the issue, plus nested parens, `-(-(5))`, `[(5s) + 1s]` and subquery/offset combinations.
+- `parse_test.go`: updated the expected ASTs for `foo offset ±(5)` and added the three error cases above.
+- `duration_expression.test`: query-level checks for `offset (40)`, `offset (40s)`, `offset -(40)`, `[(30m)]` and `[(30s):(10s)] offset (100s)`.
+
+**Left alone:** calling `Pretty()` directly on a duration expression prints a leading `+` that `String()` leaves out, so the new node would print as `(+5)`. That mismatch already existed for `+step()`. Pretty-printing a whole query uses `String()` for these parts and isn't affected, so I left it for a separate change.
+
+Nothing is committed yet. A possible title is `promql/parser: preserve parentheses around duration literals`, with a `[BUGFIX]` release note.

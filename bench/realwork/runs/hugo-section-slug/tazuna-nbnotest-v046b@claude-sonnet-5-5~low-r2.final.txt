@@ -1,0 +1,7 @@
+Section, taxonomy and term pages now honor `slug`. A section's slug replaces its directory name in its own URL and in every descendant's URL. The new test passes, but the full `hugolib` and `resources` runs still show 7 failures. The 4 `hugolib` failures are module/git tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`), and I didn't open their output. The 3 `resources` failures are `TestGetRemoteHead`, `TestGetRemoteResponseHeaders` and `TestSecureBaseTransportProxyFromEnvironment`; the `TestGetRemoteResponseHeaders` output shows a sandbox network error ("operation not permitted"). I didn't check them against a clean checkout. I didn't run `./check.sh`.
+
+The change is in `hugolib/page__paths.go`, in a new `slugPath` helper called from `createTargetPathDescriptor`. It only applies when the page has no `url` and no permalink pattern expands for it, so those still take precedence. It reuses the existing `ExpandedPermalink` path, so output-path building in `resources/page` is untouched.
+
+The test in `hugolib/page_slug_section_test.go` covers a slugged section with a slugged child bundle, an unslugged child under a slugged section, an unslugged nested tree, and a slugged taxonomy with a slugged term. It does not use multiple languages; your `_index.es.md` example works the same way per language but I didn't test it.
+
+I haven't checked slugs containing special characters.

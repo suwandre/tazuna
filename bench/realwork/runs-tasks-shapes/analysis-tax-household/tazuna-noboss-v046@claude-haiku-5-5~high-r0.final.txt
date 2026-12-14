@@ -1,0 +1,29 @@
+I've written `answers.json` in the repo root. On these figures the household is owed a refund of **2,526.80 T**.
+
+| Item | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+Judgement calls that shape these numbers:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her pension contributions are capped at 10,000 T. Joel's 2024 Kettle Lane statement is excluded.
+- **Rent:** the January 2025 rent was booked on 30 Dec 2024, so it falls in 2024. The January 2026 rent paid early on 29 Dec 2025 counts as 2025 income.
+- **Rental costs:** shared costs are apportioned 96/175 by floor area. Improvements, mortgage principal and deposits are excluded.
+- **Interest:** the Lumen Bank account's interest is included, along with the Harbour, Cobalt and Pia's accounts.
+- **Child-based items:** Max turned 13 in June 2025, so he isn't counted for childcare, but he is still under 18 for the child credit. Lina turned 18 in November, so she isn't counted for the credit.
+- **Donations:** 24 receipts to charities not on the register on the donation date are excluded. Refunds take on the attributes of the receipt they refund.
+- **Capital gains:** cancelled trades are ignored. Fernhill sales are matched first in, first out across all years. The 13,300.22 T carried-forward loss is applied up to half the net gain. The carry-forward comes out at exactly half a cent, which I rounded up to 2,412.40.
+
+I checked the capital gains with a second, separate implementation, and both gave the same totals. The rest I checked by hand. The scripts are in a scratch directory outside the repo. I haven't committed anything. The repo has no test suite, so there was nothing to add or run there.

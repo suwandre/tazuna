@@ -1,0 +1,15 @@
+Section, taxonomy, and term `slug` now work, and descendant pages follow the section's slug. The new test passes and fails without the change. Four network-dependent tests in `hugolib` fail because this sandbox can't reach GitHub.
+
+**How it works**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `Dir` field. When set, it replaces the directory taken from `Path` (regular pages) or `Section` (branch pages). Pagination and render paths copy the descriptor, so they inherit it.
+- `hugolib/page__paths.go`: `sectionSlugDir` walks the page itself (if it's a branch) and its `Ancestors()`. Each one with a slug has its segment in the directory replaced by that slug. The walk uses the per-language page tree, so the `es` page sees the `es` section. Logical paths are unchanged, so translation linking is unaffected.
+- `hugolib/page__paths_test.go`: `TestSlugInSectionTaxonomyAndTermPages` is an integration test. It covers a section with a slug, a nested section and its page, a bundle inside a slugged section, a taxonomy page, and a term page. It also checks that the old `es/help/` paths don't exist.
+- Docs: `urls.md` and `multilingual.md` no longer say slug is not applicable to section pages.
+
+**Test results**
+- `go test ./resources/page/...`: passes.
+- `go test ./hugolib/`: 4 failures, all in git/module tests: `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestModulePrivateRepo`. They fail because `git ls-remote` to `github.com` returns a 403 in this sandbox. I did not run them on a clean tree to confirm.
+- gofmt is clean.
+- I did not run `./check.sh`, so lint is unchecked.
+
+**Behavior change to be aware of:** any existing site that already sets `slug` on a section, taxonomy, or term page will see those URLs change. Previously the value had no effect on the URL.

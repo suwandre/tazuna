@@ -1,0 +1,15 @@
+I wrote the generator as the `sitegen/` package (`build.py` for the build, `markdown.py` for Markdown). `python3 -m sitegen build example /tmp/ex-out` exits 0 and writes `index.html`, the `tour` and `hello` post pages, the `intro`, `markdown` and `meta` tag pages, `feed.xml` and `static/style.css`. The draft post `ideas` gets no page, as the spec says.
+
+I checked it by hand on the example site and on small throwaway sites. I did not write an automated test file. What I looked at:
+- **Example output:** the feed and the `tour` page matched what I expected from the spec.
+- **Inline Markdown:** unpaired `*` stay as they are, and emphasis works inside a link's text but not across a code span. A literal `{{ title }}` in a post survives rendering.
+- **Errors:** a post with a bad date, a bad tag and an unknown key got one `error:` line for each problem, and a duplicate slug named the earlier file. The exit status was 1 and `OUT` was not created.
+
+Choices where the spec was silent:
+- **Several problems in one post:** each problem gets its own `error:` line, not just the first.
+- **Template and `site.json` problems:** these are reported the same way, as `error: templates/post.html: unknown placeholder: foo` or `error: site.json: ...`.
+- **Emphasis:** I applied `**` and then `*` as two successive regex passes, as the spec's wording reads. Input like `***a***` therefore produces odd nesting.
+
+Two loose ends:
+- **Leftover `/tmp/t`:** my first test folder already held files I didn't create (`bad.md`, `zz.md`). I used a fresh `/tmp/t2` for the final checks.
+- **Unrelated `/tmp/ex-out` listing:** a file listing from `/tmp/ex-out` appeared in my first command's output while a different run was failing. I didn't track down why, and a clean rebuild gave the correct output.

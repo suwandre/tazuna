@@ -1,0 +1,21 @@
+Early `return` now works in any template, not just partials, and the parse-tree rewrite that implemented the old `return` is gone. The `tpl` test suite passes except `TestVimeoShortcode`, which also fails on the untouched baseline. I haven't committed anything.
+
+**Design**
+- `return` is a template function that returns `(nil, texttemplate.ReturnError{Value: v})`. Go's template engine treats a non-nil error as an execution error, so it unwinds the template with no parse-tree rewriting. It is the sentinel you sketched.
+- **Fork (small, in `tpl/internal/go_templates/texttemplate/`):** `ReturnError` type plus `walkInvoked`, which catches the sentinel at `{{ template }}` boundaries so a `return` ends only the invoked template. `walkTemplate` calls it instead of `walk`. This is the only fork change, and it's about 25 lines in `hugo_template.go` plus a one-line change in `exec.go`.
+- **Hugo:** `TemplateStore.ExecuteWithContextAndKey` traps the sentinel and returns it to `partials.doInclude`, which uses its value. `ExecuteWithContext` discards it, so page and shortcode callers see a normal finish. The old `HasReturn` flag, `contextWrapper`, and the wrapper template are removed.
+
+**Behavior changes to be aware of**
+- `return` with no value now returns `nil`. The old docs said it returned an empty `template.HTML`; I updated the docs to match the code.
+- `return` takes at most one value, enforced at runtime. I kept the old `{{ return add . 42 }}` form working by rewriting everything after `return` into one pipeline at parse time. Without this, `add` would be called with no arguments, which broke `TestPartialWithReturn`.
+- `{{ return }}` inside a `{{ template }}` call ends only that template; the caller continues.
+
+**Tests**
+- Added: early return in a partial, return from inside `range`, the no-value case, and the too-many-values error (partials); early return in a page template and return inside an invoked `{{ template }}` (templates).
+- Updated `TestPartialReturnPanicIssue13600`: `return ( delimit . ", " ) | string` now fails on `delimit` before reaching `return`, so I changed its input to a slice and asserted the output. It still checks that the pipeline doesn't panic.
+- Passing: `go test ./tpl/...` apart from the Vimeo failure, plus the `hugolib` tests matching `Template|Partial|Return|Inner|Include|Defer|Shortcode|Rebuild`. I did not run the full `hugolib` package.
+- `./check.sh` ran gofmt, which passed; staticcheck couldn't be installed because the Go proxy is disabled, so that step didn't run.
+
+**Not done**
+- `TemplateVersion` is unchanged. I didn't judge the removed transform to be a breaking change to the on-disk template format, but that's worth a look.
+- I updated `docs/content/en/functions/go-template/return.md`. The Include and IncludeCached pages already describe the return behavior correctly.

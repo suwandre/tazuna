@@ -1,0 +1,18 @@
+I've built the shortener as SPEC.md describes it. The 14 tests I wrote pass (`npm test`), and I ran the server by hand from the command line (`node server.mjs --port … --data …`) and created a link through both the API and the form.
+
+- **Code layout:** `server.mjs` holds `createServer(options)` and the command-line entry point. `lib/store.mjs`, `lib/validate.mjs` and `lib/pages.mjs` hold the storage, the input rules and the HTML pages. The tests are in `test/server.test.mjs`.
+- **Storage:** Links are kept in memory and every new link, click and delete is appended to `<dataDir>/links.jsonl` and flushed to disk before the response goes out.
+- **Restarts:** A restart replays that file, so links, click counts, delete tokens and the set of codes ever used all carry over. A half-written last line from a crash is dropped on startup. A corrupt line anywhere else stops the server from starting instead of silently losing data.
+- **Delete tokens:** Only a SHA-256 hash of each token is stored, so it never appears on disk or in any lookup.
+- **Rate limit:** The limit is checked before the body is read and again just before the link is created. Without the second check, 25 simultaneous requests could all slip past the limit. A concurrent test confirms exactly 10 get through.
+- **Generated codes:** They also skip the reserved words, since `shorten` is itself 7 letters.
+
+I made a few calls where the spec is silent:
+- **HEAD requests:** They are not supported and get a 405.
+- **Empty bearer token:** An `Authorization: Bearer` header with no token gets 401 rather than 403.
+- **`/api`:** The bare path gets the HTML 404, because the spec says JSON only under `/api/`.
+- **Leap seconds:** An `expires_at` with `:60` seconds is rejected.
+- **Client IP:** The rate limit uses the connection's address and ignores `X-Forwarded-For`, so behind a proxy every visitor would share one limit.
+- **413 responses:** I don't set `Connection: close` on them. With it, a client sending a multi-megabyte body got a connection reset instead of seeing the 413.
+
+I also added `npm test` to `package.json` and a short note on options and layout to the README.

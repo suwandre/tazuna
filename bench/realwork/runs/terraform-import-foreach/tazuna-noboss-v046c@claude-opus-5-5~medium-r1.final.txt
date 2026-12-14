@@ -1,0 +1,18 @@
+I fixed the bug: when several `import` blocks target different instances of the same `for_each` (or `count`) resource, all of them are now honored instead of only the first one. The new and existing tests pass.
+
+**Cause.** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) was added with in-module import support. It stored import blocks in a map keyed by the resource address without the instance key (e.g. `terraform_data.t`), so `t["a"]` and `t["b"]` shared one entry. It was meant to let a parent module's block override a child module's block for the same resource. But the check that should have done that always passed, so every block after the first for a resource was silently skipped. That's why the block declared first won, and why resources with a single instance were unaffected. `count` resources had the same bug; I covered them in the unit test below.
+
+**Fix.**
+- `FindImportStatements` now returns every import block in a list. It records which module first claimed each resource; since parent modules are visited before their children, a child module's blocks are dropped only when a parent already targets that resource. Several blocks in the same module are all kept.
+- I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`, to loop over the list.
+
+**Tests.**
+- `TestContext2Plan_importForEachMultipleBlocks` (`internal/terraform/context_plan_import_test.go`) reproduces the report: two separate blocks for `test_object.a["second"]` and `["first"]`. Without the fix it fails with `test_object.a["first"]: expected to be imported, but planned Create`; with the fix it passes.
+- `TestFindImportStatements` (new `internal/refactoring/import_statement_test.go`, with fixtures in `testdata/import-statements/`) checks several blocks on a `for_each` resource, several on a `count` resource in a child module, and a root-module block overriding a child-module block.
+
+**Results.**
+- `go test ./internal/refactoring/ ./internal/terraform/ ./internal/configs/... ./internal/backend/local/` and the `internal/command/...` subpackages all pass.
+- In `./internal/command/`, only `TestInit_providerLockFileReadonly` fails, with a provider checksum mismatch. It fails the same way without my change.
+- `internal/command/e2etest` hung in `TestInitStateStoreUsingUnmanagedProvider` until the 10-minute test timeout killed it. I didn't re-run it without my change, but the stuck test is about `init` with an unmanaged provider and never reaches the import code.
+
+The override still works per resource, as the original code intended: if a parent module has any import block for a resource, all of the child module's blocks for that resource are ignored, even ones for other instances.

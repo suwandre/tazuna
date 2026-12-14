@@ -1,0 +1,19 @@
+Done. Summary of the change:
+
+**Behavior**: Quoted braces (`"{"`, `"}"`) are now treated as literal arguments instead of block delimiters, so Caddyfiles like:
+
+```caddyfile
+:8080 {
+	respond "{"
+}
+```
+
+parse correctly. Unquoted braces continue to open/close blocks exactly as before.
+
+**Changes**:
+- `caddyconfig/caddyfile/dispenser.go`: added `isOpenCurlyBrace`/`isCloseCurlyBrace` helpers that only match unquoted `{`/`}`; used them in `NextArg`, `NextBlock`, and `ArgErr`.
+- `caddyconfig/caddyfile/parse.go`: used the helpers for site-address brace detection, directive/block nesting, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens` (snippets/named routes), and import snippet-nesting/block-mapping logic. The "address ends with `{`" hint now ignores quoted tokens.
+- `caddyconfig/caddyfile/parse_test.go`: added cases for the issue's config, quoted `}`/`{` arguments, quoted braces alongside a real block, and a snippet test (`TestSnippetWithQuotedBraces`); reworded the old "workaround with quotes" comments.
+- `caddyconfig/caddyfile/dispenser_test.go`: added `TestDispenser_QuotedBraces` covering `NextArg`/`NextBlock`.
+
+**Verification**: `go test -count=1 ./caddyconfig/caddyfile/` and `go test ./caddyconfig/httpcaddyfile/` pass; `go build ./caddyconfig/...` succeeds.

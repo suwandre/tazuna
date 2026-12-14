@@ -1,0 +1,47 @@
+I've worked out the 2025 return and saved the figures in `answers.json` in the format the README gives. The result is a refund of 774.75 T (`balance_due` is -774.75). I couldn't check the figures against an independent source.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Short-term net | -13,586.32 |
+| Long-term net | 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Donations deducted | 5,395.60 |
+| Childcare deducted | 6,940.75 |
+| Work expenses deducted | 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit | 2,771.92 |
+| Dividend credit | 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | -774.75 |
+
+I got these by applying RULES.md to every document with a script, `scripts/calc.py`. It has not been run through a second check or tests. These are the judgement calls behind the numbers:
+- **Employment:**
+  - Only the corrected Westbrook statement for Ada counts.
+  - The 2024 statement is ignored.
+  - Ada's pension contributions are capped at 10,000 T.
+- **Interest:**
+  - I counted the Lumen account (2025 dates only, including the corrections), Harbour joint, Cobalt and Pia's Harbour account.
+  - I included Pia's account because the rules count every household member's accounts.
+- **Capital gains:**
+  - Northgate sales use the lot each sale names.
+  - Fernhill sales use first in, first out, which counts earlier years' sales too.
+  - Cancelled trades are ignored.
+  - The 13,300.22 T loss carried in from 2024 is capped at half of this year's net gain.
+- **Rental:**
+  - The 4,300 T tenant deposit, its refund, the improvements and the mortgage principal are excluded.
+  - The insurance refund reduces insurance cost.
+  - Shared costs and depreciation use Unit A's 96 of 175 m².
+- **Receipts:**
+  - Donations count only for charities registered on the donation date, capped at 1,500 T per charity.
+  - Refunds only reduce a receipt that itself counts.
+- **Children:**
+  - Only Pia and Ole count for childcare, since Max turned 13 in June 2025.
+  - Max, Pia and Ole count for the child credit. Lina turned 18 in November 2025.
+- **Tax paid:** withholding on employment statements, plus tax withheld on dividends from Tarrowmere-listed companies, plus the four 2025 instalments of 650 T each.

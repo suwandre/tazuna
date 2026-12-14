@@ -1,0 +1,19 @@
+Quoted `"{"` and `"}"` no longer affect Caddyfile block parsing. The config from the issue now adapts to `respond` with body `{` instead of failing.
+
+**Cause:** The lexer already marks quoted tokens (`Quoted()`), but the dispenser and parser compared only the token text against `{` and `}`. So a quoted `"{"` opened a block.
+
+**Changes** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isBlockOpen()` and `Token.isBlockClose()`. Each returns true only for an unquoted, non-heredoc brace.
+- `dispenser.go` and `parse.go`: every brace check that drives block structure now uses these helpers. That covers `NextArg`, `NextBlock`, `ArgErr`, the server-block and directive loops, `blockTokens`, and the snippet nesting counter.
+
+**Tests:**
+- `TestQuotedBracesDoNotAffectBlockParsing` (parse_test.go): the issue's case, quoted `"}"`, a mix of quoted braces, an unterminated block that still errors, and an unquoted `{` that still opens a block.
+- `TestDispenser_QuotedBracesAreArgs` (dispenser_test.go): quoted braces come back as arguments and don't change nesting.
+- `go test -race ./caddyconfig/caddyfile/` and `./caddyconfig/httpcaddyfile/` pass. `gofmt` and `go vet` are clean.
+- I built the binary and ran `caddy adapt` on the issue's config. It produces the expected `static_response` with body `{`.
+
+**Not changed, deliberately:**
+- `{block}` and `{blocks.*}` substitution still matches quoted text, as before.
+- The "site address cannot end with `{`" error still applies to quoted addresses.
+
+I did not run the full `go test -race -short ./...` or `golangci-lint`, because the change is confined to one package and its only dependent that I checked is `httpcaddyfile`.

@@ -1,0 +1,28 @@
+Parentheses around a single number literal in a duration position now survive `Expr.String()`. Every case in the issue round-trips, and `go test ./promql/...` passes (`promql`, `promql/parser`, `promql/promqltest`). I haven't committed anything.
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` printing as `(5)` is deliberate: `+(5m + 1m)` already prints as `(5m + 1m)`. The cases that already worked, like `(5)` and `foo offset -(5m + 1m)`, are unchanged.
+
+**How it works:** a number literal in parentheses is now wrapped in a `*DurationExpr` (unary `ADD` with `Wrapped: true`). Both the printer and the engine already handled that shape, so neither needed changes. The wrapping happens in `paren_duration_expr` and in `applyUnaryOpToDurationExpr` (`promql/parser/parse.go`). I regenerated `generated_parser.y.go` with the repo's goyacc, and before my edits it reproduced the committed file exactly.
+
+**Checks kept at parse time:** the grammar used to spot a bare `*NumberLiteral`, which would have stopped matching once it's wrapped. A new helper, `durationLiteralValue`, sees through the wrapper and unary signs. So `foo[(0)]` and `foo[-(5)]` still fail with "duration must be greater than 0", and `(4d/(0))` and `(4d%(0))` still fail with division/modulo by zero.
+
+**Things to know before merging:**
+- **The parsed tree changes for these forms.** For example, `foo offset (5)` now sets `OriginalOffsetExpr` instead of `OriginalOffset`, and the engine fills in the value when it runs the query. That's the same path `foo offset (5m + 1m)` already takes. Code outside the engine that reads `OriginalOffset` straight from the parser output would see 0 for these queries, which may matter for downstream users.
+- **`foo offset ±(5)` still works without the experimental flag.** It now produces a duration expression even with `ExperimentalDurationExpr` off. I didn't add a flag check there, so it isn't rejected now when it was accepted before.
+- **Double parentheses collapse:** `((5))` prints as `(5)`, the same way `((5m+1m))` already does, because `Wrapped` is a single bool.
+- **Small change in `prettier.go`:** `DurationExpr.Pretty` now leaves out the `+` for unary plus, matching `String()`. Otherwise the wrapper would pretty-print as `(+5)`.
+
+**Tests:**
+- `parse_test.go`: updated the `+(5)` and `-(5)` cases, and added `foo offset (5)`, `foo[(5s)]` and the four error cases.
+- `printer_test.go`: added round-trip cases.
+- `duration_expression.test`: added evaluation checks for `[(30m)]`, `offset (4)`, `+(4)` and `-(4)`, since these queries now take the engine's duration-expression path.
+
+A suggested title per AGENTS.md: `promql/parser: preserve parentheses around duration number literals`, with release note `[BUGFIX] PromQL: Preserve parentheses around a parenthesised number literal in offset and range duration expressions when printing.`

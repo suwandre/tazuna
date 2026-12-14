@@ -1,0 +1,15 @@
+Implemented `server.mjs` with the full behavior from `SPEC.md`, using only Node’s standard library.
+
+Highlights:
+- Exportable `createServer({ dataDir, now, baseUrl })`, safe to import without starting anything.
+- CLI support for `--port`, `--data`, and `--base-url`.
+- HTML home, creation, redirect, stats, expired, error, and 404 pages with correct escaping.
+- Full JSON API for create, lookup, and delete.
+- Crypto-random 7-character codes and 20+ character delete tokens.
+- Strict URL, alias, and RFC 3339 expiry validation.
+- Sliding-window IP rate limiting with `Retry-After`.
+- Atomic, serialized persistence of links, clicks, delete tokens, and permanently-used codes.
+- Correct `404`/`405`/`410`/`413`/`415`/`429`/`401`/`403` handling and `Allow` headers.
+- Non-ASCII/control-safe redirect `Location` headers.
+
+Validated with a comprehensive local test suite covering forms, API flows, expiry, deletion, restart persistence, concurrent clicks, rate limiting, escaping, validation, and method handling. All tests pass.

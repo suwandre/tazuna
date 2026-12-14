@@ -1,0 +1,21 @@
+I've written `answers.json` in the project root with all nine answers in the memo's format. The file parses as valid JSON.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30; rnd 6,072,650.41; g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+I applied the memo's rules to the three ledgers, using the average rate of each entry's own month and FY2025 by entry date.
+
+- **DE01 duplicates:** the German export repeats 72 lines. I kept one copy per entry id; the repeats were identical.
+- **Reversals:** 420 reversing entries each cancel one target entry, and every target was found. That makes 840 excluded entries, 280 per subsidiary. No reversal chains or cross-file reversals exist.
+- **Intercompany:** entries with a US01, DE01 or JP01 counterparty are removed from every consolidated figure. Their revenue net of refunds is the eliminated amount.
+
+The calculation script is in `/tmp/consol-work/consol.py`, outside the repo. I did not run a test suite because the repo has none. I checked the figures by re-running the script and confirming the reversal and duplicate counts reconcile.

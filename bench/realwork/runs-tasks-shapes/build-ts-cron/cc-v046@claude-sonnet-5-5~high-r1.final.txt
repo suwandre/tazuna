@@ -1,0 +1,14 @@
+I've implemented the library in `src/cron.ts`, with `CronError`, `parse`, `nextRuns` and `matches` as SPEC.md describes. My tests pass, and a fuzz run of 292 random expressions agreed with a brute-force minute-by-minute check. That check was my own and shares the same reading of the day-of-month/day-of-week rule, and I haven't committed anything.
+
+Beyond the spec, I made these choices:
+- **No `Date` arithmetic:** `nextRuns` does its own proleptic Gregorian arithmetic and jumps over months and days that can't match. 200 runs of `0 0 29 2 *` take a few milliseconds, and years before 100 work correctly.
+- **`Schedule` contents:** it has exactly the five documented arrays and nothing extra.
+- **Tests:** they are in `test/cron.test.ts`; run them with `node --test test/`.
+
+The spec leaves a few things open, so I took the literal reading:
+- **Whitespace and day-of-week 7:**
+  - Only spaces and tabs are trimmed or accepted as separators, so a stray newline is an error.
+  - `7/2` in the day-of-week field is a `CronError`, since `a/n` means `a-6/n` there and 7 is greater than 6.
+- **Fields that start with `*`:** `*,5` counts as unrestricted, because the spec says a field that "starts with `*`" does. So `0 0 31 2 *,1` is rejected as unable to fire, while `0 0 31 2 1,*` is accepted.
+- **Argument errors:** a `count` outside 1 to 1000, or a `from` that isn't a valid `Date`, throws `RangeError` before the expression is parsed. `matches` throws `RangeError` for an invalid date too, which the spec doesn't say.
+- **Result limits:** `nextRuns` throws `RangeError` if it would pass the maximum `Date`, or if it finds no run within 1000 years of `from`. Expressions that can never fire are rejected by `parse`, so that second case shouldn't come up in practice.

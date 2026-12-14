@@ -1,0 +1,9 @@
+I added `--once` to `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud` (including `--local-execution`). It runs the script with 1 VU and 1 iteration. I checked it by hand with a built binary on three scripts and added unit tests for the transform. I didn't test `archive` or the cloud commands, and I didn't add a CLI-level test of the flag.
+
+- **Where the code is:** the transform is `ApplyOnce` in `lib/executor/once.go`. It runs in `internal/cmd/test_load.go` right after the config is consolidated, and the flag is registered in `internal/cmd/options.go`.
+- **No scenarios:** `default()` runs with 1 VU and 1 iteration. The unit test covers this case, and the manual run of a script with only `default` printed `iterations: 1`.
+- **Single scenario:** the scenario becomes `shared-iterations` with 1 VU and 1 iteration. It keeps its `exec`, `env`, `tags` and `options`. Everything else is discarded (`startTime`, `gracefulStop`, `vus`, `iterations`, `duration`, `stages`). A manual run of a `constant-vus` scenario with `exec: 'f'` ran `f` once.
+- **Multiple scenarios:** the run fails with "--once can run a single scenario only…".
+- **Shortcut flags:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>". I only ran this for `--iterations`.
+
+Running `go test ./internal/cmd` fails in `TestStdLogOutputIsSet` (`stdlog_integration_test.go:43`). The failure is an extra "Blocked by the benchmark" request warning in the captured log, which looks unrelated to `--once`. I didn't run it without my change to confirm.

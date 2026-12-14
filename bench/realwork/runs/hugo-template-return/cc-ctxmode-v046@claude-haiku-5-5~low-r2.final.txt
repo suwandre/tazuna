@@ -1,0 +1,22 @@
+`return` is now a real template function that stops execution through a sentinel error. It works in any template, and the parse-time rewriting is gone. The fork under `tpl/internal/go_templates` is untouched, because `text/template` already wraps function errors with `%w`, so `errors.As` can find the sentinel.
+
+**How it works**
+- `tplimpl.ReturnErr{Value}` is the sentinel. The `return` func (registered in `tpl/partials/init.go`) returns it as an error, with `args[0]` as the value.
+- `TemplateStore.ExecuteWithContextAndKey` passes the sentinel through unwrapped. The public `ExecuteWithContext` turns it into `nil`, so page and shortcode callers keep the output rendered so far.
+- `partials.doInclude` reads `Value` from the sentinel as the partial's result. Without a return, the rendered output is used as before.
+- Removed: `contextWrapper`, `HasReturn`, `returnNode`, `collectReturnNode`, and the wrapper templates in `templatetransform.go` (about 80 lines net).
+
+**Breaking change:** the value is an ordinary function argument, so `{{ return add . 42 }}` must become `{{ return (add . 42) }}`. I updated the one such fixture in the repo and the `return` docs page.
+
+**Tests**
+- `hugolib/template_test.go`: `TestReturnEndsTemplateExecution` (early return in a page template) and `TestReturnFromNestedRangeInPartial` (return from inside a `range` in a partial).
+- `tpl/templates/templates_integration_test.go`: the panic-regression test now expects the real error from `delimit`, since the argument is evaluated before the pipe.
+- `go test` on `tpl/partials`, `tpl/templates`, and `hugolib`: passing, apart from the failures below.
+- Still failing, but also failing on the untouched tree: `TestVimeoShortcode` in `tpl/tplimpl`, and `TestModulePrivateRepo` plus the three `TestGitInfoFromGitModule*` tests in `hugolib`.
+- `./check.sh ./tpl/...`: gofmt and vet are clean. Staticcheck could not be installed (offline), so it did not run.
+
+**Choices you may want to revisit**
+- A `return` inside `{{ template "x" }}` ends the whole top-level render, not just `x`. Partials via `partial` are isolated, since they catch the sentinel themselves.
+- `{{ return }}` with no value yields `nil`. The docs say so.
+
+Nothing is committed.

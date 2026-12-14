@@ -1,0 +1,15 @@
+`slug` in a section, taxonomy or term page now replaces that segment of the URL path for the page and everything under it. Your example now gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new `TestSectionTaxonomyTermSlug` in `hugolib/page_permalink_test.go` covers all of this and fails without the change. It checks:
+- the example above;
+- a nested section slug;
+- a plain page under a slugged section;
+- a slugged taxonomy and a slugged term;
+- the English URLs staying unchanged.
+
+`go test` on `resources/page/...` passes. `go test ./hugolib/` passes except four tests that need network access to GitHub (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`), which can't run in this sandbox.
+
+- **How it works:** `createTargetPathDescriptor` in `hugolib/page__paths.go` walks up from the page's section and swaps in each ancestor's slug at the matching path position. A new `SectionDir` field on `TargetPathDescriptor` carries the result into `CreateTargetPaths` in `resources/page/page_paths.go`.
+- **Overrides:** `url` and `[permalinks]` patterns still take precedence over a section slug, as with page slugs.
+- **Not covered:** a `slug` on the home page is still ignored. I did not run `./check.sh`.
+- **Docs:** I updated the `slug` entries in `front-matter.md` and `urls.md`, which previously said slug doesn't apply to sections, taxonomies and terms.

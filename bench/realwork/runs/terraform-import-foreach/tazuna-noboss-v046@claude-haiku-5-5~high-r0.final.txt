@@ -1,0 +1,20 @@
+The fix is in place: both `for_each` import blocks are now honored, so the reported configuration plans `2 to import, 0 to add`.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `addrs.ConfigResource`, which has no instance key. The second block for `test_data.t["b"]` collided with the first for `["a"]`, and the `continue` on the collision silently discarded it. The map's iteration order also explains why swapping the blocks changed which one survived. The doc comment said dedup was "on the To address", but the code deduplicated on the resource.
+
+**Change:**
+- `FindImportStatements` now returns a slice in source order. The only caller, `findImportTargets` in `context_plan.go`, is updated to match.
+- The only dedup left is the documented parent-over-child override. A child module's block is dropped only when a parent block targets the same resource *and* the same statically-known instance key. Within one module, duplicates are already rejected at config load.
+- If either block's instance key is dynamic, the parent still overrides, which matches the previous behaviour.
+
+**Tests:**
+- `TestContext2Plan_importMultipleInstancesOfSameResource` (in `internal/terraform`) reproduces the report with the import blocks in reverse order. Before the fix, `["b"]` was planned as a create. It now imports both instances with the correct IDs.
+- `TestFindImportStatements` (in `internal/refactoring`, with a new `testdata/import-statements` fixture) checks that sibling instances are kept and that a parent block overrides only the matching child instance.
+
+**Verification:** `go test` passes for `./internal/refactoring/`, `./internal/terraform/`, `./internal/configs/...` and `./internal/backend/local/`. `gofmt` and `go vet` are clean.
+
+Two failures are unrelated to this change:
+- `TestInit_providerLockFileReadonly` in `internal/command` fails the same way on the untouched baseline.
+- `internal/command/e2etest` hangs in `reattachedProviderForTest`, waiting on a test provider process. That happens before any plan logic runs. I didn't find any import-specific e2e tests.
+
+One latent issue I left alone: `concreteResource` in `node_resource_plan.go` sets `importConfig` from `n.importTargets[0]` for every instance. It only feeds config generation, which runs only for resources with no configuration, so it doesn't affect this bug. It's worth a follow-up.

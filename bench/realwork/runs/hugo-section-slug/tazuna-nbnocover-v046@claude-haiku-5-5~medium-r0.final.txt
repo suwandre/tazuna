@@ -1,0 +1,16 @@
+Section, taxonomy, and term pages now accept `slug`, and it applies to their descendants too. Your example produces `/help/`, `/es/ayuda/`, and `/es/ayuda/como-frobear/` as expected. I did not commit.
+
+**What changed**
+- `resources/page/page_paths.go`: a new `LocalizedDir` field on `TargetPathDescriptor`. When set, it replaces the section path (branch pages) or the container dir (regular pages) when building the target path.
+- `hugolib/page__paths.go`: `localizedSectionPath` walks the section's ancestors and substitutes each slug for its name. It returns `""` when no section in the chain has a slug, so sites that don't use the feature see no change. For regular pages it also keeps any non-section directory segments between the section and the page.
+- Tests in `hugolib/page_permalink_test.go`: `TestSectionSlugLocalizesDescendantPaths` covers the example from the issue, and `TestSectionSlugLocalizesTaxonomyAndTermPaths` covers a localized taxonomy with a term page. Both fail without the implementation.
+- Docs: `slug` no longer says it's inapplicable to section, taxonomy, or term pages, in `urls.md`, `front-matter.md`, and `multilingual.md`.
+
+**Verification**
+- `gofmt`, `go vet`, and `go test ./resources/page/...` pass.
+- `go test ./hugolib/` passes except four tests that download modules from GitHub: `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithVersionQuery`, and `TestModulePrivateRepo`. They fail with 403s because this sandbox has no GitHub access. I didn't re-run them on the base commit.
+- `./check.sh` stops at its staticcheck install step because `GOPROXY=off`, so the lint step did not run.
+
+**Choices I made**
+- The slug replaces the section's name in the path. It is not applied to the page's own `slug` handling.
+- Permalink configs using `:sections` or `:sectionslugs` still take precedence, as before. The new behaviour does not apply to them.

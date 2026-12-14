@@ -1,0 +1,20 @@
+Shorty is built to the spec. It uses only Node's standard library, and all 32 tests pass with `npm test` on Node 26.9.0. I haven't committed anything; the changes are in the working tree.
+
+**What's there**
+- `server.mjs` exports `createServer(options)` and runs from the command line with `--port`, `--data` and `--base-url`. Importing it starts nothing.
+- `lib/` holds validation, storage, the rate limiter and the HTML pages. `test/` runs against real servers on ephemeral ports with a fake clock.
+- Storage is an append-only journal (`links.jsonl`) in the data folder. Each change is fsynced before its response is sent. Concurrent writes share one fsync. A half-written last line from a crash is dropped on startup. A corrupt line stops startup rather than losing data.
+- Codes are checked against every code that ever existed, including deleted ones. The rate limit and alias checks happen in the same synchronous step as the creation, so concurrent requests can't get past them.
+- I also ran the real server with curl: a chunked 20 KB body gets 413, a 415 works, HEAD redirects work, and the form page shows the token.
+
+**Choices where the spec was open**
+- **HEAD** is handled like GET. `Allow` lists `GET, HEAD`, and a HEAD redirect counts as a click, since it is a 302.
+- **`/api` with no trailing slash** gets an HTML 404, because it isn't under `/api/`.
+- **Expiry** must have seconds and a `T` (or `t`) separator, and a leap second (`:60`) is rejected.
+- **URLs** containing unpaired surrogates are rejected with 400, even though `new URL` accepts them. Raw control characters in a stored URL are percent-encoded in `Location`.
+- **Form errors** for 413, 415 and 429 are plain HTML pages.
+
+**Known gaps**
+- If a disk write fails, the change is already in memory and the client gets a 500. Later writes fail too until restart, and after restart the failed change is gone. Acknowledged changes are always durable.
+- The journal grows with every click, and nothing compacts it.
+- Only one server process should use a data folder at a time; nothing enforces this.

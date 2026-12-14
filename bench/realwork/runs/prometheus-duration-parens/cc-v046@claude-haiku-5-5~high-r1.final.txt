@@ -1,0 +1,27 @@
+The fix is in place and the tests pass. The changes are uncommitted in the working tree.
+
+**Cause:** Parentheses are only kept on a `*DurationExpr`, which has a `Wrapped` flag. When a parenthesised duration reduces to a plain number, the grammar returned the bare `*NumberLiteral`, and offsets and ranges then store it as a `time.Duration`, so nothing records the parens.
+
+**Fix:**
+- `NumberLiteral` gets a `Wrapped` flag, set by `paren_duration_expr` and by the unary `+`/`-` path. Its `String()` prints `(5s)` and puts any sign outside the parens, so `-(5)` prints as `-(5)`.
+- Offsets, ranges, and subquery steps store a wrapped literal as a unary `*DurationExpr` through a new helper, `storedDurationExpr`. Unwrapped literals still take the old `time.Duration` path.
+- `parser.go` is regenerated with the installed goyacc. The regenerated file differs from the checked-in one only in the action code I changed.
+
+**Behaviour changes to know about:**
+- **Parse-time AST.** `foo offset (5)` and similar now store the offset as an expression, so `OriginalOffset` is 0 until preprocessing. The engine always preprocesses, so evaluation is unchanged, and a test confirms the offset values. Code that reads `OriginalOffset` directly from an un-preprocessed AST will see 0. The web API's `translate_ast` output for these queries also changes: `offset` is 0 and `offsetExpr` is populated.
+- **Existing tests updated.** The `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go` now expect the expression form.
+- **`+` is dropped**, matching the existing `foo offset +(5*2)` → `(5 * 2)` case, so `+(5)` prints as `(5)`.
+- **Some outputs that were wrong now round-trip.** `foo offset (5) * 2` used to print `foo offset 5 * 2`, which reparses as a different expression. `foo offset (0)` used to print `foo`, which is equivalent; it now prints `foo offset (0)`.
+- **Scalar contexts are unchanged.** I diffed a corpus of about 60 expressions against the original code; the scalar outputs are identical.
+
+**Tests added:**
+- `printer_test.go` round-trip cases for every row in the issue, plus `foo offset (5) + 1`, `foo[5m:(1m)]`, and `-(5)`.
+- `parse_test.go` AST cases for `foo offset (5)` and `foo[(5s)]`.
+- `promql/durations_test.go`: a table test that runs the duration visitor on parsed queries, to confirm the offset and range values.
+
+**Verification:**
+- `go test` passes for `promql/parser/...`, `promql`, `promql/promqltest`, `web/...`, `rules`, `model/rulefmt`, and `cmd/promtool`.
+- `golangci-lint` reports the same findings before and after the change. They are gofumpt issues in `promql/engine.go`, `functions.go`, `bench_test.go`, and `promql_test.go`, none in files I touched. `go vet` reports pre-existing `Seek` signature warnings in `promql`.
+- The `TestRecoverParserRuntime` panic trace in the log is intentional; the test passes.
+
+**Not done:** I didn't commit, open a PR, or touch the CHANGELOG, since you didn't ask for those. If you want a commit, AGENTS.md requires `git commit -s` and a `release-notes` block in the PR description. The JSON from `translate_ast` also has no `wrapped` flag for number literals; I left that alone as a possible follow-up.

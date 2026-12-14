@@ -1,0 +1,27 @@
+I built the shortener in `server.mjs`, using only Node's standard library. I checked it with two throwaway scripts against a live instance, not a full test suite. The scripts are in `/tmp` and are not in the repo.
+
+**What the scripts showed working:**
+- Creating a link through the API, with an alias and with a generated code.
+- A taken alias answering 409.
+- The redirect: a 302 with a percent-encoded `Location`, and the click showing on the stats page.
+- Deleting with the bearer token, and the link then returning 404.
+- The rate limit: the 11th creation in a minute got 429 with `Retry-After: 60`.
+- Expiry parsing: offset times converted to UTC, a date-only value rejected, and June 31 rejected.
+- Expiry limits: a date more than 365 days out rejected, and the exact 365-day boundary accepted.
+- A form submission with a bad URL: 400, with the form shown again and the submitted values escaped.
+
+**What I did not run:**
+- The 410 page for an expired link.
+- A restart on an existing data folder.
+- Concurrent clicks.
+- The 413, 415 and 405 paths.
+- Running `node server.mjs` from the command line.
+
+**How it works:**
+- **Storage:** every new link, click and delete is appended to `dataDir/links.jsonl` before the response goes out. On start the server replays that file, which restores links, click counts, delete tokens and every code ever used. A half-written last line from a crash is skipped.
+- **Delete tokens:** only a SHA-256 hash of each token is stored, and it is compared in constant time.
+- **Generated codes:** `shorten` is a reserved word and is also 7 letters long, so a generated code that matches it is thrown away and redrawn.
+- **Rate limit:** the limit is checked before the body is read and again just before the link is saved, so concurrent requests can't push a client past 10. Clients are identified by the socket address only, so `X-Forwarded-For` is ignored.
+- **Redirect location:** control characters and non-ASCII characters in the stored URL are percent-encoded in `Location`. This stops a URL containing a newline from crashing the response.
+- **HEAD requests:** these get 405, because the spec doesn't list HEAD and I didn't want a HEAD request to count as a click.
+- **Empty bearer token:** `Authorization: Bearer` with no token gets 401 rather than 403. The spec doesn't say which.

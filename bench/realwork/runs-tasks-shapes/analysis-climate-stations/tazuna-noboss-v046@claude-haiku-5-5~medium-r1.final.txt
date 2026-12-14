@@ -1,0 +1,23 @@
+I've written the 2025 station summary to `answers.json` in the repo root, using the memo's format and all twelve keys.
+
+The main data issues the memo flagged, and how I handled them:
+
+- **ST03 Fahrenheit:** rows before 2025-04-15 09:00Z were converted from °F to °C. The series is continuous across the switch.
+- **Duplicates:** ST02 (35), ST04 (140) and ST05 (60) have re-sent hours. For each timestamp, the first row in file order is kept and the rest are dropped, giving `duplicate_rows_dropped: 235`.
+- **Half-hour offset (ST04, +05:30):** its local hours fall on :30, so I counted the 8,760 UTC hours whose local time is in 2025, not the local-hour grid.
+- **Units:** `.jsonl` precipitation is divided by 10 to get mm; `-9999` is treated as missing in every field.
+
+Headline results:
+
+| Station | Complete days | Annual mean °C | Frost days | Heatwaves | Annual precip mm |
+|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 95 | 0 | 484.7 |
+| ST02 | 359 | 14.10 | 69 | 4 | 145.7 |
+| ST03 | 355 | 4.42 | 183 | 1 | 275.5 |
+| ST04 | 358 | 22.44 | 0 | 8 | 540.2 |
+| ST05 | 360 | -0.02 | 246 | 0 | 508.4 |
+| ST06 | 359 | 17.16 | 3 | 3 | 308.7 |
+
+The longest heatwave is ST04, 15 days from 2025-08-14. The coldest complete night is ST03 on 2025-01-20 at -21.83 °C. The wettest day is ST04 on 2025-10-06 with 83.5 mm.
+
+Verification: I computed everything with a standalone script in `/tmp/rw-analysis-scripts/`, outside the data folder. I checked the ST03 conversion at the switch, the duplicate handling in ST02/ST04/ST05, and the ST04 hour alignment. There is no test suite in the repo, so there were no tests to run. The script and its output are the only verification; nothing was committed.

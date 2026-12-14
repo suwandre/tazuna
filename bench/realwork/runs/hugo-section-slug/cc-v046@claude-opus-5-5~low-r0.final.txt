@@ -1,0 +1,10 @@
+`slug` in front matter now works for sections, taxonomies and terms. A section's slug replaces its directory name in the URL of the section itself and of everything under it. Your example produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+**How it works:**
+- `hugolib/page__paths.go`: new `slugSectionPath` walks up from the page's section to the root. It uses each section's slug if set, otherwise the directory name, and the result goes into a new `SectionPath` field on `TargetPathDescriptor`. It's only set when some section on the way up has a slug, so URLs on sites that don't use section slugs are unchanged.
+- `resources/page/page_paths.go`: when `SectionPath` is set, it replaces the section part of the path for both section pages and regular pages. Regular pages in plain subfolders (folders without an `_index.md`) keep the rest of their folder path after the slugged section part.
+- A section with a permalink configured, or with `url` set, ignores section slugs, as before.
+
+**Tests:** I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_slug_section_test.go`. It covers your example, a page under a slugged section that has no slug of its own, a slugged taxonomy and a slugged term, and checks that English stays unchanged. It passes, and it fails without the change. `./resources/page/...` and the `hugolib` subpackages pass.
+
+`./hugolib` still has four failures: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They fail the same way without my change, so they're not caused by it; they need git or network access to modules, which may be why. I didn't run `./check.sh` from AGENTS.md, only `go test` and `gofmt`, and nothing is committed.

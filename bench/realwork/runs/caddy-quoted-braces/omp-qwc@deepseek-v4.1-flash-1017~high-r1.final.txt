@@ -1,0 +1,16 @@
+Fixed quoted braces being treated as structural block delimiters.
+
+**Changes**
+- Added unquoted-brace token helpers in `caddyconfig/caddyfile/lexer.go`: `isOpenCurlyBrace`, `isCloseCurlyBrace`, `isEmptyBlock`.
+- Updated all parser brace checks in `parse.go` (`addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, import nesting/mapping) to ignore quoted tokens.
+- Updated `Dispenser` in `dispenser.go` (`NextArg`, `NextBlock`, `ArgErr`) likewise.
+- Added regression tests:
+  - `parse_test.go`: quoted `"{"`, `"}"`, and `"{}"` inside directives and server blocks.
+  - `dispenser_test.go`: quoted braces as arguments and block contents.
+  - `builtins_test.go`: end-to-end adaptation of `respond "{"` / `respond "}"`.
+
+Before the fix, `respond "{"` swallowed the server block's closing `}` into the directive; now it adapts to `{"body":"{","handler":"static_response"}`.
+
+**Verification**
+- `go test ./caddyconfig/caddyfile/... ./caddyconfig/httpcaddyfile/...` — pass
+- `go test -race -short ./caddyconfig/caddyfile ./caddyconfig/httpcaddyfile` — pass

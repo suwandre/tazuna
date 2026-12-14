@@ -1,0 +1,18 @@
+Implemented the cron library in `src/cron.ts`:
+
+- `CronError`, `Schedule`, `parse`, `nextRuns`, and `matches`.
+- Full five-field parsing: macros, lists, ranges, steps, case-insensitive month/day names, day-of-week `7 → 0`, and deduplicated sorted expansions.
+- Classic day-of-month/day-of-week rule using whether each field starts with `*`.
+- Never-fire validation, including leap-year February 29 handling.
+- UTC-only scheduling with strict “after `from`” semantics, `RangeError` argument validation, and hierarchical month/day/hour/minute jumping for fast leap-day searches.
+
+Added `test/cron.test.ts` covering parsing, validation, macros, day rules, leap years, speed, and `matches`.
+
+Verified with:
+
+```text
+node --test test/cron.test.ts
+15 tests passed
+```
+
+200 runs of `0 0 29 2 *` complete in roughly 8 ms.

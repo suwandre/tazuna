@@ -1,0 +1,24 @@
+I've written the FY2025 answers to `answers.json` in the memo's format. I checked them only by recomputing from the exports with a script and by consistency checks on the data. I haven't compared them with any figures from Controlling.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I followed the memo's rules as written. Each entry is converted at its own month's rate, and rounding happens only at the end.
+
+Checks on the data:
+- **DE01 repeats:** 72 entry ids appear twice, and each repeat is an identical row. I counted each id once.
+- **Reversals:** there are 420 reversing entries, and each names an entry that exists, in the same file. No entry is reversed twice, and no reversal is itself reversed. That gives 420 pairs, so 840 entries left out.
+- **Chart of accounts:** every account in the ledgers is in `accounts.csv`.
+
+The script is in `/tmp/work/calc.py`, outside the repo. `answers.json` is the only change to the repo, and it isn't committed.

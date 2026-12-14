@@ -1,0 +1,17 @@
+`answers.json` is written in the repo root, in the memo's format. I computed every figure from the raw files by the memo's rules.
+
+Two changelog and file details changed how the files had to be read:
+- **ST03 temperatures:** rows before 2025-04-15T09:00Z are in Fahrenheit, so I converted them to Celsius before any calculation. Missing values were left alone, and I rounded only the final figures.
+- **Duplicate rows:** 235 rows across all files were dropped, keeping only the first row in the file for each timestamp. ST04 has 140 of them, ST05 has 60 and ST02 has 35.
+
+I also converted ST02, ST04 and ST06 precipitation from tenths of a millimetre to millimetres, and treated `-9999` as missing.
+
+| Result | Value |
+|---|---|
+| Longest heatwave | ST04, 15 days from 2025-08-14 |
+| Coldest night | ST03, −21.83 °C on 2025-01-20 |
+| Wettest day | ST04, 83.5 mm on 2025-10-06 |
+
+I did not cross-check these figures a second way.
+
+The calculation script is in `/tmp/work_scripts/calc.py`, outside the repo.

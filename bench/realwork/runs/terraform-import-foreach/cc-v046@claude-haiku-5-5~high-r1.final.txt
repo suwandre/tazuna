@@ -1,0 +1,20 @@
+Fixed. Multiple `import` blocks targeting different instances of the same `for_each` resource are now all honored. The issue's config now plans `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored one import per resource address, in a map keyed by the resource rather than the instance. When a second block targeted the same resource, the dedup check treated it as a parent-module override and silently skipped it. That's why the first-declared block won, as the report observed.
+
+**Changes:**
+- **`internal/refactoring/import_statement.go`:** `FindImportStatements` now keeps every import block per resource. The parent-module override still applies across modules, so a child block for a resource is dropped if a parent block targets it. Within one module, all blocks are kept.
+- **`internal/terraform/context_plan.go`:** `findImportTargets` flattens the per-resource lists.
+- **`internal/terraform/transform_config.go`:** Import targets for config-less resources are grouped into one graph node per resource. Previously there was one node per target. Without this, the fix would have created duplicate same-address nodes, which would duplicate diagnostics.
+
+**Behavior change:** For a config-less resource with several keyed import blocks, `-generate-config-out` now reports an error for each block. Before, only the first block produced an error, so the others were silently dropped.
+
+**Tests:**
+- `TestContext2Plan_importMultipleInstancesOfForEachResource` (new, `internal/terraform/context_plan_import_test.go`): three import blocks for one `for_each` resource. It failed before the fix and passes now.
+- `TestFindImportStatements` (new, `internal/refactoring/import_statement_test.go`, fixture in `testdata/import-statements/`): covers multiple blocks per resource, the parent override, and multiple blocks within a child module.
+- `go test` on `./internal/terraform/` and `./internal/refactoring/` passes. `go vet` and `gofmt` are clean on the changed packages.
+- `go test ./internal/command/` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum mismatch. It fails identically on a clean checkout of `HEAD`, so it's pre-existing and unrelated.
+
+**Open items:**
+- **Cross-module drop remains silent.** If a parent block targets `module.child.X["a"]` and the child module has its own block for `X["b"]`, the child's block is still dropped without a warning. That's the existing override rule applied at resource granularity. Keeping both would need instance-level dedup, which I judged out of scope. Say if you want it.
+- **No changelog entry.** `.changes/` has no unreleased folder and I don't have the issue number, so I didn't guess one.

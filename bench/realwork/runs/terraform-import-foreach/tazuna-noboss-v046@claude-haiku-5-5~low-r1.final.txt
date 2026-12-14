@@ -1,0 +1,20 @@
+Both import blocks are honored now. The reproduction plans `Plan: 2 to import, 0 to add, 2 to change, 0 to destroy`, matching the 1.15.9 output.
+
+## Root cause
+
+`refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `addrs.ConfigResource`, which has no instance key. Every block targeting `terraform_data.t["a"]` and `terraform_data.t["b"]` collapsed onto the same key. The "parent overrides child" check then always hit `continue` for same-key entries, so only one block survived. That is why the surviving block was whichever came first in the config, and why the others were silently discarded.
+
+## Changes
+
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns a slice. Import blocks in the same module are all kept, since they may target different instances. A block is skipped only when an ancestor module's block already targets the same resource, which is the override behavior the function documents.
+- **`internal/terraform/context_plan.go`**: `findImportTargets` iterates the slice instead of calling `.Values()`.
+- **`internal/refactoring/import_statement_test.go`** (new): covers multiple same-resource blocks in one module, and the parent-overrides-child case.
+
+## Verification
+
+- `go test ./internal/refactoring/ ./internal/terraform/` passes.
+- The reproduction from the report, run against a binary built from this change, now imports both instances.
+
+## Not addressed
+
+`concreteResource` in `node_resource_plan.go` still sets `importConfig: n.importTargets[0].Config` for every instance. That field only feeds config generation and the provider reference for the import. It is wrong when two import blocks for the same resource use different `provider` arguments, but it does not affect the reported bug. Fixing it needs the matching config carried through `expandResourceImports`, so I left it for a separate change.

@@ -1,0 +1,30 @@
+`k6 run --once` and `k6 archive --once` work, and `k6 cloud run --once` goes through the same code path. The new tests pass, and the only failing tests in the affected packages also fail on the untouched base.
+
+**What changed**
+
+- **Transform** (`lib/executor/execution_config_shortcuts.go`): `DeriveOnceScenario` clears `vus`, `iterations`, `duration`, and `stages`. It replaces the single scenario with a `shared-iterations` one at 1 VU / 1 iteration. It keeps `exec`, `env`, `tags`, and `options` (browser options live there). With no scenarios, it creates a default 1/1 scenario. It errors when more than one scenario is defined.
+- **Wiring** (`internal/cmd/config.go`, `test_load.go`): `applyOnceFlag` runs on the consolidated config, before derivation, so the cloud upload and archive get the same result as the local run.
+- **Flag** (`internal/cmd/options.go`): `--once` is registered on `run`, `archive`, and `cloud run`. It is not on the shared `optionFlagSet`, because `cloud upload` uses that set and would silently ignore the flag.
+
+**Decisions I made that you may want to change**
+
+- `--once` also rejects `--vus`, `--duration`, and `--stage`, not just `--iterations`. Silently accepting them would be confusing.
+- Shortcut values from the script, config file, and env vars are discarded silently, as the proposal describes.
+- `startTime`, `gracefulStop`, and `maxDuration` are reset, since the proposal says to discard "other fields."
+- `exec` is only copied when it isn't the implicit `"default"`, so the rewritten config doesn't gain an explicit `exec: "default"`.
+
+**Tests**
+
+- `lib/executor/execution_config_shortcuts_test.go`: unit tests for the transform, covering field preservation, the default case, and the multi-scenario error.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `run --once` (default function, single scenario with exec and env) and the error paths, plus an `archive --once` check that reads the archive's scenario back.
+- `golangci-lint` reports 0 issues on the changed packages. The repo has no `.golangci.yml` at its root, so this ran with default rules, not the project's pinned config.
+
+**Failing tests (pre-existing, not caused by this change)**
+
+`TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILEAbsolute/ARelative`, and `TestDnsResolve` fail the same way on the untouched base. They look environmental (network, DNS, and TLS).
+
+**Not done**
+
+- I didn't add a direct `cloud run --once` test. Its error path shares the same function as `run`, but the cloud execution path itself isn't exercised.
+- I didn't add release notes or docs.
+- I didn't commit. The changes are in the working tree on `master`. CLAUDE.md asks for a feature branch, so say if you want me to create one and commit.

@@ -1,0 +1,9 @@
+Your example now adapts correctly: `respond "{"` produces a `static_response` with body `{`. `respond "}"` works too.
+
+Quoted `{` and `}` are now ignored as block delimiters. The changes are in two places:
+- **`parse.go`:** the server-block address check, `directive()`, `directives()`, and `blockTokens()` (snippet and block replay) now skip quoted braces. So does the snippet nesting counter.
+- **`dispenser.go`:** `NextArg`, `NextBlock`, and `ArgErr` no longer treat a quoted `{` as a block opening.
+
+I added `TestParseQuotedBraces` in `parse_test.go`. It covers quoted `{` and `}`, both together, and a backtick-quoted `{` followed by another directive. Tests pass for `./caddyconfig/...`; I ran only that package tree, not the full suite or lint.
+
+Disclosure: this change was AI-assisted (Claude Sonnet 5.5), as the project guidelines require.

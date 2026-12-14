@@ -1,0 +1,17 @@
+`return` now works anywhere in a template, not just as the last command in a partial. The `tpl`, `partials` and `templates` tests pass except `TestVimeoShortcode`, which also fails on the untouched base. In `hugolib`, only the four git-module tests (`TestGitInfoFromGitModule*` and `TestModulePrivateRepo`) fail; I didn't check them against the base. `./check.sh` stopped because it couldn't install staticcheck offline (GOPROXY=off), so I haven't run staticcheck.
+
+**How it works**
+- `return` is now a real template function (`partials.Namespace.Return`). It returns a `*texttemplate.ReturnError` sentinel carrying an optional value.
+- `evalCall` in `hugo_template.go` turns that error into a panic. `errRecover` in `exec.go` catches it and returns it as the execution error. `walkTemplate` in `exec.go` also catches it, so `return` inside `{{ template "x" }}` only exits that template.
+- `TemplateStore.ExecuteWithContextAndKey` passes the sentinel through for partials and swallows it for other templates, so an early `return` in a page template just stops rendering.
+- `doInclude` uses the sentinel's value as the partial's result. If a partial never calls `return`, its rendered output is the result, as before.
+- The template transformation is gone. I removed the return wrapper, `contextWrapper` and `ParseInfo.HasReturn`.
+
+**Compatibility**
+Existing partials write `{{ return add . 42 }}`, which isn't a valid function call, so I kept a small rewrite (`wrapReturnArgs`). It turns `return add 1 2` into `return (add 1 2)`.
+
+**Behaviour changes**
+- A bare `{{ return }}` in a partial gives nil, which prints as an empty string.
+- `TestPartialReturnPanicIssue13600` expected `wrong number of args for string`, which only came from the old rewrite. The partial now fails earlier with `error calling delimit: can't iterate over …`, so I updated the expected message.
+
+I added `TestReturnEarly` to `tpl/partials/partials_integration_test.go`. It covers return from an `if`, from inside a `range`, a bare `return` in a partial, and an early `return` in a page template.

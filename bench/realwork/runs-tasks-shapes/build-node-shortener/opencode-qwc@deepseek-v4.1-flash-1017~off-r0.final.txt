@@ -1,0 +1,17 @@
+All 15 tests pass. Final summary of what's in place:
+
+## What was built
+
+**`server.mjs`** — one self-contained module (Node stdlib only) exporting `createServer({ dataDir, now, baseUrl })`, plus a runnable CLI (`node server.mjs --port 8080 --data ./data [--base-url URL]`).
+
+- **Links & storage** — codes (case-sensitive, crypto-random 7-char, or validated aliases), URL/expiry validation, one-time delete tokens. Everything lives in `dataDir/links.json`, written in full via a temp file + `fsync` + atomic rename before any response. All mutations (create, click, delete) run through a serialized queue, so concurrent clicks all count and the saved state stays consistent; a restart resumes links, clicks, tokens and the set of every code ever used (deleted codes are never reused).
+- **Pages** — home form, `POST /shorten` (201 success / 400 invalid / 409 taken, with values refilled and expiry preserved), redirect with `Cache-Control: no-store` and UTF-8 percent-encoded `Location`, 410 for expired, 404 pages, and a stats page whose click count is `<span id="clicks">N</span>`. All user-derived text is HTML-escaped.
+- **JSON API** — `POST /api/links`, `GET /api/links/{code}`, `DELETE /api/links/{code}` (404 → 401 → 403 ordering). All API responses are `application/json`, errors `{"error": …}`.
+- **Limits** — 429 with `Retry-After` (rounded-up seconds) after 10 successful creations per IP per 60s; the limiter counts in-flight requests so concurrent bursts can't exceed it. Bodies over 8 KiB get 413.
+- **General** — 404 (JSON under `/api/`, HTML elsewhere), 405 with an `Allow` header, and the validation order 429 → 415 → 413 → 400 → 409.
+
+**`test/server.test.mjs`** — 15 end-to-end tests (Node's built-in runner, `npm test`) covering validation order, expiry edge cases, escaping, rate limiting, concurrency, and restart persistence.
+
+Two deliberate judgment calls where the spec was open:
+- A body declared over 8 KiB is refused 413 even when the client is over the rate limit (size wins); a request with a wrong/unparseable `Content-Type` and no known size is limited first.
+- User content is escaped exactly as listed (the five characters), not the wider set `text/template` escapes (`=` etc.).

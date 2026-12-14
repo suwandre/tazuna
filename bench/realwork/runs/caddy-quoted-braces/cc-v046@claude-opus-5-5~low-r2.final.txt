@@ -1,0 +1,15 @@
+Quoted `"{"` and `"}"` are now read as ordinary arguments, so the example from the issue (`respond "{"` inside a site block) now parses. Only unquoted braces open or close blocks.
+
+**What changed**
+- **`caddyconfig/caddyfile/dispenser.go`**: I added two helpers, `isOpenBrace()` and `isCloseBrace()`. They match `{` or `}` only when the token was not quoted. `NextBlock`, `NextArg` and `ArgErr` now use them in place of plain text comparisons. This matters for module Caddyfile parsers as well as the main parser: for example, `dir "{" { ... }` reads `"{"` as an argument and still finds the real block after it.
+- **`caddyconfig/caddyfile/parse.go`**: the parser uses the same helpers wherever it checks for a block's braces: when splitting directives, when opening and closing blocks, and in the end-of-server-block check. The older special case that only partly handled a quoted `{` is gone, because a quoted brace is no longer treated as a brace at all.
+
+I left the braces in site addresses and snippet keys as they were, since those were not part of the issue.
+
+**Tests**
+- `parse_test.go`: new cases for `respond "{"`, `respond "}"`, several quoted braces in one block, and quoted braces inside a nested block.
+- `dispenser_test.go`: a new `TestDispenser_QuotedBraces` checking that quoted braces come back from `NextArg` and don't confuse `NextBlock`.
+
+`go test ./caddyconfig/... ./modules/...` and the Caddyfile adapt integration tests all pass. With the fix removed, the new tests fail, so they do cover the bug. I did not run the full `-race` suite or `golangci-lint`.
+
+Per the project's AGENTS.md, if this goes into a PR it should say that the change was made with Claude Opus 5.5.

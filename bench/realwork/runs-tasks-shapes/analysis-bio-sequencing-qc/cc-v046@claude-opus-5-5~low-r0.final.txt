@@ -1,0 +1,28 @@
+I've written `answers.json` in the README's format. Seven samples are included; S08 is left out because the run notes say it was withdrawn.
+
+**Main result: S03 is the only sample that fails acceptance.** Only 70.44% of its reads pass, below the 85% threshold. Every other sample is between 86.8% and 92.5%. S07 passes but is the closest to the line at 86.80%; the run notes mention it had a strong adapter-dimer peak.
+
+| Sample | Reads in | Passing | % passing |
+|---|---|---|---|
+| S01 | 3,600 | 3,320 | 92.22 |
+| S02 | 3,200 | 2,902 | 90.69 |
+| S03 | 3,400 | 2,395 | 70.44 |
+| S04 | 3,000 | 2,749 | 91.63 |
+| S05 | 2,550 | 2,358 | 92.47 |
+| S06 | 3,800 | 3,494 | 91.95 |
+| S07 | 3,500 | 3,038 | 86.80 |
+
+**Whole run:**
+- 87.88% of reads pass.
+- Discarded reads: 1,862 too short, 298 with too many `N`s, 634 low quality.
+- 3,899 reads were shortened by adapter trimming.
+- Most frequent 6-mer: `GTCCAT` for control, `CTTGAC` for treated.
+
+Mean length, GC % and duplicate % per sample are in the file.
+
+**Run-note corrections I applied:**
+- S03's reads come from the `TTAGGCAT` files and S04's from `TGACCAGT`, the reverse of what the sample sheet says. So S03's poor result belongs to the library with barcode TTAGGCAT.
+- S05 counts both of its lanes (L001 and L002).
+- S08's reads are in `fastq/` but appear nowhere in the answers: not in any total, condition or list.
+
+All the FASTQ files were well-formed. The script is at `/tmp/qc/qc.py` if you want to re-run it.

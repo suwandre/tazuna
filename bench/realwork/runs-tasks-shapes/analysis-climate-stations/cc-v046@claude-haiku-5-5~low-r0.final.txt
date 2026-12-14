@@ -1,0 +1,12 @@
+I've written the 2025 summary to `answers.json` in the repo root, in the memo's format. I did not commit anything.
+
+The main traps in the data, and how I handled them:
+
+- **ST03 units:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius. Missing values (-9999) were left as missing.
+- **Duplicates:** for any repeated timestamp, I kept the first row in file order and dropped the rest. That gives 235 dropped rows in total: ST02 35, ST04 140, ST05 60. ST04 is the station the changelog flags for re-sent hours.
+- **Local time:** I shifted each UTC timestamp by the station's offset and kept rows whose local time falls in 2025. ST04's +05:30 offset is handled the same way.
+- **Precision:** I used exact fractions for temperature and precipitation, so threshold checks such as "max ≥ 30.0 C" aren't affected by float error. Rounding is half-up, applied only to final figures.
+
+Headline results: ST04 (Harbor Point) has the longest heatwave, 15 days starting 2025-08-14. ST03 (Ridgeway) has the coldest complete night, -21.83 C on 2025-01-20. ST04 also has the wettest day, 83.5 mm on 2025-10-06.
+
+The computation script is at `/tmp/rwscripts/compute.py`, outside the data directory. I ran it with `python3 -I` and checked the row counts against the file line counts. I found no ties in the warmest-month or wettest-day questions.

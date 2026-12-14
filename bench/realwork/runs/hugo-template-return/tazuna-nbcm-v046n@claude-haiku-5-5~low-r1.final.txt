@@ -1,0 +1,27 @@
+`return` now works in any template, not just partials, and it stops execution early. The fork under `tpl/internal/go_templates` is untouched, so the maintenance concern doesn't apply.
+
+**How it works**
+
+- `return` is a normal template function that returns a sentinel error, `tplimpl.ReturnErr{Value}`. text/template unwinds on that error, so early return works inside `if`, `range`, and nested partials.
+- `partial` catches the sentinel and uses its value as the result. If there's no value, the partial's output so far is used.
+- `ExecuteWithContext` swallows the sentinel for top-level renders, so a `return` in a page or layout just ends that template.
+- I removed the old return machinery: the partial wrapper transform, the `contextWrapper`, and `ParseInfo.HasReturn`.
+
+**Choices I made**
+
+- `return a b` is rewritten to `return (a b)` at parse time. Without this, `{{ return add . 42 }}` breaks, and existing sites use that form.
+- A `return` inside `{{ template "x" }}` exits the caller as well, since text/template does not treat `{{ template }}` as a call boundary.
+- `{{ return 1 2 }}` (unparenthesized) fails with a "can't give argument to non-function" error, which is how the old command form behaved.
+
+**Tests**
+
+- New file `tpl/partials/return_integration_test.go` covers early return from a partial, return from a regular template, return from a range, nested partials, return with no value, a non-string value, and the multi-argument error.
+- I changed the expectation in `TestPartialWithReturnPanicIssue13600` (`tpl/templates/templates_integration_test.go`). The pipeline `return (…) | string` now fails inside `delimit`, which is the real error, instead of at `string`'s arity. The test still checks for a non-panic error.
+
+**Test status**
+
+- `tpl/partials`, `tpl/templates`, and `hugolib` (Partial/Template/Shortcode subset) pass. `TestPartialWithReturn` passes too.
+- Remaining failures also fail on the untouched baseline: `TestVimeoShortcode`, `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`, `TestModulePrivateRepo`, and the `TestGitInfoFromGitModule*` tests. They look like network and git environment issues.
+- `./check.sh` could not install staticcheck (`GOPROXY=off`). gofmt and `go vet` are clean on the touched packages.
+
+Nothing is committed.

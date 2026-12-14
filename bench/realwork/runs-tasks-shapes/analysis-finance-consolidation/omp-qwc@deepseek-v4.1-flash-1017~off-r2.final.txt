@@ -1,0 +1,24 @@
+`answers.json` written. All entries kept in `Decimal`, converted at the month's rate, rounded only at output.
+
+```json
+{
+  "revenue_usd": 21670254.66,
+  "cogs_usd": 6255434.15,
+  "gross_margin_pct": 71.13,
+  "opex_usd": {"marketing": 2823019.04, "rnd": 4147202.89, "g_and_a": 2811262.3},
+  "operating_income_usd": 5633336.28,
+  "intercompany_revenue_eliminated_usd": 1167266.71,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 3.56,
+  "reversal_entries_excluded": 840
+}
+```
+
+Handling decisions, with evidence:
+
+- **DE01 duplicates**: 72 duplicated Buchungs-ID rows (each appearing exactly twice, byte-identical copies). Deduped by id; DE01 has 7,740 unique entries like the other two files.
+- **Reversals**: 140 per file (420 total); each target exists in its own file, no target is itself a reversal, none reversed twice → exactly 420 pairs = **840 entries excluded**. Note: in all 420 pairs the reversing entry and its target have the *same* sign (e.g. `+1449.03` reverses `+1449.03`), i.e. the export does not record the storno as a negation. Rule 2 says "leave out both", not "net them", so pair exclusion is the only reading consistent with rule 5's "as recorded" sum. Memo tags `reversal`/`Storno` match the `reverses` field 1:1.
+- **Intercompany**: counterparty in {US01, DE01, JP01}, 761 entries; 28 of them dropped earlier by rule 2. No counterparty contains an IC code after stripping (no whitespace trims needed). Revenue-type IC entries net exactly to the eliminated figure (605,528.71 to US01 + 305,260.11 to JP01 + 256,477.89 to DE01).
+- **Q3/Q4**: Q3 5,593,285.91, Q4 5,792,654.99 → +3.56%.
+
+Zero-based checks run after the last write: gross margin and operating income recomputed from the rounded JSON components match (71.13, 5,633,336.28); intercompany total reconciles by counterparty to the reported `intercompany_revenue_eliminated_usd` to the cent.

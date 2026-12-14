@@ -1,0 +1,25 @@
+Parenthesised single literals now survive `String()` in duration positions. `foo offset (5)`, `foo offset -(5)`, `foo offset (5m)` and `foo[(5s)]` print back exactly as written; `foo offset +(5)` prints as `foo offset (5)`, dropping the `+` the same way `+(5*2)` already does. The targeted tests pass in `promql/parser`, `promql` and `web/api/v1`, and I haven't committed or opened a PR.
+
+**Cause:** the grammar only set `Wrapped` on a `*DurationExpr`. A bare `*NumberLiteral` was returned unchanged, and offsets and ranges then folded it into a `time.Duration`, so the parentheses left no trace.
+
+**Changes:**
+- **Grammar** (`generated_parser.y`, regenerated with the local `goyacc`; the output matches the checked-in parser apart from the header path): a parenthesised literal becomes a unary `DurationExpr{Op: ADD, Wrapped: true}`. A parenthesised negation becomes `SUB` over that wrapper, the same shape as `-(1^2)`.
+- **Parse-time validation:** `foo[(0)]`, `foo[(-5)]` and `foo[-(5)]` still fail with "duration must be greater than 0". I added a `literalDurationValue` helper, since the old check only inspected bare literals.
+- **Evaluator** (`promql/durations.go`): the visitor truncated to milliseconds, so once `(1.5ms)` stopped being folded at parse time it would evaluate to 1ms. It now rounds to nanoseconds, as the parser does. This also changes existing multi-term expressions with sub-millisecond results, e.g. `(1.5ms + 0ms)` now gives 1.5ms instead of 1ms.
+- **Pretty printing:** the unary-plus wrapper prints without the `+`.
+
+**Tests:**
+- `printer_test.go`: the issue's cases plus sign, subquery and scalar variants.
+- `parse_test.go`: updated the existing `foo offset +(5)` and `-(5)` expectations, which asserted the old folded form, and added `foo[(5)]` and the three zero/negative error cases.
+- `durations_test.go`: a wrapped literal, sub-millisecond rounding, and an end-to-end parse-then-evaluate table.
+- `prettier_test.go`: two wrapped-literal cases.
+
+I stashed the non-test source changes and confirmed the new printer, parse and sub-millisecond cases fail on the original code.
+
+**Lint:** `golangci-lint` reports nothing in the files I touched. `go vet` and gofumpt report pre-existing issues in files I didn't modify.
+
+**Behaviour changes to be aware of:**
+- A parenthesised literal offset or range is no longer folded into `OriginalOffset` or `Range` at parse time. Those fields are filled in during engine preprocessing, as already happens for multi-term expressions.
+- The web API's AST JSON now emits a `durationExpr` where it previously emitted `null` for these literals.
+
+Per `AGENTS.md`, a PR would also need a `release-notes` block, `git commit -s` sign-off, and a `BUGFIX` entry in the changelog. The change is not a performance change, so no benchmarks are required. Let me know if you want me to commit and open the PR.

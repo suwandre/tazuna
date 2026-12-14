@@ -1,0 +1,20 @@
+Parentheses around a plain duration literal now survive the `Expr.String()` round-trip, and the `./promql/...`, `./web/...` and `./cmd/promtool/...` tests pass. I haven't committed anything.
+
+**The fix.** A parenthesised duration that reduces to a single number is now wrapped in a `*DurationExpr` with `Wrapped: true`, instead of being returned as a bare `*NumberLiteral`.
+- **Where.** The change is in the `paren_duration_expr` rule in `generated_parser.y` and in `applyUnaryOpToDurationExpr` in `parse.go`. I regenerated `generated_parser.y.go` with `goyacc`.
+- **Binary and nested cases.** The `(5m + 1m)` and `[(5s + 1s)]` cases already printed correctly and still do. I added the single-literal forms to `TestExprString` in `printer_test.go`.
+
+Outputs now:
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **`+` still dropped.** `+(5)` prints as `(5)`, so the unary plus is still lost. The two forms mean the same thing, and I left it.
+- **Changed AST.** `foo offset (5)`, `+(5)` and `-(5)` used to set `OriginalOffset` directly. They now set `OriginalOffsetExpr`, so the AST for those queries is different. I updated the expected ASTs for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go` to match. Evaluation still works, since the promql tests pass.
+
+**Before committing.** I installed no `goyacc` myself. I used the binary already at `/tmp/gobin/goyacc` and didn't check its version against the Makefile's `GOYACC_VERSION` (v0.6.0). Please regenerate with `make parser` and confirm the diff to `generated_parser.y.go` stays the same size before committing.

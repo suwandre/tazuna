@@ -1,0 +1,23 @@
+I've built the URL shortener from SPEC.md using only Node's standard library. All 13 tests in the new suite pass (`npm test`). I also started the real server with `node server.mjs` and used curl to create a link, follow its redirect, check the click count and get a 405 for `DELETE /`.
+
+**Files:**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing. Running it directly (`node server.mjs --port 8080 --data ./data [--base-url …]`) serves on all interfaces. On Ctrl-C or a stop signal it finishes open requests and saves before exiting.
+- `lib/store.mjs`: keeps all links in memory and saves them to `<dataDir>/links.json`. Each save writes a temporary file, forces it to disk, then renames it over the old one, so a crash can't leave a half-written file. Saves run one at a time, and changes made during a save go out together in the next one. Every new link, click and delete is on disk before its response is sent. Codes of deleted links are saved too, so they're never reused after a restart. If the data file is corrupt, the server refuses to start rather than overwrite it.
+- `lib/validate.mjs`: checks URLs, aliases and expiry dates, and generates codes and delete tokens using `node:crypto`.
+- `lib/html.mjs`: the pages. Every value that came from a user is HTML-escaped.
+- `test/server.test.mjs`, plus a `test` script in `package.json` and a short README update.
+
+**Choices where the spec left room:**
+- **Stored tokens:** only a hash of each delete token is saved, never the token itself, and tokens are checked with a timing-safe comparison.
+- **Simultaneous requests:**
+  - The rate limit is checked again just before a link is saved, so 20 creations at once give exactly 10 successes and 10 refusals.
+  - The alias-taken check happens at that same step, so two requests can't both get the same alias.
+- **`Location` header:** besides non-ASCII characters, I also percent-encode control characters. An address with a newline inside passes `new URL`, and sending it raw would be unsafe. Spaces are left as they are, since the spec only asks for non-ASCII encoding.
+- **Expiry dates:** `T` or `t` is accepted between date and time, fractions of a second too. A leap second (`:60`) is rejected.
+- **Bodies over 8 KiB:** they get a 413. Bodies over 1 MiB are cut off rather than read to the end.
+- **Single-segment paths:** any path like `/x` is treated as a known address, so a method other than GET gets a 405 even if the code doesn't exist.
+
+**Limitations:**
+- Every save rewrites the whole `links.json`. That's fine at small-to-moderate scale but will get slower as the number of links grows.
+- The server assumes it's the only process using the data folder. Two servers running on the same folder at once aren't supported.
+- The rate limit uses the address of whatever connects directly. Behind a reverse proxy, every request would look like it came from one client.

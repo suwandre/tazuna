@@ -1,0 +1,11 @@
+Implemented the generator in `sitegen/` using only the Python standard library.
+
+Files added:
+- `sitegen/__init__.py`
+- `sitegen/__main__.py`
+- `sitegen/build.py`
+- `sitegen/markdown.py`
+
+It supports the specified front matter validation, slug uniqueness, drafts, Markdown blocks/inline rendering, templates with one-pass placeholders, post/tag/index pages, Atom feed, static copying, output replacement, and error reporting.
+
+Verified against `example/` and several edge-case test sites, including markdown, duplicates, invalid posts, CRLF input, empty feeds, and static binary copying.

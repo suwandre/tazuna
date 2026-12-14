@@ -1,0 +1,18 @@
+Implemented quoted-brace handling for Caddyfile block parsing.
+
+### Changes
+- Braces are now treated as structural only when the token is **unquoted**.
+- Updated all block-related checks in:
+  - `caddyconfig/caddyfile/parse.go`
+  - `caddyconfig/caddyfile/dispenser.go`
+- Added regression tests covering:
+  - `respond "{"`
+  - `respond "}"`
+  - `respond "{}"`
+  - Quoted braces as dispenser arguments
+  - Quoted braces not changing block nesting
+
+### Verification
+- `go test ./caddyconfig/caddyfile/...` ✅
+- `go test ./caddyconfig/...` ✅
+- `go test -short ./caddytest/...` — unrelated failures in Unix-socket tests due to the temporary socket path being too long on this system.

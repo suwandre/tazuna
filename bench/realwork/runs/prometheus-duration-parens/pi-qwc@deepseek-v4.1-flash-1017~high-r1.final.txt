@@ -1,0 +1,30 @@
+Implemented the fix.
+
+### Changes
+- Parenthesised duration number literals are now wrapped in a unary `ADD` `DurationExpr` with `Wrapped: true`, preserving parentheses through `Expr.String()`.
+- Added helpers in `promql/parser/parse.go`:
+  - `wrapDurationExpr`
+  - `durationLiteral`
+- Updated duration-expression grammar and generated parser to preserve wrapping in offsets, ranges, and steps.
+- Parse-time checks for zero duration, division by zero, and modulo by zero now look through the wrapper.
+- Kept existing behavior when `ExperimentalDurationExpr` is disabled.
+- Added parser, printer, and PromQL evaluation tests covering parenthesised duration literals.
+
+### Verification
+All relevant tests pass:
+
+```bash
+go test ./promql/parser/
+go test ./promql/
+go test ./promql/promqltest/
+go test ./web/api/v1/
+```
+
+Also verified the issue examples now round-trip, e.g.:
+
+```text
+foo offset (5)   -> foo offset (5)
+foo offset +(5)  -> foo offset (5)
+foo offset -(5)  -> foo offset -(5)
+foo[(5s)]        -> foo[(5s)]
+```

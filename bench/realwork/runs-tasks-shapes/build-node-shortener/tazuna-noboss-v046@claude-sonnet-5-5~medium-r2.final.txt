@@ -1,0 +1,19 @@
+I've built the shortener from SPEC.md. The 6 tests I wrote pass, and `node server.mjs --port 8099 --data /tmp/shorty-d` starts and serves the home page.
+
+The code is in `server.mjs` (routing, validation, pages, rate limit, CLI) and `store.mjs` (storage). `npm test` runs the tests in `test/server.test.mjs`. They cover:
+- Creating, looking up, redirecting, viewing stats and deleting a link.
+- Validation order and error statuses.
+- Expiry.
+- The rate limit, including `Retry-After`.
+- HTML escaping on the form pages.
+- 50 concurrent clicks, and a restart on the same folder.
+
+Behaviour you might not assume:
+- **Storage:** links are saved as an append-only journal, `links.jsonl`, in `dataDir`. Each create, click and delete is written and flushed to disk before its response is sent. A half-written last line after a crash is skipped on load. Deleted codes stay in the used set, so they are never reissued.
+- **Delete tokens:** only a SHA-256 hash is stored, so the token can't be read back from disk. Tokens are compared in constant time.
+- **Generated codes:** they also avoid the reserved words. The 7-letter word `shorten` could otherwise have been generated.
+- **Rate limit:** it is checked first and checked again just before the link is created. Concurrent requests from one IP can't slip past the limit while a body is still being read.
+- **HEAD:** a `HEAD` request gets a 405, because a HEAD on a redirect must not count as a click.
+- **`/api`:** a bare `/api` with no trailing slash gets the HTML 404, since the spec says JSON only for paths under `/api/`.
+
+I also added a `test` script to `package.json`.

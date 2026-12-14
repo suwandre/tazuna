@@ -1,0 +1,16 @@
+No regressions remain. The `EXIT=1` in `/tmp/after2.txt` came from a run that started before my final home-page fix, and it included two real regressions from my change. Both are now fixed.
+
+**Failures in `/tmp/after2.txt`, classified**
+
+| Failure | Status |
+|---|---|
+| `TestPermalinksHomeKind`, `TestPermalinksHomeKindLegacyMap` (`resources/page`) | **Regression from my change, now fixed.** Home permalinks broke when I changed the empty-section check. Current `resources/page` passes. |
+| `TestGitInfoFromGitModule*` (×3), `TestModulePrivateRepo` (`hugolib`) | Network (github.com). Still fail after the fix; same on baseline. |
+| `TestCommands` (root, including `mod*` and `hugo__static_issue14507` subtests) | Network. Top-level result is identical on baseline; I did not check each subtest against baseline. |
+| `TestModuleImportWithVersion` (`modules`) | Network. Same on baseline. |
+| `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`, `TestSecureBaseTransportProxyFromEnvironment` (`resources/resource_factories/create`) | Network/proxy. Same on baseline. |
+| `TestVimeoShortcode` (`tpl/tplimpl`) | Fails on baseline too; output hash mismatch. |
+
+I compared the non-`hugolib` packages with the source edits stashed, and the results were identical. After the final fix, `hugolib/...` and `resources/page/...` pass except the four git-module tests.
+
+I did not rerun the whole `go test ./...` after the final fix. The remaining failures are the ones above, all shown on baseline or caused by the network.

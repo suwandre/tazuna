@@ -1,0 +1,24 @@
+Fixed. `(N)` in a duration position now survives `Expr.String()` round-trips, including the issue's table. Nothing is committed; the changes are in the working tree.
+
+**Cause:** `*NumberLiteral` has no `Wrapped` field, and the grammar returned the bare literal, so the parentheses were discarded at parse time.
+
+**Fix:**
+- A parenthesized literal in a duration context is now wrapped in a `*DurationExpr` (unary plus, `Wrapped: true`). `-(N)` becomes a unary minus over that wrapper. Query-time evaluation gives the same values as before, which I checked end to end.
+- Parse-time zero checks still fire for the wrapped forms: `foo[(0)]`, `foo[-(5)]`, `foo[5m:(0)]`, and `/ (0)` / `% (0)`. They now go through a `constantDurationValue` helper.
+- The subquery step printer now prefers `StepExpr` over `Step`, matching the range and offset printers. Without this, running the duration visitor before printing dropped the parentheses again (`foo[5m:(1s)]` printed as `foo[5m:1s]`).
+- I regenerated `generated_parser.y.go` with the installed goyacc. Regenerating the unmodified grammar reproduced the committed file exactly, so the output is trustworthy.
+
+**Behaviour changes to be aware of:**
+- A unary `+` on a parenthesized operand is dropped in output, following the existing `foo offset +(5*2)` → `foo offset (5 * 2)` convention. So `foo offset +(5)` prints `foo offset (5)`.
+- `foo offset (5)`, `+(5)`, and `-(5)` now populate `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the two existing `+(5)`/`-(5)` AST expectations to match. The evaluated offset is unchanged.
+- Error ranges for `foo[(0)]` and `foo[-(5)]` now include the parentheses.
+
+**Tests:**
+- `printer_test.go`: round-trip cases from the issue plus neighbours (`foo offset (0)`, `foo[5m:(1s)]`, `foo offset -(5m + 1m)`, and others).
+- `parse_test.go`: updated the two AST expectations; added error cases for zero/division/modulo.
+- `durations_test.go`: wrapped-literal cases in `TestCalculateDuration`, plus a new `TestDurationVisitorKeepsParentheses`. That last one is a new function, against AGENTS.md's preference for adding table cases; I went with it because it parses and evaluates real queries.
+- The new round-trip, visitor, and AST tests fail on the original commit (checked in a clean worktree) and pass with the fix.
+
+**Verification:** `go test` passes for `promql/parser`, `promql`, and `web/api/v1`. `golangci-lint` reports the same four pre-existing gofumpt findings before and after, all in files I didn't touch.
+
+**Not done:** I haven't committed or opened a PR, since you didn't ask. If you do, AGENTS.md requires `git commit -s`, a `release-notes` block (likely `[BUGFIX]`), and a "Fixes" line for the issue.

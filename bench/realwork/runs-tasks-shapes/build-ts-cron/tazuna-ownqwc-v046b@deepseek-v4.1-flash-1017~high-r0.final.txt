@@ -1,0 +1,9 @@
+Implemented `cronext` under `src/`:
+
+- `src/cron.ts` — public `CronError` (re-exported), `Schedule`, `parse`, `nextRuns`, `matches`. `nextRuns` jumps month → day → hour → minute so sparse schedules (e.g. Feb 29) are fast, using proleptic-Gregorian leap years and UTC fields only.
+- `src/fields.ts` — field specs, names, ranges, lists, steps (`*`, `a-b`, `a/n`, `a-b/n`), day-of-week `7 → 0`, sorting/deduplication and syntax validation.
+- `src/errors.ts` — `CronError` with `name = "CronError"`.
+- `test/cron.test.ts` — 24 `node:test` cases covering expansions, macros, every listed invalid form, the unrestricted/restricted day rule, month lengths, 1900/2000/2100 leap behaviour, strict-after/whole-minute results, RangeError arguments, long-gap performance and UTC weekday consistency.
+- `package.json` — added `"test": "node --test test/"`.
+
+Verified with `tsc -p tsconfig.json --noEmit` (clean), `node --test test/` (24/24 pass, also under `TZ=America/New_York` and `TZ=Asia/Tokyo`), brute-force comparison of `nextRuns` against minute scanning for 212 random schedules, and a 3,000-expression fuzz run checking only `CronError` is thrown for invalid input.

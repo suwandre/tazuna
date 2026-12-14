@@ -1,0 +1,12 @@
+I implemented the cron library in `src/cron.ts` and added tests in `test/cron.test.ts`. All 13 tests pass under `node --test test/cron.test.ts` on Node 26.
+
+The module exports `CronError`, `parse`, `nextRuns` and `matches` as the spec describes. It uses only erasable TypeScript and no dependencies.
+
+- **Parsing:** covers the spec's field syntax, names, macros, the day-of-week 7 alias, steps, and the error cases. It also rejects expressions that can never fire when the day-of-month and month combination has no valid date, which covers `0 0 30 2 *` and `0 0 31 4,6,9,11 *`.
+- **Day matching:** when both day fields are restricted a day matches if either does; otherwise it must match both.
+- **`nextRuns`:** starts at the first whole minute strictly after `from`, skips whole months, days and hours instead of stepping minute by minute, and validates `count` and `from` with `RangeError`. 200 runs of `0 0 29 2 *` take about 10 ms.
+- **`matches`:** ignores seconds and milliseconds.
+
+One design choice: `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which the spec allows.
+
+I did not add a `fields.ts` file as the spec's example import suggested; everything lives in `cron.ts`. Nothing was committed.

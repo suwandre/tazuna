@@ -1,0 +1,25 @@
+`return` now works in regular templates as well as partials, and it can sit anywhere, including inside `if` and `range`. The Go template fork is untouched. Everything in the `tpl`, `hugolib`, `markup`, and `resources` packages passes except a handful of tests that also fail on the untouched baseline because they need network or git remotes.
+
+**How it works**
+- `return` is a real template function (`Namespace.Return` in `tpl/partials`). It returns a `tplimpl.ReturnErr` sentinel that carries the optional value, and Go's template engine stops execution when it sees it.
+- Top-level execution (`TemplateStore.ExecuteWithContext`) swallows the sentinel, so a regular template just stops with the output so far.
+- `doInclude` reads the value from the sentinel and uses it as the partial's result. A partial that never hits `return` returns its rendered output.
+- I removed the parse-tree rewrite for partials, the `contextWrapper` that carried the value out, and the `HasReturn` flag.
+
+**Decisions to review**
+- **Bare arguments still work.** `{{ return math.ModBool . 2 }}` (used in the docs) and `{{ return add . 42 }}` are rewritten at parse time to `return (…)`. Without this, existing templates would break.
+- **A `return` with no value** yields an empty `template.HTML`, as the docs already promised.
+- **Behavior change:** a partial with a `return` that doesn't execute now returns its output. Before, it returned nil.
+- **`return` inside `{{ template }}`** ends the whole enclosing partial or page, not just the called template. I didn't special-case this.
+- **Test change:** `TestPartialReturnPanicIssue13600` expected the old "wrong number of args for string" error. The new error comes from `delimit`, which is evaluated first, so I updated the expected substring.
+
+**Tests and docs**
+- Added `TestReturnTerminatesTemplateEarly` and `TestReturnInPartialControlFlow` in `hugolib/template_test.go`.
+- Updated `return.md`, `Include.md`, and `IncludeCached.md`. The old "only one return, at the end" constraint is gone.
+
+**Pre-existing failures (also fail on the baseline commit)**
+- `TestVimeoShortcode`
+- `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWith*`
+- `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`
+
+**Not done:** `./check.sh` stopped after gofmt, which passed, because `staticcheck` can't be installed without network access. I also didn't run the full `./...` suite.

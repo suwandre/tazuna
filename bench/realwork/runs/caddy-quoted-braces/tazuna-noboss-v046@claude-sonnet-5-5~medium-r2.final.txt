@@ -1,0 +1,7 @@
+Quoted `"{"` and `"}"` (and backtick-quoted ones) no longer count as block open/close tokens, so `respond "{"` inside a site block now parses. The tests in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` pass.
+
+Unquoted braces behave as before. The changes are in `caddyconfig/caddyfile/parse.go` and `dispenser.go`. Every place that compared a token to `{` or `}` now also checks that the token wasn't quoted, including the nesting counters.
+
+I added `TestParseQuotedBraces` in `parse_test.go`. It covers a quoted open brace, a quoted close brace, both together, and a backtick-quoted brace. I did not run the wider `go test -race -short ./...` suite or the integration tests.
+
+This was AI-assisted (Claude Sonnet 5.5), so a human should read the diff before it goes anywhere, per the project's AI contribution rules.

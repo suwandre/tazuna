@@ -1,0 +1,13 @@
+`answers.json` is written and validated by an independent second-pass implementation (identical results).
+
+**How the run notes were applied**
+- S03 ↔ S04 barcodes swapped: S03 = `TTAGGCAT` (3400 reads), S04 = `TGACCAGT` (3000 reads).
+- S08 (`GATCAGTC`, 2900 reads) excluded from every figure, total and condition.
+- S05 = `GCCAATGA` lanes L001 + L002 (1250 + 1300 = 2550 reads).
+- The adapter-suffix rule uses the *shortest* matching prefix (5–12 bases => longest amount cut); no read hit both the internal and suffix rules, so this only affects the 5+ rows.
+
+**Headline results**
+- 25,950 reads in, 22,256 passing (87.88%); 3,899 reads adapter-trimmed.
+- Discards: too_short 1862, too_many_n 298, low_quality 634.
+- Failing sample: **S03** only (70.44% passing, below the 85% threshold). S07 is fine at 86.80%.
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.

@@ -1,0 +1,19 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. All five cases from the issue now print with their parentheses, and the tests in `promql`, `promql/parser`, `web` and `web/api/v1` pass. I didn't run `make lint`.
+
+| Input | Now prints |
+|---|---|
+| `foo offset (5)` | `foo offset (5s)` |
+| `foo offset +(5)` | `foo offset (5s)` |
+| `foo offset -(5)` | `foo offset -(5s)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **Representation:** I didn't add a field to `NumberLiteral`. A parenthesised literal is now stored as a unary-plus `*DurationExpr` with `Wrapped: true`, and `-(N)` as a `SUB` around that. The printer and the engine's `evaluateDurationExpr` already handle both shapes.
+- **Where:** the change is a new `wrapDurationExpr` helper in `promql/parser/parse.go`, used by `paren_duration_expr` and `applyUnaryOpToDurationExpr`.
+- **Visible side effect:** the printed form of `foo offset (5)` is now `(5s)`, not `5s`. The literal is also marked as a duration so it prints with its unit.
+- **AST change:** `foo offset +(5)` and `foo offset -(5)` now fill `OriginalOffsetExpr` and leave `OriginalOffset` at 0. Code that reads only `OriginalOffset` or `Range` without going through the engine's duration preprocessing would see 0 for these. That already applies to `foo offset (5m + 1m)`.
+- **`goyacc`:** it isn't installed here, so I made the same one-line change by hand in `generated_parser.y` and `generated_parser.y.go`. Please run `make parser` to confirm the generated file is unchanged.
+- **Tests:**
+  - I updated the two `parse_test.go` cases whose AST changed (`+(5)` and `-(5)`).
+  - I added `TestExprString` cases for all the issue's examples, including the ones that already round-tripped.
+  - I added two `TestCalculateDuration` cases for the wrapped literal in `promql/durations_test.go`.

@@ -1,0 +1,17 @@
+Reviewed the implementation and tests against SPEC.md; no further code changes were needed. Final state:
+
+**What was built**
+- `booking` package (`example.com/rooms/booking`) with `NewHandler(dataDir string) (http.Handler, error)`.
+- `cmd/rooms/main.go` serving the handler on `:8080` with `./data`.
+
+**Behaviour implemented**
+- Rooms: create (trimmed name, ≤60 chars, capacity 1–500, case-insensitive unique → 409), list by id (`[]` when empty), fetch by id.
+- Bookings: create with validation in the spec's order (404 room → 400 body/quarter-hour/≤8h/guests → 422 capacity → 409 half-open overlap), UTC-normalized RFC 3339 responses, list sorted by start with strict `?date=` filtering (midnight bookings overlap both days), delete → 204.
+- Availability: required valid date, 08:00–18:00 UTC window minus clipped/merged bookings, `free` always an array.
+- Routing: JSON errors with `Content-Type: application/json`, JSON 404 for unknown paths, 405 for known paths with wrong methods.
+- Persistence: `dataDir/state.json` written atomically (temp file, fsync, rename) after every change, loaded on startup including id counters; ids are never reused.
+- Concurrency: a single write mutex makes overlap checking and booking atomic.
+
+**Verification**
+- `go vet ./...`, `go build ./...`, `go test ./...` and `go test -race ./...` all pass.
+- Tests cover every endpoint, validation/error case, rule ordering, date boundaries, availability edge cases, restart persistence, corrupt state, and concurrent booking races (one winner for the same slot, unique ids for distinct slots).

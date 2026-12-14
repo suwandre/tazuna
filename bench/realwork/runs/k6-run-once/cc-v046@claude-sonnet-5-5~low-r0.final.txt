@@ -1,0 +1,12 @@
+I added `--once`, and the new unit tests pass. I didn't run it through `k6 run`, `k6 cloud run` or `k6 archive` end to end. `go test ./internal/cmd` has one failure, `TestStdLogOutputIsSet`. It also fails on a clean checkout, and I didn't investigate why.
+
+The flag is defined with the shared option flags in `internal/cmd/options.go`. That set is also used by `archive`, `cloud` and `cloud upload`, so those commands get the flag too. `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go` applies it after config consolidation. The transformation itself is `applyOnce` in `internal/cmd/config.go`.
+
+- **No scenarios:** it creates a `default` scenario with 1 VU and 1 iteration.
+- **Single scenario:** it becomes `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and scenario `options`, and drops the executor-specific fields. It also clears the top-level `vus`, `iterations`, `duration` and `stages` options.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Shortcut flags:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+
+The new tests are in `internal/cmd/once_test.go` and cover those four cases.
+
+The conflict check only sees flags typed on the command line. Values for `vus`, `iterations`, `duration` and `stages` coming from the script or environment are discarded silently.

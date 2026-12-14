@@ -1,0 +1,11 @@
+Implemented.
+
+- `slug` on section, taxonomy, and term pages now overrides that page's URL path segment and propagates through all descendant pages.
+- Added `targetPathInfo`/`sectionPathWithSlug` helpers in `hugolib/page__paths.go`; canonical tree paths remain unchanged for navigation and lookups.
+- Added multilingual integration tests covering section slug propagation (`TestSectionSlug`) and taxonomy/term slugs (`TestTaxonomyAndTermSlug`).
+- Updated the URL and multilingual docs to reflect the new behavior.
+
+Verification:
+- `go test ./hugolib -run 'Test(SectionSlug|TaxonomyAndTermSlug|Section|Taxonom|Term|MultiSites|Page|Multilingual)' -count=1` passed.
+- `go test ./resources/page/... ./common/paths/... -count=1` passed.
+- Full `./hugolib` only failed on pre-existing network-dependent GitInfo/module tests (GitHub access blocked).

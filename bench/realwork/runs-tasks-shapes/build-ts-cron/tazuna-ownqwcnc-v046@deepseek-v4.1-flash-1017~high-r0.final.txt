@@ -1,0 +1,11 @@
+Implemented `src/cron.ts` with:
+
+- Strict five-field/macro parsing, field expansion, deduplication, sorting, and name/range/step support.
+- UTC-aware `matches`, including the classic day-of-month/day-of-week OR/AND rules.
+- Efficient `nextRuns` that jumps across months, days, hours, and minutes, handles Gregorian leap years, and returns whole-minute UTC dates strictly after `from`.
+- `CronError` for all invalid expressions, including impossible dates like `0 0 30 2 *`.
+- `RangeError` validation for `nextRuns` arguments.
+
+Added `test/cron.test.ts` covering parsing, macros, invalid expressions, leap years, day matching, `matches`, and argument validation.
+
+Verified with `node --test`: all 10 tests pass. Also cross-checked `nextRuns` against a brute-force minute scanner over hundreds of randomized expressions, and confirmed 200 leap-day runs complete in a few milliseconds.

@@ -1,0 +1,19 @@
+I've built the booking service in `booking/booking.go`. The tests pass, including under Go's race detector, and running them three times in a row gave the same result. I also added the optional `cmd/rooms/main.go`, which serves on `:8080` with `./data` as the data folder. Nothing is committed yet.
+
+**How it works**
+- **Routing:** it uses the routing built into Go's standard library, so a known path with the wrong method gets 405. Unmatched requests are wrapped so they still return `{"error": ...}` with `Content-Type: application/json`, and 405 responses keep the `Allow` header.
+- **Saving:** all data, including both id counters, lives in one file, `<dataDir>/state.json`. Every change rewrites it in full: the new contents go to a temp file, which is flushed to disk and then renamed over the old one. A crash therefore can't leave a half-written file. If the save fails, the change is undone in memory and the client gets 500. The id counter still moves on, so an id is never handed out twice.
+- **No double bookings:** one lock covers the room lookup, the checks, the overlap test and the save. Two requests can never both book the same time. A test fires 50 identical booking requests at once and exactly one succeeds.
+- **Booking checks** run in the spec's order: 404 for a missing room, then 400 for a bad body, then 422 for too many guests, then 409 for an overlap. A non-numeric id such as `/rooms/abc` returns 404.
+
+**Choices where the spec was silent** (worth knowing for the services that depend on this):
+- Missing fields are rejected, e.g. no `capacity` or no `guests`. So are wrong JSON types (like `"capacity": "5"`) and anything after the JSON body.
+- The 60-character name limit counts characters, not bytes, so accented letters count as one each.
+- Booking titles are trimmed before they're stored.
+- Bookings that start at the same time are listed by id.
+- When a room doesn't exist, the bookings and availability endpoints return 404 before checking `?date=`.
+- **Request size:** the body is read up to 1 MiB and anything beyond that is cut off. A larger body is then rejected as invalid JSON (400).
+
+**Tests** (`booking/booking_test.go`) cover each validation rule and status code, the conversion of time offsets to UTC, a booking that runs past midnight showing up on both days, the availability gaps, deleting a booking, restarting on the same folder (data and id counters carry over), and the concurrency case.
+
+One gap I didn't test: some unusual paths like `//rooms` may get the standard library's automatic redirect instead of a JSON 404.

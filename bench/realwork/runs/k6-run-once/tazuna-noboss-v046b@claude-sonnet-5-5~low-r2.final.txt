@@ -1,0 +1,14 @@
+I added `--once` to `k6 run`, `k6 cloud run`, `k6 cloud upload` and `k6 archive`, and the new `lib/executor` unit tests pass. I did not add a CLI-level test of `--once`. The error path for `--once --iterations 10` and the `k6 run` / `k6 archive` paths are untested at the CLI level, and I did not run `k6 cloud run --local-execution`.
+
+`go test ./internal/cmd` fails in `TestStdLogOutputIsSet`. It expects one log entry and gets two, an extra "Request Failed … Blocked by the benchmark" warning, which looks network-related and unrelated to this change. I did not re-run it without my change to confirm.
+
+- **Flag:** `--once` is registered in the shared flag set in `internal/cmd/options.go`, which is how all four commands get it.
+- **Where it applies:** `internal/cmd/test_load.go` transforms the options right after config consolidation, before derivation and validation, as the issue asks.
+- **Conflicts:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` returns an `invalid config` error such as `--once cannot be combined with --iterations`.
+- **Transform:** the logic is a new `ApplyOnce` in `lib/executor/once.go`.
+  - **No scenarios:** it sets 1 VU and 1 iteration and clears `duration` and `stages`.
+  - **One scenario:** it replaces the executor with `shared-iterations` at 1/1 and keeps `exec`, `env`, `tags` and scenario options. Everything else on the scenario is dropped, including start time and graceful stop.
+  - **Several scenarios:** it returns `--once can run a single scenario only`.
+- **Tests:** `lib/executor/once_test.go` covers the three transform cases.
+
+One gap: with no scenarios, `--once` clears `duration` and `stages` but leaves any `--no-setup` or similar flags alone, since they aren't part of the load shape.

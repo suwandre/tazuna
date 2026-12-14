@@ -1,0 +1,22 @@
+The `return` keyword now works anywhere in any template, not just at the end of partials. It's implemented as a sentinel error, which is the approach you suggested. Nothing is committed.
+
+**What changed**
+- **`tpl/partials/init.go`, `partials.go`:** `return` is a real template func, `Namespace.Return(args ...any) (any, error)`. It always fails with a `*tplimpl.ReturnErr` that carries the value. `contextWrapper` and `Set` are gone. `doInclude` uses `errors.As` to pick up the value.
+- **`tpl/tplimpl/templatestore.go`:** `ReturnErr` is defined here. `ExecuteWithContextAndKey` passes it through unwrapped. The public `ExecuteWithContext` (used for pages, shortcodes, and so on) treats it as a normal finish, so output up to the `return` is kept.
+- **`tpl/tplimpl/templatetransform.go`:** the parse-tree rewriting is gone: the wrapper template, `wrapInPartialReturnWrapper`, and `returnNode`. What remains is one small rewrite that wraps the arguments of `return` in a pipeline, so `{{ return add . 42 }}` keeps working. It also flags `HasReturn`.
+- **Docs:** `return.md` and `Include.md` no longer claim that `return` is partial-only, must come last, or may appear only once.
+
+**Test changes**
+- Added `TestReturnEndsRegularTemplateEarly` and `TestReturnInMiddleOfPartial` in `tpl/partials/partials_integration_test.go`.
+- In `TestPartialReturnPanicIssue13600`, I changed the expected error from `wrong number of args for string` to `can't iterate over`. The new text is the real error from evaluating `delimit` on a page. The test still checks for an error rather than a panic.
+
+**Test results**
+- `tpl/partials`, `tpl/templates`, `tpl/collections`, and the return-related `hugolib` tests pass.
+- `tpl/tplimpl` fails only `TestVimeoShortcode`. It also fails on the untouched base commit.
+- Full `hugolib` fails four git/module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). They need GitHub, and the sandbox returns 403.
+- `./check.sh` passes gofmt but can't install staticcheck offline, so the full check did not complete.
+
+**Decisions for you to check**
+- **Nested `{{ template }}` calls:** a `return` inside a block invoked with `{{ template "x" }}` ends the whole top-level template, not just `x`. Partials are unaffected, because `partials.Include` catches the sentinel. Making `template` catch it would need a change in the template fork, which is the part you wanted to keep small.
+- **Partials that fall through without `return`:** I kept the old behaviour, where the result is `nil` (falsy) and the output is discarded. This is why `HasReturn` is still tracked.
+- **Bare `return`:** the value is `nil`. The old docs said an empty `template.HTML`, but the old code never actually handled a bare `return`, so I updated the docs to match the code.

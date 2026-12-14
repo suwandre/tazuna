@@ -1,0 +1,13 @@
+I've implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` interface. I only ran a quick smoke script, not a full test suite, and I didn't type-check it (there's no `tsc`).
+
+The smoke script covered:
+- **`nextRuns`:** from 10:00:30, `* * * * *` returns 10:01 and 10:02. `0 9 13 * 5` returns the 13th and the Fridays, as the either-field rule requires. 200 runs of `0 0 29 2 *` took about 2 ms and ended at 2844-02-29, with 2100 skipped.
+- **Parsing:** `5/20` in the minute field gives 5, 25, 45. `5-7` in day of week gives `[0, 5, 6]`. Names and ranges such as `jan-mar` parse.
+- **Rejections:** `0 0 30 2 *`, `@reboot`, `*/0`, `1-5/2/3`, `1,`, `1x` in day of week and `MON` in the month field all throw `CronError`.
+- **`matches`:** `0 0 */2 * 1` fires on Monday 1 January 2024 and not on Monday 8 January.
+
+Places where I went beyond or chose between readings of the spec:
+- **`Schedule` extras:** it carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which record whether those fields started with `*`.
+- **Day of week 7 with a step:** `7/2` reads as Sunday. The spec doesn't say what a start of 7 means with a step, so this is my call.
+- **Invalid dates:** `matches` throws a `RangeError` for an invalid `Date`. The spec only says this for `nextRuns`.
+- **Whitespace:** only spaces and tabs count as whitespace, so a newline inside an expression is rejected.

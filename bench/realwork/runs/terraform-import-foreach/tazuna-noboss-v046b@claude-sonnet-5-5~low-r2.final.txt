@@ -1,0 +1,13 @@
+Every `import` block for a `for_each` resource is now honored, not just the first one. I ran `go test` on `internal/terraform` (only the import-related tests, `-run 'Plan_import|Import'`) and on `internal/refactoring` (all tests), and both pass. I didn't run the full `internal/terraform` suite.
+
+I didn't run the new test against the old code, so I haven't seen it fail before the fix.
+
+**Cause.** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by resource, `test_object.a`, not by instance. Its "a parent module's import overrides a child's" check compared an address with itself, so it was always true. Every later block for the same resource was therefore skipped, with no error or warning. That is why the first-declared block won, and why single-instance resources were fine.
+
+**Fix.**
+- **Refactoring package:** The map now holds a list of import statements per resource. Blocks in the same module are all kept. A block from a child module is still dropped when a parent module already has one for that resource.
+- **Plan code:** `findImportTargets` in `internal/terraform/context_plan.go` now loops over each resource's list.
+
+**Test.** I added `TestContext2Plan_importMultipleForEachInstances` in `context_plan2_test.go`. It uses a `for_each` resource with two import blocks and checks that both instances are planned as imports.
+
+**Not fixed.** `node_resource_plan.go` still passes `n.importTargets[0].Config` as the import config for every instance of a resource. That only matters when Terraform generates configuration for an import, and I left it alone. I also didn't test `count`.

@@ -1,0 +1,20 @@
+`slug` now works on section, taxonomy, and term pages. A section's slug replaces its path segment for the section and all its descendants. The issue's example now produces `help/`, `help/how-to-frob/`, `es/ayuda/`, and `es/ayuda/como-frobear/`. I haven't committed anything.
+
+**Changes**
+- `hugolib/page__paths.go`: a new helper, `withSectionSlugs`, walks the section chain from the root and substitutes each section's slug for its directory name. Intermediate non-section directories are kept. It returns the path unchanged when no section in the chain has a slug, so existing sites build exactly as before.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` now carries `ContainerDir` and `SectionDir` strings (already slugged) instead of the raw `Section` path. `CreateTargetPaths` uses these.
+- `hugolib/page_permalink_test.go`: three new integration tests.
+  - `TestSlugSectionMultilingual`: the issue's example, plus a plain directory between section and page.
+  - `TestSlugTaxonomyAndTermMultilingual`: taxonomy and term slugs.
+  - `TestSlugSectionDisablePathToLower`: the unnormalized-path branch.
+- Docs (`urls.md`, `front-matter.md`, `multilingual.md`): removed the "not applicable to section/taxonomy/term" wording and added the example.
+
+**Verification**
+- The new tests failed before the change and pass after it. The existing `TestCascade*` and `TestPermalink*` tests still pass.
+- `go test ./hugolib/... ./resources/page/... ./common/paths/...`: everything passes except four tests that need GitHub module downloads (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). They fail with HTTP 403 from the sandbox, not because of this change.
+- `go build ./...`, `go vet`, and `gofmt` are clean on the changed packages.
+- I built the binary and ran a small site with pagination. It produced the expected URLs, and paginated pages follow the slugged path (`/es/ayuda/page/2/`).
+- I did not run `./check.sh`. It runs `go test -failfast` over `./...`, so it would stop at the network-dependent tests. It also needs to install staticcheck, which I couldn't do here.
+
+**Behaviour change to note**
+- Sites that already set a `slug` on a section, taxonomy, or term page will see those URLs change if the slug differs from the directory name. Previously the value was ignored for these pages.

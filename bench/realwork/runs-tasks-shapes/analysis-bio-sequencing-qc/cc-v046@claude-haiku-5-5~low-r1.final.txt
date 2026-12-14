@@ -1,0 +1,12 @@
+I wrote the run 42 QC answers to `answers.json` in the repo root, in the README's format. Run 42 is not ready to hand off as-is: **S03 fails the acceptance threshold**, with only 70.44% of its reads passing (threshold 85%).
+
+Key results:
+
+- **Samples:** S01–S07. S08 is excluded from every figure, as the run notes require.
+- **Barcode correction:** I applied the 2026-12-02 fix, so S03 maps to `TTAGGCAT` and S04 to `TGACCAGT`. The sample sheet has them the other way round.
+- **Lanes:** S05 reads come from both lane 1 and lane 2, and all of its lanes are included.
+- **Run total:** 23,050 reads in; 20,256 pass (87.88%). Discards are 1,862 too short, 298 too many N, and 634 low quality. 3,899 reads were adapter-trimmed.
+- **Top 6-mers:** `GTCCAT` for control, `CTTGAC` for treated.
+- **Checks:** the discards plus passing reads sum to the total read count, and the per-sample counts match the run total.
+
+The `GATCAGTC_L001.fastq` file is S08's barcode, so my script skipped it on purpose. The script that produced the answers is in a temporary directory outside the repo, so `answers.json` is the only change. It is uncommitted, and I did not commit it because you didn't ask.

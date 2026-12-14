@@ -1,0 +1,303 @@
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..14da052 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -1402,6 +1402,17 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
++                            // Wrap a plain number literal in a duration expression so
++                            // that the parentheses are preserved when printing it.
++                            if nl, ok := $2.(*NumberLiteral); ok {
++                                nl.Duration = true
++                                $$ = &DurationExpr{
++                                    Op:      ADD,
++                                    RHS:     nl,
++                                    Wrapped: true,
++                                }
++                                break
++                            }
+                             $$ = $2
+                         }
+                 ;
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..6df3dc4 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -2546,6 +2546,17 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
++			// Wrap a plain number literal in a duration expression so
++			// that the parentheses are preserved when printing it.
++			if nl, ok := yyDollar[2].node.(*NumberLiteral); ok {
++				nl.Duration = true
++				yyVAL.node = &DurationExpr{
++					Op:      ADD,
++					RHS:     nl,
++					Wrapped: true,
++				}
++				break
++			}
+ 			yyVAL.node = yyDollar[2].node
+ 		}
+ 	}
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..457f3fd 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1216,7 +1216,8 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+-// (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
++// (parenthesised form), the parentheses are preserved by setting the Wrapped
++// flag on a *DurationExpr, wrapping plain number literals as needed.
+ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) Node {
+ 	switch e := expr.(type) {
+ 	case *DurationExpr:
+@@ -1232,6 +1233,26 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
++		if wrapped {
++			e.Duration = true
++			if durationLiteralOutOfRange(e.Val) {
++				p.addParseErrf(op.PositionRange(), "duration out of range")
++				return &NumberLiteral{Val: 0}
++			}
++			inner := &DurationExpr{
++				Op:      ADD,
++				RHS:     e,
++				Wrapped: true,
++			}
++			if op.Typ == SUB {
++				return &DurationExpr{
++					Op:       SUB,
++					RHS:      inner,
++					StartPos: op.Pos,
++				}
++			}
++			return inner
++		}
+ 		if op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..f313f79 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,12 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:      ADD,
++				RHS:     &NumberLiteral{Val: 5, Duration: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				Wrapped: true,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1731,16 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op: SUB,
++				RHS: &DurationExpr{
++					Op:      ADD,
++					RHS:     &NumberLiteral{Val: 5, Duration: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++					Wrapped: true,
++				},
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/prettier.go b/promql/parser/prettier.go
+index 4b9ee17..4a5e63b 100644
+--- a/promql/parser/prettier.go
++++ b/promql/parser/prettier.go
+@@ -83,7 +83,12 @@ func (e *DurationExpr) Pretty(int) string {
+ 	var s string
+ 	if e.LHS == nil {
+ 		// This is a unary duration expression.
+-		s = fmt.Sprintf("%s%s", e.Op, e.RHS.Pretty(0))
++		if e.Op == ADD {
++			// Unary plus is not printed.
++			s = e.RHS.Pretty(0)
++		} else {
++			s = fmt.Sprintf("%s%s", e.Op, e.RHS.Pretty(0))
++		}
+ 	} else {
+ 		s = fmt.Sprintf("%s %s %s", e.LHS.Pretty(0), e.Op, e.RHS.Pretty(0))
+ 	}
+diff --git a/promql/parser/prettier_test.go b/promql/parser/prettier_test.go
+index d00bc28..3aead9a 100644
+--- a/promql/parser/prettier_test.go
++++ b/promql/parser/prettier_test.go
+@@ -693,6 +693,14 @@ func TestDurationExprPretty(t *testing.T) {
+   foo[-5m + 35m]
+ )`,
+ 		},
++		{
++			in:  `foo offset -(5)`,
++			out: `foo offset -(5s)`,
++		},
++		{
++			in:  `foo[(5s)]`,
++			out: `foo[(5s)]`,
++		},
+ 	}
+ 	for _, test := range inputs {
+ 		t.Run(test.in, func(t *testing.T) {
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..7638ce2 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -269,6 +269,26 @@ func TestExprString(t *testing.T) {
+ 		{
+ 			in: "foo offset -(step())",
+ 		},
++		{
++			in:  "foo offset (5)",
++			out: "foo offset (5s)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5s)",
++		},
++		{
++			in:  "foo offset -(5)",
++			out: "foo offset -(5s)",
++		},
++		{
++			in:  "foo offset (5m)",
++			out: "foo offset (5m)",
++		},
++		{
++			in:  "foo[(5s)]",
++			out: "foo[(5s)]",
++		},
+ 		{
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",
+diff --git a/web/api/v1/translate_ast_test.go b/web/api/v1/translate_ast_test.go
+index 6d51d1b..308046d 100644
+--- a/web/api/v1/translate_ast_test.go
++++ b/web/api/v1/translate_ast_test.go
+@@ -112,6 +112,15 @@ func TestTranslateASTDurationExpressions(t *testing.T) {
+ 				"rangeExpr": durationExpr("range", nil, nil, false),
+ 			},
+ 		},
++		{
++			name:     "parenthesized range literal",
++			query:    `foo[(5s)]`,
++			wantType: "matrixSelector",
++			wantFields: map[string]any{
++				"range":     int64(0),
++				"rangeExpr": durationExpr("+", nil, durationNumber("5", true), true),
++			},
++		},
+ 		{
+ 			name:     "regular subquery selector",
+ 			query:    `foo[5m:1m]`,
+@@ -147,6 +156,15 @@ func TestTranslateASTDurationExpressions(t *testing.T) {
+ 				"offsetExpr": nil,
+ 			},
+ 		},
++		{
++			name:     "parenthesized offset literal",
++			query:    `foo offset (5)`,
++			wantType: "vectorSelector",
++			wantFields: map[string]any{
++				"offset":     int64(0),
++				"offsetExpr": durationExpr("+", nil, durationNumber("5", true), true),
++			},
++		},
+ 		{
+ 			name:     "vector selector offset expression",
+ 			query:    `foo offset -min_of(5s,step()+8s)`,
+diff --git a/web/ui/mantine-ui/src/promql/format.tsx b/web/ui/mantine-ui/src/promql/format.tsx
+index f8b7c62..a8db541 100644
+--- a/web/ui/mantine-ui/src/promql/format.tsx
++++ b/web/ui/mantine-ui/src/promql/format.tsx
+@@ -59,13 +59,16 @@ export const formatDurationNode = (node: DurationNode): ReactNode => {
+       </>
+     );
+   } else {
+-    // Unary op: only rhs is set.
+-    content = (
+-      <>
+-        <span className="promql-operator">{op}</span>
+-        {rhs && formatDurationNode(rhs)}
+-      </>
+-    );
++    // Unary op: only rhs is set. Unary plus is not printed.
++    content =
++      op === "+" ? (
++        rhs && formatDurationNode(rhs)
++      ) : (
++        <>
++          <span className="promql-operator">{op}</span>
++          {rhs && formatDurationNode(rhs)}
++        </>
++      );
+   }
+ 
+   if (wrapped) {
+diff --git a/web/ui/mantine-ui/src/promql/serialize.ts b/web/ui/mantine-ui/src/promql/serialize.ts
+index 8fff48b..7864a58 100644
+--- a/web/ui/mantine-ui/src/promql/serialize.ts
++++ b/web/ui/mantine-ui/src/promql/serialize.ts
+@@ -32,8 +32,9 @@ export const serializeDurationNode = (node: DurationNode): string => {
+   } else if (lhs !== null && rhs !== null) {
+     inner = `${serializeDurationNode(lhs)} ${op} ${serializeDurationNode(rhs)}`;
+   } else {
+-    // Unary.
+-    inner = `${op}${rhs ? serializeDurationNode(rhs) : ""}`;
++    // Unary. Unary plus is not printed.
++    const operand = rhs ? serializeDurationNode(rhs) : "";
++    inner = op === "+" ? operand : `${op}${operand}`;
+   }
+   return wrapped ? `(${inner})` : inner;
+ };
+diff --git a/web/ui/mantine-ui/src/promql/serializeAndFormat.test.ts b/web/ui/mantine-ui/src/promql/serializeAndFormat.test.ts
+index e511267..6fe1130 100644
+--- a/web/ui/mantine-ui/src/promql/serializeAndFormat.test.ts
++++ b/web/ui/mantine-ui/src/promql/serializeAndFormat.test.ts
+@@ -1223,6 +1223,27 @@ describe("serializeNode and formatNode", () => {
+         },
+         output: "foo offset (1h / 2)",
+       },
++      // Parenthesized plain duration literal, represented as a wrapped unary plus.
++      {
++        node: {
++          type: nodeType.vectorSelector,
++          name: "foo",
++          matchers: [],
++          offset: 0,
++          offsetExpr: {
++            type: "durationExpr",
++            op: "+",
++            lhs: null,
++            rhs: { type: "numberLiteral", val: "5", duration: true },
++            wrapped: true,
++          },
++          timestamp: null,
++          startOrEnd: null,
++          anchored: false,
++          smoothed: false,
++        },
++        output: "foo offset (5s)",
++      },
+       // min_of/max_of nesting with the wrapped parenthesization flag.
+       {
+         node: {

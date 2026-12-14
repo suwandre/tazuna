@@ -1,0 +1,181 @@
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..fd71f6d 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. For `section`, `taxonomy`, and `term` pages, the slug replaces the directory name, affecting the URL of the page and all its descendants. This front matter field is not applicable to `home` pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..e04b1e7 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -109,6 +110,36 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// sectionSlugDir returns the directory of the section sec, where the slug of
++// sec and of its ancestor sections, if set, replaces the directory name.
++func sectionSlugDir(sec page.Page, disablePathToLower bool) string {
++	sectionBase := func(s page.Page) string {
++		pi := s.PathInfo()
++		if disablePathToLower {
++			pi = pi.Unnormalized()
++		}
++		return pi.Base()
++	}
++
++	// Virtual sections may be missing from the parent chain, so key by path.
++	slugs := make(map[string]string)
++	for s := sec; !s.IsHome(); s = s.Parent() {
++		if slug := s.Slug(); slug != "" {
++			slugs[sectionBase(s)] = slug
++		}
++	}
++
++	var dir, prefix string
++	for _, name := range paths.FieldsSlash(sectionBase(sec)) {
++		prefix += "/" + name
++		if slug := slugs[prefix]; slug != "" {
++			name = slug
++		}
++		dir = path.Join(dir, name)
++	}
++	return dir
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+@@ -127,6 +158,7 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		Kind:        p.Kind(),
+ 		Path:        pageInfoPage,
+ 		Section:     pageInfoCurrentSection,
++		SectionDir:  sectionSlugDir(p.CurrentSection(), p.s.Conf.DisablePathToLower()),
+ 		UglyURLs:    s.h.Conf.IsUglyURLs(p.Section()),
+ 		ForcePrefix: s.h.Conf.IsMultihost() || alwaysInSubDir,
+ 		URL:         pm.pageConfig.URL,
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..cf75abb 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,10 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// SectionDir is the directory of Section with the slugs of it and its
++	// ancestor sections applied. Same as Section.Base() when no slugs are set.
++	SectionDir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -166,7 +170,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(d.SectionDir)
+ 		}
+ 		needsBase = false
+ 	}
+@@ -207,7 +211,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+ 			if dir := d.Path.ContainerDir(); dir != "" {
+-				pb.Add(dir)
++				pb.Add(d.SectionDir, strings.TrimPrefix(dir, d.Section.Base()))
+ 			}
+ 			if d.BaseName != "" {
+ 				pb.Add(d.BaseName)
+diff --git a/resources/page/path_integration_test.go b/resources/page/path_integration_test.go
+index bd21326..248ab8c 100644
+--- a/resources/page/path_integration_test.go
++++ b/resources/page/path_integration_test.go
+@@ -155,3 +155,73 @@ title: red
+ 	b.AssertFileContent("public/print/tags/index.txt", "TITLE: tags | AOFRP: /tags/index.html | TEMPLATE: taxonomy.print.txt")
+ 	b.AssertFileContent("public/print/tags/red.txt", "TITLE: red | AOFRP: /tags/red.html | TEMPLATE: term.print.txt")
+ }
++
++// Support slug in section, taxonomy and term pages.
++func TestSlugInSectionTaxonomyAndTerm(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++defaultContentLanguage = 'en'
++[languages]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/all.html --
++{{ .RelPermalink }}
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: Frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Frobear
++slug: como-frobear
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/_index.en.md --
++---
++title: Tags
++---
++-- content/tags/foo/_index.es.md --
++---
++title: Foo
++slug: fu
++---
++-- content/p1.es.md --
++---
++title: P1
++tags: [foo]
++---
++-- content/p1.en.md --
++---
++title: P1
++---
++`
++
++	b := hugolib.Test(t, files)
++
++	b.AssertFileExists("public/help/index.html", true)
++	b.AssertFileExists("public/help/how-to-frob/index.html", true)
++	b.AssertFileExists("public/es/ayuda/index.html", true)
++	b.AssertFileExists("public/es/ayuda/como-frobear/index.html", true)
++	b.AssertFileExists("public/es/help/index.html", false)
++	b.AssertFileExists("public/tags/index.html", true)
++	b.AssertFileExists("public/es/etiquetas/index.html", true)
++	b.AssertFileExists("public/es/etiquetas/fu/index.html", true)
++}

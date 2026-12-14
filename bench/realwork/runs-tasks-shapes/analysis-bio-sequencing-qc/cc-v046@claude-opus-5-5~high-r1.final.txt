@@ -1,0 +1,27 @@
+I've written the QC figures to `answers.json` in the README's format. One library, **S03, fails acceptance**: only 70.44% of its reads pass, below the 85% threshold. All the others pass.
+
+I applied two corrections from `run_notes.md`:
+- **S03/S04 barcode swap:** the `TTAGGCAT` file was counted as S03 and the `TGACCAGT` file as S04, the reverse of the sample sheet. If the swap hadn't been applied, the failure would have been reported against S04.
+- **S08 left out:** it was withdrawn, so its file (`GATCAGTC`) isn't in any per-sample figure, total, condition or list.
+
+S05's reads come from both of its lanes, which gives it 2,550 reads.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| **S03** | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Reads shortened by adapter trimming:** 3,899.
+- **Discarded reads:** 1,862 too short, 298 with too many `N` bases, and 634 low quality. That accounts for all 2,794 reads that didn't pass (23,050 in, 20,256 passing).
+- **Whole-run pass rate:** 87.88%.
+- **Most frequent 6-mer:** `GTCCAT` in control and `CTTGAC` in treated, both well ahead of the next one, so there was no tie to break.
+- **Failing samples:** `["S03"]`. It's the only one under 85%, and every sample has more than 2,000 passing reads.
+
+Before computing anything I checked the files: every one has whole four-line records, 76-base reads, and headers whose barcode and lane match the file name. Percentages are rounded from exact fractions, and the 85% comparison uses the unrounded value.
+
+`answers.json` is the only new file in the repo and isn't committed. The script that produced it is at `/tmp/qc42/qc.py` if you want to re-run it.

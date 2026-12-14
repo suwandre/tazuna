@@ -1,0 +1,13 @@
+Fixed: every import block for a `for_each` resource is now honored, not just the first.
+
+**Cause:** `refactoring.FindImportStatements` collected import blocks in a map keyed by the config resource (`terraform_data.t`), not by instance. That key was meant to let a parent module's import override a child's. It also made the second block for the same resource overwrite the first, or be skipped, whenever two blocks were in the same module. Which block survived depended only on declaration order, which matches your swap observation.
+
+**Fix** (`internal/refactoring/import_statement.go`, `internal/terraform/context_plan.go`):
+- `FindImportStatements` now returns a slice.
+- It still drops a child module's import blocks for a resource when an ancestor module already has import blocks for it, which keeps the existing override behavior.
+- It no longer drops blocks from the same module. Duplicate-instance detection is separate and unchanged.
+- The one caller in `context_plan.go` now ranges over the slice.
+
+**Tests:** I added `TestContext2Plan_importMultipleBlocksForEachResource`. It plans two import blocks against one `for_each` resource and checks that both instances are imported. It fails without the fix (`a["y"]` gets no import) and passes with it. `go test` passes for `./terraform`, `./refactoring` and `./configs`.
+
+I didn't test `count`, but it goes through the same path, so it should be fixed too.

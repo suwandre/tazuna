@@ -1,0 +1,13 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, so `foo offset (5)` prints as `foo offset (5)` rather than `foo offset 5s`. The `promql/parser` and `promql` tests pass.
+
+**Fix:** `(N)` in a duration-expression position is now parsed into a parenthesised unary-plus `*DurationExpr` that wraps the number. It reuses the `Wrapped` flag that multi-term expressions already have, so `*NumberLiteral` needed no new field.
+- **Grammar:** I changed `paren_duration_expr` in `generated_parser.y`. I edited `generated_parser.y.go` by hand to match because `goyacc` isn't installed here. Regenerating it with `goyacc` would be worth doing.
+- **Unary forms:** `applyUnaryOpToDurationExpr` in `parse.go` handles `-(5)` and `+(5)`. `-(5)` is built as a `SUB` around the wrapped literal, so it prints as `-(5)`, not `(-5)`.
+- **Mapping to the issue:** it covers all five cases. `foo offset (5m)` prints as `foo offset (5m)` and `foo[(5s)]` as `foo[(5s)]`. `foo offset +(5)` prints as `foo offset (5)`, so the `+` is dropped, which matches how `+(5m + 1m)` already behaves.
+- **Round-trip check:** I did not run the full round-trip table from the issue. The tests below cover the five lossy cases plus `foo offset -(5m + 1m)`.
+
+**Behaviour change:** these inputs now set `OriginalOffsetExpr` or `RangeExpr` instead of a plain `OriginalOffset` or `Range`. The parsed AST is different, though the evaluated value is the same. I updated the `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go` to match.
+
+**Tests:** I added round-trip cases for the five lossy inputs, plus `foo offset -(5m + 1m)`, to the printer test table.
+
+I haven't committed anything.

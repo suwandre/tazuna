@@ -1,0 +1,24 @@
+`return` now works in every template (pages, shortcodes, partials) and can appear anywhere, including inside `if`, `with` and `range`. It's implemented with a sentinel error, as you suggested, and the old `return` rewriting in `templatetransform.go` is gone. The new tests pass. Nothing is committed.
+
+**How it works**
+- **The Go fork:** I kept the changes small. `exec.go` has a one-line rename (`walkTemplate` → `walkTemplateOld`), and `scripts/fork_go_templates/main.go` has the matching replacer entry, the same way `evalCall` and others are already overridden. Everything else is in `hugo_template.go`:
+  - **New type:** `ReturnError{Value, HasValue}`.
+  - **`evalCall`:** if a function returns a `*ReturnError`, it raises it as a panic. `try` doesn't catch it.
+  - **`executeWithState`:** recovers that panic and hands the error back to the caller.
+  - **`walkTemplate`:** recovers it too, so `{{ template }}` and `define`/`block` calls return like a function call. For example, a `return` inside `main` ends `main` and `baseof` keeps rendering.
+- **The function:** `templates.Return` (alias `return`) replaces the placeholder that lived in the `partials` namespace. Passing more than one argument is an error.
+- **Partials:** `TemplateStore.ExecuteWithContextAndKey` now returns `(value, hasValue, err)`, which let me delete `contextWrapper`.
+  - `{{ return x }}` makes the partial return `x` and discards its output, as before.
+  - `{{ return }}` stops early and keeps the output rendered so far.
+- **Parse-time code kept:** I removed the old rewriting but had to keep two small pieces:
+  - `{{ return add . 42 }}` is rewritten to `{{ return (add . 42) }}`, because existing templates rely on that syntax.
+  - `{{ return x | f }}` is now an error ("return must be the last command in a pipeline"). Otherwise `return` would run before `f` and `| f` would be silently ignored.
+
+**Behaviour changes to be aware of**
+- Previously the first `return` took effect even inside a branch that wasn't taken, so `{{ if false }}{{ return 1 }}{{ end }}` returned `1`. Now `return` only runs when it's actually reached. That's the point of the change, but any templates relying on the old behaviour will change.
+- `{{ return }}` with no value used to be a no-op; now it stops execution.
+- Inside a `{{ with partial "x" }}…{{ end }}` decorator block, `return` ends only that block, because Hugo turns the block into an internal partial.
+
+**Tests:** `TestReturn` and `TestReturnErrors` in `tpl/templates/templates_integration_test.go` cover early returns in each kind of template. I updated `TestPartialReturnPanicIssue13600` to expect the new pipeline error, and the existing return tests (such as `TestPartialWithReturn`) still pass. Running `tpl`, `hugolib`, `resources` and `commands`, the only failures need network access: `TestVimeoShortcode`, `TestGetRemote*`, and the module and git-info tests. The Vimeo and module/git ones fail the same way on the base commit. `./check.sh` couldn't install staticcheck offline; gofmt and `go vet` are clean.
+
+**Still to do:** `docs/content/en/functions/go-template/return.md`, `partials/Include.md` and `partials/IncludeCached.md` describe the old limitations (only in partials, must be last, only one `return`). I didn't edit them because that folder is synced from hugoDocs.

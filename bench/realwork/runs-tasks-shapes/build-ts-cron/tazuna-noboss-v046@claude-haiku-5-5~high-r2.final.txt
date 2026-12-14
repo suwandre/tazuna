@@ -1,0 +1,21 @@
+The library is in `src/cron.ts` and passes its 35-test suite, plus a randomized cross-check against a minute-by-minute oracle.
+
+**What changed**
+- `src/cron.ts` exports `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` interface. It uses only erasable TypeScript and no dependencies.
+- `test/cron.test.ts` covers the spec's examples, each invalid-expression rule, the day-matching rules, 29 February across 2100, month lengths, the 200-run timing, and a cross-check against a minute-by-minute oracle.
+- `package.json` gets a `test` script (`node --test test/cron.test.ts`).
+- Nothing is committed.
+
+**How it was verified**
+- `npm test`: 35 of 35 pass, in about 0.3 s.
+- `tsc -p tsconfig.json` (strict) is clean for `src/`. The test file also type-checks against a local `@types/node`.
+- 400 random valid expressions with random start times match the oracle exactly.
+- The 200 runs of `0 0 29 2 *` take about 11 ms.
+- The README example runs.
+
+**Judgment calls the spec doesn't cover**
+- `matches` throws a `RangeError` for an invalid `Date`, as `nextRuns` does for `from`.
+- `nextRuns` throws a `RangeError` if fewer than `count` runs fit in the `Date` range (past 275760 CE), rather than returning a short list.
+- `Schedule` has two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, which record whether each field starts with `*`.
+- `7/2` in the day-of-week field is rejected. Under the spec's `a/n` = `a-L/n` rule it becomes `7-6/2`, which has start after end.
+- `nextRuns` checks its arguments before it parses the expression.

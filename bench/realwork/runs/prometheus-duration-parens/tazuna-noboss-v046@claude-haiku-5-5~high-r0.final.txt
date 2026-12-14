@@ -1,0 +1,34 @@
+The fix is in place, and the reported cases now round-trip through `Expr.String()`.
+
+Parentheses around a single duration literal are kept in offset, range, subquery range/step, and inside binary duration expressions. Scalar cases such as `(5) + 1` are unchanged.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset (-5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**How it works**
+- `NumberLiteral` gets a `Wrapped` flag, set by the parenthesised duration rules, and `String()` prints the parens.
+- Offset, range and step fields hold only numbers, so for a wrapped literal the parser also sets `OriginalOffsetExpr` / `RangeExpr` / `StepExpr` to a unary-`+` `DurationExpr` around the literal. Numeric values are still computed at parse time as before, so evaluation and parse-time errors are unchanged.
+- I edited `generated_parser.y` and regenerated `generated_parser.y.go` with the installed `goyacc`. Regenerating the unmodified grammar was byte-identical apart from the header, and the conflict counts are unchanged.
+- The subquery printer now prefers `StepExpr` over the numeric `Step`, matching range and offset.
+
+**Choices to review**
+- `-(5)` prints as `(-5)`, not `-(5s)`. The sign is folded into the literal. Both forms parse back to the same value and round-trip stably. Getting `-(5s)` would mean keeping the sign outside the literal, which changes parse-time values and when the zero-range error fires.
+- `+(5)` drops the `+`, matching the existing `+(5*2)` → `(5 * 2)`.
+- Side effects to know about:
+  - An evaluated subquery with an expression step now prints the expression (`[5m:1m*2]` → `[5m:1m * 2]`, previously `[5m:2m]`).
+  - `/api/v1/parse_query` output for parenthesised literals now has a non-null `offsetExpr` / `rangeExpr`.
+  - `foo offset (0s)` now keeps its parens instead of printing as `foo`.
+
+**Tests**
+- `printer_test.go` (`TestExprString`): round-trip cases for each form. These fail on the old code (the baseline output shows the bug) and pass now.
+- `parse_test.go`: updated the two `foo offset ±(5)` AST expectations to the new shape; added a `foo[(5s)]` AST case and a `foo[(0m)]` error case (still a parse-time error).
+- `promql/durations_test.go`: new table-driven `TestDurationVisitorParenthesisedLiterals` checking that evaluated offset, range and step values are unchanged.
+- Passing: the parser AST/string tests, `TestDurationVisitor` / `TestCalculateDuration` plus the new test in `promql`, and the translate tests in `web/api/v1`. `go build ./...` succeeds.
+- `golangci-lint`: nothing in the changed files. It reports `gofumpt` findings in `promql/bench_test.go`, `engine.go`, `functions.go` and `promql_test.go`, which I did not touch. `go vet` on `promql` reports `Seek` signature warnings in untouched files too.
+
+I did not commit or open a PR, since you didn't ask for one. If you want one, AGENTS.md needs a `[BUGFIX]` release-notes block and `git commit -s`. A suggested note: "[BUGFIX] PromQL: Keep parentheses around duration literals in duration expressions when printing queries."

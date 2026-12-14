@@ -1,0 +1,18 @@
+Quoted braces no longer affect block parsing, so the config from the issue now works: `respond "{"` returns `{` instead of failing.
+
+**Cause:** the lexer already records whether a token was quoted, but the parser and dispenser matched `{` and `}` by text alone. A quoted `"{"` opened a block that never closed, so the config failed with a missing-brace error.
+
+**Fix** (`caddyconfig/caddyfile/dispenser.go`, `parse.go`):
+- Added `Dispenser.isUnquotedVal(s)`, which matches text and requires the token to be unquoted. Every brace check now uses it: argument parsing, block open/close, server-block addresses, `directive()`, `blockTokens`, and the import-substitution nesting count.
+- Removed the now-redundant `wasQuoted == 0` check in `directive()`.
+- Quoted braces are treated as literal text everywhere, including inside imported snippets. Unquoted braces behave as before.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockSyntax` (`parse_test.go`) covers `"{"`, `"}"`, backtick-quoted braces, an imported snippet, and two negative cases: a quoted `{` must not open a block and a quoted `}` must not close one.
+- `TestDispenser_QuotedBracesAreNotBlockSyntax` (`dispenser_test.go`) checks that `NextArg` returns quoted braces as arguments and `NextBlock` does not open on them.
+- `TestRespondQuotedBraces` (`caddytest/integration/caddyfile_test.go`) is an end-to-end test using the exact config from the issue.
+- I stashed the source fix and reran the unit tests: they fail on the original code and pass with the fix.
+
+**Results:** `go test -short ./caddyconfig/...` and the `TestRespond*` integration tests pass, and `go vet` is clean on the changed packages. I did not run `golangci-lint` or the full `go test -race -short ./...` suite.
+
+The changes are uncommitted. No PR has been opened. If you open one, AGENTS.md requires disclosing the AI assistance (Claude Haiku 5.5).

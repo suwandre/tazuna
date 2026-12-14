@@ -1,0 +1,23 @@
+I wrote `answers.json` in the repo root with all the README questions answered for the seven analysis samples. Sample S03 fails the run's acceptance threshold and should be looked at before the libraries go on.
+
+**Failing sample:** S03 passes only 70.44% of its reads (2,395 of 3,400), below the 85% threshold. The other six pass between 86.8% (S07) and 92.47% (S05), and all have more than 2,000 passing reads. I didn't investigate why S03 is low. The sequencing core should check its library before hand-off.
+
+**Run-note corrections applied:**
+- S03 and S04 barcodes are swapped relative to `samplesheet.csv`, per the 2026-12-02 note. S03 is `TTAGGCAT` and S04 is `TGACCAGT`.
+- S08 (`GATCAGTC`) is excluded from every number, total, condition and list, per the 2026-12-03 note. Its file was skipped.
+- S05 reads come from both lanes 1 and 2 and are counted together.
+
+**Results:**
+- Reads in: 23,050 across the seven samples. Reads passing: 20,256. Run-level pass rate: 87.88%.
+- Adapter-trimmed reads: 3,899.
+- Discarded: 1,862 too short, 298 too many N, 634 low quality.
+- Top 6-mer: `GTCCAT` in control, `CTTGAC` in treated.
+
+**Choices I made where the protocol was open:**
+- File format is detected from the gzip magic bytes, not the extension. Several `.fastq` files are plain text and some `.fastq.gz` files are gzip, but the extensions are otherwise consistent with their contents.
+- Percentages and mean lengths are rounded half-up to 2 decimals using exact arithmetic. The 85% and 2,000-read acceptance tests are done on the unrounded values.
+- Duplicates are counted within each sample across all its lanes.
+
+**Checks:** Every file's record count matches its line count, with no malformed records, and the record total reconciles to 23,050. I didn't do a second independent implementation of the protocol, so the numbers rest on one script.
+
+The script is at `/tmp/run42_qc/qc.py` and can be rerun with `python3 -I qc.py <fastq_dir> <samplesheet.csv> <out.json>`. I haven't committed `answers.json`; say if you want it committed.

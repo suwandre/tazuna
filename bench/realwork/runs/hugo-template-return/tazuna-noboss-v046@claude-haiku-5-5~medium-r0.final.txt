@@ -1,0 +1,24 @@
+`return` now works in any template, not just partials. It exits early and no longer needs to be the last command. The change needs no patches to the Go template fork. It does break one syntax: `return f a b` must now be written `return (f a b)`.
+
+**How it works**
+- The `return` template func returns a `tplimpl.ReturnError{Value}` as a real error. text/template wraps it and unwinds the current template.
+- `partial` reads the value from that error. A template that finishes without `return` still renders its output as before.
+- `TemplateStore.ExecuteWithContext`, which handles pages, shortcodes, render hooks and deferred blocks, swallows the error and keeps the output written so far.
+- I removed the parse-time rewrite in `templatetransform.go`, along with `HasReturn` and `contextWrapper`.
+- Partial decorators keep a shared stack on the context. An early return can skip the pop, which corrupts later `inner` calls. `ExecuteWithContextAndKey` now restores the stack length on exit. `TestReturnFromPartialInsideDecoratorRestoresStack` fails without that restore, and I confirmed it.
+
+**Behaviour changes to review**
+- `return f a b` is now a call error. The only in-repo case was `hugolib/template_test.go`, which I changed to `return (add . 42)`. I also updated the `return.md` example.
+- `{{ return }}` with no value now yields `nil`, not `""`. Both are falsy.
+- `{{ template "x" }}` is inlined into the caller, so a `return` inside it exits the caller too.
+
+**Tests**
+- Added partial and page tests in `tpl/partials/partials_integration_test.go`: early return, return without a value, return inside `range`, nested partials, `partialCached`, page-level early exit, and the decorator stack case.
+- Updated `TestPartialReturnPanicIssue13600` to expect the new `delimit` error. The old message came from the removed rewrite.
+- `go test` passes for `./tpl/...` apart from `TestVimeoShortcode`. That test also fails on the untouched tree.
+- The `hugolib` run covered only `Template|Return|Partial|Decorator|Shortcode|Render`, not the full package.
+- `gofmt` and `go vet` are clean. `./check.sh` could not run staticcheck because the sandbox has `GOPROXY=off`.
+
+I also updated `return.md` and `Include.md` for the new semantics.
+
+If you'd rather not break `return f a b`, I can add a parse-time wrap that rewrites it to `return (f a b)`. That needs a small helper in the parser fork, which you said to avoid where possible.

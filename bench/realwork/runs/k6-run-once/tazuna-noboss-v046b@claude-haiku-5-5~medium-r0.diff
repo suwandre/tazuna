@@ -1,0 +1,512 @@
+diff --git a/internal/cmd/options.go b/internal/cmd/options.go
+index 5dd9e55..3edc033 100644
+--- a/internal/cmd/options.go
++++ b/internal/cmd/options.go
+@@ -27,6 +27,8 @@ func optionFlagSet() *pflag.FlagSet {
+ 	flags.Int64P("vus", "u", 1, "number of virtual users")
+ 	flags.DurationP("duration", "d", 0, "test duration limit")
+ 	flags.Int64P("iterations", "i", 0, "script total iteration limit (among all VUs)")
++	flags.Bool("once", false, "run the script once, with 1 VU and 1 iteration, keeping the scenario's "+
++		"exec, env, tags and browser options; cannot be combined with --vus, --iterations, --duration or --stage")
+ 	flags.StringSliceP("stage", "s", nil, "add a `stage`, as `[duration]:[target]`")
+ 	flags.String("execution-segment", "", "limit execution to the specified segment, e.g. 10%, 1/3, 0.2:2/3")
+ 	flags.String("execution-segment-sequence", "", "the execution segment sequence") // TODO better description
+@@ -264,3 +266,32 @@ func parseTagNameValue(nv string) (string, string, error) {
+ 		return nv[:idx], nv[idx+1:], nil
+ 	}
+ }
++
++// isOnceRequested reports whether the --once flag was set. Commands that don't
++// register the flag (e.g. inspect) never request it.
++func isOnceRequested(flags *pflag.FlagSet) bool {
++	once, err := flags.GetBool("once")
++	return err == nil && once
++}
++
++// validateOnceCLIOptions returns an error if any execution shortcut option was passed
++// on the command line together with --once, since --once replaces them.
++func validateOnceCLIOptions(cliOpts lib.Options) error {
++	var conflicts []string
++	if cliOpts.VUs.Valid {
++		conflicts = append(conflicts, "--vus")
++	}
++	if cliOpts.Iterations.Valid {
++		conflicts = append(conflicts, "--iterations")
++	}
++	if cliOpts.Duration.Valid {
++		conflicts = append(conflicts, "--duration")
++	}
++	if cliOpts.Stages != nil {
++		conflicts = append(conflicts, "--stage")
++	}
++	if len(conflicts) == 0 {
++		return nil
++	}
++	return fmt.Errorf("--once cannot be combined with %s", strings.Join(conflicts, ", "))
++}
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..c17425d 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -29,6 +29,7 @@ import (
+ 	"go.k6.io/k6/v2/internal/loader"
+ 	"go.k6.io/k6/v2/js/modules"
+ 	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/executor"
+ 	"go.k6.io/k6/v2/lib/fsext"
+ 	"go.k6.io/k6/v2/metrics"
+ )
+@@ -543,6 +544,13 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		}
+ 	}
+ 
++	once := isOnceRequested(cmd.Flags())
++	if once {
++		if err := validateOnceCLIOptions(cliConfig.Options); err != nil {
++			return nil, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++
+ 	gs.Logger.Debug("Consolidating config layers...")
+ 	consolidatedConfig, err := getConsolidatedConfig(
+ 		gs, cliConfig, lt.initRunner.GetOptions(), lt.preInitState.FeatureFlags)
+@@ -550,6 +558,15 @@ func (lt *loadedTest) consolidateDeriveAndValidateConfig(
+ 		return nil, err
+ 	}
+ 
++	// The single-iteration rewrite is applied to the consolidated options rather than
++	// only to the derived ones, so that cloud and archive also get the rewritten scenario.
++	if once {
++		consolidatedConfig.Options, err = executor.ConfigureSingleIteration(consolidatedConfig.Options, gs.Logger)
++		if err != nil {
++			return nil, errext.WithExitCodeIfNone(err, exitcodes.InvalidConfig)
++		}
++	}
++
+ 	gs.Logger.Debug("Parsing thresholds and validating config...")
+ 	// Parse the thresholds, only if the --no-threshold flag is not set.
+ 	// If parsing the threshold expressions failed, consider it as an
+diff --git a/internal/cmd/tests/cmd_once_test.go b/internal/cmd/tests/cmd_once_test.go
+new file mode 100644
+index 0000000..07f7dc0
+--- /dev/null
++++ b/internal/cmd/tests/cmd_once_test.go
+@@ -0,0 +1,226 @@
++package tests
++
++import (
++	"path/filepath"
++	"testing"
++
++	"github.com/sirupsen/logrus"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/tidwall/gjson"
++
++	"go.k6.io/k6/v2/errext/exitcodes"
++	"go.k6.io/k6/v2/internal/cmd"
++	"go.k6.io/k6/v2/internal/lib/testutils"
++	"go.k6.io/k6/v2/lib/fsext"
++)
++
++const onceSingleScenarioScript = `
++export const options = {
++  scenarios: {
++    s1: {
++      executor: "constant-vus",
++      vus: 3,
++      duration: "10s",
++      exec: "named",
++      env: { FOO: "bar" },
++      tags: { t: "v" },
++    },
++  },
++};
++export function setup() { console.log("setup"); }
++export function named() { console.log("named " + __ENV.FOO); }
++export default function() { console.log("default"); }
++`
++
++const onceMultipleScenariosScript = `
++export const options = {
++  scenarios: {
++    a: { executor: "constant-vus", vus: 1, duration: "1s" },
++    b: { executor: "shared-iterations", vus: 1, iterations: 1 },
++  },
++};
++export default function() {}
++`
++
++const onceShortcutsInScriptScript = `
++export const options = { vus: 5, iterations: 10 };
++export default function() { console.log("default"); }
++`
++
++func TestRunOnceWithoutScenariosRunsDefaultOnce(t *testing.T) {
++	t.Parallel()
++
++	ts := getSingleFileTestState(t, `export default function() {};`,
++		[]string{"--once", "--log-output=stdout"}, exitcodes.ExitCode(0))
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	assert.Contains(t, ts.Stdout.String(), "1 complete and 0 interrupted iterations")
++}
++
++func TestRunOnceSingleScenarioKeepsExecEnvAndTags(t *testing.T) {
++	t.Parallel()
++
++	ts := getSingleFileTestState(t, onceSingleScenarioScript,
++		[]string{"--once", "--log-output=stdout"}, exitcodes.ExitCode(0))
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	stdout := ts.Stdout.String()
++	t.Log(stdout)
++	assert.Contains(t, stdout, "setup")
++	assert.Contains(t, stdout, "named bar")
++	assert.NotContains(t, stdout, "default")
++	assert.Contains(t, stdout, "1 complete and 0 interrupted iterations")
++}
++
++func TestRunOnceDiscardsScriptShortcuts(t *testing.T) {
++	t.Parallel()
++
++	ts := getSingleFileTestState(t, onceShortcutsInScriptScript,
++		[]string{"--once", "--log-output=stdout"}, exitcodes.ExitCode(0))
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	stdout := ts.Stdout.String()
++	t.Log(stdout)
++	assert.Contains(t, stdout, "1 complete and 0 interrupted iterations")
++	assert.NotContains(t, stdout, "10 complete")
++}
++
++func TestRunOnceMultipleScenariosError(t *testing.T) {
++	t.Parallel()
++
++	ts := getSingleFileTestState(t, onceMultipleScenariosScript,
++		[]string{"--once", "--log-output=stdout"}, exitcodes.InvalidConfig)
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	assert.True(t, testutils.LogContains(ts.LoggerHook.Drain(), logrus.ErrorLevel,
++		"--once can run a single scenario only, but 2 scenarios are defined"))
++}
++
++func TestRunOnceConflictsWithShortcutFlags(t *testing.T) {
++	t.Parallel()
++
++	testCases := []struct {
++		name    string
++		flags   []string
++		wantMsg string
++	}{
++		{
++			name:    "vus",
++			flags:   []string{"--vus", "2"},
++			wantMsg: "--once cannot be combined with --vus",
++		},
++		{
++			name:    "iterations",
++			flags:   []string{"--iterations", "10"},
++			wantMsg: "--once cannot be combined with --iterations",
++		},
++		{
++			name:    "duration",
++			flags:   []string{"--duration", "1s"},
++			wantMsg: "--once cannot be combined with --duration",
++		},
++		{
++			name:    "stage",
++			flags:   []string{"--stage", "1s:1"},
++			wantMsg: "--once cannot be combined with --stage",
++		},
++		{
++			name:    "several shortcuts",
++			flags:   []string{"--vus", "2", "--iterations", "3"},
++			wantMsg: "--once cannot be combined with --vus, --iterations",
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++
++			flags := append([]string{"--once", "--log-output=stdout"}, tc.flags...)
++			ts := getSingleFileTestState(t, onceSingleScenarioScript, flags, exitcodes.InvalidConfig)
++			cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++			assert.True(t, testutils.LogContains(ts.LoggerHook.Drain(), logrus.ErrorLevel, tc.wantMsg))
++		})
++	}
++}
++
++func TestArchiveOnceRewritesScenarios(t *testing.T) {
++	t.Parallel()
++
++	ts := NewGlobalTestState(t)
++	require.NoError(t, fsext.WriteFile(ts.FS, filepath.Join(ts.Cwd, "test.js"),
++		[]byte(onceSingleScenarioScript), 0o644))
++	archivePath := filepath.Join(ts.Cwd, "archive.tar")
++	ts.CmdArgs = []string{"k6", "archive", "--once", "-O", archivePath, "test.js"}
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	require.NoError(t, testutils.Untar(t, ts.FS, archivePath, "tmp/"))
++	raw, err := fsext.ReadFile(ts.FS, "tmp/metadata.json")
++	require.NoError(t, err)
++
++	assert.Equal(t, "shared-iterations", gjson.GetBytes(raw, "options.scenarios.s1.executor").String())
++	assert.Equal(t, int64(1), gjson.GetBytes(raw, "options.scenarios.s1.vus").Int())
++	assert.Equal(t, int64(1), gjson.GetBytes(raw, "options.scenarios.s1.iterations").Int())
++	assert.Equal(t, "named", gjson.GetBytes(raw, "options.scenarios.s1.exec").String())
++	assert.Equal(t, "bar", gjson.GetBytes(raw, "options.scenarios.s1.env.FOO").String())
++	assert.Equal(t, "v", gjson.GetBytes(raw, "options.scenarios.s1.tags.t").String())
++}
++
++func TestArchiveOnceMultipleScenariosError(t *testing.T) {
++	t.Parallel()
++
++	ts := NewGlobalTestState(t)
++	require.NoError(t, fsext.WriteFile(ts.FS, filepath.Join(ts.Cwd, "test.js"),
++		[]byte(onceMultipleScenariosScript), 0o644))
++	ts.CmdArgs = []string{"k6", "archive", "--once", "test.js"}
++	ts.ExpectedExitCode = int(exitcodes.InvalidConfig)
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	assert.True(t, testutils.LogContains(ts.LoggerHook.Drain(), logrus.ErrorLevel,
++		"--once can run a single scenario only"))
++}
++
++func TestCloudRunOnceConflictsWithShortcutFlags(t *testing.T) {
++	t.Parallel()
++
++	testCases := []struct {
++		name    string
++		cliArgs []string
++		wantMsg string
++	}{
++		{
++			name:    "cloud run with iterations",
++			cliArgs: []string{"--once", "--iterations", "3"},
++			wantMsg: "--once cannot be combined with --iterations",
++		},
++		{
++			name:    "cloud run --local-execution with vus",
++			cliArgs: []string{"--local-execution", "--once", "--vus", "2"},
++			wantMsg: "--once cannot be combined with --vus",
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++
++			ts := getSimpleCloudTestState(t, nil, setupK6CloudRunCmd, tc.cliArgs, nil)
++			ts.ExpectedExitCode = int(exitcodes.InvalidConfig)
++			cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++			assert.Contains(t, ts.Stderr.String(), tc.wantMsg)
++		})
++	}
++}
++
++func TestCloudRunOnceMultipleScenariosError(t *testing.T) {
++	t.Parallel()
++
++	ts := getSimpleCloudTestState(t, []byte(onceMultipleScenariosScript), setupK6CloudRunCmd,
++		[]string{"--once"}, nil)
++	ts.ExpectedExitCode = int(exitcodes.InvalidConfig)
++	cmd.ExecuteWithGlobalState(ts.GlobalState)
++
++	assert.Contains(t, ts.Stderr.String(), "--once can run a single scenario only")
++}
+diff --git a/lib/executor/execution_config_once_test.go b/lib/executor/execution_config_once_test.go
+new file mode 100644
+index 0000000..897a137
+--- /dev/null
++++ b/lib/executor/execution_config_once_test.go
+@@ -0,0 +1,119 @@
++package executor
++
++import (
++	"testing"
++
++	"github.com/sirupsen/logrus"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++func TestConfigureSingleIterationNoScenarios(t *testing.T) {
++	t.Parallel()
++
++	logger := logrus.New()
++	res, err := ConfigureSingleIteration(lib.Options{}, logger)
++	require.NoError(t, err)
++
++	require.Len(t, res.Scenarios, 1)
++	sc, ok := res.Scenarios[lib.DefaultScenarioName].(SharedIterationsConfig)
++	require.True(t, ok, "expected a shared-iterations scenario")
++	assert.Equal(t, lib.DefaultScenarioName, sc.Name)
++	assert.Equal(t, null.IntFrom(1), sc.VUs)
++	assert.Equal(t, null.IntFrom(1), sc.Iterations)
++	assert.False(t, sc.Exec.Valid)
++}
++
++func TestConfigureSingleIterationDiscardsShortcuts(t *testing.T) {
++	t.Parallel()
++
++	opts := lib.Options{
++		VUs:        null.IntFrom(10),
++		Iterations: null.IntFrom(20),
++		Duration:   types.NewNullDuration(0, true),
++		Stages:     []lib.Stage{{Duration: types.NewNullDuration(0, true), Target: null.IntFrom(5)}},
++	}
++	res, err := ConfigureSingleIteration(opts, logrus.New())
++	require.NoError(t, err)
++
++	assert.False(t, res.VUs.Valid)
++	assert.False(t, res.Iterations.Valid)
++	assert.False(t, res.Duration.Valid)
++	assert.Nil(t, res.Stages)
++
++	// The rewritten scenarios must survive the shortcut derivation untouched.
++	derived, err := DeriveScenariosFromShortcuts(res, logrus.New())
++	require.NoError(t, err)
++	require.Len(t, derived.Scenarios, 1)
++	sc := derived.Scenarios[lib.DefaultScenarioName].(SharedIterationsConfig)
++	assert.Equal(t, null.IntFrom(1), sc.VUs)
++	assert.Equal(t, null.IntFrom(1), sc.Iterations)
++}
++
++func TestConfigureSingleIterationKeepsScenarioSettings(t *testing.T) {
++	t.Parallel()
++
++	browserOpts := map[string]any{"type": "chromium"}
++	constant := NewConstantVUsConfig("my_scenario")
++	constant.VUs = null.IntFrom(5)
++	constant.Duration = types.NewNullDuration(0, true)
++	constant.Exec = null.StringFrom("namedFn")
++	constant.Env = map[string]string{"FOO": "bar"}
++	constant.Tags = map[string]string{"tag": "value"}
++	constant.StartTime = types.NewNullDuration(0, true)
++	constant.Options = &lib.ScenarioOptions{Browser: browserOpts}
++
++	opts := lib.Options{
++		Scenarios: lib.ScenarioConfigs{"my_scenario": constant},
++	}
++	res, err := ConfigureSingleIteration(opts, logrus.New())
++	require.NoError(t, err)
++
++	require.Len(t, res.Scenarios, 1)
++	sc, ok := res.Scenarios["my_scenario"].(SharedIterationsConfig)
++	require.True(t, ok, "expected the scenario to be replaced by a shared-iterations one")
++	assert.Equal(t, "my_scenario", sc.Name)
++	assert.Equal(t, "shared-iterations", sc.GetType())
++	assert.Equal(t, null.IntFrom(1), sc.VUs)
++	assert.Equal(t, null.IntFrom(1), sc.Iterations)
++	assert.Equal(t, null.StringFrom("namedFn"), sc.Exec)
++	assert.Equal(t, map[string]string{"FOO": "bar"}, sc.Env)
++	assert.Equal(t, map[string]string{"tag": "value"}, sc.Tags)
++	assert.Equal(t, browserOpts, sc.Options.Browser)
++	// Other scenario settings are discarded.
++	assert.False(t, sc.StartTime.Valid)
++	assert.False(t, sc.MaxDuration.Valid)
++}
++
++func TestConfigureSingleIterationScenarioWithoutExec(t *testing.T) {
++	t.Parallel()
++
++	perVU := NewPerVUIterationsConfig("ext")
++	opts := lib.Options{Scenarios: lib.ScenarioConfigs{"ext": perVU}}
++	res, err := ConfigureSingleIteration(opts, logrus.New())
++	require.NoError(t, err)
++
++	sc := res.Scenarios["ext"].(SharedIterationsConfig)
++	assert.False(t, sc.Exec.Valid)
++	assert.Nil(t, sc.Options)
++}
++
++func TestConfigureSingleIterationMultipleScenariosError(t *testing.T) {
++	t.Parallel()
++
++	opts := lib.Options{
++		Scenarios: lib.ScenarioConfigs{
++			"a": NewConstantVUsConfig("a"),
++			"b": NewSharedIterationsConfig("b"),
++		},
++	}
++	_, err := ConfigureSingleIteration(opts, logrus.New())
++	require.Error(t, err)
++	assert.ErrorContains(t, err, "--once can run a single scenario only")
++	assert.ErrorContains(t, err, "2 scenarios")
++	assert.IsType(t, ExecutionConflictError(""), err)
++}
+diff --git a/lib/executor/execution_config_shortcuts.go b/lib/executor/execution_config_shortcuts.go
+index 39d936c..441a511 100644
+--- a/lib/executor/execution_config_shortcuts.go
++++ b/lib/executor/execution_config_shortcuts.go
+@@ -1,9 +1,12 @@
+ package executor
+ 
+ import (
++	"fmt"
++
+ 	"github.com/sirupsen/logrus"
+ 	"gopkg.in/guregu/null.v3"
+ 
++	"go.k6.io/k6/v2/internal/lib/consts"
+ 	"go.k6.io/k6/v2/lib"
+ 	"go.k6.io/k6/v2/lib/types"
+ )
+@@ -131,3 +134,49 @@ func DeriveScenariosFromShortcuts(opts lib.Options, logger logrus.FieldLogger) (
+ 
+ 	return result, nil
+ }
++
++// ConfigureSingleIteration rewrites the execution options so that the test runs
++// with 1 VU and 1 iteration, as requested by the --once flag.
++//
++// The single scenario, if any, is replaced by a shared-iterations scenario with
++// the same name, exec function, env, tags and scenario options (e.g. browser
++// options), while all of its other settings are discarded. The top-level
++// vus, iterations, duration and stages shortcuts are cleared, so that
++// DeriveScenariosFromShortcuts keeps the scenarios returned here. Without any
++// scenario, the default function runs with 1 VU and 1 iteration.
++//
++// It returns an ExecutionConflictError if more than one scenario is defined.
++func ConfigureSingleIteration(opts lib.Options, logger logrus.FieldLogger) (lib.Options, error) {
++	if len(opts.Scenarios) > 1 {
++		return opts, ExecutionConflictError(fmt.Sprintf(
++			"--once can run a single scenario only, but %d scenarios are defined", len(opts.Scenarios),
++		))
++	}
++
++	if opts.VUs.Valid || opts.Iterations.Valid || opts.Duration.Valid || opts.Stages != nil {
++		logger.Warnf("--once discards the vus, iterations, duration and stages options set by the script or environment")
++	}
++
++	name := lib.DefaultScenarioName
++	ds := NewSharedIterationsConfig(name)
++	ds.VUs = null.IntFrom(1)
++	ds.Iterations = null.IntFrom(1)
++	for scName, sc := range opts.Scenarios {
++		name = scName
++		ds.Name = scName
++		// GetExec() falls back to the default function name, which is the same as an unset exec.
++		exec := sc.GetExec()
++		ds.Exec = null.NewString(exec, exec != consts.DefaultFn)
++		ds.Env = sc.GetEnv()
++		ds.Tags = sc.GetTags()
++		ds.Options = sc.GetScenarioOptions()
++	}
++
++	result := opts
++	result.VUs = null.Int{}
++	result.Iterations = null.Int{}
++	result.Duration = types.NullDuration{}
++	result.Stages = nil
++	result.Scenarios = lib.ScenarioConfigs{name: ds}
++	return result, nil
++}

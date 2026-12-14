@@ -1,0 +1,20 @@
+Shorty is built in the repo to the spec, with the 54 tests passing via `npm test`. I haven't committed anything.
+
+**Layout**
+- `server.mjs`: `createServer(options)`, routing, handlers, and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `lib/store.mjs`: every change (create, click, delete) is appended to `<data>/links.jsonl` and fdatasynced before the response. Startup replays the journal, so links, clicks, tokens and used codes all survive a restart. Codes are never reused, deleted ones included.
+- `lib/validate.mjs`: destination URL, alias and RFC 3339 expiry rules.
+- `lib/ratelimit.mjs`: per-IP sliding window (10 creations per 60 s), in memory.
+- `lib/pages.mjs`: HTML pages; all user input goes through one escape function.
+
+**Verification**
+- 54 `node:test` tests cover each rule in the spec: the 415/413/400/409 order, the 401/403/404 delete order, 405 with `Allow`, expiry boundaries, rate-limit `Retry-After`, restart continuity, a truncated last journal line, 200 concurrent clicks, and 15 simultaneous creations yielding exactly 10 successes.
+- A manual run of the real CLI with curl confirmed the redirect, the percent-encoded `Location`, click counting, a 413 on a real 9000-byte body, and a 403 on a wrong token.
+
+**Decisions you may want to check**
+- **HEAD** is not supported: it gets 405 with `Allow: GET`, since the spec lists only GET.
+- **Location** percent-encodes control characters as well as non-ASCII. A stored URL can contain a newline (`new URL` strips it), and that would otherwise make the header invalid and the redirect a 500.
+- **Length** of the destination URL is counted in characters (code points), not UTF-16 units.
+- **Delete tokens** are stored as SHA-256 hashes, not in plain text.
+- **Expiry** accepts `T`, `t` or a space between date and time, which RFC 3339 allows.
+- **Durability** costs one fdatasync per change, all writes are serialised on the event loop. That is fine at this scale, but it is the first thing to revisit under heavy write load.

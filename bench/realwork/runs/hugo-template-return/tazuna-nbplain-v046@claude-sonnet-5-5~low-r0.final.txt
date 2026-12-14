@@ -1,0 +1,23 @@
+`return` now works in any template, anywhere in it, and no longer has to be the last command. The tests I added and the existing partial-return tests pass. Five tests still fail, and I didn't confirm that any of the four module tests fail without my change.
+
+**How it works**
+- `return` is now a template function, `Namespace.Return` in `tpl/partials/partials.go`. It returns a sentinel `tpl.ReturnError{Value}`, defined in `tpl/template.go`, with the optional value from its argument.
+- The Go template exec fork needed no changes. The existing "error calling …" handling already carries the sentinel up through the wrapped error.
+- `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go` passes the sentinel through for partials and treats it as a normal early exit for every other template.
+- `doInclude` takes the value from the sentinel as the partial's result. A partial with no `return` still gives its rendered output.
+- I removed the template transformation that wrapped partial bodies, along with `contextWrapper`, `HasReturn` and `collectReturnNode`.
+- A small rewrite in the transform step turns `return add . 42` into `return (add . 42)`. I kept it because existing partials write `{{ return add . 42 }}` and the new function would otherwise break them.
+
+**Behaviour changes**
+- `.` and `$` are no longer rebound inside partials, because the context is passed through unwrapped.
+- A page template that calls `{{ return }}` stops rendering at that point and writes what it has so far.
+
+**Tests**
+- I added `TestReturnEarly` in `hugolib/template_test.go`. It covers an early return from inside `if`, a bare `return`, a return from inside `range`, and `return` in a page template.
+- I changed the expected error in `TestPartialReturnPanicIssue13600`. It relied on the old wrapper's odd handling of `return (…) | string`. The error is now the underlying `delimit` error, "can't iterate over".
+
+**Remaining failures**
+- `TestVimeoShortcode` fails on the base commit too, so it isn't caused by this change.
+- Four hugolib module tests fail: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…`. They look unrelated, but I didn't check them against the base commit.
+
+I ran `go test ./hugolib ./tpl/...` but not `./check.sh`.

@@ -1,0 +1,25 @@
+Quoted braces no longer affect Caddyfile block parsing. The issue's example now adapts to a static response with body `{`.
+
+**Cause:** the parser and the module-facing `Dispenser` compared token text against `{` and `}` without checking whether the token was quoted. So `"{"` opened a block that never closed. The `Dispenser` side made `NextArg()` roll back on a quoted `{`, so the argument was dropped.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: a small helper, `Token.isSyntax(s)`, which is true only for an unquoted token with text `s`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace comparison (`{`, `}`, `{}`) now goes through that helper. This covers address parsing, directive segments, block close/open, `blockTokens`, import-snippet nesting, `NextArg`, `NextBlock`, and `ArgErr`.
+
+Quoted `"{"`, `"}"`, `"{}"` and backtick-quoted `` `{` `` are now plain argument values. Unquoted braces behave as before.
+
+**Tests added:**
+- `TestQuotedBracesAreNotBlockSyntax` in `parse_test.go`: table-driven cases for quoted braces as arguments, inside nested blocks, and an unclosed real `{` that must still error.
+- `TestDispenser_QuotedBracesAreArguments` in `dispenser_test.go`: `NextArg`, block opening, and `NextBlock` with quoted braces.
+
+**Verification:**
+- The new tests fail without the fix and pass with it.
+- `go test -race -short ./caddyconfig/...` passes, and `go test -short ./modules/... ./caddyconfig/... ./cmd/...` passes.
+- `golangci-lint run` reports 0 issues on `caddyconfig/caddyfile`, and gofmt is clean.
+
+**Left alone:**
+- `{block}` and `{blocks.*}` placeholders inside quoted strings are still substituted, since that is placeholder syntax rather than block syntax.
+- A quoted `"import"` at the start of a line is still treated as an import directive.
+- A stray top-level `}` is accepted, which was already true before this change.
+
+I haven't committed anything. The changes are in the working tree for you to review.

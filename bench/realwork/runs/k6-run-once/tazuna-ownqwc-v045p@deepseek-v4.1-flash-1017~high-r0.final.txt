@@ -1,0 +1,16 @@
+Implemented `--once` for `k6 run`, `k6 archive`, `k6 cloud run`, and `k6 cloud run --local-execution`.
+
+What changed:
+- Added the `--once` CLI flag.
+- After config consolidation, `--once` now:
+  - Creates a 1 VU / 1 iteration `shared-iterations` scenario.
+  - Preserves scenario `exec`, `env`, `tags`, and scenario options such as browser settings.
+  - Discards shortcut fields (`vus`, `iterations`, `duration`, `stages`).
+  - Errors with `--once can run a single scenario only` for multiple scenarios.
+  - Errors with `--once cannot be combined with --<shortcut>` for conflicting shortcut flags.
+- Applied the transformation to the consolidated config so `archive`, cloud upload, and cloud local execution all receive the transformed scenarios.
+- Added consolidation tests covering default scripts, script-level shortcuts, preserved scenario fields, multiple scenarios, and conflicting flags.
+
+Verified with:
+- `go build ./internal/cmd/ ./internal/cmd/tests/`
+- `go test ./internal/cmd/ -run 'TestConfigConsolidation|TestDeriveAndValidateConfig|TestConfigApply' -count=1`

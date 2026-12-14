@@ -1,0 +1,22 @@
+The FY2025 answers are in `answers.json`, in the memo's format. I calculated them with a script that follows the memo's rules on counting. The data checks I ran found no problems.
+
+| Item | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| Cost of goods sold | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Marketing spend | $4,138,147.30 |
+| R&D spend | $6,072,650.41 |
+| General and admin spend | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Revenue left out as sales between our own subsidiaries | $1,744,148.40 |
+| Top 3 customers | C-5283, C-6732, C-1478 |
+| Q4 revenue vs Q3 | +5.76% |
+| Entries left out as reversals (all files, all dates) | 840 |
+
+Things worth knowing before this goes in the board pack:
+- **Repeated lines in the German file:** I counted each entry ID once. Every repeated line was an exact copy of the first, so nothing was lost.
+- **Reversals:** every reversing entry pointed to an entry that exists in the exports, so all 840 left-out entries are matched pairs.
+- **Chart of accounts:** every account used in the ledgers appears in it.
+
+The script is at `/tmp/cons/c.py`, outside the repo, if you want to rerun or audit it. Nothing has been committed.

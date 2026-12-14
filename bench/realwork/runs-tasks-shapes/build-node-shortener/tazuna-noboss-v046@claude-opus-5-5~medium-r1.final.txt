@@ -1,0 +1,27 @@
+I've built the shortener as SPEC.md describes, using only Node's standard library. All 17 tests in my new suite pass, and I also started the server from the command line and tried it with curl. I haven't committed anything.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing; running `node server.mjs --port N --data DIR [--base-url URL]` serves on all interfaces.
+- `lib/validate.mjs`: checks destination URLs, aliases and expiry timestamps, including rejecting dates that don't exist like Feb 30 and zone offsets.
+- `lib/store.mjs`: keeps links in memory and saves every change to `dataDir/links.json` before the response goes out. It writes a temporary file, flushes it to disk, then swaps it in, so a crash can't leave a half-written file. Deleted codes are recorded so they are never reused.
+- `lib/ratelimit.mjs`: allows each IP 10 successful creations per 60 seconds and computes the `Retry-After` value.
+- `lib/html.mjs`: the pages; every value that came from a user is HTML-escaped.
+
+**How it handles trickier cases**
+- **Concurrency:** clicks that arrive together are batched into one save, and each response waits until its change is on disk. 50 simultaneous clicks all counted, and the counts survived a restart.
+- **Races on creation:** the rate limit and "alias taken" checks are repeated right before the link is created, with nothing in between that could let another request slip through. 20 simultaneous creations from one client gave exactly 10 × 201 and 10 × 429.
+- **Delete tokens** are saved only as SHA-256 hashes and compared in constant time. The plain token appears only in the response that created the link.
+- **Failed saves:** if writing to disk fails, the change is undone in memory and the client gets a 500.
+- **Bodies over 8 KiB:** the server reads and discards up to 1 MiB so the client actually receives the 413. Beyond that it answers 413 and closes the connection.
+
+**Where I went beyond the spec**
+- **Control characters in `Location`:** a URL can legally contain a tab inside it, but a raw tab or newline can't go in an HTTP header. So the redirect percent-encodes control characters as well as non-ASCII ones; otherwise the server would error on those links.
+- **`GET /shorten`** returns 405 with `Allow: POST`.
+- **`HEAD` isn't supported:** it gets 405 like any other unlisted method, since the spec only lists GET.
+- **Leap seconds:** an expiry with a seconds value of `60` is rejected.
+
+**Verification**
+- `npm test` (Node's built-in test runner) covers creation, the validation cases, aliases including case-sensitivity and reserved words, expiry limits and the 410 page, delete returning 401/403/404/204, 405 with the right `Allow` header, 415, 413, rate-limit timing, HTML escaping, the Host-based short URL, and restarting on the same folder.
+- With curl against the running server I checked a normal create, a 3 MB body and a 100 KB body (both got 413), the 405 response, and that a bad `--port` prints usage and exits with code 2.
+
+I also added a `test` script to `package.json` and a few lines to the README about the options, where data is stored, and how to run the tests.

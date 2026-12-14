@@ -1,0 +1,25 @@
+Quoted `{` and `}` are now literal arguments in Caddyfile parsing, so the issue's config adapts to a `static_response` with body `{`. The fix is uncommitted in the working tree.
+
+**Cause:** The lexer already records whether a token was quoted (`wasQuoted`). The parser and dispenser ignored that and compared only the text against `"{"` and `"}"`, so a quoted brace opened or closed a block.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isOpenBrace()` and `isCloseBrace()` on `Token`. They match only unquoted braces.
+- `caddyconfig/caddyfile/dispenser.go` and `parse.go`: every block-delimiter check now uses those helpers. This covers `NextArg`, `NextBlock`, `ArgErr`, address parsing, `directives`, `directive`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, and the nesting count used for snippet imports.
+- `directive()`: the `wasQuoted == 0` guards became redundant inside the open-brace branch, so I removed them.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockDelimiters` (parse_test.go): the issue's config, quoted `}`, quoted braces before a real block, nested `route`, multiple site blocks, a snippet import, and two unterminated-block errors. The first run failed on the original logic as expected.
+- `TestDispenser_QuotedBracesAreArguments` (dispenser_test.go).
+- Adapt fixture `caddytest/integration/caddyfile_adapt/quoted_braces_respond.caddyfiletest`, generated from the real adapter output.
+
+**Results:**
+- `go test -race -short` passes for `./caddyconfig/...`.
+- `go build ./...`, `go vet`, and `gofmt` are clean.
+- `golangci-lint run` reports 0 issues on `caddyconfig/caddyfile`.
+- The full `go test -short ./...` passes except three unix-socket tests in `caddytest/integration` (`TestDialWithPlaceholderUnix`, `TestReverseProxyHealthCheckUnixSocket`, `TestReverseProxyHealthCheckUnixSocketWithoutPort`). They fail with `bind: invalid argument` because the sandbox's temp socket path is longer than macOS allows. I did not run them on an unmodified checkout, so that attribution rests on the error message.
+
+**Left alone:**
+- Quoted addresses ending in `{` still hit the "Site addresses cannot end with a curly brace" check. That is address validation, not block parsing.
+- `{block}` and `{blocks.*}` substitution in snippets still matches quoted tokens. The issue only covers open and close braces, so I did not change it. It is a candidate follow-up.
+
+I did not commit or open a PR. If you submit this upstream, `CONTRIBUTING.md` requires disclosing the AI assistance and the model used.

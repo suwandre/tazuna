@@ -1,0 +1,12 @@
+Every `import` block for a `for_each` resource is now honored, so your example plans as `2 to import, 0 to add`. The `internal/terraform` and `internal/refactoring` tests pass, including a new regression test. `internal/command` has a failing `TestInit_providerLockFileReadonly`, and it fails the same way with my change stashed.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`, not `terraform_data.t["a"]`). The second block for the same resource was treated as a duplicate and skipped. That is why the first-declared block won and nothing was reported.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and keeps every block declared in the same module.
+- A parent module's import block still takes precedence over a child module's block for the same resource.
+- I updated its one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** `TestContext2Plan_importForEachMultipleBlocks` in `context_plan_import_test.go` imports two instances of a `for_each` resource with two blocks and checks that both are planned as imports.
+
+I didn't test `count`, but it goes through the same code path.

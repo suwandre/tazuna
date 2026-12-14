@@ -1,0 +1,27 @@
+Done. `answers.json` is written in the README's format, computed exactly by the stated protocol.
+
+Key handling from `run_notes.md`:
+- Applied the barcode swap: **S03 → TTAGGCAT**, **S04 → TGACCAGT** (this matters — the low-quality reads follow TTAGGCAT, so S03 is the failing sample).
+- Excluded **S08** (GATCAGTC) from every answer, total, condition, and list.
+- Included both lanes for S05 (GCCAATGA L001 + L002).
+- All 76-base reads were processed: adapter cut (leftmost full adapter or longest 5–12-base suffix match), then trailing bases with Q<20, then filters in order.
+
+Results:
+
+| sample | reads_in | passing | % passing | mean len | GC% | dup% |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- `adapter_trimmed_reads`: **3899**
+- `discarded`: too_short **1862**, too_many_n **298**, low_quality **634**
+- `run_pct_passing`: **87.88** (20,256 / 23,050)
+- `top_kmer`: control **GTCCAT**, treated **CTTGAC**
+- `failing_samples`: **["S03"]** — 70.44% passing, driven by 634 low-quality reads
+
+The computation script is left in `qc.py` for reproducibility; I also cross-checked every figure with a second independent implementation and they matched.

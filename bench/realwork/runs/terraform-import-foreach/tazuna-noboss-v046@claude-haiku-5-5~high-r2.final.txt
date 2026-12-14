@@ -1,0 +1,19 @@
+Only the first import block per `for_each` resource was honored because `FindImportStatements` kept one entry per resource address. Every other block for that resource was discarded silently. The fix makes it keep all blocks, and the reproduction now plans both imports.
+
+**Root cause:** `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`test_object.a`, not `test_object.a["second"]`). A second block for the same resource hit the existing entry and was skipped. The skip existed only to let a parent module's block override a child module's block, and it also dropped same-module blocks. Duplicate detection in `internal/configs/module.go` works per exact instance address, so multiple blocks for one `for_each` resource were already legal.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a `[]ImportStatement` with every block. The parent-overrides-child rule is kept by tracking which module claimed each resource. Blocks from the same module are all kept.
+- `internal/terraform/context_plan.go`: updated the one caller to range over the slice.
+- Tests:
+  - New `TestFindImportStatements` with a fixture covering two `for_each` blocks in the root and a parent/child override.
+  - New `TestContext2Plan_importMultipleBlocksForSameResource`, which reproduces the report's shape.
+
+**Verification:**
+- The new plan test fails on the original code with "planned as a new resource" and passes with the fix.
+- `go test` passes for `./internal/refactoring/...`, `./internal/terraform/`, `./internal/configs/...`, and `./internal/command/ -run 'Import|Plan'`.
+- gofmt is clean.
+
+**Not changed:**
+- `node_resource_plan.go` still sets `importConfig` from `importTargets[0]`. That only affects `ProviderConfigRef` during config generation, and the existing code already assumes all import blocks for one resource share a provider.
+- A child module's block for an instance is still dropped when a parent's block targets the same resource (e.g. `to = module.child.x.y["a"]` in the parent and `to = x.y["b"]` in the child). This is the existing override rule, not the bug in the report, so I left it alone.

@@ -1,0 +1,25 @@
+I built the generator as the `sitegen/` package, using only the standard library. `python3 -m sitegen build example OUT` produces the spec's files and exits 0. The 76 unittest tests pass, and they also pass under `python3 -I`. Nothing is committed.
+
+**What's there**
+- `sitegen/markdown.py`: block parsing (fences, headings, lists, paragraphs), inline markup (code spans, links, strong/em), and the plain-text summary.
+- `sitegen/posts.py`: line splitting, front matter, per-post validation, and slug uniqueness.
+- `sitegen/templates.py`: loads the four templates, rejects unknown placeholder keys, and fills placeholders in one pass.
+- `sitegen/build.py`: `site.json`, pages, tag lists, the Atom feed, and the output write.
+- `sitegen/__main__.py`: the CLI. Each error prints as `error: PATH: MESSAGE` with exit 1.
+- `tests/`: Markdown, front matter, and end-to-end build and CLI tests. I also added a Tests section to the README and a `.gitignore` for `__pycache__`.
+
+Everything is rendered in memory before `OUT` is touched, so an invalid site leaves `OUT` exactly as it was.
+
+**Interpretation choices to check**
+- **One error line per invalid post**, reporting its first problem. I read "every invalid post gets its line" as one line per post. If you meant one line per problem, the post validator needs to collect all errors instead of the first.
+- **Slug collisions** name the first file (by name) that uses the slug. They are reported only for posts with no other error. Invalid posts still register their slugs.
+- **A missing `content/`** is an error, since the spec only marks `static/` as optional.
+- **`OUT` containing `SRC`** (including `OUT` equal to `SRC`) is refused with an error. The spec doesn't cover this, but "remove OUT first" could otherwise delete the source.
+- **Feed escaping** uses `&amp; &lt; &gt; &quot; &apos;`. HTML uses `html.escape`, which turns `'` into `&#x27;`.
+- **Whitespace**: Markdown blank lines are only empty or space-only, as the spec says. A tab-only line is therefore a paragraph line, which can leave a double space in a summary. Front-matter blank lines are any whitespace-only line.
+- **Emphasis**: I implemented the spec's order literally (strong pass, then em pass). That gives `***x***` → `<strong><em>x</strong></em>`, which is improperly nested HTML. A CommonMark-style result would differ, so say if you want that instead.
+
+**Verification**
+- Checked the example output by eye: the home page, a post page, a tag page, and the feed.
+- Checked the CLI error lines against a deliberately broken site (invalid date, missing front matter).
+- Unexpected failures in my own tests were all test bugs, not generator bugs. I fixed the tests.

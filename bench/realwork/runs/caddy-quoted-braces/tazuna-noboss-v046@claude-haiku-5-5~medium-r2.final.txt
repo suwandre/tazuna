@@ -1,0 +1,18 @@
+Quoted braces no longer affect block parsing. The Caddyfile from the issue now adapts to a static response with body `{`, and `respond "}"` works the same way.
+
+**Cause:** the parser and dispenser compared token text only, so a quoted `"{"` was treated as a block opener and `"}"` as a closer.
+
+**Fix:** I added `isOpenBrace()` and `isCloseBrace()` helpers on `Token` in `lexer.go`. They match only unquoted braces. I switched the brace checks in:
+- `parse.go`: `directive()`, `directives()`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, the server-address loop, the snippet nesting tracking in import substitution, and the anonymous-block check in import mapping.
+- `dispenser.go`: `NextArg`, `NextBlock`, and `ArgErr`. Without this, `respond "{"` would have dropped the argument.
+
+I left the `{block}` and `{blocks.*}` placeholder matching alone, since that is a separate feature.
+
+**Tests added:**
+- `TestParseQuotedBraces` in `parse_test.go` covers `"{"`, `"}"`, backtick-quoted braces, a nested block next to a quoted brace, and unclosed server blocks caused by quoted braces.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go` covers `NextArg`, `NextBlock`, and `ArgErr` with quoted braces.
+
+**Verification:**
+- `go test -race -short` passes for `./caddyconfig/...`.
+- `go vet` and `gofmt` are clean for the changed package.
+- I did not run `golangci-lint` or the full `go test -race -short ./...` suite.

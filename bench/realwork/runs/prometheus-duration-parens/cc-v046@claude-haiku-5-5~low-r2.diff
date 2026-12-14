@@ -1,0 +1,381 @@
+diff --git a/promql/durations_test.go b/promql/durations_test.go
+index 0f4f4df..4f91561 100644
+--- a/promql/durations_test.go
++++ b/promql/durations_test.go
+@@ -94,6 +94,37 @@ func TestDurationVisitor(t *testing.T) {
+ 	require.Equal(t, 1*time.Hour, countMatrix.Range) // 2h * 0.5
+ }
+ 
++// TestDurationVisitorParenthesizedLiterals checks that durations wrapped in
++// parentheses around a single literal still evaluate to the right value.
++func TestDurationVisitorParenthesizedLiterals(t *testing.T) {
++	p := parser.NewParser(parser.Options{ExperimentalDurationExpr: true})
++	for _, tc := range []struct {
++		input  string
++		offset time.Duration
++		rng    time.Duration
++	}{
++		{input: "foo offset (5)", offset: 5 * time.Second},
++		{input: "foo offset +(5)", offset: 5 * time.Second},
++		{input: "foo offset -(5)", offset: -5 * time.Second},
++		{input: "foo offset (5m)", offset: 5 * time.Minute},
++		{input: "foo[(5s)]", rng: 5 * time.Second},
++	} {
++		t.Run(tc.input, func(t *testing.T) {
++			expr, err := p.ParseExpr(tc.input)
++			require.NoError(t, err)
++			require.NoError(t, parser.Walk(&durationVisitor{}, expr, nil))
++			vs, ok := expr.(*parser.VectorSelector)
++			if !ok {
++				ms, ok := expr.(*parser.MatrixSelector)
++				require.True(t, ok)
++				require.Equal(t, tc.rng, ms.Range)
++				return
++			}
++			require.Equal(t, tc.offset, vs.OriginalOffset)
++		})
++	}
++}
++
+ func TestCalculateDuration(t *testing.T) {
+ 	tests := []struct {
+ 		name            string
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..ff34477 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -579,7 +579,7 @@ paren_expr      : LEFT_PAREN expr RIGHT_PAREN
+ 
+ positive_duration_expr : duration_expr
+                         {
+-                            if numLit, ok := $1.(*NumberLiteral); ok {
++                            if numLit := unwrapSingleLiteral($1.(Node)); numLit != nil {
+                                 if numLit.Val <= 0 {
+                                     yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+                                     $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+@@ -1298,7 +1298,7 @@ offset_duration_expr    : number_duration_literal
+                                 }
+                         | unary_op LEFT_PAREN duration_expr RIGHT_PAREN %prec MUL
+                                 {
+-                                $$ = yylex.(*parser).applyUnaryOpToDurationExpr($1, $3.(Node), true)
++                                $$ = yylex.(*parser).applyUnaryOpToDurationExpr($1, parenthesizeDurationExpr($3.(Node), $2.PositionRange().Start, $4.PositionRange().End))
+                                 }
+                         | duration_expr
+                         ;
+@@ -1317,7 +1317,7 @@ duration_expr   : number_duration_literal
+                         }
+                 | unary_op duration_expr %prec MUL
+                         {
+-                        $$ = yylex.(*parser).applyUnaryOpToDurationExpr($1, $2.(Node), false)
++                        $$ = yylex.(*parser).applyUnaryOpToDurationExpr($1, $2.(Node))
+                         }
+                 | duration_expr ADD duration_expr
+                         {
+@@ -1397,12 +1397,7 @@ duration_expr   : number_duration_literal
+ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                         {
+                             yylex.(*parser).experimentalDurationExpr($2.(Expr))
+-                            if durationExpr, ok := $2.(*DurationExpr); ok {
+-                                durationExpr.Wrapped = true
+-                                $$ = durationExpr
+-                                break
+-                            }
+-                            $$ = $2
++                            $$ = parenthesizeDurationExpr($2.(Node), $1.PositionRange().Start, $3.PositionRange().End)
+                         }
+                 ;
+ 
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..4a1bba4 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -616,56 +616,56 @@ var yyAct = [...]int16{
+ }
+ 
+ var yyPact = [...]int16{
+-	13, 297, 1211, 1211, 941, 1122, -1000, -1000, -1000, 293,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 585, -1000, 410, -1000, 1275, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, 273, 16, 285, 285, 290, 289, 286,
+-	-1000, -1000, 1033, -1000, 1033, 234, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, 479, -1000,
+-	-1000, 594, -1000, -1000, 388, 387, -1000, -1000, 79, -1000,
++	13, 297, 1211, 1211, 941, 1122, -32768, -32768, -32768, 293,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 585, -32768, 410, -32768, 1275, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, 273, 16, 285, 285, 290, 289, 286,
++	-32768, -32768, 1033, -32768, 1033, 234, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, 479, -32768,
++	-32768, 594, -32768, -32768, 388, 387, -32768, -32768, 79, -32768,
+ 	-44, -44, -44, -44, -44, -44, -44, -44, -44, -44,
+-	-44, -44, -44, -44, -44, -44, -44, -44, 778, -1000,
+-	-1000, 31, 686, 170, 170, 170, 170, 170, 170, 285,
+-	-47, -1000, 248, 248, 665, -1000, -1000, -1000, 849, -1000,
+-	757, -1000, 665, 10, 570, 29, -9, -1000, 348, -1000,
+-	-1000, 378, 295, -1000, -1000, 459, -1000, 185, -1000, 141,
+-	183, 1033, -1000, -38, -49, -6, -1000, 1033, 1033, 1033,
++	-44, -44, -44, -44, -44, -44, -44, -44, 778, -32768,
++	-32768, 31, 686, 170, 170, 170, 170, 170, 170, 285,
++	-47, -32768, 248, 248, 665, -32768, -32768, -32768, 849, -32768,
++	757, -32768, 665, 10, 570, 29, -9, -32768, 348, -32768,
++	-32768, 378, 295, -32768, -32768, 459, -32768, 185, -32768, 141,
++	183, 1033, -32768, -38, -49, -6, -32768, 1033, 1033, 1033,
+ 	1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033,
+-	1033, 1033, 1033, 1033, -1000, -1000, -1000, 307, 264, 263,
+-	262, 273, -1000, -1000, 170, -1000, 261, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 232, 232, 323, -1000, 273, -1000,
++	1033, 1033, 1033, 1033, -32768, -32768, -32768, 307, 264, 263,
++	262, 273, -32768, -32768, 170, -32768, 261, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 232, 232, 323, -32768, 273, -32768,
+ 	170, 240, 239, 237, 149, 149, -9, -9, -9, -9,
+-	-1000, -1000, -1000, 573, -1000, -1000, 99, -1000, 1275, -1000,
+-	-1000, 452, -1000, -1000, -1000, 391, -1000, 129, -1000, -1000,
+-	-1000, -1000, -1000, 107, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, 70, 277, 212, -1000, -1000, -1000, 940, 25, 199,
++	-32768, -32768, -32768, 573, -32768, -32768, 99, -32768, 1275, -32768,
++	-32768, 452, -32768, -32768, -32768, 391, -32768, 129, -32768, -32768,
++	-32768, -32768, -32768, 107, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, 70, 277, 212, -32768, -32768, -32768, 940, 25, 199,
+ 	199, 199, 248, 248, 248, 248, 29, 29, 176, 176,
+ 	176, 176, 176, 1348, 1298, 176, 176, 1348, 29, 29,
+-	176, 29, 25, -1000, 233, 211, 200, 170, -9, 162,
+-	154, 170, 570, 140, -1000, -1000, -1000, 354, -1000, 120,
+-	119, 170, 417, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, 1033, 170, -1000,
+-	-1000, -1000, -1000, -1000, -1000, 144, 144, 58, 144, 177,
+-	177, 195, 184, -1000, -1000, 383, 382, 381, 371, 359,
+-	358, 356, 355, 340, 336, 332, -1000, 326, -69, -66,
+-	-1000, -1000, -1000, -1000, -1000, 108, 94, 170, 562, -1000,
+-	-1000, 535, -1000, 192, -1000, -1000, -1000, -1000, 452, -1000,
+-	483, -1000, 1275, 428, -1000, -1000, -1000, 144, -1000, 48,
+-	28, 1032, -1000, -1000, -1000, 22, 69, 69, 69, 232,
++	176, 29, 25, -32768, 233, 211, 200, 170, -9, 162,
++	154, 170, 570, 140, -32768, -32768, -32768, 354, -32768, 120,
++	119, 170, 417, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, 1033, 170, -32768,
++	-32768, -32768, -32768, -32768, -32768, 144, 144, 58, 144, 177,
++	177, 195, 184, -32768, -32768, 383, 382, 381, 371, 359,
++	358, 356, 355, 340, 336, 332, -32768, 326, -69, -66,
++	-32768, -32768, -32768, -32768, -32768, 108, 94, 170, 562, -32768,
++	-32768, 535, -32768, 192, -32768, -32768, -32768, -32768, 452, -32768,
++	483, -32768, 1275, 428, -32768, -32768, -32768, 144, -32768, 48,
++	28, 1032, -32768, -32768, -32768, 22, 69, 69, 69, 232,
+ 	186, 186, 22, 186, 22, -76, 89, 230, 199, 199,
+-	-1000, -1000, 342, -1000, 170, -1000, -1000, -1000, -1000, -1000,
+-	-1000, 144, 144, -1000, -1000, -1000, 144, -1000, -1000, -1000,
+-	-1000, -1000, -1000, 69, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 83, -1000, -1000, 170, 299, -1000,
+-	-1000, -1000, 80, -1000, -1000, 203, -1000, 187, -1000, -1000,
+-	-1000, -1000, -1000,
++	-32768, -32768, 342, -32768, 170, -32768, -32768, -32768, -32768, -32768,
++	-32768, 144, 144, -32768, -32768, -32768, 144, -32768, -32768, -32768,
++	-32768, -32768, -32768, 69, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 83, -32768, -32768, 170, 299, -32768,
++	-32768, -32768, 80, -32768, -32768, 203, -32768, 187, -32768, -32768,
++	-32768, -32768, -32768,
+ }
+ 
+ var yyPgo = [...]int16{
+@@ -747,7 +747,7 @@ var yyR2 = [...]int8{
+ }
+ 
+ var yyChk = [...]int16{
+-	-1000, -62, 109, 110, 111, 112, 2, 10, -14, -7,
++	-32768, -62, 109, 110, 111, 112, 2, 10, -14, -7,
+ 	-13, 64, 65, 81, 66, 67, 84, 85, 86, 68,
+ 	12, 49, 50, 53, 69, 18, 70, 88, 71, 72,
+ 	73, 74, 75, 92, 95, 96, 76, 77, 97, 98,
+@@ -912,7 +912,7 @@ func yyNewParser() yyParser {
+ 	return &yyParserImpl{}
+ }
+ 
+-const yyFlag = -1000
++const yyFlag = -32768
+ 
+ func yyTokname(c int) string {
+ 	if c >= 1 && c-1 < len(yyToknames) {
+@@ -1648,7 +1648,7 @@ yydefault:
+ 	case 85:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[1].node.(*NumberLiteral); ok {
++			if numLit := unwrapSingleLiteral(yyDollar[1].node.(Node)); numLit != nil {
+ 				if numLit.Val <= 0 {
+ 					yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+ 					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+@@ -2438,7 +2438,7 @@ yydefault:
+ 	case 293:
+ 		yyDollar = yyS[yypt-4 : yypt+1]
+ 		{
+-			yyVAL.node = yylex.(*parser).applyUnaryOpToDurationExpr(yyDollar[1].item, yyDollar[3].node.(Node), true)
++			yyVAL.node = yylex.(*parser).applyUnaryOpToDurationExpr(yyDollar[1].item, parenthesizeDurationExpr(yyDollar[3].node.(Node), yyDollar[2].item.PositionRange().Start, yyDollar[4].item.PositionRange().End))
+ 		}
+ 	case 297:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+@@ -2454,7 +2454,7 @@ yydefault:
+ 	case 298:
+ 		yyDollar = yyS[yypt-2 : yypt+1]
+ 		{
+-			yyVAL.node = yylex.(*parser).applyUnaryOpToDurationExpr(yyDollar[1].item, yyDollar[2].node.(Node), false)
++			yyVAL.node = yylex.(*parser).applyUnaryOpToDurationExpr(yyDollar[1].item, yyDollar[2].node.(Node))
+ 		}
+ 	case 299:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+@@ -2541,12 +2541,7 @@ yydefault:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
+ 			yylex.(*parser).experimentalDurationExpr(yyDollar[2].node.(Expr))
+-			if durationExpr, ok := yyDollar[2].node.(*DurationExpr); ok {
+-				durationExpr.Wrapped = true
+-				yyVAL.node = durationExpr
+-				break
+-			}
+-			yyVAL.node = yyDollar[2].node
++			yyVAL.node = parenthesizeDurationExpr(yyDollar[2].node.(Node), yyDollar[1].item.PositionRange().Start, yyDollar[3].item.PositionRange().End)
+ 		}
+ 	}
+ 	goto yystack /* stack new state and value */
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..f4e6345 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,15 +1214,44 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
+-// applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+-// node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+-// (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
+-func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) Node {
++// parenthesizeDurationExpr marks a parenthesised duration expression. A
++// *DurationExpr is flagged as Wrapped. A *NumberLiteral has no such flag, so it
++// is wrapped in a unary ADD *DurationExpr, which prints its parentheses and
++// evaluates to the literal's value.
++func parenthesizeDurationExpr(expr Node, start, end posrange.Pos) Node {
++	switch e := expr.(type) {
++	case *DurationExpr:
++		e.Wrapped = true
++		return e
++	case *NumberLiteral:
++		return &DurationExpr{Op: ADD, RHS: e, Wrapped: true, StartPos: start, EndPos: end}
++	default:
++		return expr
++	}
++}
++
++// unwrapSingleLiteral returns the *NumberLiteral that expr represents, looking
++// through the parentheses added by parenthesizeDurationExpr, or nil if expr is
++// not a single literal.
++func unwrapSingleLiteral(expr Node) *NumberLiteral {
+ 	switch e := expr.(type) {
++	case *NumberLiteral:
++		return e
+ 	case *DurationExpr:
+-		if wrapped {
+-			e.Wrapped = true
++		if e.Op == ADD && e.LHS == nil {
++			if nl, ok := e.RHS.(*NumberLiteral); ok {
++				return nl
++			}
+ 		}
++	}
++	return nil
++}
++
++// applyUnaryOpToDurationExpr applies a unary operator to a duration expression
++// node, which may be a *DurationExpr or a *NumberLiteral.
++func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node) Node {
++	switch e := expr.(type) {
++	case *DurationExpr:
+ 		if op.Typ == SUB {
+ 			return &DurationExpr{
+ 				Op:       SUB,
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..4a1a51d 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,14 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				Wrapped:  true,
++				StartPos: 12,
++				EndPos:   15,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1733,18 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op: SUB,
++				RHS: &DurationExpr{
++					Op:       ADD,
++					RHS:      &NumberLiteral{Val: 5, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++					Wrapped:  true,
++					StartPos: 12,
++					EndPos:   15,
++				},
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..d72ce08 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -273,6 +273,28 @@ func TestExprString(t *testing.T) {
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",
+ 		},
++		{
++			in: "foo offset (5)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo offset -(5)",
++		},
++		{
++			in: "foo offset (5m)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
++		{
++			in: "foo[5m:(1)]",
++		},
++		{
++			in: "(5) + 1",
++		},
+ 		{
+ 			in:  "foo offset +min_of(10s, 20s)",
+ 			out: "foo offset min_of(10s, 20s)",

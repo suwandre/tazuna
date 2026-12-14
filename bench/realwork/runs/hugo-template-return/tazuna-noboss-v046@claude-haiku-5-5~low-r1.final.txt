@@ -1,0 +1,22 @@
+I looked into this but did not change any code. The change is feasible, but it touches the template fork and the partial contract, so I'd like your go-ahead before I start.
+
+**What exists today**
+
+- `return` is registered as a no-op function in `tpl/partials/init.go:49`, so it parses as an identifier.
+- `tpl/tplimpl/templatetransform.go` finds the `return` command (around line 579), removes it, and wraps the partial body in a `range` over a slice that calls `$_hugo_dot.Set(...)` to pass the value back (`partialReturnWrapperTempl`, around line 106).
+- That wrapper is also why `return` only works in partials and must be last. `ParseInfo.HasReturn` and the `with`-partial decorator handling (`handleWith`, `pushPartialDecorator`, etc.) depend on it.
+
+**Proposed design for the sentinel approach**
+
+1. Add a `Return(args ...any)` template func that returns a sentinel error type carrying the optional value.
+2. In the fork (`tpl/internal/go_templates/texttemplate/exec.go`), make `errRecover` recognise that sentinel (via `errors.As`) and have `execute` return the value instead of an error. Templates and partials then stop at that point.
+3. Make the partial call path (`tpl/partials`) read the value from that result rather than from the `Set` wrapper.
+4. Delete the transformation machinery: the return-node extraction, the wrapper, `HasReturn`, and the `with`-partial decorator special cases.
+
+**Why I haven't started**
+
+- Step 2 is a small change to the fork, which you said must stay easy to maintain. I think it is, but that is a judgement you should make.
+- Step 3 changes how partial results flow. That affects `partial`, `partialCached`, and the `with` decorator behaviour, and it may change how `return` nested inside `range` and `with` behaves.
+- Step 4 is a large deletion that needs thorough integration tests. Under AGENTS.md those should be `hugolib.Test`-style tests, covering early return in plain templates, partials, nested blocks, and the old error cases.
+
+Shall I go ahead with a prototype on a branch that keeps the current `return` working and adds the sentinel path alongside it? If the fork change looks too intrusive once I see the diff, I'll stop and report back. Either way I'll run `./check.sh` on the touched packages.

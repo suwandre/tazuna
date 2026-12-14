@@ -1,0 +1,11 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+Changes:
+- Added `TargetPathDescriptor.PathLink`, a slug-aware link path used by `CreateTargetPaths`.
+- Computed link paths from section ancestors so slugs propagate to descendant sections and regular pages.
+- Preserved canonical `.Path` values while changing only URLs.
+- Added an integration test covering nested multilingual sections, taxonomy, and term slugs.
+
+Verified with:
+- `go test ./hugolib -run TestSectionSlug -count=1`
+- `go test ./resources/page -count=1`

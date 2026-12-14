@@ -1,0 +1,23 @@
+I've fixed the bug: every import block in a module is now honoured, including several that target different instances of the same `for_each` or `count` resource. `go vet` is clean and the `refactoring`, `configs` and `terraform` packages pass. Before the fix, the new plan test failed the same way as your report.
+
+**Cause.** `refactoring.FindImportStatements` in `internal/refactoring/import_statement.go` came in with the import-blocks-in-modules support (#38352). It stored import blocks in a map keyed by resource address, such as `terraform_data.t`, not instance address, such as `terraform_data.t["b"]`. The first block for a resource took the slot and later blocks were skipped without a diagnostic. That's why the block declared first won, not the lowest key, and why single-instance resources were unaffected. `count` was affected too, which the new test confirms.
+
+The skip was meant for one case: an import block in a parent module overriding a child module's block for the same resource. Its comment assumed two blocks in the same module could never target the same resource. That's only true for the same *instance*, which config loading already rejects.
+
+**Fix.**
+- `FindImportStatements` now returns a slice of every import block, parent modules first and then in declaration order.
+- It drops a child module's block only when a parent module has already claimed that resource. Blocks in the same module no longer override each other.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, now loops over the slice. The order is also now deterministic; before, it came from iterating a Go map.
+- I swapped `append(cfg.Path, ...)` for `slices.Concat` so the new address can't share memory with the module's path.
+
+**Tests added.**
+- `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`: separate import blocks on a three-instance `for_each` resource, a `count` resource, and a `for_each` resource inside a child module. Every instance must plan as an import with the right ID and nothing as a create. Without the fix it fails with exactly the reported symptom: `each["b"]`, `each["c"]`, `count[1]` and `module.child...each["b"]` all show `planned action Create`.
+- `TestFindImportStatements` in `internal/refactoring/import_statement_test.go`, with a fixture in `testdata/import-statements/`: same-module blocks are all kept for both `for_each` and `count`, a parent block still overrides its child's blocks for that resource, and a child resource the parent doesn't target keeps all its blocks.
+
+**Test runs.**
+- `go test ./internal/refactoring/ ./internal/configs/ ./internal/terraform/` passes. The output said "(cached)": a run on the same code that I later killed had already finished these packages.
+- For `internal/command` I only ran the import-related tests (`-run 'Import|import'`), which pass. A full `internal/command/...` run hit the 10-minute limit and was stopped, so the rest of that package wasn't run.
+
+**Remaining gap.** A parent module still overrides a child module's import blocks for a whole resource, not per instance. So a root block for `module.child.x.y["a"]` still causes the child's own block for `y["b"]` to be dropped without a warning. That rule predates this fix and an existing test relies on it (`TestContextApply_import_duplication`). Making the override per-instance is harder because of module `for_each` and `count`, so I left it out of this fix. A diagnostic or a per-instance override would be a reasonable follow-up.
+
+I haven't committed anything.

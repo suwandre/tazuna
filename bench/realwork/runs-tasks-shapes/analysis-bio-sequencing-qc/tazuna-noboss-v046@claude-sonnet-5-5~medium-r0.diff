@@ -1,0 +1,133 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..b6b6378
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,70 @@
++{
++  "reads_in": {
++    "S01": 3600,
++    "S02": 3200,
++    "S03": 3400,
++    "S04": 3000,
++    "S05": 2550,
++    "S06": 3800,
++    "S07": 3500
++  },
++  "reads_passing": {
++    "S01": 3320,
++    "S02": 2902,
++    "S03": 2395,
++    "S04": 2749,
++    "S05": 2358,
++    "S06": 3494,
++    "S07": 3038
++  },
++  "pct_passing": {
++    "S01": 92.22,
++    "S02": 90.69,
++    "S03": 70.44,
++    "S04": 91.63,
++    "S05": 92.47,
++    "S06": 91.95,
++    "S07": 86.8
++  },
++  "mean_length": {
++    "S01": 72.35,
++    "S02": 72.07,
++    "S03": 69.08,
++    "S04": 71.85,
++    "S05": 72.22,
++    "S06": 71.93,
++    "S07": 71.65
++  },
++  "gc_pct": {
++    "S01": 49.12,
++    "S02": 44.33,
++    "S03": 49.36,
++    "S04": 50.98,
++    "S05": 43.8,
++    "S06": 48.02,
++    "S07": 46.07
++  },
++  "duplicate_pct": {
++    "S01": 6.6,
++    "S02": 5.69,
++    "S03": 1.75,
++    "S04": 6.07,
++    "S05": 5.3,
++    "S06": 4.98,
++    "S07": 5.73
++  },
++  "adapter_trimmed_reads": 3899,
++  "discarded": {
++    "too_short": 1862,
++    "too_many_n": 298,
++    "low_quality": 634
++  },
++  "run_pct_passing": 87.88,
++  "top_kmer": {
++    "control": "GTCCAT",
++    "treated": "CTTGAC"
++  },
++  "failing_samples": [
++    "S03"
++  ]
++}
+\ No newline at end of file
+diff --git a/qc_scripts/qc.py b/qc_scripts/qc.py
+new file mode 100644
+index 0000000..6a494e5
+--- /dev/null
++++ b/qc_scripts/qc.py
+@@ -0,0 +1,50 @@
++import gzip,glob,json,sys,os
++from collections import Counter
++D=sys.argv[1]
++AD="AGATCGGAAGAGC"
++bc={"S01":"ACAGTGCA","S02":"CGATGTAC","S03":"TTAGGCAT","S04":"TGACCAGT","S05":"GCCAATGA","S06":"CAGTTCTG","S07":"ACTTGAGC"}
++cond={s:("control" if s<="S04" else "treated") for s in bc}
++R={k:{} for k in "reads_in reads_passing pct_passing mean_length gc_pct duplicate_pct".split()}
++disc=Counter();trim=0;kc={"control":Counter(),"treated":Counter()};tin=tp=0;fail=[]
++for s,b in bc.items():
++    recs=[]
++    for f in sorted(glob.glob(f"{D}/{b}_L*.fastq*")):
++        op=gzip.open if f.endswith(".gz") else open
++        with op(f,"rt") as h: L=h.read().split("\n")
++        if L and L[-1]=="":L.pop()
++        assert len(L)%4==0
++        for i in range(0,len(L),4):
++            assert L[i][0]=="@" and L[i+2][0]=="+"
++            recs.append((L[i+1],L[i+3]))
++    n=len(recs);seqs=[]
++    for q,ql in recs:
++        assert len(q)==len(ql)
++        o=len(q);i=q.find(AD)
++        if i>=0:q,ql=q[:i],ql[:i]
++        else:
++            for k in range(12,4,-1):
++                if q.endswith(AD[:k]):q,ql=q[:-k],ql[:-k];break
++        if len(q)<o:trim+=1
++        while q and ord(ql[-1])-33<20:q,ql=q[:-1],ql[:-1]
++        if len(q)<30:disc["too_short"]+=1;continue
++        if q.count("N")*20>len(q):disc["too_many_n"]+=1;continue
++        if sum(ord(c)-33 for c in ql)/len(q)<25:disc["low_quality"]+=1;continue
++        seqs.append(q)
++    p=len(seqs);tin+=n;tp+=p
++    R["reads_in"][s]=n;R["reads_passing"][s]=p;R["pct_passing"][s]=round(p/n*100,2)
++    R["mean_length"][s]=round(sum(map(len,seqs))/p,2)
++    c=Counter("".join(seqs));g=c["G"]+c["C"]
++    R["gc_pct"][s]=round(g/(g+c["A"]+c["T"])*100,2)
++    R["duplicate_pct"][s]=round((p-len(set(seqs)))/p*100,2)
++    for q in seqs:
++        for i in range(len(q)-5):
++            w=q[i:i+6]
++            if "N" not in w:kc[cond[s]][w]+=1
++    if p/n<0.85 or p<2000:fail.append(s)
++R["adapter_trimmed_reads"]=trim
++R["discarded"]={k:disc[k] for k in("too_short","too_many_n","low_quality")}
++R["run_pct_passing"]=round(tp/tin*100,2)
++R["top_kmer"]={c:sorted(v.items(),key=lambda x:(-x[1],x[0]))[0][0] for c,v in kc.items()}
++R["failing_samples"]=sorted(fail)
++json.dump(R,open("answers.json","w"),indent=2)
++print(json.dumps(R,indent=1))

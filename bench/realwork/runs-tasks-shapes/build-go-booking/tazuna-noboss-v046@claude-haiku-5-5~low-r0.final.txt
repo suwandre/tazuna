@@ -1,0 +1,19 @@
+The booking service is built per SPEC.md. `go vet` is clean and `go test -race ./...` passes.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)` and all seven endpoints, using the Go 1.22+ `ServeMux`. Unknown paths give 404 and wrong methods give 405. Every JSON response sets `Content-Type: application/json`, and errors use `{"error": ...}`.
+- Booking checks run in the spec's order: room 404, body 400, capacity 422, overlap 409. Overlap uses half-open intervals.
+- Availability is the 08:00–18:00 UTC window minus bookings, as merged free intervals. Lists are sorted by start, with an empty list returned as `[]`.
+- `booking/store.go`: state lives in `dataDir/state.json`. Each change is written to a temp file, fsynced, then renamed over the old file. If the save fails, the change is not applied and the client gets a 500. Id counters are saved too, so ids are never reused.
+- Concurrency: one `sync.RWMutex` guards the state. Booking checks and inserts happen under the write lock, so concurrent requests cannot double-book. A test fires 50 concurrent bookings for the same slot and expects exactly one 201.
+- `cmd/rooms/main.go` serves on `:8080` with `./data`. I also added `.gitignore` for `/data/` and a short README section.
+- `booking/handler_test.go` covers the spec rules, persistence across restarts, id continuity, and the concurrency case.
+
+**Choices the spec left open**
+- Booking `title` is stored as sent, only checked for non-blank after trimming. Room `name` is stored trimmed, as the spec says.
+- A non-numeric or zero id in a path (e.g. `/rooms/abc`) returns 404.
+- A missing or empty `?date=` on the bookings list is a 400, not "no filter".
+- Unknown JSON fields are ignored. A body with trailing data after the JSON value is a 400.
+- Bodies are capped at 1 MiB.
+
+I did not commit anything; the changes are in the working tree.

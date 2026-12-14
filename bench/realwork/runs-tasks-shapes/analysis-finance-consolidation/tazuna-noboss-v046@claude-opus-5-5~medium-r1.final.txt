@@ -1,0 +1,21 @@
+I've written the answers to `answers.json`. All nine numbers come from applying the memo's rules as written.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue left out | $1,744,148.40 |
+| Top three customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Entries left out as reversals | 840 |
+
+How the data was handled:
+- **Repeated lines:** the German export has 72 entry ids that appear more than once. Each repeat was identical to the first line, so every id was counted once. That leaves 7,740 entries per subsidiary.
+- **Reversals:** there are 420 reversing entries across the three files. Each one points to an entry that exists, so 840 entries were left out in total. Each matches its original on subsidiary, account, counterparty and amount size, and comes after it.
+- **Reversal signs:** reversing entries are recorded with the same sign as the entry they cancel, not the opposite. Since the rule leaves out both entries, this makes no difference to the figures.
+- **Rounding:** calculations used exact decimals, converted at each entry's own month's average rate. Only the final numbers were rounded, using normal half-up rounding.
+
+The answers were produced by a single script (`/tmp/cons/run.py`), which is outside this folder. Nothing in the repository changed except the new `answers.json`, and nothing was committed.

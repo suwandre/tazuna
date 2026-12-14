@@ -1,0 +1,7 @@
+Created `answers.json` in the memo's format, plus `compute.py` to reproduce the result.
+
+Key rules applied: local-time day/year boundaries using each station's UTC offset, ST03's pre-`2025-04-15T09:00Z` temperatures converted from °F, JSONL precipitation converted from tenths of mm, and duplicate timestamps dropped keeping the first row in file order (including ST05's out-of-order backfill). Total duplicates dropped: **235**.
+
+Notable results: longest heatwave **ST04, 2025-08-14, 15 days**; coldest night **ST03, 2025-01-20, -21.83 °C**; wettest day **ST04, 2025-10-06, 83.5 mm**.
+
+Verified with an independent recomputation that asserted every field in `answers.json` against the source data; the JSON also parses successfully.

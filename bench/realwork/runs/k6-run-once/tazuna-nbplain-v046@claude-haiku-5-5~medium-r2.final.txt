@@ -1,0 +1,27 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run`. It runs the script with 1 VU and 1 iteration and keeps the scenario's exec, env, tags, and browser options. The changes are uncommitted in the working tree, on `master`.
+
+**Behavior** (verified with a built binary):
+- **No scenarios** (script exports `default`): runs `default()` once.
+- **Single scenario**: the executor becomes `shared-iterations` with 1/1, and `setup`/`teardown` still run. An end-to-end run with `constant-vus`, `exec`, `env`, and `tags` logged the expected output.
+- **Multiple scenarios**: exits with `InvalidConfig` and says `--once can run a single scenario only`.
+- **`--once` with `--iterations`**: exits with `InvalidConfig` and says `--once cannot be combined with --iterations`.
+
+**Changes:**
+- `lib/executor/once.go`: `ApplyOnceMode` clears `vus`, `iterations`, `duration`, and `stages`, then rewrites the scenarios.
+- `internal/cmd/config.go`, `test_load.go`: the flag helpers and the call site. The transform runs on the consolidated config, so archives and cloud uploads carry it too.
+- `run.go`, `archive.go`, `cloud.go`: register the flag.
+- Tests: `lib/executor/once_test.go` (unit) and `internal/cmd/once_test.go` (archive contents and error exit codes).
+
+**Choices I made beyond the proposal:**
+- The conflict check covers `--vus`, `--duration`, and `--stage` as well as `--iterations`. Conflicts are checked only on CLI flags; `vus`/`iterations` set in the script or via env are silently discarded.
+- The start time and graceful stop are reset, so the single iteration starts immediately.
+- `--once` is not added to `k6 cloud upload`.
+- With no scenarios, the transform creates a `shared-iterations` scenario named `default` rather than leaving it to the existing per-VU fallback. The result is the same.
+
+**Verification:**
+- `go test -race` passes for `lib/executor` and `internal/cmd` (new tests included).
+- `gofmt -s` and `golangci-lint` report nothing.
+- `TestStdLogOutputIsSet` fails in `internal/cmd`, but it also fails on the untouched baseline (it depends on network access to example.com), so it's unrelated.
+- I did not run the full `go test ./...` or the `internal/cmd/tests` integration suite.
+
+CLAUDE.md asks for a feature branch and I haven't created one or committed. Tell me the branch name you want and I'll commit with the requested co-author line.

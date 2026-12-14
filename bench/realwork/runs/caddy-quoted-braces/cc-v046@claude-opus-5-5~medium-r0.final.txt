@@ -1,0 +1,22 @@
+Quoted `{` and `}` no longer open or close blocks in the Caddyfile. The example from the issue now adapts to a `static_response` with body `{`.
+
+**Cause:** the parser and `Dispenser` decided whether a token was a brace by checking only its text (`Val() == "{"`), so a quoted `"{"` was treated like a real one. The fix uses the token's existing quote marker.
+
+**Changes** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: two new helpers on `Token`, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`. They return true only for an unquoted `{` or `}`. Double quotes, backticks and heredocs all count as quoted.
+- `dispenser.go`: matching helpers on `Dispenser`, now used in `NextArg`, `NextBlock` and `ArgErr`.
+- `parse.go`: every brace check now uses the helpers. That covers site addresses, the end of a server block, directive segments, snippet and named-route block capture, the nesting count during import, and the anonymous import block check. I also removed an old `wasQuoted == 0` workaround in `directive()`, which the new check makes unnecessary.
+
+Because the existing brace checks were swapped out wholesale, this works everywhere rather than just for `respond`. Directive arguments, nested blocks, snippets and imports all treat a quoted brace as plain text. A quoted brace also can't open or close a site block, and the tests check that this is still an error. `caddy fmt` needed no changes; it already leaves quoted braces alone.
+
+**Tests added:**
+- `TestDispenser_QuotedBraces` (`dispenser_test.go`): quoted braces come through as arguments from `NextArg`, `NextBlock` and `RemainingArgs`, and nesting stays correct.
+- `TestQuotedBracesDoNotAffectBlocks` (`parse_test.go`): a table covering double quotes, backticks, a heredoc, quoted braces inside a real block, and the two error cases above.
+- `TestQuotedBracesInSnippets` (`parse_test.go`): quoted braces inside an imported snippet.
+
+**Results:**
+- All three new tests fail on the original code and pass with the fix.
+- `go test -race -short` passes for `./caddyconfig/...`, `./modules/caddyhttp/...` and `./caddytest/...`, except for three Unix-socket integration tests. Those fail because the working directory's temp path is longer than macOS allows for a socket path. They pass when rerun with `TMPDIR=/tmp`, so the failure comes from this machine's setup, not the change.
+- `go vet` is clean. I didn't run `golangci-lint`.
+
+Per the project's contribution rules: this patch was written by an AI agent (Claude Opus 5.5), and that should be disclosed if you submit it. You'll also need to be able to explain every line yourself.

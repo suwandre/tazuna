@@ -1,0 +1,150 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..86fc92e 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -140,6 +140,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		desc.BaseName = pageInfoPage.BaseNameNoIdentifier()
+ 	}
+ 
++	desc.Dir = slugDir(p, desc)
++
+ 	addPrefix := func(filePath, link string) {
+ 		if filePath != "" {
+ 			if desc.PrefixFilePath != "" {
+@@ -207,3 +209,39 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// slugDir returns the directory for p with section, taxonomy and term
++// path segments replaced by their slugs. It returns "" if no slugs apply.
++func slugDir(p *pageState, desc page.TargetPathDescriptor) string {
++	slugs := make(map[string]string)
++	add := func(pg page.Page) {
++		if slug := pg.Slug(); slug != "" && kinds.IsBranch(pg.Kind()) && pg.Kind() != kinds.KindHome {
++			slugs[pg.PathInfo().Base()] = slug
++		}
++	}
++	for _, a := range p.Ancestors() {
++		add(a)
++	}
++	add(p)
++	if len(slugs) == 0 {
++		return ""
++	}
++
++	dir := desc.Path.ContainerDir()
++	if kinds.IsBranch(p.Kind()) {
++		dir = desc.Section.Base()
++	}
++	var sb strings.Builder
++	var prefix string
++	for _, seg := range strings.Split(strings.Trim(dir, "/"), "/") {
++		if seg == "" {
++			continue
++		}
++		prefix += "/" + seg
++		if slug, ok := slugs[prefix]; ok {
++			seg = slug
++		}
++		sb.WriteString("/" + seg)
++	}
++	return sb.String()
++}
+diff --git a/hugolib/page_slug_section_test.go b/hugolib/page_slug_section_test.go
+new file mode 100644
+index 0000000..5acb87a
+--- /dev/null
++++ b/hugolib/page_slug_section_test.go
+@@ -0,0 +1,54 @@
++package hugolib
++
++import "testing"
++
++func TestSectionTaxonomyTermSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss","sitemap"]
++[taxonomies]
++tag = "tags"
++-- content/help/_index.md --
++---
++slug: ayuda
++---
++-- content/help/sub/_index.md --
++---
++title: Sub
++---
++-- content/help/sub/p1.md --
++---
++title: P1
++tags: [foo]
++---
++-- content/help/how-to/index.md --
++---
++slug: como
++---
++-- content/tags/_index.md --
++---
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++slug: fu
++---
++-- layouts/page.html --
++P
++-- layouts/section.html --
++S
++-- layouts/taxonomy.html --
++T
++-- layouts/term.html --
++M
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/ayuda/index.html", true)
++	b.AssertFileExists("public/ayuda/sub/index.html", true)
++	b.AssertFileExists("public/ayuda/sub/p1/index.html", true)
++	b.AssertFileExists("public/ayuda/como/index.html", true)
++	b.AssertFileExists("public/help/index.html", false)
++	b.AssertFileExists("public/etiquetas/index.html", true)
++	b.AssertFileExists("public/etiquetas/fu/index.html", true)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..06b3931 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -68,6 +68,10 @@ type TargetPathDescriptor struct {
+ 	// if set in URL.
+ 	ForcePrefix bool
+ 
++	// Dir, if set, replaces the section path (branch pages) or the container
++	// dir (regular pages), e.g. when ancestor sections have a slug.
++	Dir string
++
+ 	// URL from front matter if set. Will override any Slug etc.
+ 	URL string
+ 
+@@ -165,6 +169,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.Dir != "" {
++			pb.Add(d.Dir)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -206,7 +212,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			dir := d.Path.ContainerDir()
++			if d.Dir != "" {
++				dir = d.Dir
++			}
++			if dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

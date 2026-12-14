@@ -1,0 +1,32 @@
+I've written `answers.json` in the repo root, using the layout README gives. The return comes out to a **refund of 2,526.80 T**.
+
+| Figure | Talens |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | −13,586.32 / 35,361.97 |
+| capital_gains: taxable | 5,443.91 |
+| capital_gains: loss_carryforward_to_2026 | 2,412.40 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | −2,526.80 |
+
+**Judgement calls that affect the figures:**
+- **Employment:** Ada's Westbrook statement uses the corrected version (v2), which replaces the original. Ada's pension contributions are capped at 10,000 T; her total was 10,799.10 T.
+- **Interest:** Includes the Lumen Bank interest and its two negative corrections booked in 2025, on top of the three 2025 certificates.
+- **Capital gains:** Northgate sales use the lot they name; Fernhill sales use first-in, first-out per account and security. Cancelled trades are ignored. Rounding follows §1.3: ST and LT are rounded before netting, which gives the carryforward 2,412.40.
+- **Rental:** Depreciation uses the rented share of floor area (96/175). Rent includes the 2025-12-29 payment for January 2026, because it was received in 2025. Deposits, improvements and mortgage principal are excluded.
+- **Donations:** Excluded where the charity isn't on the register on the donation date, or the charity ID doesn't match the register. Per-charity totals are capped at 1,500 T, and the total is well under the 10% limit.
+- **Childcare:** Receipts are labelled by child. Pia (4,814.50, capped at 4,000) and Ole are included. Max turned 13 in June 2025, so he doesn't count. Lina is 18.
+- **Credits:** Three children are under 18 on 31 Dec 2025 (Max, Pia, Ole), so the child credit is 5,400 less the income reduction.
+- **Tax paid:** Employment withholding (17,059.30), domestic dividend withholding (657.25) and four 2025 instalments of 650 T. The 2024 balance and late-payment interest are excluded.
+
+**Things to know:**
+- `/tmp/taxwork/` already held files from elsewhere, including an `answers.json` and a `compute.py` I didn't write. I didn't use any of them. My calculation ran in a fresh private directory. A separate script in that shared directory reached the same figures, which is a useful cross-check. The one difference was the carryforward (2,412.4 there, the same figure here), and they match exactly.
+- The file is untracked and I haven't committed it.

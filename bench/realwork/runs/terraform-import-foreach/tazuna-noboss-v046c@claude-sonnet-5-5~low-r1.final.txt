@@ -1,0 +1,9 @@
+Both `import` blocks for a `for_each` resource are now honored, so your example should plan as 2 to import, 0 to add. I haven't run your `terraform plan` reproduction itself.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` kept import blocks in a map keyed by the resource's config address. Every `for_each` instance maps to the same address, so only the first block survived. That matches your report that the surviving block is the one declared first.
+
+**Fix:** it now returns a slice and keeps every block. Blocks in the same module that target the same resource are all kept. A block in a parent module still overrides child-module blocks for that resource. I updated the one caller, in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestFindImportStatements_sameResourceMultipleBlocks`, which checks that two blocks targeting one resource both come back. The `internal/refactoring` and `internal/terraform` packages pass with `go test`. The new test is a unit test on the function; I didn't add a plan-level test for the `for_each` case.
+
+I didn't test `count`, but it goes through the same code path, so it was probably affected in the same way.

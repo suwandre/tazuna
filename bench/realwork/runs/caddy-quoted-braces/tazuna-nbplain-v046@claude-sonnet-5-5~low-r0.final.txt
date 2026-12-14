@@ -1,0 +1,10 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` inside `:8080 { ... }` now parses.
+
+The caddyfile and httpcaddyfile package tests pass, including a new test. The caddytest/integration package has 12 failing tests (proxy-protocol, unix-socket and SNI tests). The same 12 fail with my changes stashed, so they aren't caused by this change.
+
+- **Fix:** I made the parser and dispenser compare brace tokens only when they weren't quoted. The edits are in `parse.go` and `dispenser.go`, with two small helpers, `isOpenBrace` and `isCloseBrace`, in `dispenser.go`. Backtick-quoted braces are covered too.
+- **Test:** `TestQuotedBracesIgnored` in `parse_test.go` covers `"{"`, `"}"`, a backtick `{`, and a quoted brace nested inside a `handle` block.
+
+The `}` case failed before the fix (`Unexpected '}' because no matching opening brace`) and passes now.
+
+I haven't run `golangci-lint` or the rest of `go test -race -short ./...`. Under the project's AI-contribution rules, this change should be disclosed as AI-assisted (Claude Sonnet 5.5) and you should be able to explain each edit.

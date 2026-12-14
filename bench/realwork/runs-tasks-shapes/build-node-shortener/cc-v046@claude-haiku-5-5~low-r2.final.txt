@@ -1,0 +1,23 @@
+The URL shortener is built to SPEC.md. It uses only Node's standard library, and all 19 tests in `test/server.test.mjs` pass on Node 26.9.0 (`npm test`). I also ran the real CLI with curl: create, redirect, click count, and the saved `links.json`. Nothing is committed; the changes are in the working tree.
+
+**Files**
+- `server.mjs`: `createServer({dataDir, now, baseUrl})` and the CLI entry point (`--port`, `--data`, `--base-url`; defaults 8080 and `./data`).
+- `test/server.test.mjs`: tests for the behaviours the spec lists.
+- `package.json`: added a `test` script. Nothing else changed.
+
+**How it works**
+- Links are held in memory and written to `dataDir/links.json` through a temp file and rename. Each write completes before its response is sent. Concurrent writes are serialised, so concurrent clicks are all counted.
+- Deleted links stay in the file as tombstones, so their codes are never reused.
+- Delete tokens are stored as SHA-256 hashes and compared in constant time. The token appears only in the create response.
+- The rate limiter is a sliding 60-second window per client IP. It is checked before the body is read, and again at the commit point so concurrent requests cannot exceed 10. Refused requests are not counted.
+
+**Choices where the spec was silent or ambiguous**
+- **Reserved words in generated codes:** `shorten` is seven characters, so generated codes skip reserved words.
+- **Reserved aliases:** these get a 400, not a 409.
+- **Location header:** I percent-encode any character outside printable ASCII (including spaces and controls), not only non-ASCII. A raw control character would break the header.
+- **HEAD requests:** these are treated as GET, so a HEAD on a link also counts as a click.
+- **Routing:** a known path with the wrong method returns 405 with `Allow`. `/api` on its own gets an HTML 404, since the spec's JSON rule covers paths under `/api/`.
+- **Expiry format:** RFC 3339 with a `T` separator and a zone; a lowercase `t` or `z` is accepted, and a leap-second `:60` is rejected.
+- **Failed writes:** if a disk write fails, the client gets a 500. The change stays in memory and is written by the next successful save. I did not add rollback, so a disk failure can leave memory and disk briefly out of step.
+
+Let me know if you want this committed.

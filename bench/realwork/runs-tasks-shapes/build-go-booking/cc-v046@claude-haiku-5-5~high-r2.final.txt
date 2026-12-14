@@ -1,0 +1,25 @@
+The booking service is built in `./booking` with a `cmd/rooms` entry point. `go vet` is clean and `go test -race ./...` passes: 15 tests covering every rule in the spec, persistence across handlers, a 64-goroutine race for overlapping slots, and a failed save. I also ran the built server with curl and the output matched the spec. Nothing is committed; the new files are untracked.
+
+**Files**
+- `booking/booking.go`: `NewHandler`, the router, and JSON helpers.
+- `booking/handlers.go`: the seven endpoints.
+- `booking/rules.go`: validation, time parsing, and the availability calculation.
+- `booking/store.go`: in-memory state and persistence.
+- `booking/booking_test.go`: the tests.
+- `cmd/rooms/main.go`: serves `:8080` with `./data`, with graceful shutdown.
+
+**How it meets the spec**
+- Every change runs under one lock: the checks, the write to disk, and the swap into memory happen together. Overlapping bookings cannot get through, and a failed write returns 500 and leaves the state unchanged.
+- State is one `state.json` file in `dataDir`, written to a temp file, fsynced, then renamed, so a crash never leaves a partial file. Id counters are saved, so ids are not reused after a delete or a restart.
+- Checks run in the spec's order: room existence (404) before body validation (400), then capacity (422), then overlap (409).
+
+**Choices the spec left open**
+- Booking titles are stored trimmed, as room names are.
+- Non-canonical ids such as `/rooms/abc` or `/rooms/01` are treated as unknown paths and return 404.
+- Unknown JSON fields are ignored. Request bodies over 1 MiB return 400 rather than 413, to stay within the spec's status codes.
+- The 404 and 405 responses have JSON error bodies with `Content-Type: application/json`. A 405 includes an `Allow` header. HEAD is accepted wherever GET is.
+- `GET /rooms/{id}/bookings`: an unknown room is checked before a bad `?date=`.
+
+**Known limits**
+- Every change rewrites the whole state file. That is fine for a small room list but will get slow at large scale.
+- Only one process should use a data folder. Two handlers in one process are not coordinated through the same lock, and nothing stops a second process writing the same folder.

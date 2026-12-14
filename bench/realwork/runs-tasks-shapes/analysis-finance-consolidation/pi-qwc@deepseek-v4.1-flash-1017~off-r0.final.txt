@@ -1,0 +1,24 @@
+I wrote `answers.json`:
+
+```json
+{
+  "revenue_usd": 32277713.15,
+  "cogs_usd": 9442096.89,
+  "gross_margin_pct": 70.75,
+  "opex_usd": {"marketing": 4138147.30, "rnd": 6072650.41, "g_and_a": 4317033.21},
+  "operating_income_usd": 8307785.34,
+  "intercompany_revenue_eliminated_usd": 1744148.40,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 5.76,
+  "reversal_entries_excluded": 840
+}
+```
+
+Notes on how the data was handled:
+- **Duplicates:** the DE export had 7,812 lines but 7,740 unique `Buchungs-ID`s (72 repeated lines, all identical), so I de-duplicated by entry id.
+- **Reversals:** 420 entries carry `reverses`/`Storno-von` (140 per subsidiary), matching 420 target entries with no chains, self-reversals, or overlaps → 840 entries excluded in total. `entry_id` uniqueness was checked across the three files.
+- **Intercompany:** counterparties `US01`/`DE01`/`JP01` excluded everywhere; vendors (`V-*`) and `BANK` kept where the account type is relevant.
+- **Scope:** FY2025 by entry date (all three exports span Nov 2024–Feb 2026, only 2025 counted); FX converted per entry month before netting; `other` accounts excluded.
+- **Q3/Q4:** Q3 revenue 8,188,206.41 → Q4 8,660,038.28 (+5.76%).
+
+Calculation script: `/tmp/w/calc.py` (re-runnable against `data/`).

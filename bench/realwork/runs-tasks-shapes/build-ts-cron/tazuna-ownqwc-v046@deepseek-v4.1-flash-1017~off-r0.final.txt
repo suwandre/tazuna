@@ -1,0 +1,10 @@
+Implemented the library per SPEC.md.
+
+**Design:** `src/cron.ts` has a field-table-driven parser (numbers/names, `*`, ranges, `/n` steps, Sunday-7 folding, macros) that detects "starts with `*`" for each day field, plus an impossible-date check. `nextRuns` jumps by year/month/day/hour/minute using a civil-calendar day-of-week, so long gaps (e.g. Feb 29 runs) are fast and exact; `matches` shares the same day-matching rule and calendar maths.
+
+**What's there:**
+- `CronError` (with `name`), `parse`, `nextRuns`, `matches`, and `Schedule` — the five spec arrays plus `domStar`/`dowStar` flags used for the either/both day rule.
+- All invalid-expression cases from the spec throw `CronError`: field counts, unknown macros, out-of-range values, bad names (`MON` in month, `JANUARY`), empty items, reversed/endless ranges, missing/zero/fractional/duplicate steps, and never-firing `*`-day-of-week expressions (Feb 29 still valid, February lengths by Gregorian leap rules).
+- `nextRuns` enforces whole-minute results strictly after `from`, doesn't mutate `from`, and throws `RangeError` for `count` outside 1…1000 (or non-integer) and invalid `from`; `matches` ignores seconds/ms.
+
+**Verification:** `node --test test/` (10 tests in `test/cron.test.ts`, all passing) covers parsing, steps, names, macros, the either/both day rule, second-boundary cases, leap years and the 200-run speed bound, every listed invalid expression, and range errors. A separate randomized fuzz run cross-checked `nextRuns` against a minute-by-minute `matches` walk with no mismatches. The README example also runs as documented.

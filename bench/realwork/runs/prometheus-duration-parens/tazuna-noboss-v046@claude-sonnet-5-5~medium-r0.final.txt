@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. The tests in `./promql/...` and `./web/api/...` pass. `go vet` flags `Seek` signature warnings in `promql/histogram_stats_iterator.go` and `promql/value.go`, which I didn't touch.
+
+**Fix.** A parenthesised bare number in an offset or range position is now stored as a wrapped unary-plus `*DurationExpr`. That reuses the existing `Wrapped` field, so I didn't add a field to `NumberLiteral`.
+- `wrapDurationExpr` is new in `promql/parser/parse.go`.
+- The `paren_duration_expr` rule in `generated_parser.y` calls it, and `applyUnaryOpToDurationExpr` handles `+(N)` and `-(N)`.
+- I regenerated `generated_parser.y.go` with goyacc, which reported shift/reduce and reduce/reduce conflicts. The generated file changed by only 9 lines, so the diff is small.
+
+**Behaviour changes.**
+- Offsets and ranges that were previously folded into `OriginalOffset` and `Range` now land in `OriginalOffsetExpr` and `RangeExpr`.
+- `foo offset (5)` prints as `foo offset (5)` rather than `foo offset (5s)`, because the inner literal isn't flagged as a duration. `foo offset (5m)` prints as `(5m)`.
+- `-(5)` prints as `-(5)`.
+- Zero or negative values in these positions are no longer rejected at parse time. They are checked at evaluation, like other duration expressions.
+- The wrapped expression's `EndPos` points at the inner number, not the closing parenthesis, so it is one position short.
+
+**Tests.**
+- `TestParseExpressions`: the expected ASTs for `foo offset +(5)` and `foo offset -(5)` are updated to the new shape.
+- `TestExprString`: added round-trip cases for the five lossy inputs from the issue, plus the two multi-term cases for reference.

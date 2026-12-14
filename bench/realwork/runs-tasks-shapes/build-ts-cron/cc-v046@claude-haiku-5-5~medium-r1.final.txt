@@ -1,0 +1,22 @@
+The cron library is in `src/cron.ts`, with a test suite in `test/cron.test.ts`. All 20 tests pass under `node --test test/cron.test.ts` on Node 26, and the README example runs. I did not commit anything.
+
+**What's implemented**
+- `parse`, `nextRuns`, `matches`, `CronError` and the `Schedule` type, exported as SPEC.md describes.
+- Expressions: names, steps (`*/n`, `a/n`, `a-b/n`), lists, the day-of-week alias 7 for Sunday, and the seven macros.
+- The OR rule when both day fields are restricted, and the AND rule when either is unrestricted.
+- The impossible-expression check (e.g. `0 0 30 2 *`), which is applied only when the day-of-week field starts with `*`, as the spec states.
+- `nextRuns` skips whole non-matching months, days and hours rather than stepping minute by minute. Two hundred runs of `0 0 29 2 *` take about 10 ms.
+- The code is erasable TypeScript only, with no dependencies.
+
+**Tests**
+- Spec examples for parsing, steps, names, macros and both day-matching rules.
+- Every invalid-expression category from the spec.
+- Leap years, real month lengths, strictly-after semantics, and argument validation.
+- A cross-check of `nextRuns` against a brute-force scan of `matches()` over 60 days for five expressions.
+
+**Choices the spec didn't settle**
+- `matches` throws `RangeError` for an invalid `Date`. The spec didn't say.
+- `parse` is checked before `count` and `from`, so an invalid expression reports `CronError` first.
+- `nextRuns` throws `RangeError` if the next run would fall past the largest representable Date. The spec's "exactly count" can't be met there. Feasible expressions always fire within 401 years, so this only happens near the maximum Date.
+- `a/n` where `a` is 7 in the day-of-week field (e.g. `7/2`) is rejected, since `a-L/n` would start after it ends.
+- `Schedule` has two extra booleans, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, which the spec allows.

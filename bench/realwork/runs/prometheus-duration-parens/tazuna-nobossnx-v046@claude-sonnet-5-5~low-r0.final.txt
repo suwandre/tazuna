@@ -1,0 +1,19 @@
+Parentheses around a plain duration literal now survive `Expr.String()` for all five cases in the issue. Tests pass in `promql/parser`, `promql`, `promqltest` and `web`.
+
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo[(5s)]` | `foo[(5)]` |
+
+- **Inner literal prints bare:** it is `5`, not `5s`, the same way `(5 * 2)` already prints today. The parentheses are kept, but the unit suffix is not.
+- **`+(5)` drops the plus:** this matches what `+(5*2)` already does.
+- **Different AST:** a parenthesised literal in an offset or range position is now stored as a wrapped `*DurationExpr` instead of being collapsed to a plain duration. The values it evaluates to are unchanged.
+- **Positions:** the wrapped node's position range covers the number but not the parentheses themselves.
+- **Hand-edited parser:** `goyacc` isn't installed here, so I edited `generated_parser.y` and `generated_parser.y.go` by hand. Please regenerate with `make parser` to confirm the two files still match.
+
+The mechanism is a new `Wrapped` field on `*NumberLiteral`, set when the parser sees `(N)` in a duration expression. A small helper, `wrappedNumberToDurationExpr`, then converts it to a wrapped `*DurationExpr` for offsets and range brackets.
+
+I added the five issue cases to `TestExprString` in `printer_test.go`, and updated the `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go`.

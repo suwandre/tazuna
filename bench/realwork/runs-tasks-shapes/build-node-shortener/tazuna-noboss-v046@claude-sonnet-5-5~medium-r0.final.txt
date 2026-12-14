@@ -1,0 +1,21 @@
+I've built the shortener from SPEC.md. The three tests I wrote pass, but they don't cover everything.
+
+The code is in `server.mjs` (routes, validation, rate limit, HTML) and `store.mjs` (storage). I used only Node's standard library.
+
+- **Storage:** each new link, click and delete is appended to `links.jsonl` under `dataDir`, and the response is sent only after that write finishes. On startup the file is replayed, so links, click counts, delete tokens and the set of codes ever used all survive a restart. A half-written last line is skipped.
+- **Delete tokens:** only a SHA-256 hash of each token is stored.
+- **Rate limit:** it is keyed on the connection's IP address and is checked again just before the link is created, so concurrent requests can't exceed 10 in 60 seconds. `X-Forwarded-For` is ignored.
+- **Not fsynced:** writes reach the operating system before the response, but I don't force them to disk. A power cut could lose the last few events.
+
+I wrote three tests, in `test/server.test.mjs`. They cover:
+- the create, redirect, stats and delete flow, including a restart
+- concurrent clicks
+- validation and the order of error checks (415, 413, 400, 409)
+- expiry
+- the rate limit and its `Retry-After`
+- 405 `Allow` headers
+- HTML escaping on the error form
+
+Run them with `node --test --test-force-exit test/`. The flag is needed because a failing test leaves its server open and the run would otherwise hang.
+
+I didn't run the command-line entry (`node server.mjs --port … --data …`) from a shell or test the 413 path against a very large upload.

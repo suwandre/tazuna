@@ -1,0 +1,24 @@
+Implemented under `booking/` plus `cmd/rooms`.
+
+**Structure**
+- `booking/store.go` — in-memory state guarded by one `sync.RWMutex`; load/atomic-save of `state.json`; separate persisted room/booking id counters; validation and query logic (overlap, date filtering, availability merging).
+- `booking/handler.go` — explicit router (`404` unknown, `405` known path/wrong method), all endpoints, JSON errors, strict RFC 3339/quarter-hour/date parsing, UTC normalization, room-name trimming/case-insensitive uniqueness.
+- `cmd/rooms/main.go` — serves `:8080` with `./data`.
+- `booking/booking_test.go` — contract suite for the spec rules.
+
+**Key invariants**
+- Booking overlap check and persistence happen under the same write lock, so two concurrent requests cannot both book an overlapping slot.
+- State is written via temp file + `fsync` + rename; failed saves roll back the in-memory mutation.
+- Counters are persisted and reconciled above the maximum existing id on load, so ids are never reused after deletion.
+- Ids and counters survive a new `NewHandler` on the same folder.
+- Times are always stored/returned as UTC RFC 3339 (`Z`), regardless of request offset.
+- Half-open interval semantics throughout, including midnight boundaries.
+
+**Verification run after final edits**
+- `gofmt -l .` → clean
+- `go build ./...` → pass
+- `go vet ./...` → pass
+- `go test ./... -count=1` → `booking` pass; `cmd/rooms` no test files
+- `go test -race ./booking -run TestSpec -count=1` → pass
+
+The suite covers validation ordering, status codes (`400/404/405/409/422`), trimming/capacity bounds, quarter-hour and 8-hour limits, adjacency vs overlap, UTC offset normalization, date filters across midnight, availability merging/clipping/empty results, deletion, restart persistence, id-never-reused, `[]` rather than `null`, and a 24-goroutine concurrent double-booking race.

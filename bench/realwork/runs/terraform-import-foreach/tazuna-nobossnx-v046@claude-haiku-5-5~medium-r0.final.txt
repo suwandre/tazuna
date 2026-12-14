@@ -1,0 +1,14 @@
+Multiple `import` blocks for the same `for_each` resource are now all honored. The plan test reproducing the report passes with the fix and fails without it.
+
+**Root cause:** `refactoring.FindImportStatements` stores import blocks in a map keyed by config resource address (e.g. `terraform_data.t`), not by instance. When a second block targeted the same resource, the duplicate check in `findImportStatements` matched and the block was skipped with no diagnostic. That is why the first declared block survived, and why the surviving block depended on declaration order.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice of statements per resource. Blocks in the same module accumulate. The parent-module override still applies: a block from a parent module drops blocks for the same resource from child modules.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the grouped statements.
+- Tests:
+  - `internal/terraform/context_plan_import_test.go`: `TestContext2Plan_importMultipleBlocksSameForEachResource` uses the reported config and checks that both instances are imported with the right IDs.
+  - `internal/refactoring/import_statement_test.go` with fixtures in `testdata/import-statements/`: covers multiple blocks in the root, the parent-overrides-child rule, and multiple blocks in a child module.
+
+**Verification:** `go test ./internal/refactoring/ ./internal/terraform/` passes, and `gofmt` and `go vet` are clean on both packages.
+
+**Not changed:** `node_resource_plan.go` (around line 354) sets `importConfig: n.importTargets[0].Config` for every instance. This is only used for generated config, so it does not affect the dropped-import bug. It is still wrong when a resource has several import blocks, and I'd suggest a follow-up.

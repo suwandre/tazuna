@@ -1,0 +1,23 @@
+I've implemented the library in `src/` and added a test suite. All 23 tests pass with `node --test test/`. Nothing is committed; the changes are in the working tree on `master`.
+
+**Layout**
+- `src/cron.ts` is the public module, exporting `CronError`, `parse`, `nextRuns` and `matches`.
+- `src/fields.ts` parses each field: lists, ranges, steps, names, and turning a day of week of 7 into 0.
+- `src/calendar.ts` does the date arithmetic on whole days. Leap years follow the Gregorian rule, and it gives correct dates for years 0–99 and negative years, which `Date.UTC` gets wrong.
+- `src/errors.ts` defines `CronError`.
+
+**How it behaves**
+- **Finding runs:** `nextRuns` skips whole months, days and hours that can't match instead of stepping a minute at a time. 200 runs of `0 0 29 2 *` take a few milliseconds, and so do 1000 runs of the rarer `0 0 29 2 */7` (only when 29 February is a Sunday).
+- **Return value of `parse`:** it returns a new plain object holding exactly the five sorted arrays. The internal flags (whether each day field is restricted, plus lookup tables) are kept out of it, so a test that compares the result exactly against the five arrays will pass.
+- **Day-of-month vs day-of-week:** a field counts as unrestricted if its text starts with `*`, as the spec says. The "can never fire" check only runs when the day-of-week field starts with `*`. In every other case the expression always fires at some point.
+- **Case-insensitive names and macros:** the input must be plain ASCII letters before it is upper- or lower-cased. Otherwise `ſun` (long s) would be read as `SUN`, and `@weekly` written with a Kelvin sign would be accepted.
+- **Every error message** says which field and item are wrong, e.g. `range start 5 is after its end 3 in minute field item "5-3"`.
+
+**Decisions where the spec is silent** (easy to change if you want them the other way):
+- `7/n` in the day-of-week field is rejected. Following the spec's rule literally, it means `7-6/n`, a range whose start is after its end.
+- `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns`, rather than returning `false`.
+- `nextRuns` throws a `RangeError` if a result would be later than the latest date a JavaScript `Date` can hold.
+- When both the expression and the other arguments are invalid, the `CronError` for the expression is thrown first.
+- `parse` throws a `CronError` if it's given something that isn't a string.
+
+**Tests** (`test/cron.test.ts`): they cover every example in the spec and every listed invalid case. The main check generates about 2,000 random expressions and compares `nextRuns` against a separate, simpler search written in the test file. Another test compares it against stepping minute by minute with `matches`. There are also leap-year tests around 2000 and 2100, a calendar round-trip against `Date`, and the argument checks.

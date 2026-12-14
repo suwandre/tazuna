@@ -1,0 +1,20 @@
+I wrote the 2025 station summary to `answers.json` in the repo root, in the memo's format.
+
+Headline figures:
+- **Complete days:** ST01 358, ST02 359, ST03 355, ST04 358, ST05 360, ST06 359.
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235.
+
+The changelog and memo rules I applied:
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z are converted from °F to °C. Missing values stay missing.
+- **ST04 re-sent hours:** only the first row for each timestamp in the file is kept.
+- **ST05 late uploads:** the same first-occurrence rule applies, since the late hours sit at the end of the file.
+- **Half-hour offset:** ST04 is at +05:30, so I walked UTC hours whose local time falls in 2025. Every station gets 8,760 hours.
+
+Judgement calls:
+- Rounding is half-up on the final figures only. Converted ST03 temperatures keep full precision until then.
+- Ties in `warmest_month` and `coldest_night` are not broken by the memo. I used the later month and the lower station id respectively, and no tie changes the reported values.
+
+Verification: there is no test suite in the repo, so I did not add tests. I checked the outputs by spot-checking ST04's monthly profile and the ST03 unit switch around the cutoff, and by confirming that all 12 keys are present. The script is in `/tmp/rw-scripts/analyze.py`, outside the repo; `answers.json` is the only change in the repo, and I haven't committed it.

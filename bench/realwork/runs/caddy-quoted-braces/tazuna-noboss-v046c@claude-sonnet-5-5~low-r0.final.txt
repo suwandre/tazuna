@@ -1,0 +1,6 @@
+Quoted `{` and `}` are now treated as ordinary values, so `respond "{"` parses and no longer counts as opening or closing a block. The `caddyfile` and `httpcaddyfile` package tests pass. I did not run the integration tests or the full `./...` suite. I also haven't run your exact `:8080 { respond "{" }` example through the adapter. The new parser test covers it.
+
+- **Fix:** Brace checks in `parse.go` and `dispenser.go` now only match unquoted tokens. They use a small `isBrace` helper on the dispenser and a `braceText` helper for the snippet-detection `switch`.
+- **Tests:** I added `TestParseQuotedBraces` to `parse_test.go`. It covers a quoted `{`, a quoted `}`, both together, and a quoted `{` as an argument before a real block.
+
+The change touches the parser, which AGENTS.md treats as security-critical, so it needs a careful look. Per the project's AI-disclosure rule, anything submitted from this should say it was AI-assisted (Claude Sonnet 5.5).

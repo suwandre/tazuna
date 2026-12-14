@@ -1,0 +1,15 @@
+I've built the booking service. Every endpoint and rule in SPEC.md is implemented, and the tests pass with Go's race detector on.
+
+**Files:**
+- `booking/booking.go`: `NewHandler(dataDir)`, built on the standard library's router.
+- `cmd/rooms/main.go`: serves the API on `:8080`, using `./data` as the data folder.
+- `booking/booking_test.go`: tests that walk through the spec.
+
+**Choices worth knowing about:**
+- **Saving:** every change rewrites one file, `dataDir/state.json`. It writes to a temporary file first and then renames it over the old one, so a crash can't leave a half-written file. If saving fails, the change is undone in memory and the request gets a 500. When a new handler opens the same folder, it carries on the id counters and never hands out a lower id than one already used.
+- **Concurrent requests:** a single lock covers the capacity check, the overlap check, adding the booking and saving it. A test sends 50 identical bookings at the same moment and exactly one succeeds.
+- **Validation order** follows the spec: 404 for a missing room, then 400 for a bad body, then 422 for too many guests, then 409 for an overlap. Room names are trimmed and limited to 60 characters (counted as characters, not bytes); duplicate names are compared ignoring case.
+- **Times** in any offset come back in UTC with a `Z` suffix. The list filter and availability both treat a day as midnight to midnight UTC, and bookings that touch at the same minute don't count as overlapping.
+- **Unknown paths and wrong methods** get 404 and 405 from the standard router. Their bodies are plain text, not JSON, which the spec allows ("any body"). Room or booking ids that aren't numbers also get 404.
+
+**Tests:** they cover each validation case and its status code, times sent with an offset, a booking over midnight showing up on both days, the merged free time in availability, delete, reopening the same folder (data and counters carry over), and the concurrent booking race.

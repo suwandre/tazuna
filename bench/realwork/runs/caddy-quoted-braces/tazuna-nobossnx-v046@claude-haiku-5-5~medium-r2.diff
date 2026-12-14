@@ -1,0 +1,372 @@
+diff --git a/caddyconfig/caddyfile/dispenser.go b/caddyconfig/caddyfile/dispenser.go
+index 66b9b10..2526591 100644
+--- a/caddyconfig/caddyfile/dispenser.go
++++ b/caddyconfig/caddyfile/dispenser.go
+@@ -90,7 +90,7 @@ func (d *Dispenser) NextArg() bool {
+ 	if !d.nextOnSameLine() {
+ 		return false
+ 	}
+-	if d.Val() == "{" {
++	if d.Token().isSyntax("{") {
+ 		// roll back; a block opening is not an argument
+ 		d.cursor--
+ 		return false
+@@ -169,9 +169,9 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 		if !d.Next() {
+ 			return false // should be EOF error
+ 		}
+-		if d.Val() == "}" && !d.nextOnSameLine() {
++		if d.Token().isSyntax("}") && !d.nextOnSameLine() {
+ 			d.nesting--
+-		} else if d.Val() == "{" && !d.nextOnSameLine() {
++		} else if d.Token().isSyntax("{") && !d.nextOnSameLine() {
+ 			d.nesting++
+ 		}
+ 		return d.nesting > initialNestingLevel
+@@ -179,12 +179,12 @@ func (d *Dispenser) NextBlock(initialNestingLevel int) bool {
+ 	if !d.nextOnSameLine() { // block must open on same line
+ 		return false
+ 	}
+-	if d.Val() != "{" {
++	if !d.Token().isSyntax("{") {
+ 		d.cursor-- // roll back if not opening brace
+ 		return false
+ 	}
+ 	d.Next() // consume open curly brace
+-	if d.Val() == "}" {
++	if d.Token().isSyntax("}") {
+ 		return false // open and then closed right away
+ 	}
+ 	d.nesting++
+@@ -406,7 +406,7 @@ func (d *Dispenser) Reset() {
+ // a line break or open curly brace was encountered instead of
+ // an argument.
+ func (d *Dispenser) ArgErr() error {
+-	if d.Val() == "{" {
++	if d.Token().isSyntax("{") {
+ 		return d.Err("unexpected token '{', expecting argument")
+ 	}
+ 	return d.Errf("wrong argument count or unexpected line ending after '%s'", d.Val())
+diff --git a/caddyconfig/caddyfile/lexer.go b/caddyconfig/caddyfile/lexer.go
+index 40ea2e5..2e7124d 100644
+--- a/caddyconfig/caddyfile/lexer.go
++++ b/caddyconfig/caddyfile/lexer.go
+@@ -347,6 +347,13 @@ func (t Token) Quoted() bool {
+ 	return t.wasQuoted > 0
+ }
+ 
++// isSyntax reports whether the token has the given text and is not
++// quoted or a heredoc. Only such tokens are interpreted as Caddyfile
++// syntax, such as block braces: a quoted "{" is a literal value.
++func (t Token) isSyntax(text string) bool {
++	return t.Text == text && !t.Quoted()
++}
++
+ // NumLineBreaks counts how many line breaks are in the token text.
+ func (t Token) NumLineBreaks() int {
+ 	lineBreaks := strings.Count(t.Text, "\n")
+diff --git a/caddyconfig/caddyfile/parse.go b/caddyconfig/caddyfile/parse.go
+index 38d3b9b..13b4ebf 100644
+--- a/caddyconfig/caddyfile/parse.go
++++ b/caddyconfig/caddyfile/parse.go
+@@ -229,7 +229,7 @@ func (p *parser) addresses() error {
+ 		}
+ 
+ 		// Open brace definitely indicates end of addresses
+-		if value == "{" {
++		if token.isSyntax("{") {
+ 			if expectingAnother {
+ 				return p.Errf("Expected another address but had '%s' - check for extra comma", value)
+ 			}
+@@ -320,7 +320,7 @@ func (p *parser) blockContents() error {
+ func (p *parser) directives() error {
+ 	for p.Next() {
+ 		// end of server block
+-		if p.Val() == "}" {
++		if p.Token().isSyntax("}") {
+ 			// p.nesting has already been decremented
+ 			break
+ 		}
+@@ -384,7 +384,7 @@ func (p *parser) doImport(nesting int) error {
+ 		for bd.Next() {
+ 			currentMappingKey := bd.Val()
+ 
+-			if currentMappingKey == "{" {
++			if bd.Token().isSyntax("{") {
+ 				return p.Err("anonymous blocks are not supported")
+ 			}
+ 
+@@ -518,14 +518,14 @@ func (p *parser) doImport(nesting int) error {
+ 			}
+ 		}
+ 
+-		switch token.Text {
+-		case "{":
++		switch {
++		case token.isSyntax("{"):
+ 			nesting++
+ 			if index == 1 && maybeSnippetId && nesting == 1 {
+ 				maybeSnippet = true
+ 				maybeSnippetId = false
+ 			}
+-		case "}":
++		case token.isSyntax("}"):
+ 			nesting--
+ 			if nesting == 0 && maybeSnippet {
+ 				maybeSnippet = false
+@@ -641,9 +641,9 @@ func (p *parser) directive() error {
+ 	segment = append(segment, p.Token())
+ 
+ 	for p.Next() {
+-		if p.Val() == "{" {
++		if p.Token().isSyntax("{") {
+ 			p.nesting++
+-			if !p.isNextOnNewLine() && p.Token().wasQuoted == 0 {
++			if !p.isNextOnNewLine() {
+ 				return p.Err("Unexpected next token after '{' on same line")
+ 			}
+ 			if p.isNewLine() {
+@@ -656,9 +656,9 @@ func (p *parser) directive() error {
+ 		} else if p.isNewLine() && p.nesting == 0 {
+ 			p.cursor-- // read too far
+ 			break
+-		} else if p.Val() == "}" && p.nesting > 0 {
++		} else if p.Token().isSyntax("}") && p.nesting > 0 {
+ 			p.nesting--
+-		} else if p.Val() == "}" && p.nesting == 0 {
++		} else if p.Token().isSyntax("}") && p.nesting == 0 {
+ 			return p.Err("Unexpected '}' because no matching opening brace")
+ 		} else if p.Val() == "import" && p.isNewLine() {
+ 			if err := p.doImport(1); err != nil {
+@@ -685,7 +685,7 @@ func (p *parser) directive() error {
+ // because it returns an error if the token is not
+ // an opening curly brace. It does NOT advance the token.
+ func (p *parser) openCurlyBrace() error {
+-	if p.Val() != "{" {
++	if !p.Token().isSyntax("{") {
+ 		if p.valLooksLikeGlobalOptionsAfterImportedSnippets() {
+ 			return p.Err("global options block must appear before import directives; move the global options block to the top of the Caddyfile")
+ 		}
+@@ -713,7 +713,7 @@ func (p *parser) valLooksLikeGlobalOptionsAfterImportedSnippets() bool {
+ // because it returns an error if the token is not
+ // a closing curly brace. It does NOT advance the token.
+ func (p *parser) closeCurlyBrace() error {
+-	if p.Val() != "}" {
++	if !p.Token().isSyntax("}") {
+ 		return p.SyntaxErr("}")
+ 	}
+ 	return nil
+@@ -750,7 +750,7 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 		tokens = append(tokens, p.Token())
+ 	}
+ 	for p.Next() {
+-		if p.Val() == "}" {
++		if p.Token().isSyntax("}") {
+ 			nesting--
+ 			if nesting == 0 {
+ 				if retainCurlies {
+@@ -759,7 +759,7 @@ func (p *parser) blockTokens(retainCurlies bool) ([]Token, error) {
+ 				break
+ 			}
+ 		}
+-		if p.Val() == "{" {
++		if p.Token().isSyntax("{") {
+ 			nesting++
+ 		}
+ 		tokens = append(tokens, p.tokens[p.cursor])
+diff --git a/caddyconfig/caddyfile/quoted_braces_dispenser_test.go b/caddyconfig/caddyfile/quoted_braces_dispenser_test.go
+new file mode 100644
+index 0000000..10a5d5d
+--- /dev/null
++++ b/caddyconfig/caddyfile/quoted_braces_dispenser_test.go
+@@ -0,0 +1,49 @@
++package caddyfile
++
++import "testing"
++
++// TestDispenser_QuotedBraces ensures that quoted braces are read as
++// arguments and never as block delimiters.
++func TestDispenser_QuotedBraces(t *testing.T) {
++	t.Run("NextArg reads quoted braces as arguments", func(t *testing.T) {
++		d := NewTestDispenser("dir1 \"{\" \"}\"\ndir2")
++		d.Next() // dir1
++		if !d.NextArg() || d.Val() != "{" {
++			t.Fatalf("NextArg(): expected quoted '{' argument, got %q", d.Val())
++		}
++		if !d.NextArg() || d.Val() != "}" {
++			t.Fatalf("NextArg(): expected quoted '}' argument, got %q", d.Val())
++		}
++		if d.NextArg() {
++			t.Error("NextArg(): expected no more arguments on the line")
++		}
++	})
++
++	t.Run("NextBlock does not open a block on a quoted brace", func(t *testing.T) {
++		d := NewTestDispenser("dir1 \"{\"")
++		d.Next() // dir1
++		if d.NextBlock(0) {
++			t.Error("NextBlock(): quoted '{' should not open a block")
++		}
++	})
++
++	t.Run("NextBlock skips quoted braces inside a block", func(t *testing.T) {
++		d := NewTestDispenser("foo {\n\tsub \"}\"\n\tsub2 \"{\"\n}\nbar")
++		d.Next() // foo
++		iterations := 0
++		for d.NextBlock(0) {
++			iterations++
++		}
++		// "sub", the quoted "}", "sub2" and the quoted "{" are all read as
++		// block contents; the unquoted "}" on its own line closes the block
++		if iterations != 4 {
++			t.Errorf("NextBlock(): expected 4 iterations inside block, got %d", iterations)
++		}
++		if d.Val() != "}" || d.Nesting() != 0 {
++			t.Errorf("NextBlock(): expected to stop on closing brace at nesting 0, got %q at nesting %d", d.Val(), d.Nesting())
++		}
++		if !d.Next() || d.Val() != "bar" {
++			t.Errorf("expected next token to be 'bar', got %q", d.Val())
++		}
++	})
++}
+diff --git a/caddyconfig/caddyfile/quoted_braces_test.go b/caddyconfig/caddyfile/quoted_braces_test.go
+new file mode 100644
+index 0000000..04a6f4e
+--- /dev/null
++++ b/caddyconfig/caddyfile/quoted_braces_test.go
+@@ -0,0 +1,94 @@
++package caddyfile
++
++import (
++	"slices"
++	"testing"
++)
++
++// TestParseQuotedBraces ensures that braces inside quoted or heredoc
++// tokens are treated as literal values and do not affect block parsing.
++func TestParseQuotedBraces(t *testing.T) {
++	for i, tc := range []struct {
++		input     string
++		wantErr   bool
++		wantFirst []string // texts of the first segment of the first block
++	}{
++		{
++			input:     ":8080 {\n\trespond \"{\"\n}",
++			wantFirst: []string{"respond", "{"},
++		},
++		{
++			input:     ":8080 {\n\trespond \"}\"\n}",
++			wantFirst: []string{"respond", "}"},
++		},
++		{
++			input:     ":8080 {\n\trespond \"{\" \"}\"\n}",
++			wantFirst: []string{"respond", "{", "}"},
++		},
++		{
++			input:     ":8080 {\n\trespond `{`\n}",
++			wantFirst: []string{"respond", "{"},
++		},
++		{
++			input:     ":8080 {\n\thandle \"{\" {\n\t\tclose\n\t}\n}",
++			wantFirst: []string{"handle", "{", "{", "close", "}"},
++		},
++		{
++			input:     ":8080 {\n\trespond <<EOF\n{\n}\nEOF\n}",
++			wantFirst: []string{"respond", "{\n}"},
++		},
++		{
++			// the quoted closing brace must not close the server block
++			input:   ":8080 {\n\trespond \"}\"",
++			wantErr: true,
++		},
++		{
++			// the quoted opening brace must not open a block
++			input:   ":8080 {\n\trespond \"{\"",
++			wantErr: true,
++		},
++	} {
++		blocks, err := Parse("Test", []byte(tc.input))
++		if tc.wantErr {
++			if err == nil {
++				t.Errorf("Test %d: expected error but got none", i)
++			}
++			continue
++		}
++		if err != nil {
++			t.Errorf("Test %d: unexpected error: %v", i, err)
++			continue
++		}
++		if len(blocks) != 1 {
++			t.Errorf("Test %d: expected 1 server block, got %d", i, len(blocks))
++			continue
++		}
++		if len(blocks[0].Segments) == 0 {
++			t.Errorf("Test %d: expected at least one directive segment", i)
++			continue
++		}
++		var got []string
++		for _, tok := range blocks[0].Segments[0] {
++			got = append(got, tok.Text)
++		}
++		if !slices.Equal(got, tc.wantFirst) {
++			t.Errorf("Test %d: expected segment %q, got %q", i, tc.wantFirst, got)
++		}
++	}
++}
++
++// TestParseQuotedBracesInImportedSnippet ensures that quoted braces in a
++// snippet are not counted when the snippet is spliced into a server block.
++func TestParseQuotedBracesInImportedSnippet(t *testing.T) {
++	input := `(snip) {
++	respond "{"
++	respond "}"
++}
++:8080 {
++	import snip
++}
++`
++	if _, err := Parse("Test", []byte(input)); err != nil {
++		t.Fatalf("unexpected error: %v", err)
++	}
++}
+diff --git a/caddyconfig/httpcaddyfile/quoted_braces_test.go b/caddyconfig/httpcaddyfile/quoted_braces_test.go
+new file mode 100644
+index 0000000..fffa9cd
+--- /dev/null
++++ b/caddyconfig/httpcaddyfile/quoted_braces_test.go
+@@ -0,0 +1,35 @@
++package httpcaddyfile
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/caddyserver/caddy/v2/caddyconfig"
++)
++
++// TestAdaptQuotedBraces ensures that quoted braces are passed through as
++// argument values and do not break block parsing of a site.
++func TestAdaptQuotedBraces(t *testing.T) {
++	for i, tc := range []struct {
++		input    string
++		wantBody string
++	}{
++		{
++			input:    ":8080 {\n\trespond \"{\"\n}\n",
++			wantBody: `"body":"{"`,
++		},
++		{
++			input:    ":8080 {\n\trespond \"}\"\n}\n",
++			wantBody: `"body":"}"`,
++		},
++	} {
++		out, _, err := caddyconfig.GetAdapter("caddyfile").Adapt([]byte(tc.input), nil)
++		if err != nil {
++			t.Errorf("Test %d: unexpected error: %v", i, err)
++			continue
++		}
++		if !strings.Contains(string(out), tc.wantBody) {
++			t.Errorf("Test %d: expected output to contain %s, got %s", i, tc.wantBody, out)
++		}
++	}
++}

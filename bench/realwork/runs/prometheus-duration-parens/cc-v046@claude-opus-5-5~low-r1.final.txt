@@ -1,0 +1,22 @@
+Parentheses around a single duration literal now survive `Expr.String()`. The parser and PromQL test suites pass (`go test ./promql/...`). I didn't run `make lint` or commit anything.
+
+**Results for the cases in the issue:**
+
+| Input | `Expr.String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+| `foo offset +(5)` | `foo offset (5)` |
+
+The `+` is still dropped from `+(5)`. That already happens today for `+(5*2)`, which prints as `(5 * 2)`, so the two are now consistent. Double parentheses also collapse to one: `((5m))` prints as `(5m)`, the same as for multi-term expressions.
+
+**The fix:** a new helper, `wrapDurationLiteral` in `promql/parser/parse.go`. When the parser sees a plain number inside parentheses in an offset, range or step position, it now stores it as a unary `+` `DurationExpr` with `Wrapped: true`, which the printer already knows how to print with parentheses. It's used in two places: plain `( … )` in `generated_parser.y`, and the `±( … )` path in `applyUnaryOpToDurationExpr`.
+
+**What changes as a result:**
+- **The parsed result:** `foo offset (5)` and `foo offset -(5)` now set `OriginalOffsetExpr` instead of a fixed `OriginalOffset`. The value is filled in later, when duration expressions are evaluated, just like `foo offset (5m + 1m)`. I updated the two affected expectations in `TestParseExpressions`.
+- **Divide/modulo by zero:** `x / (0)` is no longer rejected while parsing, because the zero check only looks for a bare number. It still fails with a division-by-zero error when the query is evaluated.
+- **The generated parser:** `goyacc` wasn't installed and couldn't be downloaded, so I built it from tools v0.48.0 in the local module cache. That version would have rewritten the tables in `generated_parser.y.go` with unrelated changes, so I edited the one generated action line by hand to match the `.y` file. Running `make parser` with the project's pinned goyacc (v0.6.0) would confirm it matches.
+
+**Tests:** I added round-trip cases to `TestExprString` in `printer_test.go`, covering the issue's cases plus `((5m))` and `foo[5m:(1m)] offset -(1m)`.

@@ -1,0 +1,17 @@
+Quoted `{` and `}` no longer affect block parsing. The issue's example now adapts to `"body":"{"` instead of failing.
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared token text to `{` and `}` without checking that. So `respond "{"` opened a nested block, and the real closing brace got absorbed into the directive.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isSyntax(text)`, which is true only for unquoted tokens with that text.
+- `caddyconfig/caddyfile/parse.go`: block-delimiter checks in `directive()`, `directives()`, `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, and the snippet/`{block}` nesting prescan now use `isSyntax`.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg()` and `NextBlock()` use `isSyntax`, so quoted `"{"` is accepted as an argument.
+
+**Tests:** I added `TestQuotedBracesDoNotAffectBlockParsing` to `parse_test.go`. It covers `"{"`, `"}"`, both together, backtick quotes, and quoted braces inside a nested block. It failed before the fix and passes now. `go test -race -short ./caddyconfig/...` passes, `go build ./...` succeeds, and `gofmt` is clean.
+
+**Not changed:**
+- I didn't run `golangci-lint`, which AGENTS.md lists as a merge gate.
+- Quoted addresses such as `"{"` before the opening brace still follow the old path. I left that alone since it's outside block parsing.
+- The `ArgErr` message still reports `{` regardless of quoting. It only affects error text.
+
+I haven't committed anything. The edit tool reported that `parse_test.go` changed on disk during the session. The diff against `HEAD` shows only my additions, so I don't think anything else touched it. AGENTS.md requires disclosing AI assistance on any PR, so that should go in the PR description.

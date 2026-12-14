@@ -1,0 +1,16 @@
+Done. `answers.json` is written in the README's format, and `qc.py` is the reproducible script that produced it.
+
+**What I did**
+- Applied the run_notes corrections before any analysis: S03 ← `TTAGGCAT`, S04 ← `TGACCAGT` (sheet had them swapped), S05 pools lanes 1+2 (`GCCAATGA_L001/_L002`), and S08 (`GATCAGTC`) is dropped from every key, total, condition and list.
+- Implemented the protocol exactly: leftmost full-adapter cut (`AGATCGGAAGAGC`, exact, N matches nothing), else longest 5–12-base adapter-prefix suffix cut; then Phred<20 trailing trim; then too_short (<30) → too_many_n (N×20 > len) → low_quality (mean <25), first match winning. Qualities trimmed alongside bases; only the trimmed read is measured.
+- Computed per-sample reads/passing/%/mean length/GC (N excluded from the ACGT denominator)/duplicates (distinct-sequence excess), pooled totals, condition 6-mers over all overlapping windows with N skipped (ties alphabetically first), and the 85%/2,000-read acceptance check using unrounded percentages.
+
+**Key results**
+- Run: 23,050 reads in, 20,256 passing (87.88%); adapter-trimmed 3,899; discarded too_short 1,862 / too_many_n 298 / low_quality 634.
+- Top 6-mer: control `GTCCAT`, treated `CTTGAC`.
+- Failing sample: `S03` (70.44% passing, far below 85%, driven by adapter/N-heavy reads).
+
+**How I verified**
+- Checked all FASTQ files are structurally valid (header/`+`/length-consistent, 76 bp, ACGTN only, Phred+33 2–41), that every header's barcode matches its filename, and that gzip files decompress correctly.
+- Unit-tested the trimming/filter functions on hand-built boundary cases (adapter at start/middle/end, 4 vs 5 vs 12-base suffix, longest-prefix rule, trailing-quality window, 29 vs 30 bp, exact N and mean-quality thresholds).
+- Cross-checked every value with a second, independently written implementation — exact match — and confirmed reads_in = passing + discarded and that no rounding ties exist.

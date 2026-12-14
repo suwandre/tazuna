@@ -1,0 +1,23 @@
+I changed the `return` keyword to a real function that stops template execution, so it now works in regular templates and at any position. Partials still get their value back. The remaining failures are pre-existing on the clean tree: `TestVimeoShortcode`, and the git/module tests in `hugolib`.
+
+**Design**
+- `tpl/return.go` adds `tpl.ReturnErr{Value}`, a sentinel error.
+- `return` in `tpl/partials/init.go` is now a real template func. It returns `tpl.ReturnErr` with the optional first argument as the value.
+- `partials.doInclude` treats `ReturnErr` as a successful call and uses its value as the result.
+- `TemplateStore.ExecuteWithContext` (the top-level render path) treats `ReturnErr` as a clean stop, so `{{ return }}` in a page template ends rendering there.
+- Removed the old machinery: the `contextWrapper`, the `partialReturnWrapper` rewrite, `collectReturnNode`, and `ParseInfo.HasReturn`.
+- One small rewrite remains in `tpl/tplimpl/templatetransform.go`: `wrapReturnArgs`. It turns `return add . 42` into `return (add . 42)`, so existing templates keep working. Without it, `add` would be passed unevaluated.
+
+**Tests**
+- Added `TestReturnEarlyFromPartial` (return from inside `if`/`range`, falsy input, and a bare `return`) and `TestReturnEarlyFromTemplate` (page rendering stops) in `tpl/partials/partials_integration_test.go`.
+- Changed the expectation in `TestPartialReturnPanicIssue13600` from the old "wrong number of args" message to "can't iterate over". The old message came from the rewrite; the new error is the real `delimit` failure, and it still errors without a panic.
+- `go test ./tpl/... ./hugolib/` passes, except the pre-existing failures above.
+
+**Docs**
+- Rewrote `docs/content/en/functions/go-template/return.md`. It no longer says `return` must be last or unique, and it now covers regular templates.
+
+**Not done**
+- I didn't run `./check.sh`. I ran `gofmt`, `go vet`, and the tests directly.
+- The issue's suggested `Return` signature returns no error. I used `(any, error)` so the func can abort execution, which is what makes early return work.
+
+I left the changes uncommitted, so you can review them first.

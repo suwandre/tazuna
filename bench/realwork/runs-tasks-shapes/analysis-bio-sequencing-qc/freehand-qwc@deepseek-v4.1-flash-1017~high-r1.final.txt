@@ -1,0 +1,10 @@
+`answers.json` is written in the format the README specifies. I applied the run-notes corrections (S03/S04 barcodes swapped, S08 excluded entirely), pooled each barcode's reads across all its lanes (S05 lanes 1–2), and implemented the protocol exactly (leftmost full-adapter cut, else longest 5–12 base adapter-prefix suffix; iterative trailing quality <20; ordered 30 bp / >5% N / mean <25 filters). Results were reproduced by two independently written implementations that agree on every number.
+
+Key results (7 samples, 23,050 reads):
+- Run passing rate: **87.88%** (20,256 reads)
+- Discards: 1,862 too_short, 298 too_many_n, 634 low_quality (sums to 2,794 = reads in − passing)
+- Adapter-trimmed reads: **3,899**
+- Top 6-mers: control **GTCCAT**, treated **CTTGAC**
+- Failing samples: **["S03"]** — 70.44% passing (<85%); S07 passes at 86.8% with 3,038 reads
+
+Files are at `/private/var/folders/9c/yftw74s95b1gm6rfjtjql9_40000gn/T/rw-analysis-bio-sequencing-qc-freehand-qwc@deepseek-v4.1-flash-1017~high-luufzfdl/answers.json` (script `qc.py` alongside for reproducibility).

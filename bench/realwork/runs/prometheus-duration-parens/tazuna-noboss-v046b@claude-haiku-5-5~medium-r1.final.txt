@@ -1,0 +1,24 @@
+Parentheses around a plain duration literal now survive `String()` in offset, range and subquery positions. `foo offset (5)`, `foo offset +(5)` (prints `foo offset (5)`), `foo offset -(5)`, `foo offset (5m)` and `foo[(5s)]` all round-trip. The parser and visitor tests pass, and the changes are uncommitted in the working tree.
+
+**Cause:** the grammar's parenthesis rules unwrap a bare `*NumberLiteral` and return it unchanged. `*NumberLiteral` has no `Wrapped` field, so the parens are lost. Multi-term expressions survive because `*DurationExpr` has one.
+
+**Fix:**
+- `promql/parser/generated_parser.y`: `paren_duration_expr` wraps a bare literal in a `*DurationExpr` with `Wrapped: true`, and `positive_duration_expr` uses a new helper for the zero check. I regenerated `generated_parser.y.go` with the repo's goyacc invocation; the conflict counts match the original grammar.
+- `promql/parser/parse.go`: `applyUnaryOpToDurationExpr` wraps a literal in parens the same way before applying the sign, so `-(5)` becomes `-(…)` on the wrapper. New helpers: `wrapNumberLiteralInParens` and `plainDurationLiteralValue`.
+
+**Behaviour changes to be aware of:**
+- A parenthesised literal in an offset or range now lands in `OriginalOffsetExpr` or `RangeExpr`, and the value is computed by `durationVisitor`, not at parse time. This matches the existing multi-term case. Parser-level consumers that read `OriginalOffset` directly will see 0 for these forms until the visitor runs.
+- `foo offset (5)` prints as `foo offset (5)`, not `foo offset (5s)`, because the inner literal keeps its original text.
+- `foo offset (0)` now prints as `foo offset (0)`, where it used to print `foo`.
+- The `(0)` and `-(5)` range errors still fire at parse time, with the same messages.
+
+**Tests:**
+- `parse_test.go`: the `offset +(5)` and `offset -(5)` expectations now use `OriginalOffsetExpr`. Two error cases were added for `foo[(0)]` and `foo[-(5)]`.
+- `printer_test.go`: round-trip cases in `TestExprString`, covering the issue's cases plus `(0)`, `(5) + 1`, `[(5)]` and `[(5):(1)]`.
+- `durations_test.go`: evaluation cases for a parenthesised literal, including the negated form with and without `allowedNegative`.
+- `go test ./promql/parser/` and `TestCalculateDuration|TestDurationVisitor` in `./promql/` pass. I also ran a throwaway parse-then-visit check, since deleted, that gave the expected durations.
+- golangci-lint reports no new findings in the changed files. Its four gofumpt findings in other files were already there before this change. `go vet` reports pre-existing `Seek` signature warnings in `promql/` that are unrelated to this change.
+
+**Not done:**
+- I did not commit or open a PR. AGENTS.md wants a signed-off commit, a `release-notes` block (likely `[BUGFIX]`), and benchmarks only if this were a PERF change, which it is not.
+- Pre-existing, left alone: after the durationVisitor runs, `SubqueryExpr.getSubqueryTimeSuffix` prefers the evaluated `Step` over `StepExpr`. So `foo[5m:(1)]` prints `:1s` after evaluation, while the range and offset printers keep the expression form. Fixing that changes engine-side strings for every expression-valued step, so I flagged it instead of changing it.

@@ -1,0 +1,15 @@
+I implemented the cron library from SPEC.md in `src/cron.ts`, with tests in `test/cron.test.ts`. All 17 tests pass with `node --test test/cron.test.ts`, and the README example runs.
+
+**What's in `src/cron.ts`**
+- `CronError` (name set to `"CronError"`), `Schedule`, `parse`, `nextRuns` and `matches`, exported as the spec describes.
+- **Parsing:** handles `*`, single values, names, ranges, steps (`a/n` means `a-last/n`), lists, the `@` macros, and day-of-week 7 as Sunday. It rejects everything in the spec's invalid list, including the "can never fire" check when the day-of-week field starts with `*`.
+- **Day matching:** uses the OR rule when both day fields are restricted and the AND rule otherwise. A field counts as restricted when it doesn't start with `*`.
+- **Scheduling:** skips whole months, days and hours rather than stepping minute by minute. It starts at the next whole minute after `from`, and `from` is never modified. 200 runs of `0 0 29 2 *` take a few milliseconds.
+- **Argument checks:** `nextRuns` throws `RangeError` for a bad `from` or a `count` outside 1–1000.
+
+**Design choices worth knowing**
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which the spec permits. If a scheduler deep-compares `parse()` output against a plain five-array object, those extra keys will show up.
+- Everything is in one file rather than split into a `fields.ts`. `CronError` and the parser share it, which avoids a circular import.
+- `matches` also throws `RangeError` for an invalid `Date`, since the spec doesn't say what it should do there.
+
+I didn't commit anything; `src/` and `test/` are new untracked files.

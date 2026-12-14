@@ -1,0 +1,189 @@
+diff --git a/docs/content/en/content-management/front-matter.md b/docs/content/en/content-management/front-matter.md
+index 9210d75..83b81a4 100644
+--- a/docs/content/en/content-management/front-matter.md
++++ b/docs/content/en/content-management/front-matter.md
+@@ -126,7 +126,7 @@ The most common front matter fields are `date`, `draft`, `title`, and `weight`,
+   <!-- markdownlint-enable MD049 -->
+ 
+ `slug`
+-: (`string`) Overrides the last segment of the URL path. Not applicable to `home`, `section`, `taxonomy`, or `term` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
++: (`string`) Overrides the last segment of the URL path. For `section`, `taxonomy`, and `term` pages, the slug also applies to the URLs of all descendant pages. Not applicable to `home` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
+ 
+ `summary`
+ : (`string`) Conceptually different than the page `description`, the summary either summarizes the content or serves as a teaser to encourage readers to visit the page. Access this value from a template using the [`Summary`][] method on a `Page` object.
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..5c43527 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -117,6 +118,15 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	pageInfoPage := p.PathInfo()
+ 
+ 	pageInfoCurrentSection := p.CurrentSection().PathInfo()
++	if pageInfoPage != nil && pageInfoCurrentSection != nil {
++		srcDir := pageInfoCurrentSection.Unnormalized().Dir()
++		if tgtDir := sectionTargetDir(p.CurrentSection()); tgtDir != srcDir {
++			pp := s.h.Conf.PathParser()
++			pageInfoPage = rebaseSectionDir(pp, pageInfoPage, srcDir, tgtDir)
++			pageInfoCurrentSection = rebaseSectionDir(pp, pageInfoCurrentSection, srcDir, tgtDir)
++		}
++	}
++
+ 	if p.s.Conf.DisablePathToLower() {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+@@ -207,3 +217,29 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sectionTargetDir returns the directory of sec, where the slug of each section
++// in its chain, if set, replaces the last element of that section's directory.
++// Taxonomy and term nodes may span several directory elements, hence the
++// relative construction.
++func sectionTargetDir(sec page.Page) string {
++	tgt, prevSrc := "/", ""
++	for _, s := range append(sec.Ancestors().Reverse(), sec) {
++		if s.IsHome() {
++			continue
++		}
++		src := s.PathInfo().Unnormalized().Dir()
++		rel := strings.TrimPrefix(src, prevSrc)
++		if slug := s.Slug(); slug != "" {
++			rel = path.Join(path.Dir(rel), slug)
++		}
++		tgt = path.Join(tgt, rel)
++		prevSrc = src
++	}
++	return tgt
++}
++
++// rebaseSectionDir returns pi with its section directory srcDir replaced by tgtDir.
++func rebaseSectionDir(pp *paths.PathParser, pi *paths.Path, srcDir, tgtDir string) *paths.Path {
++	return pp.Parse(pi.Component(), tgtDir+strings.TrimPrefix(pi.Unnormalized().Path(), srcDir))
++}
+diff --git a/hugolib/page_permalink_test.go b/hugolib/page_permalink_test.go
+index d5ae693..d1a9aaa 100644
+--- a/hugolib/page_permalink_test.go
++++ b/hugolib/page_permalink_test.go
+@@ -201,3 +201,113 @@ path = '/books/**'
+ 
+ 	b.AssertFileContent("public/shelf/my-book/index.html", "RelPermalink: /shelf/my-book/")
+ }
++
++func TestSectionSlugLocalizesDescendantURLs(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/page.html --
++PAGE {{ .RelPermalink }}
++-- layouts/section.html --
++SECTION {{ .RelPermalink }}
++-- content/help/_index.en.md --
++-- content/help/_index.es.md --
++---
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++-- content/help/how-to-frob/index.es.md --
++---
++slug: como-frobear
++---
++-- content/help/guides/_index.en.md --
++-- content/help/guides/_index.es.md --
++---
++slug: guias
++---
++-- content/help/guides/intro.en.md --
++-- content/help/guides/intro.es.md --
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "SECTION /help/")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "PAGE /help/how-to-frob/")
++	b.AssertFileContent("public/help/guides/intro/index.html", "PAGE /help/guides/intro/")
++	b.AssertFileContent("public/es/ayuda/index.html", "SECTION /es/ayuda/")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "PAGE /es/ayuda/como-frobear/")
++	b.AssertFileContent("public/es/ayuda/guias/index.html", "SECTION /es/ayuda/guias/")
++	b.AssertFileContent("public/es/ayuda/guias/intro/index.html", "PAGE /es/ayuda/guias/intro/")
++}
++
++func TestSectionSlugAppliesToTaxonomyAndTermPages(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/page.html --
++PAGE {{ .RelPermalink }} {{ .Kind }}
++-- layouts/section.html --
++SECTION {{ .RelPermalink }}
++-- layouts/taxonomy.html --
++TAX {{ .RelPermalink }}
++-- layouts/term.html --
++TERM {{ .RelPermalink }}
++-- content/tags/_index.en.md --
++-- content/tags/_index.es.md --
++---
++slug: etiquetas
++---
++-- content/p1.en.md --
++---
++tags: [foo]
++---
++-- content/p1.es.md --
++---
++tags: [foo]
++---
++`
++
++	b := Test(t, files)
++	b.AssertFileContent("public/tags/index.html", "TAX /tags/")
++	b.AssertFileContent("public/tags/foo/index.html", "TERM /tags/foo/")
++	b.AssertFileContent("public/es/etiquetas/index.html", "TAX /es/etiquetas/")
++	b.AssertFileContent("public/es/etiquetas/foo/index.html", "TERM /es/etiquetas/foo/")
++}
++
++func TestSectionSlugWithDisablePathToLower(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = 'https://example.org/'
++disablePathToLower = true
++-- layouts/page.html --
++PAGE {{ .RelPermalink }}
++-- layouts/section.html --
++SECTION {{ .RelPermalink }}
++-- content/Help/_index.md --
++---
++slug: Ayuda
++---
++-- content/Help/Intro.md --
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/Ayuda/index.html", "SECTION /Ayuda/")
++	b.AssertFileContent("public/Ayuda/Intro/index.html", "PAGE /Ayuda/Intro/")
++}

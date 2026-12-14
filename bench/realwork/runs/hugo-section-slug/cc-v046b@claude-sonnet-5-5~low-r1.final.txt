@@ -1,0 +1,21 @@
+`slug` now works on section pages and changes the URL of the section and everything under it. The new test passes. The wider run has seven failures, all in tests that need network access or git modules. I didn't confirm that they also fail without my change.
+
+With your `help/` example and a Spanish `_index.es.md` that has `slug: ayuda`, I get:
+- `public/help/` and `public/help/how-to-frob/` for English.
+- `public/es/ayuda/` for the Spanish section.
+- `public/es/ayuda/como-frobear/` for the Spanish page with its own slug.
+- `public/es/ayuda/other/` for a Spanish page with no slug of its own, which picks up the section's slug.
+
+The change is in two places:
+- **`hugolib/page__paths.go`:** a new `sectionSlugPath` helper rebuilds the section path from the current section and its ancestors, using each one's slug or directory name. It does nothing when no section has a slug.
+- **`resources/page/page_paths.go`:** `CreateTargetPaths` uses that path for section pages and for the directory part of regular pages.
+
+A page whose front matter sets `url` is left alone, and so is any page under a section that has a permalink pattern configured.
+
+I did not add anything specific to taxonomy or term pages. I didn't test whether `slug` already works on those, so that part of the request is untested.
+
+The new test is `TestSectionSlug` in `hugolib/section_slug_test.go`. I didn't run `./check.sh`.
+
+The failing tests are:
+- **In `hugolib`:** `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests.
+- **In `resources/resource_factories/create`:** `TestSecureBaseTransportProxyFromEnvironment`, `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`.

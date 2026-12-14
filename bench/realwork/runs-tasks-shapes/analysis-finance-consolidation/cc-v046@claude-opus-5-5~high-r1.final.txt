@@ -1,0 +1,20 @@
+I've written the FY2025 answers to `answers.json`, in the format the memo gives. Everything is in USD, converted at each entry's own monthly average rate.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 (Q3 about 8.19M, Q4 about 8.66M) |
+| `reversal_entries_excluded` | 840 |
+
+**What I found in the data:**
+- **Repeated lines in the German export:** 72 entry ids appear twice, and each pair is an exact copy. As the memo says, I counted each id once.
+- **Reversals:** after removing those repeats there are 420 reversing entries, 140 in each file. Each cancels a different entry, so 840 entries in total were left out. None of the reversals points to a missing entry or to another reversal. Two of the German reversals (DE-007667 and DE-007620) were among the repeated lines. Counting them twice would have given a wrong total.
+- **Otherwise clean:** no unknown accounts, no unparseable dates or amounts, and no stray spaces or odd spellings in the counterparty ids. The intercompany counterparties are only US01, DE01 and JP01. BANK entries sit on the `other` accounts, so they're in none of the figures.
+
+Cents are rounded half-up, and only the final numbers are rounded. The script I used is at `/tmp/cons/compute.py`, outside the repo, if Controlling wants to rerun it. I haven't committed `answers.json`.

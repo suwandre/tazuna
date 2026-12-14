@@ -1,0 +1,16 @@
+`return` now works anywhere in a template, not only as the last command of a partial. My new test and the updated existing ones pass, but the full `./tpl/...` and `./hugolib/` run still fails in some packages. I did not run `./check.sh` or any other repo-wide checks.
+
+- **Failures not caused by this change:** `TestVimeoShortcode` fails the same way with my changes stashed. The module and git-info tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod`) fail with errors I didn't investigate. I haven't confirmed them against a clean tree, so they may be network-related.
+- **How it works:** `return` now produces a sentinel error, `tpl.ReturnError`, carrying an optional value. The template store catches it when execution ends.
+  - **Partials:** the partial's result is that value.
+  - **Other templates:** execution simply stops, and the output so far is kept.
+- **Removed:** the old transform that rewrote partial templates around their return statement, along with `HasReturn` and the `contextWrapper` in `tpl/partials`. A partial that never hits `return` now gives its rendered output, as before.
+- **Where:** the sentinel is in `tpl/template.go`, the `return` function is `Namespace.Return` in `tpl/partials`, and the trapping is in `ExecuteWithContextAndKey` in `tpl/tplimpl/templatestore.go`.
+
+**Breaking change:** `{{ return add . 42 }}` no longer works, because `return` is now an ordinary function. It has to be written `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` for this. If you want the old unparenthesised form to keep working, that would need a small parse-time rewrite, which goes against your goal of dropping the transformations.
+
+I also changed `TestPartialReturnPanicIssue13600` to expect "can't iterate over" instead of "wrong number of args", since the same template now fails with that error and doesn't panic.
+
+I added `TestReturnEarly`, which covers an early return inside a partial, a bare `{{ return }}`, a partial with no return, and an early return in a regular template.
+
+A `return` inside a `{{ template }}` call or a `define` block stops the whole enclosing page or partial, not just that block.

@@ -1,0 +1,14 @@
+Sections, taxonomies and terms now accept `slug`. It replaces that section's directory name in the URL, and the change carries down to every page and subsection below it. Your example now builds to `help/`, `help/how-to-frob/`, `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+**Changes:**
+- `hugolib/page__paths.go`: a new `applySectionSlugs` helper walks from the current section up through its parents. Wherever a section has a slug, it swaps in the slug for that section's part of the path. Folders that aren't sections keep their names (e.g. `es/ayuda/subsección/deep/p1/`).
+- `resources/page/page_paths.go`: the code that builds the path now takes this adjusted directory, both for sections and for regular pages.
+- As before, a page's own `url` front matter and any `[permalinks]` patterns you configure take priority over slugs.
+
+**Tests:** I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go`. It covers your example plus nested sections, a non-section folder, a page with `url`, and a taxonomy and term with slugs. It passes, and so do the existing hugolib and resources/page tests matching permalink/slug/URL/section/taxonomy/multilingual/bundle/pagination/cascade/path. `go vet` and `gofmt` are clean. I couldn't run the full `./check.sh` because it installs `staticcheck`, and that needs network access (blocked here).
+
+Two things to be aware of:
+- **Shared bundle files:** a file in a bundle that has no language of its own (e.g. `how-to-frob/data.txt`) still links to the first language's copy (`/help/how-to-frob/data.txt`), even from the Spanish page. That was already the case for slugged pages before this change, so I left it alone and kept it out of the test.
+- **Slug set through `cascade`:** if a section passes `slug` down to its descendants through `cascade`, the subsections under it will now be renamed too. Before, a cascaded slug only changed the names of regular pages.
+
+Nothing is committed.

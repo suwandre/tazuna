@@ -1,0 +1,19 @@
+I've built the booking service as SPEC.md describes it. `go vet` is clean and `go test -race ./...` passes. I didn't commit anything. I also didn't start the server from `cmd/rooms`, so only the tests have exercised the handler.
+
+The tests are in `booking/handler_test.go`. They cover room and booking validation, the 404/400/422/409 order, UTC normalisation, availability merging, booking over midnight, delete, and the 404/405 cases. They also check that a second handler on the same folder keeps rooms, bookings and id counters, and that 30 concurrent requests for the same slot produce exactly one 201.
+
+- **`booking/handler.go`:** `NewHandler` does the routing, validation and JSON responses by hand. Every response, including 404 and 405, is JSON.
+- **`booking/store.go`:** one mutex guards all state. The overlap and capacity checks run inside that lock, so concurrent requests can't double-book.
+- **Persistence:** all state is saved to `state.json` in the data folder, which is created if missing. Each write goes to a temp file, is synced, then renamed over the old file. If a save fails, the in-memory change is rolled back and the request gets a 500.
+- **Id counters:** they are saved with the data, so an id is never reused after a restart or a delete.
+- **`cmd/rooms/main.go`:** serves the handler on `:8080` with `./data` as the data folder.
+
+The spec was silent on a few cases, so I chose:
+- **Bad ids:** an id that isn't a plain positive integer (for example `abc`, `0` or `01`) gets 404.
+- **Order of checks:** a missing room is checked before a bad `date`, so an unknown room gets 404 even if `date` is also wrong.
+- **Fractional seconds:** a time with them is rejected as not on a quarter hour.
+- **Extra JSON:** a request body with anything after the JSON value gets 400.
+- **Body size:** bodies are capped at 1 MB.
+- **Titles:** they are stored trimmed.
+
+If `state.json` is corrupt, `NewHandler` returns an error instead of starting empty.

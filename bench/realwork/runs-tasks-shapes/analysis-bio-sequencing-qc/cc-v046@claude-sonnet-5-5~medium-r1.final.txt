@@ -1,0 +1,16 @@
+I've written the QC results for run 42 to `answers.json` in the README's format. One sample fails the acceptance threshold: **S03**, with 70.44% of its reads passing against the 85% minimum.
+
+S07 passes at 86.8%, even with its adapter dimers. I computed everything with a Python script following the README protocol exactly. I did not independently cross-check the figures.
+
+I applied the run notes' corrections:
+- **S03 and S04:** I swapped their barcodes, so S03's reads are in the `TTAGGCAT` file and S04's are in `TGACCAGT`.
+- **S05:** I combined its two lanes (2,550 reads in total).
+- **S08:** I left it out of every answer, including the totals, the conditions and the failing-samples list.
+
+Run-wide figures for the seven remaining samples:
+- **Reads passing:** 87.88%.
+- **Reads shortened by adapter trimming:** 3,899.
+- **Reads discarded:** 1,862 as too short, 298 for too many Ns and 634 for low quality.
+- **Most frequent 6-mer:** `GTCCAT` in the control samples and `CTTGAC` in the treated samples.
+
+The script is at `/tmp/qc/qc.py`, outside the repo.

@@ -1,0 +1,15 @@
+Fixed: every `import` block for a `for_each` (or `count`) resource is now honored, not just the first one.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by config resource, one entry per resource. A second block for the same resource hit the "already present" check and was silently skipped. That's why the first-declared block survived regardless of key order.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice per resource, so all blocks in the same module are kept. The parent-overrides-child rule is preserved: blocks from a different (ancestor) module still win over the child's.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens those slices into the import target list.
+- `internal/terraform/context_import_test.go`: new `TestContextImport_forEachMultipleImportBlocks`, which plans a `for_each` resource with three import blocks and asserts each instance gets its own import ID.
+
+**Verification:**
+- The new test fails on the original code with only `["a"]` imported, matching the report, and passes with the fix.
+- `go test ./internal/refactoring/ ./internal/terraform/ -count=1` passes, and `go test ./internal/command/ -run Import` passes.
+- gofmt is clean.
+
+**Not changed:** `concreteResource` in `node_resource_plan.go` still uses `importTargets[0].Config` as the `importConfig` for every instance. That field only feeds config generation, which the code notes isn't supported for `for_each`, so I left it alone. If generated config is ever supported for multi-instance imports, that line should pick the block matching each instance.

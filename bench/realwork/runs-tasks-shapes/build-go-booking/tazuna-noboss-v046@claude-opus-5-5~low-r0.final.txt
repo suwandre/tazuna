@@ -1,0 +1,18 @@
+I've built the booking service in `booking/booking.go`, with `cmd/rooms/main.go` serving it on `:8080` using `./data`. It uses only the Go standard library. All tests pass, run three times with the race detector on, and `go vet` and `gofmt` are clean.
+
+**How it works**
+- **Routing:** I wrote the routing by hand so every response is JSON with `Content-Type: application/json`, including 404 for unknown paths and 405 for the wrong method. The 405 also includes an `Allow` header. A non-numeric or non-positive id (e.g. `/rooms/abc`) answers 404.
+- **Saving:** All rooms, bookings and both id counters are kept in one file, `dataDir/state.json`. Every change writes a temporary file, syncs it to disk and renames it over the old one, so a crash can't leave a half-written file. The change only takes effect in memory after the save succeeds; if saving fails the request answers 500 and nothing changes. A new `NewHandler` on the same folder reloads everything, so ids are never reused.
+- **Concurrency:** One lock covers the overlap check and the save, so two simultaneous requests can never book overlapping times.
+- **Booking checks:** They run in the spec's order: 404, then 400, then 422, then 409. Times are converted to UTC before the quarter-hour check and always come back with a `Z` suffix.
+- **Lists and availability:** Bookings are sorted by start time. Availability uses the 08:00–18:00 UTC window minus the bookings, and merges overlapping busy time.
+
+**Choices where the spec is silent**
+- Name length is counted in characters, not bytes.
+- Deleting a booking that doesn't exist answers 404.
+- A path with a trailing slash, such as `/rooms/`, answers 404.
+- An empty `?date=` answers 400.
+- Bookings with the same start time are ordered by id.
+- Request bodies are limited to 1 MB.
+
+**Tests** (`booking/booking_test.go`): they cover room validation and the case-insensitive duplicate-name check, every booking error in order, back-to-back bookings, bookings across midnight in the `?date=` filter, availability, deleting, restarting on the same folder, and 50 requests racing for the same time slot (exactly one succeeds).

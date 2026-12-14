@@ -1,0 +1,15 @@
+I've written the 2025 summary to `answers.json` in the memo's format. I ran the rules in a script, but I haven't cross-checked the figures another way.
+
+- **ST03 temperatures:** The changelog says ST03's logger switched from Fahrenheit to Celsius at 2025-04-15T09:00Z. I converted every earlier ST03 row from Fahrenheit to Celsius before doing anything else. I did this after excluding `-9999` values, so missing values stayed missing.
+- **Duplicates:** For each repeated timestamp I kept only the first row in the file. I dropped the others entirely, even when their values differed. That removed 235 rows across all files, counting rows outside 2025 too, since the memo says "whole files".
+- **ST02, ST04 and ST06 precipitation:** These are JSONL files with precipitation in tenths of a millimetre. I divided by 10.
+- **Rows used:** I shifted each timestamp by the station's offset and kept only local-2025 rows. I counted a day as complete with at least 18 valid temperatures.
+
+A few headline results:
+- **Longest heatwave:** ST04, 15 days starting 2025-08-14.
+- **Coldest night:** ST03, −21.83 °C on 2025-01-20.
+- **Wettest day:** ST04, 83.5 mm on 2025-10-06.
+
+The cold ST03 reading is a Fahrenheit conversion. ST03's first row, 24.4, becomes −4.2 °C.
+
+My analysis script is in `/tmp/ws_scripts/an.py`, outside the repo. I haven't committed anything.

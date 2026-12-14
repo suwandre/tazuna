@@ -1,0 +1,24 @@
+Fixed. Your example now adapts correctly (`"body": "{"`). A `{` or `}` inside quotes, backticks or a heredoc is now treated as plain text, not as the start or end of a block.
+
+**Cause:** the parser and the token reader decided whether a token opened or closed a block by looking only at its text. In your example, the quoted `"{"` counted as opening a block, so `respond` got no argument and the next `}` was used up in the wrong place. The parser already had a partial check for quoted `{` that skipped one error message but still counted it as a block opener.
+
+**Fix (in `caddyconfig/caddyfile/`):**
+- `lexer.go`: two small helpers, `isOpenBrace()` and `isCloseBrace()`, that are true only for a `{` or `}` that wasn't quoted.
+- `parse.go` and `dispenser.go`: every place that opens or closes a block now uses those helpers. That covers server blocks, snippets, named routes, `import` and `NextArg`/`NextBlock`. The partial quoted-`{` check is gone because it's no longer needed.
+
+A few things that didn't change:
+- **Site addresses:** a site address of `"{"` is still rejected, by the existing "cannot end with a curly brace" check.
+- **Unquoted import arguments:** if an import argument is placed into a snippet as an unquoted `{args[0]}` and turns into a bare `{`, it still counts as a brace, same as before.
+- **`caddy fmt`:** it already left quoted braces alone.
+
+**Tests:**
+- `parse_test.go`: new cases in `TestParseOneAndImport`, plus a new `TestQuotedBracesInSnippetsAndImports` covering snippets, named routes and an unclosed block.
+- `dispenser_test.go`: new `TestDispenser_QuotedBraces` (`RemainingArgs`, `NextArg`, `NextBlock`).
+- `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`: a full Caddyfile-to-JSON adapt test.
+
+**Results:**
+- I confirmed the new tests fail without the fix and pass with it.
+- `go build ./...` succeeds and `golangci-lint` reports 0 issues on the package.
+- `go test -race -short` passes for `./caddyconfig/...`, `./modules/...` and `./caddytest/...`, with one exception. Three Unix-socket tests in `caddytest/integration` fail in this checkout because the temp directory path is too long for macOS socket paths (`bind: invalid argument`). With `TMPDIR=/tmp` that package passes too, so it's this environment, not the change.
+
+Nothing is committed. If this goes into a PR, the project's `AGENTS.md` asks you to say it was AI-assisted (Claude Opus 5.5) and to make sure you can explain every changed line.

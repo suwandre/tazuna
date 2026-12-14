@@ -1,0 +1,15 @@
+Implemented the fix.
+
+Summary of changes:
+- Added `Wrapped` to `*NumberLiteral` and made `NumberLiteral.String()` emit parentheses when set.
+- Widened duration-expression AST fields (`OriginalOffsetExpr`, `RangeExpr`, `StepExpr`) from `*DurationExpr` to `Expr` so they can retain a parenthesized `*NumberLiteral`.
+- Updated the grammar and generated parser so parenthesized single duration literals are preserved in offsets, range selectors, and subquery range/step positions.
+- Updated offset handling to retain the original wrapped literal alongside the computed offset.
+- Updated subquery printing to prefer `StepExpr` over the computed `Step`, matching range/offset behavior.
+- Included `wrapped` in the API’s duration-expression translation for number literals.
+- Added/updated parser, printer, and API translation tests, including all reported reproduction cases.
+
+Verified with:
+- `go test ./promql/...`
+- `go test ./web/api/v1`
+- `go build ./...`

@@ -1,0 +1,23 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and the legacy `k6 cloud` command. It runs the script with 1 VU and 1 iteration and keeps the scenario config. The new tests pass and lint is clean. One existing test in `internal/cmd` fails, `TestStdLogOutputIsSet`, but it fails the same way with my changes removed: the sandbox blocks its outbound request.
+
+**How it works**
+- The flag is defined once in the shared option flags (`internal/cmd/options.go`), so `k6 cloud upload` also gets it.
+- The change is applied to the *consolidated* config, after all config sources are merged and before the shortcut options are turned into scenarios (`internal/cmd/test_load.go`, logic in `internal/cmd/config.go`). That way your #883/#2529 concern is handled. It also means `cloud` and `archive` pick it up, because they save the consolidated options rather than the derived ones.
+
+**Behaviour**
+- **No scenarios:** a `default` scenario with 1 VU and 1 iteration runs `default()`. Any `vus`, `duration`, `iterations` or `stages` in the script, env or config file are dropped.
+- **One scenario:** it keeps its name, `exec`, `env`, `tags` and `options` (browser options included), and its executor becomes `shared-iterations` with 1 VU and 1 iteration. Everything else is dropped, including `startTime`, `gracefulStop` and `maxDuration`, so it runs on the executor defaults.
+- **More than one scenario:** fails with `--once can run a single scenario only, but N scenarios are configured` (invalid-config exit code).
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with `--once cannot be combined with --<flag>`.
+- `setup()` and `teardown()` run as normal. An archive made with `--once` keeps running only once when you later `k6 run` it.
+
+**Things you might not expect**
+- Environment variables such as `K6_ITERATIONS` or `K6_VUS` are silently dropped rather than rejected; only the CLI flags cause an error.
+- Because env vars rank above the script, setting `K6_ITERATIONS` already wipes the script's scenarios before `--once` runs. In that case `--once` runs `default()`, not the scenario's `exec` function. That is how config precedence already works, not something `--once` adds.
+- These two checks happen after the script is loaded, so the error appears after init code has run rather than straight away.
+
+**Tests**
+- `TestApplyOnceMode` in `internal/cmd/config_test.go` covers the change itself.
+- `internal/cmd/tests/cmd_run_once_test.go` covers each command end to end, including the error cases and replaying an archive made with `--once`.
+
+Nothing is committed yet.

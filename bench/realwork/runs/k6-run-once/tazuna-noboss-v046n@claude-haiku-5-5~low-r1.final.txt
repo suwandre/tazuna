@@ -1,0 +1,27 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (local and remote). The `internal/cmd` and `lib/executor` suites pass except `TestStdLogOutputIsSet`, which also fails on the untouched base commit, so it's a pre-existing sandbox/network failure.
+
+**Behaviour, checked with a built binary:**
+- **No scenarios** (script exports `default`): runs `default()` with 1 VU and 1 iteration. A script's `options.iterations: 10` and `vus: 4` are discarded.
+- **Single scenario:** runs that scenario as `shared-iterations` with 1/1. `exec`, `env`, `tags` and browser `options` are kept; `startTime`, `gracefulStop`, `duration` and `stages` are dropped.
+- **Multiple scenarios:** errors with "can only run a single scenario, but 2 scenarios are configured".
+- **Conflicts:** `--once --iterations 10` errors with "--once cannot be combined with --iterations".
+- **Archive:** the archive contains the 1/1 shared-iterations scenario.
+
+**Choices I made where the spec was silent:**
+- **More conflict flags:** `--vus`, `--duration` and `--stage` also error with `--once`, not just `--iterations`. These are the other flags `--once` overrides, so silently ignoring them seemed worse. The check only looks at command-line flags, so script options don't trigger it.
+- **CLI only:** `--once` is not settable from the config file or `K6_ONCE`, and it is not persisted to the config file.
+- **Derived options for archive/upload:** `k6 archive` and `k6 cloud run` normally send the consolidated options, which lack the once scenario. With `--once` they send the derived options instead, via a new `archiveOptions()` helper.
+- **Default `maxDuration`:** the once scenario keeps shared-iterations' default `maxDuration`, because validation rejects a zero value.
+
+**Files:**
+- `lib/executor/once.go` (new): the scenario transform.
+- `internal/cmd/config.go`: the flag, `Config.Once`, and the derivation hook.
+- `internal/cmd/test_load.go`: the conflict check and `archiveOptions()`.
+- `internal/cmd/archive.go`, `cloud.go`, `cloud_run.go`: flag wiring.
+- Tests: `lib/executor/once_test.go` and `internal/cmd/once_test.go`.
+
+**Not done:**
+- No docs or release-notes entry.
+- No `internal/cmd/tests` integration test.
+- Remote `k6 cloud run --once` was not exercised end to end, since there is no cloud auth here. It shares the archive path, which I did test.
+- Nothing is committed.

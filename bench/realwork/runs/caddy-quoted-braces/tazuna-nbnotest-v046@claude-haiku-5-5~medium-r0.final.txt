@@ -1,0 +1,25 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The issue's Caddyfile now adapts to `"body": "{"`.
+
+**Cause:** The lexer already keeps a quoted `"{"` as a token with text `{`, and it records that the token was quoted. The parser and dispenser compared only the text, so a quoted brace was treated as a real block delimiter.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each one requires the token to be unquoted.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-structure check now uses these helpers. That covers `NextArg`, `NextBlock`, `ArgErr`, the directive loop, the address loop, import/snippet handling, and `blockTokens`.
+
+The formatter already handled quoted braces correctly, so it needed no change.
+
+**Tests:**
+- `parse_test.go`: a table test covering quoted braces as arguments, across multiple directives and server blocks, and before a real block. It also checks that an unquoted `}` and an unclosed quoted `{` still produce errors. A second test checks that the quoted arguments are kept as tokens.
+- `dispenser_test.go`: `NextArg` accepts quoted braces, `NextBlock` ignores them, and `ArgErr` no longer reports them as block openings.
+- `formatter_test.go`: a guard case for indentation with quoted braces.
+- `caddytest/integration/caddyfile_adapt/quoted_braces_in_args.caddyfiletest`: an end-to-end adapt fixture.
+
+I stashed the source changes and reran the new tests. They fail on the original code and pass with the fix.
+
+**Results:**
+- `gofmt`, `go vet`, `go build ./...` are clean.
+- `golangci-lint run` reports 0 issues on `caddyconfig/caddyfile`.
+- `go test -race -short ./caddyconfig/...` passes.
+- `go test -race -short ./caddytest/integration/` passes except three Unix-socket tests. They fail with `bind: invalid argument` on the original code too. The worktree path is long enough to exceed macOS's socket path limit, so I treated them as environmental.
+
+I did not commit or open a PR. Per `AGENTS.md`, AI-assisted contributions must be disclosed to reviewers, and the human author must be able to explain every line. Both apply if you open a PR from this.

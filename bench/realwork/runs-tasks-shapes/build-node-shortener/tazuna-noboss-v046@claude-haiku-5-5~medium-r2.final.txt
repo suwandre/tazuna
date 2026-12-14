@@ -1,0 +1,24 @@
+Shorty is built to the spec. It uses only Node's standard library, and all 33 tests pass (`npm test`). I haven't committed anything.
+
+**Files**
+- `server.mjs`: `createServer(options)` with routing, validation, rate limiting, and the CLI entry (`node server.mjs --port 8080 --data ./data [--base-url URL]`). Importing it starts nothing.
+- `store.mjs`: storage. Each change (create, click, delete) is appended as a JSON line to `dataDir/links.jsonl` and fsynced before the response. On start the log is replayed, so links, clicks, token hashes and every code ever issued survive a restart.
+- `views.mjs`: HTML pages. All user-supplied values go through the spec's escaping.
+- `test/shorty.test.mjs`: 33 tests that run the real server over HTTP with a fixed clock.
+- `package.json` gets a `test` script; `README.md` documents the options and layout.
+
+**How the spec is covered**
+- Codes are case-sensitive. Generated codes use `crypto.randomInt` and never repeat a code ever issued. Aliases are checked against reserved words case-insensitively, and a deleted link's code stays taken.
+- Expiry accepts RFC 3339 with a zone only, rejects nonexistent dates, and enforces "future" and "at most 365 days". Stored times are UTC.
+- Delete tokens are 32 random bytes, shown once, and stored only as a SHA-256 hash, compared in constant time.
+- Creation checks run in the spec's order: rate limit, content type, 8 KiB body, validation, alias conflict. The rate limit is re-checked at commit time, so concurrent requests cannot exceed 10 per minute.
+- The redirect is 302 with `Cache-Control: no-store`. Only 302s count as clicks.
+
+**Judgement calls the spec leaves open**
+- **HEAD** is not supported; it gets 405, since the spec lists only GET and POST.
+- **Location** percent-encodes any character outside printable ASCII, not just non-ASCII. Otherwise an embedded newline or space would make an invalid header and crash the response.
+- **Rate-limit window**: a creation counts while it is strictly less than 60 s old. `Retry-After` is the seconds until the 10th-most-recent creation leaves the window, rounded up.
+- **Reserved aliases** are a 400 (invalid input), not a 409.
+- **`/api` itself** gets the JSON 404, same as anything under `/api/`.
+- **Writes are synchronous** (`writeFileSync` plus `fsyncSync` per event). That is simple and correct for a small service, but it blocks the event loop on every click, so it will limit throughput under heavy load.
+- A **torn final record** after a crash is dropped on load, because it was never acknowledged. A corrupt record mid-file stops startup with an error.

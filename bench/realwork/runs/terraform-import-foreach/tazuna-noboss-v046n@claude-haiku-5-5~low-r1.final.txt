@@ -1,0 +1,18 @@
+Both import blocks are now honored for a `for_each` resource. The reproduction plan shows `2 to import, 0 to add`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by `ConfigResource`. All import blocks targeting the same resource (`terraform_data.t["a"]` and `["b"]` both map to `terraform_data.t`) collapsed into one entry. A `continue` silently skipped the rest, so only the first block survived.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice. Multiple blocks in the same module are all kept. The existing rule that a parent module's block overrides a child's for the same resource is preserved.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices.
+- `internal/refactoring/import_statement_test.go` plus a `testdata/import-statements-multiple` fixture: a regression test covering two blocks on one resource, and the child-module case.
+
+**Verification:**
+- `go vet` clean on both packages.
+- `go test ./internal/refactoring/` passes, including the new test.
+- `go test ./internal/terraform/ -run Import` passes.
+- The issue's reproduction, built from this tree, plans `2 to import, 0 to add, 2 to change`.
+
+I did not run the full `internal/terraform` suite, and I did not confirm that the new test fails on the old code.
+
+**Not addressed:** `node_resource_plan.go:354` sets `importConfig: n.importTargets[0].Config` for every instance. That field is only used for `-generate-config-out`, which doesn't support `for_each` yet, so it doesn't affect this bug. It would become wrong if config generation is extended to `for_each`.

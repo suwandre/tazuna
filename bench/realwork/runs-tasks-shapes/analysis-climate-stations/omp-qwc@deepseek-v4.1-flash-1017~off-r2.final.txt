@@ -1,0 +1,25 @@
+`answers.json` is written. One figure is not defensible: **precipitation for the three JSONL stations is garbage**.
+
+## The defect (JSONL precipitation)
+
+`prcp` is in tenths of a millimetre and `-9999` marks missing in *any* field. Taken literally:
+
+- 61, 54, 40 missing `prcp` hours at ST04/ST02/ST06 → −609.9, −539.5, −400.0 mm before real rain.
+- Converting the rest by `/10` gives annual sums of **−53848.9 / −60453.7 / −39687.3 mm**.
+- The distribution shows the unit is mm, not tenths: ST04's max is 142, i.e. 142.0 mm in one hour if the unit claim held. ST01 (CSV, mm) max is 6.2; ST05 6.5; ST03 6.8. ST06's 53 also fits the mm scale alongside its neighbours.
+- Interpreting `prcp` as mm: ST02 5384.9, ST04 6045.4, ST06 3968.7 mm/yr — physically plausible (wet coastal/maritime) next to ST01 484.7 and ST05 508.4.
+
+So the memo/heuristic "tenths" is contradicted by the data, and the sentinel yields negative totals. I followed the memo and left the literal numbers in `answers.json`; **do not print them**. Two consistent options:
+1. Treat `prcp` as mm (drop the `/10`) and mask `-9999` as missing → ST02 5384.9, ST04 6045.4, ST06 3968.7. This is what the data implies; the memo and the export spec need correcting.
+2. If the desk confirms tenths are intended, the sentinel must be masked — but the resulting totals are still implausible, so this doesn't fix it.
+
+`wettest_day` (ST03, 17.7 mm) is unaffected: CSV precipitation is coherent mm and no JSONL day exceeds ~10 mm.
+
+## Method highlights
+- ST03: rows stamped before `2025-04-15T09:00Z` converted F→C (pre-conversion range 24–48, post-conversion −17–…), `-9999` untouched.
+- Duplicates: first row per timestamp kept, file order, across whole files (ST02 35, ST04 140, ST05 60 → 235); ST05's October-end backfill handled identically.
+- Local days via fixed offsets (+05:30 for ST04); only local-2025 rows used.
+- Complete days: ≥18 valid temps; heatwaves strictly consecutive complete days with max ≥30.0, incomplete days break runs; ties broken by start then id.
+- 47–55 hours absent per station (ST05 has all 365 local days), folded into `missing_hours` with `-9999` temps: 130–191 per station, consistent with 43–117 `-9999` temps plus gaps.
+
+Checks run: output is valid JSON in the memo's schema; per-station `missing_hours` reconciles with raw `-9999` counts and missing days; temperature boundaries (frost 0.0, heatwave 30.0, min 18 h) verified against the computed day table.

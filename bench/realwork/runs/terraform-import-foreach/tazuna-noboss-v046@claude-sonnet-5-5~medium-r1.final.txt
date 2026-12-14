@@ -1,0 +1,11 @@
+Every `import` block is now honored, including several that target different instances of the same `for_each` resource. I didn't reproduce the original `terraform plan` run itself. The new plan-level test and the existing tests pass in `internal/terraform`, `internal/refactoring` and `internal/configs`.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the target config resource (`terraform_data.t`, with no instance key). Only the first block per resource survived, which is why the first-declared instance imported and the rest were silently dropped.
+
+**Fix:**
+- `FindImportStatements` in `internal/refactoring/import_statement.go` now returns a slice holding every import block. A block in a child module is still skipped when a parent module already imports the same resource, as before.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to match.
+
+**Test:** I added `TestContext2Plan_importForEachMultipleBlocks` in `internal/terraform/context_plan_import_test.go`. It uses a `for_each` resource with two import blocks and checks that both instances are planned as imports with the right IDs.
+
+I didn't test `count`. `node_resource_plan.go` passes `importTargets[0].Config` as the import config for every instance, but that value is only read when generating config, so I left it alone.

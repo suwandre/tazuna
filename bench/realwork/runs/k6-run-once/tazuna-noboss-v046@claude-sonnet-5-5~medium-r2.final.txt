@@ -1,0 +1,13 @@
+`--once` is now a flag on `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. The new `TestApplyOnce` and the existing option and config tests in `internal/cmd` pass. I did not run the whole test suite or try the flag end to end with `./k6 run script.js --once`.
+
+- **Where it runs:** the change is a new `applyOnce` function in `internal/cmd/test_load.go`, called right after config consolidation. `k6 archive` and `k6 cloud run` serialize the consolidated config, so they pick up the transformed scenario too.
+- **No scenarios:** you get a `default` scenario using `shared-iterations` with 1 VU and 1 iteration.
+- **One scenario:** it keeps its name, `exec`, `env`, `tags` and browser options, and becomes `shared-iterations` with 1 VU and 1 iteration. Start time and graceful stop are not kept.
+- **Script-level shortcuts:** `vus`, `iterations`, `duration` and `stages` set in the script are cleared.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Conflicting flags:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+- **Exit code:** errors use the invalid-config exit code.
+
+The flag is registered in `optionFlagSet`, so `k6 cloud upload` and bare `k6 cloud` also accept `--once`, which you didn't ask for. It only takes effect when the command runs the config consolidation. I haven't checked that path for `k6 cloud upload`. Moving the registration into the `run`, `cloud run` and `archive` flag sets would remove the extra exposure.
+
+I haven't committed anything.

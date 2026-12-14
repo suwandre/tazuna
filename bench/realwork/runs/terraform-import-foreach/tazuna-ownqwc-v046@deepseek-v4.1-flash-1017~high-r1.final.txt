@@ -1,0 +1,15 @@
+Implemented the fix.
+
+### What changed
+- `FindImportStatements` now returns a flat `[]ImportStatement` instead of a map keyed only by resource config address.
+- Internally it still tracks which module claimed each resource config. Import blocks from the **same** module are all retained, so multiple blocks targeting different `for_each` instances are honored.
+- Parent-module import blocks still override child-module imports for the same resource config.
+- Child modules are visited in sorted order for deterministic override behavior.
+- Updated `findImportTargets` to consume the flat statement list.
+- Added a regression test covering two import blocks targeting different instances of one `for_each` resource.
+
+### Verification
+- `go test ./internal/refactoring -count=1`
+- `go test ./internal/terraform -run 'TestContext2Plan_import|TestContextApply_import|TestContextPlan_import' -count=1`
+
+Both pass, including the new regression test and the existing parent/child import-override tests.

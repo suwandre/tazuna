@@ -1,0 +1,19 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. `go test` passes for `promql/parser`, `promql`, `promql/promqltest`, `web/api/v1` and `cmd/promtool`. I didn't run `make lint`, since golangci-lint isn't set up here; I ran `gofmt` and `go vet` instead.
+
+**The fix:** `*NumberLiteral` has no `Wrapped` field, so a parenthesised literal is now wrapped in a `*DurationExpr` that carries the flag. The evaluator already handles unary `+`/`-`, so the computed durations are unchanged.
+- `parse.go`: new helper `wrapParenDurationExpr`, used by `applyUnaryOpToDurationExpr`.
+- `generated_parser.y` and `generated_parser.y.go`: the paren rule calls the helper. I edited both by hand because goyacc isn't installed, so regenerating with goyacc would be a good check.
+
+**Results:**
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo[(5s)]` → `foo[(5s)]`
+- `foo offset (5m)` → `foo offset (5m)`
+
+**Choice for you:** `foo offset +(5)` prints as `foo offset (5)`, dropping the `+`. That matches how `+(5*2)` already prints, and the `+` is a no-op. If you want the `+` kept, it's a small change to the printer.
+
+**Tests:**
+- `printer_test.go`: added round-trip cases for the forms above.
+- `parse_test.go`: the existing `foo offset +(5)` and `foo offset -(5)` expectations encoded the old AST (a plain literal offset), so I updated them to the new shape. Those are the only existing expectations that changed.
+
+I haven't committed. The repo's guide asks for signed-off commits, a `release-notes` block in the PR body and a `Fixes` link, so those are the next steps if you want a PR.

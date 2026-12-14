@@ -1,0 +1,463 @@
+diff --git a/internal/cmd/archive.go b/internal/cmd/archive.go
+index 859a53b..491adc5 100644
+--- a/internal/cmd/archive.go
++++ b/internal/cmd/archive.go
+@@ -26,7 +26,7 @@ func (c *cmdArchive) run(cmd *cobra.Command, args []string) error {
+ 	// an execution shortcut option (e.g. `iterations` or `duration`),
+ 	// we will have multiple conflicting execution options since the
+ 	// derivation will set `scenarios` as well.
+-	if err := test.initRunner.SetOptions(test.consolidatedConfig.Options); err != nil {
++	if err := test.initRunner.SetOptions(test.archiveOptions()); err != nil {
+ 		return err
+ 	}
+ 
+diff --git a/internal/cmd/cloud.go b/internal/cmd/cloud.go
+index c750eeb..73e291e 100644
+--- a/internal/cmd/cloud.go
++++ b/internal/cmd/cloud.go
+@@ -188,11 +188,12 @@ func runCloudTest(gs *state.GlobalState, cmd *cobra.Command, args []string, opts
+ 	}
+ 
+ 	// It's important to NOT set the derived options back to the runner
+-	// here, only the consolidated ones. Otherwise, if the script used
++	// here, only the consolidated ones (unless --once is used, see archiveOptions()).
++	// Otherwise, if the script used
+ 	// an execution shortcut option (e.g. `iterations` or `duration`),
+ 	// we will have multiple conflicting execution options since the
+ 	// derivation will set `scenarios` as well.
+-	if err := test.initRunner.SetOptions(test.consolidatedConfig.Options); err != nil {
++	if err := test.initRunner.SetOptions(test.archiveOptions()); err != nil {
+ 		return err
+ 	}
+ 
+diff --git a/internal/cmd/cloud_run.go b/internal/cmd/cloud_run.go
+index add1188..35a9648 100644
+--- a/internal/cmd/cloud_run.go
++++ b/internal/cmd/cloud_run.go
+@@ -237,5 +237,6 @@ func getCloudRunLocalExecutionConfig(flags *pflag.FlagSet) (Config, error) {
+ 		Linger:          getNullBool(flags, "linger"),
+ 		NoUsageReport:   getNullBool(flags, "no-usage-report"),
+ 		NoArchiveUpload: getNullBool(flags, "no-archive-upload"),
++		Once:            getNullBool(flags, "once"),
+ 	}, nil
+ }
+diff --git a/internal/cmd/config.go b/internal/cmd/config.go
+index 617cdec..242cf5d 100644
+--- a/internal/cmd/config.go
++++ b/internal/cmd/config.go
+@@ -58,6 +58,10 @@ type Config struct {
+ 	// need to be able to pass down a configuration option that is only relevant to the cloud run command.
+ 	NoArchiveUpload null.Bool `json:"noArchiveUpload" envconfig:"K6_NO_ARCHIVE_UPLOAD"`
+ 
++	// Once is the --once flag. It is only available as a command line flag, so it
++	// can't be set from the config file or the environment.
++	Once null.Bool `json:"-" ignored:"true"`
++
+ 	// TODO: deprecate
+ 	Collectors map[string]json.RawMessage `json:"collectors"`
+ }
+@@ -89,6 +93,9 @@ func (c Config) Apply(cfg Config) Config {
+ 	if cfg.NoArchiveUpload.Valid {
+ 		c.NoArchiveUpload = cfg.NoArchiveUpload
+ 	}
++	if cfg.Once.Valid {
++		c.Once = cfg.Once
++	}
+ 	if len(cfg.Collectors) > 0 {
+ 		c.Collectors = cfg.Collectors
+ 	}
+@@ -102,7 +109,7 @@ func getPartialConfig(flags *pflag.FlagSet) (Config, error) {
+ 		return Config{}, err
+ 	}
+ 
+-	return Config{Options: opts}, nil
++	return Config{Options: opts, Once: getNullBool(flags, "once")}, nil
+ }
+ 
+ // Gets configuration from CLI flags.
+@@ -117,6 +124,7 @@ func getConfig(flags *pflag.FlagSet) (Config, error) {
+ 	}
+ 	return Config{
+ 		Options:       opts,
++		Once:          getNullBool(flags, "once"),
+ 		Out:           out,
+ 		Linger:        getNullBool(flags, "linger"),
+ 		NoUsageReport: getNullBool(flags, "no-usage-report"),
+@@ -322,6 +330,11 @@ func deriveAndValidateConfig(
+ ) (result Config, err error) {
+ 	result = conf
+ 	result.Options, err = executor.DeriveScenariosFromShortcuts(conf.Options, logger)
++	if err == nil && conf.Once.Bool {
++		// --once is applied after the shortcuts were derived into scenarios,
++		// so that it overrides the execution settings from any config source.
++		result.Options, err = executor.ConvertToSingleIteration(result.Options)
++	}
+ 	if err == nil {
+ 		err = validateConfig(result, isExecutable)
+ 	}
+diff --git a/internal/cmd/config_test.go b/internal/cmd/config_test.go
+index 5036e50..165291e 100644
+--- a/internal/cmd/config_test.go
++++ b/internal/cmd/config_test.go
+@@ -500,3 +500,82 @@ func TestWriteDiskConfigTightensPreExistingDirectoryPermissions(t *testing.T) {
+ 	assert.True(t, finfo.IsDir())
+ 	assert.Equal(t, configDirMode, finfo.Mode().Perm())
+ }
++
++func TestDeriveAndValidateConfigOnce(t *testing.T) {
++	t.Parallel()
++
++	isExec := func(string) bool { return true }
++
++	t.Run("no scenarios derives a single iteration", func(t *testing.T) {
++		t.Parallel()
++
++		conf, err := deriveAndValidateConfig(Config{Once: null.BoolFrom(true)}, isExec, nil)
++		require.NoError(t, err)
++		require.Len(t, conf.Scenarios, 1)
++		sc, ok := conf.Scenarios[lib.DefaultScenarioName].(executor.SharedIterationsConfig)
++		require.True(t, ok, "expected a shared-iterations executor, got %T", conf.Scenarios[lib.DefaultScenarioName])
++		assert.Equal(t, null.IntFrom(1), sc.VUs)
++		assert.Equal(t, null.IntFrom(1), sc.Iterations)
++	})
++
++	t.Run("shortcut options are overridden", func(t *testing.T) {
++		t.Parallel()
++
++		conf, err := deriveAndValidateConfig(Config{
++			Once: null.BoolFrom(true),
++			Options: lib.Options{
++				VUs:        null.IntFrom(5),
++				Iterations: null.IntFrom(50),
++			},
++		}, isExec, nil)
++		require.NoError(t, err)
++		require.Len(t, conf.Scenarios, 1)
++		sc, ok := conf.Scenarios[lib.DefaultScenarioName].(executor.SharedIterationsConfig)
++		require.True(t, ok)
++		assert.Equal(t, null.IntFrom(1), sc.VUs)
++		assert.Equal(t, null.IntFrom(1), sc.Iterations)
++		assert.False(t, conf.VUs.Valid)
++		assert.False(t, conf.Iterations.Valid)
++	})
++
++	t.Run("multiple scenarios are rejected", func(t *testing.T) {
++		t.Parallel()
++
++		_, err := deriveAndValidateConfig(Config{
++			Once: null.BoolFrom(true),
++			Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"a": executor.NewConstantVUsConfig("a"),
++				"b": executor.NewConstantVUsConfig("b"),
++			}},
++		}, isExec, nil)
++		var ecerr errext.HasExitCode
++		require.ErrorAs(t, err, &ecerr)
++		assert.Equal(t, exitcodes.InvalidConfig, ecerr.ExitCode())
++		assert.Contains(t, err.Error(), "--once can run a single scenario only")
++	})
++
++	t.Run("exec function is still validated", func(t *testing.T) {
++		t.Parallel()
++
++		_, err := deriveAndValidateConfig(Config{
++			Once: null.BoolFrom(true),
++			Options: lib.Options{Scenarios: lib.ScenarioConfigs{
++				"a": func() lib.ExecutorConfig {
++					ds := executor.NewConstantVUsConfig("a")
++					ds.Exec = null.StringFrom("missing")
++					return ds
++				}(),
++			}},
++		}, func(string) bool { return false }, nil)
++		require.Error(t, err)
++		assert.Contains(t, err.Error(), "function 'missing' not found in exports")
++	})
++}
++
++func TestConfigApplyOnce(t *testing.T) {
++	t.Parallel()
++
++	base := Config{}
++	assert.False(t, base.Apply(Config{}).Once.Valid)
++	assert.Equal(t, null.BoolFrom(true), base.Apply(Config{Once: null.BoolFrom(true)}).Once)
++}
+diff --git a/internal/cmd/options.go b/internal/cmd/options.go
+index 5dd9e55..2fdc694 100644
+--- a/internal/cmd/options.go
++++ b/internal/cmd/options.go
+@@ -8,6 +8,8 @@ import (
+ 	"github.com/spf13/pflag"
+ 	"gopkg.in/guregu/null.v3"
+ 
++	"go.k6.io/k6/v2/errext"
++	"go.k6.io/k6/v2/errext/exitcodes"
+ 	"go.k6.io/k6/v2/internal/build"
+ 	"go.k6.io/k6/v2/lib"
+ 	"go.k6.io/k6/v2/lib/types"
+@@ -28,6 +30,8 @@ func optionFlagSet() *pflag.FlagSet {
+ 	flags.DurationP("duration", "d", 0, "test duration limit")
+ 	flags.Int64P("iterations", "i", 0, "script total iteration limit (among all VUs)")
+ 	flags.StringSliceP("stage", "s", nil, "add a `stage`, as `[duration]:[target]`")
++	flags.Bool("once", false,
++		"run the script with 1 VU and 1 iteration, keeping the exec, env, tags and options of the scenario")
+ 	flags.String("execution-segment", "", "limit execution to the specified segment, e.g. 10%, 1/3, 0.2:2/3")
+ 	flags.String("execution-segment-sequence", "", "the execution segment sequence") // TODO better description
+ 	flags.BoolP("paused", "p", false, "start the test in a paused state")
+@@ -77,8 +81,27 @@ func optionFlagSet() *pflag.FlagSet {
+ 	return flags
+ }
+ 
++// validateOnceFlagConflicts returns an error if --once is enabled together with
++// any of the execution shortcut flags, which --once would otherwise silently override.
++func validateOnceFlagConflicts(flags *pflag.FlagSet) error {
++	if once, _ := flags.GetBool("once"); !once {
++		return nil
++	}
++	for _, name := range []string{"vus", "iterations", "duration", "stage"} {
++		if flags.Changed(name) {
++			return errext.WithExitCodeIfNone(
++				fmt.Errorf("--once cannot be combined with --%s", name), exitcodes.InvalidConfig)
++		}
++	}
++	return nil
++}
++
+ //nolint:funlen,gocognit,cyclop // this needs breaking up but probably should wait for croconf
+ func getOptions(flags *pflag.FlagSet) (lib.Options, error) {
++	if err := validateOnceFlagConflicts(flags); err != nil {
++		return lib.Options{}, err
++	}
++
+ 	opts := lib.Options{
+ 		VUs:                     getNullInt64(flags, "vus"),
+ 		Duration:                getNullDuration(flags, "duration"),
+diff --git a/internal/cmd/options_test.go b/internal/cmd/options_test.go
+index 2edf472..25a5051 100644
+--- a/internal/cmd/options_test.go
++++ b/internal/cmd/options_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
+ )
+ 
+ func TestParseTagKeyValue(t *testing.T) {
+@@ -62,3 +63,36 @@ func TestParseTagKeyValue(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestValidateOnceFlagConflicts(t *testing.T) {
++	t.Parallel()
++
++	testCases := []struct {
++		name string
++		args []string
++		err  string
++	}{
++		{"once alone", []string{"--once"}, ""},
++		{"once false with iterations", []string{"--once=false", "--iterations", "10"}, ""},
++		{"iterations alone", []string{"--iterations", "10"}, ""},
++		{"once with iterations", []string{"--once", "--iterations", "10"}, "--once cannot be combined with --iterations"},
++		{"once with vus", []string{"--once", "-u", "2"}, "--once cannot be combined with --vus"},
++		{"once with duration", []string{"--once", "-d", "10s"}, "--once cannot be combined with --duration"},
++		{"once with stage", []string{"--once", "-s", "10s:5"}, "--once cannot be combined with --stage"},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++			flags := optionFlagSet()
++			require.NoError(t, flags.Parse(tc.args))
++			_, err := getOptions(flags)
++			if tc.err == "" {
++				assert.NoError(t, err)
++			} else {
++				require.Error(t, err)
++				assert.Contains(t, err.Error(), tc.err)
++			}
++		})
++	}
++}
+diff --git a/internal/cmd/test_load.go b/internal/cmd/test_load.go
+index bfc6337..b71df75 100644
+--- a/internal/cmd/test_load.go
++++ b/internal/cmd/test_load.go
+@@ -591,6 +591,17 @@ type loadedAndConfiguredTest struct {
+ 	derivedConfig      Config
+ }
+ 
++// archiveOptions returns the options to set on the runner before building an
++// archive. Normally those are the consolidated options, since the shortcut options
++// are derived by the cloud. With --once, the derived options are used instead, so
++// the single-iteration scenario is explicit in the archive.
++func (lct *loadedAndConfiguredTest) archiveOptions() lib.Options {
++	if lct.consolidatedConfig.Once.Bool {
++		return lct.derivedConfig.Options
++	}
++	return lct.consolidatedConfig.Options
++}
++
+ func loadAndConfigureLocalTest(
+ 	gs *state.GlobalState, cmd *cobra.Command, args []string,
+ 	cliConfigGetter func(flags *pflag.FlagSet) (Config, error),
+diff --git a/lib/executor/once.go b/lib/executor/once.go
+new file mode 100644
+index 0000000..3f8821f
+--- /dev/null
++++ b/lib/executor/once.go
+@@ -0,0 +1,46 @@
++package executor
++
++import (
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++// ConvertToSingleIteration rewrites the single scenario in opts into a
++// shared-iterations scenario that runs with 1 VU and 1 iteration. The scenario
++// name, exec function, env, tags and scenario options are preserved, while all
++// other scenario fields (executor type, vus, iterations, duration, stages,
++// start time, graceful stop, etc.) are discarded. The top-level shortcut options
++// are cleared as well, so they can't conflict with the rewritten scenario.
++//
++// It returns an ExecutionConflictError if opts doesn't contain exactly one scenario.
++// It must be called after the shortcut options were derived into scenarios.
++func ConvertToSingleIteration(opts lib.Options) (lib.Options, error) {
++	if len(opts.Scenarios) != 1 {
++		return opts, ExecutionConflictError("--once can run a single scenario only")
++	}
++
++	result := opts
++	result.VUs = null.Int{}
++	result.Iterations = null.Int{}
++	result.Duration = types.NullDuration{}
++	result.Stages = nil
++	result.Scenarios = make(lib.ScenarioConfigs, 1)
++
++	for name, sc := range opts.Scenarios {
++		ds := NewSharedIterationsConfig(name)
++		// The defaults from NewSharedIterationsConfig are not marked as valid,
++		// so set the values explicitly.
++		ds.VUs = null.IntFrom(1)
++		ds.Iterations = null.IntFrom(1)
++		execFn := sc.GetExec()
++		ds.Exec = null.NewString(execFn, execFn != "")
++		ds.Env = sc.GetEnv()
++		ds.Tags = sc.GetTags()
++		ds.Options = sc.GetScenarioOptions()
++		result.Scenarios[name] = ds
++	}
++
++	return result, nil
++}
+diff --git a/lib/executor/once_test.go b/lib/executor/once_test.go
+new file mode 100644
+index 0000000..1235a49
+--- /dev/null
++++ b/lib/executor/once_test.go
+@@ -0,0 +1,100 @@
++package executor
++
++import (
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"gopkg.in/guregu/null.v3"
++
++	"go.k6.io/k6/v2/internal/lib/consts"
++	"go.k6.io/k6/v2/lib"
++	"go.k6.io/k6/v2/lib/types"
++)
++
++func TestConvertToSingleIteration(t *testing.T) {
++	t.Parallel()
++
++	t.Run("single scenario keeps exec, env, tags and options", func(t *testing.T) {
++		t.Parallel()
++
++		scOpts := &lib.ScenarioOptions{Browser: map[string]any{"type": "chromium"}}
++		in := lib.Options{
++			VUs:      null.IntFrom(10),
++			Duration: types.NullDurationFrom(time.Minute),
++			Stages:   []lib.Stage{{Duration: types.NullDurationFrom(time.Second)}},
++			Scenarios: lib.ScenarioConfigs{
++				"my_scenario": func() lib.ExecutorConfig {
++					ds := NewConstantVUsConfig("my_scenario")
++					ds.VUs = null.IntFrom(10)
++					ds.Duration = types.NullDurationFrom(time.Minute)
++					ds.StartTime = types.NullDurationFrom(5 * time.Second)
++					ds.GracefulStop = types.NullDurationFrom(time.Second)
++					ds.Exec = null.StringFrom("myFn")
++					ds.Env = map[string]string{"FOO": "bar"}
++					ds.Tags = map[string]string{"tag": "value"}
++					ds.Options = scOpts
++					return ds
++				}(),
++			},
++		}
++
++		out, err := ConvertToSingleIteration(in)
++		require.NoError(t, err)
++
++		// Top-level shortcut options are cleared.
++		assert.False(t, out.VUs.Valid)
++		assert.False(t, out.Iterations.Valid)
++		assert.False(t, out.Duration.Valid)
++		assert.Nil(t, out.Stages)
++
++		require.Len(t, out.Scenarios, 1)
++		sc, ok := out.Scenarios["my_scenario"].(SharedIterationsConfig)
++		require.True(t, ok, "expected a shared-iterations executor, got %T", out.Scenarios["my_scenario"])
++
++		assert.Equal(t, "my_scenario", sc.GetName())
++		assert.Equal(t, sharedIterationsType, sc.GetType())
++		assert.Equal(t, null.IntFrom(1), sc.VUs)
++		assert.Equal(t, null.IntFrom(1), sc.Iterations)
++		assert.Equal(t, "myFn", sc.GetExec())
++		assert.Equal(t, map[string]string{"FOO": "bar"}, sc.GetEnv())
++		assert.Equal(t, map[string]string{"tag": "value"}, sc.GetTags())
++		assert.Equal(t, scOpts, sc.GetScenarioOptions())
++
++		// Other scenario fields are discarded.
++		assert.False(t, sc.StartTime.Valid)
++		assert.Equal(t, time.Duration(DefaultGracefulStopValue), sc.GetGracefulStop())
++	})
++
++	t.Run("single scenario without exec", func(t *testing.T) {
++		t.Parallel()
++
++		in := lib.Options{Scenarios: lib.ScenarioConfigs{
++			lib.DefaultScenarioName: NewPerVUIterationsConfig(lib.DefaultScenarioName),
++		}}
++
++		out, err := ConvertToSingleIteration(in)
++		require.NoError(t, err)
++
++		require.Len(t, out.Scenarios, 1)
++		sc, ok := out.Scenarios[lib.DefaultScenarioName].(SharedIterationsConfig)
++		require.True(t, ok)
++		assert.Equal(t, consts.DefaultFn, sc.GetExec())
++		assert.Equal(t, null.IntFrom(1), sc.VUs)
++		assert.Equal(t, null.IntFrom(1), sc.Iterations)
++	})
++
++	t.Run("multiple scenarios are rejected", func(t *testing.T) {
++		t.Parallel()
++
++		in := lib.Options{Scenarios: lib.ScenarioConfigs{
++			"a": NewConstantVUsConfig("a"),
++			"b": NewConstantVUsConfig("b"),
++		}}
++
++		_, err := ConvertToSingleIteration(in)
++		require.Error(t, err)
++		assert.Contains(t, err.Error(), "--once can run a single scenario only")
++	})
++}

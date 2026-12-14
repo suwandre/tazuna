@@ -1,0 +1,9 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, and the tests in `./promql/...` pass.
+
+A parenthesised number or duration literal is now parsed as a wrapped `*DurationExpr` (unary `+` with `Wrapped: true`) instead of being collapsed into a bare `*NumberLiteral`.
+
+- **Printing:** `foo offset (5)`, `foo offset (5m)`, `foo[(5s)]` and `foo offset -(5)` now round-trip as written. `foo offset +(5)` prints as `foo offset (5)`, so the `+` is dropped, as it already is for `+(5m + 1m)`.
+- **Evaluation:** The parser no longer folds these into `OriginalOffset` or `Range`. The value now lives in `OriginalOffsetExpr` or `RangeExpr` and is computed by the engine, as for any other duration expression. The two existing parse tests for `foo offset +(5)` and `foo offset -(5)` expected the folded form, so I changed their expectations to the new AST.
+- **Hand-edited parser:** `goyacc` isn't installed here and couldn't be fetched, so I made the same change by hand in `generated_parser.y` and `generated_parser.y.go`. Please run `make parser` to confirm the generated file matches.
+
+The code changes are in `promql/parser/parse.go` and the two parser files above. I added the issue's cases to `TestExprString` in `printer_test.go`.

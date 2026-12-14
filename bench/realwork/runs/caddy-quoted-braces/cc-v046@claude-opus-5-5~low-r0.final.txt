@@ -1,0 +1,20 @@
+The Caddyfile from the issue now parses: a quoted `"{"` or `"}"` (or the backtick form) is treated as an ordinary value and no longer opens or closes a block. Only bare `{` and `}` affect block structure now.
+
+**What changed** (all in `caddyconfig/caddyfile/`):
+- **`lexer.go`**: two new helpers on `Token`, `isOpenBrace()` and `isCloseBrace()`. They return true only for a `{` or `}` that wasn't quoted.
+- **`parse.go`**: every place that matched brace text now uses the helpers. That covers the end of site addresses, the directive and directives loops, the opening and closing brace checks, block-content collection, and the code that detects snippets.
+- **`dispenser.go`**: `NextArg`, `NextBlock` and the nesting updates use the helpers too. So a module's `UnmarshalCaddyfile` now gets `"{"` as a normal argument.
+
+**Tests:**
+- **`TestQuotedBracesDoNotAffectBlocks`** in `parse_test.go` covers the issue's case, a quoted `}`, backtick quoting, a quoted brace inside a nested block, and an unclosed block that must still be an error.
+- **`TestDispenser_QuotedBraces`** in `dispenser_test.go` checks that a quoted `{` comes through as an argument and a quoted `}` inside a block doesn't close it.
+
+**Results:**
+- `go test ./caddyconfig/... ./modules/caddyhttp/...` passes.
+- `./caddytest/integration` has 12 failing tests (ProxyProtocol, Unix socket, SNI placeholder). The same 12 fail on the unchanged code, so this change didn't cause them.
+- `TestACMEServerWithDefaults` failed once with my change applied and passed when I re-ran it alone, so it looks flaky.
+- I didn't run the full `go test -race -short ./...` or `golangci-lint`.
+
+One behavior change to flag: a config that relied on a quoted `"{"` to open a block will now get that brace as an argument instead.
+
+If you open a PR, the project's contributing rules say to state that the change was AI-assisted (Claude Opus 5.5), and you'll need to be able to explain every line.

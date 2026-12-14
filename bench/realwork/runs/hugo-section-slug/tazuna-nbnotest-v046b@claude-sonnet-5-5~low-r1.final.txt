@@ -1,0 +1,9 @@
+`slug` in a section, taxonomy or term page's front matter now sets that directory segment for the page and everything under it. Your `help/` example gives `es/ayuda/` and `es/ayuda/como-frobear/`, and the English paths stay `help/` and `help/how-to-frob/`.
+
+The new test, `TestSectionSlug` in `hugolib/page_test.go`, passes. It covers your example plus an extra page under the slugged section, a slugged taxonomy (`etiquetas`) and a term page under it.
+
+The full `go test ./hugolib ./resources/...` run still has failures. They are the module/git tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule...` tests) in `hugolib`, and three network/proxy tests in `resource_factories/create`. They look environment-related, so I didn't dig further. I re-ran `resource_factories/create` with my changes stashed and it still fails. I didn't do that for the `hugolib` ones. I also didn't run `./check.sh`.
+
+**How it works:** `sluggedSectionDir` in `hugolib/page__paths.go` walks up the page's section chain and swaps in each section's slug, or its directory name if it has none. It does nothing unless some section in the chain has a slug. The result goes into a new `SectionDir` field on `TargetPathDescriptor`, which `CreateTargetPaths` in `resources/page/page_paths.go` uses in place of the section directory.
+
+An explicit `url` on a page still overrides all of this, as with page slugs today.

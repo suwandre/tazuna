@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 cloud run` (with or without `--local-execution`), and `k6 archive`. The new tests pass, but four existing tests in `internal/cmd/...` fail, and they fail the same way on the untouched baseline.
+
+**What it does:**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration. Script-level `vus`, `duration`, `iterations` and `stages` are dropped.
+- **One scenario:** keeps its name, `exec`, `env`, `tags` and `options` (browser options), and switches it to a `shared-iterations` executor with 1 VU and 1 iteration. Everything else is dropped, including `startTime`, `gracefulStop` and `duration`.
+- **More than one scenario:** fails with `--once can run a single scenario only, but 2 were configured: a, b`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with, for example, `--once cannot be combined with --vus, --iterations`. Both errors use the invalid-config exit code (104).
+- `setup()` and `teardown()` run as usual.
+- **`k6 archive --once`:** the archive stores the 1/1 scenario, so `k6 run archive.tar` runs once without the flag. Cloud uploads get the same scenario.
+
+The change happens after all config sources are merged, and before thresholds are parsed and scenarios derived. The code is in `applyOnceMode` and `validateOnceFlags` in `internal/cmd/config.go`, called from `internal/cmd/test_load.go`; the flag is defined in `internal/cmd/options.go`. Because the flag sits in the shared option flags, `k6 cloud upload` also accepts it.
+
+**One behaviour to know about:** an env variable like `K6_ITERATIONS=10` already replaces the script's `scenarios` when k6 merges config, with a warning. `--once` follows that, so in that case it runs `default()` once, not the script's scenario. Only CLI flags give the "cannot be combined" error. If you'd rather env shortcuts also be rejected, or the script's scenarios be kept, that's a small change.
+
+**Tests:**
+- Unit tests in `internal/cmd/config_test.go` cover the transform and the flag checks.
+- `internal/cmd/tests/cmd_run_once_test.go` covers `run`, `archive` (including running the archive afterwards), `cloud run` against the mock API (checking the uploaded archive), and the error cases for `cloud run`, with and without `--local-execution`.
+- I also ran it by hand with a built binary.
+- `golangci-lint` reports 0 issues. `go test -race ./internal/cmd/...` passes apart from the four tests below.
+
+**Failures in `internal/cmd/...`:**
+- `TestRunTags`, `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute` and `TestSSLKEYLOGFILEARelative` fail with or without my changes. They look like they need network access this environment doesn't allow.
+- `lib/executor`'s `TestVUHandleStartStopRace` timed out once under `-race`; it passed when I re-ran it on its own.
+
+I haven't created a branch or committed anything.

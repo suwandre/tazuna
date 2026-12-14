@@ -1,0 +1,19 @@
+I added the `--once` flag. It works with `k6 run`, `k6 cloud run` (with or without `--local-execution`) and `k6 archive`. The new tests pass, and so do the existing config tests in `internal/cmd`. I didn't run `k6 cloud run` itself, but it goes through the same code and the same flag set as the others.
+
+**How it works:**
+- **New file `internal/cmd/once.go`:** it checks the flag and rewrites the scenario config.
+  - If the script exports only `default`, it runs that with 1 VU and 1 iteration.
+  - If there is one scenario, it keeps the scenario's name, `exec`, `env`, `tags` and `options` (including browser options). The executor becomes `shared-iterations` with 1 VU and 1 iteration, and every other field is dropped.
+  - Top-level `vus`, `iterations`, `duration` and `stages` are cleared, so values set in the script don't get in the way.
+- **Errors:** with more than one scenario you get `--once can run a single scenario only`. Combining it with `--vus`, `--iterations`, `--duration` or `--stage` gives `--once cannot be combined with --<flag>`. Both exit with the invalid-config code.
+- **Where it runs:** the flag is in the shared options flag set in `options.go`, which is why all four commands get it. The rewrite happens in `consolidateDeriveAndValidateConfig` (`test_load.go`), right after config consolidation, as the proposal asks.
+- **Archives:** the rewrite also applies to the config that archives and cloud uploads save. I built the binary and ran `k6 archive --once` on a `constant-vus` scenario with `exec: 'f'`. The archive held `{executor: shared-iterations, vus: 1, iterations: 1, exec: 'f'}`.
+
+**Behaviour you might not expect:**
+- The conflict check only looks at command-line flags. If `K6_VUS` or `K6_ITERATIONS` is set in the environment, `--once` silently overrides it instead of failing.
+- Fields like `startTime`, `gracefulStop` and `maxDuration` are reset to their defaults rather than kept.
+
+**Tests** are in `internal/cmd/tests/cmd_run_once_test.go`:
+- With one scenario, `setup` and `teardown` run, the iteration runs once, and its name, executor, `exec`, env and tags come through correctly.
+- With only `default`, a script that sets `vus` and `duration` still runs a single iteration.
+- Each error case is covered.

@@ -1,0 +1,42 @@
+Implemented `--once` for single-run execution mode.
+
+## What changed
+
+- Added the `--once` flag to the shared run option set, so it is available for:
+  - `k6 run`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+  - `k6 archive`
+- Added `RunOnce` to the cmd config with `once` / `K6_ONCE` support and merge semantics.
+- Applied the transformation **after configuration consolidation**:
+  - No scenarios → creates a `default` `shared-iterations` scenario with 1 VU / 1 iteration.
+  - One scenario → keeps the scenario name, `exec`, `env`, `tags`, and scenario `options`, while replacing the executor with `shared-iterations` at 1 VU / 1 iteration.
+  - More than one scenario → fails with `--once can run a single scenario only`.
+  - Clears `vus`, `iterations`, `duration`, and `stages`.
+- Added shortcut-flag validation:
+  - `--once --iterations ...` → `--once cannot be combined with --iterations`
+  - Same behavior for `--vus`, `--duration`, and `--stage`, including shorthands.
+- Added `BaseConfig.GetBaseConfig()` so scenario `exec`, `env`, `tags`, and `options` are preserved exactly during transformation.
+- Added `--once` examples to `run` and `cloud run` help output.
+
+## Tests added
+
+- Unit tests for scenario transformation, base config preservation, multiple-scenario errors, flag conflicts, and config extraction.
+- Integration tests for:
+  - `k6 run --once` with no scenarios, single scenarios, setup/teardown, and shortcut conflicts.
+  - `k6 archive --once`, including archive metadata verification.
+  - `k6 cloud run --once` archive upload.
+  - `k6 cloud run --local-execution --once`.
+
+## Verification
+
+Passing:
+
+```bash
+go build ./...
+go test ./internal/cmd/ ./internal/cmd/tests/ ./lib/executor/ \
+  -run 'TestApplyRunOnce|TestValidateRunOnceFlags|TestGetConfigRunOnce|TestGetCloudRunLocalExecutionConfigRunOnce|TestArchiveRunOnce|TestRunOnce|TestCloudRunOnce|TestCloudRunLocalExecutionOnce|TestConfigConsolidation|TestDeriveAndValidateConfig|TestArchiveContains|TestDerive'
+golangci-lint run ./internal/cmd/... ./lib/executor/...
+```
+
+The full `internal/cmd` suite still reports four unrelated failures that also fail on the unmodified base commit: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILERelative`, and `TestRunTags` (environment/network-related).

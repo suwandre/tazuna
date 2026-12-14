@@ -1,0 +1,15 @@
+Wrote `answers.json` at the repo root.
+
+Key handling:
+- Applied fixed UTC offsets to assign local 2025 days; excluded all non-2025 local rows.
+- Converted ST03 temperatures from °F for rows before `2025-04-15T09:00Z`; used °C after.
+- Kept only the first row per timestamp; dropped 235 duplicate rows total.
+- Treated `-9999` as missing; converted JSONL precipitation from tenths of mm.
+- Used only complete days (≥18 valid temps) for temperature metrics; precipitation used all valid hours.
+- Rounded temperatures to 2 decimals and precipitation to 1 decimal only at the end.
+
+Highlights:
+- Warmest stations require local-month logic: ST06 peaks in `2025-01`.
+- Longest heatwave: ST04, starting `2025-08-14`, 15 days.
+- Coldest night: ST03, `2025-01-20`, `-21.83 °C`.
+- Wettest day: ST04, `2025-10-06`, `83.5 mm`.

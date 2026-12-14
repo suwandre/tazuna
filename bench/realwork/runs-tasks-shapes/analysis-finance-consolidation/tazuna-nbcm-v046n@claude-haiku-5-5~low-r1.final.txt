@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A (USD) | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income (USD) | 8,307,785.34 |
+| Intercompany revenue eliminated (USD) | 1,744,148.40 |
+| Top 3 external customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I applied the memo's rules as written:
+- **Duplicates:** the German export repeats 72 entry IDs. Each repeat is an identical row, so I counted each entry once.
+- **Reversals:** 420 entries reverse another entry. I excluded both sides of each pair, giving 840 entries in total. Every reversal points to an entry in the same file, and no entry is reversed twice.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are excluded from all figures.
+- **FX and dates:** each entry is converted at its own month's average rate. Calendar 2025 is taken by entry date.
+
+I did not run a test suite, since this task has no code to test. The figures come from a single calculation pass, and the reconciliation checks above were the only verification.

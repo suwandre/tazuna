@@ -1,0 +1,33 @@
+I fixed the bug: every `import` block targeting an instance of a `for_each` or `count` resource is now honored again. A `terraform` binary built from the fix, run on your exact configuration, prints `Plan: 2 to import, 0 to add, 2 to change, 0 to destroy.`, the same as 1.15.9.
+
+## Cause
+
+The bug came in with #38352 (import blocks inside modules). `refactoring.FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource address, without the instance key. `terraform_data.t["a"]` and `terraform_data.t["b"]` both map to `terraform_data.t`.
+
+The code that should have kept parent-module blocks ahead of child-module blocks compared each block against the map entry for the same address. That comparison was always true, so every later block for a resource was skipped with no message. This explains what you saw:
+- **Order:** whichever block was declared first survived.
+- **Single-instance resources:** unaffected, because each has only one block.
+- **Your 8-block config:** exactly one instance per `for_each` resource was imported.
+- **`count`:** affected the same way.
+
+## The fix
+
+- **`internal/refactoring/import_statement.go`:** `FindImportStatements` now returns a list of all blocks instead of a map. All blocks from the same module are kept. The intended rule still applies: if a parent module has import blocks for a resource, blocks for that same resource in a child module are ignored. The result now comes back in a fixed order (parents first, child modules alphabetically), where before it was random.
+- **`internal/terraform/context_plan.go`:** updated the one caller.
+- **Changelog:** added `.changes/v1.16/BUG FIXES-20261212-120000.yaml`, referencing #39010.
+
+## Tests
+
+- **`TestContext2Plan_importMultipleBlocksSameResource`** in `internal/terraform/context_plan_import_test.go` checks the planned import IDs and that nothing is planned for creation. It covers the issue's config, reversed declaration order, `count`, your mixed case with an `import` `for_each`, blocks inside a child module, root blocks targeting a child module, and a parent overriding a child. Against the old code, every case fails with the remaining instances planned as `Create`.
+- **`TestFindImportStatements`** in `internal/refactoring/import_statement_test.go` (with a fixture under `testdata/import-statements/`) checks which blocks are kept, the override, and the order. It can't run against the old code because the return type changed.
+
+`go test` passes for `./internal/refactoring/...`, `./internal/terraform/...` and `./internal/configs/...`. In `./internal/command/...` and `./internal/backend/local/...`, three things failed and two also fail without my change:
+- `TestInit_providerLockFileReadonly` (provider checksum mismatch): fails the same way without my change.
+- `TestMetaBackend_GetStateStoreProviderFactory` in `e2etest` (nil pointer panic): fails the same way without my change.
+- `e2etest` hangs: first in `TestInitStateStoreUsingUnmanagedProvider`, which also hangs without my change; then, with that skipped, on a test I didn't identify or re-run without my change. No e2e test uses import blocks.
+
+While running those comparisons I lost the new `import_statement_test.go` when temporarily moving it out of the tree. I recreated it and re-ran it; it passes.
+
+## Still open (not changed)
+
+The parent-over-child rule still works per resource, not per instance. If the root imports `module.child.x["a"]` and the child module has its own block for `x["b"]`, the child's block is still dropped silently. A per-instance rule would need to be decided during planning, because `for_each` targets aren't known earlier. That's a design decision, so I left it alone. It may deserve its own issue, or a warning when a child block is ignored.

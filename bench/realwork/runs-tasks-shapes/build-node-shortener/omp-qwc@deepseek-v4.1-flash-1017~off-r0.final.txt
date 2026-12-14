@@ -1,0 +1,19 @@
+Built and verified. Files: `server.mjs` (HTTP, routing, limiter, CLI), `src/store.mjs` (durable state), `src/links.mjs` (validation/expiry/codes), `src/web.mjs` (HTML).
+
+**Design decisions**
+- **Persistence**: one `links.json`, rewritten to `links.json.tmp` then `rename`d (atomic). Deleted codes are kept in a `deleted` set so they stay taken. Each request awaits `store.save()` before responding; saves are serialized through one writer loop so a write started after a mutation includes it.
+- **Concurrency**: click increments are synchronous before `await`, so 40–500 simultaneous redirects all count; the save snapshots after mutation.
+- **Check order** (429 → 415 → 400 → 413 → 409): every request is rate-limited and content-type-gated first; content validity is judged inside the body reader, so even a `Content-Length`-declared oversized body yields 400 when the content is invalid (e.g. malformed JSON), else 413 — matching the spec's numbered order literally.
+- **Rate limit**: in-memory sliding window keyed by remote IP; records only successful creations; `Retry-After = ceil((oldest + 60s − now)/1000)`.
+- **Expiry**: custom RFC 3339 parser (rejects Feb 30, missing zone, missing time); stored as UTC ISO. `>= now` is expired.
+- **Codes**: 7 chars from crypto bytes with rejection sampling (uniform); shared namespace with aliases via one existence check; aliases are the only 409 path.
+- **Redirects**: stored URL emitted verbatim when ASCII, `encodeURI` percent-encodes non-ASCII; `Cache-Control: no-store`.
+- **Escaping**: single `esc()` for `& < > " '` across all page output, including form re-fill values.
+
+**Checks run after the last edits** (throwaway `/tmp` scripts, removed):
+- 92-assertion spec sweep: pages, API create/lookup/delete, expiry boundary (exactly 365 days, +1 ms rejected), reserved words, case-sensitive codes, 415/413/400/409/401/403/404/204/405+Allow, escaping, restart persistence including tokens and deleted-code reuse, 500 distinct generated codes — **all passed**.
+- Edge suite: 30 concurrent creations → exactly 10 succeed, 20×429 with valid `Retry-After`; chunked and declared-body 413; invalid-content-beats-size ordering; real-clock 410 + stats with "never"; apostrophe/quote escaping in form re-fill and stats — **passed**.
+- Durability: 40 concurrent clicks survive restart; delete+restart keeps code taken and returns 409; SIGKILL mid-write leaves a parseable `links.json` and the server reopens — **passed**.
+- CLI: `node server.mjs --port … --data … --base-url https://sho.rt` served and built short URLs from the base — **passed**.
+
+One judgement call: `expires_at` is trimmed like `url` and `alias`; only the destination URL is guaranteed un-normalised.

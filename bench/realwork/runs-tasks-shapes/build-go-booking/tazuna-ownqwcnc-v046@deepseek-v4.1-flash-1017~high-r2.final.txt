@@ -1,0 +1,19 @@
+Implemented the booking service per SPEC.md.
+
+### What changed
+- **`booking/booking.go`** — persistent store with atomic JSON writes, room/booking models, validation, overlap prevention, date filtering, availability calculation, and safe concurrent access via mutex.
+- **`booking/handler.go`** — hand-rolled router enforcing:
+  - required endpoints and status codes
+  - JSON `Content-Type` and `{"error": ...}` responses
+  - `404` for unknown paths and `405` for known paths with wrong methods
+- **`booking/booking_test.go`** — coverage for validation rules, UTC normalization, half-open overlap, date filters, availability, persistence/counters, routing, and concurrent booking contention.
+- **`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data`.
+
+### Verification
+Ran:
+- `go test ./...`
+- `go build ./...`
+- `go vet ./...`
+- `git diff --check`
+
+All passed.

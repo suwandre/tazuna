@@ -1,0 +1,14 @@
+Section slugs now work: with a `slug` on a section's `_index`, the section's URL and the URLs of everything under it use the slug. I did not cover taxonomy and term pages, which the title also names.
+
+I checked it with your `help/` example (English and Spanish). It produces `help/`, `help/how-to-frob/`, `es/ayuda/` and `es/ayuda/como-frobear/`. A page without its own slug, like `other.es.md`, ends up at `es/ayuda/other/`.
+
+The new test is `TestSectionSlug` in `hugolib/section_slug_test.go`.
+
+The `hugolib` and `resources/...` runs also have failures, all in tests that use the network or git:
+- **`hugolib`:** `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests.
+- **`resources/resource_factories/create`:** `TestSecureBaseTransportProxyFromEnvironment`, `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`. These still fail with my change stashed, so they aren't caused by it.
+- **Not checked:** I didn't re-run the `hugolib` failures with my change stashed, and I didn't run `./check.sh`.
+
+The change is in `hugolib/page__paths.go`. It works out the section path from each ancestor section's slug, and only when no permalink config or front-matter `url` is set. It doesn't touch the explicit `url` and `[[cascade]]` approach.
+
+I didn't add tests for slugs combined with `permalinks` config or with taxonomy or term pages. Say if you want those covered.

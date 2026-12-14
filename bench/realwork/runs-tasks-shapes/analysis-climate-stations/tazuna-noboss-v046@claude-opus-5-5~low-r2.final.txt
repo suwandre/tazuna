@@ -1,0 +1,18 @@
+I've written the 2025 summary to `answers.json` in the memo's format.
+
+**How the rules were applied**
+- **ST03 units:** following the maintenance log, I converted temperatures in rows stamped before 2025-04-15T09:00Z from Fahrenheit to Celsius. Readings marked -9999 were left as missing.
+- **Duplicates:** when a timestamp appears more than once, only the first row in the file counts. That dropped 235 rows across all six files.
+- **Precipitation units:** values in the `.jsonl` files are in tenths of a millimetre, so I divided them by 10.
+- **Local days:** each station's timestamps were shifted by its UTC offset before assigning days and limiting to 2025.
+
+**Main results**
+- **Longest heatwave:** ST04 (Harbor Point), 15 days starting 2025-08-14.
+- **Coldest night:** ST03 (Ridgeway), -21.83 °C on 2025-01-20.
+- **Wettest day:** ST04, 83.5 mm on 2025-10-06. This is far above the next wettest day (17.7 mm, ST03). I checked the file: the total comes from many heavy hours through that day, not from one bad reading or a duplicate. It looks like a real storm, but the desk may want to confirm it.
+- **Complete days:** between 355 and 360 per station.
+- **Missing hours:** between 154 and 215 per station.
+
+**Verification:** I didn't cross-check the figures with a second method. Beyond the wettest-day check, I only looked at the numbers to see that they were plausible: the warmest months fit each station's hemisphere (Southbay, ST06, peaks in January), and the frost-day counts fit the stations' elevations and climates.
+
+The script is at `/tmp/sc/a.py` if anyone wants to re-run it.

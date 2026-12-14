@@ -1,0 +1,1077 @@
+diff --git a/sitegen/__init__.py b/sitegen/__init__.py
+new file mode 100644
+index 0000000..e0a0dd1
+--- /dev/null
++++ b/sitegen/__init__.py
+@@ -0,0 +1 @@
++"""sitegen: a small static site generator (Python standard library only)."""
+\ No newline at end of file
+diff --git a/sitegen/__main__.py b/sitegen/__main__.py
+new file mode 100644
+index 0000000..b77cec7
+--- /dev/null
++++ b/sitegen/__main__.py
+@@ -0,0 +1,5 @@
++import sys
++
++from .cli import main
++
++sys.exit(main(sys.argv[1:]))
+\ No newline at end of file
+diff --git a/sitegen/__pycache__/__init__.cpython-314.pyc b/sitegen/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..06f9438
+Binary files /dev/null and b/sitegen/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/__main__.cpython-314.pyc b/sitegen/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..d77f296
+Binary files /dev/null and b/sitegen/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/build.cpython-314.pyc b/sitegen/__pycache__/build.cpython-314.pyc
+new file mode 100644
+index 0000000..23b11c3
+Binary files /dev/null and b/sitegen/__pycache__/build.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/cli.cpython-314.pyc b/sitegen/__pycache__/cli.cpython-314.pyc
+new file mode 100644
+index 0000000..9c7f9a5
+Binary files /dev/null and b/sitegen/__pycache__/cli.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/markdown.cpython-314.pyc b/sitegen/__pycache__/markdown.cpython-314.pyc
+new file mode 100644
+index 0000000..ea624ce
+Binary files /dev/null and b/sitegen/__pycache__/markdown.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/posts.cpython-314.pyc b/sitegen/__pycache__/posts.cpython-314.pyc
+new file mode 100644
+index 0000000..02073ed
+Binary files /dev/null and b/sitegen/__pycache__/posts.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/templates.cpython-314.pyc b/sitegen/__pycache__/templates.cpython-314.pyc
+new file mode 100644
+index 0000000..eb14f2e
+Binary files /dev/null and b/sitegen/__pycache__/templates.cpython-314.pyc differ
+diff --git a/sitegen/__pycache__/util.cpython-314.pyc b/sitegen/__pycache__/util.cpython-314.pyc
+new file mode 100644
+index 0000000..898a97f
+Binary files /dev/null and b/sitegen/__pycache__/util.cpython-314.pyc differ
+diff --git a/sitegen/build.py b/sitegen/build.py
+new file mode 100644
+index 0000000..20aef3a
+--- /dev/null
++++ b/sitegen/build.py
+@@ -0,0 +1,267 @@
++"""Loading a site folder, checking it and writing the output."""
++
++import json
++import os
++import shutil
++import sys
++import tempfile
++
++from . import markdown, templates
++from .posts import parse_post
++from .util import escape
++
++TEMPLATES = ("base.html", "post.html", "index.html", "tag.html")
++SITE_KEYS = ("title", "base_url", "author")
++
++
++class Site:
++    def __init__(self, src):
++        self.src = src
++        self.title = None
++        self.base_url = None
++        self.author = None
++        self.templates = {}
++        self.posts = []  # every post, drafts included
++        self.static_dir = None
++
++    @property
++    def published(self):
++        return sorted((post for post in self.posts if not post.draft), key=lambda p: p.sort_key, reverse=True)
++
++    @property
++    def published_tags(self):
++        tags = []
++        for post in self.published:
++            for tag in post.tags:
++                if tag not in tags:
++                    tags.append(tag)
++        return tags
++
++
++def _read_text(path):
++    with open(path, "rb") as handle:
++        data = handle.read()
++    return data.decode("utf-8", "replace")
++
++
++def load_site(src):
++    """Load the site folder. Returns (Site, list of (path, message) errors)."""
++    site = Site(src)
++    errors = []
++
++    def error(path, message):
++        errors.append((path, message))
++
++    # site.json
++    site_path = os.path.join(src, "site.json")
++    data = None
++    try:
++        with open(site_path, "rb") as handle:
++            data = json.loads(handle.read().decode("utf-8"))
++    except FileNotFoundError:
++        error("site.json", "missing file")
++    except (UnicodeDecodeError, ValueError) as exc:
++        error("site.json", "not valid JSON (%s)" % exc)
++    if data is not None:
++        if not isinstance(data, dict):
++            error("site.json", "must be a JSON object")
++        else:
++            for key in SITE_KEYS:
++                value = data.get(key)
++                if not isinstance(value, str):
++                    error("site.json", 'missing or invalid "%s" (must be a string)' % key)
++            site.title = data.get("title") if isinstance(data.get("title"), str) else None
++            base_url = data.get("base_url")
++            if isinstance(base_url, str):
++                site.base_url = base_url.rstrip("/")
++            site.author = data.get("author") if isinstance(data.get("author"), str) else None
++
++    # templates
++    templates_dir = os.path.join(src, "templates")
++    for name in TEMPLATES:
++        path = os.path.join(templates_dir, name)
++        try:
++            site.templates[name] = _read_text(path)
++        except FileNotFoundError:
++            error("templates/" + name, "missing file")
++        except OSError as exc:
++            error("templates/" + name, "cannot be read (%s)" % exc.strerror)
++
++    # posts
++    content_dir = os.path.join(src, "content")
++    try:
++        names = sorted(os.listdir(content_dir))
++    except FileNotFoundError:
++        error("content", "missing folder")
++        names = []
++    except OSError as exc:
++        error("content", "cannot be read (%s)" % exc.strerror)
++        names = []
++    for name in names:
++        path = os.path.join(content_dir, name)
++        if not name.endswith(".md") or not os.path.isfile(path):
++            continue
++        try:
++            text = _read_text(path)
++        except OSError as exc:
++            error("content/" + name, "cannot be read (%s)" % exc.strerror)
++            continue
++        post, messages = parse_post(name, text)
++        for message in messages:
++            error("content/" + name, message)
++        if post is not None:
++            site.posts.append(post)
++
++    # slugs are unique across all posts, drafts included
++    seen = {}
++    for post in sorted(site.posts, key=lambda p: p.path):
++        if post.slug in seen:
++            error(
++                "content/" + post.path,
++                'slug "%s" is already used by content/%s' % (post.slug, seen[post.slug]),
++            )
++        else:
++            seen[post.slug] = post.path
++
++    static_dir = os.path.join(src, "static")
++    if os.path.isdir(static_dir):
++        site.static_dir = static_dir
++
++    return site, errors
++
++
++def _post_list(posts):
++    items = "".join(
++        '<li><a href="/posts/%s/">%s</a> <time datetime="%s">%s</time></li>'
++        % (post.slug, escape(post.title), post.date, post.date)
++        for post in posts
++    )
++    return '<ul class="post-list">%s</ul>' % items
++
++
++def _tag_list(tags):
++    items = "".join('<li><a href="/tags/%s/">%s</a></li>' % (tag, escape(tag)) for tag in tags)
++    return '<ul class="tags">%s</ul>' % items
++
++
++def _render_page(site, name, values, page_title):
++    """Render a page template and put it into base.html. Returns (html, errors)."""
++    values = dict(values)
++    values["site_title"] = (False, site.title)
++    inner, errors = templates.render(site.templates[name], values)
++    base_values = {
++        "site_title": (False, site.title),
++        "title": (False, page_title),
++        "body": (True, inner),
++    }
++    page, base_errors = templates.render(site.templates["base.html"], base_values)
++    return page, errors + base_errors
++
++
++def render_pages(site):
++    """Render every page. Returns ({output relative path: text}, list of errors)."""
++    pages = {}
++    errors = []
++
++    def add(key, result, path):
++        html, page_errors = result
++        pages[key] = html
++        errors.extend((path, message) for message in page_errors)
++
++    add("index.html", _render_page(site, "index.html", {"posts": (True, _post_list(site.published))}, site.title), "templates/index.html")
++    for post in site.published:
++        values = {
++            "title": (False, post.title),
++            "date": (False, post.date),
++            "slug": (False, post.slug),
++            "tags": (True, _tag_list(post.tags)),
++            "content": (True, markdown.render(post.body)),
++        }
++        add("posts/%s/index.html" % post.slug, _render_page(site, "post.html", values, post.title), "templates/post.html")
++    for tag in site.published_tags:
++        posts = [post for post in site.published if tag in post.tags]
++        values = {"tag": (False, tag), "posts": (True, _post_list(posts))}
++        add("tags/%s/index.html" % tag, _render_page(site, "tag.html", values, "Tag: " + tag), "templates/tag.html")
++    pages["feed.xml"] = render_feed(site)
++    return pages, errors
++
++
++def _xml(text):
++    return escape(text).replace("&#x27;", "&apos;")
++
++
++def _atom_date(date):
++    return date + "T00:00:00Z"
++
++
++def render_feed(site):
++    base = site.base_url
++    posts = site.published
++    lines = [
++        '<?xml version="1.0" encoding="utf-8"?>',
++        '<feed xmlns="http://www.w3.org/2005/Atom">',
++        "  <title>%s</title>" % _xml(site.title),
++        '  <link href="%s/"/>' % _xml(base),
++        '  <link rel="self" href="%s/feed.xml"/>' % _xml(base),
++        "  <id>%s/</id>" % _xml(base),
++        "  <updated>%s</updated>" % _atom_date(posts[0].date if posts else "1970-01-01"),
++        "  <author><name>%s</name></author>" % _xml(site.author),
++    ]
++    for post in posts[:10]:
++        lines.append("  <entry>")
++        lines.append("    <title>%s</title>" % _xml(post.title))
++        lines.append('    <link href="%s/posts/%s/"/>' % (_xml(base), post.slug))
++        lines.append("    <id>%s/posts/%s/</id>" % (_xml(base), post.slug))
++        lines.append("    <updated>%s</updated>" % _atom_date(post.date))
++        for tag in post.tags:
++            lines.append('    <category term="%s"/>' % _xml(tag))
++        lines.append("    <summary>%s</summary>" % _xml(markdown.summary(post.body)))
++        lines.append("  </entry>")
++    lines.append("</feed>")
++    return "\n".join(lines) + "\n"
++
++
++def _prepare_out(out):
++    """Remove whatever OUT holds; return a new folder to write into and OUT's path."""
++    out = os.path.abspath(out)
++    parent = os.path.dirname(out)
++    os.makedirs(parent, exist_ok=True)
++    staging = tempfile.mkdtemp(prefix=".sitegen-", dir=parent)
++    return staging, out
++
++
++def _replace_out(staging, out):
++    """Swap the freshly built folder into place of OUT."""
++    if os.path.islink(out) or os.path.isfile(out):
++        os.unlink(out)
++    elif os.path.isdir(out):
++        shutil.rmtree(out)
++    os.rename(staging, out)
++
++
++def build(src, out):
++    """Build the site. Returns the exit status."""
++    site, errors = load_site(src)
++    pages = {}
++    if not errors:
++        pages, render_errors = render_pages(site)
++        errors.extend(render_errors)
++    if errors:
++        for path, message in errors:
++            sys.stderr.write("error: %s: %s\n" % (path, message))
++        return 1
++
++    staging, out = _prepare_out(out)
++    try:
++        for relative, text in pages.items():
++            path = os.path.join(staging, *relative.split("/"))
++            os.makedirs(os.path.dirname(path), exist_ok=True)
++            with open(path, "wb") as handle:
++                handle.write(text.encode("utf-8"))
++        if site.static_dir is not None:
++            shutil.copytree(site.static_dir, os.path.join(staging, "static"))
++        _replace_out(staging, out)
++    except BaseException:
++        shutil.rmtree(staging, ignore_errors=True)
++        raise
++    return 0
+\ No newline at end of file
+diff --git a/sitegen/cli.py b/sitegen/cli.py
+new file mode 100644
+index 0000000..021efd4
+--- /dev/null
++++ b/sitegen/cli.py
+@@ -0,0 +1,17 @@
++"""Command line: ``python3 -m sitegen build SRC OUT``."""
++
++import sys
++
++USAGE = "usage: python3 -m sitegen build SRC OUT\n"
++
++
++def main(argv):
++    from .build import build
++
++    if argv and argv[0] in ("-h", "--help"):
++        sys.stdout.write(USAGE)
++        return 0
++    if len(argv) != 3 or argv[0] != "build":
++        sys.stderr.write(USAGE)
++        return 2
++    return build(argv[1], argv[2])
+\ No newline at end of file
+diff --git a/sitegen/markdown.py b/sitegen/markdown.py
+new file mode 100644
+index 0000000..e1c6b6c
+--- /dev/null
++++ b/sitegen/markdown.py
+@@ -0,0 +1,187 @@
++"""The Markdown subset described in SPEC.md: block parsing, inline markup and summaries."""
++
++import re
++
++from .util import escape
++
++_CODE_SPAN = re.compile(r"`([^`]+)`")
++_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
++
++
++def _emphasis(text):
++    """Replace ``**TEXT**`` then ``*TEXT*`` in an HTML-escaped piece of plain text.
++
++    Scanning from the left, a pair opens at the first place it can and closes at the
++    nearest place it can; TEXT is not empty and neither starts nor ends with whitespace.
++    Asterisks that do not pair up stay as they are.
++    """
++    for token, tag in (("**", "strong"), ("*", "em")):
++        out = []
++        i = 0
++        n = len(text)
++        while i < n:
++            if i + 1 < n and text.startswith(token, i):
++                j = i + 1
++                found = None
++                while True:
++                    j = text.find(token, j)
++                    if j == -1:
++                        break
++                    inner = text[i + len(token):j]
++                    if (
++                        inner
++                        and not inner[0].isspace()
++                        and not inner[-1].isspace()
++                        and not inner.startswith("*")
++                        and not inner.endswith("*")
++                        and (j + len(token) >= n or text[j + len(token)] != "*")
++                    ):
++                        found = j
++                        break
++                    j += 1
++                if found is not None:
++                    out.append("<%s>%s</%s>" % (tag, text[i + len(token):found], tag))
++                    i = found + len(token)
++                    continue
++            out.append(text[i])
++            i += 1
++        text = "".join(out)
++    return text
++
++
++def render_inline(text):
++    """Render the inline markup of a line of text to HTML."""
++    parts = []  # (is_code_span, text)
++    pos = 0
++    for match in _CODE_SPAN.finditer(text):
++        parts.append((False, text[pos:match.start()]))
++        parts.append((True, match.group(1)))
++        pos = match.end()
++    parts.append((False, text[pos:]))
++
++    result = []
++    for is_code, piece in parts:
++        if is_code:
++            result.append("<code>%s</code>" % escape(piece))
++            continue
++        p = 0
++        for link in _LINK.finditer(piece):
++            result.append(_emphasis(escape(piece[p:link.start()])))
++            result.append(
++                '<a href="%s">%s</a>' % (escape(link.group(2)), _emphasis(escape(link.group(1))))
++            )
++            p = link.end()
++        result.append(_emphasis(escape(piece[p:])))
++    return "".join(result)
++
++
++def plain_text(text):
++    """The text of a line of inline markup, with the markup dropped."""
++    parts = []
++    pos = 0
++    for match in _CODE_SPAN.finditer(text):
++        parts.append((False, text[pos:match.start()]))
++        parts.append((True, match.group(1)))
++        pos = match.end()
++    parts.append((False, text[pos:]))
++
++    out = []
++    for is_code, piece in parts:
++        if is_code:
++            out.append(piece)
++            continue
++        p = 0
++        for link in _LINK.finditer(piece):
++            out.append(piece[p:link.start()])
++            out.append(link.group(1))
++            p = link.end()
++        out.append(piece[p:])
++    return "".join(out).replace("*", "")
++
++
++def _is_blank(line):
++    return line.strip() == ""
++
++
++def _list_item(line):
++    if line.startswith("- ") or line.startswith("* "):
++        return line[2:].strip()
++    return None
++
++
++def _heading(line):
++    count = 0
++    while count < len(line) and line[count] == "#":
++        count += 1
++    if 1 <= count <= 6 and count < len(line) and line[count] == " ":
++        return count, line[count + 1:].strip()
++    return None
++
++
++def parse_blocks(lines):
++    """Group body lines into blocks: (kind, data), kind one of p, h1..h6, ul, pre."""
++    blocks = []
++    i = 0
++    n = len(lines)
++    while i < n:
++        line = lines[i]
++        if _is_blank(line):
++            i += 1
++            continue
++        if line.startswith("```"):
++            language = line[3:].strip()
++            code = []
++            i += 1
++            while i < n and lines[i].rstrip(" ") != "```":
++                code.append(lines[i])
++                i += 1
++            if i < n:
++                i += 1
++            blocks.append(("pre", (language, code)))
++            continue
++        heading = _heading(line)
++        if heading is not None:
++            blocks.append(("h%d" % heading[0], heading[1]))
++            i += 1
++            continue
++        if _list_item(line) is not None:
++            items = []
++            while i < n and _list_item(lines[i]) is not None:
++                items.append(_list_item(lines[i]))
++                i += 1
++            blocks.append(("ul", items))
++            continue
++        para = [line.strip()]
++        i += 1
++        while i < n and not _is_blank(lines[i]):
++            if lines[i].startswith("```") or _heading(lines[i]) is not None or _list_item(lines[i]) is not None:
++                break
++            para.append(lines[i].strip())
++            i += 1
++        blocks.append(("p", " ".join(para)))
++    return blocks
++
++
++def render_block(block):
++    kind, data = block
++    if kind == "pre":
++        language, code = data
++        code_html = escape("\n".join(code))
++        if language:
++            return '<pre><code class="language-%s">%s</code></pre>' % (escape(language), code_html)
++        return "<pre><code>%s</code></pre>" % code_html
++    if kind == "ul":
++        return "<ul>%s</ul>" % "".join("<li>%s</li>" % render_inline(item) for item in data)
++    return "<%s>%s</%s>" % (kind, render_inline(data), kind)
++
++
++def render(lines):
++    return "".join(render_block(block) for block in parse_blocks(lines))
++
++
++def summary(lines):
++    """The plain text of the first paragraph of the body lines."""
++    for block in parse_blocks(lines):
++        if block[0] == "p":
++            return plain_text(block[1])
++    return ""
+\ No newline at end of file
+diff --git a/sitegen/posts.py b/sitegen/posts.py
+new file mode 100644
+index 0000000..5880930
+--- /dev/null
++++ b/sitegen/posts.py
+@@ -0,0 +1,116 @@
++"""Reading and checking a post: front matter, body lines."""
++
++import re
++
++from .util import split_lines
++
++DATE_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
++SLUG_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
++TAG_RE = re.compile(r"[a-z0-9-]+")
++
++KEYS = ("title", "date", "tags", "draft", "slug")
++
++
++def is_date(value):
++    match = DATE_RE.fullmatch(value)
++    if not match:
++        return False
++    year, month, day = (int(group) for group in match.groups())
++    if month < 1 or month > 12 or day < 1:
++        return False
++    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
++    days = [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
++    return day <= days
++
++
++class Post:
++    def __init__(self, path, title, date, tags, draft, slug, body):
++        self.path = path  # file name relative to content/
++        self.title = title
++        self.date = date
++        self.tags = tags
++        self.draft = draft
++        self.slug = slug
++        self.body = body  # body lines
++
++    @property
++    def sort_key(self):
++        return (self.date, self.slug)
++
++
++def _split_front_matter(lines):
++    """Return (front matter lines, body lines), or None when there is no block."""
++    if not lines or lines[0].rstrip(" ") != "---":
++        return None
++    for index in range(1, len(lines)):
++        if lines[index].rstrip(" ") == "---":
++            return lines[1:index], lines[index + 1:]
++    return None
++
++
++def parse_post(path, text):
++    """Parse and check a post. Returns (Post or None, list of error messages)."""
++    lines = split_lines(text)
++    split = _split_front_matter(lines)
++    if split is None:
++        return None, ["missing front matter"]
++    front, body = split
++
++    errors = []
++    values = {}
++    for line in front:
++        if line.strip() == "":
++            continue
++        if ":" not in line:
++            errors.append('front matter line "%s" has no colon' % line)
++            continue
++        key, value = line.split(":", 1)
++        key = key.strip()
++        value = value.strip()
++        if key not in KEYS:
++            errors.append('unknown front matter key "%s"' % key)
++            continue
++        if key in values:
++            errors.append('front matter key "%s" is given twice' % key)
++            continue
++        values[key] = value
++
++    title = values.get("title", "")
++    if "title" not in values:
++        errors.append("missing title")
++    elif title == "":
++        errors.append("title is empty")
++
++    date = values.get("date", "")
++    if "date" not in values:
++        errors.append("missing date")
++    elif not is_date(date):
++        errors.append('date "%s" is not a real date as YYYY-MM-DD' % date)
++
++    tags = []
++    if "tags" in values:
++        for item in values["tags"].split(","):
++            tag = item.strip().lower()
++            if not tag or tag in tags:
++                continue
++            tags.append(tag)
++    for tag in tags:
++        if not TAG_RE.fullmatch(tag):
++            errors.append('tag "%s" may only contain a-z, 0-9 and -' % tag)
++
++    draft = False
++    if "draft" in values:
++        if values["draft"] == "true":
++            draft = True
++        elif values["draft"] == "false":
++            draft = False
++        else:
++            errors.append('draft "%s" is not true or false' % values["draft"])
++
++    slug = values.get("slug") or (path[:-3] if path.endswith(".md") else path)
++    if not SLUG_RE.fullmatch(slug):
++        errors.append('slug "%s" must be lowercase letters and digits joined by single hyphens' % slug)
++
++    if errors:
++        return None, errors
++    return Post(path, title, date, tags, draft, slug, body), []
+\ No newline at end of file
+diff --git a/sitegen/templates.py b/sitegen/templates.py
+new file mode 100644
+index 0000000..492600a
+--- /dev/null
++++ b/sitegen/templates.py
+@@ -0,0 +1,32 @@
++"""Template placeholders: parsing and one-pass rendering."""
++
++import re
++
++from .util import escape
++
++PLACEHOLDER = re.compile(r"\{\{[ \t]*([a-z_]+)[ \t]*\}\}")
++
++
++def render(template, values):
++    """Replace every placeholder of template with the value of its key.
++
++    values maps keys to (is_html, text). Returns (html, list of error messages).
++    Every unknown key is reported once, in the order it first appears.
++    """
++    errors = []
++    out = []
++    pos = 0
++    for match in PLACEHOLDER.finditer(template):
++        key = match.group(1)
++        out.append(template[pos:match.start()])
++        out.append(match.group(0))
++        pos = match.end()
++        if key not in values:
++            message = 'unknown placeholder "{{ %s }}"' % key
++            if message not in errors:
++                errors.append(message)
++        else:
++            is_html, value = values[key]
++            out[len(out) - 1] = value if is_html else escape(value)
++    out.append(template[pos:])
++    return "".join(out), errors
+\ No newline at end of file
+diff --git a/sitegen/util.py b/sitegen/util.py
+new file mode 100644
+index 0000000..ec21327
+--- /dev/null
++++ b/sitegen/util.py
+@@ -0,0 +1,17 @@
++"""Small shared helpers."""
++
++import html
++
++
++def escape(text):
++    """HTML-escape ``&``, ``<``, ``>``, ``"`` and ``'`` as ``html.escape`` does."""
++    return html.escape(text)
++
++
++def split_lines(text):
++    """Split text into lines; ``\\r\\n`` ends a line, and a final newline starts no line."""
++    if text.endswith("\n"):
++        text = text[:-1]
++    if not text:
++        return []
++    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+\ No newline at end of file
+diff --git a/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/tests/__pycache__/__init__.cpython-314.pyc b/tests/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..f702a60
+Binary files /dev/null and b/tests/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/tests/__pycache__/test_build.cpython-314-pytest-9.1.1.pyc b/tests/__pycache__/test_build.cpython-314-pytest-9.1.1.pyc
+new file mode 100644
+index 0000000..84c83d4
+Binary files /dev/null and b/tests/__pycache__/test_build.cpython-314-pytest-9.1.1.pyc differ
+diff --git a/tests/__pycache__/test_build.cpython-314.pyc b/tests/__pycache__/test_build.cpython-314.pyc
+new file mode 100644
+index 0000000..3f74fa3
+Binary files /dev/null and b/tests/__pycache__/test_build.cpython-314.pyc differ
+diff --git a/tests/__pycache__/test_markdown.cpython-314-pytest-9.1.1.pyc b/tests/__pycache__/test_markdown.cpython-314-pytest-9.1.1.pyc
+new file mode 100644
+index 0000000..d286048
+Binary files /dev/null and b/tests/__pycache__/test_markdown.cpython-314-pytest-9.1.1.pyc differ
+diff --git a/tests/__pycache__/test_markdown.cpython-314.pyc b/tests/__pycache__/test_markdown.cpython-314.pyc
+new file mode 100644
+index 0000000..926c95a
+Binary files /dev/null and b/tests/__pycache__/test_markdown.cpython-314.pyc differ
+diff --git a/tests/test_build.py b/tests/test_build.py
+new file mode 100644
+index 0000000..88afcc7
+--- /dev/null
++++ b/tests/test_build.py
+@@ -0,0 +1,222 @@
++import os
++import shutil
++import tempfile
++import unittest
++from contextlib import redirect_stderr
++
++from sitegen.build import build
++
++SITE = '{"title": "T & <b>", "base_url": "https://x.test/", "author": "A"}'
++TEMPLATES = {
++    "base.html": "<title>{{title}}</title>{{ site_title }}{{ body }}\n",
++    "post.html": "{{ title }}|{{ date }}|{{ slug }}{{ tags }}{{ content }}",
++    "index.html": "{{ posts }}",
++    "tag.html": "{{ tag }}{{ posts }}",
++}
++
++
++def post(title="T", date="2025-01-01", tags=None, draft=None, slug=None, body="Body.\n"):
++    lines = ["---", "title: " + title, "date: " + date]
++    if tags is not None:
++        lines.append("tags: " + tags)
++    if draft is not None:
++        lines.append("draft: " + draft)
++    if slug is not None:
++        lines.append("slug: " + slug)
++    lines.append("---")
++    return "\n".join(lines) + "\n" + body
++
++
++class SiteTest(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.mkdtemp()
++        self.src = os.path.join(self.tmp, "src")
++        self.out = os.path.join(self.tmp, "out")
++        os.makedirs(os.path.join(self.src, "content"))
++        os.makedirs(os.path.join(self.src, "templates"))
++        self.write("site.json", SITE)
++        for name, text in TEMPLATES.items():
++            self.write("templates/" + name, text)
++
++    def tearDown(self):
++        shutil.rmtree(self.tmp)
++
++    def write(self, rel, text, encoding="utf-8"):
++        path = os.path.join(self.src, rel)
++        os.makedirs(os.path.dirname(path), exist_ok=True)
++        with open(path, "wb") as handle:
++            handle.write(text.encode(encoding))
++
++    def read(self, rel):
++        with open(os.path.join(self.out, rel), encoding="utf-8") as handle:
++            return handle.read()
++
++    def run_build(self):
++        err = []
++        with redirect_stderr(_Collector(err)):
++            status = build(self.src, self.out)
++        return status, "".join(err)
++
++    def test_example_like_build(self):
++        self.write("content/a.md", post(title="A", date="2025-02-01", tags="Web, new-ness, web", body="Hi *there*.\n"))
++        self.write("content/b.md", post(title="B", date="2025-01-15", tags="web", slug="b-slug"))
++        self.write("static/x/y.css", "body{}")
++        self.write("content/notes.txt", "ignored")
++        os.makedirs(os.path.join(self.src, "content", "sub"))
++        self.write("content/sub/c.md", post(title="C"))
++
++        status, err = self.run_build()
++        self.assertEqual((status, err), (0, ""))
++        self.assertEqual(self.read("index.html"), "<title>T &amp; &lt;b&gt;</title>T &amp; &lt;b&gt;"
++                         '<ul class="post-list"><li><a href="/posts/a/">A</a> <time datetime="2025-02-01">2025-02-01</time></li>'
++                         '<li><a href="/posts/b-slug/">B</a> <time datetime="2025-01-15">2025-01-15</time></li></ul>\n')
++        self.assertEqual(self.read("posts/a/index.html"),
++                         "<title>A</title>T &amp; &lt;b&gt;A|2025-02-01|a"
++                         '<ul class="tags"><li><a href="/tags/web/">web</a></li>'
++                         '<li><a href="/tags/new-ness/">new-ness</a></li></ul><p>Hi <em>there</em>.</p>\n')
++        self.assertTrue(os.path.exists(os.path.join(self.out, "tags/web/index.html")))
++        self.assertTrue(os.path.exists(os.path.join(self.out, "tags/new-ness/index.html")))
++        with open(os.path.join(self.out, "static/x/y.css")) as handle:
++            self.assertEqual(handle.read(), "body{}")
++        self.assertFalse(os.path.exists(os.path.join(self.out, "posts/c")))
++
++        feed = self.read("feed.xml")
++        self.assertIn("<title>T &amp; &lt;b&gt;</title>", feed)
++        self.assertIn('<link href="https://x.test/"/>', feed)
++        self.assertIn("<id>https://x.test/</id>", feed)
++        self.assertIn("<updated>2025-02-01T00:00:00Z</updated>", feed)
++        self.assertIn("<name>A</name>", feed)
++        self.assertIn('<summary>Hi there.</summary>', feed)
++        self.assertIn('<link href="https://x.test/posts/a/"/>', feed)
++        self.assertLess(feed.index('term="web"'), feed.index('term="new-ness"'))
++
++    def test_drafts(self):
++        self.write("content/a.md", post(title="A", tags="onlydraft", draft="true"))
++        self.write("content/b.md", post(title="B", date="2025-05-05", draft="false"))
++        status, err = self.run_build()
++        self.assertEqual((status, err), (0, ""))
++        self.assertFalse(os.path.exists(os.path.join(self.out, "posts/a")))
++        self.assertFalse(os.path.exists(os.path.join(self.out, "tags")))
++        self.assertIn("<updated>2025-05-05T00:00:00Z</updated>", self.read("feed.xml"))
++
++    def test_empty_site_feed(self):
++        status, err = self.run_build()
++        self.assertEqual((status, err), (0, ""))
++        feed = self.read("feed.xml")
++        self.assertIn("<updated>1970-01-01T00:00:00Z</updated>", feed)
++        self.assertNotIn("<entry>", feed)
++
++    def test_feed_has_ten_newest(self):
++        for day in range(1, 13):
++            self.write("content/p%02d.md" % day, post(title="P%d" % day, date="2025-01-%02d" % day))
++        status, _ = self.run_build()
++        self.assertEqual(status, 0)
++        feed = self.read("feed.xml")
++        self.assertEqual(feed.count("<entry>"), 10)
++        self.assertIn("P12", feed)
++        self.assertIn("P3</title>", feed)
++        self.assertNotIn("P2</title>", feed)
++
++    def test_template_errors(self):
++        self.write("content/a.md", post())
++        self.write("templates/post.html", "{{ nope }} {{ tags }} {{ other }}")
++        self.write("templates/tag.html", "{{ tag }}{{ posts }}")
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        self.assertEqual(
++            err.splitlines()[0], 'error: templates/post.html: unknown placeholder "{{ nope }}"'
++        )
++        self.assertIn('error: templates/post.html: unknown placeholder "{{ other }}"', err)
++        self.assertFalse(os.path.exists(self.out))
++
++    def test_template_error_on_tag_page(self):
++        self.write("content/a.md", post(tags="x"))
++        self.write("templates/tag.html", "{{ nope }}")
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        self.assertEqual(err, 'error: templates/tag.html: unknown placeholder "{{ nope }}"\n')
++        self.assertFalse(os.path.exists(self.out))
++
++    def test_missing_template_and_bad_site_json(self):
++        self.write("site.json", '{"title": "T"}')
++        os.remove(os.path.join(self.src, "templates", "base.html"))
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        lines = err.splitlines()
++        self.assertIn("error: templates/base.html: missing file", lines)
++        self.assertTrue(any(line.startswith("error: site.json: ") for line in lines))
++
++    def test_site_json_not_json(self):
++        self.write("site.json", "nope")
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        self.assertTrue(err.startswith("error: site.json: "))
++        self.assertFalse(os.path.exists(self.out))
++
++    def test_out_is_replaced(self):
++        os.makedirs(self.out)
++        open(os.path.join(self.out, "stale"), "w").close()
++        status, _ = self.run_build()
++        self.assertEqual(status, 0)
++        self.assertFalse(os.path.exists(os.path.join(self.out, "stale")))
++
++    def test_errors_report_every_post_and_write_nothing(self):
++        self.write("content/a.md", post(slug="dup"))
++        self.write("content/b.md", post(slug="dup"))
++        self.write("content/c.md", "no front matter\n")
++        self.write("content/d.md", post(date="2025-02-30"))
++        self.write("content/e.md", post(tags="Bad_Tag"))
++        self.write("content/f.md", post(slug="Bad"))
++        os.makedirs(self.out)
++        open(os.path.join(self.out, "keep"), "w").close()
++
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        lines = err.splitlines()
++        self.assertIn('error: content/b.md: slug "dup" is already used by content/a.md', lines)
++        self.assertIn("error: content/c.md: missing front matter", lines)
++        self.assertTrue(any(line.startswith("error: content/d.md: ") for line in lines))
++        self.assertTrue(any(line.startswith("error: content/e.md: ") for line in lines))
++        self.assertTrue(any(line.startswith("error: content/f.md: ") for line in lines))
++        self.assertFalse(any(line.startswith("error: content/a.md") for line in lines))
++        self.assertEqual(os.listdir(self.out), ["keep"])
++
++    def test_error_does_not_create_out(self):
++        self.write("content/c.md", "x")
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        self.assertEqual(err, "error: content/c.md: missing front matter\n")
++        self.assertFalse(os.path.exists(self.out))
++
++    def test_front_matter_rules(self):
++        self.write("content/a.md", "---\ntitle: X\ndate: 2025-01-01\nnope: 1\n---\n")
++        self.write("content/b.md", "---\ntitle: X\ntitle: Y\ndate: 2025-01-01\n---\n")
++        self.write("content/c.md", "---\ntitle:\ndate: 2025-01-01\n---\n")
++        self.write("content/d.md", "---\ntitle: X\ndate: 2025-01-01\ndraft: yes\n---\n")
++        self.write("content/e.md", "---\ntitle: X\ndate: 2025-01-01\nslug: \n---\n")
++        status, err = self.run_build()
++        self.assertEqual(status, 1)
++        self.assertEqual(len(err.splitlines()), 4)
++        self.assertIn('unknown front matter key "nope"', err)
++        self.assertIn('front matter key "title" is given twice', err)
++        self.assertIn("title is empty", err)
++        self.assertIn('draft "yes" is not true or false', err)
++        self.assertNotIn("content/e.md", err)
++
++    def test_crlf_and_trailing_spaces(self):
++        text = "---  \r\ntitle: X\r\ndate: 2025-01-01\r\n--- \r\nBody.\r\n"
++        self.write("content/a.md", text)
++        status, err = self.run_build()
++        self.assertEqual((status, err), (0, ""))
++        self.assertIn("<p>Body.</p>", self.read("posts/a/index.html"))
++
++
++class _Collector:
++    def __init__(self, sink):
++        self.sink = sink
++
++    def write(self, text):
++        self.sink.append(text)
++
++    def flush(self):
++        pass
+\ No newline at end of file
+diff --git a/tests/test_markdown.py b/tests/test_markdown.py
+new file mode 100644
+index 0000000..41e5e92
+--- /dev/null
++++ b/tests/test_markdown.py
+@@ -0,0 +1,88 @@
++import unittest
++
++from sitegen import markdown
++from sitegen.templates import render
++
++
++class MarkdownTest(unittest.TestCase):
++    def md(self, text):
++        lines = text.split("\n") if text else []
++        return markdown.render(lines)
++
++    def test_paragraph_joins_trimmed_lines(self):
++        self.assertEqual(self.md("  a  \n  b "), "<p>a b</p>")
++
++    def test_paragraph_ended_by_blank_heading_list_fence(self):
++        self.assertEqual(self.md("a\n\nb"), "<p>a</p><p>b</p>")
++        self.assertEqual(self.md("a\n# h"), "<p>a</p><h1>h</h1>")
++        self.assertEqual(self.md("a\n- i"), "<p>a</p><ul><li>i</li></ul>")
++        self.assertEqual(self.md("a\n```\nx\n```"), "<p>a</p><pre><code>x</code></pre>")
++
++    def test_headings(self):
++        self.assertEqual(self.md("# a"), "<h1>a</h1>")
++        self.assertEqual(self.md("###### a"), "<h6>a</h6>")
++        self.assertEqual(self.md("####### a"), "<p>####### a</p>")
++        self.assertEqual(self.md("#tag"), "<p>#tag</p>")
++        self.assertEqual(self.md("#  a  "), "<h1>a</h1>")
++
++    def test_lists(self):
++        self.assertEqual(self.md("- a\n* b"), "<ul><li>a</li><li>b</li></ul>")
++        self.assertEqual(self.md("- a\n\n- b"), "<ul><li>a</li></ul><ul><li>b</li></ul>")
++        self.assertEqual(self.md("- a\nb"), "<ul><li>a</li></ul><p>b</p>")
++        self.assertEqual(self.md("-a"), "<p>-a</p>")
++
++    def test_code_fences(self):
++        self.assertEqual(self.md("```\na\n\n  b `x`\n```"), "<pre><code>a\n\n  b `x`</code></pre>")
++        self.assertEqual(self.md("``` py \nx\n```   "), '<pre><code class="language-py">x</code></pre>')
++        self.assertEqual(self.md("```\na"), "<pre><code>a</code></pre>")
++        self.assertEqual(self.md("```\n<b>&\n```"), "<pre><code>&lt;b&gt;&amp;</code></pre>")
++
++    def test_inline_html_escaped(self):
++        self.assertEqual(self.md("<b> & \"x\""), "<p>&lt;b&gt; &amp; &quot;x&quot;</p>")
++
++    def test_code_spans(self):
++        self.assertEqual(markdown.render_inline("`*a*`<"), "<code>*a*</code>&lt;")
++        self.assertEqual(markdown.render_inline("a ` b"), "a ` b")
++        self.assertEqual(markdown.render_inline("``"), "``")
++
++    def test_links(self):
++        self.assertEqual(
++            markdown.render_inline("[t](http://x/?a=1&b)"), '<a href="http://x/?a=1&amp;b">t</a>'
++        )
++        self.assertEqual(markdown.render_inline("[*t*](u)"), '<a href="u"><em>t</em></a>')
++        self.assertEqual(markdown.render_inline("[a](b c)"), "[a](b c)")
++
++    def test_emphasis(self):
++        self.assertEqual(markdown.render_inline("*a*"), "<em>a</em>")
++        self.assertEqual(markdown.render_inline("**a**"), "<strong>a</strong>")
++        self.assertEqual(markdown.render_inline("2 * 3 * 4"), "2 * 3 * 4")
++        self.assertEqual(markdown.render_inline("snake_case"), "snake_case")
++        self.assertEqual(markdown.render_inline("* a*"), "* a*")
++
++    def test_emphasis_does_not_cross_code_or_links(self):
++        self.assertEqual(markdown.render_inline("*a `b* c`"), "*a <code>b* c</code>")
++        self.assertEqual(markdown.render_inline("*a [b* c](u)"), '*a <a href="u">b* c</a>')
++
++    def test_summary(self):
++        self.assertEqual(markdown.summary(["# h", "", "a *b* `c` [d](u)"]), "a b c d")
++        self.assertEqual(markdown.summary(["- a"]), "")
++        self.assertEqual(markdown.summary([]), "")
++
++
++class TemplateTest(unittest.TestCase):
++    def test_placeholders(self):
++        self.assertEqual(render("{{a}}|{{ a }}|{{  a\t}}", {"a": (False, "<x>")})[0], "&lt;x&gt;|&lt;x&gt;|&lt;x&gt;")
++        self.assertEqual(render("{{body}}", {"body": (True, "<b>")})[0], "<b>")
++        self.assertEqual(render("{ {a} } {{A}}", {"a": (False, "x")})[0], "{ {a} } {{A}}")
++
++    def test_one_pass(self):
++        out, errors = render("{{a}}", {"a": (True, "{{ title }}")})
++        self.assertEqual((out, errors), ("{{ title }}", []))
++
++    def test_unknown_key(self):
++        out, errors = render("x {{ nope }}", {"a": (False, "x")})
++        self.assertEqual(errors, ['unknown placeholder "{{ nope }}"'])
++
++
++if __name__ == "__main__":
++    unittest.main()
+\ No newline at end of file

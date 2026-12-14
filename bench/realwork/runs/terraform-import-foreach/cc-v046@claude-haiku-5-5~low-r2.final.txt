@@ -1,0 +1,16 @@
+Fixed. With this change, both import blocks in the reported `terraform_data` configuration are honored: the plan now reads `Plan: 2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` keyed import blocks by `ConfigResource`, which has no instance key. Every block targeting the same resource after the first was skipped silently, so the resource node only ever received one import target.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: keep all import blocks from the same module that target a resource. The parent-overrides-child rule for blocks from different modules is unchanged.
+- `internal/terraform/context_plan.go`: flatten the grouped statements into one import target per block.
+- `internal/terraform/node_resource_plan.go`: a known import now carries the config that produced it. Previously `importConfig` was hardcoded to `n.importTargets[0].Config`, which would give wrong generated config for the non-first instances.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksForEachResource`, with three single-instance import blocks on a for_each resource. It failed before the fix (only `first` imported) and passes now.
+
+**Verification:**
+- `go test` passes for `./internal/terraform/`, `./internal/refactoring/`, and `./internal/command/` (filtered to `Import|Plan`). I did not run the entire repository's test suite.
+- `gofmt` and `go vet` are clean on the touched packages.
+- I built a binary from this tree and ran the reporter's exact configuration. The output matches the expected result above.
+
+I did not commit anything. The changes are in the working tree for you to review.

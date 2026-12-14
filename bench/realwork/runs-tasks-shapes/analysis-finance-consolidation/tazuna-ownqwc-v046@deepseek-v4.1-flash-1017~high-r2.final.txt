@@ -1,0 +1,25 @@
+`answers.json` is written. Here's what I did and found.
+
+**Approach**
+- Parsed each export per its own conventions (US `MM/DD/YYYY`; DE semicolon, `DD.MM.YYYY`, decimal comma/thousands dot; JP ISO dates, whole yen).
+- Deduped DE01 by `Buchungs-ID`: 72 repeated lines collapsed to their single entry, as the memo requires.
+- Applied rule 2 globally first: 140 reversal pairs per subsidiary, no chains or duplicate targets. That removes 280 entries per file → **840 entries** over all dates.
+- Excluded all counterparties equal to a subsidiary code (`US01`, `DE01`, `JP01`) from every figure (`BANK`, `C-…`, `V-…` remain external).
+- Converted each remaining entry at its own month's rate, kept full precision, and rounded only the final outputs (half-up).
+- Revenue = revenue accounts − contra_revenue (negative revenue amounts lower it as recorded); `other` accounts excluded throughout.
+
+**Results**
+| Item | USD |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Q4 vs Q3 growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+Top external customers: `C-5283`, `C-6732`, `C-1478`.
+
+**Verification**: two independently written aggregations produced identical figures; I also confirmed every entry month has an FX rate, no reversal target is missing, DE duplicate rows are byte-identical, and no `contra_revenue` amounts are negative. No existing code or APIs were touched.

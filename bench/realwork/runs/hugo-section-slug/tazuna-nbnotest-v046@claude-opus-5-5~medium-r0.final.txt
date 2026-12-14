@@ -1,0 +1,16 @@
+I added `slug` support for section, taxonomy and term pages. A slug replaces that directory's name in the URL, for the page itself and for every page below it. Your example now produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test passes. Seven other tests in `./hugolib/...` and `./resources/...` fail: the module/git tests and the remote-resource tests. They fail the same way with my change removed, and the ones I looked at fail because the sandbox blocks network access. I couldn't run `./check.sh` fully: it stops when it tries to download staticcheck, which is blocked here. I ran gofmt and `go vet` myself instead, and both were clean.
+
+**How it works**
+- `hugolib/page__paths.go`: a new `sectionSlugBase` walks from the current section up through its parent sections. It builds the section path with each slug swapped in, including slugs set on any parent section.
+- `resources/page/page_paths.go`: a new `TargetPathDescriptor.SectionBase` field, used in place of the section path when it differs. For regular pages it replaces the section part of the folder path. This also covers pages in plain subfolders with no `_index` file, like `ayuda/nested/p2/`.
+
+**Behaviour to know about**
+- Slugs are lowercased like other URL paths, unless `disablePathToLower` is set.
+- Where a `permalinks` config or a front matter `url` applies, it still takes precedence over the slug.
+- The home page ignores `slug`.
+
+**Test:** `TestSlugInSectionTaxonomyAndTermPages` in `hugolib/page_permalink_test.go` covers your example, plus a nested section, a subfolder without `_index`, and a taxonomy and term with slugs. It also checks that the old non-slug paths are no longer written.
+
+I didn't add an issue reference to the test because I don't know the issue number.

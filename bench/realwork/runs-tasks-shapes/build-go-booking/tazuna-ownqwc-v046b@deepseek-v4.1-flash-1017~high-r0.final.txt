@@ -1,0 +1,9 @@
+Built the service in three files:
+
+- `booking/booking.go` — the complete API: strict router (unknown path → 404, known path/wrong method → 405), room and booking validation in the spec's required order, UTC/RFC 3339 handling, quarter-hour and 8-hour rules, half-open overlap checks, date filtering, availability merging/clipping to 08:00–18:00, and JSON errors with `Content-Type: application/json`.
+- `booking/booking_test.go` — tests for every endpoint and rule, including validation precedence (404 → 400 → 422 → 409), midnight-spanning date filters, empty `[]` responses, id counters never reusing deleted ids, restart persistence, 204 bodies, routing/405s, and concurrent booking/room creation.
+- `cmd/rooms/main.go` — optional server on `:8080` using `./data`.
+
+State is serialized behind one mutex, so concurrent requests cannot double-book, and every mutation is atomically saved to `dataDir/state.json` (directory created as needed, counters persisted).
+
+Verified with `gofmt`, `go vet ./...`, `go build ./...`, and `go test -race ./...` (all passing).

@@ -1,0 +1,27 @@
+The booking service is built and passing all tests with the race detector on. It uses only the standard library.
+
+## What's there
+
+- **`booking/handler.go`** — `NewHandler(dataDir) (http.Handler, error)`, the router, validation, and all seven endpoints.
+- **`booking/store.go`** — in-memory state with a single mutex, atomic persistence to `state.json` (temp file + rename + fsync), and reload on startup.
+- **`booking/handler_test.go`** — 20 tests covering every rule in the spec.
+- **`cmd/rooms/main.go`** — the optional `:8080` server (`ROOMS_ADDR` / `ROOMS_DATA` overrides).
+- **README** updated with run/state notes.
+
+## How the trickier rules are handled
+
+- **Concurrency:** one mutex is held from the room-existence check through the overlap check and the disk write. A test fires 64 simultaneous bookings for the same slot and asserts exactly one gets `201`; 64 simultaneous same-name rooms likewise yield exactly one `201` and 63 `409`.
+- **Persistence and id counters:** saves are atomic, and in-memory state is rolled back if a save fails. Counters live in the file and are also derived from the data on load, so ids never repeat across restarts even after deletes.
+- **Validation order:** rooms → body → capacity (`422`) → overlap (`409`), as specified.
+- **Times:** parsed as RFC 3339, normalised to UTC, required on the quarter hour (checked in UTC, so an offset like `10:05+02:00` is rejected), and always output with a `Z` suffix.
+- **Half-open intervals:** 10:00-ending and 10:00-starting bookings do not conflict; overnight bookings count toward both days.
+- **Availability:** the 08:00–18:00 UTC window minus merged busy intervals, clipped at both ends; a fully booked day returns `"free": []`.
+- **Bodies:** strict JSON — must be one object, wrong types and duplicate keys are `400` (a duplicate padded `title` can't slip past the empty check), unknown keys ignored, 1 MiB cap.
+- **Routing:** unknown paths → `404`, known paths with the wrong method → `405`, all errors as `{"error": "..."}` with `Content-Type: application/json`.
+
+## Two judgement calls worth flagging
+
+- **JSON `null`** for a field is treated like a missing field (so `{"title":null,...}` → `400` "title is required"), since the spec doesn't define it.
+- **Trailing slashes and `//`** (`/rooms/`, `//rooms`) return `404`; only the exact documented paths are recognised.
+
+A live smoke test against the real binary confirmed the wire output matches the spec's examples exactly.

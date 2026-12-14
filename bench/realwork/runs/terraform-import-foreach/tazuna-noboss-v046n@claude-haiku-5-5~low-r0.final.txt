@@ -1,0 +1,12 @@
+Fixed: multiple `import` blocks targeting different instances of the same `for_each` resource are now all honored. The new regression test and the existing `refactoring` and `terraform` package tests pass.
+
+**Root cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the configuration resource address (`test_object.a`), not by the instance. Every block after the first for that resource hit the "already present" check and was silently skipped. That matches the report: the first-declared block wins, and nothing warns about the rest.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice of statements per resource. The parent-module-overrides-child rule is kept, but multiple blocks from the same module are no longer dropped.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slices so every block becomes an import target.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksSameForEachResource`, which plans two separate import blocks for `test_object.a["first"]` and `["second"]` and asserts both are imported with the correct IDs.
+
+**Verification:** `go test ./internal/refactoring/` and `go test ./internal/terraform/` both pass, and the new test passes when run by name.
+
+**Not addressed:** `node_resource_plan.go` still sets `importConfig` from `n.importTargets[0].Config` for every instance. That only feeds config generation, which the code notes doesn't support `for_each` yet, so I left it alone. I didn't reproduce the report's exact `terraform_data` plan end to end, and I didn't test the `count` case.

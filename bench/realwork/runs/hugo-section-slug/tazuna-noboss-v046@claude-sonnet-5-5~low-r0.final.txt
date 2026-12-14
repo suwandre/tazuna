@@ -1,0 +1,13 @@
+Section pages and everything under them now use their `slug` in the URL, so your example produces `es/ayuda/` and `es/ayuda/como-frobear/`. `TestSectionSlug` passes, as do `resources/page` and its subpackages. Four `hugolib` tests fail on a clean checkout too, and I didn't look into why. They are `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests.
+
+Section, taxonomy and term pages all go through the same code. I only tested sections.
+
+- **Path building (`resources/page/page_paths.go`):** `TargetPathDescriptor` has a new `SectionDir` field. When set, it replaces the section path for section pages and the container directory for regular pages.
+- **Slug lookup (`hugolib/page__paths.go`):** a new `sectionSlugDir` helper builds that path from the page's parent chain, using each ancestor's `slug` or its directory name. It only returns a value when at least one slug is in the chain, so sites without section slugs behave as before.
+
+The new test in `hugolib/page_section_slug_test.go` has `help` in English and Spanish with `slug: ayuda`, plus a leaf bundle with `slug: como-frobear`. It checks that:
+- English URLs are unchanged.
+- The Spanish section and its leaf bundle get the slugged paths.
+- A plain page under a slugged section is nested correctly, giving `es/ayuda/sub/p/`.
+
+I did not run `./check.sh`.

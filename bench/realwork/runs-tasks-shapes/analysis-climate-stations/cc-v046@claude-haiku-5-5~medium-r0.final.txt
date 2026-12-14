@@ -1,0 +1,18 @@
+The 2025 summary is in `answers.json` at the project root, with all twelve questions in the memo's format. I didn't commit it.
+
+The three data traps the memo sets up, and how I handled them:
+- **ST03 units:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius. I checked the switch against the raw file and it lines up.
+- **Duplicates:** 235 rows dropped in total (ST02 35, ST04 140, ST05 60). In each case the first row in the file counts.
+- **Precipitation:** the `.jsonl` files are in tenths of a millimetre, so I divided by 10.
+
+Headline figures:
+- **Complete days:** ST01 358, ST02 359, ST03 355, ST04 358, ST05 360, ST06 359.
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+
+Two choices you may want to check:
+- I rounded half-up (e.g. 2.345 → 2.35). The memo doesn't say which rounding to use.
+- I counted heatwaves only as runs of 3 or more days, as the definition requires, so the longest-heatwave answer is based on those runs.
+
+The calculation script is in `/tmp/climate_work/compute.py`, outside the data folder. It uses exact decimal arithmetic so the 30.0 °C and 0.0 °C thresholds aren't affected by float error.

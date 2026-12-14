@@ -1,0 +1,20 @@
+The generator is built in `sitegen/` using only the standard library. The example site builds without errors, and the 11 tests I added in `tests/test_sitegen.py` all pass (`python3 -m unittest`).
+
+**What I checked:**
+- **Example output:** the three valid example posts come out as specified. The draft `ideas.md` gets no page; the `Meta` tag becomes `meta`; the link's `&` is escaped; the code block has its `language-python` class; and the feed's summaries are taken from each post's first paragraph.
+- **Single-pass templates:** a post whose title is `{{ title }}` keeps it as literal text.
+- **Errors:** a site with many broken posts prints one `error: PATH: MESSAGE` line per bad post. The duplicate-slug line is exactly `slug "same" is already used by content/a.md`. Exit status is 1, and an existing `OUT` is left untouched.
+- **Ordering and limits:** posts with the same date sort by slug, the feed stops at 10 entries, and a tag used only by drafts gets no page.
+- **Other cases:** with no posts, the list is empty and the feed date is `1970-01-01T00:00:00Z`. Static subfolders are copied byte for byte, and an `OUT` that is a file, or holds old files, is replaced.
+
+**Where the spec was open, I chose:**
+- **One error line per invalid post:** each post reports only its first problem. A template reports one line for each unknown placeholder.
+- **Error wording:** apart from the duplicate-slug message, the wording is mine. Lines come out in this order: `site.json`, then templates, then posts by file name. Missing pieces are reported, e.g. `error: content: folder not found`.
+- **Duplicate slugs:** a post that is invalid for another reason still claims its slug if the slug itself is valid.
+- **Emphasis:** `**` is applied to the whole text, then `*`, as the spec's order says. One side effect: `***both***` gives badly nested HTML (`<strong><em>both</strong></em>`). The spec's rules produce that result.
+- **Blank lines:** following the spec literally, only empty or space-only lines count as blank. A line with only a tab becomes an empty paragraph.
+- **Reading before writing:** everything, including static files, is read and checked before `OUT` is touched. That is how "nothing is written after an error" holds.
+
+**One addition the spec doesn't mention:** the build refuses, with exit 1, when `OUT` is `SRC` or a folder containing it, because clearing `OUT` would delete the site. Its error line is `error: .: ...`, which a tool parsing the format may not expect. Remove that check in `build.py` if you'd rather follow the spec exactly.
+
+I also added a `.gitignore` for `__pycache__`. Nothing is committed.

@@ -1,0 +1,17 @@
+Implemented `sitegen/` as a standard-library-only package.
+
+**Structure**
+- `__main__.py` / `cli.py` — `python3 -m sitegen build SRC OUT`
+- `posts.py` — post discovery, CRLF handling, front matter, slug/tag/date validation, duplicate detection
+- `markdown.py` — block parser, fenced code, lists, headings, paragraphs, code spans, links, nested emphasis, plain-text summaries
+- `templates.py` — one-pass placeholders, per-template key validation, HTML escaping
+- `feed.py` — Atom feed, 10-entry limit, XML escaping, epoch fallback
+- `build.py` — full validation before touching `OUT`, output reset, page/tag/static writes
+- `config.py`, `errors.py`
+
+**Verified**
+- `python3 /tmp/spec_check.py` → `ALL SPEC CHECKS PASSED` (example output, markdown, CRLF, drafts, tags, feed ordering/limit/summary, static bytes, stale-output removal, errors, duplicate-slug message, out-untouched-on-error, one-pass templates)
+- `python3 -m sitegen build example /tmp/example-out` → `FINAL_BUILD_OK`
+- `python3 -m compileall -q sitegen` passed; inline/block fuzz checks passed.
+
+No third-party imports. No test harness was added to the repo.

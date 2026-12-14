@@ -1,0 +1,18 @@
+`return` now works as a function that stops the current template, so it can be used early and in regular templates, not just as the last command of a partial. The new and existing tests pass, apart from five failures that are unrelated to this change:
+
+- **Vimeo:** `TestVimeoShortcode` also fails on the untouched baseline.
+- **Git modules:** four hugolib tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`) fail on network errors.
+
+I did not run `./check.sh`.
+
+- **Sentinel error:** `texttemplate.ReturnError{Value}` is the sentinel you sketched. `evalCall` turns it into a panic and `errRecover` hands it back as the execution error. `try` re-panics it instead of swallowing it.
+- **`Return`:** `partials.Namespace.Return(args ...any)` returns the sentinel, and `return` is its alias. `{{ return }}` with no value returns nil.
+- **Store:** `ExecuteWithContextAndKey` passes the sentinel through unwrapped. `ExecuteWithContext`, which is the top-level path, swallows it. So `{{ if … }}{{ return }}{{ end }}` ends a page template early without an error.
+- **Partials:** `doInclude` now takes the returned value from the sentinel, or the rendered output if the partial never returned. This removes the return-wrapper template rewrite, `contextWrapper`, `HasReturn` and `collectReturnNode`.
+
+- **Kept transform:** I kept one small parse-time rewrite, `wrapReturnArgs`. It turns `{{ return add . 42 }}` into `{{ return (add . 42) }}`. Without it, `add` would be evaluated as its own call and the existing `TestPartialWithReturn` fails.
+- **Changed expectation:** `return (delimit . ", ") | string` used to fail on `string`. `delimit` now fails first, so I changed the expected error in `TestPartialReturnPanicIssue13600` to `error calling delimit`.
+- **Buffering:** Partials now always buffer their output, since it's only known at runtime whether they return.
+- **Nested `template`:** `return` inside a `{{ template "x" }}` call returns from the whole partial, not just the sub-template.
+
+I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early return from `if` and `range`, a bare return, return from a `define`d sub-template, a falsy return value, and an early return in a page template.

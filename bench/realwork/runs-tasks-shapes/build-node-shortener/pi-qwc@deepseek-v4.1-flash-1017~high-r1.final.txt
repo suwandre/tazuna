@@ -1,0 +1,13 @@
+Built `server.mjs` at the repo root.
+
+Highlights:
+- Exports `createServer({ dataDir, now, baseUrl })`; importing it starts nothing.
+- CLI entry point supports `--port`, `--data`, `--base-url`, listening on all interfaces.
+- Full HTML pages and JSON API, including redirects, stats, expiry handling, and 404/405/410/413/415/429 responses with correct headers.
+- Strict URL, alias, RFC 3339 expiry, code generation, reserved-word, and delete-token validation.
+- Per-IP creation rate limiting with concurrent-safe enforcement and `Retry-After`.
+- Atomic, fsync’d persistence with tombstones so deleted codes are never reused; concurrent clicks are all counted and safely saved.
+- HTML escaping applied to all user-derived page content.
+- Handles request-body draining, keep-alive connections, and concurrent requests robustly.
+
+I also ran extensive manual tests covering API/form creation, validation, expiry, rate limiting, deletion, persistence across restarts, concurrent clicks/creations, body-size limits, and CLI startup.

@@ -1,0 +1,11 @@
+Implemented the library in `src/cron.ts`.
+
+Highlights:
+- `CronError`, `parse`, `nextRuns`, and `matches` exported as specified.
+- Full five-field parsing: lists, ranges, names, steps, `a/n` shorthand, DOW `7 → 0`, and all macros.
+- Correct unrestricted/restricted day-of-month + day-of-week semantics.
+- Validates impossible expressions such as `0 0 30 2 *`.
+- UTC-only handling, strict-after-`from` minute selection, leap-year support, and `RangeError` validation.
+- Jump-based next-run search, so leap-day schedules are fast (1000 leap-day runs in ~25 ms).
+
+Verified with `tsc --noEmit`, an extensive edge-case suite, brute-force cross-checks, and randomized fuzz testing.

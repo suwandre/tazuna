@@ -1,0 +1,12 @@
+Created `answers.json` with the FY2025 consolidated figures.
+
+Key handling:
+- Deduplicated DE01 by `Buchungs-ID` (72 repeated rows).
+- Removed both sides of all 420 reversal pairs across all dates → 840 entries excluded.
+- Treated `US01`/`DE01`/`JP01` counterparties as intercompany and excluded them from consolidated figures.
+- Converted each entry at its own month’s FX rate; revenue = revenue − contra revenue.
+- Rounded only final outputs.
+
+Results include revenue **$32,277,713.15**, COGS **$9,442,096.89**, gross margin **70.75%**, operating income **$8,307,785.34**, and Q4/Q3 growth **5.76%**.
+
+Verified with a separate Decimal-based recomputation and confirmed the file is valid JSON.

@@ -1,0 +1,10 @@
+Fixed: every import block for a `for_each` resource is now honored, not just the first. The new regression test passes, and the `terraform`, `refactoring` and `command` packages pass except for two `init` lock-file subtests that fail the same way on the untouched tree.
+
+There were two bugs on the same path:
+
+1. **Root cause (`internal/refactoring/import_statement.go`).** `FindImportStatements` stored import blocks in a map keyed by resource address. A second block for the same resource hit the "already present" check and was skipped silently. It now returns a list. Blocks in the same module are all kept. A block in an ancestor module still overrides one in a child module for the same resource, as before.
+2. **Per-instance config (`internal/terraform/node_resource_plan.go`).** Each expanded instance was paired with `n.importTargets[0].Config`, so even with both blocks present, the wrong block's config could be used for generated config. The expansion map now carries the config from the block that produced each instance's import ID.
+
+The regression test is `TestContext2Plan_importMultipleBlocksSameForEachResource` in `internal/terraform/context_plan_import_test.go`. It uses your reproduction shape (two static `to` addresses on a `for_each` resource). I ran it against the original code and it failed, showing only the first instance importing.
+
+I haven't run the `terraform_data` repro from the issue with the built binary, only the unit test.

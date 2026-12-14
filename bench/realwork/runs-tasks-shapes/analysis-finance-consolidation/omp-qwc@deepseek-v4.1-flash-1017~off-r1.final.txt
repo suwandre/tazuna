@@ -1,0 +1,13 @@
+`answers.json` written in the memo's format.
+
+**FY2025 consolidated (USD):** revenue 32,277,713.15; COGS 9,442,096.89; gross margin 70.75%; opex marketing 4,138,147.30, R&D 6,072,650.41, G&A 4,317,033.21; operating income 8,307,785.34; intercompany revenue eliminated 1,744,148.40; top customers C-5283, C-6732, C-1478; Q4 vs Q3 revenue +5.76%; 840 reversal entries excluded.
+
+Decisions behind the numbers:
+- **DE duplication:** 72 of 7,812 DE rows repeat an entry id verbatim (all other fields equal). Deduplicated by id → 7,740 unique entries per subsidiary, 23,220 total.
+- **Reversals:** 140 reverse ids + 140 targets per file = **840**, counted across all dates including 2024-11…12 and 2026-01…02. Reversal amounts equal the target amount (not negated) in all three files — irrelevant since rule 2 excludes both, but it's why I filter by id set, not by summing.
+- **Intercompany:** counterparty matched against exact subsidiary codes (`US01`/`DE01`/`JP01`); no case/whitespace variants, no self-counterparty entries. Rule 2 applied before rule 3, so intercompany revenue is measured only on entries that survive reversal exclusion.
+- **Rounding:** all arithmetic in `Decimal`, final figures only, half-up (so `4138147.3` = $4,138,147.30; JSON drops the trailing zero).
+
+Checks run: format regex on every amount and date in all three files (0 exceptions); all reversal targets exist in the same subsidiary; no reverse-id overlaps a target; every entry's month present in `fx_monthly.csv`.
+
+Caveat: rule 3 eliminates *all* intercompany entries, including COGS/opex, per its wording ("out of every consolidated figure") — not just revenue. If Controlling intended only revenue elimination, COGS and opex would change; reported `intercompany_revenue_eliminated_usd` is revenue-only as the memo specifies.

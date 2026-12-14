@@ -1,0 +1,19 @@
+Section, taxonomy, and term pages now support `slug`, and the slug applies to the URLs of their descendant pages. Your example produces the paths you listed (`help/`, `help/how-to-frob/`, `es/ayuda/`, `es/ayuda/como-frobear/`). Changes are uncommitted.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` drops `Section *paths.Path` in favour of two strings, `SectionDir` and `ContainerDir`, which already have the slugs applied.
+- `hugolib/page__paths.go`: new `sectionTargetDir` walks up the section chain. Each section contributes its slug, or its directory name if it has none. It takes segments from the path rather than from `Parent()` alone, because Hugo creates no section node for intermediate directories like `a/b` in `a/b/c`.
+- Content-root behaviour is unchanged. I kept the root's original base string so the existing `Base() != "/"` guard behaves as before. An earlier version broke `TestPermalinksHomeKind`.
+- `hugolib/section_slug_test.go` (new): an end-to-end multilingual test covering section, nested-without-`_index` section, taxonomy, term, and a `disablePathToLower` case.
+- Docs: `front-matter.md` and `urls.md` no longer say `slug` doesn't apply to section, taxonomy, or term pages.
+
+**Test results**
+- `go test ./hugolib/ ./resources/page/`: all pass except four module/git tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). I confirmed these fail on the untouched baseline too.
+- `go test ./resources/...`: remote/network tests fail with "operation not permitted" in this sandbox, so they're environmental. I did not check `TestSecureBaseTransportProxyFromEnvironment` against baseline.
+- `gofmt` and `go vet` are clean on both changed packages.
+- `./check.sh` stops at installing staticcheck, which needs network access. I ran gofmt and vet directly instead.
+
+**Choices I made**
+- A slug replaces only the section's own directory segment. Descendant URLs follow it; ancestors aren't touched.
+- Lookups such as `GetPage` still use source paths, so `.GetPage "/help"` still finds the section by its directory name. Only URLs change. Say if you want lookups to follow the slug too.
+- `:sections` permalink tokens still use directory names; only `:sectionslugs` (which already used slugs) picks up the change.

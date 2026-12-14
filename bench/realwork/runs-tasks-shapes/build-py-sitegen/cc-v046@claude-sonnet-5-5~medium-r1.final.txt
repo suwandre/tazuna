@@ -1,0 +1,13 @@
+`python3 -m sitegen build SRC OUT` is built to SPEC.md, using only the standard library. I ran it on `example/`, which built cleanly with exit 0. I also ran one broken copy of the site to check the error path.
+
+- **Example build:** it wrote the home page, the `tour` and `hello` post pages, the tag pages for `intro`, `markdown` and `meta`, `feed.xml` and `static/style.css`. The draft `ideas` post was left out. I read the feed, the home page and the `tour` page and they match the spec. I did not open the `hello` or tag pages, and the `hello` post's link and `&` handling is unchecked.
+- **Error path:** on a copy with several deliberate problems, each problem got its own `error: PATH: MESSAGE` line, including the duplicate-slug line naming the earlier file. Exit status was 1. `/tmp/o` was left alone and still held an older build, so nothing was written or removed. I did not check other edge cases, such as emphasis and link edge cases, `\r\n` line endings, or a missing `site.json`.
+
+Choices where the spec was silent:
+- **Several problems in one post:** each gets its own line. The spec says "each problem is one line", so I read it that way.
+- **Template checks:** all four templates are checked for unknown placeholders and missing files before anything is written, even if a page would never use one.
+- **Overlapping folders:** if `OUT` contains `SRC` (for example `OUT` is a parent of the site folder), the build refuses with `error: .: output folder contains the site folder` rather than deleting the source.
+- **XML escaping in the feed:** `&`, `<`, `>`, `"` and `'` are all escaped, the same as `html.escape`.
+- **Emphasis matching:** I used the regex reading of "opens at the first place it can and closes at the nearest place it can". Odd cases like `***a***` follow that literally and can produce mis-nested tags.
+
+The code is in `sitegen/`: `build.py` (parsing, templates, feed, output), `markdown.py` and a small `__main__.py`.

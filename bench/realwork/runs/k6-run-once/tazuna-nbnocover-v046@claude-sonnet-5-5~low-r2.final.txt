@@ -1,0 +1,11 @@
+I added `--once` to the shared option flags, so `k6 run`, `k6 archive`, `k6 cloud run` and `k6 cloud upload` all get it. The new unit tests and the existing config and option tests in `internal/cmd` pass. I didn't run the whole repo's tests, and I haven't tried it end to end with a real script.
+
+- **When it applies:** after config consolidation, before the shortcut-to-scenario derivation, in `test_load.go`.
+- **No scenarios:** it forces 1 VU and 1 iteration, so `default()` runs once.
+- **One scenario:** it replaces the executor with `shared-iterations` at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options`, which carry the browser options. It drops `startTime`, `gracefulStop` and the old executor's own settings such as `vus`, `duration`, `stages` and `iterations`.
+- **Several scenarios:** it fails with "--once can run a single scenario only".
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with, for example, "--once cannot be combined with --iterations".
+- **Top-level options:** `vus`, `iterations`, `duration` and `stages` set in the script's `options` or in env are discarded when `--once` is set. The conflict error only covers CLI flags.
+- **`setup()` and `teardown()`:** I didn't change them, and `--once` doesn't touch them.
+
+The logic is in the new `internal/cmd/once.go`, with tests in `once_test.go`.

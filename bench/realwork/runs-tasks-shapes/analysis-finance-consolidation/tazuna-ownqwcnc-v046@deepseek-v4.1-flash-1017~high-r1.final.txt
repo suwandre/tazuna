@@ -1,0 +1,34 @@
+`answers.json` is written and validated. Here's the summary.
+
+## What I did
+
+**Data handling**
+- Parsed each export in its native format (US `MM/DD/YYYY`, DE `DD.MM.YYYY` semicolon/decimal-comma, JP ISO/whole yen).
+- **De-duplicated DE01 by entry id**: 72 repeated lines were exact duplicates, so 23,292 raw rows → 23,220 logical entries.
+- **Reversals (rule 2)**: found 420 reversal pairs. Excluded *both* sides globally across all dates, before the FY filter — so FY2025 entries reversed by 2026 entries (and 2025 reversing entries that cancel 2024 entries) were removed. No chains, self-reversals, or dangling targets.
+- **FX**: every entry converted at its entry month's average rate (no missing rates). All totals keep full precision and round only at the end.
+- **Intercompany (rule 3)**: counterparties `US01/DE01/JP01` removed from every consolidated figure, then reported separately.
+- **FY2025**: entries dated 2025-01-01 through 2025-12-31.
+
+## Results (`answers.json`)
+
+| Item | Value |
+|---|---|
+| Revenue (consolidated) | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex – marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+## Verification
+- Two independent implementations (Decimal and float, different parsers) matched to the cent.
+- Q1–Q4 revenue sums exactly to full-year revenue (7,717,748.29 + 7,711,720.17 + 8,188,206.41 + 8,660,038.28 = 32,277,713.15).
+- Gross margin and operating income re-derived from the reported figures.
+- External revenue + eliminated intercompany revenue reconciles to total recorded revenue (32,277,713.15 + 1,744,148.40 = 34,021,861.55).
+- Top-customer order is unchanged whether measured gross or net of contra-revenue.
+
+Only `answers.json` was added; nothing was committed.

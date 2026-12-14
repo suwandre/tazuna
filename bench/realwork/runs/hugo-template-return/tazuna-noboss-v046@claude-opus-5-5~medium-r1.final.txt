@@ -1,0 +1,30 @@
+`return` now works anywhere in any template and can be used more than once. It's built the way you suggested: `return` is a template func that returns a sentinel `*ReturnError`, and the forked executor catches it. The partial return wrapper transform is gone. The new and existing tests in `tpl/templates` pass; full `tpl/...` and `hugolib/...` runs show only network-dependent failures (below).
+
+**Changes to the Go template fork:**
+- `ReturnError{Value any; HasValue bool}` lives in `texttemplate/hugo_template.go`.
+- In the existing Hugo `evalCall` override, a `*ReturnError` from a func call is panicked straight up rather than being wrapped as an exec error. `try` re-panics it instead of catching it.
+- `executeWithState` recovers it and returns it as the error.
+- `walkTemplate` is overridden the same way as `evalCall`: it's renamed to `walkTemplateOld` and the rename is added to the replacer in `scripts/fork_go_templates/main.go`. The override recovers the return, so `{{ return }}` inside a `define`/`block` (e.g. `main` under baseof) only ends that block, not the whole page.
+- Apart from that rename, the generated `exec.go` is untouched, so the fork should stay easy to maintain.
+
+**Changes in Hugo:**
+- `return` is now an alias for `templates.Return(args ...any)`. Passing more than one argument is an error.
+- `TemplateStore.ExecuteWithContextAndKey` now returns `(*texttemplate.ReturnError, error)` and doesn't treat a return as a failure. Partials are the only other caller.
+- Partials always render to a buffer:
+  - `return X` gives you X, including falsy values.
+  - A bare `{{ return }}` gives you the output rendered so far. Before, it rendered the whole partial.
+  - With no `return`, you get the full rendered output, as before.
+- `HasReturn`, `contextWrapper` and the wrapper transform are removed. One small AST rewrite is kept for backward compatibility: `{{ return dict "a" 1 }}` becomes `{{ return (dict "a" 1) }}`. It only applies when the first argument is a function or method call, because the old implementation accepted that syntax.
+
+**Behavior change to be aware of:** `{{ return X | f }}` now returns X before `f` runs, which is normal Go template pipeline order. Because of that, the expected error in `TestPartialReturnPanicIssue13600` changed from a `string` arity error to the real `delimit` error. That test still checks that the issue-13600 case fails with an error rather than a panic.
+
+**Tests:** `TestReturn` covers:
+- early return in home, in a `define` under baseof, and in a shortcode
+- returns from inside a conditional, inside `range`, and with no value
+- falsy values
+- the `dict …` compatibility form and method calls
+- `partialCached`, pipelines, and `try`
+
+`TestReturnTooManyArgs` covers the error case.
+
+**Pre-existing failures:** `TestVimeoShortcode` and the hugolib `TestGitInfoFromGitModule*` and `TestModulePrivateRepo` tests fail on a clean tree too; they need the network. `check.sh` couldn't install staticcheck because `GOPROXY=off`, so I ran `gofmt` and `go vet` by hand and both are clean.

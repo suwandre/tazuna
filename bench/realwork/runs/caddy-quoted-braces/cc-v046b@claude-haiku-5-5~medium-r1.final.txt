@@ -1,0 +1,23 @@
+Quoted `{` and `}` are now literal text for block parsing, so the issue's Caddyfile adapts to `"body": "{"`. The fix is in place with regression tests, and the test suite passes apart from three environmental failures.
+
+**Cause:** the lexer already records whether a token was quoted, but the parser and dispenser compared token text to `"{"` and `"}"` without checking it. `respond "{"` therefore looked like a block opener, and `respond` failed with "wrong argument count".
+
+**Changes:**
+- `caddyconfig/caddyfile/parse.go`: brace checks in `directive()`, `directives()`, `openCurlyBrace()`, `closeCurlyBrace()`, `blockTokens()`, the site-address loop and the import-block mapping now skip quoted tokens. I also simplified the now-redundant `wasQuoted == 0` checks in `directive()`.
+- `caddyconfig/caddyfile/parse.go`: the snippet-argument substitution brace counter now ignores quoted braces. Otherwise a quoted `"{"` inside a snippet would throw off snippet detection.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg`, `NextBlock` and `ArgErr` treat quoted braces as arguments.
+- Tests:
+  - `caddyconfig/caddyfile/quoted_braces_test.go` (new) covers the parser and dispenser. It fails without the fix and passes with it.
+  - `caddytest/integration/caddyfile_adapt/quoted_braces.txt` (new) is an adapt fixture for the issue's exact Caddyfile.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go test -race -short ./...` passes except three tests in `caddytest/integration`: `TestDialWithPlaceholderUnix`, `TestReverseProxyHealthCheckUnixSocket` and `TestReverseProxyHealthCheckUnixSocketWithoutPort`. They fail with `bind: invalid argument` because the macOS temp-dir socket path is too long here. I did not rerun them on an unmodified tree.
+- `golangci-lint run ./caddyconfig/...` reports 0 issues, and `gofmt` is clean.
+- `caddy fmt` keeps `respond "{"` and `respond "}"` intact.
+
+**Choices to review:**
+- I applied the fix to every structural brace check, not only `NextArg`. Otherwise the same bug would surface in other directives.
+- A quoted `"{"` as a site address now reaches the existing "cannot end with a curly brace" check, which I think is the right outcome.
+
+I haven't committed anything. If you open a PR, Caddy's AGENTS.md requires disclosing AI assistance and that you can explain every line.

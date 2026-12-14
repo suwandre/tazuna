@@ -1,0 +1,15 @@
+I've built the generator in the `sitegen/` package, using only the standard library. `python3 -m sitegen build example /tmp/eo` exits with status 0 and writes the home page, the post pages, the tag pages, `feed.xml` and `static/`. The pages and feed I looked at matched the spec's formats.
+
+What I tested beyond the example site was limited:
+- **Errors:** I added a post with a non-existent date (2025-02-30) and a post reusing the slug `hello`. The build printed one `error: PATH: MESSAGE` line for each, including the exact `slug "hello" is already used by content/hello.md` wording. It exited with status 1 and did not create the output folder.
+- **Inline Markdown:** `2 * 3 * 4` stays plain, `snake_case` and an unpaired backtick stay as text, and links, code spans, emphasis and `<b>` escaping come out as the spec describes.
+- **Not tested:** CRLF line endings, front-matter mistakes (missing colon, unknown or repeated keys), drafts, the 10-post limit in the feed, bad templates, and rebuilding over an existing output folder. These are written to the spec but haven't been run.
+
+Where the spec left room, I chose:
+- **Error messages:** the spec only fixes the wording for duplicate slugs. All other messages are my own (for example `invalid date "2025-02-30" (not a calendar date)`). Errors come in a fixed order: `site.json`, then the templates, then posts sorted by file name.
+- **One error per post:** a post with several problems gets one line, for the first problem found. Invalid posts aren't checked for duplicate slugs.
+- **Templates:** a placeholder a template doesn't allow is reported even if that template would never be used.
+- **Wrong command line:** anything other than `build SRC OUT` prints a usage line and exits with status 2.
+- **Overlapping emphasis:** for cases like `***a***` I followed the "first place it can, nearest close" rule literally, which gives `<strong>*a</strong>*`.
+
+The code is in `sitegen/cli.py`. Nothing is committed.

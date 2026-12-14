@@ -1,0 +1,24 @@
+I added the `--once` flag. It works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution` and `k6 archive`, and runs the script with 1 VU and 1 iteration while keeping the scenario's settings. The new tests and lint pass. I haven't committed anything.
+
+**How it works**
+- `--once` is defined alongside `--vus` and `--iterations` (`internal/cmd/options.go`), so `k6 cloud upload` gets it too.
+- It is applied right after all config sources (script, config file, env vars, CLI) are merged, and before scenarios are built from `--vus`/`--iterations`/etc. (`internal/cmd/test_load.go`). Because it changes the merged config, the archive that `k6 archive` and `k6 cloud run` upload contains the reduced scenario.
+- The logic is in the new file `internal/cmd/once.go`:
+  - **No scenarios:** runs `default()` once with 1 VU, even if the script sets `vus`, `duration`, `iterations` or `stages`.
+  - **One scenario:** it is replaced by a `shared-iterations` scenario with the same name, 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and `options` (including browser options); everything else, such as `startTime`, `gracefulStop` and `stages`, is dropped. `setup()` and `teardown()` still run.
+  - **More than one scenario:** fails with an invalid-config error, e.g. `--once can run a single scenario only, but 2 were configured: [a b]`.
+  - **Combined with `--vus`, `--iterations`, `--duration` or `--stage`:** fails with an invalid-config error, e.g. `--once cannot be combined with --iterations`.
+- I added a `k6 run --once script.js` example to the `k6 run` help text.
+
+**Tests**
+- `internal/cmd/once_test.go`:
+  - unit tests for the conversion and the flag-conflict check;
+  - end-to-end `k6 run` tests confirming the scenario's own function runs with its env and tags under `shared-iterations`, with setup and teardown;
+  - both error cases;
+  - a `k6 archive` test checking the scenario written into the archive.
+- `internal/cmd/tests/cmd_cloud_run_once_test.go`:
+  - `k6 cloud run --once`, checking the uploaded archive;
+  - the error cases;
+  - `--local-execution --once`, checking only the scenario's function runs.
+
+**Limitation:** the conflict check only looks at command-line flags. If `K6_VUS` or `K6_ITERATIONS` is set in the environment, `--once` doesn't error; it overrides them to 1 VU and 1 iteration. It can't bring back scenarios those variables have already replaced, which is how config merging already behaves.

@@ -1,0 +1,12 @@
+`slug` in a section's front matter now changes that section's URL segment and the URLs of everything beneath it. The same works for taxonomy and term pages.
+
+I added `TestSectionSlug` in `hugolib/page_test.go`, and it passes. It covers the `ayuda` / `como-frobear` example from the issue, plus a nested section, a plain page, and a term with a slug. It also checks that no `public/help/` output is left behind. The `resources/page` and `pagemeta` tests pass too.
+
+The full `hugolib` run has four failures: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. The one failure I read in full was a network 403 when fetching a GitHub module. I didn't open the other three or rerun them without my change, so I can't confirm they are network-only.
+
+How it works:
+- **`hugolib/page__paths.go`:** a new helper, `sectionSlugDir`, swaps in the slug for each ancestor section, and for the page itself when it's a branch page. It returns an empty string when nothing in the chain has a slug, so existing output is unchanged.
+- **`resources/page/page_paths.go`:** the target path builder takes the new `Dir` field in place of the raw section or container path.
+- **Skipped cases:** it doesn't apply when `url` is set on the page, or when a `[permalinks]` pattern expands the path. Those cases behave as before.
+
+I haven't run `./check.sh`.

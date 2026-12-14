@@ -1,0 +1,12 @@
+`return` now works anywhere in a template and stops execution at that point. The partials tests pass, including a new one, and the `texttemplate` and `htmltemplate` tests pass. In `tpl/tplimpl`, `TestVimeoShortcode` fails, and it fails the same way with my changes stashed, so it isn't caused by this. I didn't run `./check.sh` or the wider test suite (e.g. `hugolib`).
+
+**How it works**
+- **Trapping the error:** `return` now returns a `ReturnError` carrying an optional value, defined in `tpl/internal/go_templates/texttemplate/exec.go`. When a function call returns one, the executor panics with it, and `errRecover` turns it back into the error returned from execution.
+- **Nested templates:** inside `{{ template "x" }}`, the return only ends that inner template and the caller carries on.
+- **Partials:** `Include` catches the `ReturnError` and uses its value as the partial's result. A partial without a `return` still gives its rendered output.
+- **Other executions:** `TemplateStore.ExecuteWithContext` treats a `ReturnError` as a normal early exit and returns nil. Page, shortcode and other templates can therefore `return` early with nothing printed afterwards.
+- **Template rewriting removed:** the old transformation is gone, along with `contextWrapper`, the `$` and dot rewriting, and `HasReturn`. A `return` in a partial no longer has to be the last command.
+
+I added `TestReturnEarly` to `tpl/partials/partials_integration_test.go`. It covers an early return in a partial, a bare `{{ return }}`, a return from inside `range`, and an early return in a regular template.
+
+One thing to check when you merge: the executor change in `exec.go` is about 20 lines in the forked package. I think that's small enough not to make the fork hard to maintain, but you know the upstream sync better than I do.

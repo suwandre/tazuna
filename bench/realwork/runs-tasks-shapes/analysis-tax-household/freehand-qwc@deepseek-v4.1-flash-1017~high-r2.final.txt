@@ -1,0 +1,20 @@
+`answers.json` is written at the repository root. Summary of the return:
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains — ST / LT before netting | −13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| **Income tax** | **22,751.88** |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80 (refund)** |
+
+Key treatments applied: the corrected Westbrook statement replaced the original; 2024 statements/certificates and 2026-dated items were excluded; the Lumen account's 2025 interest (including the two negative corrections) was included, with a single 1,000 T savings allowance; dividends were taken by payment date and only TWX withholding counted as tax paid; Fernhill sales used FIFO across all earlier years (cancelled trades ignored), while Northgate sales used the named lots; the 13,300.22 T prior-year capital loss was limited to half the net gain; rent was recognised by payment date (so the early-paid January 2026 rent counts in 2025, while January 2025 rent paid in December 2024 does not); Lina (18) was excluded from the child credit and Max (13) from childcare.

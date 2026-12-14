@@ -1,0 +1,21 @@
+Parenthesized plain numbers in duration positions now keep their parentheses through `String()`. The parser, printer and duration-evaluation tests pass, and `golangci-lint` is clean on the changed packages. Nothing is committed yet.
+
+**Cause:** the grammar's `paren_duration_expr` rule returned a bare `*NumberLiteral` for `(5)`, and `-(5)` was folded into a negated literal. Neither kept the parentheses, and `*NumberLiteral` has no `Wrapped` field.
+
+**Fix:**
+- `promql/parser/generated_parser.y`, `generated_parser.y.go` (regenerated with the repo's goyacc): the paren rule calls a new helper.
+- `promql/parser/parse.go`: new `wrapDurationExpr` helper. A parenthesized `*DurationExpr` gets `Wrapped` as before. A parenthesized `*NumberLiteral` is wrapped in a unary `ADD` `*DurationExpr` with `Wrapped` set. `applyUnaryOpToDurationExpr` uses the same path for `-(N)` and `+(N)`.
+
+**Behaviour changes:**
+- `foo offset (5)`, `foo offset -(5)`, `foo offset (5m)` and `foo[(5s)]` now print with their parentheses. `foo offset (5) + 1` also keeps them.
+- `foo offset +(5)` prints as `foo offset (5)`. The unary `+` is dropped, which matches the existing output for `+(5m + 1m)`. The issue didn't specify this case.
+- Parenthesized offsets like `foo offset (5)` now parse into `OriginalOffsetExpr` instead of `OriginalOffset`. The engine's duration visitor resolves them, so evaluation is unchanged. Code that reads the parser AST without preprocessing sees 0 until then. This is the same as other duration expressions already.
+
+**Tests:**
+- `parse_test.go`: the `foo offset +(5)` and `-(5)` expectations now match the new AST.
+- `printer_test.go`: round-trip cases for each form in the issue, plus `foo[-(5s)]` and `foo[5s:(1s)]`.
+- `durations_test.go`: `TestCalculateDuration` gets cases for a wrapped literal with unary `+` and with unary `-`.
+
+**Not covered:** the new out-of-range check for a negated wrapped literal only fires at the `-2^63/1e9` boundary, and I didn't add a test for it.
+
+**Not done:** I didn't commit, open a PR, or add a release-notes block. Per AGENTS.md, that needs `git commit -s`, a `[BUGFIX]` release note and a `Fixes` link to the issue. Say if you want me to do that.

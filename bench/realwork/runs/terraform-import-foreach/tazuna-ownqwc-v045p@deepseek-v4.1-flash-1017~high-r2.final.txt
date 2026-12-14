@@ -1,0 +1,10 @@
+Implemented the fix.
+
+Root cause: `refactoring.FindImportStatements` deduplicated imports by `ConfigResource`, dropping every block after the first for a `for_each`/`count` resource. Deduplication must happen later, after instance expansion.
+
+Changes:
+- `FindImportStatements` now returns all import statements instead of a resource-keyed map.
+- `expandResourceImports` keeps the first import for a given instance, preserving parent-module-over-child precedence while retaining distinct instances.
+- Added regression tests covering multiple instances in one module, static parent/child overrides, and a dynamic child `for_each` import overridden for one instance.
+
+Verified with `go test ./internal/refactoring ./internal/terraform` on the import-related tests.

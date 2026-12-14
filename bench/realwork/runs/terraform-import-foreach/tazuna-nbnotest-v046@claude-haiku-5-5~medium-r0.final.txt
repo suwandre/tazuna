@@ -1,0 +1,14 @@
+Import blocks that target different instances of the same `for_each` resource are now all honored. Only the first one was kept before.
+
+**Root cause:** `refactoring.FindImportStatements` stored results in an `addrs.Map` keyed by `ConfigResource`. Every import block for `terraform_data.t` therefore collapsed into one key, and the first block won. That is why the declaration order determined which instance got imported. The configs layer already rejects real duplicates by static instance address, so this dedup was too coarse.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of all import statements. Dedup happens only on the statically known instance address (`module path + resource instance`). A parent module's block still overrides a child block for the same instance, as before. Blocks whose `to` depends on `for_each` keys are not deduped.
+- `internal/terraform/context_plan.go`: updated the one caller to iterate the slice.
+- Tests:
+  - `TestContext2Plan_importMultipleForEachInstancesStatic` (new, in `internal/terraform/context_plan_import_test.go`): three import blocks for one `for_each` resource all import. I confirmed it fails on the original code, where only `["a"]` was imported, matching the report.
+  - `TestFindImportStatements` (new, in `internal/refactoring/`) with a fixture covering same-resource blocks and the parent/child override.
+
+**Verification:** `go vet` is clean. `go test ./internal/refactoring/ ./internal/terraform/ ./internal/configs/` passes. In `./internal/command/`, `TestInit_providerLockFileReadonly` fails, and it also fails on the original code, so it's unrelated to this change.
+
+**Not changed:** `node_resource_plan.go` still takes `importConfig` from `n.importTargets[0]` for every instance. That only affects `-generate-config-out` output, and the configs layer requires the same provider across targets, so I left it alone.

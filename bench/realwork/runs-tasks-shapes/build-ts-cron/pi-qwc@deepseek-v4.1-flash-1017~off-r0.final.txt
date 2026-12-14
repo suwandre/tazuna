@@ -1,0 +1,13 @@
+Implementation is complete and verified.
+
+**`src/cron.ts`** exports `CronError`, `Schedule`, `parse`, `nextRuns` and `matches`.
+
+Design notes:
+- **Parsing** (`parseField`/`parseItem`) splits on comma-separated items, then `/` steps, then ranges/values. It tracks whether each day field *starts with* `*` so the day rule can be decided exactly; ranges (including `MON-FRI`) count as restricted.
+- **`Schedule`** carries the specified arrays plus two extra flags (`dayOfMonthUnrestricted`, `dayOfWeekUnrestricted`) that encode which day rule applies.
+- **Day rule:** both fields starting with `*` → AND; otherwise → OR of day-of-month/day-of-week. Month and real month lengths (with Gregorian leap years) are always enforced.
+- **Feasibility check:** an expression whose day-of-month values never exist in any listed month (e.g. `30 2`) throws `CronError`, matching the spec's "never fire" rule.
+- **`nextRuns`** jumps month → day → hour → minute via binary search on the sorted field values, so long gaps (200 February-29 runs in ~3 ms) are cheap. It starts at the first whole minute strictly after `from`, deduplicates by construction, and never mutates `from`. Validates `count` (integer 1–1000) and `from` (valid `Date`) with `RangeError`.
+- **`matches`** ignores seconds/milliseconds and applies the same day/hour/minute logic.
+
+I verified every example in the spec (steps, `a/n`, day-of-week 7→0, macros, all listed invalid expressions, the day-rule cases, leap-year 2100) plus a brute-force minute-by-minute cross-check of `nextRuns` over 11 expressions — all pass.

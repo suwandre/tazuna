@@ -1,0 +1,16 @@
+I wrote `answers.json` at the repo root with the run 42 read QC, following the protocol in README.md and the corrections in run_notes.md.
+
+Key points:
+- **S08 excluded** (withdrawn after the run). Its reads are not in any figure, total, condition or list.
+- **Barcodes corrected**: S03 is read from `TTAGGCAT` and S04 from `TGACCAGT`, as the run notes say. The sample sheet has them the other way round.
+- **S05** has two lanes (L001 and L002), and both are included in its counts.
+- **Gzipped and plain FASTQ** are both read.
+
+Headline results:
+- **Run-level passing:** 87.88%.
+- **Failing samples:** S03 only, at 70.44% passing (below the 85% threshold).
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded reads:** 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+The script was run with `python3 -I` from a scratch directory outside the repo. I checked that `answers.json` parses and has all the required keys. I did not check the counts against an independent implementation, so treat them as computed by this one script. Nothing was committed.

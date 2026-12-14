@@ -1,0 +1,20 @@
+I've written the 2025 summary to `answers.json`, in the format the memo asks for. It covers all six stations and every question.
+
+**Headline results:**
+- **Longest heatwave:** ST04 (Harbor Point), 15 days starting 2025-08-14.
+- **Coldest night:** ST03 (Ridgeway), −21.83 °C on 2025-01-20.
+- **Wettest day:** ST04, 83.5 mm on 2025-10-06.
+- **Duplicate rows dropped:** 235 across all files.
+- **Complete days** range from 355 to 360 per station.
+- **Hours with no valid temperature** range from 154 to 215 per station.
+
+**What I had to handle:**
+- **ST03 temperatures:** the maintenance log says the old logger reported Fahrenheit. I converted every ST03 row stamped before 2025-04-15 09:00 UTC to Celsius and left later rows as they were. Missing values (−9999) were never converted.
+- **Precipitation units:** the `.jsonl` files give precipitation in tenths of a millimetre, so I divided those by 10.
+- **Duplicates:** when a timestamp appears more than once, only the first row in the file is kept, as the memo says. This also applies to the re-sent hours at ST04 and the late uploads at the end of the ST05 file.
+- **Local time:** each station's hours were shifted by its UTC offset (including ST04's +05:30) before being assigned to a day, and only local 2025 was kept.
+- **Ties:** for the wettest day and coldest night, the earlier date wins, then the lower station ID.
+
+**One result to sanity-check:** ST06 (Southbay, UTC+10) has January as its warmest month. That fits a Southern Hemisphere summer, but nothing in the data says where the station is.
+
+**How I checked it:** the figures come from one run of a script, and I read the output for plausibility (for example, no frost days at Harbor Point and an annual mean just below 0 °C at Summit Camp, 2,140 m). Nothing was checked independently, and I didn't add any tests. The script is `/tmp/s/a.py`, outside the repository. Re-run it from the project root with `python3 -I /tmp/s/a.py data`.

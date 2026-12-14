@@ -1,0 +1,17 @@
+`return` is now a regular template function that raises a sentinel error, so it works in any template, at any position. The AST rewriting is gone. The packages I ran pass except `TestVimeoShortcode`, which fails the same way on the untouched baseline. `./check.sh ./tpl/...` passed gofmt, but staticcheck couldn't be installed offline, so I ran `go vet ./tpl/...` instead (clean).
+
+**How it works**
+- **The sentinel.** `texttemplate` gets a `ReturnError{Value any}` (`hugo_template.go`). A call error of that type is re-panicked as is rather than wrapped as an `ExecError`. The top-level recovery hands it back to the caller. `try` re-panics it instead of swallowing it.
+- **`return` itself.** It is `func(args ...any) (any, error)` in `tpl/partials/init.go` and takes at most one argument. `{{ return }}`, `{{ return x }}` and `{{ x | return }}` all work. More than one argument gives "return takes at most 1 argument, got N".
+- **Partials.** A new `TemplateStore.ExecuteWithContextAndKeyReturn` returns the value and whether `return` was called. The old `ExecuteWithContextAndKey` signature is unchanged and just treats an early return as a normal end. `doInclude` uses the value, and the `contextWrapper` and `$`/`.` rebinding are gone, so `.` and `$` are simply the partial's argument.
+- **Transform.** `templatetransform.go` now only sets `ParseInfo.HasReturn` when a partial uses `return`. The `partialReturnWrapper` template and the `keep` plumbing are removed.
+
+**Behaviour you might not assume**
+- `return` only ends the template it was called in. Inside `{{ template "x" }}` or a `{{ block }}`, it ends that sub-template only. This is why a `return` in a `block` doesn't cut off `baseof`.
+- A partial that contains `return` but never reaches it returns `nil`, not its output. Without this, `{{ if x }}{{ return y }}{{ end }}` would hand back a whitespace string when `x` is false. A `return` that only appears inside a sub-template doesn't count for the parent partial.
+- Evaluation is now normal, so `{{ return (delimit . ", ") | string }}` runs `delimit` first and fails there. `TestPartialReturnPanicIssue13600` used to expect the old rewrite's "wrong number of args for string"; I changed it to expect the `delimit` error.
+
+**Tests** (in `tpl/templates/templates_integration_test.go`)
+- `TestReturnEarlyInRegularTemplates` covers a block in a page, a page template and a shortcode.
+- `TestReturnPartial` covers conditional return, a piped return, a return inside `range`, an unreached return giving `nil`, a sub-template return not leaking out, and `.` and `$` being the partial's argument.
+- `TestReturnTooManyArgs` covers the argument-count error.

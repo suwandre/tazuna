@@ -1,0 +1,35 @@
+Done. Quoted `{` and `}` no longer affect Caddyfile block parsing.
+
+## What changed
+
+**Root cause:** The lexer already flagged quoted tokens (`wasQuoted`), but the structural parsers compared only `Val() == "{"` / `"}"` without consulting that flag. So `respond "{"` was misread as an unbalanced block opener.
+
+**`caddyconfig/caddyfile/dispenser.go`**
+- `NextArg`: a quoted `{` is now a regular argument, not a block opener.
+- `NextBlock`: quoted braces no longer adjust nesting or open/close blocks.
+- `ArgErr`: a quoted `{` is not reported as an unexpected open brace.
+
+**`caddyconfig/caddyfile/parse.go`**
+- `addresses`: quoted `{` doesn't terminate the site-address list.
+- `directives`: quoted `}` doesn't end a server block.
+- `directive`: quoted `{`, `{}`, `}` are treated as plain tokens (also simplified the now-redundant inner `wasQuoted == 0` checks).
+- `openCurlyBrace` / `closeCurlyBrace`: reject quoted braces.
+- `blockTokens`: quoted braces don't change nesting.
+- `doImport` snippet detection: quoted braces don't affect nesting.
+
+No new exported API — used the existing `Token.Quoted()`.
+
+## Tests
+- `dispenser_test.go`: quoted braces as `NextArg` values and inside `NextBlock` nesting.
+- `parse_test.go`: cases for `"{"`, `"}"`, `"{}"`, both quoted, plus the exact `respond "{"` from the issue.
+- `httpcaddyfile/httptype_test.go`: end-to-end adaptation verifying the quoted brace lands in the response body.
+
+## Verification
+- `go vet ./caddyconfig/...` clean
+- `go test -race -short ./caddyconfig/...` passes
+- `go test -short ./modules/caddyhttp/` passes
+- `go test -short ./caddytest/integration/ -skip Unix` passes
+
+The three `Unix`-socket integration tests fail identically on the pristine tree (environment path-length limit: `bind: invalid argument`), unrelated to this change.
+
+Note per the project's AI contribution rules: this is an AI-assisted change and must be disclosed accordingly if a human submits a PR.

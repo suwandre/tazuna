@@ -1,0 +1,17 @@
+I built the booking service to the spec: `booking.NewHandler(dataDir)` serves every endpoint, and `cmd/rooms/main.go` serves it on `:8080` with `./data`. The tests pass under `go test -race`, and `go vet` and `gofmt` are clean. I didn't start `cmd/rooms` or send it any real requests.
+
+- **Persistence:** the state, including both id counters, is saved on every change. A failed save returns 500 and leaves memory unchanged. The tests reopen a handler on the same folder and check that ids are not reused after a delete.
+- **Concurrency:** the capacity check, overlap check and save all happen under one lock. A test fires 40 simultaneous identical bookings and exactly one succeeds.
+- **Routing:** I wrote my own router rather than using `ServeMux`, so 404 and 405 also return the JSON error body and a 405 includes an `Allow` header. A non-numeric, zero or non-canonical id such as `01` gives 404.
+- **Validation:** the order is room 404, then body 400, then too many guests 422, then overlap 409. Fractional seconds in `start` or `end` give 400.
+
+The spec was silent on a few points, and I chose as follows:
+- A booking `title` is stored trimmed, like a room `name`.
+- A `capacity` or `guests` value that isn't a whole number, such as `1.5`, gives 400.
+- Request bodies over 1 MB, or with trailing data after the JSON, give 400.
+- A bad `date` on a room that doesn't exist gives 404, because the room is checked first.
+- `HEAD` requests get 405.
+
+The tests are in `booking/booking_test.go` and cover rooms, routing, validation order, UTC normalisation, adjacency, date filtering, availability, delete, persistence and concurrency. I also added a `.gitignore` for `data/`.
+
+Nothing is committed.

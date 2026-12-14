@@ -1,0 +1,13 @@
+`return` is now a sentinel error that the template executor catches, so it works in any template, not only partials, and the template rewriting is gone. The partials and tplimpl tests pass except `TestVimeoShortcode`. It fails the same way with my changes stashed, so I left it alone. I did not run `./check.sh`, and I only ran tests under `tpl/`, so `hugolib` and the other packages that call the executor haven't been run.
+
+- **Executor:** `return` produces a `*tpl.ReturnErr` that carries the optional value. The call sites in `texttemplate/exec.go` and `hugo_template.go` re-panic it instead of wrapping it as "error calling return". `execute` hands it back unchanged. The Go template fork gains the `returnError` interface and a small recover in `walkTemplate`. I didn't check whether the unexported `returnError` interface matters for the Go-template sync tests.
+- **Partials:** `Return(args ...any)` replaces the old stub function. `doInclude` now always renders to a buffer. If it gets a `ReturnErr` it uses its value, otherwise the rendered output.
+- **Other templates:** `ExecuteWithContext` swallows the return error, so `{{ return }}` ends a regular template early without an error.
+- **Removed:** the return wrapper template, `collectReturnNode`, `HasReturn` and `contextWrapper`.
+
+Behaviour you might trip over:
+- A bare `{{ return }}` in a partial now returns nil, and nil prints as an empty string.
+- `return` is no longer required to be the last command in a partial.
+- A `return` inside an inline `{{ template }}` call exits only that nested template.
+
+I added `TestReturnEarly` in `tpl/tplimpl/tplimpl_integration_test.go`. It covers early return with a value in a partial, a bare return in a partial, and a bare `{{ return }}` in a regular template that skips the rest of it.

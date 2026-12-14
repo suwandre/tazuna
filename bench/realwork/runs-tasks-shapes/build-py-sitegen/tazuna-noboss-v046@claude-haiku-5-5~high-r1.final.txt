@@ -1,0 +1,24 @@
+I built `sitegen` as a standard-library Python package in `sitegen/`, following SPEC.md. `python3 -m sitegen build example OUT` builds the example site, and all 52 unit and end-to-end tests pass (`python3 -m unittest`). Nothing is committed.
+
+**What's there**
+- `sitegen/posts.py`: front matter parsing and validation, plus the duplicate-slug check.
+- `sitegen/markdown.py`: block and inline Markdown, and the feed summary.
+- `sitegen/site.py`: loading `site.json`, templates and posts; rendering pages; writing `OUT`.
+- `sitegen/feed.py`: the Atom feed.
+- `sitegen/cli.py`: the `build` command. Errors are printed as `error: PATH: MESSAGE`, with exit status 1.
+- `tests/`: unit tests for Markdown and posts, and end-to-end tests for builds and errors.
+- `README.md` gets a test command; `.gitignore` ignores `__pycache__`.
+
+**Spec items that were ambiguous (choices I made)**
+- Messages the spec doesn't quote (such as `title is required`) are my wording. Only the duplicate-slug message is fixed by the spec, and it matches exactly.
+- Every problem in a post is reported, one line each, rather than stopping at the first.
+- A missing `content/` or `templates/` file is an error. Missing `static/` is fine.
+- Single `*` delimiters don't pair with adjacent asterisks, so `**a **` stays literal rather than producing nested garbage. The spec's examples are unaffected.
+- `language-` class values and the feed's XML escaping are escaped (`&quot;` and `&apos;` for quotes).
+- Blank Markdown lines include whitespace-only lines, not just spaces.
+
+**Safety guard beyond the spec:** because `OUT` is cleared first, a build with `OUT` set to the site folder, a folder containing it, or `SRC/static` is refused with exit 1 and nothing is deleted. The spec doesn't cover this case, so it's an addition worth reviewing.
+
+**Verification:** I checked the example output by hand (home page, post pages, tag pages, feed), and checked that an invalid site reports every problem and leaves an existing `OUT` untouched.
+
+**Note:** I created scratch folders in `/tmp` (`/tmp/sg-out`, `/tmp/sg-bad`) during manual checks. I left them in place rather than delete them, since the rules prohibit `rm -rf` outside the working directory.

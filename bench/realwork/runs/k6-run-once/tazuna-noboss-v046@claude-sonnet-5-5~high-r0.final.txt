@@ -1,0 +1,25 @@
+`--once` now works on `k6 run`, `k6 archive` and `k6 cloud run`, including `--local-execution`. The new tests and the neighbouring cmd integration tests pass. I didn't run the full `./internal/cmd/tests` package.
+
+`TestStdLogOutputIsSet` in `internal/cmd` fails. It fails the same way on the base commit, so my change didn't cause it.
+
+**How it behaves**
+- **No scenarios:** it creates a `default` scenario with 1 VU and 1 iteration. Any script-level `vus`, `iterations`, `duration` or `stages` are dropped.
+- **Single scenario:** the executor is replaced with `shared-iterations` at 1 VU and 1 iteration. The name, `exec`, `env`, `tags` and scenario options (including browser) are kept. `startTime`, `gracefulStop`, `maxDuration` and the other executor fields are reset.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **With shortcut flags:** `--vus`/`-u`, `--iterations`/`-i`, `--duration`/`-d` and `--stage`/`-s` fail with `--once cannot be combined with --<flag>`.
+- **Exit code:** both errors exit with the invalid-config code.
+
+**Where it's implemented**
+- The transformation is `ApplyOnce` in `lib/executor/once.go`.
+- It runs in `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`, after config consolidation and before the shortcut derivation. That's the "after consolidation" ordering the issue asks for.
+- The result becomes the consolidated config, so `k6 archive` and `k6 cloud run` serialize the 1/1 scenario. `setup()` and `teardown()` run normally.
+- The flag is registered through a new `onceFlagSet()` in `internal/cmd/options.go`, added to the run, archive and cloud run flag sets only. I left `k6 cloud upload` and `k6 inspect` without it.
+
+**Tests added**
+- `lib/executor/once_test.go` covers the unit behavior.
+- `internal/cmd/tests/cmd_run_once_test.go` covers the integration cases:
+  - `run`: no scenarios, a single scenario keeping its `exec`, `env` and tags, `setup`/`teardown`, multiple scenarios, and each incompatible flag.
+  - `archive`: the `metadata.json` contents.
+  - `cloud run`: the error cases, with and without `--local-execution`.
+
+I didn't add release notes, since the repo has no upcoming-release file.

@@ -1,0 +1,21 @@
+`sitegen` is built in `sitegen/` (standard library only) and `python3 -m sitegen build example OUT` produces the output the spec describes. The 32 tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests`). Nothing is committed.
+
+**Verified**
+- The example builds with exit 0. `ideas.md` (draft) gets no page and is left out of the home page, tag pages and feed. Tag pages exist for `intro`, `meta` and `markdown` only.
+- The feed's summary is plain text, and the `&` in the link URL is XML-escaped in the feed and HTML-escaped in the page.
+- Errors (exit 1) write nothing and leave an existing `OUT` untouched. Every invalid post gets its own lines, and duplicate slugs are reported on the later file.
+
+**Choices the spec left open**
+- **Error messages** other than the `PATH: MESSAGE` format are my wording. Each problem in a post is its own line.
+- **Missing `content/`** is an error (`content: folder not found`); a missing `static/` is fine.
+- **Missing `SRC`** prints `error: .: site folder not found`.
+- **Unknown placeholders** are reported once per distinct key per template file.
+- **`draft`** must be exactly `true` or `false`, so `True` is an error.
+- **Language after a code fence** is HTML-escaped inside the `class` attribute.
+- **Emphasis** runs as two sequential regex passes: `**` first, then `*` on the result, so `*` can nest inside `**`.
+- **Summary** is derived from the rendered paragraph by stripping tags and unescaping, which keeps it consistent with the HTML.
+- **Refusal to delete sources:** the spec says `OUT` is removed before writing, so I refuse when `OUT` equals or contains `SRC`, or sits inside `SRC/static`. The message is `error: OUT: ...`, which the spec doesn't define.
+
+**Files**
+- `sitegen/`: `cli.py`, `build.py` (orchestration and writing), `site.py` (loading and checks), `posts.py` (front matter), `md.py` (Markdown subset), `render.py` (pages and feed).
+- `tests/test_sitegen.py`: unit and end-to-end tests.

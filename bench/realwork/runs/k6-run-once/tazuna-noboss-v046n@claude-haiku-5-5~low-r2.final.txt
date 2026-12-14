@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive`, and `k6 cloud upload`, since they share the option flags. The new tests pass, and I checked the behaviour with a built binary.
+
+**Behaviour**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **Single scenario:** replaced with a `shared-iterations` executor at 1 VU / 1 iteration. The name, `exec`, `env`, `tags` and browser options are kept. Other settings (`startTime`, `gracefulStop`, `duration`, `stages`, and so on) are dropped.
+- **Multiple scenarios:** errors with `--once can run a single scenario only, but N scenarios are configured`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** errors with `--once cannot be combined with --<flag>`. The spec only named `--iterations`; I included the other three because they would otherwise be silently ignored.
+- **Script-level `options.vus`/`iterations`:** discarded in favour of 1/1, as the spec says.
+
+**Implementation**
+- `lib/options.go`: new `Once null.Bool` field with `json:"-"`, so it never reaches archives or the config file. It is merged in `Apply`.
+- `internal/cmd/options.go`: the `--once` flag, plus the shortcut-flag conflict check in `getOptions`.
+- `lib/executor/execution_config_shortcuts.go`: `ApplyOnceMode`, which does the scenario transform.
+- `internal/cmd/config.go`: `deriveAndValidateConfig` calls the transform after scenarios are derived and consolidated.
+
+**Decisions you may want to review**
+- An unset `exec` is written out as `"default"`, because `GetExec()` resolves it that way anyway. Behaviour is the same, but the archive will show the explicit value.
+- `--once` is CLI-only. It is not read from `K6_*` environment variables or the config file, and the spec doesn't ask for either.
+
+**Tests**
+- `go test -race` passes for `./lib/`, `./lib/executor/`, and the new `TestOnce*` tests in `./internal/cmd/`.
+- `TestStdLogOutputIsSet` in `./internal/cmd/` fails, but it also fails on a clean checkout of `HEAD`, so it predates this change. It appears to depend on network access to example.com.
+- End to end: a single-scenario script ran one iteration on one VU with its `exec` and `env` intact. The multi-scenario and `--iterations` conflict cases printed the expected errors.
+
+Nothing is committed. The changes are four modified files plus two new test files, `internal/cmd/once_test.go` and `lib/executor/execution_config_shortcuts_test.go`. I did not add user-facing docs, since this repo doesn't contain the docs source.

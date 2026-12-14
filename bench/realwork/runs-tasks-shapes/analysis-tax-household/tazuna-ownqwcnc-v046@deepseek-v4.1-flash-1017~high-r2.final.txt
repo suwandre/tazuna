@@ -1,0 +1,11 @@
+Created `answers.json` with the 2025 household return.
+
+Key results:
+- Total income: **164,600.43 T**
+- Taxable income: **128,639.61 T**
+- Income tax: **22,751.88 T**
+- Credits: **4,962.13 T**
+- Tax paid: **20,316.55 T**
+- Balance due: **−2,526.80 T** (a refund)
+
+I computed the figures programmatically from `documents/`, applying the corrected Westbrook statement, trade/pay/receipt dates, Fernhill FIFO with the 2024 loss carryforward, the 96/175 shared-cost rental proportion and depreciation, charity eligibility/caps, refund adjustments, and the under-13/under-18 age tests. I also validated that `answers.json` is valid and internally consistent with the tax brackets, credits, and balance calculation.

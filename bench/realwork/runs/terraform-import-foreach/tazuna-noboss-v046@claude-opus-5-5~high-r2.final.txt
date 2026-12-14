@@ -1,0 +1,18 @@
+Fixed: every import block in a module is now honored, including several blocks aimed at different instances of the same `for_each` or `count` resource. Your reproduction case now plans `2 to import, 0 to add`. The new tests pass, and with the fix reverted they fail exactly as in the report.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`), which collects import blocks across modules, stored them in a map keyed by the resource's config address, e.g. `terraform_data.t`. That address has no instance key. A duplicate check meant to let a parent module's block override a child module's block was also skipping any later block for the same resource, even in the same module. So the first declared block won, the rest were dropped silently, and their instances were planned for creation. This matches what you saw: first block survives, it affects `count` too, and it happens without modules.
+
+**Fix:**
+- `FindImportStatements` now returns a list of all import statements in declaration order.
+- It still records which module first claimed each resource. It only skips a block when that resource was already claimed by a *different* module (always a parent, since parents are walked first). Blocks in the same module never cancel each other. Two blocks for the *same instance* in one module are already rejected as a config error.
+- `findImportTargets` in `internal/terraform/context_plan.go` (the only caller) changed one line to loop over the list.
+
+One limit remains: the parent-overrides-child rule still works per resource, not per instance. A parent block for `module.child.foo["a"]` will still hide a child module's block for `foo["b"]`. That's how it's documented and I left it alone, but it could cause a similar surprise if you mix parent and child import blocks for one resource.
+
+**Tests:**
+- **`TestFindImportStatements`** (new, `internal/refactoring/import_statement_test.go` plus a small fixture): checks two blocks for one `for_each` resource, two blocks for one `count` resource inside a module, and a parent block overriding a child block.
+- **`TestContext2Plan_importMultipleBlocksForExpandedResource`** (new, `internal/terraform/context_plan_import_test.go`): runs a full plan for `for_each` (alongside a single-instance resource, like your setup), `count`, and blocks inside a child module. It checks that every instance is imported with the right ID and that nothing is created.
+- `go test` passes for `./internal/refactoring/`, `./internal/terraform/` and `./internal/configs/`.
+- In `./internal/command/`, `TestInit_providerLockFileReadonly` fails on a provider checksum mismatch. It fails the same way without my changes, so it's unrelated.
+
+Nothing has been committed.

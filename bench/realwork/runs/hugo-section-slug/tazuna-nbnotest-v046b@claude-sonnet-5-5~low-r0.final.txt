@@ -1,0 +1,7 @@
+Section pages now honor `slug`, and your `help/` example produces the paths you listed. `TestSectionSlug` passes, and the `resources/page` tests pass. In `hugolib`, only four tests fail: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests. The one failure I read in full was a blocked network call to GitHub (HTTP 403). I assumed the other three fail for the same reason and didn't look at them. I haven't run `./check.sh`.
+
+I added a `SectionDir` field to the target path descriptor (`resources/page/page_paths.go`). A new `slugSectionDir` helper in `hugolib/page__paths.go` fills it in, replacing each ancestor section's path segment with that section's `slug`. A section's own slug applies to its URL and to all descendant pages.
+
+`TestSectionSlug` in `hugolib/page_test.go` covers the section, a child bundle with its own slug, and a child bundle without one. The child without a slug still lands under `/es/ayuda/`.
+
+I did not test or specifically handle taxonomy and term pages, which the title asks for. The code only reads slugs from section ancestors, so a slug on a taxonomy or term page is probably still ignored. Say if you want that covered.

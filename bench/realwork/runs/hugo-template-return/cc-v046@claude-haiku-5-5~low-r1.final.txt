@@ -1,0 +1,20 @@
+`return` now works anywhere in a template, not just as the last command of a partial. The sentinel-error approach was feasible, and it needed no changes to the `text/template` fork.
+
+**How it works**
+- The `return` func returns a `tpl.ReturnErr{Value}` error. Function errors already propagate out of template execution, so the sentinel reaches Hugo.
+- `TemplateStore.ExecuteWithContextAndReturn` catches it. `ExecuteWithContextAndKey` keeps its signature and treats a return as a normal finish, so regular templates stop early.
+- `partials.doInclude` takes the value from the sentinel. A partial that never calls `return` yields its rendered output.
+- Removed the parse-tree rewrite, the `contextWrapper`, and `ParseInfo.HasReturn`.
+- One small rewrite remains: `{{ return a b }}` is grouped into `{{ return (a b) }}`. Without it, `add` would run with no arguments, which broke the existing `{{ return add . 42 }}` form.
+
+**Behavior changes**
+- A partial that contains `return` but doesn't reach it now returns its output. Before, it returned nil.
+- `{{ template "x" }}` does not trap `return`. A return inside a `define`d template stops the whole top-level render. Trapping it needs a change in the fork's `walkTemplate`, which I left out to keep the fork untouched. Partials are unaffected, since they're isolated by `partial`.
+
+**Tests**
+- Changed `TestPartialReturnPanicIssue13600` to assert the rendered value. It had guarded the old rewrite's error message.
+- Added `TestReturnStopsRegularTemplate`, `TestReturnEarlyInPartial`, and `TestPartialWithoutReturnRendersOutput`.
+- `go test` on `./tpl/...`, `./hugolib/...`, and `./resources/...` passes, apart from failures that also occur on the untouched base: `TestVimeoShortcode`, the git module tests, and the remote-head tests. The last two groups need network access.
+- `go vet` is clean. `./check.sh` stopped at installing staticcheck, which needs a module proxy this sandbox doesn't have. I did not run staticcheck.
+
+Nothing is committed.

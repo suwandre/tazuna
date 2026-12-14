@@ -1,0 +1,26 @@
+Fixed the import block regression.
+
+### What changed
+
+- Updated `FindImportStatements` deduplication to key on the target **resource instance address** instead of only the containing resource.
+- Static `to` addresses now preserve their instance key, so multiple import blocks targeting different instances of the same `for_each` resource are all retained.
+- Dynamic import targets fall back to resource-level deduplication, preserving the existing parent-module-overrides-child behavior.
+- Parent-module precedence still applies when parent and child import blocks target the same instance.
+
+### Tests added
+
+- `internal/terraform/context_plan_import_test.go`
+  - Regression test confirming both `test_object.a["a"]` and `test_object.a["b"]` are imported, not created.
+- `internal/refactoring/import_statement_test.go`
+  - Unit coverage for multiple instance targets.
+  - Unit coverage for parent/child precedence while retaining non-overlapping child imports.
+
+### Verification
+
+```text
+go test ./internal/refactoring ./internal/terraform -count=1
+ok  github.com/hashicorp/terraform/internal/refactoring
+ok  github.com/hashicorp/terraform/internal/terraform
+```
+
+The new regression test was also confirmed to fail against the original deduplication logic and pass with the fix.

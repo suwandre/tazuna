@@ -1,0 +1,16 @@
+Section, taxonomy, and term pages now honor `slug`. The slug replaces that segment in the page's own URL and in every descendant URL, per language. The issue's example now produces `es/ayuda/`, `es/ayuda/como-frobear/`, and the taxonomy/term equivalents.
+
+**What changed**
+- `resources/page/page_paths.go`: the target path descriptor's `Section *paths.Path` field is replaced by `Dir string`, which is the directory with section slugs applied. Pages and branch pages both build their paths from it.
+- `hugolib/page__paths.go`: new helpers `slugDir` and `sectionSlugDir` walk the ancestor chain root-first and substitute each section's slug for its path segment. They respect `disablePathToLower`.
+- `hugolib/section_slug_test.go`: new `TestSlugInSectionTaxonomyAndTermPages`. It covers the issue's example, a nested section with its own slug, a taxonomy slug, a term slug, and the rendered `RelPermalink`. It passes.
+
+**Tests**
+- `go test` passes for `./resources/page/...`, `./hugolib/...`, and `./common/paths/...`, except four `hugolib` tests that need GitHub access. Those fail with a 403 on the original code too.
+- `resources/resource_factories/create` has three network failures, which also fail on the original code.
+- `gofmt` and `go vet` are clean. I couldn't run `./check.sh` to completion because `staticcheck` can't be installed with `GOPROXY=off`.
+
+**Choices to review**
+- The slugged directory is computed for every page by walking its ancestors. That's a small extra cost per page, though I didn't benchmark it.
+- The `:sections` and `:sectionslugs` permalink tokens are unchanged, so only `:sectionslugs` picks up slugs.
+- I didn't update the docs under `docs/`. The change is uncommitted.

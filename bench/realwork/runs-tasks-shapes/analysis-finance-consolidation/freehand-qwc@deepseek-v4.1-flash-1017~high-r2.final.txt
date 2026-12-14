@@ -1,0 +1,13 @@
+Created `/private/var/folders/.../answers.json` with the FY2025 consolidated results:
+
+- Revenue: **$32,277,713.15**
+- COGS: **$9,442,096.89**
+- Gross margin: **70.75%**
+- Opex: marketing **$4,138,147.30**, R&D **$6,072,650.41**, G&A **$4,317,033.21**
+- Operating income: **$8,307,785.34**
+- Intercompany revenue eliminated: **$1,744,148.40**
+- Top customers: **C-5283, C-6732, C-1478**
+- Q4 vs Q3 revenue growth: **5.76%**
+- Entries excluded under the reversal rule: **840**
+
+The calculations follow the memo rules: monthly FX conversion, DE duplicate removal, reversal-pair exclusion across all dates, intercompany elimination, and rounding only final figures.

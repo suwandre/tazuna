@@ -1,0 +1,17 @@
+Multiple import blocks for the same `for_each` resource are now all honored. With the reported configuration, the plan should show `2 to import, 0 to add`, but I haven't run the exact `terraform plan` from the report.
+
+**Root cause:** `refactoring.FindImportStatements` built a map keyed by `addrs.ConfigResource`, so all import blocks for one resource collapsed into one entry. The first declared block won and the rest were dropped silently. That matches the report: swapping the blocks swapped which instance was imported.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice. Multiple blocks in the same module are kept. The existing rule that a parent module's block overrides a child module's block for the same resource is unchanged.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices.
+- `internal/terraform/node_resource_plan.go`: a second, related bug. Every imported instance took `importTargets[0].Config` as its import config, which is used for config generation. The known-import map now carries the config from the block that produced each instance (`knownImport{id, config}`).
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleInstancesOfForEachResource`. It uses three import blocks against one `for_each` resource and checks that each instance gets its own ID.
+
+**Verification:**
+- The new test fails on the original code (only one of three instances imported) and passes with the fix.
+- `go test ./internal/terraform/ ./internal/refactoring/ -count=1` passes.
+- `go test ./internal/command/ -run 'Import|Plan'` passes.
+- `go vet` and `gofmt` are clean on the changed packages.
+
+**Remaining edge case:** a child module's import block is still dropped when a parent module has any import block for the same resource, even if it targets a different instance. This was already the behavior before my change, and I didn't change it.

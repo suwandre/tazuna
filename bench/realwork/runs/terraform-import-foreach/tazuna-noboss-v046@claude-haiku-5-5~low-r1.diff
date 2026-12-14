@@ -1,0 +1,144 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..d3af1ca 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -16,17 +16,18 @@ type ImportStatement struct {
+ }
+ 
+ // FindImportStatements recurses through the modules of the given configuration
+-// and returns a set of all "import" blocks defined within after deduplication
++// and returns a list of all "import" blocks defined within after deduplication
+ // on the To address.
+ //
+-// An "import" block in a parent module overrides an import block in a child
+-// module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
+-	return imports
++// Multiple "import" blocks in the same module may target different instances
++// of the same resource (e.g. for_each), so they are all retained. An "import"
++// block in a parent module overrides an import block in a child module when
++// both target the same resource.
++func FindImportStatements(rootCfg *configs.Config) []ImportStatement {
++	return findImportStatements(rootCfg, nil)
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, into []ImportStatement) []ImportStatement {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,19 +37,22 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
+-		// The import block in the parent module overrides the block in the
+-		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
++		// If we already have an import statement for this ConfigResource from
++		// a parent module, it overrides the import block in this module.
++		// Import blocks within the same module are never deduplicated, since
++		// they may target different instances of the same resource.
++		overridden := false
++		for _, existing := range into {
++			if existing.AbsToResource.Equal(toAddr) && !existing.ContainingModule.Equal(cfg.Path) {
++				overridden = true
++				break
+ 			}
+ 		}
++		if overridden {
++			continue
++		}
+ 
+-		into.Put(toAddr, ImportStatement{
++		into = append(into, ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..a8e8241
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,62 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring
++
++import (
++	"testing"
++
++	"github.com/hashicorp/terraform/internal/addrs"
++	"github.com/hashicorp/terraform/internal/configs"
++)
++
++func TestFindImportStatements(t *testing.T) {
++	resource := addrs.ConfigResource{
++		Module: addrs.RootModule,
++		Resource: addrs.Resource{
++			Mode: addrs.ManagedResourceMode,
++			Type: "terraform_data",
++			Name: "t",
++		},
++	}
++
++	t.Run("multiple import blocks for instances of the same resource", func(t *testing.T) {
++		cfg := configs.NewEmptyConfig()
++		cfg.Module.Import = []*configs.Import{
++			{ToResource: resource},
++			{ToResource: resource},
++		}
++
++		got := FindImportStatements(cfg)
++		if len(got) != 2 {
++			t.Fatalf("got %d import statements, want 2", len(got))
++		}
++		for _, stmt := range got {
++			if !stmt.AbsToResource.Equal(resource) {
++				t.Errorf("unexpected AbsToResource %s", stmt.AbsToResource)
++			}
++		}
++	})
++
++	t.Run("parent module import overrides child module import", func(t *testing.T) {
++		child := configs.NewEmptyConfig()
++		child.Path = addrs.Module{"child"}
++		child.Module.Import = []*configs.Import{{ToResource: resource}}
++
++		// The parent's ToResource is relative to the root, so it targets
++		// module.child.terraform_data.t, which the child block also targets.
++		childResource := resource
++		childResource.Module = addrs.Module{"child"}
++		root := configs.NewEmptyConfig()
++		root.Module.Import = []*configs.Import{{ToResource: childResource}}
++		root.Children["child"] = child
++
++		got := FindImportStatements(root)
++		if len(got) != 1 {
++			t.Fatalf("got %d import statements, want 1", len(got))
++		}
++		if !got[0].ContainingModule.IsRoot() {
++			t.Errorf("got import from module %s, want root module", got[0].ContainingModule)
++		}
++	})
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..b77dad9 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -750,7 +750,7 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+ 	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
++	for _, ic := range importStatements {
+ 		importTargets = append(importTargets, &ImportTarget{
+ 			Config:              ic.Import,
+ 			RelModule:           ic.ContainingModule,

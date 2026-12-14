@@ -1,0 +1,28 @@
+Count is 840 with the dedupe rule (the memo treats a repeated DE01 line as one entry, so the 4 cached reverse-marks on the 72 duplicates don't double-count). Verify.py reads a DE date with a trailing space needlessly — irrelevant.
+
+I wrote `answers.json` and the script that produces it (`consolidate.py`).
+
+**Approach in 2–4 lines:** load the three ledgers with the right dialect each (US M/D/Y, DE D.M.Y with `1.234,56` amounts, JP whole yen), collapse DE01 to one row per `Buchungs-ID` (72 exact duplicate lines found), then drop both sides of every reversal, convert each remaining entry at its own month's average rate, and eliminate entries whose counterparty is `US01`/`DE01`/`JP01` from all figures. Only final values are rounded (Decimal, half-up to cents / two decimals).
+
+**Answers (FY2025, by entry date):**
+
+| Item | USD |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Reversal entries excluded | 840 |
+
+Top customers: `C-5283`, `C-6732`, `C-1478`.
+
+**Notes on judgement calls:**
+- Rule 2 is applied over all dates (a Nov-2024 entry reversed in 2026 is excluded), and "how many entries rule 2 left out" counts both partners of each reversal pair: 420 reversing entries + 420 targets = 840. All targets resolve; none is itself a reversal. Counting raw duplicate lines instead would give 844 — I used the memo's "an id is one entry" rule, which is the consistent reading.
+- `8000`/`8100` (other) are excluded from every figure, including intercompany revenue. `BANK` and `V-…` counterparties are external.
+- 124 negative revenue-account entries are kept as recorded (price adjustments), and contra-revenue is subtracted (no negative contra amounts exist in FY2025).
+- Intercompany entries are frozen at their original month's rate for the elimination figure, so it is what rule 3 left out of the consolidated revenue, not a recomputation at a different rate.
+
+**Verification:** I re-derived every figure with a second, independently written script (separate parsing and aggregation, same USD numbers to the cent: 32,277,713.151404 revenue, 8,307,785.344338 operating income, 5.7623% growth). Both agree with `answers.json`.

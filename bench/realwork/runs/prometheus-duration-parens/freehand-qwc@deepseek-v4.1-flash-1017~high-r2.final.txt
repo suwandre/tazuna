@@ -1,0 +1,27 @@
+Implemented the fix.
+
+### What changed
+
+- `paren_duration_expr` now preserves parentheses when the wrapped duration payload is a plain `*NumberLiteral`, by representing it as a parenthesized unary-positive `*DurationExpr`. This keeps offset/range expression fields populated so printing retains the parens.
+- `applyUnaryOpToDurationExpr` now handles wrapped number literals for both `+(N)` and `-(N)`, producing `(N)` / `-(N)` rather than dropping the parentheses.
+- Range/step positivity validation unwraps these parenthesized literals so inputs like `foo[(0s)]` still produce the expected parse error.
+- Regenerated `generated_parser.y.go` with `goyacc`.
+- Updated existing parse tests affected by the richer AST and added round-trip test cases for:
+  - `foo offset (5)`
+  - `foo offset +(5)`
+  - `foo offset -(5)`
+  - `foo offset (5m)`
+  - `foo[(5s)]`
+  - `foo[-(5s)]`
+  - `foo[(5s):(1s)]`
+  - `foo[(5s)+1s]`
+
+### Verification
+
+```text
+ok github.com/prometheus/prometheus/promql/parser
+ok github.com/prometheus/prometheus/promql
+ok github.com/prometheus/prometheus/web/api/v1
+```
+
+The reproduction cases now retain their parentheses on `Expr.String()` round-trip.

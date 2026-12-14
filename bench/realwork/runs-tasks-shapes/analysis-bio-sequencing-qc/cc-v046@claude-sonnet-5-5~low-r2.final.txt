@@ -1,0 +1,12 @@
+I've written the QC results to `answers.json` in the README's format. Only S03 fails the acceptance threshold: 70.44% of its reads pass, against the 85% minimum.
+
+I computed everything with a script kept outside the repo, at `/tmp/qc/qc.py`. The run notes changed the inputs in three ways:
+- **S03 and S04 barcodes:** I used the corrected barcodes, so S03 is `TTAGGCAT` and S04 is `TGACCAGT`.
+- **S08:** It is withdrawn, so it is left out of every answer.
+- **S05:** It has two lanes, and I combined both.
+
+Across the seven samples, 87.88% of reads pass. The adapter step shortened 3,899 reads. The filters discarded 1,862 reads as too short, 298 as having too many Ns and 634 for low quality.
+
+The most frequent 6-mer is `GTCCAT` for control and `CTTGAC` for treated.
+
+S07, the adapter-dimer library, passes at 86.8%, so it clears the threshold but not by much.

@@ -1,0 +1,23 @@
+I've written the 2025 summary to `answers.json` in the format the memo asks for. The script that produces it is `scripts/summary.py`, and you can rerun it with `python3 -I scripts/summary.py "$PWD"`.
+
+**How the memo's rules were applied:**
+- **ST03 temperatures:** the maintenance log says ST03's logger reported Fahrenheit until it was replaced, so every row stamped before 2025-04-15 09:00 UTC was converted to Celsius. The switch is clean in the file: 26.9 at 08:00 is about −2.8 °C, followed by −3.0 at 09:00.
+- **Duplicates:** when a timestamp appears more than once, only its first row is kept, even if that row has missing values. 235 rows were dropped across the whole files: 35 from ST02, 140 from ST04 and 60 from ST05.
+- **Local year:** each station's timestamps were shifted to local time (including ST04's +05:30) and only local 2025 was kept. For that reason, ST04's local hours fall on :30.
+- **ST02, ST04 and ST06 precipitation** is stored in tenths of a millimetre and was divided by 10.
+
+**Headline figures:**
+
+| | Result |
+|---|---|
+| Longest heatwave | ST04, 15 days from 2025-08-14 |
+| Coldest night | ST03, 2025-01-20, −21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+| Complete days per station | 355–360 |
+| Missing temperature hours per station | 154–215 |
+
+**Two results to look at before the report:**
+- **ST06's warmest month is January 2025.** With a +10:00 offset it is probably in the Southern Hemisphere, so a summer peak in January is expected.
+- **ST05's annual mean is −0.02 °C** and it has 246 frost days. That fits its 2,140 m elevation.
+
+I added one new folder, `scripts/`, to hold the script; the data files are unchanged.

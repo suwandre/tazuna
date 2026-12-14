@@ -1,0 +1,27 @@
+I've added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload`. It runs the script with 1 VU and 1 iteration and keeps the scenario's config. The new tests pass and the linter reports 0 issues; I also ran the built binary on a sample script.
+
+**How it works:**
+- **New flag:** `--once` is added to the shared option flags in `internal/cmd/options.go`, which is why every command above gets it.
+- **Rejecting shortcut flags:** before anything is merged, `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>` (invalid-config exit code).
+- **The transform (`applyOnce` in the new file `internal/cmd/once.go`):** it runs after all config sources have been merged, so a later source can't override it (#883, #2529).
+  - **No scenarios:** you get a `default` scenario running `default()` 1×1.
+  - **One scenario:** it keeps its name, `exec`, `env`, `tags` and `options` (browser), but becomes `shared-iterations` with 1 VU and 1 iteration. Everything else on the scenario, such as `startTime` and `gracefulStop`, is dropped.
+  - **More than one scenario:** it fails with `--once can run a single scenario only` and lists the scenario names.
+  - **Top-level `vus`, `iterations`, `duration` and `stages`:** these are cleared. Otherwise a script-level `vus` would still replace the scenarios when the final config is worked out.
+- **Archives and cloud:** they use the transformed config, so the uploaded or saved archive contains the 1×1 scenario.
+- **Setup and teardown:** `setup()` and `teardown()` still run.
+- **Help text:** I added a `k6 run --once script.js` example.
+
+Running a constant-vus scenario (10 VUs, 1h, `exec: f`) with `--once` gave `s: 1 iterations shared among 1 VUs (... exec: f ...)`. It ran `f` once and the scenario's env value came through.
+
+**Decision for you:** only the command-line shortcut flags are rejected. `K6_VUS` / `K6_ITERATIONS` environment variables, the config file and the script's own options are silently ignored under `--once`, which is what makes it work on scripts that set `vus` at the top level. If you'd rather those cases also raise an error, it's a small change in `isOnceEnabled`.
+
+**Tests:**
+- **Unit tests (`internal/cmd/once_test.go`):** flag conflicts, the transform for no, one and several scenarios, that `env` and `tags` are copied rather than shared with the original, and the contents of the `k6 archive --once` output.
+- **Integration tests (`internal/cmd/tests/cmd_run_once_test.go`):** `k6 run` with `exec`, env, tags, setup and teardown; the error cases; ignoring `K6_VUS` / `K6_ITERATIONS`; and `k6 cloud run --once`, checking the archive it uploads.
+
+There's no dedicated test for `--local-execution`; it goes through the same code path as the others.
+
+Four existing tests fail in `internal/cmd` and `internal/cmd/tests`: `TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestStdLogOutputIsSet`. They fail identically on the code without my change, so they're caused by this environment, not by `--once`.
+
+Nothing is committed yet and I haven't created a branch. If you want, I'll create a branch (e.g. `add-run-once-flag`) and commit.

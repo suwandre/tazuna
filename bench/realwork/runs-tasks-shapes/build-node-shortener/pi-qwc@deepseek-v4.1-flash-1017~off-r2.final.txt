@@ -1,0 +1,17 @@
+Done. `shorty` is implemented against SPEC.md with the Node standard library only.
+
+**What's there**
+- `server.mjs` — `createServer({ dataDir, now, baseUrl })` returns a non-listening `http.Server` (plus `server.ready()`); run directly as `node server.mjs --port … --data … [--base-url …]`.
+- `src/validate.mjs` — URL trimming/length/protocol rules, alias rules (3–32, charset, case-insensitive reserved words), strict RFC 3339 expiry parsing (real calendar dates, mandatory zone, ≤365 days).
+- `src/store.mjs` — one JSON file per link, atomic temp-file+rename writes, serialized mutations so every change is on disk before the response; a `.used/<code>` marker keeps every issued code taken across deletes and restarts.
+- `src/rate-limit.mjs` — 10 successes/60 s per IP, sliding window, `Retry-After` = ceil seconds until the oldest leaves.
+- `src/html.mjs` — escaped, server-rendered home/form/created/stats/error pages.
+- `test/server.test.mjs` — 26 tests via `npm test`.
+
+**Behaviour covered:** check order 429 → 415 → 413 → 400 → 409; exact 8192/8193 boundary; 302 with percent-encoded non-ASCII `Location` + `no-store` + click accounting; 410 vs 404; stats with `<span id="clicks">`; delete 401/403/404/204 with constant-time token compare; codes case-insensitive collisions on aliases only; 405 + `Allow` for JSON vs HTML paths; `createServer` import starting nothing.
+
+**Deliberate choices worth knowing:**
+- Generated codes whose first three chars are `api`/`stats`/`new` are never issued (e.g. `new…` would otherwise be unroutable). Aliases with those prefixes are still allowed, as the spec only forbids exact reserved words.
+- DELETE checks `Authorization` before existence, so an unknown code without a token is 401 (matching the spec's "no `Authorization` header … 401").
+
+**Verification:** 300 parallel clicks all counted, counts survive a kill/restart, and the CLI serves from a fresh data dir.

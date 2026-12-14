@@ -1,0 +1,19 @@
+Implemented the URL shortener per `SPEC.md`.
+
+**What changed**
+- Added `server.mjs` exporting `createServer({ dataDir, now?, baseUrl? })`, plus a CLI (`--port`, `--data`, `--base-url`).
+- Implemented:
+  - HTML home, shorten form, creation result page, stats page, 404/410 pages, and HTML escaping.
+  - JSON API for create/lookup/delete, including bearer-token auth and one-time delete tokens.
+  - Alias validation/reservation, crypto-generated 7-character codes, URL validation/trimming.
+  - RFC 3339 expiry parsing, range validation, and UTC storage.
+  - Per-IP rate limiting (10/60s) with `Retry-After`.
+  - Ordered creation checks: rate limit → content type → 8 KiB size → input → alias conflict.
+  - 405 `Allow` headers and JSON/HTML 404 behavior.
+  - Atomic persistence in `dataDir` with serialized saves, click counting, tombstones for deleted codes, and restart continuity.
+- Added `test/server.test.mjs` covering API, pages, redirects, expiry, rate limits, validation order, escaping, concurrency, and restarts.
+- Added `npm test` to `package.json`.
+
+**Verification**
+- `npm test` passes consistently: 12/12 tests across 3 consecutive runs.
+- Manually verified CLI startup, `--base-url`, persistence across restarts, and 1,000 concurrent redirects all counted.

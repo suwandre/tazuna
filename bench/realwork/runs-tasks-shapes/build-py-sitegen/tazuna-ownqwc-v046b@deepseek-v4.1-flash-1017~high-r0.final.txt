@@ -1,0 +1,25 @@
+Implemented the `sitegen` static site generator using only the Python standard library.
+
+### What was added
+
+- `sitegen/__main__.py` — CLI entry point: `python3 -m sitegen build SRC OUT`
+- `sitegen/build.py` — validation, post ordering, page rendering, tag pages, Atom feed, output replacement, static copying
+- `sitegen/posts.py` — front-matter parsing, date/tag/draft/slug validation, duplicate detection, CRLF handling
+- `sitegen/markdown.py` — blocks, fenced code, headings, lists, paragraphs, code spans, links, emphasis, and feed summaries
+- `sitegen/templates.py` — `site.json` loading, template placeholder validation, one-pass substitution, HTML escaping
+- `tests/test_sitegen.py` — 11 tests covering Markdown, validation errors, ordering, drafts/tags, templates, feed, no-output-on-error, and the example site
+
+### Behavior covered
+
+- Valid sites build with exit status 0; invalid sites report all post errors and exit 1 without touching `OUT`
+- Exact duplicate-slug error format: `error: content/b.md: slug "hello" is already used by content/a.md`
+- Posts sorted newest first, then slug A–Z
+- Drafts validated but excluded from pages, tag pages, and feed
+- HTML/XML escaping, template one-pass replacement, unknown-placeholder errors
+- Feed capped at 10 posts with the correct no-post `1970-01-01T00:00:00Z` timestamp
+- Static files copied byte-for-byte, with subdirectories
+
+### Verification
+
+- `python3 -m unittest discover -q` → 11 tests pass
+- `python3 -m sitegen build example /tmp/example-out` → exit 0, expected pages, tag pages, feed, and static file generated

@@ -1,0 +1,23 @@
+Your example now works: `respond "{"` adapts to a `static_response` with body `{`. A `{` or `}` written in double quotes, backticks or a heredoc is now treated as a normal argument instead of opening or closing a block.
+
+**Cause:** the parser and the `Dispenser` decided whether a token was a brace by checking its text alone (`Val() == "{"`), even though the lexer records whether the token was quoted. Your example got past the first parsing stage, but then `Dispenser.NextArg()` took the quoted `{` for the start of a block and returned no arguments. That's why the error was "wrong argument count … after 'respond'". Quoted braces could also throw off nesting in other places, such as a quoted `}` inside a snippet ending it early.
+
+**Fix** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenCurlyBrace()` and `Token.isCloseCurlyBrace()`, which are true only for unquoted braces.
+- `dispenser.go`: `NextArg`, `NextBlock` and `ArgErr` use these helpers.
+- `parse.go`: every brace check uses them too, covering site addresses, directive blocks, snippet and named-route blocks, and nesting inside imports. The old quoted-`{` check in `directive()` became redundant and is gone.
+
+Directives and modules read tokens through the `Dispenser`, so they get the new behaviour without changes.
+
+**Behaviour change:** before, a line like `dir1 "{" a b "}"` produced 3 tokens at the parser level because the quoted braces were dropped. Now all 5 are kept as arguments. An existing test that only checks for no error still passes, but configs that happened to rely on the old handling will see the extra arguments.
+
+**Tests:**
+- `parse_test.go`: new cases in `TestParseOneAndImport` for quoted `{` and `}`, backtick-quoted braces next to a real block, and an unclosed block that must still error. Also a new `TestSnippetWithQuotedBraces`.
+- `dispenser_test.go`: new `TestDispenser_QuotedBraces` covering `NextArg` and `NextBlock`.
+- `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`: adapter test using `respond "{"`, `respond /close "}"`, and quoted braces as header values. I generated its expected JSON by running the fixed adapter and checked by eye that the bodies and header values are `{` and `}`.
+
+**Results:** the new tests fail with the fix reverted and pass with it. `go test ./caddyconfig/...` and `go test -run TestCaddyfileAdaptToJSON ./caddytest/integration/` pass, `go vet` is clean, and `gofmt` has nothing to change.
+
+The full `caddytest/integration` package still has 12 failures in the proxy-protocol, unix-socket and SNI tests (`TestProxyProtocol*`, `TestDialWithPlaceholderUnix`, `TestReverseProxyHealthCheckUnixSocket*`, `TestReverseProxySNIPlaceHolder`). The proxy-protocol ones also fail with my change reverted, so they look environmental. I didn't re-run the other four on the reverted code, so that's still unconfirmed for them.
+
+I haven't committed anything. The project's contribution rules require disclosing that this was AI-assisted (Claude Opus 5.5) in any PR.

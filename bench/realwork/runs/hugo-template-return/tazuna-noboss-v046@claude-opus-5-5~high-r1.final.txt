@@ -1,0 +1,25 @@
+`return` now works the way the issue proposes. It's a sentinel error caught during template execution, so it can appear anywhere, any number of times, in any template. The old template rewriting is gone, apart from one small rewrite kept so older templates still work. The new integration tests pass, and so do the existing template, partials and `hugolib` tests.
+
+**How it works**
+- **The `return` func** (`partials.Return`, alias `return`) takes zero or one argument. With one, it carries a value back; with more, you get an error.
+- **The fork.** Everything is in `hugo_template.go` except one renamed function. When a template func returns the sentinel, the executor stops the current template. A partial gets the value back. `try` lets it pass through instead of catching it.
+- **`template` and `block` calls.** I took over the fork's `walkTemplate` (the original is renamed `walkTemplateOld`, and `scripts/fork_go_templates/main.go` has the matching rename). Without this, a `return` inside `{{ define "main" }}` would also cut off the rest of `baseof.html`, such as the footer. Now it only ends the called template.
+- **Removed:** the partial return wrapper and the code that found the return statement and moved it, `contextWrapper` and `ParseInfo.HasReturn`. `applyTransformations` now just returns an `error`.
+- **Kept one small rewrite:** `{{ return add . 42 }}` becomes `{{ return (add . 42) }}`. Without it, Go would call `add` with no arguments, and that would break existing templates and the docs examples.
+
+**Behaviour changes worth noting**
+- A `return` inside a conditional now only runs if that branch runs. Before, the first `return` was moved to the end and always ran. A partial whose only `return` sits in a branch that doesn't run now gives back its rendered output instead of a value.
+- `{{ return }}` with no value now stops execution, and a partial returns whatever it has rendered so far. Before, it printed nothing and execution carried on.
+- A value passed to `return` outside a partial is silently ignored.
+- Partials with a `return` now write to a pooled buffer instead of discarding output, which costs a little.
+- The `return add . 42` rewrite doesn't run on `baseof` templates or the bodies of `templates.Defer` blocks, because those skip the template rewriting step. Writing `return (add . 42)` works everywhere.
+- To pass the value back, `Executer.ExecuteWithContext` and `TemplateStore.ExecuteWithContextAndKey` now also return a `*ReturnError`. Only partials use that.
+
+**Tests and docs**
+- I added `TestReturnEarly` and `TestReturnTooManyArgs` in `tpl/partials/partials_integration_test.go`. They cover returning early from a page template, inside `block`, a `define`d template and a `range`. They also cover several returns in one partial, returning nil or nothing, `partialCached`, `try`, the old `return add . 42` syntax, and the argument-count error.
+- I changed the expected error in `TestPartialReturnPanicIssue13600`. The page still fails to render, but the error now comes from `delimit` rather than `string`.
+- I rewrote `docs/content/en/functions/go-template/return.md`, which had said there must be a single `return` at the end.
+
+**Failures on the untouched base too:** `TestVimeoShortcode`, `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests fail the same way without my change; they need network or git access. `./check.sh` stopped because it couldn't install `staticcheck` offline, so I ran `gofmt` and `go vet` instead, and both are clean.
+
+Nothing is committed.

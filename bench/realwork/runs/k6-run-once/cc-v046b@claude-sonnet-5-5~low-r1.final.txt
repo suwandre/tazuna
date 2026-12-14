@@ -1,0 +1,12 @@
+`k6 run`, `k6 cloud run` and `k6 archive` now accept `--once`, and it behaves as described in the issue. The new tests and the archive/cloud tests pass. I did not run the full `./internal/cmd` suite cleanly. `TestStdLogOutputIsSet` fails in it with a warning log entry ("Blocked by the benchmark") that looks network-related. My attempt to confirm it fails without my changes didn't work, so I haven't verified that.
+
+- **Transform:** `ApplyOnce` in `lib/executor/execution_config_shortcuts.go` does the rewrite.
+  - With no scenarios it creates the default scenario with 1 VU and 1 iteration.
+  - With a single scenario it keeps `exec`, `env`, `tags` and scenario `options`, and swaps the executor for `shared-iterations` with 1/1.
+  - It clears `duration` and `stages` and discards the old scenario's other fields.
+  - With more than one scenario it returns "--once can run a single scenario only".
+- **Wiring:** `--once` is registered in `internal/cmd/options.go`. `internal/cmd/test_load.go` applies it after config consolidation and before the config is derived and validated.
+- **Conflicts:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` errors with "--once cannot be combined with --X". Only CLI flags are checked. `vus`, `iterations`, `duration` or `stages` set in the script or env are silently discarded.
+- **Behaviour you might trip over:** `--once` on a scenario with no `exec` writes `exec: "default"` into the scenario, which I expect to be harmless.
+- **`k6 cloud run --local-execution` not checked:** the cloud flag set is shared with `cloud run`, so `--once` should work there too, but I didn't test that path.
+- **Tests:** `lib/executor/once_test.go` covers no scenarios, one scenario preserved, and multiple scenarios. `internal/cmd/once_test.go` covers the flag and the `--iterations` conflict.

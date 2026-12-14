@@ -1,0 +1,18 @@
+The generator is built in `sitegen/` and builds `example/` cleanly with `python3 -m sitegen build example OUT`. The 26 unit tests in `tests/` pass. I did not commit anything.
+
+**What's there**
+- `sitegen/build.py` loads and validates the whole site, renders it in memory, and only then replaces OUT. On any error, OUT is left untouched.
+- `sitegen/posts.py` handles front matter and post validation. `sitegen/markdown.py` handles blocks, inline markup and plain text for feed summaries. `sitegen/templates.py` does single-pass placeholder rendering. `sitegen/feed.py` writes the Atom feed. `sitegen/cli.py` and `__main__.py` provide the command.
+- Errors are printed as `error: PATH: MESSAGE` with exit 1. Every problem gets its own line, including slug clashes, which name the earlier file.
+
+I checked the example output by reading it: home page order, tag pages, the draft excluded, escaping, the `<pre>` language class, and the feed's `updated` and summary values all match the spec.
+
+**Choices where the spec was silent**
+- A missing `content/`, `templates/` file, or unreadable `site.json` is reported as an error line.
+- An unknown placeholder is reported once per distinct key per template.
+- A blank line is one that is empty or whitespace-only. The spec says "only spaces", but a tab-only line would otherwise produce an empty `<p></p>`.
+- If OUT is the site folder or contains it, the build refuses with `error: OUT: ...` rather than deleting the source.
+- Static files are read into memory during validation so that a read error can't leave a half-written OUT.
+
+**Known limitation**
+- The inline pass uses control characters (`\x00`–`\x08`) as internal markers. A post containing those raw characters would be rendered incorrectly. Real posts shouldn't contain them, but this is a deviation from "exact output" for such input.

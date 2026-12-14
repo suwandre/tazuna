@@ -1,0 +1,23 @@
+Sections, taxonomies and terms now take `slug` from front matter. The slug replaces that directory's name in the URL of the page itself and of everything below it. With your example layout, the Spanish pages come out at `es/ayuda/` and `es/ayuda/como-frobear/`, and the English ones stay at `help/` and `help/how-to-frob/`. The new test passes, but `./check.sh` didn't finish (details below).
+
+**How it works**
+- `TargetPathDescriptor` has a new `Dir` field (`resources/page/page_paths.go`). For a section, taxonomy or term it holds the section path; for a regular page it holds the folder the page sits in. Either way, slugs are already swapped in. `CreateTargetPaths` uses it in place of `Section.Base()` and `Path.ContainerDir()`.
+- `applySectionSlugs` in `hugolib/page__paths.go` fills it in. It starts at the page's current section and walks up through its parents, replacing the matching part of the path wherever a section sets a slug. If no section sets one, the path is returned unchanged.
+- A `url` set in front matter and permalink patterns from config still take precedence, as before.
+
+**Test**
+`TestSlugInBranchPages` in `hugolib/page_slug_section_test.go` covers your example, plus:
+- a page without its own slug inside a slugged section;
+- nested slugged sections;
+- a folder with no `_index` file under a slugged section;
+- a taxonomy and a term that both set slugs;
+- bundle resources;
+- English pages, which keep their original URLs.
+
+One thing to know when using this: a resource file with no language in its name (e.g. `img.txt`) is shared between languages and still resolves to the English URL. This change doesn't alter that, so the test uses `img.es.txt` for the Spanish bundle.
+
+**Test results**
+- `go test ./hugolib/... ./resources/...` passes except for 7 tests that need internet access, which the sandbox blocks: 4 module/Git tests in `hugolib` and 3 remote-resource tests in `resources/resource_factories/create`. I re-ran the 4 `hugolib` ones on a clean checkout and they fail there too. The other 3 failed with "connect: operation not permitted" errors.
+- `./check.sh` stopped before its lint step because it couldn't download `staticcheck` (the module proxy is turned off here). The gofmt step passed, and `go vet` on both changed packages is clean.
+
+Nothing is committed.

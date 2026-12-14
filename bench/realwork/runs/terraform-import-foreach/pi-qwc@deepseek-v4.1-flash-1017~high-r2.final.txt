@@ -1,0 +1,24 @@
+Implemented the fix.
+
+### Root cause
+`refactoring.FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, which omits the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` collided, and every block after the first was silently discarded.
+
+### Changes
+- `internal/refactoring/import_statement.go`
+  - Returns all import statements instead of a `ConfigResource`-keyed map.
+  - Deduplicates only statically-identical targets, preserving multiple blocks for different instances of the same resource.
+  - Keeps parent-module precedence per target instance.
+- `internal/terraform/context_plan.go`
+  - Updated to consume the new result type.
+- `internal/terraform/node_resource_plan.go`
+  - Resolves parent/child precedence per expanded instance, so dynamically-evaluated targets are also handled correctly.
+- `internal/terraform/context_plan_import_test.go`
+  - Added regression coverage for multiple blocks targeting one `for_each` resource.
+  - Added coverage for parent overrides applying only to the targeted instance.
+
+### Tests
+```bash
+go test ./internal/refactoring ./internal/configs ./internal/terraform -count=1
+```
+
+All passed.

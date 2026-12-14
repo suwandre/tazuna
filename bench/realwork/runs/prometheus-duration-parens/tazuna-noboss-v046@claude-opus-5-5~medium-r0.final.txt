@@ -1,0 +1,26 @@
+I fixed this, and `Expr.String()` now keeps the parentheses for every case in the issue (with `ExperimentalDurationExpr` on):
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The leading `+` is dropped, which matches how `+(5m + 1m)` already prints. The cases that already round-tripped are unchanged. The parser package tests and the duration-related promql tests pass, and `gofmt` and `go vet` are clean.
+
+**How it works:**
+- **The fix:** a number literal has no field to remember its parentheses, so when parentheses wrap a single number in a duration position, the parser now keeps it inside a duration-expression node with the `Wrapped` flag set. That node prints as `(5)`, and the engine already evaluates it correctly. The logic is in a new `wrapDurationExpr` helper in `promql/parser/parse.go`.
+- **Errors still caught at parse time:** a new `constDurationValue` helper looks through parentheses and unary `+`/`-`. Inputs like `foo[(0)]`, `foo[-(5s)]`, `5m / (0)` and `5m % -(0)` still fail when the query is parsed, not later when it runs.
+
+**Behaviour change to be aware of:** for `foo offset (5)`, `foo[(5s)]` and similar, the parsed result now stores the value as an expression (`OriginalOffsetExpr` / `RangeExpr`) instead of filling in `OriginalOffset` / `Range` straight away. The engine fills in the number before running the query, the same way it already does for `foo offset (5m + 1m)`. But code that reads `OriginalOffset` right after parsing will now see 0 for these inputs. This only applies with the experimental flag on, because parentheses there already require it. The existing tests for `foo offset +(5)` and `foo offset -(5)` expected the old form, so I updated them.
+
+**Generated parser:** `goyacc` v0.6.0 couldn't be downloaded here (module downloads are turned off), and the only other available version rewrites all the parser tables. So I changed the four affected rules in `generated_parser.y` and copied the same edits by hand into `generated_parser.y.go`; the tables are untouched. Please run `make parser` or `make check-generated-parser` to confirm the generated file matches.
+
+**Tests added:**
+- **Parsing (`parse_test.go`):** the expected tree for `foo offset (5m)` and `foo[(5s)]`, plus the four error cases above.
+- **Printing (`printer_test.go`, `prettier_test.go`):** round-trips for all the cases in the issue, plus `((5m))`, `(5) + 1m` and a subquery.
+- **Evaluation (`duration_expression.test`):** `offset (4)`, `+(4)`, `-(4)`, `(4s) + 1`, and a subquery written with parentheses. `offset (4s) + 1` parses as `offset ((4s) + 1)`, the same as before this change, and the test documents that.
+
+Nothing is committed yet.

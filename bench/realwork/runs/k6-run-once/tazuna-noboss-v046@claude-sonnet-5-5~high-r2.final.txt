@@ -1,0 +1,22 @@
+`--once` now works on `k6 run`, `k6 archive` and `k6 cloud run` (including `--local-execution`). I did not test the `--local-execution` path, which goes through the same code as `k6 run`. The new tests pass. The wider run of the `internal/cmd` and `internal/cmd/tests` packages has four failures: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`. Those four also fail on a clean checkout without my changes, and I didn't investigate them.
+
+**How it works**
+- **Order of operations:** `--once` is applied right after the config layers are merged, before scenarios are derived from shortcuts (`internal/cmd/test_load.go`). Script, env or CLI settings can't override it, and the archive and cloud upload carry the transformed scenario.
+- **Transform:** The logic is `ApplyOnce` in the new `lib/executor/once.go`.
+  - With no scenarios, it creates the `default` scenario as `shared-iterations` with 1 VU and 1 iteration.
+  - With one scenario, it swaps the executor for that same 1/1 `shared-iterations`. It keeps the scenario name, `exec`, `env`, `tags` and browser `options`.
+  - It drops `startTime`, `gracefulStop`, and the `vus`, `iterations`, `duration` and `stages` options.
+  - `setup()` and `teardown()` run as usual.
+- **Errors:** More than one scenario gives `--once can run a single scenario only`. Combining `--once` with `--vus`, `--iterations`, `--duration` or `--stage` gives `--once cannot be combined with --<flag>`. Both exit with `InvalidConfig`, and the conflict check runs before the script is evaluated.
+- **Where the flag exists:** Only the commands that execute or archive a script register it (`run`, `archive`, `cloud run`), so `inspect` and `cloud upload` don't get it.
+
+**Tests**
+- Unit tests for `ApplyOnce` in `lib/executor/once_test.go`.
+- A flag-validation test in `internal/cmd/options_test.go`.
+- Integration tests in `internal/cmd/tests/cmd_run_once_test.go` for `run`, `archive` and `cloud run`. These cover the default function, a single scenario with `exec`, env and tags preserved, multiple scenarios, and each conflicting flag. The archive and cloud tests inspect the uploaded `metadata.json`.
+
+**Things you might not expect**
+- A `vus`, `iterations`, `duration` or `stages` value set in the script or by env var (not just the CLI) is silently discarded under `--once`.
+- An explicit `exec: 'default'` is serialised the same as no `exec`, since the two behave identically.
+
+I did not add a release note.

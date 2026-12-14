@@ -1,0 +1,24 @@
+Implemented the fix.
+
+### Root cause
+`refactoring.FindImportStatements` deduplicated imports by `addrs.ConfigResource` (resource-level), so all but the first import block for a `for_each`/`count` resource were discarded — even when they targeted different instances.
+
+### Changes
+- `internal/refactoring/import_statement.go`
+  - Returns all import statements instead of a resource-keyed map.
+  - Deduplicates only statically-known identical **instance** addresses.
+  - Preserves parent-module precedence while retaining child imports for other instances.
+- `internal/configs/import.go`
+  - Added `Import.StaticTo()` helper for static instance-address parsing.
+- `internal/terraform/node_resource_plan.go`
+  - When multiple blocks resolve to the same instance, the parent module's block wins by module depth rather than declaration/processing order.
+- `internal/terraform/context_plan.go`
+  - Updated to consume the new slice result.
+- `internal/terraform/context_apply_import_test.go`
+  - Added tests covering multiple `for_each` blocks, multiple `count` blocks, and parent/child per-instance override.
+
+### Verification
+- `go test ./internal/refactoring ./internal/configs -count=1` — pass
+- `go test ./internal/terraform -run 'Import' -count=1` — pass
+- `go test ./internal/terraform -run 'TestContextApply_import|TestContextPlan_import|TestContext2Plan_import' -count=1` — pass
+- Temporarily reverting the fix confirmed the new tests fail on the original code exactly as reported (`for_each["b"]`, `count[1]`, and child import instances missing), then pass again with the fix restored.

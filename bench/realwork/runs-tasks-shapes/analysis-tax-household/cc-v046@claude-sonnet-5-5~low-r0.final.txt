@@ -1,0 +1,33 @@
+I've put the 2025 return in `answers.json`, in the format README.md gives. It comes out as a **refund of 2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Taxable capital gains | 5,443.91 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+For capital gains, the short-term figure is −13,586.32, the long-term figure is 35,361.97, and the loss carried forward to 2026 is 2,412.40.
+
+How I handled the less obvious items:
+- **Employment:** I used Westbrook's corrected statement for Ada, not the first one. Joel's 2024 statement is ignored. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** I included the Lumen interest and its two corrections, the Cobalt and Harbour certificates, and Pia's account. The December 2024 interest and the 2024 Harbour certificate are excluded.
+- **Capital gains:** I left out cancelled trades. I used the lots Northgate names, and first-in-first-out for Fernhill, with earlier years' sales counted. I netted the loss, then set 10,887.80 T of the prior-year loss against the gain (the half-of-net-gain cap).
+- **Dividends:** Gross is net plus withheld tax, and only TWX dividends count as domestic.
+- **Rental:** I excluded the deposit and its refund, all improvements, Unit B costs and mortgage principal. Shared costs and depreciation use 96/175 of the floor area, and the insurance refund reduces insurance.
+- **Deductions:**
+  - Donations count only to charities registered on the donation date, and refunds reduce the receipt they refund.
+  - Childcare covers Pia and Ole. Max turned 13 during 2025, so his costs don't count.
+  - Work expenses are each adult's total above 600 T, which only Ada exceeds.
+- **Credits:** The child credit covers Max, Pia and Ole. Lina turned 18 in 2025, so she isn't counted.
+- **Tax paid:** This is the four 2025 instalments (2,600 T), the withholding on the statements that count, and the tax withheld on domestic dividends. The 2024 payment, the 2023 refund and the late-payment interest are not included.
+
+The calculation script is at `/tmp/w/calc.py` if you want to check it.

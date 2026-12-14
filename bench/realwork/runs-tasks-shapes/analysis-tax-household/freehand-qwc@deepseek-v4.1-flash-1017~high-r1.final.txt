@@ -1,0 +1,25 @@
+Done — the completed 2025 return is in **`answers.json`** (repo root), in the exact format README.md specifies.
+
+| Item | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT (before netting) | −13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80 (refund)** |
+
+Some of the judgement calls applied:
+- Used the **corrected** Westbrook statement (including its 1,862.40 taxable benefits); the earlier statement was ignored.
+- Excluded the 2024 Kettle Lane statement, 2024 Harbour interest certificate, 2024/2026 ledger and receipt items, and 2024/2026 dividends; rent paid 2024-12-30 for Jan 2025 was excluded, while rent paid 2025-12-29 for Jan 2026 was included.
+- Included Pia's 23.07 interest (household member), netted the two negative interest corrections, and used only TWX (domestic) dividend withholding as tax paid.
+- Capital gains: Northgate by named lot; Fernhill by FIFO across full history (cancelled trades ignored); prior-year loss of 13,300.22 offset against the LT gain up to half the net gain.
+- Donations filtered against the charity register on the donation date, capped at 1,500 per charity; childcare only for Pia and Ole (Max was 13 on 31 Dec 2025); child credit for Max, Pia and Ole (Lina was 18).

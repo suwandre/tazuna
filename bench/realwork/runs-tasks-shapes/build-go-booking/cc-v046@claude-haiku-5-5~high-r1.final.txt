@@ -1,0 +1,23 @@
+The booking service is built to SPEC.md: `booking.NewHandler(dataDir)` in `./booking`, plus `cmd/rooms/main.go` serving it on `:8080` with `./data`. It uses only the standard library. `go vet` is clean, and the tests pass with `-race` on repeated runs. I also ran the built binary and exercised it with curl. I haven't committed anything; the new files are untracked.
+
+**Layout**
+- `booking/handler.go`: routing, validation, JSON responses.
+- `booking/store.go`: in-memory state and persistence.
+- `booking/schedule.go`: RFC 3339, quarter-hour, date and free-time logic.
+- `booking/booking_test.go`: tests for each rule, persistence, id counters, routing errors and a concurrency test (40 racing requests for one slot yield exactly one 201).
+- `.gitignore` ignores `data/`.
+
+**How it behaves**
+- **Concurrency:** every check and write for a booking happens under one write lock, so overlapping bookings can't both succeed.
+- **Persistence:** each change rewrites `data/state.json` through a temp file, fsync and rename, before the response is sent. If the save fails, the response is 500 and the in-memory state is unchanged. Startup refuses a corrupt or inconsistent file instead of serving it. The whole file is rewritten on every change, which is fine at this scale but would need revisiting for large data.
+- **Errors:** every error, including unknown paths (404) and wrong methods (405, with an `Allow` header), is a JSON `{"error": ...}` body with `Content-Type: application/json`.
+
+**Judgment calls where the spec is silent**
+- A booking's `title` is stored as sent. The spec only trims it for the emptiness check, unlike room names, which are stored trimmed.
+- Path ids that aren't canonical positive integers (`abc`, `07`, `-1`) return 404, as if the resource doesn't exist.
+- The room check (404) runs before the body and `?date=` checks, following the spec's booking order. I applied the same order to the list and availability endpoints.
+- Unknown JSON fields are ignored. Bodies must contain exactly one JSON value.
+- Name length counts characters (runes), not bytes.
+- `DELETE /bookings/{id}` on an unknown id returns 404; the spec doesn't say.
+
+If any of these should go the other way, tell me and I'll change it.

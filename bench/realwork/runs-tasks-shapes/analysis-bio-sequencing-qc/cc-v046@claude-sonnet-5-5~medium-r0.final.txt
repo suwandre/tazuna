@@ -1,0 +1,17 @@
+I've written the QC results for run 42 to `answers.json`, in the README's format. I ran the protocol over all the files with a script, but I haven't cross-checked the numbers with a second tool.
+
+**Run notes applied:**
+- S03 and S04 have their barcodes swapped, so S03 uses the `TTAGGCAT` reads and S04 uses `TGACCAGT`.
+- S08 is withdrawn and left out of every answer.
+- S05 combines its lane 1 and lane 2 files.
+- S07 stays in. The protocol's adapter trimming handles its adapter dimers.
+
+**Results:**
+- **Failing sample:** S03 is the only sample below the acceptance threshold, with 70.44% of its reads passing. Every other sample is at 86.8% or above, and all have more than 2,000 passing reads.
+- **Run-wide:** 87.88% of reads pass. The adapter step shortened 3,899 reads.
+- **Discards:** 1,862 reads were too short, 298 had too many `N`s, and 634 had low quality.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The per-sample read counts, pass rates, mean lengths, GC and duplicate percentages are all in `answers.json`.
+
+The script is at `/tmp/qc/qc.py`, outside the repo. Nothing is committed.

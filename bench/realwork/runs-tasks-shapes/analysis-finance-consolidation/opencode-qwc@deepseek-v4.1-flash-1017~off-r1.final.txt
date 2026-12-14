@@ -1,0 +1,26 @@
+Done. `answers.json` is in the folder root with the FY2025 consolidated figures.
+
+**Results**
+
+| Item | Value |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex (Mkt / R&D / G&A) | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Reversal entries excluded | 840 |
+
+**How I handled the tricky parts**
+- **DE01 duplicates:** 72 entry ids appear twice in the German export; I kept each id once (all duplicate pairs were byte-identical).
+- **Reversals:** 420 reversing entries across the three files, each naming a target that exists in the same file. None of the targets is itself a reversal, so the explicit "leave out reversing + reversed" rule and "drop anything that has been reversed" give the same set: 840 entries excluded. This count covers all dates, as the memo asks, not just FY2025.
+- **Intercompany:** counterparties US01/DE01/JP01 excluded from every figure, computed after reversals. The eliminated revenue figure also nets refunds and price adjustments per rule 4.
+- **FX:** every entry converted at its own month's average rate, before any aggregation. Revenue with negative amounts on revenue accounts was booked down as recorded, and 4900 refunds were subtracted.
+- **Scope:** FY2025 is by entry date, so the 2024 and 2026 rows only affect the reversal count.
+
+**Checks I ran:** no missing reversal targets, no whitespace or case issues in counterparty codes, no empty counterparties, all amounts parse, and no negative amounts on COGS/opex accounts. Revenue by subsidiary is broadly balanced (US $10.61M, DE $10.59M, JP $11.09M), which looks sane.
+
+One judgement call worth confirming with the auditors: I counted the reversal rule as "drop the reversing entry and its target," which is what the memo states literally. That gave 840. If they instead meant only the entries actually removed from the books (the originals), the number would be 420.

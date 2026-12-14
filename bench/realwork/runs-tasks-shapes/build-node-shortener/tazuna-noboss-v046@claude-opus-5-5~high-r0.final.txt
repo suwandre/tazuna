@@ -1,0 +1,22 @@
+I've built the URL shortener from SPEC.md using only Node's standard library, and all 40 tests pass (`npm test`). I also ran it from the command line and tried it with curl.
+
+**What's there**
+- `server.mjs` exports `createServer({ dataDir, now, baseUrl })`. Importing it starts nothing; running `node server.mjs --port … --data … [--base-url …]` starts the server, and it shuts down cleanly on SIGINT/SIGTERM.
+- `lib/store.mjs` keeps the links in memory and writes them all to `dataDir/links.json` before each response is sent. It writes to a temporary file, flushes it to disk and then renames it over the old one, so the saved file is never half-written. Changes that arrive during a write are saved together in the next one, so 200 simultaneous clicks are all counted without one write each. Delete tokens are stored only as hashes, and codes of deleted links are kept so they're never used again.
+- `lib/validate.mjs` checks URLs, aliases and expiry dates: it requires a time zone and rejects dates that don't exist, while accepting February 29 in leap years.
+- `lib/ratelimit.mjs` allows 10 creations per 60 seconds per IP. A second check happens just before a link is saved, so simultaneous requests can't go over the limit or both take the same alias.
+- `lib/html.mjs` holds the pages; every user-supplied value is HTML-escaped.
+
+**Tests** (`test/server.test.mjs`) cover every part of the spec: the API and form, each validation rule, expiry limits, the order in which errors are checked, redirects and click counts, stats pages, escaping, deleting, the rate limit, 405/404 routing, restarts, and 200 simultaneous clicks. Separately, with curl I checked that:
+- a 5 MB body gets 413 straight away, with or without a declared length;
+- `__proto__` works as an ordinary alias;
+- percent-encoded paths are decoded, so `/%6El1` reaches the link `nl1`.
+
+**Decisions you should know about**
+- **GET only, no HEAD:** pages answer GET only, so a HEAD request gets 405 with `Allow: GET`, as the spec's tables list.
+- **Control characters in `Location`:** `new URL` accepts URLs containing tabs or newlines. I store them as given, as the spec says, but percent-encode control characters in the `Location` header as well as non-ASCII ones. This prevents header injection.
+- **Non-ASCII domain names:** these get percent-encoded too (`ex%C3%A4mple.com`), because the spec says to. Browsers may not follow that the way they would a normal international domain.
+- **Rate limit behind a proxy:** the limit uses the connection's IP address. `X-Forwarded-For` is ignored because it can be faked, so behind a reverse proxy every user would share one limit.
+- **Scale:** every save rewrites the whole file. That's fine for a small service but gets slow with very many links. Only one server process should use a given data folder at a time.
+
+Nothing has been committed.

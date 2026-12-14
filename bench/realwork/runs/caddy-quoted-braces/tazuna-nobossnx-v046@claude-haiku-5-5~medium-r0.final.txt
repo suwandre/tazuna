@@ -1,0 +1,18 @@
+Quoted `{` and `}` no longer affect block parsing. The reported Caddyfile now adapts to a `static_response` with body `{`, and `respond "}"` and backtick-quoted braces work too.
+
+**Cause:** the lexer already keeps quoted text as one token, but the parser and dispenser compared token text to `{` and `}` without checking whether the token was quoted. So `respond "{"` opened a nested block.
+
+**Fix:** I added `Token.isUnquoted(s)` in `caddyconfig/caddyfile/lexer.go` and used it at every structural brace check in `parse.go` and `dispenser.go`. Those checks cover address parsing, directive scanning, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, `NextArg`, `NextBlock`, `ArgErr`, and the snippet-nesting count during import substitution. Unquoted braces behave as before.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockSyntax` (`parse_test.go`): quoted and backtick-quoted braces parse as directive arguments. It also checks that unquoted unclosed blocks still fail.
+- `TestDispenser_QuotedBracesAreArgs` and `TestDispenser_QuotedBraceClosesNoBlock` (`dispenser_test.go`): `NextArg`/`NextBlock` treat quoted braces as values.
+- `caddytest/integration/caddyfile_adapt/quoted_braces_are_literal.caddyfiletest`: end-to-end Caddyfile→JSON, including a nested `handle` block.
+
+I ran the relevant `caddyconfig/caddyfile` tests with `-race`, plus `TestCaddyfileAdaptToJSON` in `caddytest/integration`. All pass, and `go vet` is clean. I did not run `golangci-lint` or the full test suite.
+
+**Choices to review:**
+- Quoted `"{block}"` and `"{blocks.*}"` are still substituted as import placeholders. Those are placeholder syntax rather than block structure, so I left them alone. Say if you want them treated as literal too.
+- Quoted addresses ending in `{` no longer trigger the "Site addresses cannot end with a curly brace" error, since they're literal values now.
+
+Nothing is committed. The change is in the working tree on `master`.

@@ -1,0 +1,15 @@
+`--once` is added, and the new unit tests pass. I haven't run it end to end with `k6 run`, `k6 cloud run` or `k6 archive`.
+
+In `go test ./internal/cmd`, only `TestStdLogOutputIsSet` fails. It fails on a "Blocked by the benchmark" network warning that has nothing to do with this change. I didn't confirm it fails on a clean checkout. My stash comparison didn't work, because the untracked files stayed in place.
+
+The flag is defined in `optionFlagSet()` in `options.go`, so `run`, `cloud run`, `archive` and `cloud upload` all get it.
+
+The transform runs in `consolidateDeriveAndValidateConfig` in `test_load.go`, after config consolidation. That is the stage the issue asks for. The logic is in the new `once.go`:
+- **No scenarios:** it sets `vus=1` and `iterations=1` and clears `duration` and `stages`.
+- **One scenario:** it replaces the executor with `shared-iterations` at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario options, and drops the other fields.
+- **Several scenarios:** it fails with `--once can run a single scenario only`.
+- **Combined with shortcut flags:** `--vus`, `--iterations`, `--duration` or `--stage` fail with `--once cannot be combined with --<flag>`.
+
+The tests are in `once_test.go` and cover each of those cases.
+
+The conflict check looks at flags given on the command line, so `vus` or `iterations` set in the script's options or in env vars is overridden silently. It is not an error.

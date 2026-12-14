@@ -1,0 +1,11 @@
+Implemented `slug` support for section, taxonomy, and term pages.
+
+**Changes**
+- `hugolib/page__paths.go`: compute the page's section path and directory by walking ancestor branch pages and substituting each ancestor's `slug` where set. Descendants inherit slugged ancestor paths.
+- `resources/page/page_paths.go`: use the slug-adjusted section path / directory when building target paths, falling back to existing behavior when no section slug is set.
+- `hugolib/site_sections_test.go`: added multilingual tests covering nested sections, regular pages, leaf bundles, taxonomy pages, and term pages with localized slugs.
+
+**Verification**
+- Targeted new tests pass.
+- `go test ./resources/page/` passes.
+- Full `./hugolib/` run only fails in 4 pre-existing git-module tests that require network access to GitHub, which is unavailable in this environment.

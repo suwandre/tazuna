@@ -1,0 +1,18 @@
+Parentheses around a plain number or duration literal now survive `Expr.String()` in offset and range positions. The `promql/parser` and `promql` tests pass.
+
+**Cause:** `(N)` reduced to a bare `*NumberLiteral`, which has no `Wrapped` field. Offsets were also converted to a `time.Duration` and printed from that, so the parentheses were gone either way.
+
+**Fix:**
+- A parenthesised number literal is now stored as a wrapped unary-plus `*DurationExpr` that holds the literal. This means `foo offset -(5)` becomes `-` applied to that wrapped node.
+- The engine already evaluates unary-plus duration expressions, so evaluation needs no change.
+- The change is in `paren_duration_expr` and `applyUnaryOpToDurationExpr` (`parse.go`), plus a small helper `wrapNumberLiteral`.
+- `goyacc` isn't installed, and I didn't want to run the unverified binaries I found in `/tmp`. I edited `generated_parser.y` and made the matching one-line change by hand in `generated_parser.y.go`. Please run `make parser` to confirm there is no diff before merging.
+
+**Tests:**
+- Added printer round-trip cases in `printer_test.go` for `foo offset (5)`, `foo offset +(5)`, `foo offset -(5)`, `foo offset (5m)`, `foo[(5s)]`, `foo[(5s):(1s)]` and the multi-term `foo offset (5m + 1m)`.
+- Updated the two existing parse tests for `foo offset +(5)` and `foo offset -(5)`. They now expect an `OriginalOffsetExpr` instead of a plain `OriginalOffset`, because the AST shape changed.
+- `+(5)` now prints as `(5)`, because the unary plus is dropped on round-trip, as it already is for `+(5m + 1m)`.
+
+**Behaviour change:** `foo[(0)]` is no longer rejected at parse time with "duration must be greater than 0". The check in `positive_duration_expr` only looks at bare number literals, so the error now comes at evaluation. I didn't add a parse-time check for the wrapped form.
+
+I didn't run `make lint` or the full test suite.

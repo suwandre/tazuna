@@ -1,0 +1,15 @@
+Multiple `import` blocks targeting different instances of the same `for_each` resource are now all honored. The regression test failed before the fix and passes after it.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `ConfigResource`, which has no instance key. A second block for the same resource (for example `t["b"]` after `t["a"]`) hit the "already exists, skip" branch and was silently dropped. That is why the first-declared block survived and the rest were planned as creates.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of every import block. The original intent is kept: a block in a parent module overrides blocks for the same resource in child modules. Blocks from the same module are no longer deduplicated against each other.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slice.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleInstancesOfForEach`, which has three static import blocks for a `for_each` resource and asserts that each instance is planned as an import with the correct ID.
+
+**Verification:**
+- `go test ./internal/terraform/ ./internal/refactoring/`: pass.
+- `go test ./internal/command/`: two `TestInit_providerLockFileReadonly` subtests fail. They also fail on the unmodified code, so they are unrelated to this change.
+- `gofmt -l` reports no issues on the changed files.
+
+**Not changed:** `node_resource_plan.go` still sets `importConfig` from `n.importTargets[0]` for every instance. That field only affects the provider reference used during config generation, which does not apply to `for_each` resources, so I left it alone. It could be made per-instance later if needed.

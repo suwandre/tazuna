@@ -1,0 +1,16 @@
+`return` now works in any template, not just partials, and anywhere in the template, not only as the last command. The tests I ran pass, apart from five failures that don't come from this change. I didn't run `./check.sh`.
+
+**How it works**
+- `texttemplate` has a new `ReturnError{Value}` sentinel. When a template function returns it, the exec code panics with it, and `errRecover` returns it as the error from `Execute`. That's about 13 added lines in `exec.go` and 3 in `hugo_template.go`, so the fork should stay easy to maintain.
+- The `return` function is now `partials.Namespace.Return(args ...any)`, and it returns that sentinel.
+- `doInclude` in `partials.go` takes the value from the sentinel. If the partial didn't return, you still get the rendered output.
+- For non-partial templates, `TemplateStore.ExecuteWithContext` swallows the sentinel, so `{{ if x }}{{ return }}{{ end }}` ends rendering early.
+- I removed the AST rewrite: the return-wrapper template, `collectReturnNode`, `contextWrapper` and `ParseInfo.HasReturn`.
+
+**Breaking change:** `return` is now an ordinary function call, so a bare command like `{{ return add . 42 }}` no longer works. It has to be `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` accordingly. I also changed `TestPartialReturnPanicIssue13600`, because `{{ return (...) | string }}` no longer behaves the same way. It now expects the `error calling delimit` message.
+
+A `return` inside a template called with `{{ template "x" }}` ends the whole template execution, not only the inner template. I didn't test that case.
+
+I added `TestReturnEarly` in `tpl/partials`. It covers a conditional early return with a value, a bare `return` in a partial, and an early return from a regular template.
+
+**Tests:** I ran `go test ./tpl/... ./hugolib/`. The five failures are `TestVimeoShortcode`, which also fails with my changes stashed, and four git-module tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`) that need network access.

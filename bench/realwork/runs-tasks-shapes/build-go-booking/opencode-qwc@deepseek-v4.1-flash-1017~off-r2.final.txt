@@ -1,0 +1,30 @@
+The booking service is complete. `go vet` is clean and all tests pass under `-race`.
+
+## What I built
+
+**`booking/`** — package `booking`, exporting `NewHandler(dataDir string) (http.Handler, error)`:
+
+- `handler.go` — routing, JSON response/error helpers, shared body decoder, panic recovery.
+- `rooms.go` — `POST /rooms`, `GET /rooms`, `GET /rooms/{id}`; name trimming, 60-character limit, capacity 1–500, case-insensitive duplicate names → 409.
+- `bookings.go` — create/list/delete bookings, with checks in the spec's exact order (404 → 400 → 422 → 409), half-open interval overlap, quarter-hour validation, 8-hour cap.
+- `availability.go` — 08:00–18:00 UTC free slots as merged intervals; bookings crossing midnight are clipped to the requested day.
+- `time.go` — RFC 3339 parsing, UTD-normalised formatting, strict `YYYY-MM-DD` parsing.
+- `store.go` — whole-state JSON persisted atomically (temp file + fsync + rename); ids and data reloaded on restart.
+- `model.go` — resource types.
+
+**`cmd/rooms/main.go`** — serves on `:8080` from `./data` (optional path argument).
+
+## Behaviours worth highlighting
+
+- **UTC everywhere:** offsets like `+05:30` are converted; responses always use `Z`.
+- **Concurrency:** create-check-and-insert runs under one mutex; a 40-goroutine test confirms exactly one overlapping booking succeeds.
+- **405 vs 404:** `net/http` emits plain-text responses for these, so I added detection that returns JSON `{"error": ...}` with an `Allow` header for known paths, and a JSON 404 for unknown ones. Every response, including 204, carries `Content-Type: application/json`.
+- **Ordering:** bookings list by start; rooms list by id; ids are independent monotonic counters never reused after delete.
+- **Dates:** strict `YYYY-MM-DD` (rejects `2026-3-2`), and `date` is required for availability.
+
+## Design choices to be aware of
+
+- Name length is counted in **runes**, not bytes.
+- Booking titles are trimmed before storing, matching room-name treatment.
+- Empty, `null`, and trailing-garbage bodies are rejected as invalid JSON.
+- Persistence uses one `state.json`; writes are fsynced, and a failed write rolls back the in-memory change so disk and memory stay consistent.

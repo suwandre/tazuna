@@ -1,0 +1,11 @@
+Implemented quoted-brace awareness in Caddyfile block parsing.
+
+**Changes**
+- Added unexported `Token.isOpenBrace()` / `isCloseBrace()` helpers that only match unquoted `{` / `}`.
+- Updated `Dispenser` (`NextArg`, `NextBlock`, `ArgErr`) and parser (`addresses`, `directives`, imports, `blockTokens`, brace assertions) to use them.
+- Quoted `"{"`, `"}"`, and `"{}"` now remain ordinary tokens and no longer affect nesting or server-block boundaries.
+
+**Tests**
+- Added parse table cases for `respond "{"`, `respond "}"`, both together, and quoted braces alongside a real nested block.
+- Added `TestDispenser_QuotedBraces` covering `NextArg` and `NextBlock`.
+- Verified with `go test ./caddyconfig/...` and `go build ./...`.

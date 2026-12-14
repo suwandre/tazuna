@@ -1,0 +1,13 @@
+Fixed: every import block for a `for_each` resource is now honored, not just the first one.
+
+**Cause.** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource's config address. That key is the same for `t["a"]` and `t["b"]`, so the second block was dropped as if it were a duplicate. The intent was that a parent module's import overrides a child module's import for the same resource. It also swallowed sibling blocks in the same module. This is why single-instance resources worked and why the first-declared block won. `count` goes through the same code path, so it was affected too, though I didn't test it separately.
+
+**Fix.**
+- The map now holds a list of import statements per resource.
+- Blocks from a parent module still override a child module's.
+- Multiple blocks in the same module are all kept.
+- `findImportTargets` in `internal/terraform/context_plan.go` flattens that list.
+
+**Tests.** I added `TestContext2Plan_importMultipleBlocksForEach` in `context_plan_import_test.go`. It fails without the fix (`a["y"]` planned as Create) and passes with it. The `internal/terraform` and `internal/refactoring` packages pass.
+
+I only ran `go test` on those two packages, not the rest of the repo.

@@ -1,0 +1,12 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+- Added `pathWithSectionSlug` in `hugolib/page__paths.go` to apply slugs from the current section and all ancestor sections, preserving non-section directory segments.
+- Added `PathWithSectionSlug` to `TargetPathDescriptor`; `CreateTargetPaths` now uses it for both branch pages and regular descendant pages.
+- Added end-to-end tests covering multilingual section slugs, nested sections, non-section directories, taxonomy slugs, term slugs, and auto-generated terms.
+- Updated the URL management docs to reflect the new behavior.
+
+Verified with:
+```
+go test ./hugolib -run 'TestSectionSlug|TestTaxonomyAndTermSlug' -count=1
+go test ./hugolib -run 'TestSectionEntries|TestNestedSectionsEmpty|TestSectionAndSiblingPageURLs|TestParentWithPageOverlap' -count=1
+```

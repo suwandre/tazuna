@@ -1,0 +1,18 @@
+Done. `src/cron.ts` implements the spec end to end.
+
+**Design**
+- `Schedule` adds `dayOfMonthUnrestricted` / `dayOfWeekUnrestricted` (both true iff field starts with `*`), so `nextRuns` and `matches` share one day rule: both restricted → OR; otherwise AND.
+- `nextRuns` jumps: month → day → hour → minute, only stepping days inside candidate months; no minute-by-minute walking.
+- Validation happens in `parse`; `nextRuns` throws `RangeError` for bad `count`/`from` before parsing.
+- Lookup tables are `Record`s; leap rule inlined at its two sites.
+
+**Checks run after the last edit**
+- `tsc -p .` (tsgo 7.0.2, strict, `erasableSyntaxOnly`): clean.
+- Spec suite: all field expansions (`*/15`, `10-30/7`→`[10,17,24]`, `a/n`, dom `1/16`→`[1,17]`, dow `5-7`→`[0,5,6]`, `*/2` dow starts at 0, names/macros, whitespace), 40 invalid forms → `CronError`, DOM/DOW OR vs AND cases, strict-after rule (`10:00:00`, `09:59:59.999`, `10:00:30`), `from` unmutated, count bounds 1/1000 and non-Date `from` → `RangeError`, Gregorian leap (`2000`, `2100`, skip 2096→2104), year-end rollover, `matches` ignore seconds. 200×`0 0 29 2 *` in **3 ms**.
+- Brute-force oracle (step every minute, up to 400 days) matched `nextRuns` for 7 expressions × 3 starts.
+
+**Judgement calls**
+- Bare `@name` (unknown macro) is a `CronError`, not a field-count error.
+- `*` in day-of-month/day-of-week expands to the full nominal range (1–31, 0–7) even where some values never exist (e.g. `*/1` on a 31st), with `7` normalized to `0` for DOW.
+- Any `\n`, `\r`, `\v`, `\f` anywhere in the expression is rejected (single-line cron line).
+- `matches` with an invalid `Date` throws `RangeError`; `parse` with a non-string throws `CronError`.

@@ -1,0 +1,20 @@
+I built `sitegen` as a standard-library-only Python package at the repo root, with unit tests. `python3 -m sitegen build example OUT` exits 0 and writes the expected pages, feed, and static files. All 36 tests pass (`python3 -m unittest discover -s tests`). Nothing is committed.
+
+**Layout**
+- `sitegen/cli.py`, `build.py`: command and pipeline. All checks run before anything is written, so an invalid site leaves OUT untouched.
+- `sitegen/posts.py`: front matter, slugs, tags, dates, drafts, duplicate slugs, ordering.
+- `sitegen/markdown.py`: blocks, inline markup, and the plain-text summary.
+- `sitegen/templates.py`, `feed.py`, `config.py`: placeholders, list HTML, Atom feed, `site.json`.
+
+**Choices where the spec left room**
+- Code spans are opaque and take precedence over links, so `` [`x`](y) `` renders as literal `<code>` text, not a link. I read the spec's "code spans and links split the text" that way.
+- Refusing overlapping paths: `OUT` may not be SRC, contain it, or sit inside it. The spec says OUT's contents are removed, and that would otherwise delete the source. This is a guard the spec doesn't mention; it reports `error: OUT: ...` and exits 1.
+- A missing `content/` folder or missing template is an error. Only `static/` is optional.
+- A blank line is one that is empty after stripping whitespace, so a tab-only line counts as blank.
+- The language in `class="language-…"` is HTML-escaped.
+- The feed's XML escape uses `&apos;` for `'`. HTML uses `&#x27;`, as Python's `html.escape` does.
+- Front-matter errors include a line number. Messages the spec doesn't word (for example, "title is required") are mine.
+- The duplicate-slug check covers every post whose front matter parsed, including ones with an invalid slug.
+- A successful build prints nothing.
+
+I did not compare output against a reference implementation, so the exact wording of errors the spec doesn't give is untested against anything but the spec.

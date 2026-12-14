@@ -1,0 +1,22 @@
+The round-trip bug is fixed. All five cases in the issue now print back with their parentheses, and so does `foo offset (5) + 1`. The changes are uncommitted in the working tree.
+
+**Root cause:** the parser stored a parenthesised plain literal as a bare `*NumberLiteral`, which folds straight into `OriginalOffset` / `Range` / `Step`, and nothing recorded that it had been wrapped.
+
+**The fix:**
+- `NumberLiteral` gets a `Wrapped` flag, set by the parenthesised-expression rule. Its `String()` prints the parentheses.
+- In offset, range and subquery positions, a wrapped literal becomes a `DurationExpr` (a unary `+` around the literal), so it is kept as an expression. The existing evaluator already handles that shape, so `PreprocessExpr` computes the same values as before.
+- `-(5)` is no longer folded into `-5`; it stays `-(5)`.
+- `generated_parser.y` is edited and `generated_parser.y.go` regenerated with the repo's goyacc. I checked first that regenerating the untouched grammar reproduces the committed file exactly.
+
+**Behaviour changes to know about:**
+- `foo offset +(5)` now prints as `foo offset (5)`. The `+` is dropped, which matches how `+(5m + 1m)` already behaves.
+- Two existing `parse_test.go` expectations (`foo offset +(5)` and `foo offset -(5)`) encoded the folded `OriginalOffset` form, so I updated them to the expression form.
+- Parse-time errors are unchanged: `foo[(0)]` still fails with "duration must be greater than 0", and `foo offset (4d/0)` still reports division by zero.
+
+**Tests:**
+- `printer_test.go`: round-trip cases for each input in the issue, plus `foo offset (5) + 1`, `foo[(5s):(2s)]`, `foo offset -(5)[(1h):(2)]`, `(5)` and `-(5)`.
+- `durations_test.go`: new table-driven `TestDurationVisitorParenthesisedLiterals`, which parses and evaluates the parenthesised forms (offset, range, subquery step) and checks the resulting values. I added it as a new function because the existing `TestCalculateDuration` builds ASTs by hand and can't exercise the parse path.
+
+`go test ./promql/... ./web/...` passes. `golangci-lint` reports nothing in the changed files; its four gofumpt findings also appear on the untouched baseline.
+
+I did not commit. If you want a commit or PR, AGENTS.md asks for `git commit -s`, a `release-notes` block in the PR body, and a `[BUGFIX]` entry. I can do that next.

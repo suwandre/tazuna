@@ -1,0 +1,9 @@
+Done — I've written the 2025 household return figures to `answers.json`.
+
+Key results:
+- Total income: **T 164,600.43**
+- Taxable income: **T 128,639.61**
+- Income tax: **T 22,751.88**
+- Credits: **T 4,962.13**
+- Tax already paid: **T 20,316.55**
+- Balance due: **-T 2,526.80** (refund)

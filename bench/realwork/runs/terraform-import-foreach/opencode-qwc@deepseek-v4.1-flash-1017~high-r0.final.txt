@@ -1,0 +1,19 @@
+Implemented the fix.
+
+### Root cause
+`refactoring.FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, which discards instance keys. All import blocks targeting a `for_each` resource therefore collapsed into one, silently dropping every block after the first.
+
+### Changes
+- Updated `FindImportStatements` to retain every import block, deduplicating only when two blocks target the same statically-resolvable resource instance.
+- Preserved parent-module override behavior: a parent import still overrides a child import for the same instance.
+- Import blocks with dynamic instance keys (`each.key`, `count.index`, etc.) are all retained, since their targets cannot be distinguished statically.
+- Updated the plan integration in `internal/terraform/context_plan.go`.
+- Added regression coverage:
+  - `TestContext2Plan_importForEachMultipleBlocks`
+  - `TestFindImportStatements` with multiple instances plus parent/child override.
+
+### Verification
+- `go test ./internal/refactoring`
+- `go test ./internal/terraform`
+- `go test ./internal/configs`
+- Manually reproduced the reported configuration with a built CLI: now plans `2 to import, 0 to add, 2 to change`.

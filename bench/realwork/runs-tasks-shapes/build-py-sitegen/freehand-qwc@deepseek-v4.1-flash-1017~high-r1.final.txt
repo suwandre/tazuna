@@ -1,0 +1,8 @@
+Implemented the static site generator as a standard-library-only Python package:
+
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`
+- `sitegen/core.py` — site config, posts/front matter, templates, output generation, feed, errors
+- `sitegen/markdown.py` — block parsing, inline formatting, and feed summaries
+- `sitegen/__init__.py`
+
+It implements the spec’s front-matter validation, draft handling, slug uniqueness, template placeholder rules, HTML/XML escaping, Markdown subset, post/tag/feed ordering, static copying, output wiping, and error reporting (including the exact duplicate-slug message). Verified by building `example/` successfully and running conformance checks across ordering, drafts, tags, escaping, summaries, empty sites, unchanged `OUT` on errors, and one-pass template substitution.

@@ -1,0 +1,15 @@
+Implemented the full booking service.
+
+**What's included**
+
+- `booking/store.go` — room/booking model, `NewHandler(dataDir string) (http.Handler, error)`, atomic JSON persistence (`state.json`), ID counters, and a mutex guarding all state.
+- `booking/http.go` — routing and all endpoints, exact status codes, validation ordering, UTC normalization, half-open overlap checks, date filtering, and merged availability intervals. Errors are JSON with `Content-Type: application/json`; JSON responses are encoded without extra trailing bytes.
+- `cmd/rooms/main.go` — serves the handler on `:8080` using `./data`.
+- `bookingtest/booking_test.go` — external test suite covering validation order, capacity, quarter-hour/UTC rules, overlap boundaries, date filtering, availability clipping/merging, delete + ID reuse, persistence across handlers, routing (404/405), and concurrent booking/name uniqueness.
+- `README.md` — run/test instructions.
+
+**Verification**
+
+- `go build ./...`, `go vet ./...`, and `gofmt -l .` are clean.
+- `go test -race ./...` passes, including repeated concurrency stress runs.
+- End-to-end HTTP smoke test confirmed 201/200/204/404 responses and UTC `Z` timestamps.

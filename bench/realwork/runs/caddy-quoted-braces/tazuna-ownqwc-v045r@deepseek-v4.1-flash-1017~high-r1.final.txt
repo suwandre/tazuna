@@ -1,0 +1,14 @@
+Done. Summary of the change:
+
+**Root cause:** block structure was inferred from the token's text alone (`Val()`/`Text == "{"`), so a quoted token whose literal text was `{` or `}` (double-quoted, backticked, or heredoc) was mistaken for a block delimiter. In `respond "{"` the quoted brace incremented `nesting` and then tripped the "Unexpected '{' on a new line" check.
+
+**Fix (caddyconfig/caddyfile):**
+- Added unexported `Dispenser.isOpenCurlyBrace()` / `isCloseCurlyBrace()`, which require the current token to be unquoted (`Token.Quoted()` is false).
+- Used them for every structural brace check: `NextArg`, `NextBlock`, `ArgErr`, site `addresses`, `directives`, `directive`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, and import nesting/anonymous-block detection. Quoted braces are now ordinary literal arguments/value text.
+- Preserved the existing quoted-brace workarounds (`dir1 "{" a b "}"`, `dir1 "{}"`) while making unquoted-brace errors unchanged.
+
+**Tests:**
+- `parse_test.go`: the issue's Caddyfile shape (`respond "{"` inside a block), quoted `}` not closing a block, quoted braces in nested blocks, backtick-quoted and heredoc `{`, plus bare `dir1 "{"`/`dir1 "}"` cases.
+- `dispenser_test.go`: new `TestDispenser_QuotedBraces` covering `NextArg` accepting a quoted `{` as an argument and `NextBlock` ignoring quoted braces inside a block.
+
+**Verification:** `go test ./caddyconfig/...` and `go vet ./caddyconfig/caddyfile/` pass (caddyfile + httpcaddyfile).

@@ -1,0 +1,19 @@
+I've built the library in `src/`, and all 7 tests pass. A cross-check that stepped minute by minute and compared the results to `nextRuns` found no mismatches. I didn't run a type check, since there's no `tsc` here. The code sticks to erasable syntax.
+
+- **Files:** `src/cron.ts` exports `CronError`, `parse`, `nextRuns` and `matches`. The parsing and calendar code is in `src/fields.ts`, `src/calendar.ts` and `src/error.ts`. The tests are in `test/cron.test.ts` and run with `node --test test/`.
+- **Parsing:**
+  - It covers all the item forms, names, macros and invalid-expression rules in the spec.
+  - Day of week 7 folds onto 0.
+  - Whether a day field "starts with `*`" is recorded at parse time, because the expanded arrays can't tell `*` from `0-6`. I stored that outside the returned `Schedule`, so it stays a plain object with exactly the five fields.
+- **`nextRuns`:**
+  - It works from day numbers in its own Gregorian arithmetic, so it jumps straight to matching months and days.
+  - It also handles years before 100, which `Date.UTC` would misread.
+  - The test for 200 runs of `0 0 29 2 *` finishes in a few milliseconds and skips 2100.
+- **Errors:** a bad `from` or `count`, or an invalid `Date` passed to `matches`, throws `RangeError`. A `nextRuns` call that would run past the largest representable `Date` throws `RangeError` too.
+
+The spec doesn't settle these cases, so I chose:
+- **Leading and trailing whitespace:** all ASCII whitespace is ignored there, including newlines. Fields are still separated only by spaces or tabs.
+- **`7/2` in day of week:** it's an error, because it reads literally as `7-6/2`, a range that starts after its end.
+- **Argument order:** the expression is parsed before `from` and `count` are checked, so an invalid expression is reported as a `CronError` first.
+
+I haven't committed anything.

@@ -1,0 +1,9 @@
+Section pages now honor `slug`, and descendant URLs follow it. Your example gives `es/ayuda/` and `es/ayuda/como-frobear/`, and the English paths are unchanged.
+
+`TestSectionSlug` in `hugolib/section_slug_test.go` passes. It covers the Spanish section, a child bundle with its own slug, and a child page without one, which lands at `es/ayuda/other/`.
+
+`go test ./hugolib` has four failures: `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod` and `TestGitInfoFromGitModuleWithGoModInSubdir`. They look like network or git-module tests, but I haven't confirmed that by running them without my change. `resources/page/...` passes.
+
+The change is in `hugolib/page__paths.go`. When a page has no `url` and no matching permalink config, the path is built from each ancestor section's slug, falling back to its directory name, plus the page's own base name. If no section in the chain has a slug, nothing changes.
+
+**Not covered:** taxonomy and term pages. The request title mentions them, but I only handled sections and regular pages. I didn't write any code or test for taxonomies or terms. I also didn't run `./check.sh`.

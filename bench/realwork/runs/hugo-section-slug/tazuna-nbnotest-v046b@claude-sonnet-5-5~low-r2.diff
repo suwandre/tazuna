@@ -1,0 +1,123 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..b0e075a 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -205,5 +205,53 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		}
+ 	}
+ 
++	if desc.ExpandedPermalink == "" && desc.URL == "" {
++		desc.ExpandedPermalink = slugPath(p, desc.BaseName)
++	}
++
+ 	return desc, nil
+ }
++
++// slugPath returns the path of p with the slugs of its branch ancestors
++// (and p itself if it's a branch) replacing their path segments.
++// It returns "" if there are no such slugs.
++func slugPath(p *pageState, baseName string) string {
++	branch := kinds.IsBranch(p.Kind())
++	var orig string
++	var chain []page.Page
++	if branch {
++		if p.IsHome() {
++			return ""
++		}
++		orig = p.Path()
++		chain = append(chain, p)
++	} else {
++		pi := p.PathInfo()
++		orig = path.Join(pi.ContainerDir(), baseName)
++	}
++	for _, a := range p.Ancestors() {
++		if !a.IsHome() {
++			chain = append(chain, a)
++		}
++	}
++
++	var out strings.Builder
++	consumed, found := 0, false
++	for i := len(chain) - 1; i >= 0; i-- {
++		n := chain[i]
++		slug := n.Slug()
++		np := n.Path()
++		if slug == "" || !strings.HasPrefix(orig, np) || len(np) < consumed {
++			continue
++		}
++		found = true
++		out.WriteString(orig[consumed : len(np)-len(path.Base(np))])
++		out.WriteString(slug)
++		consumed = len(np)
++	}
++	if !found {
++		return ""
++	}
++	out.WriteString(orig[consumed:])
++	return out.String()
++}
+diff --git a/hugolib/page_slug_section_test.go b/hugolib/page_slug_section_test.go
+new file mode 100644
+index 0000000..768ae52
+--- /dev/null
++++ b/hugolib/page_slug_section_test.go
+@@ -0,0 +1,59 @@
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss", "sitemap"]
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++---
++-- content/help/how-to-frob/index.md --
++---
++title: Frob
++slug: como-frobear
++---
++-- content/help/other/index.md --
++---
++title: Other
++---
++-- content/docs/_index.md --
++---
++title: Docs
++---
++-- content/docs/a/b/c.md --
++---
++title: C
++---
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: fu
++---
++-- content/p.md --
++---
++title: P
++tags: [foo]
++---
++-- layouts/all.html --
++{{ .Title }}|{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileContent("public/ayuda/index.html", "Help|/ayuda/")
++	b.AssertFileContent("public/ayuda/como-frobear/index.html", "Frob|/ayuda/como-frobear/")
++	b.AssertFileContent("public/ayuda/other/index.html", "Other|/ayuda/other/")
++	b.AssertFileContent("public/etiquetas/index.html", "Tags|/etiquetas/")
++	b.AssertFileContent("public/etiquetas/fu/index.html", "Foo|/etiquetas/fu/")
++	b.AssertFileContent("public/docs/a/b/c/index.html", "C|/docs/a/b/c/")
++}

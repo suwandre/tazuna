@@ -1,0 +1,10 @@
+Done. `answers.json` is written at the repo root, produced by a new reproducible script `analyze.py`.
+
+**Method (per the memo)**
+- Read each obs file in file order, keeping the first row per UTC timestamp and counting the rest as duplicates (235 dropped: ST02 35, ST04 140, ST05 60 — the ST05 end-of-file backfill rows are handled by the same first-in-file rule).
+- ST03 only: rows stamped before `2025-04-15T09:00Z` converted F→C (verified the boundary is continuous: 26.9 °F → −3.0 °C at 08:00Z, −3.0 °C at 09:00Z); JSONL `prcp` divided by 10; `-9999` treated as missing everywhere.
+- Timestamps shifted by each station's fixed offset (incl. +05:30 and +07:00/-05:00), rows kept only if local year is 2025 (all 8,760 hours accounted for), grouped by local calendar day; complete day = ≥18 valid temps (358/359/355/358/360/359 days); heatwave runs require 3+ consecutive complete days with daily max ≥30.0 °C and any other day breaks the run.
+
+**Key results**: annual means 10.29 / 14.1 / 4.42 / 22.44 / −0.02 / 17.16 °C; longest heatwave ST04 from 2025-08-14, 15 days; coldest night ST03 2025-01-20 (−21.83 °C); wettest day ST04 2025-10-06 (83.5 mm).
+
+**Verification**: I re-implemented the whole pipeline three ways (dict-based, 8,760-slot array, and a third recomputation script) and diffed every field against `answers.json` — all match. I also audited the raw files for sentinels/nulls/off-hour timestamps, confirmed the 235 duplicates are all real duplicate timestamps, checked that every station's hour accounting sums to 8,760 (valid + `-9999` + absent = missing_hours), and inspected all near-threshold values (daily max near 30.0, daily min near 0.0) so no rounding choice flips a frost day or heatwave. This process caught and fixed one real bug: the Fahrenheit conversion was initially leaking into ST01/ST05.

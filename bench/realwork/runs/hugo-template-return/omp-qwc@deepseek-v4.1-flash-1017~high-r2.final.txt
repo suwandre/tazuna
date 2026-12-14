@@ -1,0 +1,37 @@
+Implemented.
+
+### Changes
+
+- **`return` is now a real template function** returning a sentinel `*texttemplate.ReturnErr` with an optional value.
+- **Execution traps the sentinel early**:
+  - `evalCall` converts a returned `ReturnErr` into a panic.
+  - `executeWithState` recovers it and returns it as the execution result.
+  - `try` explicitly re-panics `ReturnErr` instead of swallowing it.
+- **Works anywhere**:
+  - Partial: the value is returned to `partial`/`partialCached`.
+  - Regular templates, shortcodes, render hooks, etc.: execution stops early; the value is discarded.
+  - Multiple/conditional `return` statements work; the first executed wins.
+- **Removed the old return template transformation machinery** (`returnNode`, `HasReturn`, `contextWrapper`, return wrapper AST).
+- **Kept `{{ return EXPR | ... }}` syntax** with a small, targeted AST rewrite to `return (EXPR | ...)`.
+- **Decorator stack cleanup** on early return, scoped per template execution.
+- Updated docs for `return`, `partials.Include`, and `partials.IncludeCached`.
+- Added integration tests for regular-template early return, conditional/multiple partial returns, pipelines, valueless return, and shortcodes.
+
+### Verification
+
+Passed:
+
+```text
+go test ./tpl/templates/... ./tpl/partials/... ./tpl/tplimpl/... \
+  ./tpl/internal/go_templates/texttemplate/... \
+  -skip 'TestXShortcodes|TestVimeoShortcode' -count=1
+```
+
+Passed targeted regressions:
+
+```text
+go test ./hugolib -run 'TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialInline|TestPartialInlineBase|TestRebuildFromString|TestRebuildEditInlinePartial13723' -count=1
+go test ./tpl/collections/... -run TestApplyWithContext -count=1
+```
+
+`TestXShortcodes` and `TestVimeoShortcode` fail against live remote data; confirmed they also fail on the unmodified base commit.

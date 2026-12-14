@@ -1,0 +1,16 @@
+I've computed the QC figures for run 42 and written them to `answers.json` in the README's format. The records in every file were well-formed and complete, so no reads were dropped for formatting problems. I haven't checked the figures against a second, independent count.
+
+I applied the run notes' corrections as written:
+- **S03/S04 swap:** S03 gets the `TTAGGCAT` reads and S04 gets the `TGACCAGT` reads, the reverse of the sample sheet.
+- **S08 withdrawn:** it has no key and isn't in any total, condition or list.
+- **S05:** its reads are lanes 1 and 2 together, 2,550 reads in all.
+
+**Results:**
+- **Run-wide pass rate:** 87.88% of reads pass.
+- **Discarded reads:** 1,862 too short, 298 with too many N bases, 634 low quality.
+- **Adapter:** step 1 shortened 3,899 reads.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+- **Failing samples:** S03 is the only one. 70.44% of its reads pass (2,395 of 3,400), below the 85% threshold.
+- **Other samples:** pass rates range from 86.8% (S07) to 92.47% (S05), and every sample has at least 2,000 passing reads.
+
+The script that produced these is at `/tmp/qc42/qc.py`, outside the repo, if you want to re-run it.

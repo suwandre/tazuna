@@ -1,0 +1,29 @@
+`answers.json` is written in the memo's format, and two of my independent implementations of the auditors' rules agree on every figure.
+
+## Answers (FY2025, USD)
+
+| Item | Value |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Reversal entries excluded | 840 |
+
+## How the rules were applied
+- **Currency:** each entry converted at its own month's average rate (EUR→USD, JPY→USD; USD at 1.0).
+- **Reversals (840):** 280 per file — the 140 reversing entries plus the 140 entries they cancel. Ids are unique across the three files. 36 of these pairs straddle a year end, so the target is also removed from the year it falls in, as the memo requires ("whatever their dates").
+- **DE01 quirks:** semicolon-separated, `1.234,56` decimals, and 72 entry ids that appear twice as identical lines — each counted once. The 7,812 raw data lines are therefore 7,740 entries, the same number as the other two exports.
+- **Intercompany:** counterparts `US01`/`DE01`/`JP01` removed everywhere, so `BANK`, `V-####` and `C-####` remain external. `BANK` activity is all on `other` accounts, which are outside every figure anyway.
+- **Revenue:** revenue accounts minus contra-revenue, so the 167 negative revenue-account entries lower revenue as instructed.
+
+## Verification
+- `consolidate.py` produces `answers.json` from the rule definitions, using exact Decimal arithmetic (rounding only at the end).
+- `independent_check.py` is a separately written implementation (different parsing, float math, its own quarter handling). It matches all nine answers exactly. Its only earlier disagreements came from two bugs in *that* check (a US date sliced into the year, and a DE month-part ordering), both since fixed.
+- Sanity check: per-subsidiary total activity is balanced (USD 21.4M, EUR 21.5M, JPY 22.0M for 2025), as expected for synthetic-but-consistent exports.
+
+Two things worth flagging to Controlling: the third and fourth top customers are far apart (C-1478 at 1.71M vs C-8630 at 1.16M), so that list isn't sensitive to rounding; and intercompany revenue (1.74M) is 5.4% of gross revenue, so the elimination matters for the board pack.

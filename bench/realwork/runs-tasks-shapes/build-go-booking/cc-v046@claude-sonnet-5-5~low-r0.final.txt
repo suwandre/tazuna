@@ -1,0 +1,24 @@
+I've built the booking service from the spec. A small test passes under `go test -race`, but it covers only a few of the rules.
+
+**What the test checks:**
+- Room creation, including the case-insensitive duplicate name check.
+- A booking with a non-UTC offset, returned in UTC with a `Z` suffix.
+- The overlap 409.
+- Availability after a restart on the same data folder.
+- Deleting a booking.
+- A bad `date` returning 400.
+- A wrong method returning 405.
+
+I didn't test the 422 and 404 paths, the id counters after a delete, concurrent bookings, or the over-midnight and merged-interval cases.
+
+**How it works:**
+- **Code:** it's in `booking/booking.go`, with `NewHandler(dataDir)` as the entry point and standard library only. `cmd/rooms/main.go` serves it on `:8080` with `./data`.
+- **Concurrency:** one mutex covers every request, so two bookings can't overlap.
+- **Persistence:** every change rewrites `data/data.json` through a temp file and a rename, so a crash can't leave a half-written file. The id counters are saved too, so ids are never reused after a delete.
+- **Save failures:** if saving fails, the change is rolled back and the request returns 500.
+
+**Choices the spec left open:**
+- **Ids:** a malformed id such as `/rooms/abc` returns 404.
+- **Order of checks:** on the list and availability endpoints a missing room returns 404 before a bad `date` returns 400.
+- **Empty bodies:** `DELETE` returns 204 with no `Content-Type`.
+- **Plain-text errors:** the 404 and 405 responses for unknown paths and wrong methods come from Go's router as plain text, not JSON. The spec allows any body there.

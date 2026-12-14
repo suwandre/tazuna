@@ -1,0 +1,1463 @@
+diff --git a/package.json b/package.json
+index 4cc9c72..dbf6e1e 100644
+--- a/package.json
++++ b/package.json
+@@ -4,6 +4,7 @@
+   "private": true,
+   "type": "module",
+   "scripts": {
+-    "start": "node server.mjs --port 8080 --data ./data"
++    "start": "node server.mjs --port 8080 --data ./data",
++    "test": "node --test test/"
+   }
+ }
+diff --git a/server.mjs b/server.mjs
+new file mode 100644
+index 0000000..a3d0b35
+--- /dev/null
++++ b/server.mjs
+@@ -0,0 +1,800 @@
++#!/usr/bin/env node
++// Shorty: a small URL shortener. See SPEC.md.
++import http from 'node:http';
++import fs from 'node:fs';
++import path from 'node:path';
++import crypto from 'node:crypto';
++import { pathToFileURL } from 'node:url';
++
++const RESERVED = new Set(['api', 'shorten', 'stats', 'static', 'admin', 'login', 'new']);
++const MAX_URL_LENGTH = 2048;
++const MAX_BODY = 8192;
++const MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
++const RATE_LIMIT = 10;
++const RATE_WINDOW_MS = 60 * 1000;
++const CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
++const CODE_LENGTH = 7;
++const DATA_FILE = 'links.json';
++const ALIAS_RE = /^[A-Za-z0-9_-]{3,32}$/;
++const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
++
++// ---------------------------------------------------------------------------
++// Small helpers
++
++function escapeHtml(value) {
++  return String(value)
++    .replace(/&/g, '&amp;')
++    .replace(/</g, '&lt;')
++    .replace(/>/g, '&gt;')
++    .replace(/"/g, '&quot;')
++    .replace(/'/g, '&#39;');
++}
++
++function getRandomChar() {
++  return CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
++}
++
++function isoOrNull(ms) {
++  return ms === null || ms === undefined ? null : new Date(ms).toISOString();
++}
++
++function daysInMonth(year, month) {
++  return new Date(Date.UTC(year, month, 0)).getUTCDate();
++}
++
++// Parses an RFC 3339 timestamp with a zone into epoch ms, or null if invalid.
++// A timestamp is only valid when it round-trips exactly, which rejects dates
++// such as February 30 (and, for safety, leap seconds).
++function parseRfc3339(text) {
++  const m = RFC3339_RE.exec(text);
++  if (!m) return null;
++  const year = Number(m[1]);
++  const month = Number(m[2]);
++  const day = Number(m[3]);
++  const hour = Number(m[4]);
++  const minute = Number(m[5]);
++  const second = Number(m[6]);
++  const fraction = m[7] ? m[7].padEnd(3, '0').slice(0, 3) : '000';
++  if (month < 1 || month > 12) return null;
++  if (day < 1 || day > daysInMonth(year, month)) return null;
++  if (hour > 23 || minute > 59 || second > 59) return null;
++  let offsetMinutes = 0;
++  if (!m[8]) {
++    const oh = Number(m[10]);
++    const om = Number(m[11]);
++    if (oh > 23 || om > 59) return null;
++    offsetMinutes = (oh * 60 + om) * (m[9] === '-' ? -1 : 1);
++  }
++  const ms = Date.UTC(year, month - 1, day, hour, minute, second, Number(fraction)) - offsetMinutes * 60000;
++  const check = new Date(ms);
++  if (Number.isNaN(ms) || check.getUTCFullYear() !== year) return null;
++  return ms;
++}
++
++// Returns the token of a "Bearer <token>" Authorization header, or null.
++function parseBearer(header) {
++  if (typeof header !== 'string') return null;
++  const m = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header.trim());
++  return m ? m[1] : null;
++}
++
++// Registers flushers to run (synchronously) when the process exits normally.
++const exitFlushers = [];
++function installExitHook(flush) {
++  exitFlushers.push(flush);
++  if (exitFlushers.length > 1) return;
++  process.on('exit', () => {
++    for (const fn of exitFlushers) {
++      try {
++        fn();
++      } catch {
++        // Nothing more we can do during exit.
++      }
++    }
++  });
++}
++
++function methodNotAllowed(allow) {
++  return { status: 405, headers: { Allow: allow }, body: { error: 'Method Not Allowed' } };
++}
++
++// Percent-encodes a URL for use as a Location header value: non-ASCII
++// characters and anything a header cannot carry are escaped.
++function encodeLocation(url) {
++  const forbidden = /[\u0000-\u0020\u007f-\u00ff\u0100-\uffff]/g;
++  return url.replace(forbidden, (ch) => encodeURIComponent(ch));
++}
++
++// Every method the routes know about; a 405 lists them all, with the methods
++// the route does support last.
++const KNOWN_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
++function allowExcept(...used) {
++  return KNOWN_METHODS.filter((m) => !used.includes(m)).concat(used).join(', ');
++}
++
++
++// ---------------------------------------------------------------------------
++// Link input validation
++
++function validateUrl(raw) {
++  if (typeof raw !== 'string') return { error: 'url must be a string' };
++  const url = raw.trim();
++  if (url.length === 0) return { error: 'url is required' };
++  if (url.length > MAX_URL_LENGTH) return { error: `url must be at most ${MAX_URL_LENGTH} characters` };
++  let parsed;
++  try {
++    parsed = new URL(url);
++  } catch {
++    return { error: 'url is not a valid URL' };
++  }
++  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
++    return { error: 'url must use http or https' };
++  }
++  return { value: url };
++}
++
++function validateAlias(raw) {
++  if (raw === undefined || raw === null) return { value: null };
++  if (typeof raw !== 'string') return { error: 'alias must be a string' };
++  const alias = raw.trim();
++  if (alias.length === 0) return { value: null };
++  if (!ALIAS_RE.test(alias)) {
++    return { error: 'alias must be 3 to 32 characters from A-Z, a-z, 0-9, _ and -' };
++  }
++  if (RESERVED.has(alias.toLowerCase())) return { error: 'that alias is reserved' };
++  return { value: alias };
++}
++
++function validateExpiry(raw, nowMs) {
++  if (raw === undefined || raw === null) return { value: null };
++  if (typeof raw !== 'string') return { error: 'expires_at must be a string' };
++  const ms = parseRfc3339(raw);
++  if (ms === null) return { error: 'expires_at must be an RFC 3339 timestamp with a time zone' };
++  if (ms <= nowMs) return { error: 'expires_at must be in the future' };
++  if (ms > nowMs + MAX_AGE_MS) return { error: 'expires_at must be at most 365 days from now' };
++  return { value: ms };
++}
++
++// ---------------------------------------------------------------------------
++// Pages
++
++const STYLE = `body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5}
++label{display:block;margin:.5rem 0 .2rem}input[type=text]{width:100%;padding:.4rem;box-sizing:border-box}
++button{margin-top:.8rem;padding:.4rem 1rem}.error{color:#b00020}code{word-break:break-all}`;
++
++function layout(title, body) {
++  return `<!DOCTYPE html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>${escapeHtml(title)}</title>
++<style>${STYLE}</style>
++</head>
++<body>
++${body}
++</body>
++</html>
++`;
++}
++
++function formPage({ action = '/shorten', url = '', alias = '', error = null } = {}) {
++  const errorHtml = error ? `<p class="error" role="alert">${escapeHtml(error)}</p>\n` : '';
++  return layout(
++    'Shorty',
++    `<h1>Shorty</h1>
++${errorHtml}<form method="post" action="${escapeHtml(action)}">
++<label for="url">URL</label>
++<input type="text" id="url" name="url" value="${escapeHtml(url)}">
++<label for="alias">Alias (optional)</label>
++<input type="text" id="alias" name="alias" value="${escapeHtml(alias)}">
++<button type="submit">Shorten</button>
++</form>`,
++  );
++}
++
++function createdPage({ shortUrl, url, token }) {
++  return layout(
++    'Link created',
++    `<h1>Link created</h1>
++<p>Short URL: <a href="${escapeHtml(shortUrl)}">${escapeHtml(shortUrl)}</a></p>
++<p>Destination: ${escapeHtml(url)}</p>
++<p>Delete token (shown once, keep it safe): <code id="delete-token">${escapeHtml(token)}</code></p>
++<p><a href="/">Create another</a></p>`,
++  );
++}
++
++function messagePage(status, title, message) {
++  return layout(title, `<h1>${escapeHtml(title)}</h1>\n<p>${escapeHtml(message)}</p>\n<p><a href="/">Home</a></p>`);
++}
++
++function statsPage(link) {
++  return layout(
++    `Stats for ${link.code}`,
++    `<h1>Link stats</h1>
++<dl>
++<dt>Code</dt><dd><code id="code">${escapeHtml(link.code)}</code></dd>
++<dt>Destination</dt><dd><a id="url" href="${escapeHtml(link.url)}">${escapeHtml(link.url)}</a></dd>
++<dt>Clicks</dt><dd><span id="clicks">${link.clicks}</span></dd>
++<dt>Created</dt><dd><time id="created_at">${escapeHtml(isoOrNull(link.createdAt))}</time></dd>
++<dt>Expires</dt><dd><span id="expires_at">${link.expiresAt === null ? 'never' : escapeHtml(isoOrNull(link.expiresAt))}</span></dd>
++</dl>
++<p><a href="/">Home</a></p>`,
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Server
++
++export function createServer(options = {}) {
++  const { dataDir, baseUrl } = options;
++  if (typeof dataDir !== 'string' || dataDir.length === 0) {
++    throw new TypeError('createServer: dataDir is required');
++  }
++  const now = typeof options.now === 'function' ? options.now : () => new Date();
++  const clock = () => {
++    const d = now();
++    return d instanceof Date ? d.getTime() : new Date(d).getTime();
++  };
++  if (baseUrl !== undefined && baseUrl !== null && typeof baseUrl !== 'string') {
++    throw new TypeError('createServer: baseUrl must be a string');
++  }
++  const fixedBase = baseUrl ? baseUrl.replace(/\/+$/, '') : null;
++
++  const resolvedDataDir = path.resolve(dataDir);
++  fs.mkdirSync(resolvedDataDir, { recursive: true });
++  const dataFile = path.join(resolvedDataDir, DATA_FILE);
++
++  // links: code -> { code, url, createdAt, expiresAt, clicks, tokenHash }
++  // used: every code ever assigned to a link, including deleted ones.
++  const links = new Map();
++  const used = new Set();
++  try {
++    const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
++    for (const link of saved.links || []) {
++      links.set(link.code, link);
++      used.add(link.code);
++    }
++    for (const code of saved.used || []) used.add(code);
++  } catch (err) {
++    if (err.code !== 'ENOENT') throw err;
++  }
++
++  // All writes are serialised on one promise chain so saves never interleave.
++  let writeChain = Promise.resolve();
++  let dirty = false;
++  async function writeSnapshot() {
++    // Serialise state now, inside the chain, so each snapshot is consistent.
++    const payload = JSON.stringify({ version: 1, links: [...links.values()], used: [...used] });
++    const tmp = path.join(resolvedDataDir, `.${DATA_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`);
++    const handle = await fs.promises.open(tmp, 'w');
++    try {
++      await handle.writeFile(payload, 'utf8');
++      await handle.sync();
++    } finally {
++      await handle.close();
++    }
++    await fs.promises.rename(tmp, dataFile);
++    dirty = false;
++  }
++  // Resolves once every change made before the call has been saved.
++  function persist() {
++    if (!dirty) return writeChain;
++    dirty = true;
++    const run = writeChain.then(() => (dirty ? writeSnapshot() : undefined));
++    writeChain = run.catch(() => {});
++    return run;
++  }
++  function markDirty() {
++    dirty = true;
++  }
++
++  // On a clean exit, flush pending changes synchronously. One hook serves all
++  // servers in the process.
++  installExitHook(() => {
++    if (!dirty) return;
++    const payload = JSON.stringify({ version: 1, links: [...links.values()], used: [...used] });
++    const tmp = path.join(resolvedDataDir, `.${DATA_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`);
++    fs.writeFileSync(tmp, payload, 'utf8');
++    fs.renameSync(tmp, dataFile);
++    dirty = false;
++  });
++
++  // Rate limiter: client key -> ascending creation timestamps. A creation
++  // counts while it is no more than 60 seconds old.
++  const creations = new Map();
++
++  function clientKey(req) {
++    let address = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : 'unknown';
++    if (address.startsWith('::ffff:') && address.includes('.')) address = address.slice(7);
++    const xff = req.headers['x-forwarded-for'];
++    if (typeof xff === 'string' && xff.trim()) {
++      const first = xff.split(',')[0].trim();
++      if (first) address = first;
++    }
++    return address;
++  }
++
++  function checkRateLimit(key, nowMs) {
++    const cutoff = nowMs - RATE_WINDOW_MS;
++    const list = (creations.get(key) || []).filter((t) => t > cutoff);
++    if (list.length === 0) creations.delete(key);
++    else creations.set(key, list);
++    if (list.length < RATE_LIMIT) return null;
++    // Whole seconds until the oldest creation leaves the window, rounded up.
++    return Math.max(1, Math.ceil((list[0] + RATE_WINDOW_MS - nowMs) / 1000));
++  }
++
++  function recordCreation(key, nowMs) {
++    const list = creations.get(key) || [];
++    list.push(nowMs);
++    creations.set(key, list);
++  }
++
++  function baseFor(req) {
++    if (fixedBase) return fixedBase;
++    const host = req.headers.host;
++    if (typeof host === 'string' && host.trim()) return `http://${host.trim()}`;
++    return `http://localhost`;
++  }
++
++  function publicLink(link, req) {
++    return {
++      code: link.code,
++      url: link.url,
++      short_url: `${baseFor(req)}/${link.code}`,
++      created_at: isoOrNull(link.createdAt),
++      expires_at: isoOrNull(link.expiresAt),
++      clicks: link.clicks,
++    };
++  }
++
++  function hashToken(token) {
++    return crypto.createHash('sha256').update(token).digest('hex');
++  }
++
++  function isExpired(link, nowMs) {
++    return link.expiresAt !== null && nowMs >= link.expiresAt;
++  }
++
++  function generateCode() {
++    for (let attempt = 0; attempt < 1000; attempt++) {
++      let code = '';
++      for (let i = 0; i < CODE_LENGTH; i++) code += getRandomChar();
++      if (!used.has(code) && !RESERVED.has(code.toLowerCase())) return code;
++    }
++    throw new Error('could not generate a unique code');
++  }
++
++  // ---- request body handling -------------------------------------------------
++
++  function readBody(req) {
++    return new Promise((resolve) => {
++      let size = 0;
++      let tooLarge = false;
++      const chunks = [];
++      let settled = false;
++      const finish = () => {
++        if (settled) return;
++        settled = true;
++        if (tooLarge) resolve({ tooLarge: true });
++        else resolve({ body: Buffer.concat(chunks).toString('utf8') });
++      };
++      req.on('data', (chunk) => {
++        if (tooLarge) return;
++        size += chunk.length;
++        if (size > MAX_BODY) {
++          tooLarge = true;
++          chunks.length = 0;
++          req.resume();
++          return;
++        }
++        chunks.push(chunk);
++      });
++      req.on('end', finish);
++      req.on('error', finish);
++      req.on('close', finish);
++    });
++  }
++
++  // Consumes and discards a request body, so the connection stays usable.
++  function drain(req) {
++    return new Promise((resolve) => {
++      if (req.complete) return resolve();
++      req.on('data', () => {});
++      req.on('end', () => resolve());
++      req.on('error', () => resolve());
++      req.on('close', () => resolve());
++    });
++  }
++
++  function sendMethodNotAllowed(res, allow) {
++    return sendJson(res, 405, { error: 'Method Not Allowed' }, { Allow: allow });
++  }
++
++  function contentTypeMatches(req, type) {
++    const header = req.headers['content-type'];
++    if (typeof header !== 'string') return false;
++    const mediaType = header.split(';')[0].trim().toLowerCase();
++    return mediaType === type;
++  }
++
++  // Shared creation flow for the API and the form.
++  async function createLink(req, mode) {
++    const key = clientKey(req);
++    const nowMs = clock();
++    const limited = checkRateLimit(key, nowMs);
++    if (limited !== null) {
++      return {
++        status: 429,
++        headers: { 'Retry-After': String(limited) },
++        body: { error: 'too many links created, try again later' },
++        rateLimited: true,
++      };
++    }
++
++    const requiredType = mode === 'api' ? 'application/json' : 'application/x-www-form-urlencoded';
++    if (!contentTypeMatches(req, requiredType)) {
++      await drain(req);
++      return { status: 415, body: { error: `Content-Type must be ${requiredType}` } };
++    }
++
++    const { body, tooLarge } = await readBody(req);
++    if (tooLarge) {
++      await drain(req);
++      return { status: 413, body: { error: 'request body is too large' } };
++    }
++
++    let urlRaw;
++    let aliasRaw;
++    let expiresRaw;
++    if (mode === 'api') {
++      if (body.trim() === '') return { status: 400, body: { error: 'body must be valid JSON' } };
++      let parsed;
++      try {
++        parsed = JSON.parse(body);
++      } catch {
++        return { status: 400, body: { error: 'body must be valid JSON' } };
++      }
++      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
++        return { status: 400, body: { error: 'body must be a JSON object' } };
++      }
++      urlRaw = parsed.url;
++      aliasRaw = parsed.alias;
++      expiresRaw = parsed.expires_at;
++      if (!('url' in parsed)) return { status: 400, body: { error: 'url is required' } };
++    } else {
++      // Duplicate fields: the first value wins.
++      const params = new URLSearchParams(body);
++      urlRaw = params.get('url') ?? undefined;
++      aliasRaw = params.get('alias') ?? undefined;
++      expiresRaw = undefined;
++      if (!params.has('url')) {
++        return { status: 400, body: { error: 'url is required' }, submitted: { aliasRaw } };
++      }
++    }
++
++    // Validate in order, reporting the first problem.
++    const urlCheck = validateUrl(urlRaw);
++    if (urlCheck.error) return { status: 400, body: { error: urlCheck.error }, submitted: { urlRaw, aliasRaw } };
++    const aliasCheck = validateAlias(aliasRaw);
++    if (aliasCheck.error) return { status: 400, body: { error: aliasCheck.error }, submitted: { urlRaw, aliasRaw } };
++    let expiresAt;
++    if (mode === 'api') {
++      const expiryCheck = validateExpiry(expiresRaw, nowMs);
++      if (expiryCheck.error) {
++        return { status: 400, body: { error: expiryCheck.error }, submitted: { urlRaw, aliasRaw } };
++      }
++      expiresAt = expiryCheck.value;
++    } else {
++      expiresAt = null;
++    }
++
++    const alias = aliasCheck.value;
++    // Check and claim the code with no await in between, so concurrent creates
++    // cannot both take the same alias.
++    if (alias !== null && used.has(alias)) {
++      return { status: 409, body: { error: 'that alias is already taken' }, submitted: { urlRaw, aliasRaw } };
++    }
++    const code = alias !== null ? alias : generateCode();
++    const token = crypto.randomBytes(24).toString('base64url');
++    const link = {
++      code,
++      url: urlCheck.value,
++      createdAt: nowMs,
++      expiresAt,
++      clicks: 0,
++      tokenHash: hashToken(token),
++    };
++    used.add(code);
++    links.set(code, link);
++    recordCreation(key, nowMs);
++    markDirty();
++
++    try {
++      await persist();
++    } catch (err) {
++      links.delete(code);
++      return { status: 500, body: { error: 'could not save the link' } };
++    }
++    return { status: 201, link, token };
++  }
++
++  // ---- routing ---------------------------------------------------------------
++
++  async function handleApi(req, res, segments) {
++    if (segments.length === 1 && segments[0] === 'links') {
++      if (req.method === 'POST') {
++        const result = await createLink(req, 'api');
++        if (result.status === 201) {
++          return { status: 201, body: { ...publicLink(result.link, req), delete_token: result.token } };
++        }
++        return result;
++      }
++      return methodNotAllowed(allowExcept('POST'));
++    }
++
++    if (segments.length === 2 && segments[0] === 'links') {
++      let code;
++      try {
++        code = decodeURIComponent(segments[1]);
++      } catch {
++        return notFound('api');
++      }
++      if (req.method === 'GET') {
++        await drain(req);
++        const link = links.get(code);
++        if (!link) return notFound('api');
++        return publicLink(link, req);
++      }
++      if (req.method === 'DELETE') {
++        await drain(req);
++        const link = links.get(code);
++        if (!link) return notFound('api');
++        const token = parseBearer(req.headers.authorization);
++        if (token === null) {
++          return { status: 401, body: { error: 'Authorization: Bearer <delete_token> is required' } };
++        }
++        const given = Buffer.from(hashToken(token), 'hex');
++        const expected = Buffer.from(link.tokenHash, 'hex');
++        if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
++          return { status: 403, body: { error: 'invalid delete token' } };
++        }
++        links.delete(code);
++        markDirty();
++        try {
++          await persist();
++        } catch {
++          return { status: 500, body: { error: 'could not delete the link' } };
++        }
++        return { status: 204, empty: true };
++      }
++      return { status: 405, headers: { Allow: 'GET, DELETE' }, body: { error: 'Method Not Allowed' } };
++    }
++
++    return notFound('api');
++  }
++
++  function notFound(kind) {
++    return { status: 404, body: { error: 'Not Found' }, kind };
++  }
++
++  async function handleRequest(req, res) {
++    const rawUrl = typeof req.url === 'string' ? req.url : '/';
++    const q = rawUrl.indexOf('?');
++    const pathname = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
++
++    if (pathname === '/api' || pathname.startsWith('/api/')) {
++      const segments = pathname.slice(4).split('/').filter((s) => s.length > 0);
++      const result = await handleApi(req, res, segments);
++      if (result.status === undefined) {
++        // A lookup result (the link itself).
++        return sendJson(res, 200, result);
++      }
++      if (result.status === 204) return sendEmpty(res, 204);
++      return sendJson(res, result.status, result.body, result.headers);
++    }
++
++    if (pathname === '/') {
++      if (req.method === 'GET') return sendHtml(res, 200, formPage());
++      if (req.method === 'HEAD') return sendHtml(res, 200, formPage(), true);
++      return sendMethodNotAllowed(res, allowExcept('GET', 'HEAD'));
++    }
++
++    if (pathname === '/shorten') {
++      if (req.method !== 'POST') {
++        return sendMethodNotAllowed(res, allowExcept('POST'));
++      }
++      const result = await createLink(req, 'form');
++      if (result.status === 201) {
++        const shortUrl = publicLink(result.link, req).short_url;
++        return sendHtml(
++          res,
++          201,
++          createdPage({ shortUrl, url: result.link.url, token: result.token }),
++        );
++      }
++      if (result.status === 415) {
++        return sendHtml(
++          res,
++          415,
++          formPage({ error: 'the form must be submitted as application/x-www-form-urlencoded' }),
++        );
++      }
++      if (result.status === 413) {
++        return sendHtml(res, 413, formPage({ error: 'the submitted data is too large' }));
++      }
++      if (result.status === 429) {
++        return sendHtml(
++          res,
++          429,
++          formPage({ error: 'too many links created, try again later' }),
++          false,
++          result.headers,
++        );
++      }
++      if (result.status === 400 || result.status === 409) {
++        const sub = result.submitted || {};
++        return sendHtml(
++          res,
++          result.status,
++          formPage({
++            url: typeof sub.urlRaw === 'string' ? sub.urlRaw : '',
++            alias: typeof sub.aliasRaw === 'string' ? sub.aliasRaw : '',
++            error: result.body.error,
++          }),
++        );
++      }
++      return sendHtml(res, 500, formPage({ error: 'could not save the link' }));
++    }
++
++    // GET /{code} and GET /{code}/stats
++    const rest = pathname.slice(1);
++    const parts = rest.split('/');
++    if (parts.length === 1 || (parts.length === 2 && parts[1] === 'stats')) {
++      const isStats = parts.length === 2;
++      // Only GET redirects (and so counts a click); stats pages also allow HEAD.
++      const allow = isStats ? 'GET, HEAD' : 'GET';
++      if (!allow.includes(req.method)) return sendMethodNotAllowed(res, allow);
++      let code;
++      try {
++        code = decodeURIComponent(parts[0]);
++      } catch {
++        code = null;
++      }
++      const link = code === null ? undefined : links.get(code);
++      if (isStats) {
++        if (!link) return sendHtml(res, 404, messagePage(404, 'Not found', 'There is no such link.'), req.method === 'HEAD');
++        return sendHtml(res, 200, statsPage(link), req.method === 'HEAD');
++      }
++      if (!link) return sendHtml(res, 404, messagePage(404, 'Not found', 'There is no such link.'), req.method === 'HEAD');
++      if (isExpired(link, clock())) {
++        return sendHtml(
++          res,
++          410,
++          messagePage(410, 'Link expired', 'This link has expired.'),
++          req.method === 'HEAD',
++        );
++      }
++      // Increment and save before responding, so no click is lost on restart.
++      link.clicks += 1;
++      markDirty();
++      try {
++        await persist();
++      } catch {
++        return sendHtml(res, 500, messagePage(500, 'Error', 'Could not record the click.'), req.method === 'HEAD');
++      }
++      let location;
++      try {
++        location = encodeLocation(new URL(link.url).href);
++      } catch {
++        location = link.url;
++      }
++      res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'Content-Length': 0 });
++      return res.end();
++    }
++
++    return sendHtml(res, 404, messagePage(404, 'Not found', 'There is nothing at this address.'), req.method === 'HEAD');
++  }
++
++  function sendJson(res, status, value, headers = {}) {
++    const body = Buffer.from(JSON.stringify(value), 'utf8');
++    res.writeHead(status, {
++      'Content-Type': 'application/json',
++      'Content-Length': body.length,
++      ...headers,
++    });
++    res.end(body);
++  }
++
++  function sendEmpty(res, status) {
++    res.writeHead(status, { 'Content-Length': 0 });
++    res.end();
++  }
++
++  function sendHtml(res, status, html, headOnly = false, headers = {}) {
++    const body = Buffer.from(html, 'utf8');
++    res.writeHead(status, {
++      'Content-Type': 'text/html; charset=utf-8',
++      'Content-Length': body.length,
++      ...headers,
++    });
++    if (headOnly) res.end();
++    else res.end(body);
++  }
++
++  const server = http.createServer((req, res) => {
++    handleRequest(req, res).catch((err) => {
++      if (process.env.SHORTY_DEBUG) console.error(err);
++      if (!res.headersSent) {
++        res.writeHead(500, { 'Content-Type': 'application/json' });
++        res.end(JSON.stringify({ error: 'internal server error' }));
++      } else {
++        res.end();
++      }
++    });
++  });
++
++  return server;
++}
++
++// ---------------------------------------------------------------------------
++// Command line
++
++function parseArgs(argv) {
++  const opts = { port: 8080, dataDir: './data', baseUrl: undefined };
++  for (let i = 0; i < argv.length; i++) {
++    const arg = argv[i];
++    const eq = arg.indexOf('=');
++    const name = eq >= 0 ? arg.slice(0, eq) : arg;
++    const inlineValue = eq >= 0 ? arg.slice(eq + 1) : undefined;
++    const takeValue = () => {
++      if (inlineValue !== undefined) return inlineValue;
++      const next = argv[++i];
++      if (next === undefined) throw new Error(`missing value for ${name}`);
++      return next;
++    };
++    if (name === '--port') opts.port = Number(takeValue());
++    else if (name === '--data') opts.dataDir = takeValue();
++    else if (name === '--base-url') opts.baseUrl = takeValue();
++    else if (name === '--help' || name === '-h') opts.help = true;
++    else throw new Error(`unknown argument ${arg}`);
++  }
++  if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) throw new Error('invalid --port');
++  return opts;
++}
++
++function isMain() {
++  if (!process.argv[1]) return false;
++  try {
++    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
++  } catch {
++    return false;
++  }
++}
++
++if (isMain()) {
++  let opts;
++  try {
++    opts = parseArgs(process.argv.slice(2));
++  } catch (err) {
++    console.error(`shorty: ${err.message}`);
++    console.error('usage: node server.mjs --port 8080 --data ./data [--base-url URL]');
++    process.exit(2);
++  }
++  if (opts.help) {
++    console.log('usage: node server.mjs --port 8080 --data ./data [--base-url URL]');
++    process.exit(0);
++  }
++  const server = createServer({ dataDir: opts.dataDir, baseUrl: opts.baseUrl });
++  server.listen(opts.port, () => {
++    const { port } = server.address();
++    console.log(`shorty listening on http://localhost:${port}`);
++  });
++  const shutdown = () => {
++    server.close(() => process.exit(0));
++    setTimeout(() => process.exit(0), 2000).unref();
++  };
++  process.on('SIGINT', shutdown);
++  process.on('SIGTERM', shutdown);
++}
+\ No newline at end of file
+diff --git a/test/server.test.mjs b/test/server.test.mjs
+new file mode 100644
+index 0000000..8fdfccb
+--- /dev/null
++++ b/test/server.test.mjs
+@@ -0,0 +1,636 @@
++import { test, before, after } from 'node:test';
++import assert from 'node:assert/strict';
++import http from 'node:http';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { createServer } from '../server.mjs';
++
++const tmpDirs = [];
++function makeDataDir() {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shorty-test-'));
++  tmpDirs.push(dir);
++  return dir;
++}
++
++function start(server) {
++  return new Promise((resolve) => {
++    server.listen(0, '127.0.0.1', () => {
++      const { port } = server.address();
++      resolve({ server, base: `http://127.0.0.1:${port}` });
++    });
++  });
++}
++
++function stop(server) {
++  return new Promise((resolve) => server.close(() => resolve()));
++}
++
++async function startApp(opts = {}) {
++  const dataDir = opts.dataDir || makeDataDir();
++  // A fixed clock starting at startNow; tests that exercise time move state.now.
++  const state = { now: opts.startNow ? Date.parse(opts.startNow) : Date.parse('2026-03-01T12:00:00Z') };
++  const server = createServer({
++    dataDir,
++    now: () => new Date(state.now),
++    baseUrl: opts.baseUrl,
++  });
++  const { base } = await start(server);
++  return {
++    server,
++    base,
++    dataDir,
++    state,
++    async close() {
++      await stop(server);
++    },
++  };
++}
++
++function rawRequest(port, { method = 'GET', path: p = '/', headers = {}, body } = {}) {
++  return new Promise((resolve, reject) => {
++    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => {
++      const chunks = [];
++      res.on('data', (c) => chunks.push(c));
++      res.on('end', () => {
++        const text = Buffer.concat(chunks).toString('utf8');
++        let json;
++        try {
++          json = JSON.parse(text);
++        } catch {
++          json = undefined;
++        }
++        resolve({ status: res.statusCode, headers: res.headers, text, json });
++      });
++    });
++    req.on('error', reject);
++    if (body !== undefined) req.end(body);
++    else req.end();
++  });
++}
++
++function api(app, { method = 'GET', path: p, headers = {}, json, body } = {}) {
++  const h = { ...headers };
++  let payload = body;
++  if (json !== undefined) {
++    h['Content-Type'] = h['Content-Type'] || 'application/json';
++    payload = JSON.stringify(json);
++  }
++  return rawRequest(new URL(app.base).port, { method, path: p, headers: h, body: payload });
++}
++
++async function createApi(app, body) {
++  const res = await api(app, { method: 'POST', path: '/api/links', json: body });
++  assert.equal(res.status, 201, res.text);
++  return res.json;
++}
++
++before(() => {
++  process.env.NODE_ENV = 'test';
++});
++
++after(() => {
++  for (const dir of tmpDirs) fs.rmSync(dir, { recursive: true, force: true });
++});
++
++// ---------------------------------------------------------------------------
++// Links and API
++
++test('create a link via the API returns the documented shape', async () => {
++  const app = await startApp({ baseUrl: 'https://sho.rt/' });
++  try {
++    const res = await api(app, {
++      method: 'POST',
++      path: '/api/links',
++      json: { url: '  https://example.com/some/long/path ', ignored: 1 },
++    });
++    assert.equal(res.status, 201);
++    assert.match(res.headers['content-type'], /^application\/json/);
++    const link = res.json;
++    assert.match(link.code, /^[A-Za-z0-9]{7}$/);
++    assert.equal(link.url, 'https://example.com/some/long/path');
++    assert.equal(link.short_url, `https://sho.rt/${link.code}`);
++    assert.equal(link.created_at, '2026-03-01T12:00:00.000Z');
++    assert.equal(link.expires_at, null);
++    assert.equal(link.clicks, 0);
++    assert.equal(typeof link.delete_token, 'string');
++    assert.ok(link.delete_token.length >= 20);
++
++    const got = await api(app, { path: `/api/links/${link.code}` });
++    assert.equal(got.status, 200);
++    assert.equal(got.json.code, link.code);
++    assert.equal(got.json.clicks, 0);
++    assert.equal(got.json.delete_token, undefined);
++
++    const lookupText = await rawRequest(new URL(app.base).port, { path: `/api/links/${link.code}` });
++    assert.ok(!lookupText.text.includes(link.delete_token));
++  } finally {
++    await app.close();
++  }
++});
++
++test('short_url defaults to http:// plus Host header', async () => {
++  const app = await startApp();
++  try {
++    const res = await api(app, {
++      method: 'POST',
++      path: '/api/links',
++      headers: { Host: 'shorty.local:1234' },
++      json: { url: 'https://example.com' },
++    });
++    assert.equal(res.json.short_url, `http://shorty.local:1234/${res.json.code}`);
++  } finally {
++    await app.close();
++  }
++});
++
++test('codes are unique and aliases work case-sensitively', async () => {
++  const app = await startApp();
++  try {
++    const codes = new Set();
++    // Bypass the rate limit by using distinct clients.
++    for (let i = 0; i < 30; i++) {
++      const res = await api(app, {
++        method: 'POST',
++        path: '/api/links',
++        headers: { 'X-Forwarded-For': `10.0.0.${i}` },
++        json: { url: 'https://example.com' },
++      });
++      assert.equal(res.status, 201);
++      codes.add(res.json.code);
++    }
++    assert.equal(codes.size, 30);
++
++    const a = await createApi(app, { url: 'https://example.com/a', alias: 'Docs' });
++    assert.equal(a.code, 'Docs');
++    const b = await createApi(app, { url: 'https://example.com/b', alias: 'docs' });
++    assert.equal(b.code, 'docs');
++    const dup = await api(app, { method: 'POST', path: '/api/links', json: { url: 'https://example.com', alias: 'Docs' } });
++    assert.equal(dup.status, 409);
++    assert.equal(typeof dup.json.error, 'string');
++  } finally {
++    await app.close();
++  }
++});
++
++test('alias validation', async () => {
++  const app = await startApp();
++  try {
++    const ok = async (alias) => {
++      const res = await api(app, {
++        method: 'POST',
++        path: '/api/links',
++        headers: { 'X-Forwarded-For': `10.1.0.${Math.floor(Math.random() * 250)}` },
++        json: { url: 'https://example.com', alias },
++      });
++      return res;
++    };
++    assert.equal((await ok('ab')).status, 400, 'too short');
++    assert.equal((await ok('a'.repeat(33))).status, 400, 'too long');
++    assert.equal((await ok('has space')).status, 400);
++    assert.equal((await ok('bad!char')).status, 400);
++    assert.equal((await ok('API')).status, 400, 'reserved case-insensitively');
++    assert.equal((await ok('Stats')).status, 400);
++    assert.equal((await ok(42)).status, 400, 'wrong type');
++    assert.equal((await ok('a'.repeat(32))).status, 201);
++    assert.equal((await ok('apis')).status, 201, 'apis is not reserved');
++    assert.equal((await ok('  trimmed-alias ')).json.code, 'trimmed-alias');
++    const generated = await ok('   ');
++    assert.equal(generated.status, 201);
++    assert.match(generated.json.code, /^[A-Za-z0-9]{7}$/);
++    const nullAlias = await ok(null);
++    assert.equal(nullAlias.status, 201);
++  } finally {
++    await app.close();
++  }
++});
++
++test('url validation', async () => {
++  const app = await startApp();
++  try {
++    const post = (json, client = '10.2.0.1') =>
++      api(app, { method: 'POST', path: '/api/links', headers: { 'X-Forwarded-For': client }, json });
++    assert.equal((await post({})).status, 400, 'missing url');
++    assert.equal((await post({ url: 5 })).status, 400, 'url not string');
++    assert.equal((await post({ url: '   ' })).status, 400, 'blank');
++    assert.equal((await post({ url: 'not a url' })).status, 400);
++    assert.equal((await post({ url: 'ftp://example.com/x' })).status, 400);
++    assert.equal((await post({ url: 'javascript:alert(1)' })).status, 400);
++    assert.equal((await post({ url: `https://example.com/${'a'.repeat(2048)}` })).status, 400, 'too long');
++    const exact = `https://example.com/${'a'.repeat(2048 - 'https://example.com/'.length)}`;
++    assert.equal(exact.length, 2048);
++    const okRes = await post({ url: exact });
++    assert.equal(okRes.status, 201);
++    assert.equal(okRes.json.url, exact, 'stored exactly, not normalised');
++
++    const stored = await post({ url: 'HTTPS://Example.COM/A/%7e?b=1#frag' });
++    assert.equal(stored.json.url, 'HTTPS://Example.COM/A/%7e?b=1#frag');
++  } finally {
++    await app.close();
++  }
++});
++
++test('expiry validation and behaviour', async () => {
++  const app = await startApp();
++  try {
++    const post = (expires_at, client = '10.3.0.1') =>
++      api(app, { method: 'POST', path: '/api/links', headers: { 'X-Forwarded-For': client }, json: { url: 'https://example.com', expires_at } });
++
++    assert.equal((await post('2026-03-08T00:00:00Z')).json.expires_at, '2026-03-08T00:00:00.000Z');
++    assert.equal((await post('2026-03-08T02:00:00+02:00')).json.expires_at, '2026-03-08T00:00:00.000Z');
++    assert.equal((await post('2026-03-08t00:00:00.123z')).json.expires_at, '2026-03-08T00:00:00.123Z');
++    assert.equal((await post(null)).json.expires_at, null);
++    assert.equal((await post(undefined)).json.expires_at, null);
++
++    assert.equal((await post('2026-03-08')).status, 400, 'no time');
++    assert.equal((await post('2026-03-08T00:00:00')).status, 400, 'no zone');
++    assert.equal((await post('2026-02-30T00:00:00Z')).status, 400, 'february 30');
++    assert.equal((await post('2026-06-31T00:00:00Z')).status, 400, 'june 31');
++    assert.equal((await post('2026-03-01T12:00:00Z')).status, 400, 'not later than now');
++    assert.equal((await post('2026-02-01T12:00:00Z')).status, 400, 'past');
++    assert.equal((await post('2027-03-01T12:00:01Z')).status, 400, 'more than 365 days');
++    assert.equal((await post('2027-03-01T12:00:00Z')).status, 201, 'exactly 365 days');
++    assert.equal((await post(12345)).status, 400, 'wrong type');
++
++    const link = (await post('2026-03-02T12:00:00Z')).json;
++    const port = new URL(app.base).port;
++    assert.equal((await rawRequest(port, { path: `/${link.code}` })).status, 302);
++    app.state.now = Date.parse('2026-03-02T11:59:59Z');
++    assert.equal((await rawRequest(port, { path: `/${link.code}` })).status, 302);
++    app.state.now = Date.parse('2026-03-02T12:00:00Z');
++    const expired = await rawRequest(port, { path: `/${link.code}` });
++    assert.equal(expired.status, 410);
++    assert.match(expired.text, /expired/i);
++    assert.equal((await api(app, { path: `/api/links/${link.code}` })).status, 200, 'expired links looked up');
++    const stats = await rawRequest(port, { path: `/${link.code}/stats` });
++    assert.equal(stats.status, 200);
++    assert.match(stats.text, /id="clicks">2</);
++  } finally {
++    await app.close();
++  }
++});
++
++test('API error cases for bodies and content types', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const post = (opts) => rawRequest(port, { method: 'POST', path: '/api/links', ...opts });
++
++    assert.equal((await post({ body: '{"url":"https://example.com"}' })).status, 415, 'no content type');
++    assert.equal((await post({ headers: { 'Content-Type': 'text/plain' }, body: '{}' })).status, 415);
++    assert.equal(
++      (await post({ headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ url: 'https://example.com' }) })).status,
++      201,
++    );
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json' }, body: 'not json' })).status, 400);
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json' }, body: '' })).status, 400);
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json' }, body: '[1]' })).status, 400);
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json' }, body: 'null' })).status, 400);
++    const big = JSON.stringify({ url: 'https://example.com', pad: 'x'.repeat(9000) });
++    const tooBig = await post({ headers: { 'Content-Type': 'application/json' }, body: big });
++    assert.equal(tooBig.status, 413);
++    assert.equal(tooBig.json.error.length > 0, true);
++
++    const exactly = JSON.stringify({ url: 'https://example.com', pad: '' });
++    const pad = 8192 - Buffer.byteLength(exactly);
++    const fit = JSON.stringify({ url: 'https://example.com', pad: 'x'.repeat(pad) });
++    assert.equal(Buffer.byteLength(fit), 8192);
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.9.9.1' }, body: fit })).status, 201);
++    const over = JSON.stringify({ url: 'https://example.com', pad: 'x'.repeat(pad + 1) });
++    assert.equal((await post({ headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.9.9.2' }, body: over })).status, 413);
++
++    const unknown = await api(app, { path: '/api/nope' });
++    assert.equal(unknown.status, 404);
++    assert.match(unknown.headers['content-type'], /^application\/json/);
++    assert.equal(typeof unknown.json.error, 'string');
++    const missing = await api(app, { path: '/api/links/doesnotexist' });
++    assert.equal(missing.status, 404);
++  } finally {
++    await app.close();
++  }
++});
++
++test('405 responses carry Allow headers', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const put = await rawRequest(port, { method: 'PUT', path: '/api/links' });
++    assert.equal(put.status, 405);
++    assert.match(put.headers.allow, /POST/);
++    assert.match(put.headers['content-type'], /^application\/json/);
++
++    const link = await createApi(app, { url: 'https://example.com' });
++    const postCode = await rawRequest(port, { method: 'POST', path: `/${link.code}` });
++    assert.equal(postCode.status, 405);
++    assert.match(postCode.headers.allow, /GET/);
++    const postStats = await rawRequest(port, { method: 'POST', path: `/${link.code}/stats` });
++    assert.equal(postStats.status, 405);
++    assert.match(postStats.headers.allow, /GET/);
++    const del = await rawRequest(port, { method: 'DELETE', path: '/' });
++    assert.equal(del.status, 405);
++    assert.match(del.headers.allow, /GET/);
++    const putShorten = await rawRequest(port, { method: 'PUT', path: '/shorten' });
++    assert.equal(putShorten.status, 405);
++    assert.match(putShorten.headers.allow, /POST/);
++  } finally {
++    await app.close();
++  }
++});
++
++test('unknown paths: 404 JSON under /api, HTML elsewhere', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const apiRes = await rawRequest(port, { path: '/api/whatever/x' });
++    assert.equal(apiRes.status, 404);
++    assert.match(apiRes.headers['content-type'], /^application\/json/);
++    const html = await rawRequest(port, { path: '/nope/nope/nope' });
++    assert.equal(html.status, 404);
++    assert.match(html.headers['content-type'], /^text\/html; charset=utf-8/);
++  } finally {
++    await app.close();
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Redirects, clicks, stats
++
++test('redirects count clicks, encode Location, and only 302s count', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const link = await createApi(app, { url: 'https://example.com/über?q=a b&x=1' });
++    const res = await rawRequest(port, { path: `/${link.code}` });
++    assert.equal(res.status, 302);
++    assert.equal(res.headers.location, 'https://example.com/%C3%BCber?q=a%20b&x=1');
++    assert.equal(res.headers['cache-control'], 'no-store');
++    assert.equal(new URL(res.headers.location).href, new URL(link.url).href);
++
++    const head = await rawRequest(port, { method: 'HEAD', path: `/${link.code}` });
++    assert.equal(head.status, 405, 'only GET redirects');
++    const stats = await rawRequest(port, { path: `/${link.code}/stats` });
++    assert.equal(stats.status, 200);
++    assert.match(stats.headers['content-type'], /^text\/html; charset=utf-8/);
++    assert.match(stats.text, /<span id="clicks">1<\/span>/);
++    assert.ok(stats.text.includes('2026-03-01T12:00:00.000Z'));
++    assert.match(stats.text, /never/);
++    assert.ok(stats.text.includes(link.code));
++    assert.ok(stats.text.includes(`href="${link.url.replace(/&/g, '&amp;')}"`));
++    assert.ok(!stats.text.includes(link.delete_token));
++
++    const missing = await rawRequest(port, { path: '/missing/stats' });
++    assert.equal(missing.status, 404);
++    const missingRedirect = await rawRequest(port, { path: '/missing' });
++    assert.equal(missingRedirect.status, 404);
++  } finally {
++    await app.close();
++  }
++});
++
++test('concurrent clicks are all counted', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const link = await createApi(app, { url: 'https://example.com' });
++    const results = await Promise.all(
++      Array.from({ length: 50 }, () => rawRequest(port, { path: `/${link.code}` })),
++    );
++    assert.ok(results.every((r) => r.status === 302));
++    const got = await api(app, { path: `/api/links/${link.code}` });
++    assert.equal(got.json.clicks, 50);
++  } finally {
++    await app.close();
++  }
++});
++
++test('pages escape user input', async () => {
++  const app = await startApp({ baseUrl: 'https://sho.rt' });
++  try {
++    const port = new URL(app.base).port;
++    const nasty = 'https://example.com/?a=<script>"x"&\'y\'';
++    const link = await createApi(app, { url: nasty, alias: 'nasty' });
++    const stats = await rawRequest(port, { path: '/nasty/stats' });
++    assert.ok(!stats.text.includes('<script>'));
++    assert.ok(stats.text.includes('&lt;script&gt;'));
++    assert.ok(stats.text.includes('&#39;y&#39;'));
++
++    const bad = await rawRequest(port, {
++      method: 'POST',
++      path: '/shorten',
++      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
++      body: `url=${encodeURIComponent('<b>"x"</b>')}&alias=${encodeURIComponent('a<b>')}`,
++    });
++    assert.equal(bad.status, 400);
++    assert.ok(bad.text.includes('&lt;b&gt;&quot;x&quot;&lt;/b&gt;'));
++    assert.ok(bad.text.includes('value="a&lt;b&gt;"'));
++    assert.ok(bad.text.includes('<form method="post" action="/shorten">'));
++    assert.equal(link.code, 'nasty');
++  } finally {
++    await app.close();
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Form
++
++test('form flow: home page, successful shorten, errors', async () => {
++  const app = await startApp({ baseUrl: 'https://sho.rt' });
++  try {
++    const port = new URL(app.base).port;
++    const home = await rawRequest(port, { path: '/' });
++    assert.equal(home.status, 200);
++    assert.match(home.headers['content-type'], /^text\/html; charset=utf-8/);
++    assert.ok(home.text.includes('<form method="post" action="/shorten">'));
++    assert.ok(home.text.includes('name="url"'));
++    assert.ok(home.text.includes('name="alias"'));
++
++    const okRes = await rawRequest(port, {
++      method: 'POST',
++      path: '/shorten',
++      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
++      body: `url=${encodeURIComponent(' https://example.com/x ')}&alias=web1`,
++    });
++    assert.equal(okRes.status, 201);
++    assert.match(okRes.headers['content-type'], /^text\/html/);
++    const created = await api(app, { path: '/api/links/web1' });
++    assert.equal(created.json.url, 'https://example.com/x');
++    assert.ok(okRes.text.includes('https://sho.rt/web1'));
++    assert.equal(created.json.delete_token, undefined, 'token is shown only once');
++    const tokenMatch = /id="delete-token">([^<]+)</.exec(okRes.text);
++    assert.ok(tokenMatch, 'token shown on the created page');
++    assert.ok(tokenMatch[1].length >= 20);
++
++    const taken = await rawRequest(port, {
++      method: 'POST',
++      path: '/shorten',
++      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
++      body: 'url=https%3A%2F%2Fexample.org&alias=web1',
++    });
++    assert.equal(taken.status, 409);
++    assert.ok(taken.text.includes('value="https://example.org"'));
++    assert.ok(taken.text.includes('value="web1"'));
++
++    const wrongType = await rawRequest(port, {
++      method: 'POST',
++      path: '/shorten',
++      headers: { 'Content-Type': 'application/json' },
++      body: '{"url":"https://example.com"}',
++    });
++    assert.equal(wrongType.status, 415);
++
++    const big = await rawRequest(port, {
++      method: 'POST',
++      path: '/shorten',
++      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
++      body: `url=https%3A%2F%2Fexample.com&alias=${'a'.repeat(8192)}`,
++    });
++    assert.equal(big.status, 413);
++  } finally {
++    await app.close();
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Delete
++
++test('delete requires the right token and frees the code permanently', async () => {
++  const app = await startApp({ baseUrl: 'https://sho.rt/' });
++  try {
++    const port = new URL(app.base).port;
++    const link = await createApi(app, { url: 'https://example.com', alias: 'gone' });
++
++    assert.equal((await api(app, { method: 'DELETE', path: '/api/links/gone' })).status, 401);
++    assert.equal(
++      (await api(app, { method: 'DELETE', path: '/api/links/gone', headers: { Authorization: `Basic ${link.delete_token}` } })).status,
++      401,
++    );
++    assert.equal(
++      (await api(app, { method: 'DELETE', path: '/api/links/gone', headers: { Authorization: 'Bearer wrongwrongwrongwrongwrong' } })).status,
++      403,
++    );
++    assert.equal((await api(app, { method: 'DELETE', path: '/api/links/nosuchlink', headers: { Authorization: `Bearer ${link.delete_token}` } })).status, 404);
++
++    const del = await rawRequest(port, {
++      method: 'DELETE',
++      path: '/api/links/gone',
++      headers: { Authorization: `Bearer ${link.delete_token}` },
++    });
++    assert.equal(del.status, 204);
++    assert.equal(del.text, '');
++
++    assert.equal((await rawRequest(port, { path: '/gone' })).status, 404);
++    assert.equal((await rawRequest(port, { path: '/gone/stats' })).status, 404);
++    assert.equal((await api(app, { path: '/api/links/gone' })).status, 404);
++
++    const reuse = await api(app, { method: 'POST', path: '/api/links', json: { url: 'https://example.com', alias: 'gone' } });
++    assert.equal(reuse.status, 409, 'used codes never come back');
++  } finally {
++    await app.close();
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Rate limit
++
++test('rate limit: 10 per 60 seconds per client, Retry-After, ignored failures', async () => {
++  const app = await startApp();
++  try {
++    const port = new URL(app.base).port;
++    const post = (headers = {}, body = JSON.stringify({ url: 'https://example.com' })) =>
++      rawRequest(port, { method: 'POST', path: '/api/links', headers: { 'Content-Type': 'application/json', ...headers }, body });
++
++    // Failures do not count.
++    for (let i = 0; i < 15; i++) await post({}, 'garbage');
++
++    for (let i = 0; i < 10; i++) {
++      assert.equal((await post({ 'X-Forwarded-For': '10.5.5.5' })).status, 201);
++    }
++    const limited = await post({ 'X-Forwarded-For': '10.5.5.5' });
++    assert.equal(limited.status, 429);
++    // The ten creations all share the (fixed) current time, so nothing has
++    // left the 60-second window yet.
++    assert.equal(limited.headers['retry-after'], '60');
++
++    // The form shares the per-client limit.
++    const formRes = await fetch(`${app.base}/shorten`, {
++      method: 'POST',
++      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': '10.5.5.5' },
++      body: 'url=https%3A%2F%2Fexample.com',
++    });
++    assert.equal(formRes.status, 429);
++    assert.equal(formRes.headers.get('retry-after'), '60');
++    assert.match(formRes.headers.get('content-type'), /^text\/html/);
++    assert.match(await formRes.text(), /too many/);
++
++    // Another client is unaffected.
++    assert.equal((await post({ 'X-Forwarded-For': '10.5.5.6' })).status, 201);
++
++    // 20 seconds pass: 40 seconds remain until the oldest creation expires.
++    app.state.now += 20_000;
++    const limitedLater = await post({ 'X-Forwarded-For': '10.5.5.5' });
++    assert.equal(limitedLater.status, 429);
++    assert.equal(limitedLater.headers['retry-after'], '40');
++
++    // A second before they leave the window, one second is left.
++    app.state.now += 39_999;
++    const nearly = await post({ 'X-Forwarded-For': '10.5.5.5' });
++    assert.equal(nearly.status, 429);
++    assert.equal(nearly.headers['retry-after'], '1');
++
++    // Exactly 60 seconds after they were made, they no longer count.
++    app.state.now += 1;
++    assert.equal((await post({ 'X-Forwarded-For': '10.5.5.5' })).status, 201);
++  } finally {
++    await app.close();
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Persistence
++
++test('state survives a restart: links, clicks, tokens, used codes', async () => {
++  const dataDir = makeDataDir();
++  let app = await startApp({ dataDir });
++  const port = new URL(app.base).port;
++  const link = await createApi(app, { url: 'https://example.com', alias: 'kept' });
++  const doomed = await createApi(app, { url: 'https://example.com/2', alias: 'removed' });
++  for (let i = 0; i < 3; i++) await rawRequest(port, { path: '/kept' });
++  assert.equal(
++    (await api(app, { method: 'DELETE', path: '/api/links/removed', headers: { Authorization: `Bearer ${doomed.delete_token}` } })).status,
++    204,
++  );
++  await app.close();
++
++  app = await startApp({ dataDir, startNow: '2026-03-01T13:00:00Z' });
++  try {
++    const port2 = new URL(app.base).port;
++    const got = await api(app, { path: '/api/links/kept' });
++    assert.equal(got.status, 200);
++    assert.equal(got.json.clicks, 3);
++    assert.equal(got.json.created_at, link.created_at);
++    assert.equal((await rawRequest(port2, { path: '/removed' })).status, 404);
++    assert.equal((await api(app, { path: '/api/links/removed' })).status, 404);
++
++    // The old token still deletes after the restart.
++    assert.equal(
++      (await api(app, { method: 'DELETE', path: '/api/links/kept', headers: { Authorization: `Bearer ${link.delete_token}` } })).status,
++      204,
++    );
++    // The used code stays reserved.
++    assert.equal((await api(app, { method: 'POST', path: '/api/links', json: { url: 'https://example.com', alias: 'removed' } })).status, 409);
++  } finally {
++    await app.close();
++  }
++});
++
++test('createServer creates the data directory including parents', () => {
++  const base = makeDataDir();
++  const nested = path.join(base, 'a', 'b', 'c');
++  const server = createServer({ dataDir: nested });
++  assert.ok(fs.statSync(nested).isDirectory());
++  server.close();
++});
++
++test('createServer requires dataDir', () => {
++  assert.throws(() => createServer(), TypeError);
++});
+\ No newline at end of file

@@ -1,0 +1,15 @@
+I added `--once` to `k6 run`, `k6 cloud run`, `k6 archive` and the cloud upload command. My new tests pass, but the package run still has one failure, `TestStdLogOutputIsSet`. It also fails on the untouched baseline (I stashed my changes and re-ran it), so my change didn't cause it. I haven't run the flag end-to-end against a real script or the other packages' tests, and I didn't test `k6 cloud run --local-execution`.
+
+- **Flag:** it's registered in `optionFlagSet()` in `internal/cmd/options.go`, which all four commands share.
+- **Transform:** `applyOnce` in the new `internal/cmd/once.go` runs after config consolidation (in `test_load.go`), as the issue asks.
+  - With no scenarios, it creates a `default` scenario running `shared-iterations` with 1 VU and 1 iteration.
+  - With one scenario, it replaces the executor with `shared-iterations` at 1/1 and keeps `exec`, `env`, `tags` and scenario options. All other executor fields are dropped.
+  - It also clears `vus`, `iterations`, `duration` and `stages` coming from the script, env or config file.
+- **Errors:**
+  - More than one scenario gives "--once can run a single scenario only".
+  - `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` gives "--once cannot be combined with --<flag>".
+- **Tests:** `internal/cmd/once_test.go` covers the no-scenario, single-scenario, multiple-scenario and conflicting-flag cases.
+
+The flag is only checked in the CLI consolidation step. Conflicts between `--once` and shortcuts set in the script or an env var aren't reported as errors. Those shortcuts are silently discarded.
+
+I haven't committed anything.

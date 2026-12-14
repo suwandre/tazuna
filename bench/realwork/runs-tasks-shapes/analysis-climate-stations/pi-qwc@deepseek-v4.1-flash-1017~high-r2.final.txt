@@ -1,0 +1,9 @@
+Done — wrote `answers.json` in the requested format.
+
+Key results:
+- Longest heatwave: **ST04**, starting **2025-08-14**, **15 days**
+- Coldest night: **ST03**, **2025-01-20**, **-21.83 °C**
+- Wettest day: **ST04**, **2025-10-06**, **83.5 mm**
+- Duplicate rows dropped across all files: **235**
+
+The ST03 Fahrenheit-to-Celsius conversion, JSONL tenths-of-mm precipitation, local-time year boundaries, missing values, and first-occurrence duplicate rule were all applied.

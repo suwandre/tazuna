@@ -1,0 +1,19 @@
+I built the generator as a standard-library-only package in `sitegen/`, and `python3 -m sitegen build example OUT` produces the expected site, feed and static copy.
+
+**Layout**
+- `sitegen/cli.py` – the `build SRC OUT` command; exit 0 on success, 1 on a reported error (2 on bad usage).
+- `sitegen/posts.py` – line splitting (`\n`/`\r\n`), front matter, field validation, slugs and tags.
+- `sitegen/markdown.py` – block parsing (code fences, headings, lists, paragraphs), inline markup (`code`, links, `**`/`*` emphasis), and the plain-text summary.
+- `sitegen/templates.py` – one-pass `{{ key }}` substitution with HTML escaping and unknown-key errors.
+- `sitegen/build.py` – site.json, post collection, ordering, duplicate-slug checks, page/feed rendering and writing OUT.
+
+**Behaviour verified against the spec**
+- Posts are checked independently, so every invalid post gets its own `error: content/x.md: …` line, sorted by file name. Problems in different posts are not chained: a post with a bad date can still report a slug clash, and a valid draft still claims its slug.
+- When posts share a slug, the later-named file gets `content/b.md: slug "hello" is already used by content/a.md`.
+- On any error nothing is written: a non-existent OUT is not created, and an existing OUT (including a stray regular file at that path) is left exactly as it was. Everything is rendered before OUT is touched; on success OUT is wiped and rebuilt, so stale files disappear.
+- Lists are newest-first with same-date ties by slug A→Z; tag pages only cover tags on published posts; the feed takes the 10 newest and uses `1970-01-01T00:00:00Z` when empty.
+- Summary is the first paragraph's text with markup dropped (never a heading, list or code block).
+- A post whose text contains `{{ title }}` keeps it; the literal HTML tag-style text is escaped.
+- Missing `base_url` in site.json is reported rather than crashing.
+
+One judgement call worth flagging: the spec's emphasis rule ("a pair opens at the first place it can, and closes at the nearest place it can") is implemented literally, so after a match scanning resumes just past the closing marker. That means `**a** and *b*` renders the `**` pair but leaves `*b*` unpaired, and `**a** **b**` pairs both. If your other tools expect the common Markdown result for mixed `*`/`**` in one run of text, that's the spot to adjust.

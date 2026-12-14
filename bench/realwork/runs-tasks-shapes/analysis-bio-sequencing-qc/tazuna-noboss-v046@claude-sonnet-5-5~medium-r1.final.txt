@@ -1,0 +1,18 @@
+I've written the run 42 QC answers to `answers.json` in the README's format. S03 is the only sample that fails the acceptance threshold, with 70.44% of its reads passing.
+
+I ran the protocol with a script (`/tmp/qc/qc.py`, outside the repo). It reads every lane file for each barcode, including the gzipped ones, and its record-format checks raised no errors.
+
+I applied the run notes' corrections:
+- **Barcodes swapped:** S03 uses TTAGGCAT and S04 uses TGACCAGT, the reverse of the sample sheet.
+- **S05:** its reads come from both lanes, L001 and L002.
+- **S08:** it is left out of every answer.
+
+Headline figures:
+- **Run pass rate:** 87.88% of reads pass across the seven samples.
+- **Discarded reads:** 1,862 were too short, 298 had too many Ns, and 634 had low quality.
+- **Adapter trimming:** 3,899 reads were shortened by adapter trimming.
+- **Top 6-mers:** GTCCAT for control and CTTGAC for treated.
+
+All other samples are above 85% passing and have more than 2,000 reads passing. S07, the adapter-dimer library, passes at 86.8%.
+
+I haven't checked these figures against any independent calculation.

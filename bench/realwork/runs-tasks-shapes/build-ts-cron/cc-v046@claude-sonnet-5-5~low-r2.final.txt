@@ -1,0 +1,13 @@
+I've implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, plus the `Schedule` type, which also carries `dayOfMonthStar` and `dayOfWeekStar` flags.
+
+I checked it with an ad-hoc script that isn't in the repo, and I added no test files. The script confirmed:
+- The `0 9 13 * 5` (either-day) and `0 0 */2 * 1` (both-day) rules give the right dates.
+- `5-7` in day of week gives `[0, 5, 6]`, and `5/20` in minutes gives `[5, 25, 45]`.
+- 200 runs of `0 0 29 2 *` take about 1 ms.
+- Strictly-after-`from` handling and macros work.
+- Invalid expressions are rejected: `@reboot`, `1,,2`, `1-`, `*/0`, `1-5/2/3`, `JANUARY`, `MON` in the month field, `5-3`, `1.5`, an empty expression, and `0 0 30 2 *`.
+
+**Judgment calls the spec doesn't settle:**
+- **`7/n` in day of week:** it is read as Sunday only. The spec's `a/n` = `a-L/n` rule would put the start after the end here.
+- **`matches` with an invalid `Date`:** it throws a `RangeError`, the same as `nextRuns`.
+- **`nextRuns` near the end of the `Date` range:** it throws a `RangeError` if it can't produce `count` representable runs.

@@ -1,0 +1,24 @@
+I've written the 2025 summary to `answers.json` in the repo root, in the key order the memo gives.
+
+The main points from the data:
+
+- **ST03 temperatures:** rows before 2025-04-15T09:00Z are Fahrenheit, per the changelog. I converted them to Celsius before any calculation.
+- **Duplicates:** 235 duplicate rows were dropped across all files. For each timestamp, only the first row in the file was kept.
+- **Missing hours:** each station's count is 8,760 minus its hours with a valid temperature. Hours absent from the file count as missing.
+- **Precipitation:** `prcp` in the `.jsonl` files is in tenths of a millimetre, so I divided it by 10.
+
+Headline figures:
+
+| Question | Answer |
+|---|---|
+| Longest heatwave | ST04, starting 2025-08-14, 15 days |
+| Coldest night | ST03, 2025-01-20, −21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+| Duplicate rows dropped | 235 |
+
+Two choices you may want to check:
+
+- **Ties:** the memo doesn't say how to break ties for the wettest day or the warmest month. I broke them by station id and then by the earlier date or month. No exact ties affected the reported answers as far as I can tell.
+- **Duplicate count:** I counted duplicates across the whole file, including rows outside the 2025 window. The memo's wording ("all files, whole files") suggests this, but it is the one count that could differ from the desk's own reading.
+
+The computation script is at `/tmp/climate_calc/compute.py`, outside the data directory. I did not commit anything.

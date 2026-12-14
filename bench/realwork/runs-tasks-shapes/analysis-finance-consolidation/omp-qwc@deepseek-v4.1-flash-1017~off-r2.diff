@@ -1,0 +1,25 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..733602b
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,19 @@
++{
++  "revenue_usd": 21670254.66,
++  "cogs_usd": 6255434.15,
++  "gross_margin_pct": 71.13,
++  "opex_usd": {
++    "marketing": 2823019.04,
++    "rnd": 4147202.89,
++    "g_and_a": 2811262.3
++  },
++  "operating_income_usd": 5633336.28,
++  "intercompany_revenue_eliminated_usd": 1167266.71,
++  "top_customers": [
++    "C-5283",
++    "C-6732",
++    "C-1478"
++  ],
++  "q4_vs_q3_revenue_growth_pct": 3.56,
++  "reversal_entries_excluded": 840
++}

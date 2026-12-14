@@ -1,0 +1,26 @@
+Implemented the fix.
+
+### Changes
+- Added a `Wrapped` field to `NumberLiteral` so parenthesized numeric duration literals retain their parentheses.
+- Updated duration parsing so `(N)` is preserved in:
+  - offset expressions
+  - range selectors
+  - subquery range/step expressions
+  - nested duration expressions
+- Widened duration-expression AST fields from `*DurationExpr` to `Expr` so single literals can be stored directly.
+- Updated the printer and `/parse_ast` translation to emit the wrapped flag.
+- Regenerated `generated_parser.y.go` from the grammar.
+- Added/updated parser, printer, and API tests covering parenthesized literals.
+
+Examples now round-trip with parentheses intact, e.g.:
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset -(5)` → `foo offset (-5)`
+- `foo offset (5m)` → `foo offset (5m)`
+- `foo[(5s)]` → `foo[(5s)]`
+
+### Tests
+```bash
+go test ./promql/... ./web/api/v1 -count=1
+```
+
+All passed.

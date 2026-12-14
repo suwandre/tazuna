@@ -1,0 +1,14 @@
+Implemented `server.mjs` with the full shortener behaviour from `SPEC.md`.
+
+Highlights:
+- `createServer({ dataDir, now, baseUrl })` returns an unlistened `http.Server`; importing starts nothing.
+- CLI supports `--port`, `--data`, and `--base-url`.
+- Links support generated 7-char crypto codes, custom aliases, RFC 3339 expiry, delete tokens, and click counting.
+- HTML pages with complete escaping (`& < > " '`), form creation, redirects, stats, 404/410/405 handling.
+- JSON API with creation, lookup, and token-authenticated deletion.
+- Exact validation ordering: rate limit → content type → body size → input validity → alias conflict.
+- Per-IP 10-per-60s limiter with correctly rounded `Retry-After`.
+- Atomic, serialised persistence to `dataDir/links.json`, including clicks, tokens, and every code ever used.
+- Concurrent requests and clicks are handled safely; all changes are persisted before responses.
+
+Verified with a 13-case integration suite plus concurrency stress tests (300 simultaneous redirects, concurrent creations, rate-limit races) and an end-to-end CLI run.

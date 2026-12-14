@@ -1,0 +1,23 @@
+Quoted braces are now literal arguments, so the issue's Caddyfile adapts correctly. The change is uncommitted in the working tree.
+
+**Root cause:** The lexer already returned `"{"` as a token marked as quoted. The parser and dispenser then compared only the token text to `{` and `}` and ignored the quoted flag. So `respond "{"` was treated as opening a block. The issue's input failed with `wrong argument count or unexpected line ending after 'respond'`, and `respond "}"` failed with `Unexpected '}' because no matching opening brace`.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `isOpenBrace()` and `isCloseBrace()` on `Token`. Both match only unquoted `{` or `}`. Backtick and heredoc tokens count as quoted.
+- `caddyconfig/caddyfile/dispenser.go` and `parse.go`: every brace check now uses those helpers. That covers the dispenser's `NextArg`, `NextBlock`, and `ArgErr`, the directive and block parsers, and the `{block}` import substitution. I also removed the `wasQuoted` guard in `directive()`, which the helper makes redundant.
+- One judgment call: a quoted site address ending in `{` no longer triggers the "Site addresses cannot end with a curly brace" error, since it's now literal text.
+
+**Tests added:**
+- `TestQuotedBracesAreLiteralArgs` (parser): quoted `{` and `}` are directive arguments, backtick-quoted braces are too, and a quoted `}` doesn't close the block.
+- `TestDispenser_QuotedBracesAreNotBlocks` (dispenser).
+- `TestQuotedBracesInDirectiveArgs` (adapter): the issue's input produces a response body of `{`, and `}` also works.
+
+The new tests fail on the original code and pass with the fix.
+
+**Verification:**
+- `go build ./...` passes.
+- `golangci-lint run` on the changed packages reports 0 issues.
+- `go test -race -short ./...`: everything passes except three `caddytest/integration` Unix-socket tests. They fail with `bind: invalid argument` on the untouched code too, because the macOS temp path is too long for a socket. They're environmental.
+- A `modules/caddytls` race inside the `certmagic` dependency appeared on one run and not on the rerun. It's unrelated to this change.
+
+I didn't commit or open a PR. If you open one, AGENTS.md requires disclosing the AI assistance, and a human needs to be able to explain every line.

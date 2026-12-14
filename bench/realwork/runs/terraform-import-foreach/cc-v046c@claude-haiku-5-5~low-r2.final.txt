@@ -1,0 +1,18 @@
+The bug is fixed. Both import blocks for a `for_each` resource are now honored: the repro config plans `2 to import, 0 to add, 2 to change`, matching 1.15.9. The changes are uncommitted in the working tree.
+
+**Root cause:** `refactoring.FindImportStatements` returned a map keyed by `ConfigResource`, which is the resource without its instance key. When a second import block targeted the same resource (`["b"]` after `["a"]`), the function saw that the resource already had an entry and silently dropped the block. Nothing reported the drop, which is why the plan looked well-formed.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice. Every import block from the same module is kept. An ancestor module's block for the same resource still wins over a child's, as before.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices.
+- `internal/terraform/node_resource_plan.go`: a second, related bug. Each instance was given `n.importTargets[0].Config` as its import config, regardless of which block produced it. That config feeds HCL config generation, so it could be wrong for every instance after the first. Known imports now carry the block that produced them. I didn't add a dedicated test for this part, and the repro's plan output doesn't depend on it.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksForEach`, which uses two static import blocks for different instances of one `for_each` resource and checks that each instance gets its own import ID. It failed before the fix and passes after.
+
+**Verification:**
+- `go test` passes for `./internal/terraform/`, `./internal/refactoring/`, `./internal/configs/...`, and the import tests in `./internal/command/`.
+- I built the binary and ran the report's exact `terraform_data` configuration. The plan matched the expected output.
+- `gofmt` is clean.
+
+I didn't test the `count` case or import blocks in child modules beyond what the existing suite covers. The original report also mentioned #38352 as a possible relation. I didn't check that link.
+
+I didn't commit anything. If you want the change on a branch, I can commit it with the attribution line from the system reminder.

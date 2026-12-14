@@ -1,0 +1,32 @@
+Done. The booking service is implemented and all tests pass, including under the race detector.
+
+## What was built
+
+**`booking/model.go`** — types (`Room`, `Booking`, `Interval`) and pure validation logic:
+- Room name trimmed, ≤60 runes, capacity 1–500.
+- Booking rules in spec order: empty title, RFC 3339 parsing, UTC quarter-hour check (`minute%15==0`, zero seconds), `end > start`, ≤8h, `guests ≥ 1`.
+- `parseDate` for strict `YYYY-MM-DD`, and a half-open `overlaps` helper.
+
+**`booking/store.go`** — thread-safe persistence:
+- Everything lives behind one `sync.Mutex`, so validation + overlap check + write are atomic — concurrent requests cannot double-book an interval.
+- Persists to `dataDir/store.json` via temp-file + rename (atomic), creating the folder if missing.
+- Id counters stored explicitly and recovered from max existing ids on load, so ids are never reused after a delete.
+- Checks are ordered exactly as specified (404 room → 400 body → 422 capacity → 409 overlap).
+- Availability = 08:00–18:00 UTC window minus merged, time-ordered bookings.
+
+**`booking/handler.go`** — HTTP layer:
+- Routes by exact path segments: unknown paths → 404, known path + wrong method → 405, both JSON.
+- Every response (success and error) sets `Content-Type: application/json`; errors are `{"error": "..."}`; `204` has an empty body.
+- Empty lists serialize as `[]` (not `null`).
+- Distinguishes a missing `?date` from an explicit `?date=` (both invalid where a date is required/supplied).
+
+**`cmd/rooms/main.go`** — serves on `:8080` with `./data`.
+
+**`booking/booking_test.go`** — covers room/booking validation and ordering, UTC normalization, half-open boundaries, date filtering (incl. cross-midnight), availability merging, delete + id non-reuse, persistence across `NewHandler` instances, routing errors, malformed bodies, and a 50-goroutine concurrent-booking test asserting exactly one winner.
+
+Spec ambiguities I resolved conservatively:
+- An explicit empty `?date=` is treated as an invalid date (400).
+- `guests`/`capacity` sent as non-integers is a JSON decode failure → 400.
+- Request bodies must contain exactly one JSON value (trailing data rejected).
+
+Run with `go test ./...`; `go run ./cmd/rooms` starts the server.

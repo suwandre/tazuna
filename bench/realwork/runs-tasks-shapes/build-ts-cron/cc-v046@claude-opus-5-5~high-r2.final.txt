@@ -1,0 +1,21 @@
+I've implemented the library as SPEC.md describes, and all 18 tests pass with `node --test test/`. Nothing is committed yet.
+
+**Files**
+- `src/cron.ts`: the public module. It exports `CronError`, `parse`, `nextRuns`, `matches` and the `Schedule` type.
+- `src/parser.ts`: reads the expressions and turns them into lookup tables. It handles macros, names, ranges, steps, day-of-week 7 meaning Sunday, and rejects expressions that can never fire. The "starts with `*`" flags for day of month and day of week are kept internally, so `parse()` returns only the five fields the spec lists.
+- `src/calendar.ts`: UTC date arithmetic. It doesn't use `Date.UTC`, because that turns years 0–99 into 1900–1999.
+- `test/cron.test.ts`: covers every example in the spec and about 50 invalid expressions. It also compares `nextRuns` and `matches` against a slow minute-by-minute search for 400 random expressions.
+
+**How `nextRuns` works**
+It never steps through time minute by minute. It skips straight past months, days and hours that can't match, so long gaps are fast: 200 runs of `0 0 29 2 *` take a few milliseconds, and 1000 runs of Feb 29 falling on a Sunday (gaps of up to 40 years) take about 12 ms. I also checked the weekday and day-count arithmetic against `Date` across the full range `Date` can represent.
+
+**Behaviour the spec doesn't cover — choices I made**
+- **`matches` with an invalid `Date`** throws a `RangeError`, the same as `nextRuns`, rather than returning `false`.
+- **Bad expression and bad arguments together:** the expression is checked first, so a `CronError` takes priority over a `RangeError`.
+- **Running past the last date `Date` can hold:** if fewer than `count` runs exist before then, `nextRuns` throws a `RangeError`.
+- **A field "starts with `*`"** is read literally, so a day-of-month of `*,5` counts as unrestricted.
+- **`7/n` in day of week** is rejected: it means `7-6/n`, and that range starts after it ends.
+- **Names must be plain ASCII letters.** Otherwise `"ſun"` and `"frı"` would match through `toUpperCase()`.
+- **Only spaces and tabs separate fields.** Leading and trailing whitespace of any kind, including newlines, is ignored.
+
+I also added the test command to `README.md`.

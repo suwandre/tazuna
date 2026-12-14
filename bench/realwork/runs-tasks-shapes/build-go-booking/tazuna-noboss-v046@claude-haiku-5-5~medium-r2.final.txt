@@ -1,0 +1,21 @@
+The booking service is built as described in SPEC.md, in package `booking` with `NewHandler(dataDir string) (http.Handler, error)`, and `go test -race` passes across repeated runs. I did not commit anything.
+
+**Files**
+- `booking/handler.go`: routing, error mapping, and JSON responses. Routing is hand-written rather than `ServeMux`, so unknown paths (404) and wrong methods (405, with an `Allow` header) also return the `{"error": ...}` JSON body.
+- `booking/rules.go`: request validation (room and booking bodies, RFC 3339 and quarter-hour checks, `date` parsing) and the free-time calculation.
+- `booking/store.go`: in-memory state behind a `sync.RWMutex`, saved as `state.json` under `dataDir`. Saves write a temp file, fsync it, then rename it into place. If a save fails, the in-memory change is rolled back and the request gets a 500.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `booking/booking_test.go`: tests that go through the public handler.
+- `.gitignore`: ignores `data/`.
+
+**Interpretation choices the spec left open**
+- Booking titles are stored trimmed, matching how room names are handled.
+- For room and booking lists and for availability, a missing room (404) is checked before the `date` parameter (400).
+- A malformed id in the path such as `/rooms/abc` is treated as not found (404).
+- Request bodies are capped at 1 MiB; an over-large or unreadable body gets 400, since the spec defines no other status for it.
+
+**Verification**
+- Tests cover room validation and uniqueness, the booking check order (404, then 400, then 422, then 409), half-open overlap, UTC normalisation of offsets, list filtering including bookings that cross midnight, availability (empty days, touching bookings, full days), delete with no id reuse, routing and 405 errors, persistence across a new handler on the same folder, rejection of corrupt state, and 50 concurrent requests for one slot producing exactly one 201.
+- Not covered by tests: the save-failure rollback path.
+
+**Limitation:** overlap checks and per-room lookups scan all bookings, which is fine at small scale but would need an index for large data sets.

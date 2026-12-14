@@ -1,0 +1,11 @@
+The generator is built and works on `example/`.
+
+**Package layout** (stdlib only):
+
+- `sitegen/__main__.py`, `sitegen/cli.py` — `python3 -m sitegen build SRC OUT`; collects *all* problems, prints `error: PATH: MESSAGE` lines to stderr, exit 1, and writes nothing (an existing `OUT` is untouched). Templates are rendered fully in memory before `OUT` is cleared, so a template error also leaves nothing behind.
+- `sitegen/site.py` — reads `site.json` (trailing slashes dropped), posts and templates. Front matter per spec (trailing spaces on `---`, split at first colon, blank lines skipped, unknown/duplicate key errors, empty optional = absent), date must be a real calendar date, tags trimmed/lowercased/deduped and validated against `[a-z0-9-]+`, drafts parsed but unpublished, slugs validated and unique (duplicate reported on the later file, naming the earlier one). Errors are reported in file-name order, one line per invalid post.
+- `sitegen/markdown.py` — fenced code, headings, lists, paragraphs; inline code spans, links, then `**strong**` then `*em*` applied within plain pieces only (never across code spans or links), unpaired asterisks left as text; raw HTML escaped. Also produces the plain first-paragraph summary.
+- `sitegen/render.py` — single-pass `{{ key }}` substitution (inserted values are never re-scanned; unknown keys are an error), the post list / tag list HTML, and the Atom feed (10 newest, `1970-01-01T00:00:00Z` when empty, XML-escaped text and attributes).
+- `sitegen/output.py` — clears `OUT`, writes pages, then copies `SRC/static/` byte for byte to `OUT/static/`.
+
+Verified against `example/` (builds cleanly: home, `posts/hello`, `posts/tour`, tag pages incl. lowercase `meta`, feed, `static/style.css`) plus scratch sites covering drafts, CRLF, duplicate/invalid slugs, bad dates/tags/keys, >10 posts, empty site, static subfolders and template errors.

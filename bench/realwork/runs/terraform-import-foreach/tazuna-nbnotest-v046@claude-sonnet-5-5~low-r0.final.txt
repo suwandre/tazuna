@@ -1,0 +1,12 @@
+Both import blocks on a `for_each` resource are now honored. Your `terraform_data.t["a"]` / `["b"]` case should give `2 to import, 0 to add`. I didn't run the CLI repro; the new test below covers the same shape, and `go test ./internal/refactoring ./internal/terraform` passes.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` kept its results in a map keyed by the resource, not the instance. It skipped any later import block for a resource that already had one. That check was meant to let a parent module's import override a child module's. In practice it also dropped a second block in the same module, so only the first-declared block survived. That matches your swap-the-order observation. Single-instance resources were unaffected because they only ever have one block.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of statements.
+- It skips a block only when a different, ancestor module has already claimed the same resource. Several blocks in the same module are all kept.
+- I updated its one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource`, which uses two separate import blocks on one `for_each` resource. It failed before the change and passes now.
+
+I didn't test `count`. It goes through the same lookup, so it should be fixed too.

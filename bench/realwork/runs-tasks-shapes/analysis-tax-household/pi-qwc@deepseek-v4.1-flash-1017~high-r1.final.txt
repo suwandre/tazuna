@@ -1,0 +1,9 @@
+Done — the completed return is in `answers.json`.
+
+Headline figures:
+- Total income: **164,600.43 T**
+- Taxable income: **128,639.61 T**
+- Income tax: **22,751.88 T**
+- Credits: **4,962.13 T**
+- Tax paid: **20,316.55 T**
+- Balance due: **-2,526.80 T** — i.e. a **2,526.80 T refund**

@@ -1,0 +1,23 @@
+Implemented `--once` across `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+
+### Changes
+- Added `--once` CLI flag.
+- Added once-mode derivation that:
+  - Runs with 1 VU / 1 iteration using `shared-iterations`.
+  - Preserves scenario `exec`, `options`, `env`, `tags`, and scenario name.
+  - Discards `vus`, `iterations`, `duration`, `stages`, `startTime`, and executor-specific fields.
+  - Falls back to the `default` scenario when no scenarios exist.
+  - Errors with `--once can run a single scenario only` for multiple scenarios.
+  - Rejects CLI combinations with `--iterations`, `--duration`, `--stages`, or `--vus`.
+- Allows script/config shortcut options to be discarded by `--once`.
+- Materializes once mode into archives so archived tests run without the flag.
+- Added unit and config-consolidation tests.
+
+### Validation
+```bash
+go test ./lib/executor ./internal/cmd \
+  -run 'TestDeriveOnceScenario|TestConfigConsolidation|TestDeriveAndValidateConfig|TestConfig|TestArchive' \
+  -count=1
+```
+
+All targeted tests pass. Also manually verified `k6 run --once`, `k6 archive --once`, archive execution, error cases, and scenario property preservation.

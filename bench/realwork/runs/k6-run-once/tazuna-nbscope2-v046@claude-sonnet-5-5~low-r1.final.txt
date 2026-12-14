@@ -1,0 +1,11 @@
+I added `--once` and it works through a unit-level path, but I haven't run it end to end with a real script. The new tests and the existing config and options tests in `internal/cmd` pass. I did not run the full suite or the CLI against a script.
+
+- **Flag:** `once` is added to `optionFlagSet()` in `internal/cmd/options.go`. That shared flag set is used by `k6 run`, `k6 archive`, `k6 cloud` and `k6 cloud upload`. `k6 cloud run` wasn't traced separately, so the shared flag set is my assumption for how it gets the flag.
+- **Where it applies:** in `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go`, after config consolidation and before the scenarios are derived. `once.go` holds the logic.
+- **No scenarios:** `default()` runs as a `shared-iterations` scenario with 1 VU and 1 iteration.
+- **One scenario:** it becomes `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and `options`, and drops the other executor fields.
+- **Several scenarios:** it fails with `--once can run a single scenario only, found N: a, b`.
+- **Shortcut flags:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`. I also cleared `vus`, `iterations`, `duration` and `stages` that come from the script or environment, so they can't override it.
+- **Tests:** `internal/cmd/once_test.go` covers the no-scenario, single-scenario and multiple-scenario cases and the flag conflict.
+
+Untested: `--execution-segment` is not rejected or cleared, and I did not exercise `setup()`/`teardown()`, `k6 archive` or the cloud commands.

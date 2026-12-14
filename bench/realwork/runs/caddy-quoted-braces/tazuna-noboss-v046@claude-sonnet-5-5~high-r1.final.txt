@@ -1,0 +1,16 @@
+Quoted braces no longer count as block delimiters, so `respond "{"` now parses. I adapted the exact Caddyfile from the issue and it produces a `static_response` with body `{`.
+
+**Cause:** the parser and `Dispenser` compared token text directly (`Val() == "{"` or `"}"`) and ignored whether the token was quoted. A quoted `"{"` was therefore counted as a block opener, and the block never closed.
+
+**Changes** (in `caddyconfig/caddyfile`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted braces.
+- `parse.go` and `dispenser.go`: every brace check now uses those helpers. That covers server block addresses, directive and nesting tracking, snippet detection, `blockTokens`, import block mapping, and `NextArg`, `NextBlock` and `ArgErr`.
+- A quoted `"{}"` also previously skipped the new-line check in `directive()`. It is now treated as an ordinary argument.
+- A site address that ends in a quoted brace no longer gets the "cannot end with a curly brace" error.
+
+**Tests:**
+- `TestQuotedBracesDoNotAffectBlockParsing`: quoted braces with double quotes and backticks, inside nested blocks, and `"{}"`, plus a check that unquoted behaviour is unchanged.
+- `TestQuotedBracesInSnippetAndImport`: quoted braces inside a snippet that is imported into a site block.
+- `TestDispenser_QuotedBracesAreNotBlockDelimiters`: the dispenser's `NextBlock` and `NextArg` with quoted braces.
+
+`go test` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`, and `go vet ./caddyconfig/...` is clean. I did not run the full `./...` suite or the integration tests.

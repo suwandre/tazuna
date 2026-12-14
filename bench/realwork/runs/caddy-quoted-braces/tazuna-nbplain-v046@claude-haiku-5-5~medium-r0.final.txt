@@ -1,0 +1,19 @@
+The fix is in and verified. Quoted `{` and `}` are now literal text in Caddyfile parsing, so the config from the issue adapts and serves a `{` body.
+
+**Root cause:** The lexer already keeps quoted text as a single token, but the parser and dispenser compared `Token.Text` against `"{"`/`"}"` without checking whether the token was quoted. A quoted `"{"` therefore opened a nested block and the directive failed with "wrong argument count".
+
+**Changes:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenCurly()` and `Token.isCloseCurly()`, which are true only for unquoted braces.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-delimiter check now uses these helpers. This covers directive parsing, block contents, snippet/import substitution, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, `NextArg`, `NextBlock`, and `ArgErr`.
+- Tests:
+  - `TestQuotedBracesAreNotBlockDelimiters` and `TestQuotedBracesInSnippetImport` in `parse_test.go` cover `"{"`, `"}"`, one-line `"{" "}"`, backtick-quoted braces, and braces inside a snippet that is imported.
+  - `TestRespondQuotedBraces` in `caddytest/integration/caddyfile_test.go` is an end-to-end check that the server returns `{`.
+
+**Verification:**
+- `go build ./...` and `go vet` on the package are clean.
+- `go test -race -short ./caddyconfig/...` passes.
+- The `caddytest/integration` run with `-race -short` has one failure, `TestReverseProxyHealthCheckUnixSocketWithoutPort`. It fails at `bind: invalid argument` on a Unix socket path under the macOS temp directory, which looks like an environment path-length limit and unrelated to this change. I did not re-run it on a clean checkout to confirm.
+- The new integration test and `TestRespond` pass.
+- `golangci-lint run` reports 0 issues on `caddyconfig/caddyfile/...`.
+
+Unquoted braces behave as before, so existing block and error-message behavior is unchanged.

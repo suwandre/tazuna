@@ -1,0 +1,24 @@
+The booking service is built and matches SPEC.md. The test suite passes, including with Go's race detector, and I also ran the real binary and called it with curl. Nothing is committed yet; the new files are in the working tree for you to review.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir)`, the routing, and JSON input and output. I wrote the routing by hand rather than using Go's built-in router, so that every response, including 404 and 405, has a JSON body with `Content-Type: application/json`. A 405 also lists the allowed methods.
+- `booking/model.go`: the request rules for rooms, bookings and `?date=`.
+- `booking/store.go`: the data kept in memory, plus saving to disk.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data` by default, and shuts down cleanly on Ctrl-C or a stop signal.
+- `booking/booking_test.go`: tests covering every rule, the order of booking checks (404 → 400 → 422 → 409), touching versus overlapping bookings, offsets converted to UTC, bookings over midnight, availability (including a fully booked day giving `"free": []`), 404 and 405 routing, reopening the same folder, and a rejected corrupt file.
+- `.gitignore`, which ignores `data/`.
+
+**How it stays correct**
+- **No double bookings:** every change holds one lock from the checks, through saving to disk, to applying the change. The concurrency test fires 40 overlapping bookings and 10 rooms with the same name at a real server; no overlaps get through and exactly one room is created.
+- **Saving:** every change rewrites `dataDir/state.json` safely (write a temp file, flush it to disk, then swap it in). A crash leaves either the old file or the new one, never a half-written one. A change only counts once it is saved; if saving fails, the client gets a 500 and the change is undone.
+- **Restarting:** a new handler on the same folder carries on with the same rooms, bookings and id counters, so a deleted booking's id is never reused. If the file is corrupt or inconsistent, `NewHandler` returns an error rather than quietly starting empty.
+
+**Choices the spec left open** (each is easy to change):
+- Booking titles are stored exactly as sent; only the empty check uses trimming. Room names are stored trimmed, as the spec says. Trimming titles too would be a one-line change.
+- Ids in paths must be plain numbers: `/rooms/01`, `/rooms/+1` and `/rooms/abc` all give 404.
+- A known path with the wrong method gets 405 even if the id doesn't exist (`PUT /rooms/999`). `HEAD` also gets 405, because only the methods in the spec are allowed.
+- An empty `?date=` gives 400. A request body over 1 MiB gives 413.
+
+**Limits**
+- **Write speed:** each change rewrites the whole state file and waits for the disk to confirm. On this Mac that's about 17 ms per write (200 bookings in 3.4 s). That's fine at this scale, but a very large or very busy install would want an append-only log instead.
+- **One process per folder:** nothing stops two processes from using the same data folder at once, so only one should run at a time.

@@ -1,0 +1,21 @@
+I've written `answers.json` in the format the memo gives. The figures are internally consistent: the opex categories sum to the total, and operating income reconciles to revenue less COGS less opex.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+Data issues I handled:
+- **Duplicate DE01 lines:** the German export repeats 72 entries. I counted each entry ID once, as rule 1 of the memo requires. Without this, revenue and the other totals would be overstated.
+- **Reversals:** 420 entries reverse another entry, and all 420 targets are in the same file. Removing both sides gives the 840 in `reversal_entries_excluded`.
+- **Intercompany:** counterparties DE01, US01 and JP01 were removed from all consolidated figures. The `BANK` counterparty is not a subsidiary, so it stays in.
+- **FX:** each entry is converted at the average rate of its own entry month.
+
+I did not write a test suite, since the repo holds only the memo and data. The calculation scripts are in `/tmp/fc-analysis`, outside the repo. The only change in the repo is the new `answers.json`, which is uncommitted.

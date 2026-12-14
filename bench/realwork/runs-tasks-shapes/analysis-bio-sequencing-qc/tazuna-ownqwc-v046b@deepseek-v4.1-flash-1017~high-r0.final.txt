@@ -1,0 +1,15 @@
+Created `answers.json` with the Run 42 QC results.
+
+Key protocol/notes handling:
+- Mapped barcodes by the run-notes correction: S03 = `TTAGGCAT`, S04 = `TGACCAGT`.
+- Excluded withdrawn S08 entirely from per-sample outputs and all totals.
+- Combined S05 lanes 1 and 2.
+- Applied adapter trimming, trailing-quality trimming, and first-match filters exactly as specified.
+
+Result highlights:
+- 20,256 / 23,050 reads pass overall (`87.88%`).
+- Adapter trimming shortened 3,899 reads.
+- Discards: `too_short` 1,862, `too_many_n` 298, `low_quality` 634.
+- Failing sample: `S03` (70.44% passing).
+
+Verified by recomputing every value with an independent implementation; all figures matched, and the output validates as JSON.

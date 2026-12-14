@@ -1,0 +1,26 @@
+`return` now works anywhere in a template, not just as the last command of a partial. The changed packages and the targeted tests pass. I haven't run `./check.sh`, so staticcheck hasn't run, and I haven't committed.
+
+**What changed**
+
+- **Sentinel error:** `return` is a template function that returns `*texttemplate.ReturnError` carrying the value. It unwinds through `if`, `range` and `with` like any exec error.
+- **Fork patch (small):** `walkTemplate` in `texttemplate/exec.go` gets one `defer recoverReturn()` line. The type and recover helper are in `hugo_template.go`. A `return` inside a template called with `{{ template }}` or `block` ends only that template, and the caller continues.
+- **Partial includes:** `doInclude` always renders into a buffer. If a `ReturnError` comes back, its value is the result. Otherwise the rendered output is the result.
+- **Removed:** the `contextWrapper` rewrite, the `Set` placeholder, the `HasReturn` parse flag, and the "return must be last" transform.
+- **Kept:** a small parse-time rewrite that turns `return a b c` into `return (a b c)`. Without it, `{{ return math.ModBool . 2 }}` breaks, because the function-call form evaluates `math.ModBool` on its own.
+
+**Behavior changes to know about**
+
+- A partial that has a `return` it doesn't reach now yields its rendered output. Before, it yielded `nil`.
+- A bare `{{ return }}` now returns an empty `template.HTML`. Before, it was a no-op call that printed nothing.
+
+**Tests**
+
+- New end-to-end tests in `hugolib/template_test.go`: early return from partials (including `partialCached`), return from a layout, `template`-action scoping, range and nested partials, no-value return.
+- Error cases: an error in the value passed to `return` propagates, both from a partial and from a `template`-invoked define. The test uses `add 1` as the failing call. I first tried `index`, but Hugo's `index` returns nil for out-of-range, so it wasn't an error.
+- Existing return and partial tests in `hugolib`, `tpl/partials`, `tpl/tplimpl` and the fork pass.
+
+**Docs**
+
+- Rewrote `docs/content/en/functions/go-template/return.md`. It drops the "partials only" and "one return, at the end" limits and documents the `template`-scoping rule.
+
+I did not bump `TemplateVersion`, since no persisted format changed.

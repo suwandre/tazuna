@@ -1,0 +1,16 @@
+Quoted `"{"` and `"}"` are now ordinary arguments, so the example from the issue parses and adapts. The `caddyconfig` tests pass with `-race`, `go build ./...` succeeds, and `golangci-lint` reports 0 issues.
+
+**Cause:** The lexer already marked quoted tokens with `wasQuoted`, but the parser and dispenser decided block structure by comparing token text to `{` and `}`. A quoted `"{"` therefore opened a block.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: two helpers, `isOpenBrace()` and `isCloseBrace()`, which return true only for unquoted tokens.
+- `caddyconfig/caddyfile/dispenser.go` and `parse.go`: every block-delimiter check now uses those helpers. This covers argument parsing, block parsing, directive segmentation, import/snippet `{block}` substitution, and import mapping.
+- I also changed the `"{}"` check in `directive()` to skip quoted tokens. This fixes a real edge case: a quoted `"{}"` starting a line was appended to the previous directive instead of starting a new one.
+
+**Tests** (table-driven, added to existing files):
+- `caddyconfig/caddyfile/parse_test.go` `TestParseQuotedBracesAreArguments` checks the segments produced for quoted `{`, `}`, `{}`, and a snippet that contains a quoted `{`.
+- `caddyconfig/httpcaddyfile/directives_test.go` `TestQuotedBracesAsDirectiveArguments` checks that `respond "{"` and `respond "}"` adapt to a response body of `{` and `}`.
+
+I stashed the source changes and confirmed these tests fail on the original code. The `caddytest` Caddyfile/adapt integration tests also pass.
+
+I did not commit anything. The repo's AGENTS.md requires AI-assisted contributions to be disclosed in the PR, so mention that if you open one.

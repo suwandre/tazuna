@@ -1,0 +1,18 @@
+Everything is new files only; SPEC.md/go.mod untouched, `gofmt` clean, `go vet` clean, `go test -race ./...` passes.
+
+## What was built
+
+**`booking/store.go`** — `Room`/`Booking` types, a `state` snapshot (`next_room_id`, `next_booking_id`, rooms, bookings) persisted to a single `data/state.json` via temp-file + fsync + rename, so a crash never leaves a truncated file. `newServer` creates the data dir, loads existing state, normalizes stored times to UTC, and recovers id counters (never below `max(id)+1`) in case the stored ones are stale.
+
+**`booking/handler.go`** — `NewHandler(dataDir)` returns a custom `http.Handler`:
+- Routing: exact path segments; unknown paths → 404 JSON error, known paths with wrong method → 405 with `Allow`.
+- Rooms: trimmed name, non-empty, ≤60 runes, capacity 1–500 (400); duplicate trimmed/case-insensitive name → 409; ids from a dedicated counter.
+- Bookings checked in spec order: room 404 → body 400 (bad JSON, empty/blank title, missing/non-RFC3339 times, not quarter-hour in UTC with zero seconds, end ≤ start, >8h, guests < 1) → guests > capacity 422 → half-open overlap conflict 409. Times are stored as UTC `Z`.
+- Lists sorted by start (id tie-break), optional strict `?date=YYYY-MM-DD` filter using UTC-day overlap (`[start,end)` semantics, midnight-spanning bookings hit both days).
+- Availability: 08:00–18:00 UTC window minus clipped, merged busy intervals, `free` always an array (`[]` when fully booked), date required/validated.
+- `DELETE /bookings/{id}` → 204 empty body, unknown id → 404, ids never reused.
+- All mutations take the write mutex and persist **before** committing in-memory state (rollback on save failure), so two concurrent requests can never double-book; reads use `RLock`.
+
+**`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data` (optional argv override).
+
+**`booking/handler_test.go`** — covers room/booking validation matrices, ordering (422/409/404 precedence), offset→UTC conversion, touching vs. overlapping intervals, date filtering, availability clipping/merging/empty result, persistence and counter continuation across handlers, routing/405 behavior, and 32-way concurrent booking plus concurrent room creation (run with `-race`).

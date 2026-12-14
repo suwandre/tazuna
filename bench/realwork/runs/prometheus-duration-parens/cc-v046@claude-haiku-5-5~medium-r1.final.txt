@@ -1,0 +1,23 @@
+Parenthesised literals in offset and range positions now round-trip through `Expr.String()`, and the fix is in the working tree, uncommitted. The parser, `promql`, `web/api/v1`, `rules`, and `util/fuzzing` test packages pass with `-count=1`, and `golangci-lint` is clean on the parser package.
+
+**The fix:** `*NumberLiteral` has no `Wrapped` field, so a parenthesised single literal lost its parentheses. The parser now wraps it in a unary `*DurationExpr` with `Wrapped: true`, the same mechanism multi-term expressions already use. The printer needed no changes. Results:
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**Changes:**
+- `promql/parser/generated_parser.y` and the regenerated `generated_parser.y.go` (goyacc is in GOPATH/bin but not on PATH, so I called it directly; regenerating the untouched grammar reproduced the committed file).
+- `promql/parser/parse.go`: new `parenDurationExpr` and `constantDurationValue` helpers. The `wrapped` parameter on `applyUnaryOpToDurationExpr` is gone.
+- Regression tests in `printer_test.go` (round-trips from the issue plus a few neighbours) and `parse_test.go` (`foo[(0)]` still errors at parse time).
+
+**Things to review:**
+- **AST shape changed for `offset +(5)` and `offset -(5)`.** Two existing parse tests pinned the old shape (`OriginalOffset` set directly). I updated them to expect `OriginalOffsetExpr`. Evaluation is unchanged, because `durationVisitor` resolves the expression to the same offset. Code that inspects the raw parse tree without running the visitor will see `OriginalOffset`/`Range` as 0 for parenthesised literals, as it already does for `(5m + 1m)`.
+- **Parse-time validation is preserved.** `foo[(0)]`, `foo[(-5)]`, `foo[-(5)]`, and zero divisors in parenthesised literals still fail at parse time, via `constantDurationValue`. The error position for `foo[(0)]` now starts at the `(` instead of the `0`.
+- **Side effect:** `foo offset (0)` used to print as plain `foo`; it now prints `foo offset (0)`.
+
+**Not done:** I didn't commit or open a PR, since you didn't ask for that. The AGENTS.md conventions still apply when you do: `git commit -s`, a `release-notes` block (likely `[BUGFIX]`), and a title such as `promql/parser: ...`.

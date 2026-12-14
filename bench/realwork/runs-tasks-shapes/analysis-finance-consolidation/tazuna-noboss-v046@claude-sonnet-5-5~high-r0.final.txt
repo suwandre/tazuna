@@ -1,0 +1,22 @@
+I've written the FY2025 answers to `answers.json` in the format the memo gives. I haven't cross-checked the totals against any other source, and I ran the calculation once.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` marketing | 4,138,147.30 |
+| `opex_usd` rnd | 6,072,650.41 |
+| `opex_usd` g_and_a | 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+I followed the memo's rules as written. Three details worth knowing:
+- **DE01 repeats:** 72 of its lines were exact repeats of another line. I counted each entry id once, as the memo says.
+- **Reversals:** there are 420 reversing entries, each naming an entry that exists. Excluding both sides gives 840. The reversing entries have the same sign and amount as the entries they cancel, and I left out both sides whatever their dates, per rule 2.
+- **BANK counterparty:** about 1,000 entries carry "BANK" as the counterparty. It isn't one of our subsidiary codes, so I didn't treat those as intercompany. It doesn't appear among the top customers.
+
+The script is in `/tmp/w/` and isn't in the repo.

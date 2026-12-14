@@ -1,0 +1,22 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. I ran `go test` on `./promql/...`, `./web/...` and `./cmd/promtool/...`; all pass. `golangci-lint` reports only gofumpt formatting complaints, in `engine.go`, `functions.go` and `promql_test.go`, which this change doesn't touch.
+
+**Cause.** `*NumberLiteral` has no `Wrapped` field, so the parser threw the parentheses away when the payload was a single number.
+
+**Fix.** A parenthesised number literal in a duration position is now stored as a wrapped unary-plus `*DurationExpr` around the literal. The printer already handles that shape, so no printer change was needed.
+
+- `promql/parser/parse.go`: new `wrapDurationExpr` helper. `applyUnaryOpToDurationExpr` uses it for the `-(5)` and `+(5)` forms.
+- `promql/parser/generated_parser.y` and `generated_parser.y.go`: `paren_duration_expr` calls the helper. I regenerated the `.go` file with `goyacc`.
+
+**Results.**
+- `foo offset (5)`, `(5m)` and `-(5)` now print back unchanged. `foo[(5s)]` and `foo[(5s):(1s)]` do too.
+- `foo offset +(5)` prints as `foo offset (5)`, the same way `+(5*2)` already drops its plus.
+- These expressions now go through the duration-expression path at evaluation time. The new `promqltest` cases confirm `offset (4)`, `+(4)`, `-(4)`, `(4s)` and `[(10s)]` still evaluate correctly.
+
+**Tests.**
+- `printer_test.go`: round-trip cases for the forms above.
+- `parse_test.go`: added `foo offset (5)`, and updated the `+(5)` and `-(5)` AST expectations, which used to assert the lossy `OriginalOffset` form.
+- `promql/promqltest/testdata/duration_expression.test`: the evaluation cases above.
+
+For a wrapped literal, `PositionRange` ends at the number rather than the closing paren. Wrapped `DurationExpr` nodes already do this.
+
+Nothing is committed.

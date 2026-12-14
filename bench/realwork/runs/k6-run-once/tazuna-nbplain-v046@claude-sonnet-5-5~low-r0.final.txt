@@ -1,0 +1,23 @@
+I added `--once`, and it works with `k6 run`. I haven't run `k6 cloud run`, `--local-execution` or `k6 archive`, which are wired through the same path.
+
+**What I ran**
+- I ran a script with one `constant-vus` scenario (5 VUs, 1 minute, `exec: f`) using `k6 run --once`. It ran `f` once on 1 VU, with the exec function kept.
+- `k6 run --once -i 3` fails with `--once cannot be combined with --iterations`.
+- The new unit tests pass: `go test ./lib/executor -run TestApplyOnce`.
+- `go test ./internal/cmd/` has one failure, `TestStdLogOutputIsSet`. It shows an extra "Blocked by the benchmark" request warning for example.com. I didn't check whether it also fails without my change.
+
+**How it works**
+- The flag is defined in `internal/cmd/options.go`, so every command that already takes the shortcut flags gets it.
+- It is applied in `internal/cmd/test_load.go`, after config consolidation and before scenarios are derived from shortcuts.
+- The transformation is `ApplyOnce` in the new `lib/executor/once.go`:
+  - With no scenarios, it creates the default scenario with 1 VU and 1 iteration.
+  - With one scenario, it swaps the executor for `shared-iterations` at 1/1 and keeps the name, `exec`, `env`, `tags` and browser options.
+  - It clears `vus`, `iterations`, `duration` and `stages`.
+  - With more than one scenario, it returns `--once can run a single scenario only`.
+- `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` is rejected with `--once cannot be combined with --<flag>`.
+
+**Differences from your description**
+- I did not preserve the scenario's `startTime` or `gracefulStop`. The new executor uses the defaults for both.
+- `--once` combined with `--vus`, `--duration` or `--stage` returns the same kind of error as `--iterations`. I only ran the `--iterations` case.
+
+I added unit tests for `ApplyOnce` in `lib/executor/once_test.go`. I did not add a CLI-level integration test.

@@ -1,0 +1,23 @@
+The generator is built in `sitegen/` using only the standard library. `python3 -m sitegen build SRC OUT` builds the example site correctly, and 21 new tests in `tests/test_sitegen.py` all pass.
+
+**On the example site:** it produces the home page, two post pages, three tag pages, `feed.xml` and `static/style.css`. The draft (`ideas.md`) is left out, and so is its share of the `intro` tag page. `Meta` becomes `meta`, the trailing slash on `base_url` is dropped, and the feed summaries have inline markup removed (`Inline code and strong text.`).
+
+**Errors:** an invalid site prints one `error: PATH: MESSAGE` line per bad file to stderr and exits with status 1. The duplicate-slug message is exactly the spec's wording. Every check runs before anything is written, so after an error OUT is never created or changed.
+
+**Code layout:**
+- `sitegen/markdown.py` handles the Markdown. Feed summaries come from the same rendered HTML with the tags removed, so a summary always matches its page.
+- `sitegen/site.py` handles `site.json`, the templates, front matter, rendering and writing the output.
+- `sitegen/cli.py` and `sitegen/__main__.py` are the command itself.
+
+**What the tests cover:** a build of `example/`, the Markdown rules (headings, lists, fences, code spans, links, the emphasis cases in the spec), front-matter parsing including `\r\n`, template placeholders, sort order and drafts, the feed's 10-post limit and escaping, static files copied byte for byte, OUT being cleared, and each kind of error. I also ran the error cases by hand to see the real stderr output.
+
+**Decisions where the spec is silent** (easy to change):
+- **Error lines:** one per invalid file, reporting the first problem found. They're listed with `site.json` first, then templates, then posts, each group in file-name order. A post that is already invalid doesn't take part in the duplicate-slug check.
+- **Templates:** all four are checked for unknown placeholders even if they're never used, for example `tag.html` on a site with no tags.
+- **Blank lines:** a line with only whitespace, tabs included, counts as blank. The `---` and closing-fence lines allow trailing spaces only.
+- **Emphasis:** `**…**` is replaced before `*…*` across each piece of text. For unusual input like `***a***` this can produce badly nested tags; it follows the spec's wording rather than CommonMark.
+- **Missing folders:** a missing `content/` folder or SRC folder is an error.
+- **Refusing OUT:** the build refuses an OUT that is SRC or contains it, so it can't delete the site.
+- **Bad command usage:** wrong arguments exit with status 2, which is Python's standard behaviour for this.
+
+I also added a `.gitignore` for `__pycache__/` and a line in the README on how to run the tests. Nothing is committed.

@@ -1,0 +1,21 @@
+Implementation complete. Here's a summary of what I built and how I verified it.
+
+## What changed
+
+**`server.mjs`** — `createServer(options)` (not listening until `.listen()`), plus the CLI (`node server.mjs --port ... --data ... [--base-url ...]`, all interfaces, import-safe):
+- Routing for pages (`/`, `/shorten`, `/{code}`, `/{code}/stats`) and JSON API (`POST /api/links`, `GET`/`DELETE /api/links/{code}`), with 404s (JSON under `/api/`, HTML elsewhere) and 405 + `Allow` for known paths with unsupported methods.
+- Creation checked in the spec's exact order: rate limit → Content-Type → 8 KiB limit → validation → alias conflict.
+- Sliding-window per-IP limiter (10 creations/60 s, reservations counted and released when a creation fails, `Retry-After` rounded up), 410 for expired redirects, click counting on 302 only, Bearer-token deletes (404 → 401 → 403 → 204), constant-time token comparison.
+- Crypto-generated 7-char codes (rejection sampling, never reusing a code ever used), random 32-char delete tokens, `crypto.randomUUID`-free.
+
+**`lib/store.mjs`** — JSON state (`links.json`) holding links, click counts, tokens and every code ever used; changes are captured synchronously, serialized through a write chain and persisted atomically (tmp file + fsync + rename) before responses.
+
+**`lib/validate.mjs`** — URL trimming/validation (http/https, ≤ 2048), alias rules (trim, blank → generate, 3–32 chars, reserved words case-insensitive), strict RFC 3339 expiry parsing with real-date checks, offset handling, future/365-day bounds.
+
+**`lib/pages.mjs` / `lib/util.mjs`** — server-rendered HTML with all user values escaped (`& < > " '`) in text and attributes; stats click count in `<span id="clicks">`; body reader with the 8192-byte cap; percent-encoding of non-ASCII `Location` values.
+
+**`test/server.test.mjs`** — 29 `node:test` tests; **`package.json`** gained `"test": "node --test"`.
+
+## Verification
+- `npm test`: 29/29 passing, covering every endpoint and error case, ordering, expiry boundaries, rate limiting/`Retry-After`, escaping, 404/405, delete auth, persistence across restart, and 50 concurrent clicks + 10 concurrent creations (file remains valid JSON with exact counts).
+- Manually exercised the CLI end-to-end (nested data dir creation, `--base-url`, `--port=`, redirect/headers, JSON state file) and checked exact response headers (`Content-Type`, `Cache-Control: no-store`, `Location`, `Allow`, `Retry-After`).

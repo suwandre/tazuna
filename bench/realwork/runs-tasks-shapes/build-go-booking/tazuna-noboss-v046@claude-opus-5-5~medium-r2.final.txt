@@ -1,0 +1,28 @@
+I've built the booking service from SPEC.md using only the standard library. The tests pass with the race detector, and `go vet` and `gofmt` report nothing. I haven't started the `cmd/rooms` server and sent it real requests; the tests call the handler directly.
+
+**What's there**
+- **`booking/handler.go`**: `NewHandler(dataDir)` and all seven endpoints. I wrote the URL matching by hand instead of using Go's built-in `http.ServeMux`, because its 404 and 405 replies are plain text and the spec wants every response to be JSON. Wrong-method replies also list the allowed methods in an `Allow` header.
+- **`booking/store.go`**: saving to disk. Rooms, bookings and both id counters go into one `state.json` under `dataDir`, and the folder is created if it's missing. Each change writes a temporary file, flushes it to disk and then renames it over the old one, so a crash can't leave a half-written file. The in-memory data only changes if the save worked; if saving fails, the request gets a 500 and nothing changes.
+- **Concurrency**: one read/write lock. Creating a booking checks capacity, checks for overlaps and saves while holding the write lock, so two requests at once can't both book the same time.
+- **`cmd/rooms/main.go`**: serves on `:8080` using `./data`. I added a `.gitignore` entry for `/data/`.
+
+**Choices where the spec is silent**
+- **Room name length**: the 60-character limit counts characters, not bytes, so "é" counts as one.
+- **Ids in the URL**: anything that isn't a positive whole number (`/rooms/abc`, `/rooms/0`) gets 404.
+- **Booking titles**: stored trimmed, the same way room names are. The spec only says to trim them when checking for an empty title, so if other services expect the exact text sent, this needs a one-line change.
+- **Number fields**: a decimal or text value for `capacity` or `guests` (like `2.5` or `"3"`) is a 400. A missing `guests` is also 400.
+- **Dates**: `?date=` must be exactly `YYYY-MM-DD` and a real day (`2026-02-30` is rejected). An empty `?date=` is a 400. For availability, a room that doesn't exist gets 404 before the date is checked, matching the order used for bookings.
+- **Extreme times**: a time whose UTC version would fall outside years 1–9999 is a 400, because it can't be written back out as RFC 3339.
+- **Ids after a restart**: the id counters never go below the highest saved id, even if `state.json` was edited by hand.
+
+**Tests** (`booking/handler_test.go`) cover:
+- every validation rule and the 404 → 400 → 422 → 409 order
+- touching bookings not counting as overlaps, and the exact 8-hour limit
+- other time offsets converted to UTC
+- the `?date=` filter with a booking over midnight
+- availability merging, including fully booked and empty days
+- 404/405 replies and the JSON content type and error body on every response
+- deleted ids never reused and everything restored by a new handler on the same folder
+- 50 overlapping booking requests at once, of which exactly one succeeds
+
+Nothing is committed.

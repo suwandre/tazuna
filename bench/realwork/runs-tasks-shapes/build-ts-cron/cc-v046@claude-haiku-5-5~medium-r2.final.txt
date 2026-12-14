@@ -1,0 +1,20 @@
+The cron library is implemented in `src/cron.ts`, with a test suite in `src/cron.test.ts`. All 29 tests pass under `node --test src/cron.test.ts`, and the README example runs and prints correct results.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches`, with the signatures from SPEC.md.
+- Parsing covers every item form in the spec: `*`, values, names, ranges, steps, `a/n` shorthand, `7` as Sunday, the five macros, and the rejection rules, including the "can never fire" check.
+- Day matching uses OR when both day fields are restricted and AND otherwise.
+- `nextRuns` jumps month by month, day by day and hour by hour rather than scanning minutes, and it validates `count` and `from` with `RangeError`.
+- The code uses only erasable TypeScript: no enums, namespaces or parameter properties.
+
+**Choices I made where the spec was silent**
+- `Schedule` carries two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`. They record whether each raw field starts with `*`, which the day rule needs. The five spec properties are unchanged.
+- `matches` throws `RangeError` for an invalid `Date`, the same as `nextRuns`.
+- `nextRuns` checks its arguments before it parses the expression.
+- Tests live in `src/` so they run alongside the library. There is no `test` script in `package.json`; the command above runs them.
+
+**Verification**
+- Unit tests cover the spec's examples, the error cases, the day rules, month lengths, Gregorian leap years, the 200-run leap-day speed requirement, and years before 100.
+- A brute-force test scans minute by minute for eight expressions and checks that `nextRuns` returns the same instants.
+
+Nothing is committed.

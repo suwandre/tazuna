@@ -1,0 +1,12 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+What changed:
+- Section/taxonomy/term URLs now honor `slug` from front matter.
+- Descendant pages inherit ancestor section slugs in their URLs.
+- Existing `url` and permalink behavior still take precedence.
+- Added an integration test covering multilingual sections, nested sections, regular pages, leaf bundles, taxonomies, and terms.
+
+Validation:
+- `go test ./resources/page/... -count=1` passes.
+- `go test ./hugolib -count=1 -skip 'TestModulePrivateRepo|TestGitInfoFromGitModuleWithVersionQuery|TestGitInfoFromGitModuleWithGoMod|TestGitInfoFromGitModuleWithGoModInSubdir'` passes.
+- The skipped tests require network access to GitHub, which is blocked in this environment.

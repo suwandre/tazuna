@@ -1,0 +1,19 @@
+Implemented section slug support.
+
+### Changes
+- `hugolib/page__paths.go`
+  - Added path rewriting that applies slugs from the current section and all ancestor sections.
+  - Applies to section, taxonomy, and term pages as well as all descendants.
+  - Preserves content paths (`.Path`) while changing generated URLs.
+  - Works with multilingual content and `disablePathToLower`.
+
+- `resources/page/path_integration_test.go`
+  - Added multilingual coverage for sections, nested sections, descendant pages, taxonomies, and terms.
+  - Added coverage for `disablePathToLower`.
+
+### Tests
+Passed:
+- `go test ./resources/page`
+- Targeted `hugolib` path, permalink, bundle, section, and taxonomy tests
+
+The full `hugolib` suite only fails in existing network-dependent module/git tests because external access is unavailable.

@@ -1,0 +1,17 @@
+Implemented the round-trip fix for parenthesised plain duration literals.
+
+What changed:
+- Parenthesised literals in duration-expression positions are now wrapped in a `*DurationExpr` using its existing `Wrapped` flag, so offset/range/subquery printing preserves the parentheses.
+- Wrapped unary-offset literals like `-(5)` now retain both the operator and parentheses.
+- Preserved the duration `> 0` validation for parenthesised literals.
+- Regenerated `promql/parser/generated_parser.y.go`.
+- Added printer round-trip tests for offset, range, and subquery cases, plus parse error tests for non-positive parenthesised ranges.
+- Updated existing AST expectations for `foo offset +(5)` and `foo offset -(5)`.
+
+Verified with:
+
+```bash
+go test ./promql/parser/...
+```
+
+All tests pass.

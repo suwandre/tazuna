@@ -1,0 +1,16 @@
+I fixed the bug: when several `import` blocks point at different instances of one resource, all of them are now used instead of only the first. Your scenario (`for_each` with `["a"]` and `["b"]`) now plans as 2 imports and 0 creates. The fix is checked by unit tests; I didn't run the `terraform` binary against your `terraform_data` example.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource address (`terraform_data.t`), not the instance address (`terraform_data.t["b"]`). Every block after the first for the same resource overwrote nothing and was quietly skipped. A comment there assumed two blocks in one module could never target the same resource, which isn't true for `for_each` or `count`. That's why single-instance resources were fine and you got exactly one instance per `for_each` resource.
+
+**Fix:**
+- `FindImportStatements` now returns a list of every import block instead of a map.
+- The existing module rule still applies: a block in a parent module overrides blocks in a child module that target the same resource. Blocks in the same module are all kept.
+- `findImportTargets` in `internal/terraform/context_plan.go` now loops over the list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` to `internal/terraform/context_plan_import_test.go`. It covers a `for_each` resource with three import blocks and a `count` resource with two, so `count` is covered too, which your report hadn't tested. It fails on the original code (the extra instances are planned for creation) and passes with the fix.
+
+**Test runs:**
+- `internal/terraform`, `internal/refactoring` and `internal/backend/local` pass.
+- `internal/command` has one failure, `TestInit_providerLockFileReadonly`, caused by a provider checksum mismatch. It fails the same way without my change, so it isn't related.
+
+Nothing is committed yet.

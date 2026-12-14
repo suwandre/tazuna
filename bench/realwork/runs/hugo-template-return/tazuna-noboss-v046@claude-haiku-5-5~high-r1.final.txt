@@ -1,0 +1,25 @@
+`return` now works anywhere in a template and stops execution immediately, using a sentinel error instead of the old parse-tree rewrite. The targeted tests pass, and staticcheck printed no findings on the changed packages.
+
+**How it works now**
+- `return` is a plain template func that returns a `*tplimpl.ReturnError` carrying the value. The text/template fork already keeps `%w` chains intact, so the error reaches the caller.
+- `partial` (`doInclude`) catches it and uses its value. If the partial finishes without a `return`, you get the rendered output as before.
+- `ExecuteWithContext` (top-level layouts, shortcodes, render hooks, deferred templates) catches it and stops rendering, keeping whatever was already written.
+- Removed: the `contextWrapper`/`Set` plumbing, the partial-only wrapper template, `ParseInfo.HasReturn`, and the "must be last / only one" restrictions.
+
+**One rewrite stays**
+Dropping the transform entirely would break `{{ return add . 42 }}` and the documented `{{ return math.ModBool . 2 }}`. Plain function calls would evaluate `add` with zero args first. So a small `rewriteReturnPipeline` remains, turning `return A B | C` into `return (A B | C)`.
+
+**Behaviour changes to be aware of**
+- `return` now really terminates. Previously code after the first `return` still ran, and the first one's value was used.
+- A partial that contains a `return` but never reaches it now returns its rendered output. Before, it returned nil.
+- `TestPartialReturnPanicIssue13600` asserted a `wrong number of args for string` error. That came from the old pipe splitting. The template now evaluates `delimit` first, so I changed the assertion to `can't iterate over`. This is the one existing assertion I edited.
+
+**Tests**
+- New in `hugolib/template_test.go`: early return from a partial and a range loop, return from a layout, nested partials, pipeline form, bare return, and the too-many-values error (`return takes at most one value, got N`, reached via `"x" | return "y"`).
+- Passing: the new tests, the existing return tests in `hugolib`, `tpl/partials`, `tpl/templates`, `tpl/collections`, `tpl/tplimpl`, `hugolib/pagesfromdata`, and `tpl/internal`.
+- I did not run the full `./check.sh` or the whole repo test suite.
+
+**Docs**
+Updated `functions/go-template/return.md` and the `return` note in `functions/partials/Include.md`. The old "only one return, last" rules are gone.
+
+Changes are uncommitted in the working tree.

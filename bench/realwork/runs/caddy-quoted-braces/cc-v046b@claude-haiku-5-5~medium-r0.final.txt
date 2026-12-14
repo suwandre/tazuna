@@ -1,0 +1,25 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. `respond "{"` and `respond "}"` now adapt correctly, and the existing tests still pass. One related case is still broken: passing a quoted brace as an argument to an `import`ed snippet (details below).
+
+**Root cause:** The lexer already records whether a token was quoted (`wasQuoted`), but the parser and dispenser compared token text against `"{"`/`"}"` without checking it. A quoted brace was therefore treated as a real block delimiter.
+
+**Fix** (`caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each returns true only for an unquoted, bare brace. Backtick and heredoc tokens are excluded too.
+- `parse.go` and `dispenser.go`: every brace comparison now uses those helpers. That covers the address parsing, directive/block parsing, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, anonymous-block detection, and the snippet nesting count used during import substitution.
+
+**Tests added:**
+- `parse_test.go` `TestParseQuotedBraces`: quoted braces as directive args, backticks, a quoted brace mixed with a real nested block, and an unclosed block after a quoted `"}"`.
+- `dispenser_test.go` `TestDispenser_QuotedBraces`: quoted braces are returned as args, and a quoted `{` doesn't open a block.
+- `httpcaddyfile/quoted_braces_test.go` `TestQuotedBracesInDirectiveArgs`: end-to-end adapt, checking the response body in the JSON output.
+
+**Verification:**
+- Before the fix, the issue's example failed with `wrong argument count or unexpected line ending after 'respond'`. After the fix it adapts.
+- `go test -race -short ./caddyconfig/... ./modules/caddyhttp/...` passes.
+- `go build ./...` succeeds, and `golangci-lint run ./caddyconfig/...` reports 0 issues.
+- `caddy fmt` already indents `respond "{"` correctly, so no formatter change was needed.
+- `go test -short ./caddytest/...` has three failures, all Unix-socket `bind: invalid argument` errors. They come from the long macOS temp-directory path. With `TMPDIR=/tmp/s` they pass.
+
+**Remaining gap:** A quoted brace passed as an argument to an imported snippet still fails. For example, `import s "{"` where the snippet body is `respond {args[0]}`. Import substitution works on plain strings and drops the argument's quoting, so the substituted token looks like a bare brace. Fixing this means carrying quote information through `doImport`'s argument handling. I left it out to keep this change focused. I can take it on as a follow-up.
+
+**Not changed:** A stray top-level `}` after a server block is parsed as a site address. That's existing behavior and unrelated to quoting.
+
+The changes are uncommitted in the working tree. I haven't created a branch, commit, or PR. If you open a PR, `.github/CONTRIBUTING.md` requires disclosing the AI assistance.

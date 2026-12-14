@@ -1,0 +1,11 @@
+Implemented slug support for section, taxonomy, and term pages.
+
+- Branch page URLs now use a slug-aware path base, applying slugs from the page and all ancestor sections.
+- Regular pages inherit localized paths from ancestor section slugs.
+- Slug changes propagate to descendants, pagination, alternate output formats, and localized URLs.
+- Added integration tests for multilingual sections, nested sections, and taxonomy/term slugs.
+
+Verification:
+- `go test ./resources/page` passes.
+- New section/taxonomy tests pass.
+- Full `go test ./hugolib` passes except existing network-dependent module/git tests that fail with blocked GitHub access.

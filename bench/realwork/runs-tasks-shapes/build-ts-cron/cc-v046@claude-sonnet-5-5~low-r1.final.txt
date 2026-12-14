@@ -1,0 +1,11 @@
+I've implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, as in the spec. I checked it with a throwaway script (not saved in the repo) covering the spec's examples, the invalid-expression cases and speed. There is no test suite.
+
+- **Spec examples:** the `nextRuns` boundary cases, `0 9 13 * 5`, `0 0 */2 * 1` and `0 0 29 2 *` give the expected runs. `5-7` in day of week parses to `[0, 5, 6]`, and `5/20` in minutes to `[5, 25, 45]`.
+- **Invalid expressions:** the ones I tried, including `0 0 30 2 *`, `@reboot`, `1,,2`, `*/0`, `1-5/2/3`, `1-` and `/5`, all throw `CronError`.
+- **Speed:** 200 runs of `0 0 29 2 *` took about 2 ms.
+- **Schedule extras:** `Schedule` also carries `dayOfMonthRestricted` and `dayOfWeekRestricted` flags, which the day-matching rule uses.
+
+I had to guess two edge cases the spec doesn't cover:
+
+- **`7/2` in day of week:** the spec says a bare `a/n` runs to the field's last value (6), which would make `7/2` an empty range. I read it as `7-7/2`, which gives Sunday.
+- **`nextRuns` range limit:** it throws a `RangeError` if it would run past the largest date JavaScript can represent.

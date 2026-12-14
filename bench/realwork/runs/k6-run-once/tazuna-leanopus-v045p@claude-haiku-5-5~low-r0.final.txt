@@ -1,0 +1,19 @@
+I added `--once` to `k6 run`, and it also reaches `k6 cloud run` (local and remote), `k6 archive`, and `k6 cloud upload` because they share the option flag set. The new unit tests pass, and I ran the built binary against real scripts to confirm the behavior.
+
+**Changes**
+- **`internal/cmd/options.go`**: registers the `--once` flag and adds `validateOnceConflicts`, which errors when `--once` is combined with `--vus`, `--iterations`, `--duration`, or `--stage`. It also adds `getOnceFlag`, which treats commands without the flag as unset.
+- **`lib/executor/execution_config_shortcuts.go`**: adds `ConvertScenariosToOnce`. With no scenarios, it produces a single `shared-iterations` scenario with 1 VU and 1 iteration. With one scenario, it keeps the name, `exec`, `env`, `tags`, and scenario options (browser settings), and drops everything else, including the start time and graceful stop. With more than one scenario, it errors with "--once can run a single scenario only". It also clears the top-level `vus`, `iterations`, `duration`, and `stages`, so script-level values are discarded.
+- **`internal/cmd/test_load.go`**: applies the transform to the consolidated options, after config layers merge and before derivation. Archive and remote cloud send the consolidated options, so they get the same single-iteration scenario as local runs. `setup()` and `teardown()` are unaffected.
+
+**Tests**
+- `lib/executor/execution_config_once_test.go` (new) covers the no-scenario case, field preservation for a single scenario, the multiple-scenario error, and that the result derives without conflicts. These pass.
+- `internal/cmd/options_test.go` covers each conflict flag, the no-conflict case, and the flag reader. These pass.
+- The `internal/cmd` package passes except `TestStdLogOutputIsSet`, which fails on an HTTP log message from a blocked request. It's unrelated to this change, and I didn't confirm it fails on the base commit.
+
+**Manual checks** (built binary)
+- A scenario-based script with `exec` ran `fn` once with `--once`.
+- A script exporting only `default` with `vus: 9, iterations: 90` ran once.
+- Two scenarios produced the multiple-scenario error.
+- `--once --iterations 10` produced the conflict error.
+
+I didn't add an integration test under `internal/cmd/tests/` or update the docs.

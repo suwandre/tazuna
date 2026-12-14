@@ -1,0 +1,1 @@
+The background search only found the current working copy, so no additional source copies need checking. The fix and tests remain as described.

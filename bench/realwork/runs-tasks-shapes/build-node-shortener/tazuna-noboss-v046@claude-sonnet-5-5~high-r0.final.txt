@@ -1,0 +1,22 @@
+The shortener is built to SPEC.md, using only Node's standard library. All 17 tests pass (`npm test`). I also started it with `node server.mjs --port … --data …` and checked a create, a 405 response and a clean SIGTERM shutdown.
+
+**Layout**
+- `server.mjs` exports `createServer(options)` and does the routing, the create flow, the redirect and the delete. Importing it starts nothing; it only starts when run directly.
+- `store.mjs` keeps links in memory and writes every change to an append-only `links.jsonl` in the data directory.
+  - Writes are batched and fsynced before the response is sent.
+  - On start the file is replayed, which restores links, click counts and delete tokens. Codes of deleted links stay taken.
+  - If a crash left half a line at the end, that line is cut off and the rest is kept.
+  - Delete tokens are stored only as hashes.
+- `validate.mjs`, `limiter.mjs` and `pages.mjs` hold the input rules, the rate limiter and the HTML (everything user-supplied is escaped).
+- `test/server.test.mjs` covers the spec: the check order, the rate limit with a fixed clock, 20 concurrent clicks, expiry, delete, escaping and a restart.
+
+**Choices where the spec was silent**
+- The rate limit is checked again just before the link is saved, so concurrent requests can't slip past the limit of 10.
+- I rejected `23:59:60` (a leap second) as an invalid `expires_at`.
+- Characters outside printable ASCII in a destination URL are percent-encoded in `Location`. That includes control characters, so a stored newline can't break the header.
+- `HEAD` and `OPTIONS` get 405, since the spec lists only the methods in its tables.
+- `POST` to any single-segment path such as `/something` gets 405 with `Allow: GET`, whether or not that code exists.
+- A randomly generated code that happens to equal a reserved word (such as `Shorten`) is skipped.
+- If saving to disk fails, the request gets a 500 and the change stays in memory. I didn't build a rollback.
+
+I also added an `npm test` script and a short note to the README.

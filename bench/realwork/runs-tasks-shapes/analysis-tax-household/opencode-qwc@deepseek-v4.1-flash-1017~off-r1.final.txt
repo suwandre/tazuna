@@ -1,0 +1,33 @@
+I've done the 2025 return and written `answers.json` in the README format. **You're due a refund of 81.26 T.**
+
+## How the figures came out
+
+**Employment (§2) — 141,605.16**
+I used the corrected Westbrook statement (issued 2026-02-03) in place of the first one, and left out the Kettle Lane 2024 statement. Pension contributions are capped at 10,000 per adult: Ada's 7,956 comes off in full, Joel's 4,664.99 does too, leaving 14,664.99 deducted overall.
+
+**Interest (§3) — 949.51 taxable**
+The three certificates total 784.35, and Lumen's 2025 interest entries (including the −11.40 correction in September) add 1,165.16. That's 1,949.51 before the 1,000 savings allowance. The Harbour 2024 certificate doesn't count.
+
+**Dividends (§4) — 8,479.59 gross**
+The gross amounts paid in 2025 from both brokers. Tax withheld on domestic (TWX) dividends is 657.25, which counts as tax already paid.
+
+**Capital gains (§5)**
+- Short-term −13,586.32, long-term +35,361.97.
+- After the loss is set against the gain, the long-term side is 35,361.97.
+- Last year's 13,300.22 loss is capped at half the net gain (6,600.11 is allowed), so 2,412.39 carries forward to 2026.
+- Taxable: 50% of the long-term gain left = **12,237.07**.
+
+I worked through Northgate's lot-by-lot sales and rebuilt Fernhill's history stock by stock (oldest purchase first), ignoring cancelled trades. All 282 sales from 2025 were included.
+
+**Rental (§6) — 8,122.26**
+Rent received was 25,700.00. Deductible costs were 14,154.65: Unit A costs in full plus 54.9% of shared costs (96 m² of 175 m²). I excluded both deposits, the improvements (kitchen, solar panels, bathroom) and mortgage principal. Depreciation came to 3,423.09.
+
+**Deductions (§8)**
+- **Donations 5,395.60:** each charity's total capped at 1,500, and only charities that were on the register on the date of the donation, after refunds.
+- **Childcare 6,940.75:** Pia 4,000 (capped) and Ole 2,940.75. Max is 13 by year-end, so his isn't included.
+- **Work expenses 624.47:** Ada 1,276.98 − 600 = 676.98; Joel's 307.27 is below his 600 threshold.
+
+**Tax (§9–§11)**
+Taxable income 135,432.77, which gives income tax of 24,789.83 on the doubled joint brackets. Credits: child 4,116.38 (three children under 18, reduced for income above 150,000) and dividend 438.16. Tax paid was 20,316.55 (17,059.30 withheld + 657.25 dividend tax + 2,600.00 in 2025 instalments). The 2024 payments and the 2023 refund don't count.
+
+I worked it all out in `compute.py`, which is still in the folder if you want to check any step.

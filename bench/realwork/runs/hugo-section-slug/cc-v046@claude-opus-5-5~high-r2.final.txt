@@ -1,0 +1,22 @@
+Sections, taxonomies and terms now accept `slug`. A slug on one of those pages replaces that directory name in its own URL and in the URLs of every page below it. Your example now gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`. The new test passes, and so do the existing `hugolib` and `resources/page` tests, apart from the eight network tests noted below.
+
+**What changed:**
+- `resources/page/page_paths.go`: the path descriptor has a new `Dir` field. `CreateTargetPaths` uses it in place of `Section.Base()` and `Path.ContainerDir()`.
+- `hugolib/page__paths.go`: a new `applySectionSlugs` sets `Dir`. It goes up from the page's current section through its parents and puts each section's slug in place of that section's part of the path. Slugs are cleaned up like other URL parts (`Sub Seccion` → `sub-seccion`). A `url` in front matter or a configured `permalinks` pattern still takes priority over section slugs.
+
+**Test:** `TestSlugInBranchNodes` in `hugolib/page_permalink_test.go` covers:
+- your example
+- a page directly in a slugged section, and one in a plain subfolder of it
+- a nested slugged section
+- a taxonomy and a term with slugs
+- language-specific files bundled with a page
+
+**Bundled files without a language suffix:** a file like `data.txt` is published only once, at the default language's path. So a Spanish page under `/es/ayuda/como-frobear/` links to `/help/how-to-frob/data.txt`. This already happened with page slugs before this change, and I didn't change it. That's why the test uses `data.en.txt` and `data.es.txt`.
+
+**Cascaded slugs:** a `slug` set through `cascade` now renames every section underneath. Before this change, a slug had no effect on sections.
+
+**Checks:**
+- `./check.sh` stopped after gofmt because it couldn't download staticcheck (GOPROXY is off). gofmt and `go vet` passed.
+- 8 tests in `hugolib`, `resources/resource_factories/create` and `tpl/tplimpl` fail. They need the network (modules, `GetRemote`, Vimeo), and the same 8 fail without my change.
+
+Nothing is committed.

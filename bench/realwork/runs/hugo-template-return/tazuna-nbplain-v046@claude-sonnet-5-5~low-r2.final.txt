@@ -1,0 +1,14 @@
+`return` now works anywhere in a template, not just as the last command of a partial, and the AST-rewriting wrapper is gone. `TestPartialWithReturn` and `TestReturnEarly` pass. The remaining failures need network access.
+
+- **Early return:** `return` is a template function that returns a sentinel `*texttemplate.ReturnError{Value}`. The error is defined in the forked `tpl/internal/go_templates/texttemplate/exec.go`. It is a small patch, only about 25 lines:
+  - `evalCall` panics with it instead of wrapping it as "error calling…".
+  - `errRecover` passes it back as the execution error.
+  - `walkTemplate` traps it, so a `return` inside `{{ template "x" }}` only exits that template.
+- **Regular templates:** `TemplateStore.ExecuteWithContext` swallows the sentinel, so a bare `{{ return }}` just ends the template early.
+- **Partials:** `ExecuteWithContextAndKey` still hands the sentinel back, and `doInclude` in `tpl/partials/partials.go` uses its `Value` as the partial's result. The `contextWrapper`, the `$` and dot rewriting, and the wrapper template are all removed from `tplimpl/templatetransform.go`.
+- **`return add . 42`:** The parser reads this as `return` called with three arguments. A small rewrite in the transformer turns it into `return (add . 42)`, which keeps the existing behaviour.
+- **Partials with no `return` hit:** If a partial contains a `return` but the executed path never reaches it, the result is still `nil` rather than its output. I kept this on purpose to match the old behaviour.
+- **Panic-case test:** `TestPartialReturnPanicIssue13600` now expects the underlying `delimit` error instead of the old "wrong number of args" message. The error text changed because the wrapper rewrite that produced the old message no longer exists.
+- **New test:** `TestReturnEarly` in `hugolib/template_test.go` covers returning from a page template inside a `range`, an early return from a partial, a bare `{{ return }}`, and a partial whose `return` is never reached.
+
+The remaining `go test ./tpl/... ./hugolib/` failures are `TestModulePrivateRepo`, `TestVimeoShortcode` and the GitInfo module tests. The module tests fail on blocked network access, and `TestModulePrivateRepo` and the GitInfo ones also fail without my changes. I didn't run `TestVimeoShortcode` on the original code, so I haven't confirmed its cause. `./check.sh` passed its gofmt step but couldn't install `staticcheck` offline, so it didn't finish.

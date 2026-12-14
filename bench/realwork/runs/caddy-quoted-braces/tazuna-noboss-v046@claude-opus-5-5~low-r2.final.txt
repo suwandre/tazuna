@@ -1,0 +1,11 @@
+The Caddyfile from the issue now works. `respond "{"` adapts to a static response with body `{`, and a quoted `"{"`, `"}"` or backtick-quoted brace no longer opens or closes a block. The `caddyfile` and `httpcaddyfile` package tests pass.
+
+**What changed:**
+- **`caddyconfig/caddyfile/dispenser.go`:** I added two helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`. They only match a brace token that wasn't quoted.
+- **Brace checks:** every place that used to compare the token text to `"{"` or `"}"` now uses these helpers. That covers `NextArg`, `NextBlock`, `ArgErr`, and in `parse.go` the site address parsing, directive and segment parsing, `blockTokens` (used for snippets), and the open/close assertions.
+- **Import/snippet nesting:** the brace counter used when expanding `import` blocks also skips quoted braces now.
+- **Cleanup:** there was already a special case for a quoted `{` followed by more text on the same line. The new helpers make it unnecessary, so I removed it.
+
+**Tests:** I added `TestParseQuotedCurlyBraces` in `parse_test.go`. It covers a quoted `{`, a quoted `}`, a backtick-quoted `{`, and a quoted `{` followed by a real block.
+
+A quoted `"{"` in a site address is now read as an address rather than the start of the block. That's consistent with the new rule, but I didn't add a test for it.

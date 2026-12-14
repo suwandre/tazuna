@@ -1,0 +1,33 @@
+Parenthesised plain literals in duration positions now survive `String()`, so `foo offset (5)` and `foo[(5)]` print back with their parentheses. The parser and `promql` test packages pass. I haven't committed anything, since you didn't ask for a commit or PR.
+
+**The cause:** a parenthesised literal such as `(5)` reduced to a bare `*NumberLiteral`. Offsets and ranges store a plain `time.Duration` for that, so there was nothing left to print the parentheses from.
+
+**The fix:**
+- **`generated_parser.y`** (regenerated `generated_parser.y.go` with the same `goyacc` invocation as the Makefile): `paren_duration_expr` wraps a bare literal in a `DurationExpr` with `Wrapped: true`. It uses a unary `ADD` node to hold the literal, since `*NumberLiteral` has no `Wrapped` field.
+- **`parse.go`**: `applyUnaryOpToDurationExpr` applies the same wrapping for `-(5)` and `+(5)`. A new helper, `durationLiteralValue`, keeps the "must be greater than 0" check working for wrapped literals, so `foo[(0)]`, `foo[-(5)]` and `foo[5s:(0)]` still fail to parse.
+
+**Printed output:**
+
+| Input | Output |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5)]` | `foo[(5)]` |
+
+Two choices I made that you may want to change:
+- **Unitless literals keep their written form** (`(5)`, not `(5s)`). Unit literals print normalised, as `(5m)` does.
+- **`+(5)` prints as `(5)`**, dropping the `+`. This matches the existing `foo offset +(5*2)` → `foo offset (5 * 2)`.
+
+**Tests:**
+- `printer_test.go`: new round-trip cases from the issue, plus `(5) + 1`, which still prints as before.
+- `parse_test.go`: the two existing `+(5)` and `-(5)` expectations changed shape (they now carry `OriginalOffsetExpr`), a valid `foo[(5s)]` case, and error cases for `foo[(0)]`, `foo[-(5)]` and `foo[5s:(0)]`.
+- `durations_test.go`: evaluation of a wrapped literal, negated and not, including the rejection case.
+- I also checked the engine's preprocessing: `foo offset (5)` still resolves to 5s and `foo offset -(5)` to -5s.
+
+**Test results:** `promql/parser`, `promql` (full) and `web/api/v1` pass. `golangci-lint` reports gofumpt issues in `promql/engine.go`, `functions.go`, `bench_test.go` and `promql_test.go`. They are identical with and without my change and none are in files I touched.
+
+**Not done:**
+- Commit and PR. The AGENTS.md rules (`git commit -s`, a `release-notes` block, title `promql/parser: …`, and `Fixes` link) are not applied yet.
+- A related issue I didn't fix: after `PreprocessExpr`, a parenthesised subquery step prints without parentheses (`foo[(5s):(3)]` → `foo[(5s):3s]`). The same happens for multi-term steps, so it predates this change and is a different printing path.

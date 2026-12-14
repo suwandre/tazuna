@@ -1,0 +1,16 @@
+I built the shortener to the spec in a single `server.mjs` (standard library only) plus a test suite, and all 18 tests pass.
+
+**Design:** `createServer({ dataDir, now, baseUrl })` loads `links.json` from `dataDir` into in-memory maps (a code→link map and a set of every code ever used). Every change goes through one serialised save queue that writes a temp file and renames it, and responses wait for that save. Rate-limit state lives in memory, keyed by client IP but honouring `X-Forwarded-For` when the server is behind a proxy. The CLI only runs when the file is executed directly.
+
+**What's covered**
+- **Links/API:** all six JSON endpoints with the exact field shapes; URL trim/validate (http(s), ≤2048, stored as given); 7-char codes from `crypto` that never repeat; alias rules (3–32 chars, reserved words case-insensitive, taken aliases 409); RFC 3339 expiry with a real calendar check (February 30 and June 29/31 rejected), stored in UTC, 410 once reached.
+- **Delete tokens:** shown only in the creating response and stored hashed; `DELETE` needs `Bearer` (401 without, 403 wrong token, 404 unknown, 204 empty).
+- **Checks in spec order:** 429 (with `Retry-After`) → 415 → 413 → 400 → 409, for both the API and the form.
+- **Pages:** home form, the created page with the token, redirects (302, `no-store`, percent-encoded `Location`, click counted only for GET), 410 and 404 pages, and a stats page with `<span id="clicks">`; all user input HTML-escaped.
+- **General:** 404s (JSON under `/api/`), 405s with `Allow`, persistence across restarts (clicks, tokens, deleted codes stay used), and concurrent clicks all counted. A clean exit also flushes any pending save.
+
+**Bugs the tests caught and I fixed:** a response helper that treated headers as a "HEAD only" flag (the form's 429 lost `Retry-After`), a request handler that destroyed the socket before the response was sent, a `HEAD` redirect being counted as a click, an async `handleApi` result mistaken for a link, and a rate-limit window off-by-one at exactly 60 seconds.
+
+**One judgement call:** `auth`, `terms` and similar are not reserved, so a link with that alias hides the hypothetical future page. The spec's reserved list is only the seven words it names.
+
+**Verify:** `npm test` (or `node --test test/`), and `node server.mjs --port 8080 --data ./data [--base-url https://sho.rt]` — which I also exercised end to end with curl.

@@ -1,0 +1,14 @@
+I've written the run 42 QC answers to `answers.json` in the project root. Seven samples are included; S08 is left out of every answer as the run notes require.
+
+Two corrections from the run notes shaped the results:
+- **S03 and S04 barcodes are swapped.** S03's reads are in the `TTAGGCAT` files and S04's in `TGACCAGT`, so I counted them that way.
+- **S05 spans two lanes**, and its reads from both lanes are combined.
+
+Headline results:
+- **Failing sample:** S03 is the only one. Only 70.44% of its reads pass (threshold 85%).
+- **Passing overall:** 87.88% of the reads from the seven analysed samples pass.
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mers:** `GTCCAT` for control, `CTTGAC` for treated.
+
+I checked the FASTQ files before running the protocol. Every record has four lines, sequence and quality lengths match, and the qualities are valid Phred+33. The script that computed the figures is in a scratch directory outside the repository, so the only change to the repo is the new `answers.json`. I didn't commit it.

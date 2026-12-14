@@ -1,0 +1,12 @@
+Implemented the library in `src/cron.ts`.
+
+Included:
+- `CronError`, `Schedule`, `parse`, `nextRuns`, and `matches`
+- Full five-field parsing with lists, ranges, steps, names, and macros
+- Day-of-month/day-of-week OR-vs-AND matching rules
+- Impossible-expression validation
+- UTC-only evaluation, correct leap-year handling, and strictly-after-minute semantics
+- Efficient calendar arithmetic for large gaps without minute-by-minute scanning
+- `RangeError` validation for `count` and `from`
+
+Verified with Node’s direct `.ts` import, `tsc -p . --noEmit`, and extensive edge/fuzz tests including leap years, macros, invalid expressions, and long gaps.

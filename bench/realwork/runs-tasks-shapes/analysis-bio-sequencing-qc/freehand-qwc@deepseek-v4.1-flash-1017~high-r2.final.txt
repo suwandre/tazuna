@@ -1,0 +1,15 @@
+`answers.json` is written and validated.
+
+**What was done**
+- Applied the run-note corrections: S03 ↔ S04 barcode swap (S03 = `TTAGGCAT`, S04 = `TGACCAGT`), S08 dropped entirely from every answer/total/condition, and S05's reads pooled from lanes L001 + L002.
+- Ran the protocol exactly as specified per read: leftmost full-adapter cut (else longest 5–12 bp adapter-prefix suffix), trailing quality <20 trimming, then ordered filters (`too_short` → `too_many_n` → `low_quality`).
+- Results cross-checked with a second, independently written implementation (identical counts), with exact rational arithmetic used to confirm every rounding is unambiguous.
+
+**Headline numbers (23,050 reads, 7 samples)**
+- Passing: 20,256 → run_pct_passing 87.88
+- Adapter-trimmed reads: 3,899 (3,473 internal, 426 suffix-prefix)
+- Discarded: too_short 1,862 · too_many_n 298 · low_quality 634
+- top_kmer: control `GTCCAT`, treated `CTTGAC`
+- failing_samples: `["S03"]` (70.44% pass rate, below the 85% threshold)
+
+Files: `answers.json` (deliverable) and `qc.py` (the reproducible pipeline).

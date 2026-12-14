@@ -1,0 +1,14 @@
+`return` now works as a sentinel error, so it can appear anywhere in any template and no longer has to be the last command. The new and existing return tests pass. A wider run of `./tpl/...`, `./hugolib`, `./resources/...` and `./markup/...` still has failures in `TestVimeoShortcode`, `TestModulePrivateRepo`, the `TestGitInfoFromGitModule*` tests and `TestGetRemoteHead`/`TestGetRemoteResponseHeaders`. I re-ran only `TestVimeoShortcode` on the original code and it fails there too. The git-module and remote-resource tests look network-related but I didn't check them against the original code. I didn't run `./check.sh`.
+
+- **Sentinel:** the `return` function now returns a `*tpl.ReturnError` carrying the optional value. It's `Namespace.Return` in `tpl/partials`.
+- **Trapping it:** `TemplateStore.ExecuteWithContextAndKeyReturn` in `tpl/tplimpl/templatestore.go` catches the error from the exec result and reports the value. The original method wraps it and discards the value, so page and other renders just stop at the `return`. I didn't need to touch the forked `text/template` package.
+- **Partials:** `doInclude` uses that method. A partial that contains `return` but exits without reaching it yields nil, as before.
+- **Removed:** the partial return-wrapper transform and `contextWrapper` are gone. The transform now only flags a partial as having a `return`, which is what keeps the output discarded.
+- **Compatibility:** `{{ return add . 42 }}` still works. The transform rewrites it to `return (add . 42)`.
+
+Two things to be aware of:
+
+- **`{{ template "x" }}`:** a `return` inside a template called this way ends the whole enclosing template, not just the inner one. Partials are unaffected.
+- **Changed test expectation:** `TestPartialReturnPanicIssue13600` asserted the old "wrong number of args for string" error, which came from the removed rewrite. The same template now fails with `error calling delimit`, so I updated the assertion.
+
+I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early return from a regular template and from partials, a bare `return`, a return from inside `range`, and falsy arguments.

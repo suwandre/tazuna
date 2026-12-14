@@ -1,0 +1,22 @@
+I've built the booking service as the spec describes. All tests pass, including repeated runs with Go's race detector, and `go vet` is clean. I haven't run it as a live server: something else on your machine is already listening on `:8080`. Those responses came from that other program, not this code, and I left it alone. I also haven't committed anything.
+
+**What's there**
+- **`booking/handler.go`**: `NewHandler(dataDir)` with my own router. Every response is JSON with `Content-Type: application/json`, including 404s for unknown paths and 405s for wrong methods (Go's built-in router would answer those in plain text).
+- **`booking/store.go`**: saves rooms, bookings and both id counters to `dataDir/state.json`, creating the folder if needed. Each save is complete or not written at all, so a crash can't leave a half-written file. If a save fails, the in-memory change is undone and the client gets a 500, so memory and disk never disagree.
+- **`cmd/rooms/main.go`**: serves on `:8080` with `./data`. `.gitignore` excludes `data/`.
+- **`booking/handler_test.go`**: tests for every rule in the spec. Highlights:
+  - bookings are checked in the spec's order (404, then 400, 422, 409), and adjacent bookings are allowed;
+  - times in any offset come back in UTC with `Z`, and the quarter-hour check uses UTC (so `+05:45` is accepted and `+05:20` rejected);
+  - a booking over midnight shows on both days, and availability merges intervals and returns `[]` when the day is full;
+  - ids are never reused after a delete or a restart;
+  - 50 requests for overlapping times at once produce exactly one booking.
+
+**Choices the spec left open** (worth checking, since other services will rely on them):
+- `title` is stored trimmed, like room `name`.
+- A room name's 60-character limit counts characters, not bytes.
+- A non-integer `capacity` or `guests` (e.g. `1.5`), a missing field, or extra text after the JSON gets a 400.
+- An id that isn't a number (`/rooms/abc`) is an unknown path, so 404. A wrong method on a valid id is 405 even if that room doesn't exist.
+- For the list and availability endpoints, a missing room's 404 comes before a bad `date`'s 400, matching the booking order. A repeated `?date=` is a 400.
+- Bookings that start at the same time are listed by id.
+- A corrupt `state.json` makes `NewHandler` return an error rather than starting empty.
+- Only one handler at a time should use a given data folder. Overlap protection works within one process, not across two.

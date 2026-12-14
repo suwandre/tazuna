@@ -1,0 +1,15 @@
+Implemented the duration-parentheses round-trip fix.
+
+Changes:
+- Added `Wrapped` to `NumberLiteral` and made its `String()`/`Pretty()` output preserve parentheses.
+- Updated duration parsing so parenthesized number literals retain their wrapper when stored in offset/range/step expression fields.
+- Kept unary signs outside parentheses, e.g. `foo offset -(5)` now round-trips exactly.
+- Updated unary duration pretty-printing to match `String()`.
+- Added round-trip cases to `printer_test.go` and updated existing AST expectations in `parse_test.go`.
+- Regenerated `generated_parser.y.go`.
+
+Verification:
+- `go test ./promql/parser`
+- `go test ./promql/... ./web/api/v1`
+
+All passed.

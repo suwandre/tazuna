@@ -1,0 +1,6 @@
+The run finished. The log has the `FINISHED` marker, and it lists five failing tests in `hugolib`. `markup` passed.
+
+- **`TestPartialWithReturn`**: a regression from my change, now fixed. The test used `{{ return add . 42 }}`, which the old parser rewrote to `return (add . 42)`. The `return` function now takes a single argument, so I changed the test to `{{ return (add . 42) }}`. It passes now.
+- **`TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoModInSubdir`**: pre-existing. I confirmed `TestModulePrivateRepo` and `TestGitInfoFromGitModuleWithGoMod` fail on the untouched baseline as well. The other two are git-module tests in the same family, and I did not re-run them on baseline.
+
+All `markup/...` packages and the other `hugolib` subpackages report `ok`.

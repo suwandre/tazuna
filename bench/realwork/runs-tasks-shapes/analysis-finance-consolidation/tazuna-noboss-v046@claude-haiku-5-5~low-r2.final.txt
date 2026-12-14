@@ -1,0 +1,21 @@
+I've written the FY2025 answers to `answers.json` in the format the memo asks for.
+
+| Question | Answer |
+|---|---|
+| Revenue (USD) | 32,277,713.15 |
+| COGS (USD) | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | 4,138,147.30 / 6,072,650.41 / 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Top 3 external customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+**How I got there**
+- **DE01 duplicates:** 72 entry IDs appear twice in the German export. The duplicate rows are identical, so I counted each entry once.
+- **Reversals:** 420 entries reverse another entry, and each one names an entry that exists. I excluded both sides, giving 840. This is also how I read the count question: it counts every entry rule 2 removed, not only the reversing rows.
+- **Conversion and filters:** each entry is converted at its own month's average rate, and FY2025 is filtered by entry date. Intercompany is identified by the exact codes US01, DE01 and JP01 as counterparties.
+- **Customer ranking:** it uses external counterparties only, after netting contra-revenue.
+
+I did not commit anything. The calculation script is in `/tmp/fin-calc-v046/calc.py` outside the project, if Controlling wants to rerun it.

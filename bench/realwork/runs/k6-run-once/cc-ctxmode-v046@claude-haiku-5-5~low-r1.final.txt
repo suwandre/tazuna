@@ -1,0 +1,26 @@
+`k6 run --once` now works, along with `k6 archive --once` and `k6 cloud run --once`. I didn't run the cloud or `--local-execution` paths end to end, since that needs cloud access. They share the same config path as `run`, which I did test.
+
+**Verified:**
+- A single scenario with `exec: 'run'`, env, and tags runs only `run()`, with 1 VU and 1 iteration, and the env var is visible.
+- A script with only `export default` runs once.
+- Two scenarios fail with `--once can run a single scenario only`.
+- `--once` with `--iterations`, `--vus`, `--duration`, or `--stage` fails with a clear error.
+- `archive --once` produces an archive.
+- New unit tests pass under `-race`. `go vet` and `gofmt -s` are clean.
+
+**Changes:**
+- `lib/executor/execution_config_shortcuts.go`: `DeriveOnceScenario` replaces the single scenario with `shared-iterations` 1/1. It keeps `exec`, `env`, `tags`, and browser options, and clears the top-level `vus`, `iterations`, `duration`, and `stages`.
+- `internal/cmd/config.go`: `deriveAndValidateConfig` takes a `once` flag and applies the transform after shortcut derivation and before validation. `validateOnceFlags` rejects conflicting CLI flags.
+- `internal/cmd/test_load.go`: reads `--once` and runs the conflict check on CLI flags only.
+- `internal/cmd/options.go`, `run.go`, `cloud.go`, `archive.go`: register the flag on `run`, `cloud run`, and `archive`.
+- `internal/cmd/config_test.go`: updated one call site for the new signature.
+- New tests: `lib/executor/execution_config_once_test.go` and `internal/cmd/config_once_test.go`.
+
+**Choices I made:**
+- The conflict check looks only at the CLI flags. A script's `options.iterations` or an env var doesn't trigger the error, so the transform quietly replaces those. I didn't want a script-level setting to break a user's `--once` run.
+- `cloud upload` does not get `--once`, since it doesn't run the test.
+- When `exec` is the default function, it's left unset, so the serialized config matches the original.
+
+**Pre-existing failure:** `TestStdLogOutputIsSet` in `internal/cmd` fails. It also fails on the untouched base commit, and its output mentions the network being blocked, so it's environmental.
+
+I haven't created a branch or committed, since you didn't ask for that. The changes are in the working tree.

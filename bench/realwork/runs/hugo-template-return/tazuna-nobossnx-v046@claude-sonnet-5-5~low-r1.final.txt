@@ -1,0 +1,19 @@
+`return` now works anywhere, not just as the last command of a partial. It stops execution and can carry an optional value.
+
+**Tests:** the `tpl/...` and `hugolib` tests pass except for the failures below. I didn't run `./check.sh`.
+- `TestVimeoShortcode` fails identically on the base commit, so it isn't from this change.
+- Four `hugolib` git-module tests (`TestGitInfoFromGitModuleWithVersionQuery`, `TestModulePrivateRepo`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`) fail because they need network access to GitHub, which this environment blocks.
+
+**How it works**
+- `return` calls a new `Namespace.Return` in `tpl/partials/partials.go`, which gives back a `*texttemplate.ReturnError{Value}`.
+- The patched Go template package, in both `evalCall` paths (`exec.go` and `hugo_template.go`), re-panics that error instead of wrapping it. `errRecover` hands it back as the `Execute` error, and `range`'s existing recover passes it through.
+- In a partial, `doInclude` takes the value from the error. A partial with no `return` still gives its rendered output.
+- In any other template, `TemplateStore.ExecuteWithContext` treats the error as a normal early exit, with the output so far kept.
+
+**Removed:** the `contextWrapper` and its `Set` method, the `HasReturn` flag, and the template rewrite that wrapped partials in a `range`.
+
+**Compatibility:** I kept one small rewrite in `templatetransform.go`: `return add . 42` becomes `return (add . 42)`. The existing `TestPartialWithReturn` depends on that form.
+
+**Test changes**
+- I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers an early return inside `if` and `range` in partials, a bare `return`, a partial with no return, and an early return in a page template.
+- I changed what `TestPartialReturnPanicIssue13600` expects. It now checks for `error calling delimit` instead of `wrong number of args for string`, because `return` is no longer stripped before the pipeline is evaluated. The error is still raised, just by `delimit` first.

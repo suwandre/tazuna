@@ -1,0 +1,29 @@
+The booking service is built. Everything in SPEC.md is implemented using only the standard library, and the tests pass under the race detector, five runs in a row. I also ran the real binary and checked it with curl. Nothing is committed yet.
+
+**Files**
+- `booking/handler.go` has `NewHandler`, the routing, the request checks in the spec's order, and the JSON responses.
+- `booking/store.go` holds the data in memory and saves it to disk.
+- `booking/model.go` has the types and the time, date and name checks.
+- `booking/booking_test.go` has the tests (91% coverage).
+- `cmd/rooms/main.go` serves on `:8080` with `./data` by default. I added `-addr` and `-data` flags, and it shuts down cleanly on SIGINT/SIGTERM.
+
+**How the guarantees are met**
+- **No overlapping bookings:** one write lock covers the capacity check, the overlap check, the insert and the save to disk. Two concurrent requests can't both pass the overlap check.
+- **Saving:** every change rewrites `dataDir/state.json` safely (write a temp file, flush it, rename it over the old one), and the change is saved before the request gets its answer. If the save fails, the change is undone and the client gets a 500. No id is used up in that case.
+- **Restarting:** a new handler on the same folder picks up the rooms, bookings and both id counters. Deleted ids are never reused, even when the newest booking was the one deleted. A corrupt state file makes `NewHandler` return an error rather than starting empty.
+
+**Choices where the spec is silent** (worth checking, since other services will depend on these):
+- **Booking titles** are only checked for being non-empty after trimming. They're stored as sent, whereas room names are stored trimmed, because the spec says so.
+- **Bad ids** in the path (`/rooms/abc`, `/rooms/0`, `/rooms/01`) get 404.
+- **Wrong methods:** a known path shape with the wrong method gets 405 with an `Allow` header, even if the id is bad. `HEAD` also gets 405, because it isn't listed in the spec.
+- **Lists and availability check the room first:** a missing room is a 404 before a bad `?date=` is a 400, the same order the booking rules use.
+- **Dates:** an empty `?date=` or a repeated one is a 400. A booking ending exactly at midnight doesn't count for the next day.
+- **Request bodies** over 1 MiB get 413. Unknown JSON fields are ignored, and numbers must be whole (`2.5` or `"8"` is a 400).
+- **Error bodies:** 404 and 405 answers also send a JSON error body.
+- **Content-Type** is exactly `application/json` with no charset. The 204 from a delete has no body and no Content-Type.
+
+**Limitations**
+- Every change rewrites the whole state file. That's fine at meeting-room scale but would need a different storage approach for very large data.
+- Two handlers serving the same folder at the same time would overwrite each other's saves. The spec only covers opening a new handler after the last one stopped.
+
+Another process on this machine is already using port 8080. My first curl check accidentally reached it: two POSTs, both rejected, so nothing was created. I left that process alone and ran the real check on port 18089.

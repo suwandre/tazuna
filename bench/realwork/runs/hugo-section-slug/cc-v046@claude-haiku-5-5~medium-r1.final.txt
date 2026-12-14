@@ -1,0 +1,20 @@
+Section, taxonomy, and term pages now honour `slug`. The issue's example produces `es/ayuda/` and `es/ayuda/como-frobear/`, and the nested sections and taxonomies follow the same rule. The changes are uncommitted.
+
+**How it works**
+
+- A page's `slug` replaces its directory name for the directory's URL and for every page under it. This is per language, so `_index.es.md` controls the Spanish path.
+- Hugo already uses a slug as a page's own base name, so that part of the example was already working. Only the section segment was missing.
+- `hugolib/page__paths.go` now computes the slugged directory. It uses the section's `Parent()` chain, and for regular pages it keeps any plain directories between the nearest section and the page.
+- `resources/page/page_paths.go`: `TargetPathDescriptor.Section` (a `*paths.Path`) is replaced by `Dir string`, which holds the slugged directory. `CreateTargetPaths` uses it for both branch and regular pages.
+
+**Tests**
+
+- New file `hugolib/section_slug_test.go` with three integration tests: `TestSectionSlugMultilingual` (the issue's example), `TestSectionSlugAppliesToPagesInNonSectionDirectories`, and `TestSectionSlugTaxonomyAndTerms`. All pass.
+- `go test ./hugolib/... ./resources/...`: the only failures are `TestModulePrivateRepo`, the `TestGitInfo*` tests, and three remote-fetch tests in `resources/resource_factories/create`. I stashed my changes and they fail on the untouched baseline too, so they are not caused by this change.
+- My first version broke nine existing tests, which is why the final design uses the nearest section plus the remaining directory. The final version passes all of them.
+- `./check.sh` could not run here because it needs to download staticcheck. I ran gofmt and `go vet` on the changed packages instead, and both are clean.
+
+**Not done**
+
+- Docs under `docs/` are not updated for section, taxonomy, or term `slug`.
+- Nothing is committed.

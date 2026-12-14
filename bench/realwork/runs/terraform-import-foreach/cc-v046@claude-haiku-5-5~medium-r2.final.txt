@@ -1,0 +1,17 @@
+The bug is fixed: all import blocks for different instances of the same resource are now honored. The reproduction now plans `2 to import, 0 to add, 2 to change`, the same as 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) keyed its results by the resource block (`ConfigResource`), not by instance. When a second import block targeted the same resource, it hit the dedup `continue` and was dropped silently. Single-instance resources were unaffected because each one has its own key, which matches the report. The regression came from the 1.16 import-in-modules refactor (#38352); the config-level duplicate check already compares full instance addresses, so it was never the problem.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of every import block. A block is dropped only when an ancestor module's block targets the same instance, or when either target is dynamic and an ancestor already targets that resource. Parent-over-child override behavior is preserved. Each statement records its static instance key internally.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates the slice. This also covers validate, which uses the same function.
+- `internal/terraform/transform_config.go`: import targets for resources that aren't in config are now grouped per resource. Previously each target got its own node, so several blocks for one missing resource would have created duplicate graph nodes.
+
+**Tests:**
+- `TestContext2Plan_importMultipleStaticInstancesOfSameResource` (in `internal/terraform/context_plan_import_test.go`): three import blocks for three instances of a `for_each` resource, declared out of key order. It fails without the fix with the same symptom as the report, and passes with it.
+- `TestFindImportStatements_multipleInstancesOfSameResource` (new `internal/refactoring/import_statement_test.go` with fixture `testdata/import-statements/`): checks the override rule and that sibling instances are kept.
+- `go test ./internal/terraform/ ./internal/refactoring/ ./internal/configs/` passes. `./internal/command/` has two failures, `TestInit_providerLockFileReadonly` (default and readonly), which also fail on the unmodified tree (a provider checksum mismatch in this environment), so they're unrelated.
+
+**Not changed:** `concreteResource` still takes the generated-config import block from `importTargets[0]`. That only affects config generation (`-generate-config-out`), which the code already marks as unsupported for `for_each` resources, so I left it alone.
+
+I haven't committed anything. I also left the `/tmp` directories alone: `/tmp/repro` and `/tmp/tfbin` were pre-existing and owned by another user, so I worked in my own temp directory instead.

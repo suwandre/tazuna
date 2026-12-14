@@ -1,0 +1,12 @@
+I implemented the library in `src/cron.ts` and added tests in `test/cron.test.ts`. All 15 tests pass with `node --test`. A fuzz run also agreed with `matches`: it compared `nextRuns` for 300 random expressions against checking every minute with `matches`. That checks `nextRuns` against `matches` rather than against an independent source. I haven't committed anything.
+
+- **Exports:** `CronError`, `parse`, `nextRuns` and `matches`, with the behaviour SPEC.md describes. It uses only erasable TypeScript.
+- **Date handling:** `nextRuns` works out dates itself, so it handles years before 1970 and before year 100, and the Gregorian leap rule (2100 is not a leap year). It walks day by day within the listed months and does not step minute by minute. 200 runs of `0 0 29 2 *` finish in a few milliseconds.
+- **Day rule:** a day-of-month or day-of-week field that starts with `*` counts as unrestricted, and then a day must match both fields. Otherwise either one is enough.
+- **Never-fires check:** this applies only when the day-of-week field starts with `*`, as the spec says. `0 0 30 2 *` is rejected, and `0 0 29 2 *` and `0 0 30 2 1` are accepted.
+- **Return values:** `parse` returns a fresh copy of the schedule each time, so callers can't change the cached one.
+- **Spec gaps I settled:**
+  - `7/2` in the day-of-week field throws a `CronError`. The spec defines `a/n` as `a-6/n` there, which makes 7-6 a backwards range.
+  - `matches` throws a `RangeError` for an invalid `Date`, to match `nextRuns`.
+  - A non-string expression gives a `CronError`.
+  - `nextRuns` throws a `RangeError` if the next run would fall past the largest date JavaScript supports.

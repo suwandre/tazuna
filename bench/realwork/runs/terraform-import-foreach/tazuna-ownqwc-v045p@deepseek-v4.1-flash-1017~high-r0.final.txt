@@ -1,0 +1,8 @@
+Implemented the fix.
+
+Root cause: `refactoring.FindImportStatements` deduplicated import blocks using a map keyed by `addrs.ConfigResource`, so multiple import blocks targeting different instances of the same `for_each` resource collapsed to one. It now returns a slice and deduplicates using the evaluated config resource plus instance key when statically known, while preserving parent-module override behavior for the same instance (and whole-resource overrides for dynamic/`for_each` imports).
+
+Added `TestContext2Plan_importForEachMultipleBlocks`, which verifies both import blocks are honored with their respective IDs and no resource is planned for creation.
+
+Verified with:
+`go test ./internal/terraform -run 'TestContext2Plan_importForEachMultipleBlocks|TestContextApply_import_duplication|TestContextPlan_import_in_module_matches_root_to_addr' -count=1`

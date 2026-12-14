@@ -1,0 +1,17 @@
+Completed the 2025 Brenner household return. `answers.json` is written and validated.
+
+Key figures:
+- Employment income: **141,605.16**
+- Taxable interest: **949.51**
+- Dividend income: **8,479.59**
+- Capital gains: ST **-13,586.32**, LT **35,361.97**, taxable **5,443.91**, carryforward **2,412.40**
+- Rental income: **8,122.26**
+- Total income: **164,600.43**
+- Deductions: donations **5,395.60**, childcare **6,940.75**, work **624.47**
+- Taxable income: **128,639.61**
+- Income tax: **22,751.88**
+- Credits: child **4,523.97**, dividend **438.16**
+- Tax paid: **20,316.55**
+- **Balance due: -2,526.80** (refund)
+
+Checks run: JSON validity, component-to-total arithmetic, taxable-income reconciliation, tax/credit/balance reconciliation, independent rental recomputation, and capital-gains proceeds/cost reconciliation against both brokers.

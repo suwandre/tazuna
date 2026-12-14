@@ -1,0 +1,25 @@
+A quoted `"{"` or `"}"` is now treated as a plain argument instead of opening or closing a block. The Caddyfile from the issue now works, and so do backtick-quoted braces and heredocs containing a brace.
+
+**Cause:** the Caddyfile reader decided whether a token opened or closed a block by comparing only its text with `"{"` or `"}"`. Quoting was mostly ignored, so `respond "{"` treated the `{` as opening a block ("wrong argument count") and `respond "}"` treated the `}` as closing one ("Unexpected '}'").
+
+**Fix** (in `caddyconfig/caddyfile`):
+- In `lexer.go`, two new helpers, `isOpenBrace()` and `isCloseBrace()`, count a brace as a block delimiter only when it was not quoted.
+- Every place in `dispenser.go` and `parse.go` that checked for a block brace now uses them: argument and block reading, error messages, site addresses, server blocks, directives, snippet/route capture and brace counting during imports.
+- One existing check in `directive()` that already special-cased quoted braces is now redundant, so I removed it.
+- The "site addresses cannot end with a curly brace" hint now only fires for unquoted addresses.
+
+No other package compares tokens against `{` or `}` directly; they all go through these functions, so the fix covers every Caddyfile directive.
+
+**Tests:**
+- `parse_test.go`: new table cases for `"{"`, `"}"`, backticks, heredocs, quoted braces inside real blocks, and a quoted brace as the first word on a line. One error case: an unclosed site block followed by `respond "}"` must still fail.
+- `parse_test.go`: `TestQuotedBracesInSnippetsAndImportBlocks` covers snippets, `{block}` and `{blocks.*}`; `TestQuotedBraceSiteAddress` covers a quoted brace in a site address.
+- `dispenser_test.go`: `TestDispenser_QuotedBraces` covers reading arguments and blocks.
+
+**Results:**
+- `go test -race ./caddyconfig/... ./modules/caddyhttp/...` passes.
+- I also checked by hand with `caddy adapt`: it produces bodies `{` and `}` and header value `{`. `caddy fmt` leaves the file unchanged.
+- `go test ./caddytest/integration/` has failures, all in the `TestProxyProtocol*` tests. The same set fails on the unmodified code in this environment, so this change didn't cause them. The Caddyfile adapt tests in that package pass.
+
+**Behaviour change:** anyone who relied on a quoted `"{"` working as a block opener will now get the literal string. That seems to be what the issue wants, but reviewers should know.
+
+Per the project's AGENTS.md, if you open a PR, say it was AI-assisted (Claude Opus 5.5), and make sure you can explain every changed line.

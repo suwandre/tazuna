@@ -1,0 +1,24 @@
+The QC answers for run 42 are in `answers.json`, in the README's format. Only S03 fails the acceptance threshold: 70.44% of its reads pass, below the 85% cutoff.
+
+I applied every correction and instruction in `run_notes.md`:
+- **Barcode swap:** S03's reads come from the `TTAGGCAT` file and S04's from `TGACCAGT`, the reverse of what the sample sheet says.
+- **S08 withdrawn:** it has no key anywhere and isn't counted in any total, condition or list, although its `GATCAGTC` reads are still in `fastq/`.
+- **S05 on two lanes:** I counted reads from both lane files (2,550 reads in total).
+- **Plain and gzipped files:** I read both kinds. All the reads are clean: every record is well formed and 76 bases long, with no Windows line endings.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| **S03** | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Run totals:** 87.88% of reads pass. The step-1 adapter cut shortened 3,899 reads.
+- **Discarded reads:** 1,862 too short, 298 with too many N bases, and 634 for low quality. These add up exactly to reads in minus reads passing.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated. Neither is a close call or a tie.
+- **No borderline cases:** none of the rounded values was a tie at the rounding point, and the threshold verdicts are clear. The next-weakest sample, S07, passes at 86.8%. S05 has the fewest passing reads, 2,358, still above the 2,000 minimum.
+
+The script I used is at `/tmp/qc42/qc.py`, outside the repo, if anyone wants to rerun it. I haven't committed `answers.json`.

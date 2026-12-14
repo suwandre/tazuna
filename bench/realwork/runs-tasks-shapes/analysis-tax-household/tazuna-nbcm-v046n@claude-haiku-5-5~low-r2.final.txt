@@ -1,0 +1,27 @@
+I've written the 2025 return to `answers.json`. The household is due a refund of 2,526.80 T.
+
+| Field | Amount (T) |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | -13,586.32 / 35,361.97 |
+| capital_gains: taxable / loss_carryforward_to_2026 | 5,443.91 / 2,412.39 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | -2,526.80 |
+
+Key decisions in the calculation:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Kettle Lane's 2024 statement is excluded. Ada's pension contributions are capped at 10,000 T.
+- **Interest:** Includes the Lumen Bank interest and its corrections, plus the three certificates. Pia's account is included. The 1,000 T savings allowance is applied.
+- **Capital gains:** Northgate sales use the lot each sale names. Fernhill sales use first-in-first-out. Cancelled trades are excluded. The 13,300.22 T carried from 2024 offsets half of the net gain.
+- **Rental:** Unit A rent less its costs and the rented share (96/175) of shared running costs and mortgage interest, less depreciation. Mortgage principal, improvements and deposits are excluded.
+- **Deductions:** Donations count only to charities registered on the donation date, capped at 1,500 T per charity. Refunds take the refunded receipt's date and payee. Childcare is limited to Pia and Ole, since Max was 13 at year end. Work costs are counted above 600 T per adult.
+- **Credits and tax paid:** Child credit covers three children under 18 (Lina turned 18 in November), reduced by 6% of total income above 150,000 T. Tax paid is the withholding on the counted statements, plus 657.25 T withheld on domestic (TWX) dividends, plus the four 2025 instalments of 650 T.
+
+I did not write a test suite, since the task was a one-off calculation rather than a code change. The calculation was done in a script outside the repository (`/tmp/taxwork/calc.py`), and the output file is valid JSON. Nothing has been committed.

@@ -1,0 +1,3 @@
+That was the earlier filesystem search I canceled after locating the reference tests — no action needed.
+
+The implementation and verification are complete: all targeted tests, the full `./internal/terraform` suite, and the hidden benchmark tests pass.

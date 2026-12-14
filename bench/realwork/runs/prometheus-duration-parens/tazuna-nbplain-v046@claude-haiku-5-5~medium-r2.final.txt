@@ -1,0 +1,22 @@
+Parenthesised plain literals now survive `Expr.String()` in duration positions. All five "loses parens" cases from the issue round-trip, and the parser, `promql`, `rules` and `rulefmt` test packages pass.
+
+**Cause:** `paren_duration_expr` unwrapped a `*NumberLiteral` and returned it bare. The offset and range consumers then stored only the numeric value, so the printer had nothing to print parens from. The existing `DurationExpr.Wrapped` path only covered non-literal expressions.
+
+**Fix** (in `promql/parser/generated_parser.y`, `parse.go`, regenerated `generated_parser.y.go` with the repo's goyacc):
+- A parenthesised literal is now wrapped in a `*DurationExpr` with `Wrapped: true`, the same mechanism used for `(5m + 1m)`.
+- `-(5)` becomes a unary SUB around that wrapper. The old `wrapped` flag on `applyUnaryOpToDurationExpr` is gone; the paren form has its own helper.
+- Parse-time validation still sees through the wrapper via a new `durationLiteralValue` helper, so `foo[(0)]`, `foo[-(5)]`, `4d/(0)` and `4d%(0)` still fail to parse.
+
+**Behaviour changes to be aware of:**
+- `+(5)` prints as `(5)`, not `+(5)`. The unary plus is dropped, matching the existing `foo offset +(5*2)` → `(5 * 2)`.
+- For parenthesised literals, `OriginalOffset`/`Range` are now filled in by the duration visitor at query preparation rather than by the parser. This is the same path non-literal duration expressions already use.
+- The error for `foo[(0)]` now points at the parenthesised span (starting at the `(`) instead of the bare `0`.
+
+**Tests:**
+- `printer_test.go`: round-trip cases added to `TestExprString` (offset, range, subquery, and nested forms).
+- `parse_test.go`: the `foo offset +(5)` and `-(5)` expectations were updated to the new AST shape. Added error cases for `4d/(0)` and `foo[(0)]`.
+- `durations_test.go`: new table test `TestDurationVisitorParenthesisedLiterals` checks evaluated offsets and ranges.
+
+`golangci-lint` is clean on the parser package. It reports gofumpt issues in `promql/bench_test.go`, `promql/engine.go`, `promql/functions.go` and `promql/promql_test.go`, which I didn't touch.
+
+I haven't committed anything or opened a PR. The AGENTS.md conventions (`git commit -s`, the `release-notes` block, `Fixes #…`) still apply when you do. The issue's reference to #18768 is unaddressed here, as it is in a separate branch.

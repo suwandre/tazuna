@@ -1,0 +1,20 @@
+I've written the URL shortener in one file, `server.mjs`, using only Node's standard library. I ran a scripted set of requests against it and they all gave the answers the spec calls for. There is no test suite in the repo, and I haven't committed anything.
+
+**What I checked:**
+- **Creating links:** an alias works, and `Docs` and `docs` are separate links. A taken alias gets 409 and a reserved word gets 400. Bad URLs, the wrong `Content-Type` (415), bodies over 8 KiB (413), a body that isn't a JSON object, and a field of the wrong type are all refused.
+- **Expiry and redirects:** `2026-03-08T02:00:00+02:00` is stored as `…T00:00:00.000Z`, and February 30 is rejected. A redirect gives a 302 with non-ASCII characters in the URL percent-encoded, plus `no-store`, and adds a click. Once the link has expired it gives 410.
+- **Rate limit:** the 11th creation within 60 seconds gets a 429 with `Retry-After: 60`.
+- **Deleting:** no token gives 401, a wrong token 403, the right one 204. After that the link is 404 everywhere.
+- **Other errors:** wrong methods get 405 with an `Allow` header, and unknown `/api/` paths get a JSON 404.
+- **Restart and load:** a new server on the same data folder still treats a deleted code as taken (409). 200 simultaneous clicks on one link were all counted.
+- **Command line:** `node server.mjs --port … --data …` starts and serves.
+
+**How it works:**
+- All links, click counts and every code ever used (including deleted ones) live in `links.json` in the data folder. Each change is written to a temporary file, flushed to disk and renamed into place before the response goes out. Changes are made one at a time, so simultaneous requests can't interleave or lose updates.
+- Only a hash of each delete token is stored, so the raw token is never saved anywhere.
+
+**Things to know before it goes live:**
+- **Clients behind a proxy:** the rate limit counts by the connection's IP address. If the server sits behind a reverse proxy, every client shares the proxy's address and so shares one limit.
+- **Write cost:** every click rewrites the whole data file. That's fine at small scale but gets slower as the number of links grows.
+- **`HEAD` requests:** these aren't supported and get a 405, because the spec doesn't list them.
+- **The form page:** it doesn't offer expiry, since the spec makes expiry API-only.

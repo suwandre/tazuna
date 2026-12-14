@@ -1,0 +1,16 @@
+I implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`. The four tests in `test/cron.test.ts` pass under `node --test`. There is no `tsc` here, so I haven't type-checked it beyond Node running it.
+
+The tests cover:
+- **Parsing:** steps, names and macros.
+- **Invalid expressions:** the invalid cases from the spec.
+- **`nextRuns` edge cases:** the Feb 29 gap across 2100, and the `RangeError` cases.
+- **Day-of-month/day-of-week rule:** the either/both behaviour.
+- **Speed:** 200 runs of `0 0 29 2 *` finish in under 500 ms.
+
+`Schedule` carries two extra flags, `dayOfMonthRestricted` and `dayOfWeekRestricted`, for the either/both rule.
+
+Two behaviours the spec leaves open:
+- **Day-of-week `7/2`:** it throws a `CronError`. The spec defines `a/n` as `a-L/n` with `L` = 6 for day of week, which puts the start after the end.
+- **Search limit:** `nextRuns` throws a `RangeError` if it finds no run within 400 years of the last one. I added this as a safety limit, and valid expressions never reach it.
+
+I did not commit anything.

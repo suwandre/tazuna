@@ -1,0 +1,24 @@
+I've written the FY2025 answers to `answers.json`. A few input checks came back clean, but there is no reference figure to compare the totals against.
+
+| Item | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded (all files, all dates) | 840 |
+
+**How it was counted:** I followed the memo's six rules as written. I also trimmed stray spaces from fields, and treated a counterparty as intercompany regardless of upper or lower case. Calculations kept full precision and were rounded only at the end.
+
+**What I checked:**
+- Every time the German export repeated an entry ID, the repeated line was identical, so counting each ID once lost nothing.
+- Every entry marked as a reversal points to an entry that exists in the data.
+- Every account in the ledgers is in the chart of accounts.
+
+The script I used is `/tmp/s/a.py`. It's outside the project folder, so move it in if you want to keep it.

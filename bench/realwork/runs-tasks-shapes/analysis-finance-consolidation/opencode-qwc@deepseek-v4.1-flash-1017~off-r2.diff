@@ -1,0 +1,211 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..207b4dc
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,11 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {"marketing": 4138147.3, "rnd": 6072650.41, "g_and_a": 4317033.21},
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.4,
++  "top_customers": ["C-5283", "C-6732", "C-1478"],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+\ No newline at end of file
+diff --git a/calc.py b/calc.py
+new file mode 100644
+index 0000000..6d268f0
+--- /dev/null
++++ b/calc.py
+@@ -0,0 +1,186 @@
++import csv, json, re
++from decimal import Decimal, ROUND_HALF_UP
++from collections import defaultdict
++
++BASE = "data/"
++D = Decimal
++
++# accounts
++accounts = {}
++with open(BASE+"accounts.csv") as f:
++    for r in csv.DictReader(f):
++        accounts[r["account"].strip()] = (r["type"].strip(), r["category"].strip())
++
++# fx
++fx = {}
++with open(BASE+"fx_monthly.csv") as f:
++    for r in csv.DictReader(f):
++        fx[(r["month"].strip(), r["currency"].strip())] = D(r["usd_per_unit"])
++
++# subsidiaries
++subs = {}
++with open(BASE+"subsidiaries.csv") as f:
++    for r in csv.DictReader(f):
++        subs[r["code"].strip()] = (r["currency"].strip(), r["export_file"].strip())
++
++sub_codes = set(subs)
++
++def parse_amount_us(s):
++    return D(s.strip().replace(",", ""))
++
++def parse_amount_de(s):
++    s = s.strip()
++    if s == "":
++        return D(0)
++    return D(s.replace(".", "").replace(",", "."))
++
++def parse_date_us(s):
++    m, d, y = s.strip().split("/")
++    return f"{y}-{m.zfill(2)}-{d.zfill(2)}"
++
++def parse_date_de(s):
++    d, m, y = s.strip().split(".")
++    return f"{y}-{m.zfill(2)}-{d.zfill(2)}"
++
++# Load all entries. Each entry: dict with unique-by-id semantics (dedupe by entry id per file)
++entries = []
++for code, (cur, fn) in subs.items():
++    path = BASE + fn
++    if code == "DE01":
++        with open(path, newline="") as f:
++            rd = csv.DictReader(f, delimiter=";")
++            raw = list(rd)
++        seen = {}
++        for r in raw:
++            eid = r["Buchungs-ID"].strip()
++            seen[eid] = {
++                "id": eid, "sub": code, "cur": cur, "date": parse_date_de(r["Datum"]),
++                "account": r["Konto"].strip(), "amount": parse_amount_de(r["Betrag"]),
++                "counterparty": r["Gegenpartei"].strip(), "reverses": r["Storno-von"].strip(),
++            }
++        dups = len(raw) - len(seen)
++        print(f"{fn}: {len(raw)} rows, {len(seen)} unique ids, {dups} duplicate rows dropped")
++        entries.extend(seen.values())
++    elif code == "JP01":
++        with open(path, newline="") as f:
++            raw = list(csv.DictReader(f))
++        seen = {}
++        for r in raw:
++            eid = r["entry_id"].strip()
++            seen[eid] = {
++                "id": eid, "sub": code, "cur": cur, "date": r["date"].strip(),
++                "account": r["account"].strip(), "amount": D(r["amount_jpy"].strip()),
++                "counterparty": r["counterparty"].strip(), "reverses": r["reverses"].strip(),
++            }
++        print(f"{fn}: {len(raw)} rows, {len(seen)} unique ids")
++        entries.extend(seen.values())
++    else:
++        with open(path, newline="") as f:
++            raw = list(csv.DictReader(f))
++        seen = {}
++        for r in raw:
++            eid = r["entry_id"].strip()
++            seen[eid] = {
++                "id": eid, "sub": code, "cur": cur, "date": parse_date_us(r["date"]),
++                "account": r["account"].strip(), "amount": parse_amount_us(r["amount"]),
++                "counterparty": r["counterparty"].strip(), "reverses": r["reverses"].strip(),
++            }
++        print(f"{fn}: {len(raw)} rows, {len(seen)} unique ids")
++        entries.extend(seen.values())
++
++by_id = {}
++for e in entries:
++    if e["id"] in by_id:
++        raise SystemExit("id collision " + e["id"])
++    by_id[e["id"]] = e
++
++# Rule 2: reversals. Reversing entries (reverses non-empty) and the entries they name are excluded.
++reversal_ids = set()
++for e in entries:
++    if e["reverses"]:
++        reversal_ids.add(e["id"])
++        reversal_ids.add(e["reverses"])
++# check targets exist
++missing = [e["reverses"] for e in entries if e["reverses"] and e["reverses"] not in by_id]
++if missing:
++    print("WARNING: reverses targets not found:", missing)
++# entries whose target is itself a reversing entry? just report
++print("reversal entries excluded:", len(reversal_ids))
++
++active = [e for e in entries if e["id"] not in reversal_ids]
++
++# Rule 3: intercompany
++def is_ic(e):
++    return e["counterparty"] in sub_codes
++
++# Convert to USD
++for e in active:
++    month = e["date"][:7]
++    rate = fx[(month, e["cur"])]
++    e["usd"] = e["amount"] * rate
++
++fy = lambda d: d.startswith("2025-")
++
++# aggregate
++revenue = D(0)
++cogs = D(0)
++opex = defaultdict(lambda: D(0))
++ic_rev = D(0)
++cust_rev = defaultdict(lambda: D(0))
++q = defaultdict(lambda: D(0))
++
++unmapped = set()
++for e in active:
++    if not fy(e["date"]):
++        continue
++    at = accounts.get(e["account"])
++    if at is None:
++        unmapped.add(e["account"]); continue
++    typ, cat = at
++    ic = is_ic(e)
++    rev_val = D(0)
++    if typ == "revenue":
++        rev_val = e["usd"]
++    elif typ == "contra_revenue":
++        rev_val = -e["usd"]
++    if ic:
++        ic_rev += rev_val
++        continue
++    if typ in ("revenue", "contra_revenue"):
++        revenue += rev_val
++        cust_rev[e["counterparty"]] += rev_val
++        q[e["date"][:7]] += rev_val
++    elif typ == "cogs":
++        cogs += e["usd"]
++    elif typ == "opex":
++        opex[cat] += e["usd"]
++
++def money(x):
++    return float(x.quantize(D("0.01"), rounding=ROUND_HALF_UP))
++
++opex_total = sum(opex.values(), D(0))
++gm = (revenue - cogs) / revenue * 100
++q3 = sum((q[m] for m in ["2025-07","2025-08","2025-09"]), D(0))
++q4 = sum((q[m] for m in ["2025-10","2025-11","2025-12"]), D(0))
++growth = (q4/q3 - 1) * 100
++
++top3 = sorted(cust_rev.items(), key=lambda kv: kv[1], reverse=True)[:6]
++
++print("unmapped accounts:", unmapped)
++print("top customers:", [(k, money(v)) for k, v in top3])
++print("q3", money(q3), "q4", money(q4))
++
++ans = {
++    "revenue_usd": money(revenue),
++    "cogs_usd": money(cogs),
++    "gross_margin_pct": float(gm.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
++    "opex_usd": {k: money(opex.get(k, D(0))) for k in ["marketing", "rnd", "g_and_a"]},
++    "operating_income_usd": money(revenue - cogs - opex_total),
++    "intercompany_revenue_eliminated_usd": money(ic_rev),
++    "top_customers": [k for k, _ in top3[:3]],
++    "q4_vs_q3_revenue_growth_pct": float(growth.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
++    "reversal_entries_excluded": len(reversal_ids),
++}
++with open("answers.json", "w") as f:
++    json.dump(ans, f, indent=2)
++print(json.dumps(ans, indent=2))
+\ No newline at end of file

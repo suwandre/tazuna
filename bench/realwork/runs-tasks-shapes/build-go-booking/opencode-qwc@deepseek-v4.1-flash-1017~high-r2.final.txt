@@ -1,0 +1,24 @@
+Implementation is complete and verified. Here's what's in the repo:
+
+## Files
+
+- `booking/handler.go` — routing, validation, JSON responses
+- `booking/store.go` — in-memory state + atomic persistence
+- `booking/doc.go` — package documentation
+- `cmd/rooms/main.go` — serves the handler on `:8080` using `./data`
+- `bookingtest/booking_test.go` — end-to-end tests kept in a separate test package
+
+## Behavior highlights
+
+- **Exact routing semantics**: unknown paths → JSON `404`; known paths with the wrong method → `405`; all JSON responses set `Content-Type: application/json`.
+- **Rooms**: trims `name`, validates 1–60 runes, capacity 1–500, and rejects case-insensitive duplicate names with `409`.
+- **Bookings**: strict rule ordering (room `404` → invalid body `400` → capacity `422` → overlap `409`), UTC normalization, quarter-hour checks in UTC, 8-hour maximum, and half-open overlap semantics.
+- **Lists/availability**: optional/required `date` parsing, UTC-day overlap filtering, and 08:00–18:00 UTC free-interval subtraction with merged intervals.
+- **Persistence**: full state (rooms, bookings, both id counters) written atomically via temp file + fsync + rename, so ids are never reused and a new `NewHandler` resumes correctly.
+- **Concurrency**: validation + overlap check + insert + save happen under a single write lock; reads are copy-on-read under an `RWMutex`.
+
+Verified with `go vet ./...`, `go test ./...`, and `go test -race ./...` (all passing). Run with:
+
+```sh
+go run ./cmd/rooms
+```

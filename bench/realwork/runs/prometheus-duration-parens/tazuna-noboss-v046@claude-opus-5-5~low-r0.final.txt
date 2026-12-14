@@ -1,0 +1,21 @@
+Parentheses around a single number or duration in an offset or range position now survive `Expr.String()`. The `promql/parser` and `promql` package tests pass. I didn't commit anything.
+
+**The fix:** when a parenthesized duration contains just one `*NumberLiteral`, the parser now wraps it in a `*DurationExpr` (unary `+`, with `Wrapped: true`). The printer already writes parentheses for wrapped `*DurationExpr` nodes, so it keeps them. The changes are in `promql/parser/generated_parser.y` (the `paren_duration_expr` rule and the `unary_op ( duration_expr )` rule) and two small helpers in `parse.go`.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The leading `+` in `+(5)` is still dropped. That matches how `+(5m + 1m)` already prints.
+
+**Behaviour that changed:**
+- **Offset value set later:** for these forms, the parser no longer fills in `OriginalOffset` / `Range`. It stores the expression in `OriginalOffsetExpr` / `RangeExpr`, and the query engine computes the value, as it already does for `(5m + 1m)`. Code that reads the parsed tree without going through the engine will see 0 for these queries.
+- **Some errors move to query time:** `foo[(0)]` is still rejected when parsing. Division or modulo by a parenthesized zero, like `x / (0)`, is now only reported when the query is evaluated.
+
+**Tests:** I added round-trip cases to `printer_test.go`, including `foo[(5s):(1s)]` and `foo offset (5m) * 2`. I also updated the expected trees for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`.
+
+**Generated file edited by hand:** `goyacc` wasn't installed and couldn't be downloaded (module lookups are disabled here), so I made the matching edits to `generated_parser.y.go` myself. Run `make parser` before committing so the generated file comes from the grammar.

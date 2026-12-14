@@ -1,0 +1,15 @@
+I wrote the 2025 summary to `answers.json` in the memo's format, with all twelve questions answered.
+
+Before computing, I applied the rules and changelog as follows:
+- **ST03 temperatures:** rows before 2025-04-15T09:00Z were Fahrenheit, so I converted them to Celsius.
+- **Duplicates:** I kept only the first row for each UTC timestamp in each file. 235 rows were dropped.
+- **Precipitation:** the jsonl files are in tenths of a millimetre, so I divided those by 10.
+- **Missing values:** `-9999` is treated as missing in both CSV and jsonl files, since the jsonl files store it as a number.
+- **Local year:** each row is shifted by its station's fixed UTC offset and kept only if its local time falls in 2025.
+
+Headline figures:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest complete night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+
+The README reads back oddly through the file tool, so I took the rules from `cat` output. The script is in `/tmp/stations-jNhj/compute.py` and wrote the figures to its JSON output before I copied them into `answers.json`. I did not add tests because this was a one-off computation with no existing test suite.

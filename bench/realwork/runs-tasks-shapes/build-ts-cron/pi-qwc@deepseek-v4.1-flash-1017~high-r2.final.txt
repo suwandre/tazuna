@@ -1,0 +1,23 @@
+Implemented the complete cron library in `src/cron.ts`.
+
+What’s included:
+
+- `CronError` with `name = "CronError"`
+- `parse()` supporting:
+  - five-field expressions and tabs/multiple spaces
+  - macros (`@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`)
+  - names, ranges, steps, `*/n`, and `a/n` shorthand
+  - day-of-week `7` → Sunday normalization
+  - full validation, including impossible day/month combinations
+- `nextRuns()` with UTC-safe, skip-ahead traversal instead of minute-by-minute scanning
+- `matches()` with UTC matching and seconds/milliseconds ignored
+- Exact `Schedule` shape with internal parsing flags kept out of the public object
+- `RangeError` validation for `from` and `count`
+
+Validated with:
+- all SPEC examples and invalid-expression cases
+- leap-year/century behavior
+- day-of-month/day-of-week OR/both rules
+- randomized fuzz comparison against brute-force minute scanning
+- `tsc --noEmit` under the provided strict config
+- performance checks: 200 leap-day runs in ~6 ms, 1000 wildcard runs in under 1 ms

@@ -1,0 +1,22 @@
+The three packages you flagged now pass, except `TestVimeoShortcode`, which fails on the base commit too and I left alone. `hugolib` `TestPartialWithReturn` also passes now.
+
+**Causes fixed**
+- **`TestReturnTerminatesPageTemplate`** (my test): I used a `!after` negation inside a multi-line string, which the helper doesn't support. It now uses `AssertFileContentEquals(..., "before")`.
+- **`TestPartialWithReturn`** (a regression in `hugolib`, found in the broader run): `{{ return add . 42 }}` and the documented `{{ return math.ModBool . 2 }}` form broke. A plain function call receives each word as a separate argument, while the old transform took the whole expression. I added a narrow parse-time step that rewrites `return a b c` to `return (a b c)`. It leaves `return (x)`, `return x`, and pipelines like `return (...) | string` alone.
+
+**Design**
+- `return` returns a `*tplimpl.ReturnError` sentinel, which stops template execution through the normal error path.
+- `TemplateStore.ExecuteWithContextAndKey` traps the sentinel and returns its value. `ExecuteWithContext` discards it, so page templates just stop early.
+- `partials.Include` takes the value from the trap, or the rendered output if no `return` ran.
+- Removed: the "must be last" rewrite and its `range`/`Set` wrapper, `contextWrapper`, and `ParseInfo.HasReturn`.
+
+**Behavior changes to be aware of**
+- `return` now works anywhere, including in page templates, where it stops rendering.
+- A partial with a `return` that never runs now returns its rendered output, not `nil`.
+- A bare `return` returns `nil`. The old docs said it returned an empty `template.HTML`, and I updated the docs to match the code.
+- `TestPartialReturnPanicIssue13600` used to expect the old `string` arity error. I changed it to expect `Partial: a, b`. `return X | string` now ignores the `string` stage, because `return` stops before it runs.
+
+**Verification**
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/collections`, all other `tpl/...` packages, `hugolib` `TestPartialWithReturn`, and `go vet` and `gofmt` on `tpl/...` and `hugolib`.
+- Still failing, all also failing on a clean base-commit worktree, so environmental rather than from this change: `TestVimeoShortcode`, four `hugolib` git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`), and two `resources/resource_factories/create` remote-fetch tests (`TestGetRemoteHead`, `TestGetRemoteResponseHeaders`).
+- `./check.sh` could not run here: it tries to install staticcheck from `@latest`, and `GOPROXY=off` blocks that. I ran the vet and gofmt steps by hand; staticcheck still needs a run where it can install.

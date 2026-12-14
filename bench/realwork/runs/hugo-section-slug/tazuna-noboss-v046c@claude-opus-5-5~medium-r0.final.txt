@@ -1,0 +1,13 @@
+Section, taxonomy and term pages now accept `slug`, and it changes the URL of that page and of every page below it. The `help/` example from the issue now produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+**How it works**
+- A new `Dir` field on `TargetPathDescriptor` (`resources/page/page_paths.go`) carries the directory part of the URL with section slugs already applied. For sections it's the section's own path; for regular pages it's the folder they sit in. `CreateTargetPaths` builds paths from this field instead of the raw file path.
+- `sectionDirWithSlugs` (`hugolib/page__paths.go`) builds that directory by walking up from the page's section to the top. Any section with a slug contributes the slug in place of its folder name.
+- A section's `url`, and any configured `permalinks`, still win over this. The `:sections`/`:section` permalink tokens don't use slugs.
+
+**Tests**
+- I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go`, and it passes. It covers the issue's example, a nested section with a slug, a page with a slug inside a sectioned folder, and a taxonomy and term with slugs. It also checks that the English URLs don't change.
+- `go test ./hugolib/ ./resources/page/...` passes except for 4 tests: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`. They fail the same way on the unmodified code, apparently because they need to fetch git modules over the network.
+- I haven't run the full `./check.sh`; I only ran it on `./hugolib/...`, and the gofmt step passed.
+
+**Bundle files keep the original language's URL.** Files inside a translated bundle, like `data.txt` in `how-to-frob/`, are still linked at `/help/how-to-frob/data.txt` from the Spanish page. That isn't new: shared bundle files are published once, and a slug on a regular page already behaves this way. The test expects this current behaviour.

@@ -1,0 +1,13 @@
+I fixed it: parentheses around a single number or duration in an offset or range bracket now survive `Expr.String()`. `foo offset (5)`, `foo offset -(5)`, `foo offset (5m)` and `foo[(5s)]` all print back exactly as typed. `go test ./promql/...` passes, and `gofmt` and `go vet` are clean.
+
+**What changed:**
+- **The fix:** when a lone number sits inside parentheses in a duration position, the parser now stores it inside a parenthesised duration expression instead of as a bare number. The printer already handled that case, so nothing changed on the printing side. The changes are in `paren_duration_expr` (`generated_parser.y`) and `applyUnaryOpToDurationExpr` (`parse.go`), plus a new helper `wrapDurationNumberLiteral`. I regenerated `generated_parser.y.go` with goyacc, and its diff contains only these edits.
+- **Checks kept:** the parse-time errors for "duration must be greater than 0", "division by zero" and "modulo by zero" used to look for a bare number. A new helper, `constantDurationValue`, sees through the parentheses and unary signs, so they still fire. I confirmed that `foo[(0)]`, `foo[-(5)]`, `foo offset (5m/(0))` and `foo[5m%(0)]` are all still rejected when the query is parsed.
+
+**Two behaviour points:**
+- **`+` is dropped:** `foo offset +(5)` prints as `foo offset (5)`, the same way `+(5*2)` already prints as `(5 * 2)`.
+- **Value computed later:** for these inputs the offset or range is now worked out by the query engine's existing duration-expression step, not fixed while parsing. The tree therefore has `OriginalOffsetExpr` set instead of `OriginalOffset`. Because of this I updated the expected parse trees for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`, which had recorded the old, lossy result.
+
+**Tests:** I added round-trip cases to the table in `printer_test.go`: the five inputs from the issue, plus `((5m))`, `-(5s) + 10s`, a subquery `[(5s):(1s)]`, and a combined range-and-offset case.
+
+Nothing is committed yet. If you want a PR, something like `promql/parser: preserve parentheses around duration literals on round-trip` would fit the repo's title format.

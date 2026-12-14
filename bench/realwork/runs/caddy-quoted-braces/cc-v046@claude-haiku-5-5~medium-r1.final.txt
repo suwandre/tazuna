@@ -1,0 +1,15 @@
+Quoted `"{"` and `"}"` no longer affect block parsing. The exact input from the issue now adapts to a static response with body `{`.
+
+**Cause:** The lexer already keeps the quoted/unquoted distinction on each token, but the parser and dispenser compared only the token text. So a quoted `"{"` looked like a block opener, and the server block's real `}` got consumed as if it closed it.
+
+**Fix:**
+- `caddyconfig/caddyfile/dispenser.go`: added an `isBrace(s)` helper that matches only unquoted tokens. The brace checks in `NextArg`, `NextBlock`, and `ArgErr` use it.
+- `caddyconfig/caddyfile/parse.go`: the brace checks in server-address parsing, the `directives` loop, `directive()`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, and the import/snippet brace counter use it too. The counter also needed the unquoted check.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestQuotedBracesAreLiteral`. It covers `"{"`, `"}"`, `"{}"`, backtick-quoted braces, a quoted brace followed by a real block, and an unquoted block still working. Two of its cases failed before the fix.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go build ./...` succeeds.
+- `golangci-lint run ./caddyconfig/caddyfile/...` reports 0 issues.
+
+I didn't run the full `./...` test suite or the `caddytest` integration tests. I also didn't commit or open a PR, since you didn't ask for either. If you open one, the project's AGENTS.md requires disclosing the AI assistance, and the commit trailer from the session instructions applies.

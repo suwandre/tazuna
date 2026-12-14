@@ -1,0 +1,20 @@
+## Summary
+
+**Root cause:** `refactoring.FindImportStatements` stored import blocks in an `addrs.Map` keyed by `addrs.ConfigResource`. Every instance of a `for_each`/`count` resource shares the same `ConfigResource`, so any second import block targeting a different instance of that resource was silently discarded during deduplication.
+
+**Fix:**
+- Changed `FindImportStatements` to return an ordered slice.
+- Deduplication now uses the full absolute resource *instance* address when the `to` expression is statically resolvable, so imports for different instances are all preserved while parent-module-overrides-child behavior is retained for identical targets.
+- For dynamic targets (e.g. import-level `for_each`), dedup still falls back to the config resource across modules, but multiple such blocks in the same module are now all honored.
+
+**Files changed:**
+- `internal/refactoring/import_statement.go` — instance-aware deduplication
+- `internal/terraform/context_plan.go` — updated caller for the new slice return
+- `internal/terraform/context_plan_import_test.go` — regression tests covering `for_each` in both declaration orders, `count`, and multiple dynamic `for_each` import blocks
+
+**Verification:**
+- Full `go test ./internal/terraform`, `./internal/refactoring`, and `./internal/configs` pass, including existing parent/child import-override tests.
+- End-to-end CLI reproduction of the reported config now outputs:
+  ```
+  Plan: 2 to import, 0 to add, 2 to change, 0 to destroy.
+  ```

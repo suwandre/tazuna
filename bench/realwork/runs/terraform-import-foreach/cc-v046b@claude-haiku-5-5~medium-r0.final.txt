@@ -1,0 +1,17 @@
+Fixed. Both import blocks are now honored for a `for_each` resource: the reproduction plans `2 to import, 0 to add, 2 to change`, matching 1.15.9. The changes are uncommitted in the working tree.
+
+**Root cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` keyed its map by `addrs.ConfigResource`, which drops the instance key. The second block for `terraform_data.t` hit the "already have an import for this resource" branch and was skipped, so the first-declared block always won. That matches the report: swapping the blocks swaps the survivor, and single-instance resources are unaffected. The function's own doc comment said it deduplicates on the `To` address, so the code didn't match its intent.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and dedupes on the static instance address. Two blocks for different instances of the same resource are both kept.
+- Blocks whose `to` can't be resolved statically (e.g. it references `each.key`) keep the old rule: a parent-module block overrides a child-module block. I kept this rather than guessing, since the static comparison can't tell those cases apart.
+- `findImportTargets` in `internal/terraform/context_plan.go` iterates the slice instead of calling `.Values()`.
+
+**Tests:**
+- `TestContext2Plan_importMultipleStaticInstancesOfForEachResource` (`internal/terraform/context_plan_import_test.go`): two static blocks on a `for_each` resource, each must get its own import ID. It fails on the original code ("second" planned without an import) and passes with the fix.
+- `TestFindImportStatements` (`internal/refactoring/import_statement_test.go`, fixture in `testdata/import-statements/`): checks that distinct instances are kept, a parent block shadows the child block for the same instance, and a distinct child instance is kept.
+- Passing: full `go test ./internal/terraform/`, `./internal/refactoring/`, `./internal/configs/...`, and `./internal/command/`. `gofmt` and `go vet` are clean on the changed packages. I did not run the whole repo's test suite.
+
+**Not fixed, worth a follow-up:** `internal/terraform/node_resource_plan.go:354` sets `importConfig: n.importTargets[0].Config` for every instance. That config only picks the provider alias when generating config (`-generate-config-out`), so a `for_each` resource with per-block `provider =` settings could generate with the wrong alias. It doesn't cause the dropped imports in this report.
+
+I did not test `count`, as the report also didn't.

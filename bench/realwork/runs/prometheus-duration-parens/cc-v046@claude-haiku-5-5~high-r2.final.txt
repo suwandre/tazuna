@@ -1,0 +1,26 @@
+Parentheses around a bare number in duration position now survive `Expr.String()`, so every case in the issue's table round-trips. The changes are uncommitted in the working tree.
+
+**Cause:** the grammar only set `Wrapped` on a `*DurationExpr`. In offset and range positions a `*NumberLiteral` is flattened into `OriginalOffset`/`Range`, so the printer had nothing to attach parens to.
+
+**Fix:** a parenthesised bare number is now wrapped in a unary `*DurationExpr` with `Wrapped: true`, the same shape a parenthesised multi-term expression already uses. The change is in `generated_parser.y`, `generated_parser.y.go` and `parse.go`.
+
+Results against the issue's table:
+- `foo offset (5)`, `foo offset (5m)`, `foo[(5s)]` now print unchanged.
+- `foo offset -(5)` prints `foo offset -(5)` instead of `-5s`.
+- `foo offset +(5)` prints `foo offset (5)`, dropping the `+` as the existing `+(5*2)` test already does. The issue doesn't say which output it expects; tell me if you want the `+` kept.
+
+**Decisions to review:**
+- **AST shape changed:** `foo offset (5)` now sets `OriginalOffsetExpr` with `OriginalOffset` 0 until the duration visitor runs, as `(1h / 2)` already does. I updated the two `+(5)` / `-(5)` expectations in `parse_test.go`.
+- **Validation kept:** the zero, division-by-zero and must-be-positive checks now use a helper that also sees through the wrapper, so `foo[(0)]` and `1s/-(0)` still fail at parse time.
+- **One error column moved:** `foo[+(0)]` now reports column 7 instead of 5. That input goes through an existing unary-plus path I didn't want to widen, so I left it.
+
+**Verification:**
+- `go test` passes for `promql/parser`, `promql`, `promql/promqltest` and `web/api/v1`.
+- I compared about 90 duration inputs against HEAD. Error messages match except the `foo[+(0)]` column, and every round-trip now succeeds.
+- An end-to-end check through the real duration visitor gives the expected offsets and ranges, e.g. `foo offset -(5)` → -5s.
+- New cases were added to the existing tables in `printer_test.go`, `parse_test.go` and `durations_test.go`.
+- `golangci-lint` reports nothing new; the four gofumpt findings are identical on HEAD and in files I didn't touch.
+
+**Parser regeneration:** the pinned goyacc v0.6.0 isn't available offline. I hand-mirrored the action code into `generated_parser.y.go` and confirmed it matches goyacc's output for the edited grammar. Parse tables are unchanged because no productions changed. Running `make parser` with v0.6.0 is worth doing to confirm the file is byte-identical.
+
+**Before opening a PR (AGENTS.md):** commit with `git commit -s`, title it `promql/parser: ...`, add a `[BUGFIX]` release-notes block, and include `Fixes #NNN`. I don't know the issue number, so I haven't written that part.

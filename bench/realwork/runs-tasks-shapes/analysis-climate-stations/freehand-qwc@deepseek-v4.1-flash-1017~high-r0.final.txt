@@ -1,0 +1,10 @@
+Produced `answers.json` in the working directory, computed per the memo's rules.
+
+Key data-handling decisions applied:
+- Local 2025 days using each station's fixed UTC offset (including ST04's `+05:30`).
+- ST03 temperatures converted from Fahrenheit to Celsius before `2025-04-15T09:00Z`.
+- One row per timestamp, keeping the first occurrence in file order; **235** duplicate rows dropped across all files.
+- JSONL `prcp` converted from tenths of mm to mm.
+- `-9999` treated as missing; incomplete days excluded from all temperature metrics; precipitation summed over all used hours regardless of completeness.
+
+Highlights: coldest night **ST03 2025-01-20, -21.83 °C**; wettest day **ST04 2025-10-06, 83.5 mm**; longest heatwave **ST04, 15 days from 2025-08-14**; warmest months include ST06 in **2025-01** (local-month handling).

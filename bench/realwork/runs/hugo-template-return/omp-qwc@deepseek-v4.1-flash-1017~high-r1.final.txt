@@ -1,0 +1,39 @@
+Implemented `return` as a sentinel error and removed the template-rewriting machinery.
+
+## Changes
+
+- **`ReturnErr` sentinel** in `tpl/internal/go_templates/texttemplate/hugo_template.go`
+  - Carries an optional `Value any`.
+  - `evalCall` detects it and panics; `executeWithState` recovers it as the template result.
+  - `try` re-panics `ReturnErr` instead of converting it to a `TryValue`.
+  - Supports `{{ return f x y }}` (common unparenthesized expression syntax) by evaluating the remainder as a command.
+
+- **Partials**
+  - `Namespace.Return(args ...any) (any, error)` returns `&ReturnErr{Value: ...}`, registered as the `return` alias.
+  - `doInclude` now always buffers output; if execution ends with `ReturnErr`, the carried value is the partial result, otherwise the rendered output is.
+  - Removed `contextWrapper`, `ParseInfo.HasReturn`, and the partial return-wrapper templates/AST rewriting.
+
+- **Template store**
+  - `ExecuteWithContext` swallows `ReturnErr`, keeping output written before the return (regular layouts, shortcodes, deferred templates, etc.).
+  - `ExecuteWithContextAndKey` leaves it unwrapped so partials can extract the value.
+
+- **Docs**
+  - Updated `return`, `partials.Include`, and `partials.IncludeCached` to document early return anywhere in a template.
+
+## Tests
+
+Added:
+- `TestReturnEarlyFromPartial` — conditional early returns, value returning, return from `range`.
+- `TestReturnEarlyFromPartialBare` — bare `return`.
+- `TestReturnEarlyFromTemplate` — early return from a regular layout.
+
+Updated `TestPartialReturnPanicIssue13600` for the new expression-evaluation error.
+
+Verification:
+- `./check.sh ./tpl/partials/...` — pass (gofmt, staticcheck, tests)
+- `./check.sh ./tpl/templates/...` — pass
+- `go test ./tpl/partials ./tpl/templates ./tpl/collections ./tpl/tplimpl ./tpl/internal/go_templates/...` — pass
+- Targeted `hugolib` template/partial/rebuild tests — pass
+- `go vet` and `git diff --check` — clean
+
+Full `tpl/...` / `hugolib/...` still report unrelated environment/network failures (NPM CSS build, remote Vimeo/X data, private Go modules, PostCSS).

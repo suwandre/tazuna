@@ -1,0 +1,19 @@
+I've written the FY2025 figures to `answers.json`. I haven't cross-checked them against anything else.
+
+| Item | Value |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Marketing opex | $4,138,147.30 |
+| R&D opex | $6,072,650.41 |
+| G&A opex | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I followed the memo's rules as written. Repeated DE01 lines were collapsed by entry id, and every reversal named an entry that exists in the data.
+
+The 840 is a count of distinct entry ids (reversing plus reversed, all dates, all three files). The script is `/tmp/c.py` if Controlling wants to re-run it.

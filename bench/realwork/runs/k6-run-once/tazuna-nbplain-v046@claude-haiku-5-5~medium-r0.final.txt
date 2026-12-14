@@ -1,0 +1,25 @@
+`--once` is implemented on the `add-once-flag` branch, off `master`. Nothing is committed yet. Say if you want a commit.
+
+**Behaviour, checked with the built binary:**
+- A `default`-export script and a single-scenario script both run as 1 VU / 1 iteration. The single-scenario run keeps `exec` and `env`.
+- Two or more scenarios fail with `--once can run a single scenario only`.
+- `--once` with `--iterations` fails with `--once cannot be combined with --iterations`. Exit code is 104 (invalid config).
+- `k6 archive --once` writes one `shared-iterations` scenario with 1/1, and the top-level `vus`, `iterations`, `duration` and `stages` are cleared.
+
+**Changes:**
+- `lib/executor/once.go` adds `ConvertToSingleIteration`. It keeps the scenario name, `exec`, `env`, `tags` and scenario options, and discards everything else.
+- `internal/cmd/options.go` adds the `--once` flag and rejects it alongside `--vus`, `--iterations`, `--duration` or `--stage`.
+- `internal/cmd/config.go` derives the scenarios first, then applies the transform, so `--once` overrides shortcuts from any source. The field is CLI-only: it is not read from the config file or from env vars.
+- `archiveOptions()` in `internal/cmd/test_load.go` makes archives use the derived options when `--once` is set. `archive`, `cloud upload` and remote `cloud run` all go through it.
+
+**Choices I made beyond the proposal:**
+- I also reject `--once` with `--vus`, `--duration` and `--stage`, not just `--iterations`, because each would otherwise be silently overridden.
+- Script-level shortcuts (`options.vus`, `options.duration`) are not rejected. They are overridden to 1/1 instead.
+- `cloud upload` also accepts `--once`, since it shares the option flag set with the other commands.
+
+**Tests:**
+- New unit tests in `lib/executor/once_test.go` and `internal/cmd` (`config_test.go`, `options_test.go`) cover the transform, the conflict checks, and the derive path.
+- `go test -race` passes for `lib/executor` and `lib`.
+- `internal/cmd` has one failure, `TestStdLogOutputIsSet`. It also fails on a clean checkout: the sandbox blocks the `example.com` request it makes.
+- I did not run a real remote `k6 cloud run`, since it needs a cloud account. The archive path it uses is verified.
+- I did not run `make lint` (golangci-lint) and did not add an integration test under `internal/cmd/tests`.

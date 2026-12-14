@@ -1,0 +1,312 @@
+diff --git a/internal/refactoring/import_statement.go b/internal/refactoring/import_statement.go
+index ac2cafd..74ad255 100644
+--- a/internal/refactoring/import_statement.go
++++ b/internal/refactoring/import_statement.go
+@@ -16,17 +16,20 @@ type ImportStatement struct {
+ }
+ 
+ // FindImportStatements recurses through the modules of the given configuration
+-// and returns a set of all "import" blocks defined within after deduplication
+-// on the To address.
++// and returns all "import" blocks defined within after deduplication.
+ //
+-// An "import" block in a parent module overrides an import block in a child
+-// module when both target the same configuration object.
+-func FindImportStatements(rootCfg *configs.Config) addrs.Map[addrs.ConfigResource, ImportStatement] {
+-	imports := findImportStatements(rootCfg, addrs.MakeMap[addrs.ConfigResource, ImportStatement]())
+-	return imports
++// An "import" block in a parent module overrides import blocks in a child
++// module when they target the same configuration object. Multiple import
++// blocks within the same module are all returned, as they may target
++// different instances of the same resource (e.g. when using for_each).
++func FindImportStatements(rootCfg *configs.Config) []ImportStatement {
++	// owners records the module containing the import block which claimed
++	// each configuration object.
++	owners := addrs.MakeMap[addrs.ConfigResource, addrs.Module]()
++	return findImportStatements(rootCfg, owners, nil)
+ }
+ 
+-func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResource, ImportStatement]) addrs.Map[addrs.ConfigResource, ImportStatement] {
++func findImportStatements(cfg *configs.Config, owners addrs.Map[addrs.ConfigResource, addrs.Module], into []ImportStatement) []ImportStatement {
+ 	for _, mi := range cfg.Module.Import {
+ 		// First, stitch together the module path and the RelSubject to form
+ 		// the absolute address of the config resource being removed.
+@@ -36,19 +39,16 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 			Resource: res.Resource,
+ 		}
+ 
+-		// If we already have an import statement for this ConfigResource, it
+-		// must have come from a parent module, because duplicate import
+-		// blocks in the same module result in an error.
+-		// The import block in the parent module overrides the block in the
+-		// child module.
+-		existingResource, ok := into.GetOk(toAddr)
+-		if ok {
+-			if existingResource.AbsToResource.Equal(toAddr) {
+-				continue
+-			}
++		// If the configuration object is already claimed by an import block
++		// from a different module, that block must come from a parent module
++		// (we visit parents before children), so it overrides this one.
++		// Import blocks within the same module are all kept.
++		if owner, ok := owners.GetOk(toAddr); ok && !owner.Equal(cfg.Path) {
++			continue
+ 		}
++		owners.Put(toAddr, cfg.Path)
+ 
+-		into.Put(toAddr, ImportStatement{
++		into = append(into, ImportStatement{
+ 			AbsToResource:    toAddr,
+ 			ContainingModule: cfg.Path,
+ 			Import:           mi,
+@@ -56,7 +56,7 @@ func findImportStatements(cfg *configs.Config, into addrs.Map[addrs.ConfigResour
+ 	}
+ 
+ 	for _, childCfg := range cfg.Children {
+-		into = findImportStatements(childCfg, into)
++		into = findImportStatements(childCfg, owners, into)
+ 	}
+ 
+ 	return into
+diff --git a/internal/refactoring/import_statement_test.go b/internal/refactoring/import_statement_test.go
+new file mode 100644
+index 0000000..749be95
+--- /dev/null
++++ b/internal/refactoring/import_statement_test.go
+@@ -0,0 +1,68 @@
++// Copyright IBM Corp. 2014, 2026
++// SPDX-License-Identifier: BUSL-1.1
++
++package refactoring_test
++
++import (
++	"testing"
++
++	"github.com/google/go-cmp/cmp"
++
++	"github.com/hashicorp/terraform/internal/addrs"
++	"github.com/hashicorp/terraform/internal/refactoring"
++)
++
++func TestFindImportStatements(t *testing.T) {
++	// LAZY: We don't need the expanded instances from loadRefactoringFixture
++	// but reuse the helper function anyway.
++	rootCfg, _ := loadRefactoringFixture(t, "testdata/import-statements")
++
++	configResource := addrs.ConfigResource{
++		Module: addrs.RootModule,
++		Resource: addrs.Resource{
++			Mode: addrs.ManagedResourceMode,
++			Type: "terraform_data",
++			Name: "t",
++		},
++	}
++
++	configResourceOverridden := addrs.ConfigResource{
++		Module: addrs.Module{"child"},
++		Resource: addrs.Resource{
++			Mode: addrs.ManagedResourceMode,
++			Type: "terraform_data",
++			Name: "overridden",
++		},
++	}
++
++	// Summarise each statement by the config resource it targets and the
++	// module containing the import block, which is enough to tell apart the
++	// statements under test.
++	type statementSummary struct {
++		Target     addrs.ConfigResource
++		Containing addrs.Module
++	}
++
++	got := refactoring.FindImportStatements(rootCfg)
++	var gotSummaries []statementSummary
++	for _, stmt := range got {
++		gotSummaries = append(gotSummaries, statementSummary{
++			Target:     stmt.AbsToResource,
++			Containing: stmt.ContainingModule,
++		})
++	}
++
++	want := []statementSummary{
++		// Both import blocks for the for_each resource are kept, even though
++		// they share the same configuration object.
++		{Target: configResource, Containing: addrs.RootModule},
++		{Target: configResource, Containing: addrs.RootModule},
++		// The parent's import block wins over the child's block for the same
++		// configuration object, so only one is kept.
++		{Target: configResourceOverridden, Containing: addrs.RootModule},
++	}
++
++	if diff := cmp.Diff(want, gotSummaries); diff != "" {
++		t.Errorf("wrong import statements\n%s", diff)
++	}
++}
+diff --git a/internal/refactoring/testdata/import-statements/child/main.tf b/internal/refactoring/testdata/import-statements/child/main.tf
+new file mode 100644
+index 0000000..4456d9e
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/child/main.tf
+@@ -0,0 +1,6 @@
++resource "terraform_data" "overridden" {}
++
++import {
++  to = terraform_data.overridden
++  id = "child"
++}
+diff --git a/internal/refactoring/testdata/import-statements/main.tf b/internal/refactoring/testdata/import-statements/main.tf
+new file mode 100644
+index 0000000..94ad836
+--- /dev/null
++++ b/internal/refactoring/testdata/import-statements/main.tf
+@@ -0,0 +1,24 @@
++resource "terraform_data" "t" {
++  for_each = { a = "a", b = "b" }
++}
++
++# multiple import blocks may target different instances of the same resource
++import {
++  to = terraform_data.t["a"]
++  id = "aaa"
++}
++
++import {
++  to = terraform_data.t["b"]
++  id = "bbb"
++}
++
++# this import block overrides the one in the child module
++import {
++  to = module.child.terraform_data.overridden
++  id = "parent"
++}
++
++module "child" {
++  source = "./child"
++}
+diff --git a/internal/terraform/context_plan.go b/internal/terraform/context_plan.go
+index d779025..b77dad9 100644
+--- a/internal/terraform/context_plan.go
++++ b/internal/terraform/context_plan.go
+@@ -750,7 +750,7 @@ func (c *Context) postPlanValidateMoves(config *configs.Config, stmts []refactor
+ func (c *Context) findImportTargets(config *configs.Config) []*ImportTarget {
+ 	var importTargets []*ImportTarget
+ 	importStatements := refactoring.FindImportStatements(config)
+-	for _, ic := range importStatements.Values() {
++	for _, ic := range importStatements {
+ 		importTargets = append(importTargets, &ImportTarget{
+ 			Config:              ic.Import,
+ 			RelModule:           ic.ContainingModule,
+diff --git a/internal/terraform/context_plan_import_test.go b/internal/terraform/context_plan_import_test.go
+index cce43fa..d4540f2 100644
+--- a/internal/terraform/context_plan_import_test.go
++++ b/internal/terraform/context_plan_import_test.go
+@@ -2035,6 +2035,71 @@ func TestContext2Plan_importSelfReferenceInForEach(t *testing.T) {
+ 	}
+ }
+ 
++// Multiple import blocks may target different instances of the same for_each
++// resource, and all of them must be honored.
++func TestContext2Plan_importForEachMultipleInstances(t *testing.T) {
++	m := testModuleInline(t, map[string]string{
++		"main.tf": `
++resource "test_object" "a" {
++  for_each    = { a = "a", b = "b" }
++  test_string = "foo"
++}
++
++import {
++  to = test_object.a["a"]
++  id = "aaa"
++}
++
++import {
++  to = test_object.a["b"]
++  id = "bbb"
++}
++`,
++	})
++
++	p := simpleMockProvider()
++	ctx := testContext2(t, &ContextOpts{
++		Providers: map[addrs.Provider]providers.Factory{
++			addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
++		},
++	})
++	p.ReadResourceResponse = &providers.ReadResourceResponse{
++		NewState: cty.ObjectVal(map[string]cty.Value{
++			"test_string": cty.StringVal("foo"),
++		}),
++	}
++	p.ImportResourceStateResponse = &providers.ImportResourceStateResponse{
++		ImportedResources: []providers.ImportedResource{
++			{
++				TypeName: "test_object",
++				State: cty.ObjectVal(map[string]cty.Value{
++					"test_string": cty.StringVal("foo"),
++				}),
++			},
++		},
++	}
++
++	plan, diags := ctx.Plan(m, states.NewState(), DefaultPlanOpts)
++	if diags.HasErrors() {
++		t.Fatalf("unexpected errors\n%s", diags.Err().Error())
++	}
++
++	want := map[string]string{
++		`test_object.a["a"]`: "aaa",
++		`test_object.a["b"]`: "bbb",
++	}
++	got := make(map[string]string)
++	for _, rc := range plan.Changes.Resources {
++		if rc.Importing == nil {
++			continue
++		}
++		got[rc.Addr.String()] = rc.Importing.ID
++	}
++	if diff := cmp.Diff(want, got); diff != "" {
++		t.Errorf("wrong import targets\n%s", diff)
++	}
++}
++
+ func TestContext2Plan_importIdentityModule(t *testing.T) {
+ 	p := testProvider("aws")
+ 	m := testModule(t, "import-identity-module")
+diff --git a/internal/terraform/transform_config.go b/internal/terraform/transform_config.go
+index 1802e2b..aaba6a8 100644
+--- a/internal/terraform/transform_config.go
++++ b/internal/terraform/transform_config.go
+@@ -239,16 +239,27 @@ func (t *ConfigTransformer) transformSingle(g *Graph, config *configs.Config) er
+ 
+ 	// If any import targets were not claimed by resources we may be
+ 	// generating configuration. Add them to the graph for validation.
++	//
++	// Several import targets may refer to different instances of the same
++	// resource (e.g. via for_each), so they share a single node.
++	var unclaimedAddrs []addrs.ConfigResource
++	unclaimedTargets := make(map[string][]*ImportTarget)
+ 	for _, i := range importTargets {
+-
+ 		log.Printf("[DEBUG] ConfigTransformer: adding config generation node for %s", i.AbsToConfigResource)
+ 
++		key := i.AbsToConfigResource.String()
++		if _, ok := unclaimedTargets[key]; !ok {
++			unclaimedAddrs = append(unclaimedAddrs, i.AbsToConfigResource)
++		}
++		unclaimedTargets[key] = append(unclaimedTargets[key], i)
++	}
++
++	for _, addr := range unclaimedAddrs {
+ 		// TODO: if config generation is ever supported for for_each
+-		// resources, this will add multiple nodes for the same
+-		// resource
++		// resources, the node will need to generate config per instance
+ 		abstract := &NodeAbstractResource{
+-			Addr:               i.AbsToConfigResource,
+-			importTargets:      []*ImportTarget{i},
++			Addr:               addr,
++			importTargets:      unclaimedTargets[addr.String()],
+ 			generateConfigPath: t.generateConfigPathForImportTargets,
+ 		}
+ 		var node dag.Vertex = abstract

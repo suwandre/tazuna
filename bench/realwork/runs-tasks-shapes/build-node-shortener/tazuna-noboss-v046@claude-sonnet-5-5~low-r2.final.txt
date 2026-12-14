@@ -1,0 +1,19 @@
+I built the shortener in `server.mjs`, using only Node's standard library. A quick script I ran against it behaved as the spec describes, but I didn't write a test suite or a test file.
+
+**What the script checked**
+- **Create and conflict:** creating a link with an alias and a `+02:00` expiry returned 201, with the expiry stored in UTC. A second create with the same alias returned 409.
+- **Form errors:** a form post with a bad URL and `<b>` as the alias returned 400 with the values escaped in the page.
+- **Redirect and clicks:** a redirect gave a 302 with the non-ASCII URL percent-encoded. After five more requests made at the same time, the stats page showed 6 clicks.
+- **Rate limit:** the 10th creation in a minute got 429 with `Retry-After: 60`.
+- **Methods:** `PUT /api/links` returned 405 with `Allow: POST`.
+- **Expiry:** once the fixed clock passed the expiry, the link returned 410.
+
+**Not tested:** delete with a token (204, 401, 403), restart persistence, the 413/415 checks, the 365-day expiry cap, and malformed timestamps. Those paths are written to the spec but haven't been run.
+
+Some behaviours you might not assume:
+- **Persistence:** links are saved to `links.json` in `dataDir`. Each save goes to a temporary file, is synced to disk, and then replaces the old file. Responses wait for the save.
+- **Deleted links:** a deleted link stays in the file as a marker with its destination cleared. That is how its code is never reused.
+- **Tokens:** delete tokens are stored as hashes.
+- **Rate limit key:** the limit is keyed on the connection's IP address. `X-Forwarded-For` is not trusted.
+- **HEAD requests:** only GET is supported on the page routes, so HEAD gets a 405. That way a HEAD request can't count as a click.
+- **Form and expiry:** the form ignores expiry, since the spec makes expiry API-only.

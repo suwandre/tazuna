@@ -1,0 +1,28 @@
+Quoted `{` and `}` no longer affect block parsing, so the issue's example now adapts correctly. The change is uncommitted in the working tree.
+
+**Root cause:** The lexer already records whether a token was quoted (`wasQuoted`), but the parser and dispenser compared token text to `{` and `}` without checking it. So `respond "{"` opened a nested block, and `respond "}"` closed one early or errored. Also, `NextArg` rejected a quoted `"{"` as an argument.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each returns true only for an unquoted brace. Heredoc braces count as quoted.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers address parsing, directive nesting, `directives()`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, the import/snippet scanner, import block keys, `NextArg`, `NextBlock`, and `ArgErr`.
+
+**Tests:**
+- `TestParseQuotedBraces` in `parse_test.go`: covers quoted and backtick braces, `"{}"`, nested blocks, a quoted brace at the start of a line, a snippet with quoted braces that is then imported, and error cases with unquoted braces.
+- `TestDispenser_QuotedBracesAreNotBlockDelimiters` and `TestDispenser_ArgErr_QuotedBrace` in `dispenser_test.go`.
+- New adapt fixture `caddytest/integration/caddyfile_adapt/quoted_braces_respond.caddyfiletest`, which is the issue's exact example.
+
+With the source changes stashed, the new tests fail. The adapt fixture reproduces the issue's error (`wrong argument count or unexpected line ending after 'respond'`). With the fix, everything passes.
+
+**Verification:**
+- `go test -race -short` on `./caddyconfig/caddyfile/` and `./caddyconfig/httpcaddyfile/`: pass.
+- `go test -race -short -run TestCaddyfileAdaptToJSON ./caddytest/integration/`: the full adapt fixture suite passes.
+- `gofmt`, `go vet`, and `golangci-lint run ./caddyconfig/caddyfile/...`: clean.
+- I did not run the full `go test -race -short ./...` or `go build ./...` across the repo.
+
+**Left unchanged:**
+- The site-address check that rejects `foo{` (a missing space before the brace) still applies to quoted addresses.
+- `{block}` and `{blocks.*}` substitution still applies to quoted tokens.
+
+Both are outside block structure, so I left them alone.
+
+If you open a PR, AGENTS.md requires disclosing the AI assistance.

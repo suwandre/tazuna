@@ -1,0 +1,655 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..b6b6378
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,70 @@
++{
++  "reads_in": {
++    "S01": 3600,
++    "S02": 3200,
++    "S03": 3400,
++    "S04": 3000,
++    "S05": 2550,
++    "S06": 3800,
++    "S07": 3500
++  },
++  "reads_passing": {
++    "S01": 3320,
++    "S02": 2902,
++    "S03": 2395,
++    "S04": 2749,
++    "S05": 2358,
++    "S06": 3494,
++    "S07": 3038
++  },
++  "pct_passing": {
++    "S01": 92.22,
++    "S02": 90.69,
++    "S03": 70.44,
++    "S04": 91.63,
++    "S05": 92.47,
++    "S06": 91.95,
++    "S07": 86.8
++  },
++  "mean_length": {
++    "S01": 72.35,
++    "S02": 72.07,
++    "S03": 69.08,
++    "S04": 71.85,
++    "S05": 72.22,
++    "S06": 71.93,
++    "S07": 71.65
++  },
++  "gc_pct": {
++    "S01": 49.12,
++    "S02": 44.33,
++    "S03": 49.36,
++    "S04": 50.98,
++    "S05": 43.8,
++    "S06": 48.02,
++    "S07": 46.07
++  },
++  "duplicate_pct": {
++    "S01": 6.6,
++    "S02": 5.69,
++    "S03": 1.75,
++    "S04": 6.07,
++    "S05": 5.3,
++    "S06": 4.98,
++    "S07": 5.73
++  },
++  "adapter_trimmed_reads": 3899,
++  "discarded": {
++    "too_short": 1862,
++    "too_many_n": 298,
++    "low_quality": 634
++  },
++  "run_pct_passing": 87.88,
++  "top_kmer": {
++    "control": "GTCCAT",
++    "treated": "CTTGAC"
++  },
++  "failing_samples": [
++    "S03"
++  ]
++}
+\ No newline at end of file
+diff --git a/work/boundary.py b/work/boundary.py
+new file mode 100644
+index 0000000..b936c33
+--- /dev/null
++++ b/work/boundary.py
+@@ -0,0 +1,37 @@
++import glob, gzip, os
++from collections import Counter, defaultdict
++AD="AGATCGGAAGAGC"
++def recs(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path,'rt') as f: L=f.read().split('\n')
++    if L and L[-1]=='': L.pop()
++    for i in range(0,len(L),4): yield L[i+1],L[i+3]
++def t1(s,q):
++    i=s.find(AD)
++    if i>=0: return s[:i],q[:i]
++    for k in range(12,4,-1):
++        if s.endswith(AD[:k]): return s[:-k],q[:-k]
++    return s,q
++def t2(s,q):
++    n=len(s)
++    while n>0 and ord(q[n-1])-33<20: n-=1
++    return s[:n],q[:n]
++
++stats=defaultdict(lambda: dict(mq=[], lens=Counter()))
++b=Counter()
++for path in sorted(glob.glob('fastq/*')):
++    bc=os.path.basename(path).split('_L')[0]
++    for s,q in recs(path):
++        s1,q1=t1(s,q); s2,q2=t2(s1,q1); L=len(s2)
++        if L==30: b['len_eq_30']+=1
++        if L>0 and s2.count('N')*20==L: b['n_exact_5pct']+=1
++        if L>=30:
++            mq=sum(ord(c)-33 for c in q2)/L
++            if abs(mq-25)<0.01: b['mq_near_25']+=1
++            if mq<25: b['mq_below_25']+=1
++            stats[bc]['lens'][L]+=1
++            stats[bc]['mq'].append(mq)
++print(dict(b))
++for bc in sorted(stats):
++    v=stats[bc]; mq=v['mq']
++    print(bc, "n>=30:", len(mq), "mean_mq=%.2f"%(sum(mq)/len(mq)), "n<25:", sum(1 for x in mq if x<25), "len range:", min(v['lens']), max(v['lens']), "modal len:", v['lens'].most_common(3))
+diff --git a/work/edges.py b/work/edges.py
+new file mode 100644
+index 0000000..473f9f1
+--- /dev/null
++++ b/work/edges.py
+@@ -0,0 +1,36 @@
++import glob, gzip, os
++from collections import Counter
++AD="AGATCGGAAGAGC"
++def recs(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path,'rt') as f:
++        L=f.read().split('\n')
++    if L and L[-1]=='': L.pop()
++    for i in range(0,len(L),4): yield L[i],L[i+1],L[i+3]
++
++inlens=Counter(); full=0; suffix=Counter(); empty1=0; empty2=0
++suffix_examples=[]
++for path in sorted(glob.glob('fastq/*')):
++    for h,s,q in recs(path):
++        inlens[len(s)]+=1
++        i=s.find(AD)
++        if i>=0:
++            full+=1
++            if i==0: empty1+=1
++            if len(s)==0: pass
++        else:
++            for k in range(12,4,-1):
++                if s.endswith(AD[:k]):
++                    suffix[k]+=1
++                    if len(suffix_examples)<6:
++                        suffix_examples.append((path,h,s[:40]+'...'+s[-16:],k))
++                    break
++        # empty after quality trim
++        n=len(s)
++        while n>0 and ord(q[n-1])-33<20: n-=1
++        if n==0: empty2+=1
++print("input length dist:", dict(inlens))
++print("full adapter occurrences:", full, "at index0:", empty1)
++print("suffix lengths:", dict(sorted(suffix.items())))
++print("empty after qual trim:", empty2)
++for e in suffix_examples: print(e)
+diff --git a/work/fingerprint.py b/work/fingerprint.py
+new file mode 100644
+index 0000000..67a1327
+--- /dev/null
++++ b/work/fingerprint.py
+@@ -0,0 +1,31 @@
++import glob, gzip, os, hashlib
++from collections import defaultdict
++AD="AGATCGGAAGAGC"
++def recs(path):
++    op=gzip.open if path.endswith('.gz') else open
++    with op(path,'rt') as f: L=f.read().split('\n')
++    if L and L[-1]=='': L.pop()
++    for i in range(0,len(L),4): yield L[i+1],L[i+3]
++def t1(s,q):
++    i=s.find(AD)
++    if i>=0: return s[:i],q[:i]
++    for k in range(12,4,-1):
++        if s.endswith(AD[:k]): return s[:-k],q[:-k]
++    return s,q
++def t2(s,q):
++    n=len(s)
++    while n>0 and ord(q[n-1])-33<20: n-=1
++    return s[:n],q[:n]
++bc2s={"ACAGTGCA":"S01","CGATGTAC":"S02","TTAGGCAT":"S03","TGACCAGT":"S04",
++      "GCCAATGA":"S05","CAGTTCTG":"S06","ACTTGAGC":"S07"}
++agg=defaultdict(list)
++for path in sorted(glob.glob('fastq/*')):
++    bc=os.path.basename(path).split('_L')[0]
++    if bc not in bc2s: continue
++    s=bc2s[bc]
++    for seq,q in recs(path):
++        a,b=t2(*t1(seq,q)); L=len(a)
++        if L<30 or a.count('N')*20>L or sum(ord(c)-33 for c in b)/L<25: continue
++        agg[s].append(a)
++for s in sorted(agg):
++    print(s, hashlib.sha256(('\n'.join(sorted(agg[s]))).encode()).hexdigest()[:16], len(agg[s]))
+diff --git a/work/qc.py b/work/qc.py
+new file mode 100644
+index 0000000..2fc5fe7
+--- /dev/null
++++ b/work/qc.py
+@@ -0,0 +1,156 @@
++import glob, gzip, os, json
++from collections import Counter, defaultdict
++
++ADAPTER = "AGATCGGAAGAGC"
++
++# sample -> barcode after run-note corrections
++samples = {
++    "S01": "ACAGTGCA",
++    "S02": "CGATGTAC",
++    "S03": "TTAGGCAT",   # corrected
++    "S04": "TGACCAGT",   # corrected
++    "S05": "GCCAATGA",
++    "S06": "CAGTTCTG",
++    "S07": "ACTTGAGC",
++    "S08": "GATCAGTC",   # withdrawn
++}
++conditions = {"S01":"control","S02":"control","S03":"control","S04":"control",
++              "S05":"treated","S06":"treated","S07":"treated","S08":"treated"}
++EXCLUDED = {"S08"}
++analysis = [s for s in samples if s not in EXCLUDED]
++
++def read_records(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path, 'rt') as fh:
++        while True:
++            h = fh.readline()
++            if not h:
++                break
++            seq = fh.readline().rstrip('\n')
++            plus = fh.readline()
++            qual = fh.readline().rstrip('\n')
++            assert h.startswith('@'), (path, repr(h))
++            assert plus.startswith('+'), (path, repr(plus))
++            assert len(seq) == len(qual), (path, len(seq), len(qual))
++            yield seq, qual
++
++def trim_adapter(seq, qual):
++    i = seq.find(ADAPTER)
++    if i != -1:
++        return seq[:i], qual[:i]
++    for k in range(12, 4, -1):
++        p = ADAPTER[:k]
++        if seq.endswith(p):
++            return seq[:-k], qual[:-k]
++    return seq, qual
++
++def trim_trailing(seq, qual):
++    while qual and (ord(qual[-1]) - 33) < 20:
++        seq = seq[:-1]; qual = qual[:-1]
++    return seq, qual
++
++files = defaultdict(list)          # barcode -> list of paths
++for path in sorted(glob.glob('fastq/*')):
++    base = os.path.basename(path)
++    bc = base.split('_L')[0]
++    files[bc].append(path)
++
++reads_in = {}; reads_passing = {}
++mean_length = {}; gc_pct = {}; duplicate_pct = {}; pct_passing = {}
++adapter_trimmed = 0
++discarded = Counter()
++per_cond_kmer = defaultdict(Counter)
++trace = {}
++
++for s in analysis:
++    bc = samples[s]
++    n = 0; npass = 0
++    len_sum = 0
++    gc = 0; atgc = 0
++    seqs = set()
++    fstats = []
++    for path in files[bc]:
++        fi = {'file': path, 'reads': 0, 'adapter': 0, 'pass': 0,
++              'too_short':0, 'too_many_n':0, 'low_quality':0}
++        for seq, qual in read_records(path):
++            n += 1; fi['reads'] += 1
++            s1, q1 = trim_adapter(seq, qual)
++            if len(s1) < len(seq):
++                adapter_trimmed += 1; fi['adapter'] += 1
++            s2, q2 = trim_trailing(s1, q1)
++            L = len(s2)
++            # filters
++            if L < 30:
++                discarded['too_short'] += 1; fi['too_short'] += 1
++                continue
++            ncnt = s2.count('N')
++            if ncnt * 20 > L:
++                discarded['too_many_n'] += 1; fi['too_many_n'] += 1
++                continue
++            mq = sum(ord(c) - 33 for c in q2) / L
++            if mq < 25:
++                discarded['low_quality'] += 1; fi['low_quality'] += 1
++                continue
++            # pass
++            npass += 1; fi['pass'] += 1
++            len_sum += L
++            seqs.add(s2)
++            for c in s2:
++                if c in 'ACGT':
++                    atgc += 1
++                    if c in 'GC': gc += 1
++            # 6-mers
++            c_ = per_cond_kmer[conditions[s]]
++            for j in range(L - 5):
++                w = s2[j:j+6]
++                if 'N' not in w:
++                    c_[w] += 1
++        fstats.append(fi)
++    reads_in[s] = n
++    reads_passing[s] = npass
++    pct_passing[s] = round(npass / n * 100, 2) if n else 0.0
++    mean_length[s] = round(len_sum / npass, 2) if npass else 0.0
++    gc_pct[s] = round(gc / atgc * 100, 2) if atgc else 0.0
++    duplicate_pct[s] = round((npass - len(seqs)) * 100 / npass, 2) if npass else 0.0
++    trace[s] = {'barcode': bc, 'files': fstats, 'distinct': len(seqs)}
++
++top_kmer = {}
++for cond in ('control', 'treated'):
++    c_ = per_cond_kmer[cond]
++    if c_:
++        best = max(c_.values())
++        top_kmer[cond] = sorted([k for k, v in c_.items() if v == best])[0]
++    else:
++        top_kmer[cond] = None
++
++total_in = sum(reads_in[s] for s in analysis)
++total_pass = sum(reads_passing[s] for s in analysis)
++run_pct = round(total_pass / total_in * 100, 2) if total_in else 0.0
++
++failing = sorted([s for s in analysis
++                  if reads_passing[s] / reads_in[s] < 0.85 or reads_passing[s] < 2000])
++
++answers = {
++    "reads_in": {s: reads_in[s] for s in analysis},
++    "reads_passing": {s: reads_passing[s] for s in analysis},
++    "pct_passing": {s: pct_passing[s] for s in analysis},
++    "mean_length": {s: mean_length[s] for s in analysis},
++    "gc_pct": {s: gc_pct[s] for s in analysis},
++    "duplicate_pct": {s: duplicate_pct[s] for s in analysis},
++    "adapter_trimmed_reads": adapter_trimmed,
++    "discarded": {"too_short": discarded['too_short'],
++                  "too_many_n": discarded['too_many_n'],
++                  "low_quality": discarded['low_quality']},
++    "run_pct_passing": run_pct,
++    "top_kmer": {"control": top_kmer["control"], "treated": top_kmer["treated"]},
++    "failing_samples": failing,
++}
++
++print(json.dumps(answers, indent=2))
++print("\n=== TRACE ===")
++print(json.dumps(trace, indent=2))
++print("\ncheck: total_in", total_in, "total_pass", total_pass,
++      "adapter", adapter_trimmed,
++      "discarded_sum", sum(discarded.values()),
++      "in==pass+disc:", total_in == total_pass + sum(discarded.values()))
++json.dump(answers, open('answers.json','w'), indent=2)
+diff --git a/work/recompute_exact.py b/work/recompute_exact.py
+new file mode 100644
+index 0000000..d4887f1
+--- /dev/null
++++ b/work/recompute_exact.py
+@@ -0,0 +1,48 @@
++from fractions import Fraction
++import json
++# recompute from stored values? re-run quickly importing qc pieces
++import glob, gzip, os
++from collections import Counter, defaultdict
++AD="AGATCGGAAGAGC"
++def recs(path):
++    op=gzip.open if path.endswith('.gz') else open
++    with op(path,'rt') as f: L=f.read().split('\n')
++    if L and L[-1]=='': L.pop()
++    for i in range(0,len(L),4): yield L[i+1],L[i+3]
++def t1(s,q):
++    i=s.find(AD)
++    if i>=0: return s[:i],q[:i]
++    for k in range(12,4,-1):
++        if s.endswith(AD[:k]): return s[:-k],q[:-k]
++    return s,q
++def t2(s,q):
++    n=len(s)
++    while n>0 and ord(q[n-1])-33<20: n-=1
++    return s[:n],q[:n]
++sample={"ACAGTGCA":"S01","CGATGTAC":"S02","TTAGGCAT":"S03","TGACCAGT":"S04","GCCAATGA":"S05","CAGTTCTG":"S06","ACTTGAGC":"S07"}
++acc={s:dict(n=0,p=0,L=0,gc=0,acgt=0,seqs=set()) for s in sample.values()}
++for path in sorted(glob.glob('fastq/*')):
++    bc=os.path.basename(path).split('_L')[0]
++    if bc not in sample: continue
++    a=acc[sample[bc]]
++    for s,q in recs(path):
++        a['n']+=1
++        s2,q2=t2(*t1(s,q)); L=len(s2)
++        if L<30 or s2.count('N')*20>L or sum(ord(c)-33 for c in q2)/L<25: continue
++        a['p']+=1; a['L']+=L; a['seqs'].add(s2)
++        for ch in s2:
++            if ch!='N':
++                a['acgt']+=1
++                if ch in 'GC': a['gc']+=1
++ti=sum(a['n'] for a in acc.values()); tp=sum(a['p'] for a in acc.values())
++vals={}
++for s,a in sorted(acc.items()):
++    vals[('pct',s)]=Fraction(a['p']*100,a['n'])
++    vals[('mean',s)]=Fraction(a['L'],a['p'])
++    vals[('gc',s)]=Fraction(a['gc']*100,a['acgt'])
++    vals[('dup',s)]=Fraction((a['p']-len(a['seqs']))*100,a['p'])
++vals[('runpct','all')]=Fraction(tp*100,ti)
++for k,v in vals.items():
++    d=v.numerator*1000//v.denominator  # third-decimal truncation info
++    rem=v.numerator*1000000 % v.denominator
++    print(k, float(v), "exact_half_at_3rd:", (v*1000).denominator==2, "remainder_after_3dp:", rem)
+diff --git a/work/verify.py b/work/verify.py
+new file mode 100644
+index 0000000..494ac65
+--- /dev/null
++++ b/work/verify.py
+@@ -0,0 +1,36 @@
++import glob, gzip, os, re, json
++from collections import Counter, defaultdict
++
++AD = "AGATCGGAAGAGC"
++PREFIXES = [AD[:k] for k in range(5, 13)]
++
++def recs(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path, 'rt') as f:
++        lines = f.read().split('\n')
++    # last element may be '' after trailing newline
++    if lines and lines[-1] == '':
++        lines.pop()
++    assert len(lines) % 4 == 0, (path, len(lines))
++    for i in range(0, len(lines), 4):
++        assert lines[i].startswith('@')
++        assert lines[i+2].startswith('@') is False and lines[i+2].startswith('+')
++        yield lines[i+1], lines[i+3]
++
++def trim1(seq, qual):
++    idx = seq.find(AD)
++    if idx >= 0:
++        return seq[:idx], qual[:idx]
++    best = 0
++    for p in PREFIXES:
++        if seq.endswith(p):
++            best = max(best, len(p))
++    return seq[:len(seq)-best], qual[:len(seq)-best]
++
++res = {}
++seqchars = Counter(); qualchars = Counter()
++for path in sorted(glob.glob('fastq/*')):
++    for s,q in recs(path):
++        seqchars.update(s); qualchars.update(q)
++print("seq chars:", dict(seqchars))
++print("qual char range:", min(qualchars), max(qualchars), "n distinct", len(qualchars))
+diff --git a/work/verify2.py b/work/verify2.py
+new file mode 100644
+index 0000000..16f61d3
+--- /dev/null
++++ b/work/verify2.py
+@@ -0,0 +1,108 @@
++import glob, gzip, os, json
++from collections import Counter, defaultdict
++
++AD = "AGATCGGAAGAGC"
++PREFIX = {k: AD[:k] for k in range(5, 13)}
++
++def recs(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path, 'rt') as f:
++        lines = f.read().split('\n')
++    if lines and lines[-1] == '':
++        lines.pop()
++    assert len(lines) % 4 == 0
++    for i in range(0, len(lines), 4):
++        assert lines[i].startswith('@') and lines[i+2].startswith('+')
++        yield lines[i+1], lines[i+3]
++
++def step1(seq, qual):
++    idx = seq.find(AD)
++    if idx >= 0:
++        return seq[:idx], qual[:idx]
++    best = 0
++    for k, p in PREFIX.items():
++        if seq.endswith(p) and k > best:
++            best = k
++    if best:
++        return seq[:-best], qual[:-best]
++    return seq, qual
++
++def step2(seq, qual):
++    n = len(seq)
++    while n > 0 and ord(qual[n-1]) - 33 < 20:
++        n -= 1
++    return seq[:n], qual[:n]
++
++barcode2sample = {"ACAGTGCA":"S01","CGATGTAC":"S02","TTAGGCAT":"S03",
++                  "TGACCAGT":"S04","GCCAATGA":"S05","CAGTTCTG":"S06","ACTTGAGC":"S07"}
++cond = {"S01":"control","S02":"control","S03":"control","S04":"control",
++        "S05":"treated","S06":"treated","S07":"treated"}
++
++acc = {s: dict(n=0, p=0, L=0, gc=0, acgt=0, seqs=set()) for s in barcode2sample.values()}
++disc = Counter(); adapter = 0; kmers = defaultdict(Counter)
++
++for path in sorted(glob.glob('fastq/*')):
++    bc = os.path.basename(path).split('_L')[0]
++    if bc not in barcode2sample:   # S08 / GATCAGTC skipped entirely
++        continue
++    s = barcode2sample[bc]
++    a = acc[s]
++    for seq, qual in recs(path):
++        a['n'] += 1
++        s1, q1 = step1(seq, qual)
++        if len(s1) != len(seq):
++            adapter += 1
++        s2, q2 = step2(s1, q1)
++        L = len(s2)
++        if L < 30:
++            disc['too_short'] += 1
++        elif s2.count('N') * 20 > L:
++            disc['too_many_n'] += 1
++        elif sum(ord(c) - 33 for c in q2) / L < 25:
++            disc['low_quality'] += 1
++        else:
++            a['p'] += 1
++            a['L'] += L
++            a['seqs'].add(s2)
++            for ch in s2:
++                if ch != 'N':
++                    a['acgt'] += 1
++                    if ch in 'GC':
++                        a['gc'] += 1
++            K = kmers[cond[s]]
++            for i in range(len(s2) - 5):
++                w = s2[i:i+6]
++                if 'N' not in w:
++                    K[w] += 1
++
++def r2(x): return round(x, 2)
++
++out = {"reads_in": {}, "reads_passing": {}, "pct_passing": {}, "mean_length": {},
++       "gc_pct": {}, "duplicate_pct": {}}
++for s in sorted(acc):
++    a = acc[s]
++    out["reads_in"][s] = a['n']
++    out["reads_passing"][s] = a['p']
++    out["pct_passing"][s] = r2(a['p']/a['n']*100) if a['n'] else 0.0
++    out["mean_length"][s] = r2(a['L']/a['p']) if a['p'] else 0.0
++    out["gc_pct"][s] = r2(a['gc']/a['acgt']*100) if a['acgt'] else 0.0
++    out["duplicate_pct"][s] = r2((a['p']-len(a['seqs']))*100/a['p']) if a['p'] else 0.0
++out["adapter_trimmed_reads"] = adapter
++out["discarded"] = {k: disc[k] for k in ('too_short','too_many_n','low_quality')}
++ti = sum(v['n'] for v in acc.values()); tp = sum(v['p'] for v in acc.values())
++out["run_pct_passing"] = r2(tp/ti*100)
++tk = {}
++for c in ('control','treated'):
++    best = max(kmers[c].values())
++    cands = sorted(w for w, n in kmers[c].items() if n == best)
++    tk[c] = cands[0]
++    print(c, "best count", best, "n tied", len(cands), "top5", cands[:5])
++out["top_kmer"] = tk
++out["failing_samples"] = sorted(s for s in acc if acc[s]['p']/acc[s]['n'] < 0.85 or acc[s]['p'] < 2000)
++
++print(json.dumps(out, indent=2))
++old = json.load(open('answers.json'))
++print("MATCHES FIRST IMPL:", out == old)
++for k in out:
++    if out[k] != old[k]:
++        print("DIFF", k, out[k], old[k])
+diff --git a/work/verify_regex.py b/work/verify_regex.py
+new file mode 100644
+index 0000000..dd1d563
+--- /dev/null
++++ b/work/verify_regex.py
+@@ -0,0 +1,78 @@
++import glob, gzip, os, re, hashlib, json
++from collections import Counter, defaultdict
++
++AD = "AGATCGGAAGAGC"
++# suffix = any prefix of AD of length 5..12, anchored at end; sort longest first
++SUF = re.compile("(" + "|".join(re.escape(AD[:k]) for k in range(12, 4, -1)) + ")$")
++# trailing qualities below 20: ascii 33..52 inclusive
++LOWQ = re.compile("[\x21-\x34]+$")
++ADRE = re.compile(re.escape(AD))
++
++def recs(path):
++    op = gzip.open if path.endswith('.gz') else open
++    with op(path, 'rt') as f:
++        data = f.read()
++    assert data.endswith('\n')
++    L = data.split('\n')[:-1]
++    assert len(L) % 4 == 0
++    for i in range(0, len(L), 4):
++        yield L[i+1], L[i+3]
++
++bc2s = {"ACAGTGCA":"S01","CGATGTAC":"S02","TTAGGCAT":"S03","TGACCAGT":"S04",
++        "GCCAATGA":"S05","CAGTTCTG":"S06","ACTTGAGC":"S07"}
++cond = {"S01":"control","S02":"control","S03":"control","S04":"control",
++        "S05":"treated","S06":"treated","S07":"treated"}
++agg = {s: [] for s in bc2s.values()}   # passing sequences
++n_in = Counter(); adapt = 0; disc = Counter(); km = defaultdict(Counter)
++
++for path in sorted(glob.glob('fastq/*')):
++    bc = os.path.basename(path).split('_L')[0]
++    if bc not in bc2s: continue
++    s = bc2s[bc]
++    for seq, qual in recs(path):
++        n_in[s] += 1
++        m = ADRE.search(seq)
++        if m:
++            cut = m.start(); newseq, newq = seq[:cut], qual[:cut]
++            adapt += 1
++        else:
++            m2 = SUF.search(seq)
++            if m2:
++                cut = len(m2.group(1)); newseq, newq = seq[:-cut], qual[:-cut]
++                adapt += 1
++            else:
++                newseq, newq = seq, qual
++        m3 = LOWQ.search(newq)
++        if m3:
++            newq = newq[:m3.start()]; newseq = newseq[:m3.start()]
++        L = len(newseq)
++        if L < 30:
++            disc['too_short'] += 1; continue
++        if newseq.count('N')*20 > L:
++            disc['too_many_n'] += 1; continue
++        ssum = sum(ord(c)-33 for c in newq)
++        if ssum < 25*L:   # mean < 25, avoids float
++            disc['low_quality'] += 1; continue
++        agg[s].append(newseq)
++        for j in range(L-5):
++            w = newseq[j:j+6]
++            if 'N' not in w: km[cond[s]][w] += 1
++
++print("reads_in:", {s:n_in[s] for s in sorted(n_in)})
++print("reads_passing:", {s:len(agg[s]) for s in sorted(agg)})
++print("adapter:", adapt, "disc:", dict(disc))
++# Mean lengths, GC
++for s in sorted(agg):
++    seqs = agg[s]
++    mL = sum(map(len, seqs))/len(seqs)
++    gc = sum(1 for q in seqs for c in q if c in 'GC')
++    acgt = sum(1 for q in seqs for c in q if c != 'N')
++    print(s, "meanL=%.6f"%(mL), "gc=%.6f"%(gc*100/acgt), "distinct=", len(set(seqs)))
++ti=sum(n_in.values()); tp=sum(len(v) for v in agg.values())
++print("run pct %.6f"%(tp*100/ti))
++for c in ('control','treated'):
++    best=max(km[c].values()); print(c, km[c].most_common(3), "best", best, sorted(w for w,n in km[c].items() if n==best)[:3])
++# fingerprint of passing sets
++for s in sorted(agg):
++    h = hashlib.sha256(('\n'.join(sorted(agg[s]))).encode()).hexdigest()[:16]
++    print(s, "set fingerprint", h, "n", len(agg[s]))

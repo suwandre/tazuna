@@ -1,0 +1,6 @@
+Quoted `{` and `}` are now treated as plain arguments instead of block delimiters, so `respond "{"` parses. I ran `go test` on `caddyconfig/...` and both packages pass.
+
+- **Fix:** I added an unquoted-only brace check (`tokenIs`) in `parse.go` and `dispenser.go`. Every place that decided block open/close from the token text now uses it. That covers the parser's directive and block handling, snippet and import nesting, and the dispenser's block iteration. Quoted, backtick and heredoc tokens no longer count as braces.
+- **Test:** `TestQuotedBracesIgnoredForBlocks` in `parse_test.go` parses your example plus quoted `"}"` and backtick `` `{` `` and checks that they come through as arguments.
+
+I didn't run `golangci-lint`, or the integration tests in `caddytest/integration`. Per the project's AI-contribution rules, this was AI-assisted (Claude Sonnet 5.5), so please read through the changes before submitting them.

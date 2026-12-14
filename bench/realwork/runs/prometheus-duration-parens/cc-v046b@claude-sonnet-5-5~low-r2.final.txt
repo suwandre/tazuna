@@ -1,0 +1,17 @@
+Parentheses around a single duration literal now survive `Expr.String()` for the cases in the issue. `go test ./promql/...` passes.
+
+**What changed**
+- **`ast.go`:** `NumberLiteral` has a new `Wrapped` field.
+- **`generated_parser.y` and `generated_parser.y.go`:** the parenthesised-duration rule sets `Wrapped` on a literal. In offset and range positions, a wrapped literal becomes a unary-plus `DurationExpr` instead of collapsing into the plain `OriginalOffset`/`Range` duration.
+- **`parse.go`:** `-(5)` and `+(5)` now keep the unary operator and the wrapped literal. A new helper, `wrapParenLiteral`, builds the wrapped node.
+- **`printer.go`:** `NumberLiteral.String()` prints the parentheses when `Wrapped` is set.
+
+**Tests**
+- I added printer round-trip cases for `foo offset (5)`, `(5m)`, `-(5)`, `+(5)` and `foo[(5s)]`.
+- Two existing AST expectations in `parse_test.go` (`foo offset +(5)` and `foo offset -(5)`) now expect an `OriginalOffsetExpr` instead of a plain `OriginalOffset` duration.
+
+**Things to know**
+- **Unary plus is still dropped:** `foo offset +(5)` prints as `foo offset (5)`. This matches how `+(5*2)` already prints as `(5 * 2)`, and it matches what the issue's reference table shows for `+(5 * ...)`-style cases, but it is not a full round-trip.
+- **Hand-edited generated parser:** `goyacc` isn't installed here, so I made the same edits by hand in `generated_parser.y.go`. Please run `make parser` to regenerate it and confirm there is no diff.
+- **Offset representation change:** a parenthesised literal offset is now stored as `OriginalOffsetExpr` instead of `OriginalOffset`, so any code reading only `OriginalOffset` would see zero for these queries. I only ran the promql test packages, and they pass.
+- **Not done:** I didn't add `[(5s)]` range or subquery cases to the AST-level parse tests. The range and subquery paths changed through `positive_duration_expr`.

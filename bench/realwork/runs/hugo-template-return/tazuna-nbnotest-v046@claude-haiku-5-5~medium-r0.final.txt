@@ -1,0 +1,22 @@
+`return` now works anywhere in a template: at top level, inside `if`/`range`, and in partials. I did it without touching the forked `texttemplate` package.
+
+**How it works**
+- `return` is a real template function. It returns a sentinel `*tplimpl.ReturnValue` error carrying the value. The fork already aborts execution on a function error and wraps it with `%w`, so the sentinel unwinds to the template's `Execute` call. That's what gives true early return.
+- `partials.Include` / `partialCached` catch the sentinel and use its value as the result. If no `return` runs, they return the rendered output as before.
+- Page-level execution (`ExecuteWithContext`) swallows the sentinel, so `return` in a regular template just ends rendering there.
+- I removed the AST machinery that rewrote partials: `contextWrapper`, `ParseInfo.HasReturn`, the return-node tracking, and the "keep" boolean in `applyTransformations`.
+- One transform remains. `return a b` is rewritten to `return (a b)`, so existing syntax like `{{ return math.ModBool . 2 }}` keeps working. Without it, `math.ModBool` would be passed uncalled.
+
+**Behaviour changes to know about**
+- A partial whose `return` is never executed now returns its rendered output. Before, it returned nil. This is the natural result of the new design and matches the docs' "else returns the rendered output".
+- `TestPartialReturnPanicIssue13600` now expects `can't iterate over` instead of `wrong number of args for string`. The old message came from the AST rewrite dropping the `return` command. The new error is the real one.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: early return in a partial (conditional, inside `range`, and via `partialCached`), early return in a regular template, and a partial whose `return` is not reached.
+- `go test` passes for `tpl/partials`, `tpl/templates`, `tpl/collections`, and the `hugolib` return/partial tests.
+- Failures I checked against the base commit and confirmed as pre-existing: `TestVimeoShortcode`, the git-module tests in `hugolib`, and the remote-fetch tests in `resources/resource_factories/create`. They need network or git and fail on the base commit too.
+- `./check.sh` passes gofmt, then stops on staticcheck, which can't be installed here (`GOPROXY=off`). `go vet` is clean on the touched packages.
+
+**Docs:** updated `docs/content/en/functions/go-template/return.md` and `partials/Include.md` to drop the "only one return, at the end" rule.
+
+Nothing is committed. The diff touches 9 files.

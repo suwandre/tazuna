@@ -1,0 +1,17 @@
+I've written the cron library in `src/cron.ts` and tests in `test/cron.test.ts`. All 6 tests pass with `node --test test/*.test.ts`.
+
+**What it does**
+- **`parse`** expands each field into a sorted list of values with no repeats. It handles lists, ranges, steps, `a/n`, month and weekday names in any case, day-of-week 7 counting as Sunday, and the macros.
+- **Invalid expressions:** `parse` throws a `CronError` with a specific message for every error case in the spec. That includes expressions that can never fire, like `0 0 30 2 *`. February 29 is accepted.
+- **Day-of-month vs day-of-week:** `Schedule` has two extra properties recording whether each field is restricted (doesn't start with `*`). That is how the "either matches" vs "both must match" rule is applied.
+- **`nextRuns`** jumps over whole months, days and hours that can't match instead of stepping minute by minute. 200 runs of `0 0 29 2 *` take about 9 ms, correctly skipping 2100. It rounds `from` up to the next whole minute, doesn't modify `from`, and throws a `RangeError` for a bad `count` or an invalid date.
+- **`matches`** ignores seconds and milliseconds.
+
+**Choices the spec doesn't settle**
+- **Years 0–99:** dates are built with `setUTCFullYear` rather than `Date.UTC`, because `Date.UTC` treats those years as 1900–1999.
+- **`7/n` in the day-of-week field:** a start of 7 is read as Sunday (0), so `7/2` means Sunday onward. Strictly it would be the backwards range `7-6`, which would be an error.
+- **Invalid date in `matches`:** it throws a `RangeError`.
+- **Running off the end of the calendar:** if the next runs would go past the latest date JavaScript can represent, `nextRuns` throws a `RangeError` rather than looping forever.
+
+**Tests**
+They cover field expansion, every invalid example in the spec, the `from` rounding cases, both day-matching rules, leap years and speed, and argument checks. Two of my first-draft tests had wrong expected values (one used an out-of-range hour, one got a weekday wrong); I fixed the tests, not the library.

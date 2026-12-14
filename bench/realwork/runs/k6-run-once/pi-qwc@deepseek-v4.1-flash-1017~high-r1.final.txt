@@ -1,0 +1,32 @@
+Implemented `--once` support.
+
+### Changes
+- Added `--once` to the shared option flags, making it available to:
+  - `k6 run`
+  - `k6 cloud run`
+  - `k6 cloud run --local-execution`
+  - `k6 archive`
+- Added `Once` to the configuration model with `K6_ONCE` env support and config merging.
+- Applied the transformation after configuration consolidation:
+  - No scenarios → creates `default` using `shared-iterations` with 1 VU / 1 iteration.
+  - One scenario → preserves `exec`, env, tags, and scenario/browser options; replaces executor with `shared-iterations` 1/1.
+  - Multiple scenarios → error: `--once can run a single scenario only`.
+  - `--once --iterations` → error: `--once cannot be combined with --iterations`.
+  - Discards global `vus`, `iterations`, `duration`, and `stages`, including scenario executor-specific fields.
+- Setup/teardown behavior is unchanged.
+
+### Tests added
+- Unit tests for scenario transformation, preservation, multiple-scenario errors, and conflicts.
+- Config-consolidation coverage across `run`, `archive`, and `cloud run`.
+- Integration tests for `k6 run --once` and `k6 archive --once`.
+- Updated the consolidation test helper to retain the new non-option config field.
+
+### Verification
+Targeted relevant tests pass:
+
+```bash
+go test ./internal/cmd -run 'TestArchive|TestConfig|TestApplyOnceConfigBehavior|TestDeriveAndValidateConfig' -count=1
+go test ./internal/cmd/tests -run 'TestRunOnceFlagBehavior|TestSimpleTestStdin|TestWrongCliFlagIterations|TestWrongEnvVarIterations|TestMetricsAndThresholds|TestExecutionTestOptionsDefaultValues' -count=1
+```
+
+The full package run still hits unrelated pre-existing network-dependent failures because external requests to `example.com` are blocked in this environment.

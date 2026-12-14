@@ -1,0 +1,20 @@
+The shortener is built to the spec, with the code in `server.mjs` and `lib/`, and 52 tests in `test/` pass consistently across repeated runs (`npm test`). Nothing is committed; the changes are in the working tree.
+
+**What's there**
+- `server.mjs` exports `createServer(options)` and runs on its own with `node server.mjs --port 8080 --data ./data`. Importing it starts nothing.
+- Storage is an append-only log in `dataDir/links.log`. Each change is fsynced before its response is sent, and writes are serialised, so a check and its write can't race. Restarts replay the log, which keeps links, clicks, tokens and retired codes.
+- Only Node's standard library is used. I added `"test": "node --test"` to `package.json` and a short README note.
+
+**Choices where the spec left room**
+- **Delete tokens** are stored as SHA-256 hashes, so the log never holds a usable token.
+- **Generated codes** also avoid `shorten`, the only reserved word that is exactly 7 characters, because `/shorten` is a route.
+- **HEAD** gets a 405 like any other unlisted method, which is the literal reading. Browsers and `curl -I` will see that, so say if you want HEAD served like GET.
+- **Expiry** accepts `T`, `t` or a space between date and time, and `Z` or `z`. It rejects leap second `:60`, since a JS date can't hold it.
+- **Rate limit** counts creations in the window (now − 60 s, now]. A creation exactly 60 s old no longer counts. `Retry-After` is rounded up to whole seconds.
+- **Location** percent-encodes non-ASCII and control characters and leaves spaces as stored.
+- **Client identity** for the rate limit is the socket address. `X-Forwarded-For` is not trusted.
+- **Oversized bodies** are read and discarded up to 64 MiB so the client receives its 413 rather than a reset connection. Past that the connection is closed.
+
+**Limits to know about**
+- The data folder must have one server process. Two servers on the same folder would corrupt the log; nothing guards against that.
+- I haven't deployed it. "Goes live" needs your hosting setup, which I don't have.

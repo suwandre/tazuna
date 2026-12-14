@@ -1,0 +1,15 @@
+Fixed. With two import blocks targeting different instances of the same `for_each` resource, both are now honored, and the plan matches 1.15.9 (`Plan: 2 to import, 0 to add, 2 to change`).
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `ConfigResource`, which drops the instance key. Any later block for the same resource was skipped, so only the first-declared block survived. Config validation already distinguishes `t["a"]` from `t["b"]`, so the drop happened silently in the plan builder.
+
+**Change:**
+- `FindImportStatements` now maps each resource to a slice of statements. Blocks in the same module are all kept, in declaration order. The rule that a parent module's block overrides a child's block for the same resource is unchanged.
+- `findImportTargets` in `internal/terraform/context_plan.go` flattens those slices into one import target per block.
+
+**Tests:**
+- New `TestFindImportStatements` in `internal/refactoring` with a fixture covering two instances of a `for_each` resource and the parent-overrides-child case.
+- New `TestContext2Plan_importMultipleBlocksForSameForEachResource` in `internal/terraform`, which fails if either instance is dropped.
+- `go test` passes for `./internal/refactoring/...`, `./internal/terraform/...`, and `./internal/configs/...`.
+- `./internal/command/` has one failure, `TestInit_providerLockFileReadonly` (a provider checksum mismatch). It also fails on a clean checkout of `HEAD`, so it predates this change.
+
+**Left alone:** `transform_config.go` still has a TODO about multiple nodes for one unclaimed resource. That path only runs for generate-config, which already rejects keyed import addresses with an error. The error now appears once per block rather than only for the first, so I didn't change it.

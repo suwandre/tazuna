@@ -1,0 +1,14 @@
+`slug` in front matter now works for sections, taxonomies and terms. It changes the section's own URL and the URLs of everything under it. The new test passes, and so does `resources/page`. In `hugolib`, four tests fail because they need network access to GitHub, which is blocked here: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests. I didn't re-run them on the base commit.
+
+For your example, the Spanish pages now build at `es/ayuda/` and `es/ayuda/como-frobear/`, and the English ones stay at `help/` and `help/how-to-frob/`.
+
+- **Where it's applied:** `createTargetPathDescriptor` in `hugolib/page__paths.go` now swaps each ancestor section's slug into the path segment for that section. `CreateTargetPaths` in `resources/page/page_paths.go` uses the result through a new `SlugDir` descriptor field.
+- **Permalinks and `url`:** slugs are not applied to pages that set `url` or that match a `[permalinks]` pattern. Those paths are built from their own tokens, and `:sectionslug` and `:sectionslugs` already cover slugs there.
+- **Home page:** a slug on the home page is ignored.
+- **Test:** `TestSectionSlug` in `hugolib/section_slug_test.go` covers:
+  - nested sections
+  - regular pages and bundles under a slugged section
+  - a taxonomy and its term
+  - the English output staying unchanged
+
+I haven't run `./check.sh`, which `AGENTS.md` asks for when you're done.

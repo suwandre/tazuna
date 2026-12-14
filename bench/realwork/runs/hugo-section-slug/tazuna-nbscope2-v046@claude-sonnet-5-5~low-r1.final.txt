@@ -1,0 +1,17 @@
+Sections, taxonomies and terms now honor `slug` in their `_index.md`. It replaces that segment in the section's own URL and in the URLs of all descendants, as in your `help/` example.
+
+The new `TestSectionSlug` passes. It builds your example and checks the output:
+- `help/` and `help/how-to-frob/` are unchanged.
+- `es/ayuda/` and `es/ayuda/como-frobear/` are generated.
+- A child page with no slug of its own (`es/ayuda/other/`) lands under `es/ayuda/`.
+
+I ran `go test ./resources/page/... ./hugolib`. It fails only in four tests that need network access to fetch Git modules (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`). I did not run them against the unchanged code, and I did not run `./check.sh`.
+
+How it works:
+- A new `SlugDir` field on the target path descriptor carries the section path with slugs applied. It is used only when a section in the chain has a slug, so sites without section slugs build exactly as before.
+- `sectionSlugDir` in `hugolib/page__paths.go` builds that path by walking up the parent chain.
+- `CreateTargetPaths` in `resources/page/page_paths.go` uses `SlugDir` instead of the section base or container directory. Permalink patterns and `url` in front matter still take precedence, since they are checked first.
+
+The section slug is used as written, not urlized, which matches how page slugs are already treated.
+
+I have not tested taxonomy or term pages with a slug, only plain sections.

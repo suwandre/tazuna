@@ -1,0 +1,15 @@
+Implemented the complete URL shortener in `server.mjs` (repo root).
+
+It includes:
+- `createServer({ dataDir, now, baseUrl })` exporting a non-listening `node:http` server.
+- HTML pages for `/`, `POST /shorten`, `/{code}`, and `/{code}/stats` with full escaping and exact form shape.
+- JSON API: create, lookup, and token-protected delete.
+- Strict URL, alias, and RFC 3339 expiry validation with UTC normalization.
+- Crypto-random 7-character codes and ≥20-character delete tokens.
+- Sliding 60-second, 10-creations-per-IP rate limiting with `Retry-After`.
+- Correct `404`/`405`/`413`/`415`/`429` handling and `Allow` headers.
+- Durable atomic persistence under `dataDir`, including click counts, tokens, and permanently used codes.
+- Versioned group-commit writes so concurrent clicks are all counted while every response waits for its change to be durable.
+- CLI support: `node server.mjs --port 8080 --data ./data [--base-url URL]`.
+
+All 25 behavioral tests I wrote covering the spec (including persistence, concurrency, rate-limiting windows, expiry, escaping, and API semantics) pass, and CLI/durability across `SIGKILL` restarts was verified.

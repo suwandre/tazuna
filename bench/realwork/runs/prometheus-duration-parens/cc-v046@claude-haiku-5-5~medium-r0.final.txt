@@ -1,0 +1,21 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. `foo offset (5)`, `foo offset (5m)`, `foo offset -(5)` and `foo[(5s)]` all print back with their parens. The parser, promql, rules and model test suites all pass. Nothing is committed.
+
+**Cause:** `Wrapped` only existed on `*DurationExpr`. For a bare `*NumberLiteral`, the grammar's paren rules had nowhere to record the parens, so they were dropped.
+
+**Fix:** a new helper, `parenthesiseDurationExpr` in `promql/parser/parse.go`, wraps a parenthesised literal in a unary `*DurationExpr` with `Wrapped` set. That reuses the existing machinery, so offset, range and subquery storage and the duration visitor work unchanged.
+
+Choices I made that you may want to check:
+
+- **AST change for `(N)` in offset position.** `foo offset (5)`, `+(5)` and `-(5)` now store `OriginalOffsetExpr` instead of `OriginalOffset`. Code that reads `OriginalOffset` directly on an unevaluated parse result will now see 0 until the duration visitor runs. `(5m + 1m)` already behaved this way. I updated the two existing `parse_test.go` expectations that pinned the old shape.
+- **Division and modulo by a parenthesised zero** (`(4d/(0))`) is still a parse-time error. The zero check now looks through parens.
+- **`+` is dropped**, as `+(5*2)` already does. The parens are kept.
+- **Double parens collapse.** `((5))` prints as `(5)` because `Wrapped` is a boolean. The same already happens for `((5m + 1m))`, so I left it alone and didn't test it.
+
+**Generated parser:** the installed `goyacc` differs from the pinned v0.6.0, so regenerating changes the parse tables. I hand-applied the same action edits to `generated_parser.y.go` and left the tables alone, since no grammar rules changed. Running `make` with the pinned `goyacc` would confirm that.
+
+**Tests added:**
+- Round-trip cases in `TestExprString`.
+- `(0)` division and modulo error cases in `TestParseExpressions`.
+- A new table test, `TestDurationVisitorParenthesisedLiterals`, checking evaluated offsets and ranges.
+
+**Not run:** `make lint`/`golangci-lint`. `go vet` reports pre-existing `Seek` signature warnings in `promql/`, which I didn't touch.

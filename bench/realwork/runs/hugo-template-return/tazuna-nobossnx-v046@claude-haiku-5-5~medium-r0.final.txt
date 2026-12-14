@@ -1,0 +1,21 @@
+`return` now works anywhere in a template, not only as the last command in a partial, and the parse-time rewrite is gone. The value is carried by a sentinel error, and the forked `text/template` needed no changes.
+
+**How it works**
+- `return` is a template func that returns `tpl.ReturnErr{Value}` as an error. text/template already wraps func errors with `%w`, so the error unwinds the template and can be recovered with `errors.As`.
+- `partial` / `partialCached` catch the sentinel and use `Value` as the result. Otherwise they return the rendered output, as before.
+- Page, shortcode, and resource execution go through `TemplateStore.ExecuteWithContext`, which treats the sentinel as a normal stop. The output written up to the `return` is kept. Only partials call `ExecuteWithContextAndKey`, which still surfaces the sentinel.
+- Removed: `contextWrapper`, `ParseInfo.HasReturn`, and the `partialReturnWrapper` node surgery in `templatetransform.go`.
+
+**Choices you may want to revisit**
+- **`return add . 42` still works.** Existing templates use it, and the test `TestPartialWithReturn` covers it. A small parse-time rewrite turns `return <cmd>` into `return (<cmd>)`. Without it, `add` is evaluated as an argument. It is now the only transform left for `return`.
+- **Multiple values are not supported.** `return 1 2` now means `return (1 2)`, which fails with "can't give argument to non-function".
+- **`{{ return }}` with no value** yields `nil`. Before, a partial that used it printed an empty string.
+- **Regular templates** discard the value of `return`. The partial-only restriction is gone.
+
+**Tests**
+- New in `tpl/partials/partials_integration_test.go`: early return from a partial, including out of a `range` and via `partialCached`; a no-value return; early return from a regular template; and the multiple-values error.
+- Updated `TestPartialReturnPanicIssue13600` in `tpl/templates/templates_integration_test.go`. Its old expectation came from the mangled pipeline. It now fails in `delimit`, which is the correct error.
+- Passing: the new tests, the existing `return` tests in `tpl/partials`, `tpl/templates`, `tpl/tplimpl`, `tpl/collections`, and the matching `hugolib` tests, plus a `-run 'Partial|Return|Decorator|Inner|Defer'` sweep of the first three packages. `gofmt` is clean.
+- I did not run `./check.sh` or the full suite.
+
+Nothing is committed.

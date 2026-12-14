@@ -1,0 +1,27 @@
+I built the booking service to match SPEC.md, using only the standard library, and the tests pass with the race detector on (`go test -race ./...`).
+
+**What's there**
+- `booking/booking.go` provides `NewHandler(dataDir)` with all seven endpoints. It uses Go's built-in router, which gives 404 for unknown paths and 405 for the wrong method on a known path.
+- `cmd/rooms/main.go` serves it on `:8080` with `./data` as the data folder.
+- `booking/booking_test.go` holds the tests.
+
+**How it handles the rules that matter to other services**
+- **Validation order for bookings:** room missing (404), then bad body (400), then too many guests (422), then overlap (409), as the spec lists them. Overlap uses half-open intervals, so a booking ending at 10:00 and one starting at 10:00 don't clash.
+- **Times:** they are converted to UTC before the quarter-hour check, then stored and always returned with a `Z` suffix.
+- **Concurrency:** a single lock covers the overlap check, the insert and the save, so two requests can never book overlapping times.
+- **Saving:** every change rewrites one `state.json` file under `dataDir`, writing a temporary file first and then swapping it in. The file holds the rooms, the bookings and both id counters, so deleted ids are never reused after a restart. If a save fails, the change is undone and the request gets a 500.
+- **Lists and availability:** `?date=` must be an exact `YYYY-MM-DD`, else 400. Availability is the 08:00–18:00 UTC window minus the bookings, as merged intervals in time order.
+
+**Choices the spec didn't settle**
+- A room or booking id that isn't a number (e.g. `/rooms/abc`) gets 404.
+- Room names are limited to 60 characters, not 60 bytes, so names with accents or other non-ASCII letters aren't cut short.
+- Bookings that start at the same time are listed in id order.
+- The automatic 404 and 405 replies have plain-text bodies rather than JSON, which the spec allows.
+
+**Tests**
+- **Rooms:** trimming, duplicate-name conflicts and every 400 case.
+- **Bookings:** each check in the spec's order, a time sent with a `+01:00` offset coming back in UTC, and the 8-hour limit.
+- **Lists and deletes:** the date filter, availability with merged gaps, and deletes.
+- **Persistence and concurrency:** a fresh handler on the same folder continues the id counters, and 50 simultaneous requests for the same slot produce exactly one booking.
+
+One gap: no test covers a booking that runs over midnight appearing on both days. While fixing a mistake in my own test, I changed that case to a booking within a single day. The code does handle it, because it checks for any overlap with the day, but that one spec rule has no test.

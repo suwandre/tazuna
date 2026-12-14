@@ -1,0 +1,22 @@
+Quoted `{` and `}` no longer count as block delimiters, so the Caddyfile from the issue now adapts correctly. `respond "{"` produces a `static_response` with body `{`.
+
+The `go test -race -short` runs on `./caddyconfig/...` pass. In `./caddytest/...`, the `caddytest` package and the Caddyfile-adapt tests pass. Three tests in `caddytest/integration` fail: `TestDialWithPlaceholderUnix` and the two `TestReverseProxyHealthCheckUnixSocket*` tests. They fail with `bind: invalid argument` because the Unix socket path under this sandbox's temp directory is too long. They don't touch the parser, and I didn't run them without my change.
+
+**What changed**
+- **`lexer.go`:** I added `Token.isOpenCurly()` and `Token.isCloseCurly()`. They match `{` or `}` only when the token wasn't quoted. Double quotes, backticks and heredocs all count as quoted.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` use those checks. So `foo "{"` treats the quoted brace as an argument.
+- **`parse.go`:** The same checks apply wherever the parser looked at brace text:
+  - address and block-opening detection
+  - directive segment collection
+  - snippet and import block capture, including `blockTokens`
+  - the brace assertions
+  - the `Site addresses cannot end with a curly brace` error, which now applies only to unquoted addresses
+
+**Tests**
+- **`parse_test.go`:** `TestQuotedBracesAreNotBlockDelimiters` covers `"{"`, `"}"`, backtick quotes, quoted braces inside nested blocks, and unquoted braces still being syntax. `TestQuotedBracesInSnippetsAndBlocks` covers snippets and imports.
+- **`dispenser_test.go`:** `TestDispenser_QuotedBracesAreArgs`.
+- **`caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`:** an adapter fixture. I generated its expected JSON with the adapter and checked it by eye.
+
+On the original code, four of the new parser cases fail (quoted `{`, quoted `}`, and the two multi-line cases), so they do exercise the bug.
+
+I haven't run `golangci-lint`. AI-assisted per the contribution rules: written by Claude Sonnet 5.5.

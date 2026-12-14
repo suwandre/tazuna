@@ -1,0 +1,15 @@
+I fixed it: quoted `"{"`, `"}"` and backtick versions are now read as ordinary values instead of opening or closing a block. The example from the issue now converts correctly; `caddy adapt` produces a `static_response` with body `"{"`.
+
+**What changed:** I added small helpers in `caddyconfig/caddyfile/dispenser.go` that match a brace only when it isn't quoted. Every place that checks for block braces now uses them:
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr`.
+- **`parse.go`:** the site-address check, the main parse loop, `directives`, `blockTokens`, the open/close brace checks, the "anonymous blocks" check, and the brace counting used when expanding imports and snippets.
+
+Unquoted braces work exactly as before.
+
+**Tests added:**
+- `TestQuotedBracesNotTreatedAsBlocks` in `parse_test.go`: quoted `{` and `}` as values, a backtick-quoted brace, and a quoted `}` inside a nested block.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go`: `NextArg` and `NextBlock` with quoted braces.
+
+**Test results:** `go test` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I also ran `go test -race -short` over `caddyconfig`, `caddytest` and `modules/caddyhttp`. The only failures were three unix-socket tests in `caddytest/integration`, which failed with `bind: invalid argument`. That looks like this machine's very long temp-folder path being too long for a socket, not something this change caused, but I didn't confirm it by running them without my change. I didn't run the full `./...` suite or `golangci-lint`.
+
+This changes behaviour in one way: anyone who wrote `"{"` on purpose to open a block will now get a parse error instead. That seems unlikely to come up, but it's worth mentioning in the PR. The AI-contribution rules in `AGENTS.md` also apply: the PR needs to say the change was made with Claude Opus 5.5, and the CLA has to be signed by you.

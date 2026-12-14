@@ -1,0 +1,21 @@
+`answers.json` is written and validated. I applied both run-note corrections (S03/S04 barcodes swapped; S08 excluded from all totals) and computed every metric exactly by the stated protocol, cross-checking the results with a second independent implementation (counts matched exactly).
+
+Key results:
+
+| Sample | reads_in | passing | % passing | mean len | dup % |
+|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 5.73 |
+
+- `run_pct_passing`: **87.88%** (20,256 / 23,050)
+- `adapter_trimmed_reads`: **3,899**
+- `discarded`: too_short **1,862**, too_many_n **298**, low_quality **634**
+- `top_kmer`: control **GTCCAT**, treated **CTTGAC**
+- `failing_samples`: **["S03"]** — 70.44% passing is below the 85% threshold
+
+The computation script `qc.py` is left in the workspace for reproducibility.

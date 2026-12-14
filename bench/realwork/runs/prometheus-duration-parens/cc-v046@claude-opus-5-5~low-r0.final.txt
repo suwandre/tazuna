@@ -1,0 +1,24 @@
+All five cases from the issue now round-trip with their parentheses. The tests pass in `promql/parser`, `promql` and `web/api/v1`, and `gofmt` reports nothing. Nothing is committed yet.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**How it works.** When a single number literal is wrapped in parentheses in a duration position, the parser now stores it as a unary `+` duration expression marked as wrapped. Multi-term expressions already preserved their parentheses this way, so I didn't need a new field on the number literal or any printer changes. The query engine already evaluates unary `+` and `-` duration expressions, so query results don't change.
+
+**Behaviour changes to be aware of:**
+- **Syntax tree shape:** for these inputs, the offset or range is now stored in `OriginalOffsetExpr` / `RangeExpr`, filled in at evaluation time, instead of as a fixed value in `OriginalOffset` / `Range`. I updated the two existing parser tests for `foo offset +(5)` and `foo offset -(5)` to match.
+- **Error positions:** the "duration must be greater than 0" error for `foo[(0)]` now starts at the `(` (column 5) instead of the `0` (column 6).
+- **Double parentheses still collapse:** `((5m))` prints as `(5m)`, the same as `((5m + 1m))` already does.
+
+**A regression I caught and fixed.** My first version stopped `foo[-(5)]` from being rejected at parse time, so it would only have failed during evaluation. I added a helper, `constantDurationLiteral` in `parse.go`, which works out the value of a literal behind parentheses and `+`/`-`. Both the "must be greater than 0" check and the division/modulo-by-zero checks now use it.
+
+**Files changed:**
+- `generated_parser.y`, plus the regenerated `generated_parser.y.go` (built with goyacc v0.6.0).
+- `parse.go`: the two helpers.
+- `printer_test.go`: new round-trip cases added to `TestExprString`.
+- `parse_test.go`: new error cases for `foo[(0)]`, `foo[-(5)]` and `foo[5s/(0)]`.

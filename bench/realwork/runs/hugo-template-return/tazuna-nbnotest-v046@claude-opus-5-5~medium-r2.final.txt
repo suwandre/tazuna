@@ -1,0 +1,28 @@
+`return` now works as a sentinel error that the template executor traps. It can go anywhere in a template, appear any number of times, and works in regular templates, not just partials. The old template-rewrite code (the wrapper, `collectReturnNode`, `ParseInfo.HasReturn` and `contextWrapper`) is gone.
+
+The new tests pass, and `go vet` and `gofmt` are clean. `./check.sh` stopped early because staticcheck couldn't be installed offline, so staticcheck hasn't been run. A few existing tests fail (`TestVimeoShortcode`, the git-module and private-repo tests in `hugolib`, and `TestGetRemote*`), but they fail the same way on the base commit. They appear to need network access.
+
+**Changes to the Go template fork** (about 40 lines, all marked "Added for Hugo"):
+- **Sentinel:** `hugo_template.go` adds a `ReturnError{Value, HasValue}` type. When a template function returns it, `evalCall` raises it as a panic, and `executeWithState` catches it and passes it back to the caller as the error.
+- **`try`:** it no longer catches a `return`; it passes it on.
+- **`walkTemplate`** (`exec.go`): a `return` inside a template called with `{{ template "x" }}` stops only that template, like a function return. This lets you return early from a `define "main"` block while the base template still renders.
+
+**Hugo side:**
+- **Function:** `partials.Return(args ...any) (any, error)` is registered under the `return` alias.
+- **Return value:** `TemplateStore.ExecuteWithContextAndKey` now also returns `*ReturnError`, and partials uses it. `return VALUE` gives back `VALUE`, falsy values included. A bare `{{ return }}` gives back whatever the partial had rendered so far, which is what makes early exits useful in partials that output HTML.
+- **Old syntax:** one small parse rewrite (`wrapReturnArgs`) keeps it working: `{{ return add . 42 }}` becomes `{{ return (add . 42) }}`. Without it, `TestPartialWithReturn` failed.
+
+**Behaviour changes to be aware of:**
+- **Bare `{{ return }}` in a partial:** this used to be a no-op, and the docs said it returned an empty string. It now stops execution and returns the output so far.
+- **Pipelines after `return`:** `{{ return X | f }}` was already broken and still is: execution stops at `return X` before `f` runs. I changed the assertion in `TestPartialReturnPanicIssue13600` because the error it now hits is the real one from `delimit`.
+- **`partials.Return` is public:** it can now be called by that name in templates. The "at most 1 argument" check is only reachable that way, since multiple arguments after `return` are wrapped into one expression.
+
+**Tests and docs:** `TestReturn` and `TestReturnTooManyArgs` in `tpl/templates/templates_integration_test.go` cover:
+- early return inside `if`, `range` and `with`
+- bare return and falsy values
+- `partialCached`, nested partials and `try`
+- multi-argument return
+- `template` calls
+- an early return in `home.html`
+
+I updated `docs/content/en/functions/go-template/return.md` to match. Nothing is committed.

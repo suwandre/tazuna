@@ -1,0 +1,11 @@
+Implemented the stdlib-only `sitegen` package.
+
+What changed:
+- Added `sitegen/__main__.py` for `python3 -m sitegen build SRC OUT`.
+- Added `sitegen/build.py`: site.json validation, front-matter/post parsing, duplicate-slug and tag checks, template rendering, page/tag/home generation, Atom feed, static copying, and atomic “validate everything before touching OUT” behavior.
+- Added `sitegen/markdown.py`: block parsing, fenced code, headings, lists, paragraphs, code spans, links, emphasis, HTML escaping, and feed summaries.
+- Added `tests/test_sitegen.py` covering the example site, validation/error behavior, Markdown, templates, feed limits, escaping, and output preservation.
+
+Verified with:
+- `python3 -m unittest discover` — 10 tests pass.
+- `python3 -m sitegen build example /tmp/example-out` — exits 0 and produces the expected pages, tag pages, feed, and static file.

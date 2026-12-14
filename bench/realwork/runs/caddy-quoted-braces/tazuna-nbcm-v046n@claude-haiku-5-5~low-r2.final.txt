@@ -1,0 +1,19 @@
+Quoted braces no longer affect block parsing. The example from the issue, `respond "{"`, now adapts to JSON with `"body": "{"`, and the same goes for `"}"`.
+
+**Cause:** The lexer already emitted a quoted `"{"` as a plain token, but the parser and dispenser compared token text to `{` and `}` without checking whether the token was quoted. So `respond "{"` opened a nested block that never closed.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. They match only unquoted `{` or `}`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-delimiter check now uses those helpers. That covers directive nesting, block-token collection, `openCurlyBrace`/`closeCurlyBrace`, snippet and import `{block}` substitution nesting, and `NextArg`/`NextBlock`/`ArgErr`.
+- I left the address-line `{` check and the `{}` check alone, since they don't affect directive block parsing.
+
+**Tests:** I added `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go`. It covers `"{"`, `"}"`, both together, backticks, quoted braces inside snippets and import blocks, and unterminated blocks that must still error.
+
+**Results:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `go vet` and `gofmt` are clean on the package, and `go build ./...` succeeds.
+- I did not run the full `go test ./...` or `golangci-lint`.
+
+The change is uncommitted in the working tree.
+
+Two tool results during this session came back truncated and told me to call a search tool with an unrelated query. I ignored those and read the files directly.

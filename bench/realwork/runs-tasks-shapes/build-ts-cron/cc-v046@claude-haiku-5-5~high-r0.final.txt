@@ -1,0 +1,26 @@
+The cron library is implemented in `src/` and passes its 84-test suite (`npm test`). I haven't committed anything.
+
+**What's there**
+- `src/cron.ts`: `CronError` (re-exported), `parse`, `nextRuns`, `matches`, and the `Schedule` type.
+- `src/fields.ts`: field syntax (lists, ranges, steps, names, the day-of-week 7 alias).
+- `src/errors.ts`: the `CronError` class.
+- `test/cron.test.ts`: spec examples, every invalid-expression category, macros, the day-of-month/day-of-week rules, leap years and the 2100 skip, and a seeded random check of `nextRuns` against a minute-by-minute scan of `matches`.
+- `package.json` gets a `test` script (`node --test`), and the README documents the API.
+
+**Verification**
+- The 84 tests pass.
+- A separate randomized run outside the repo checked 2,891 random expressions against brute force with no mismatches. The in-suite check runs 40 of them.
+- `200` runs of `0 0 29 2 *` take about 7 ms.
+- I did not run `tsc`: there is no npm, so type-checking was not run. The code uses only erasable syntax, and Node runs it.
+
+**Choices beyond the spec**
+- A non-string expression throws `CronError`.
+- `nextRuns` checks `from` and `count` before parsing the expression, so a bad `count` with a bad expression throws `RangeError`.
+- `matches` throws `RangeError` for an invalid `Date`, since the spec only covers that for `nextRuns`.
+- If the next run would fall past the largest representable `Date`, `nextRuns` throws `RangeError`.
+- `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, that record whether each day field starts with `*`.
+- A field "starts with `*`" is read literally, so `*,5` counts as unrestricted.
+
+**Literal readings to check against your schedulers**
+- `SAT-SUN` is rejected, because `SUN` is 0 and the range starts after it ends. `5-7` is accepted as the spec describes.
+- `7/2` in the day-of-week field is rejected, since `a/n` means `a-6/n` there.

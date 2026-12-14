@@ -1,0 +1,18 @@
+`sitegen` is built as a standard-library Python package at `sitegen/`, with tests in `tests/`. `python3 -m sitegen build example /tmp/example-out` exits 0 and produces the pages, feed and static files the spec describes. The 22 tests pass (`python3 -m unittest discover -s tests`). I did not commit anything.
+
+**What's there**
+- `sitegen/site.py`: reads `site.json`, the four templates and the posts. Validates front matter, dates, tags, drafts, slugs and duplicate slugs. It collects every problem as `error: PATH: MESSAGE` and writes nothing if there is any.
+- `sitegen/markdown.py`: the Markdown subset. Blocks, code spans, links, and emphasis pairing.
+- `sitegen/templates.py` and `sitegen/render.py`: one-pass placeholder filling, the post, home and tag pages, the post lists, and the Atom feed.
+- `sitegen/build.py`, `cli.py`, `__main__.py`: the build step and the command line.
+
+**Choices the spec left open**
+- **Error messages** other than the spec's duplicate-slug line are my wording, with line numbers for front-matter problems.
+- **Empty values:** an empty optional key is treated as not given, and it is skipped for duplicate-key checks. An empty `title` or `date` is an error.
+- **Blank lines:** "blank" in the Markdown means empty or spaces only, as the spec says. A tab-only line is therefore paragraph text.
+- **Missing `content/` or templates** are errors, since the spec doesn't mark them optional.
+- **Emphasis nesting:** strong text gets its own single-asterisk pass, so `*a **b** c*` gives `<em>a <strong>b</strong> c</em>`.
+- **Safety guard:** the build refuses when `OUT` is the site folder or one of its parents, because "remove OUT first" would otherwise delete the source. The spec doesn't mention this case.
+- **Static copy:** it follows symlinked files but not symlinked folders.
+
+I checked the example output by hand, including the escaped `&amp;` in the link and the feed summary taken from the first paragraph. I did not compare against any reference implementation, since none exists in the repo.

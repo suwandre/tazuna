@@ -1,0 +1,27 @@
+Parentheses around a plain duration literal now survive `Expr.String()` for all five cases in the issue. The `promql` tests pass (`go test ./promql/...`).
+
+**Round-trip results**
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The bare `(5)` prints without a unit, as a plain number literal does in the printer.
+
+**How it works**
+
+When parentheses wrap a single `*NumberLiteral` in a duration position, the parser now wraps it in a `*DurationExpr` with `Wrapped: true`. This uses the same mechanism as multi-term durations, so no new field was needed. The change is in two places:
+- **`paren_duration_expr`:** the grammar action, edited by hand in both `generated_parser.y` and `generated_parser.y.go` because `goyacc` isn't installed here.
+- **`applyUnaryOpToDurationExpr` in `parse.go`:** this covers `+(5)` and `-(5)`.
+
+Please regenerate `generated_parser.y.go` with `make parser` where `goyacc` is available, to confirm it matches my hand edit.
+
+**AST change:** `foo offset +(5)` and `foo offset -(5)` used to parse to a numeric `OriginalOffset`. They now parse to an `OriginalOffsetExpr`, because the parentheses have to live in the AST. I updated the two existing expectations in `parse_test.go` to match. Anything that inspects the offset on these exact forms will see the expression instead of the number.
+
+I added the five cases to the table in `printer_test.go`.
+
+I did not run `make lint`.

@@ -1,0 +1,156 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..c42b704
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,19 @@
++{
++  "revenue_usd": 32277713.15,
++  "cogs_usd": 9442096.89,
++  "gross_margin_pct": 70.75,
++  "opex_usd": {
++    "marketing": 4138147.3,
++    "rnd": 6072650.41,
++    "g_and_a": 4317033.21
++  },
++  "operating_income_usd": 8307785.34,
++  "intercompany_revenue_eliminated_usd": 1744148.4,
++  "top_customers": [
++    "C-5283",
++    "C-6732",
++    "C-1478"
++  ],
++  "q4_vs_q3_revenue_growth_pct": 5.76,
++  "reversal_entries_excluded": 840
++}
+diff --git a/calc.py b/calc.py
+new file mode 100644
+index 0000000..43f0f61
+--- /dev/null
++++ b/calc.py
+@@ -0,0 +1,125 @@
++import csv, datetime, collections
++from decimal import Decimal, ROUND_HALF_UP
++
++D=Decimal
++
++def q(x,n='0.01'):
++    return x.quantize(D(n), rounding=ROUND_HALF_UP)
++
++# chart
++acct={}
++with open('data/accounts.csv',newline='') as fh:
++    for r in csv.DictReader(fh):
++        acct[r['account']]={'type':r['type'],'category':r['category']}
++
++subs={}
++with open('data/subsidiaries.csv',newline='') as fh:
++    for r in csv.DictReader(fh):
++        subs[r['code']]=r
++
++fx={}
++with open('data/fx_monthly.csv',newline='') as fh:
++    for r in csv.DictReader(fh):
++        fx[(r['month'],r['currency'])]=D(r['usd_per_unit'])
++
++cfg={
++ 'US01': {'file':'ledger_us01.csv','sep':',','dfmt':'%m/%d/%Y','id':'entry_id','date':'date','acct':'account','amt':'amount','cp':'counterparty','rev':'reverses'},
++ 'DE01': {'file':'ledger_de01.csv','sep':';','dfmt':'%d.%m.%Y','id':'Buchungs-ID','date':'Datum','acct':'Konto','amt':'Betrag','cp':'Gegenpartei','rev':'Storno-von'},
++ 'JP01': {'file':'ledger_jp01.csv','sep':',','dfmt':'%Y-%m-%d','id':'entry_id','date':'date','acct':'account','amt':'amount_jpy','cp':'counterparty','rev':'reverses'},
++}
++own=set(subs)
++
++def parse_amount(s, code):
++    s=s.strip()
++    if code=='DE01':
++        s=s.replace('.','').replace(',','.')
++    return D(s)
++
++entries=[]  # dicts with uniq entries after dedupe/parse
++excluded_rev_ids=set()
++for code,c in cfg.items():
++    with open('data/'+c['file'],encoding='utf-8-sig',newline='') as fh:
++        raw=list(csv.DictReader(fh,delimiter=c['sep']))
++    uniq={r[c['id']]:r for r in raw}
++    # dedupe check
++    # reversals
++    rev_ids={k for k,r in uniq.items() if r[c['rev']].strip()}
++    targets={r[c['rev']].strip() for r in uniq.values() if r[c['rev']].strip()}
++    missing=targets-set(uniq)
++    assert not missing, (code,missing)
++    excluded_rev_ids |= rev_ids | targets
++    for eid,r in uniq.items():
++        dt=datetime.datetime.strptime(r[c['date']],c['dfmt']).date()
++        entries.append({
++            'code':code,'id':eid,'date':dt,'month':dt.strftime('%Y-%m'),
++            'account':r[c['acct']],'amount':parse_amount(r[c['amt']],code),
++            'cp':r[c['cp']].strip(),'is_rev':eid in (rev_ids|targets)
++        })
++print('entries',len(entries),'excluded',len(excluded_rev_ids))
++assert len(excluded_rev_ids)==sum(1 for e in entries if e['is_rev'])
++
++def usd(e):
++    return e['amount']*fx[(e['month'],subs[e['code']]['currency'])]
++
++# remaining entries after rules 2 and 3
++rem=[e for e in entries if not e['is_rev'] and e['cp'] not in own]
++fy=[e for e in rem if e['date'].year==2025]
++print('removed rev',sum(e['is_rev'] for e in entries),'removed IC',sum((not e['is_rev']) and e['cp'] in own for e in entries))
++
++def revsum(es):
++    return sum((usd(e) if acct[e['account']]['type']=='revenue' else -usd(e) if acct[e['account']]['type']=='contra_revenue' else D(0)) for e in es)
++
++revenue=revsum(fy)
++cogs=sum(usd(e) for e in fy if acct[e['account']]['type']=='cogs')
++opex=collections.defaultdict(D)
++for e in fy:
++    a=acct[e['account']]
++    if a['type']=='opex':
++        opex[a['category']]+=usd(e)
++
++# intercompany revenue eliminated, after rule 2, FY2025, all entries with own cp
++icfy=[e for e in entries if not e['is_rev'] and e['cp'] in own and e['date'].year==2025]
++ic_rev=revsum(icfy)
++
++# top customers
++cust=collections.defaultdict(D)
++for e in fy:
++    if acct[e['account']]['type'] in ('revenue','contra_revenue'):
++        cust[e['cp']]+=usd(e) if acct[e['account']]['type']=='revenue' else -usd(e)
++top=sorted(cust.items(),key=lambda kv:(-kv[1],kv[0]))
++print('\nTop 10 customers:')
++for k,v in top[:10]: print(k,v)
++print('external cp on revenue:',[(k,str(v)) for k,v in cust.items() if not k.startswith('C-')])
++print('company total revenue by sub:')
++for code in subs:
++    print(code,revsum([e for e in fy if e['code']==code]))
++print('total rev',revenue,'cogs',cogs,'opex',dict(opex))
++print('ic rev',ic_rev,'ic entries',len(icfy), 'by sub',{c:revsum([e for e in icfy if e['code']==c]) for c in subs})
++
++def qtr(y,q):
++    sm={1:(1,2,3),2:(4,5,6),3:(7,8,9),4:(10,11,12)}[q]
++    return revsum([e for e in fy if e['date'].year==y and e['date'].month in sm])
++q3,q4=qtr(2025,3),qtr(2025,4)
++print('q3',q3,'q4',q4,'growth',(q4/q3-1)*100)
++
++gross=(revenue-cogs)/revenue*100
++opinc=revenue-cogs-sum(opex.values())
++print('gross margin raw',gross,'opinc',opinc)
++print('reversal excluded by file:')
++print(collections.Counter(e['code'] for e in entries if e['is_rev']))
++
++out={
++ 'revenue_usd':float(q(revenue)),
++ 'cogs_usd':float(q(cogs)),
++ 'gross_margin_pct':float(q(gross)),
++ 'opex_usd':{k:float(q(opex[k])) for k in ('marketing','rnd','g_and_a')},
++ 'operating_income_usd':float(q(opinc)),
++ 'intercompany_revenue_eliminated_usd':float(q(ic_rev)),
++ 'top_customers':[k for k,v in top[:3]],
++ 'q4_vs_q3_revenue_growth_pct':float(q((q4/q3-1)*100)),
++ 'reversal_entries_excluded':len(excluded_rev_ids),
++}
++import json
++print(json.dumps(out,indent=2))
++json.dump(out,open('answers.json','w'),indent=2)
++open('answers.json','a').write('\n')

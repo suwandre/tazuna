@@ -1,0 +1,31 @@
+Done. The booking service is implemented, tested, and building cleanly with the Go standard library only.
+
+## What was built
+
+```
+booking/
+  handler.go   NewHandler, router (404 vs 405), JSON/error helpers
+  api.go       Endpoint handlers + strict body decoding
+  store.go     In-memory state, mutex, atomic JSON persistence
+  rules.go     Validation rules, time/day/overlap/availability math
+  *_test.go    Test suite (routing, validation, overlap, persistence, concurrency, JSON shapes)
+cmd/rooms/     main.go serving on :8080 with ./data
+.gitignore     ignores ./data and the built binary
+```
+
+## How the trickier rules are handled
+
+- **Persisted state**: everything is saved to `dataDir/state.json` via write-temp-then-rename (atomic, so a crash can't leave a half-written file). Id counters (`next_room_id`, `next_booking_id`) are stored too, so restarting continues numbering and never reuses ids. On a failed save the in-memory change is rolled back. A corrupt state file makes `NewHandler` return an error rather than silently resetting and reusing ids.
+- **Concurrency**: one mutex serialises all operations, and the overlap check plus the write happen inside the same critical section. A test fires 40 simultaneous bookings for the same slot and asserts exactly one gets 201.
+- **Check order for bookings**: unknown room (404) is checked before the body, then body validity (400), then capacity (422), then overlap (409) — as the spec orders them.
+- **Times**: parsed with `time.RFC3339`, converted to UTC, quarter-hour alignment checked in UTC. Overlap uses the half-open rule, so one booking ending at 10:00 and another at 10:00 coexist. The 8-hour limit is inclusive (`>`).
+- **Dates/availability**: `date` must parse as `YYYY-MM-DD` (so `2026-02-30` is rejected). Overlap "touching at midnight" correctly excludes the next day. Availability clips to the 08:00–18:00 UTC window, merges adjacent/contiguous bookings, and returns `[]` for lists rather than `null`.
+- **JSON handling**: `Content-Type: application/json` on every response including 204/errors; bodies must be a single JSON object (trailing junk, arrays, empty bodies → 400); numbers must be integers; `name`/`title` trimmed; unknown fields ignored.
+- **Routing**: exact method+path matches; unknown paths 404, known path with wrong method 405.
+
+## Verified
+
+- `go vet ./...` and `go test -race ./...` pass.
+- Manual run of `cmd/rooms`: an offset timestamp came back as UTC `Z`, availability was correct, a deleted booking left a 204, and after a restart rooms and duplicate-name detection still worked.
+
+One design note worth flagging: a room with a *fully* covered 08:00–18:00 day is impossible, because the 10-hour window can't be covered by non-overlapping bookings capped at 8 hours — the tests reflect that rather than assuming an empty `free` list.

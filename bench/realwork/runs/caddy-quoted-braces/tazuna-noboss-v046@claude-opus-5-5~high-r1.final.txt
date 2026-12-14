@@ -1,0 +1,19 @@
+`respond "{"` now works. Quoted `{` and `}` (in double quotes, backticks or heredocs) are treated as ordinary values and no longer open or close blocks. Only bare, unquoted braces do. The issue's Caddyfile adapts to a `static_response` with body `{`, and the changed packages' tests and lint all pass.
+
+**The fix**
+- **`lexer.go`:** added two small helpers, `Token.isOpenBrace()` and `Token.isCloseBrace()`. They only match a brace that wasn't quoted.
+- **`parse.go`:** every place that looked at the raw text `"{"` or `"}"` now uses these helpers. That covers the address list, the end of a server block, `directive()`, `blockTokens()` (used for snippets and named routes), and the nesting count in `import`. The old `directive()` code already let a quoted `"{"` be followed by more tokens on the same line, but it still raised the nesting level, which is what caused the `unexpected EOF`.
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr` use the same helpers. This matters separately from the parser: without it, a directive reading its arguments would stop at a quoted `"{"`.
+- **One related fix:** a quoted `"{}"` at the start of a line was being merged into the previous directive. It now starts a new one.
+- **`caddy fmt`** already handled quoted braces, so it needed no change.
+
+**Behaviour change:** a quoted brace can no longer stand in for a real one. For example, `localhost "{"` used to open a site block and is now an error. I don't think anyone relies on that, but reviewers should know.
+
+**Tests**
+- **`parse_test.go`:** new cases for quoted braces in double quotes, backticks and heredocs, inside nested blocks, and in sites without braces. Also cases showing that a quoted brace can't open or close a block, plus a new `TestQuotedBracesInSnippetsAndImports` covering snippets, `import` with a block, and named routes.
+- **`dispenser_test.go`:** `TestDispenser_QuotedBraces` covers `NextArg`, `RemainingArgs`, `NextBlock` and `ArgErr`.
+- **`caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`:** a full Caddyfile-to-JSON check.
+
+I ran the new tests against the original code to confirm they catch the bug: they fail there and pass with the fix. `go test -race` on `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile` passes, `TestCaddyfileAdaptToJSON` passes, and `gofmt`, `go vet` and `golangci-lint` are clean. Nothing is committed.
+
+Per the project's contribution rules, the PR needs to say this change was written with an AI agent (Claude Opus 5.5), and you should be comfortable explaining each line before you submit it.

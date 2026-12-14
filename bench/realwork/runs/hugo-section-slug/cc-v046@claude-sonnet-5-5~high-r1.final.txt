@@ -1,0 +1,14 @@
+`slug` in a section, taxonomy or term page's front matter now replaces that segment of its URL. It also changes the URL of everything underneath it. Your example gives `help/`, `help/how-to-frob/`, `es/ayuda/` and `es/ayuda/como-frobear/`.
+
+The new test covers your example, a nested section with its own slug, a page under a directory that has no `_index`, a taxonomy slug, and a term slug under it. It fails without the change and passes with it.
+
+`go test ./hugolib/... ./resources/...` has seven failures: four in `hugolib` and three in `resources/resource_factories/create`. The four in `hugolib` are module and git tests, and they fail the same way with my change stashed. I did not re-run the three in `create` without the change; they are network-dependent tests (remote head and headers, proxy transport) and the environment has `GOPROXY=off`. `./check.sh` stopped because it couldn't download staticcheck, so I only got as far as the gofmt step, which passed.
+
+**How it works:**
+- `slugDir` in `hugolib/page__paths.go` walks up from the page, checks each section, taxonomy or term for a slug, and swaps that segment of the path.
+- The result goes into a new `SlugDir` field on `TargetPathDescriptor`. `CreateTargetPaths` in `resources/page/page_paths.go` uses it in place of the section path or container directory.
+- A page's own `slug` still sets its last path segment, as before.
+
+**Where it doesn't apply:**
+- A page or section with an explicit `url` keeps that URL.
+- Permalink patterns are unchanged. `:sections` and `:section` still use directory names, and `:sectionslugs` still falls back to the title. If you want `:sections` to use slugs too, say so, but it would change URLs for existing sites that already set `slug` on sections.

@@ -1,0 +1,11 @@
+I've written the 2025 station summary to `answers.json` in the memo's format, with every question answered for all six stations.
+
+Three data issues affected the results:
+
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z were converted from °F to °C, per the changelog.
+- **Duplicates:** 235 rows were dropped in total: 140 from ST04, 60 from ST05 and 35 from ST02. For each duplicated timestamp, only the first row in the file was kept.
+- **Precipitation units:** the JSON stations' `prcp` values were divided by 10 (tenths of a millimetre), with `-9999` left as missing.
+
+ST04 is at UTC+05:30, so its observations fall on half-hour local times. I counted its missing hours as 8,760 minus its valid observations in local 2025, since an hour-slot lookup would have wrongly reported all 8,760 as missing.
+
+I checked the duplicate count against the per-file scans, but I did not run a test suite (the repository has none for this) and did not independently re-derive the other figures. Rounding uses round-half-up, and I did not handle exact ties in `coldest_night` or `wettest_day`, since the memo doesn't specify a rule for them.

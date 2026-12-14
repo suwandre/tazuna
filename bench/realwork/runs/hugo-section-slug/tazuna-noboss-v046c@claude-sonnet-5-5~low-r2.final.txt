@@ -1,0 +1,16 @@
+`slug` in a section's front matter now changes that section's URL and the URLs of everything under it. I added a test, `TestSectionSlug`, and it passes.
+
+The `hugolib` package still has four failures, all in the module and git tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests). They fail identically with my change stashed, so they're not caused by it. They look network-related, but I didn't confirm that. The `resources/page` tests pass.
+
+**How it works:** the target path logic uses each ancestor section's slug in place of its directory name. This covers the section page itself, its child pages and bundles, and nested sections. The change is in `hugolib/page__paths.go` and `resources/page/page_paths.go`, with a new `SectionBase` field on `TargetPathDescriptor`.
+
+**What `TestSectionSlug` covers:** it checks these paths, and that `public/help/index.html` is not created:
+- `/ayuda/`
+- `/ayuda/como/` (a bundle with its own slug)
+- `/ayuda/other/`
+- `/ayuda/sub2/` (a nested section with its own slug)
+- `/ayuda/sub2/p/`
+
+**Not covered:**
+- I didn't write tests for taxonomy or term pages, or for multilingual sites like your `es` example. They go through the same path code, but I haven't run them.
+- I didn't run `./check.sh`.

@@ -1,0 +1,24 @@
+I fixed the bug. Running the issue's configuration with a freshly built binary now gives the same result as 1.15.9: both blocks show `Preparing import...` and the plan says `2 to import, 0 to add, 2 to change, 0 to destroy`.
+
+## Root cause
+
+`refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) gathers every `import` block in the configuration. It was changed in 1.16.0 for #38352 (import blocks inside modules) to store the blocks in a map keyed by the **resource** address (`addrs.ConfigResource`). The goal was to let an import block in a parent module override one in a child module.
+
+Two blocks that target different instances of the same resource, like `t["a"]` and `t["b"]`, have the same resource address. So the second block found the first one in the map and was skipped with no warning. That's why only the first block in declaration order survived. It never depended on modules, and `count` resources were hit too. Single-instance resources were safe because they can only have one block.
+
+## Fix
+
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns every import block as a list, with parent-module blocks before child-module blocks. It no longer drops any blocks.
+- **`internal/terraform/node_resource_plan.go`**: the parent-overrides-child rule now applies per resource **instance**, in `expandResourceImports`, after the target addresses are worked out. If a parent and a child block target the same instance, the parent's block wins. Child blocks for other instances still apply. Before, a parent block silently dropped all of the child's blocks for that resource.
+- **Also in `node_resource_plan.go`, a small hardening change:** `append(mod, to.Module...)` could in principle write into the module-instance address it was copying from. I replaced it with a helper that always makes a new copy. This wasn't the reported bug.
+- **`internal/terraform/context_plan.go`**: updated the one caller for the new return type.
+
+## Tests
+
+Added to `internal/terraform/context_plan_import_test.go`:
+- **`TestContext2Plan_importMultipleBlocksForEach`**: three separate import blocks for one resource, run with `for_each`, with `count`, and inside a module. All three cases failed before the fix, reproducing the issue, and pass now.
+- **`TestContext2Plan_importParentOverridesChildPerInstance`**: a parent and a child block both target `["first"]`, and the child also targets `["second"]`. The test checks that the parent wins for `["first"]`, the child's block still imports `["second"]`, and `["third"]` is created. I confirmed it fails when the override check is turned off.
+
+`go test` passes for `./internal/terraform/...`, `./internal/refactoring/...`, `./internal/configs/...`, and the Import/Validate/Plan tests in `./internal/command`. `go vet` is clean.
+
+I added a changelog entry at `.changes/v1.17/BUG FIXES-20261212-120000.yaml`. Its `Issue` field (which holds a PR number) is empty because there's no PR yet, so please fill it in. This should probably be backported to 1.16. Nothing has been committed.

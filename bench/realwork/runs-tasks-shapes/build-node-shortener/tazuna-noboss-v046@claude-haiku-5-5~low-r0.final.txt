@@ -1,0 +1,23 @@
+Shorty is built as specified in `server.mjs` at the repo root, using only Node's standard library. All 16 tests pass with `npm test`, and a live smoke run of `node server.mjs --port 8765 --data … --base-url https://sho.rt` created a link, redirected it (302) and persisted the click count to disk.
+
+**What's in the repo**
+- `server.mjs`: exports `createServer({ dataDir, now, baseUrl })`, which returns a `node:http` server that isn't listening yet. Running it directly parses `--port`, `--data` and `--base-url`.
+- `test/server.test.mjs`: `node:test` suite covering the spec's behaviour.
+- `package.json`: added a `"test": "node --test"` script. Nothing else changed. Changes are uncommitted.
+
+**How it works**
+- **Storage:** all links are in memory and saved as one JSON file, `links.json`, in `dataDir`. Each save writes a temp file, fsyncs it and renames it over the original. Saves are queued, so every response is sent only after its change is on disk. Concurrent clicks are all counted.
+- **Deletion and codes:** a deleted link stays as a tombstone, so its code is never reused.
+- **Tokens:** delete tokens are 32 random bytes, base64url-encoded. Only their SHA-256 hash is stored, and the token is compared in constant time.
+- **Rate limit:** kept per client IP, in memory. It is checked before the body is read and again when the link is committed, so concurrent requests cannot overshoot the limit. `Retry-After` is rounded up.
+- **Expiry:** strict RFC 3339 parsing that rejects impossible dates. Times are stored in UTC.
+- **Escaping:** all user-supplied values are HTML-escaped in pages.
+
+**Choices the spec left open**
+- Errors such as 413, 415 and 429 on `/shorten` return an HTML error page, not JSON.
+- HEAD requests get 405 with `Allow: GET`, since HEAD is not listed as supported.
+- Control characters in URLs are rejected, so they cannot break the `Location` header.
+- A link whose save fails returns 500, but it is not rolled back in memory. It will be written by the next successful save.
+
+**Not done**
+- Persistence rewrites the whole JSON file on every change. That is simple and correct, but will get slow with a very large number of links.

@@ -1,0 +1,17 @@
+Implemented `sitegen/` as a standard-library-only package:
+
+- `sitegen/markdown.py` — line splitting, front-matter-compatible body blocks, fenced code, headings, lists, paragraphs, code spans, links, emphasis, plain-text summaries.
+- `sitegen/posts.py` — front matter parsing, full post validation, slug rules, date validation, tags, drafts.
+- `sitegen/build.py` — site config, template validation/rendering, post/tag/index pages, Atom feed, static copy, all-or-nothing output handling, CLI errors.
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`.
+
+Checks run after the final edits:
+
+- `python3 -m py_compile sitegen/*.py` — passed.
+- `python3 -m sitegen build example /tmp/sitegen-final-out2` — exit 0, empty stdout/stderr.
+- Example output contains exactly the expected pages, tag pages, feed, and byte-identical static file.
+- Feed parsed as XML; correct updated date, entry ordering, summaries, categories; drafts excluded.
+- Duplicate slug produces exactly `error: content/b.md: slug "hello" is already used by content/a.md`, exit 1, and leaves existing `OUT` untouched.
+- Invalid post, template placeholder, missing-template, invalid-UTF-8, and no-output-on-error paths verified.
+- Empty published site produces the epoch feed update and `<ul class="post-list"></ul>`.
+- CRLF handling, trailing blank lines inside code blocks, tag normalization/dedup, and one-pass placeholder insertion verified.

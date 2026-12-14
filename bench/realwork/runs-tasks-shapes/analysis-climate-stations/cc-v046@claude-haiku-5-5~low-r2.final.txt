@@ -1,0 +1,16 @@
+I wrote `answers.json` at the repo root, in the memo's format with all twelve keys. It is uncommitted.
+
+The script that produced it is at `/tmp/climate-calc/calc.py`, outside the data directory.
+
+Three data issues in the files affected the answers:
+
+- **ST03 Fahrenheit:** rows before 2025-04-15T09:00Z were converted from °F to °C. Without this, ST03's annual mean and frost count would be wrong.
+- **ST04 duplicates:** the logger re-sends hours. I kept the first row per timestamp and dropped the rest, 235 rows across all files.
+- **ST04 offset:** at +05:30, local 2025 starts at 18:30 UTC, so its observations fall at :30 local time. I counted ST04's missing hours over the 8,760 UTC hours whose local time falls in 2025, which gives 204.
+
+Two of the answers are worth a look before they go in the annual report:
+
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C. This falls in the Fahrenheit-recorded period, so it depends on the °F-to-°C conversion above.
+- **Heatwave totals:** ST04 has 8 heatwaves and a 15-day longest run, 2025-08-14 onward. ST02 and ST06 have 4 and 3, and ST01 and ST05 have none.
+
+I didn't check for ties on coldest night or wettest day, since none came up in the computed values.

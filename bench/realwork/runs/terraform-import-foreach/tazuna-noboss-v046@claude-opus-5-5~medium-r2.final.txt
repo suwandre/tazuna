@@ -1,0 +1,16 @@
+I fixed the bug: every `import` block that targets a different instance of the same `for_each` or `count` resource is now honored, not just the first one declared. The new regression test passes, and it fails on the original code the same way the report describes (instances planned as `Create` instead of imported).
+
+**Cause.** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`) collected import blocks into a map keyed by the resource as written in config (e.g. `terraform_data.t`), ignoring the instance key. The second block for `t["b"]` had the same key as `t["a"]`, so it was skipped without a warning. A guard meant to let a parent module's import override a child's was always true, so it also dropped later blocks from the same module. That's why the block declared first always won.
+
+**Change.**
+- `FindImportStatements` now returns a list of every import block, in declaration order. Real duplicates (two blocks for the same instance in one module) are already rejected when config is loaded, so nothing needs removing here.
+- The documented rule that a parent module's imports override a child module's for the same resource still applies, but only between modules, never within one.
+- `findImportTargets` in `internal/terraform/context_plan.go` was its only caller and now loops over the list instead of the map.
+
+**Tests.**
+- I added `TestContext2Plan_importMultipleBlocksSameResource` to `internal/terraform/context_plan_import_test.go`. It covers both `for_each` and `count`, declares three import blocks in reverse order, and checks that each instance is imported with its own ID and that nothing is planned for creation.
+- `go test ./internal/refactoring ./internal/terraform ./internal/configs ./internal/backend/local` all pass.
+- In `./internal/command`, `TestInit_providerLockFileReadonly` fails, but it fails the same way without my change (a provider checksum mismatch).
+- `./internal/command/e2etest` was stopped by the test timeout at 11 minutes, so it gave no result either way.
+
+**Decision for you:** the parent-overrides-child rule still works per resource, not per instance. A parent block for `module.child.res["x"]` suppresses every child-module import block for `res`, including ones for other instances. That behaviour was there before this change, and I left it alone to keep the fix small. Matching instances properly across expanded modules can't be done reliably by reading the config alone. Changing it is a separate design choice and could merit its own issue.

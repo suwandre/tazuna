@@ -1,0 +1,13 @@
+I've built `sitegen` as the `sitegen/` package (`__main__.py`, `build.py`, `markdown.py`), using only the standard library. `python3 -m sitegen build example /tmp/o` exits 0 and writes the home page, the post pages, the tag pages, `feed.xml` and `static/`. I read the generated pages and feed for `example/` and they match the spec.
+
+I tried one invalid site: a post with a bad date and an unknown key, and a post whose slug duplicates another. It printed one `error: PATH: MESSAGE` line per problem, exited 1, and did not create `OUT`. I did not run any other error cases or Markdown edge cases (emphasis, fences, lists), and there is no test suite.
+
+A few places where the spec was ambiguous and I picked a reading:
+- **Several problems in one post:** each problem gets its own error line, so a post with a bad date and an unknown key gets two lines.
+- **Duplicate slugs:** a post that is already invalid for another reason still claims its slug, so a later file with the same slug gets the "already used" line.
+- **`draft` values:** anything other than `true` or `false` is an error.
+- **Templates:** all four are checked for unknown placeholders and missing files before anything is written, even if the site never uses one (for example `tag.html` with no tags).
+- **Blank lines:** a line counts as blank only if it is empty or spaces, so a tab-only line becomes a paragraph.
+- **Emphasis:** I implemented it as two regex passes (`**` first, then `*`), which follows the spec's "opens at the first place it can, closes at the nearest".
+
+Wrong usage (anything other than `build SRC OUT`) prints a usage line and exits 2; the spec doesn't cover that case.

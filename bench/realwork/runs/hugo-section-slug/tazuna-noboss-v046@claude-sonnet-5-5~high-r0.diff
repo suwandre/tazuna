@@ -1,0 +1,195 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..d4eff8f 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -140,6 +140,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		desc.BaseName = pageInfoPage.BaseNameNoIdentifier()
+ 	}
+ 
++	desc.Dir = sectionSlugDir(p, pageInfoCurrentSection.Base(), pageInfoPage.ContainerDir())
++
+ 	addPrefix := func(filePath, link string) {
+ 		if filePath != "" {
+ 			if desc.PrefixFilePath != "" {
+@@ -207,3 +209,45 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sectionSlugDir returns the section path (branch pages) or container
++// directory (regular pages) with section slugs applied, or "" if no
++// section on the way has a slug.
++func sectionSlugDir(p *pageState, sectionBase, containerDir string) string {
++	var sections page.Pages
++	dir := containerDir
++	if kinds.IsBranch(p.Kind()) {
++		sections = append(p.Ancestors().Reverse(), p)
++		dir = sectionBase
++	} else {
++		cs := p.CurrentSection()
++		sections = append(cs.Ancestors().Reverse(), cs)
++	}
++
++	slugs := make(map[string]string)
++	for _, s := range sections {
++		if slug := s.Slug(); slug != "" && !s.IsHome() {
++			slugs[s.PathInfo().Base()] = slug
++		}
++	}
++	if len(slugs) == 0 {
++		return ""
++	}
++
++	var (
++		elems   = strings.Split(strings.Trim(dir, "/"), "/")
++		orig    string
++		changed bool
++	)
++	for i, e := range elems {
++		orig += "/" + e
++		if slug, ok := slugs[orig]; ok {
++			elems[i] = slug
++			changed = true
++		}
++	}
++	if !changed {
++		return ""
++	}
++	return strings.Join(elems, "/")
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..078527b
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,92 @@
++// Copyright 2026 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++defaultContentLanguage = "en"
++defaultContentLanguageInSubdir = false
++disableKinds = ["rss", "sitemap"]
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++[taxonomies]
++tag = "tags"
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: Frob
++tags: [t1]
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Frobear
++slug: como-frobear
++tags: [t1]
++---
++-- content/help/other.es.md --
++---
++title: Otra
++---
++-- content/help/sub/_index.es.md --
++---
++title: Sub
++slug: sub-es
++---
++-- content/help/sub/page.es.md --
++---
++title: Sub page
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/t1/_index.es.md --
++---
++title: T1
++slug: t1-es
++---
++-- layouts/all.html --
++{{ .Kind }}|{{ .RelPermalink }}
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "section|/help/")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "page|/help/how-to-frob/")
++	b.AssertFileContent("public/es/ayuda/index.html", "section|/es/ayuda/")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "page|/es/ayuda/como-frobear/")
++	b.AssertFileContent("public/es/ayuda/other/index.html", "page|/es/ayuda/other/")
++	b.AssertFileContent("public/es/ayuda/sub-es/index.html", "section|/es/ayuda/sub-es/")
++	b.AssertFileContent("public/es/ayuda/sub-es/page/index.html", "page|/es/ayuda/sub-es/page/")
++	b.AssertFileContent("public/es/etiquetas/index.html", "taxonomy|/es/etiquetas/")
++	b.AssertFileContent("public/es/etiquetas/t1-es/index.html", "term|/es/etiquetas/t1-es/")
++	b.AssertFileExists("public/es/help/index.html", false)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..faf7be7 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,11 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// Dir, if set, replaces the section path (branch pages) or the
++	// container directory (regular pages) with one where any section slugs
++	// have been applied.
++	Dir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -165,6 +170,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.Dir != "" {
++			pb.Add(d.Dir)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -206,7 +213,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			dir := d.Dir
++			if dir == "" {
++				dir = d.Path.ContainerDir()
++			}
++			if dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

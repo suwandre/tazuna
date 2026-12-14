@@ -1,0 +1,21 @@
+A quoted `"{"` or `"}"` (double quotes, backticks or heredoc) is now treated as a normal argument instead of opening or closing a block. The example from the issue now adapts to `{"body":"{","handler":"static_response"}`, and the tests I ran pass: `./caddyconfig/...` and the Caddyfile adapter integration test.
+
+**Why it failed:** the parser and the dispenser decided what counts as a brace by comparing the token text only. They never looked at whether the token had been quoted.
+- `respond "{"` got past the parser by accident: the `{` raised the nesting level and the block's closing `}` lowered it again. Then the dispenser's `NextArg` refused to hand the quoted `{` over as an argument, so you got "wrong argument count".
+- `respond "}"` was rejected outright with "Unexpected '}' because no matching opening brace".
+
+**Fix:**
+- `lexer.go`: added two helpers on `Token`, `isOpenBrace()` and `isCloseBrace()`. They're true only for an unquoted `{` or `}`.
+- `dispenser.go`: matching helpers for the current token, used in `NextArg`, `NextBlock` and `ArgErr`.
+- `parse.go`: every place that checks for a brace now uses the helpers. That covers reading site addresses, directives and blocks, the start and end of server blocks, reading block tokens, and the brace counting used when expanding `{block}` in imports.
+
+**Tests:**
+- `parse_test.go`: new cases in `TestParseOneAndImport` for quoted `{` and `}` in directives, in nested blocks and with backticks, plus two cases where the block really is left unclosed and must still error.
+- `dispenser_test.go`: new `TestDispenser_QuotedBraces`, which checks `NextArg`, `RemainingArgs`, `NextBlock` and nesting when quoted braces are present.
+- New adapter test `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`, which uses `header … "{"`, `header … "}"` and `respond "{" { close }`.
+
+Two things I left alone:
+- A brace that arrives as an import argument (e.g. `import snip "{"` used as `{args[0]}`) is still read as a block brace. After substitution the token takes the unquoted status of the placeholder token in the snippet.
+- The "Site addresses cannot end with a curly brace" check still applies to quoted addresses.
+
+I didn't run the full `go test -race ./...` or `golangci-lint`; `go vet` and `gofmt` are clean on the changed package. Nothing is committed. If this goes upstream, the project's contribution rules require saying it was AI-assisted (Claude Opus 5.5).

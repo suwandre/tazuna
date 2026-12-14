@@ -1,0 +1,26 @@
+I've written the QC figures for run 42 to `answers.json` in the README's format. One sample fails acceptance: **S03**, with 70.44% of its reads passing, under the 85% threshold. The other six all pass.
+
+I applied the run notes to every answer:
+- **Barcode swap:** S03 uses the `TTAGGCAT` reads and S04 uses `TGACCAGT`, as the correction says.
+- **Withdrawn library:** S08 is left out of everything, including the totals.
+- **Two lanes:** S05 combines both of its lane files.
+
+| Sample | Reads in | Passing | % passing |
+|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 |
+| S02 | 3200 | 2902 | 90.69 |
+| S03 | 3400 | 2395 | 70.44 |
+| S04 | 3000 | 2749 | 91.63 |
+| S05 | 2550 | 2358 | 92.47 |
+| S06 | 3800 | 3494 | 91.95 |
+| S07 | 3500 | 3038 | 86.80 |
+
+Run-wide:
+- **Passing:** 87.88% of reads pass.
+- **Adapter trimming:** 3,899 reads were shortened by adapter trimming.
+- **Discarded:** 1,862 reads were too short, 298 had too many N, and 634 had low quality.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The per-sample mean length, GC and duplicate figures are in the file. All records were 76 bases and well-formed, and every file parsed cleanly.
+
+The script that computed this is in `/tmp/qcwork/qc.py`, outside the repo, so you can re-run it.

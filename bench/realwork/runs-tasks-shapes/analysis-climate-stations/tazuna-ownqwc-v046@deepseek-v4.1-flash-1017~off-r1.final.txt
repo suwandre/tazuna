@@ -1,0 +1,11 @@
+Answers are in `answers.json`, computed by `compute.py` (rerun with `python3 compute.py`). The script follows the memo's rules:
+
+- **Dedup first, in file order** — the first row per timestamp counts, so ST05's out-of-order memory backfill and ST04's re-sent hours are handled without sorting that would reorder duplicates (235 rows dropped: ST02 35, ST04 140, ST05 60).
+- **Local days** via each station's fixed offset; only rows whose local time falls in 2025 are kept, giving an 8,760-hour denominator for `missing_hours`.
+- **ST03 changelog rule**: raw temps stamped before `2025-04-15T09:00Z` are converted from Fahrenheit; the -9999 check is done before conversion.
+- **JSONL `prcp`** divided by 10; -9999 treated as missing in both formats.
+- Complete days = ≥18 valid temps; all temperature figures use complete days only, precipitation uses every non-missing hour. Rounding only at output.
+
+Key results: 355–360 complete days per station; ST05's annual mean is −0.02 °C (raw mean is slightly below zero, so it's a genuine negative, not a rounding artifact); longest heatwave ST04 from 2025-08-14, 15 days; coldest night ST03 2025-01-20 at −21.83 °C; wettest day ST04 2025-10-06 at 83.5 mm.
+
+Verification: I cross-checked duplicates (contiguous vs. spaced, all post-firmware-change), ST05's non-monotonic file, the ST03 switch boundary rows, month and heatwave runs (no ties in the month rankings, heatwave runs recomputed over the actual date sequence so a missing day breaks them), and the output schema/key order against the memo.

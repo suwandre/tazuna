@@ -1,0 +1,14 @@
+Implemented quoted-brace handling so `"{"` / `"}"` are treated as literal tokens rather than block delimiters.
+
+Changes:
+- Added unquoted-brace helpers in `caddyconfig/caddyfile/lexer.go`.
+- Updated parser block/address/directive logic in `parse.go`.
+- Updated `Dispenser.NextArg`, `NextBlock`, and `ArgErr` in `dispenser.go`.
+- Added parse, dispenser, and end-to-end Caddyfile adaptation tests, including the reported `respond "{"` case.
+
+Validation:
+- `go test ./caddyconfig/caddyfile ./caddyconfig/httpcaddyfile`
+- `go test ./caddytest/integration -run TestCaddyfileAdaptToJSON`
+- `git diff --check`
+
+All passed.

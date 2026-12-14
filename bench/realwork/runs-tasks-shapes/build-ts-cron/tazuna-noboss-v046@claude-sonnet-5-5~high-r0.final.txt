@@ -1,0 +1,12 @@
+I've written the cron library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, plus the `Schedule` type. The 12 tests I wrote in `test/cron.test.ts` pass with `node --test test/`. I only ran Node's built-in test runner, not a type check, since there is no `tsc`.
+
+- **Date arithmetic:** All date arithmetic is my own Gregorian day-number code, not `Date.UTC`, so years 0–99 and dates before 1970 behave correctly. Long gaps are crossed by jumping to the next listed month and then stepping day by day. 200 runs of `0 0 29 2 *` finish in a few milliseconds.
+- **`Schedule`:** `parse` returns only the five documented arrays. The "starts with `*`" flags the day rule needs are kept internally.
+
+Where the spec was open, I chose the following:
+- **`7/2` in day of week:** it is rejected, because the spec defines `a/n` as `a-L/n` with `L` = 6 there. That makes `7-6/2`, a range whose start is after its end.
+- **Whitespace:** I trim leading and trailing whitespace of any kind, but only spaces and tabs separate fields.
+- **Invalid `Date` in `matches`:** it throws `RangeError`, since the spec doesn't say.
+- **Runs past the `Date` limit:** `nextRuns` throws `RangeError` if a run would fall beyond the largest representable `Date`.
+
+The tests cover parsing and every invalid-expression case from the spec, macros, both day-of-month/day-of-week rules, leap years (including 1900/2100 and the 2096→2104 gap) and the argument checks. They also check that `matches` agrees with `nextRuns`. I also added a "Tests" line to `README.md`.

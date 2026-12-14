@@ -1,0 +1,32 @@
+Written to `/private/var/folders/9c/.../answers.json` (repo root, `answers.json`).
+
+## Results
+
+| Item | Value |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing | $4,138,147.30 |
+| Opex — R&D | $6,072,650.41 |
+| Opex — G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | +5.76% |
+| Reversal entries excluded | 840 |
+
+## Data issues found and how they were handled
+
+- **DE01 duplicated lines:** 72 entry ids appear twice (7,812 rows → 7,740 unique entries), all byte-identical repeats. Deduplicated by `Buchungs-ID` per the memo.
+- **Reversal convention (worth flagging to the auditors):** in all three files (140 pairs each), the reversing entry has the **same sign** as the entry it reverses, not the opposite. A naive "net both" or "reversals offset" approach would have produced wrong numbers; per rule 2 I excluded both legs, so it doesn't affect the figures — but if anyone reads this ledger expecting contra-sign stornos they'll double-count. Reversals were 1:1, never chained, never self-referencing, and always on the same account.
+- **Date formats:** US01 `MM/DD/YYYY` was genuinely ambiguous for ~4,000 rows (4,037 rows have a second field >12, confirming month-first). DE01 `DD.MM.YYYY` and JP01 ISO parsed strictly; all files include out-of-period dates (Nov 2024, Jan–Feb 2026) that were excluded from FY2025 by entry date.
+- **Amount formats:** DE01 decimal-comma/thousands-dot and JP whole yen parsed exactly; no malformed values in any file.
+- **FX:** every entry's month/currency was present in `fx_monthly.csv`; no gaps, no fallbacks.
+
+## Verification
+- Gross margin and operating income recompute exactly from the reported components, so the rounding is internally consistent.
+- Intercompany revenue reconciled to an independent recomputation for DE01 ($561,909.47), with the total split US01 $576,881.69 / DE01 $561,909.47 / JP01 $605,357.24.
+- Intercompany COGS was nil; intercompany opex ($3,875,611.46) is also eliminated per rule 3, and `other` accounts ($414,615.60) are excluded from all figures as instructed.
+
+One judgment call to confirm: `top_customers` ranks on net revenue (revenue minus contra_revenue, per rule 4's "as in rule 4"), which is why C-1478 ranks third. The ranking is not sensitive to this at the top — no counterparty's position changes if gross revenue is used instead.

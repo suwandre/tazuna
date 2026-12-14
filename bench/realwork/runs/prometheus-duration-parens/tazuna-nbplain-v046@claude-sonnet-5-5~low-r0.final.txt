@@ -1,0 +1,13 @@
+Parentheses around a lone number or duration in an offset or range bracket now survive `Expr.String()`. The `./promql/...` and `./web/...` tests pass, but I haven't run `make lint`.
+
+**The fix.** Per the issue, `*NumberLiteral` has no `Wrapped` field. A parenthesised lone number is now represented as a wrapped unary-plus `*DurationExpr`, so the existing `Wrapped` printing keeps the parens. `promql/durations.go` already evaluates unary plus. I made the change in three places:
+- `generated_parser.y` / `generated_parser.y.go` (regenerated with `goyacc`): the `paren_duration_expr` rule wraps the number, and `positive_duration_expr` still rejects a wrapped value `<= 0` at parse time.
+- `parse.go`: new helpers `wrapNumberLiteral` and `wrappedNumberLiteral`, and `applyUnaryOpToDurationExpr` wraps a parenthesised number before applying the sign.
+
+**Output after the fix.** `foo offset (5)` prints as `foo offset (5)`. `foo offset (5m)` and `foo[(5s)]` print exactly as written. Output now keeps the number as written (`(5)`), not the normalised `5s`.
+
+**AST change.** `foo offset +(5)` and `foo offset -(5)` used to set `OriginalOffset` directly. They now set `OriginalOffsetExpr`, and the offset is computed later by the duration visitor. I updated those two expectations in `parse_test.go`. The positions of the wrapped node cover the number only, not the parentheses.
+
+**Tests.** I added `foo offset (5)`, `+(5)`, `-(5)`, `(5m)` and `foo[(5s)]` to the round-trip table in `printer_test.go`. `TestRecoverParserRuntime` prints a panic trace in the test output, but that is the test's intended behaviour.
+
+I haven't committed anything.

@@ -1,0 +1,20 @@
+Done. `answers.json` is written in the memo's format; the work is reproducible via `compute.py` in the repo root.
+
+How the memo's rules were applied:
+
+- **Local days / year:** each UTC timestamp shifted by the station's fixed offset; only rows whose local time falls in 2025 used. Each station inside the year has ≤ 8,760 unique rows (365 local days).
+- **ST03 changelog:** rows stamped `2025-04-15T09:00Z` and later are Celsius; earlier ones converted from Fahrenheit. Spot-checked at the switchover (0.8 °F = −17.3 °C flowing into 1.1 °C at 09:00Z), so the conversion looks right.
+- **Duplicates:** first row per timestamp kept, later ones dropped — 235 total (ST02 35, ST04 140, ST05 60; the rest zero). ST05's "backfilled" rows at file end didn't overlap earlier timestamps, so none were dropped for that reason; its file simply ends at 2025-11-01, and the remaining hours count as missing.
+- **JSONL precip:** `prcp` divided by 10 (tenths of mm); `-9999` treated as missing everywhere.
+- **Complete days:** ≥ 18 valid temps; all temperature stats use complete days only; precip sums every valid hourly value. Heatwaves end on any non-hot or incomplete day.
+
+Key results:
+
+| | |
+|---|---|
+| Longest heatwave | ST04, starting 2025-08-14, 15 days |
+| Coldest night | ST03, 2025-01-20, −21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+| Duplicates dropped | 235 |
+
+Note: `-0.02` for ST05's annual mean is a real negative value rounding to two places, so it's kept as-is rather than shown as `0.0`.

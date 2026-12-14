@@ -1,0 +1,11 @@
+I've implemented the library as `src/cron.ts` (no dependencies, erasable TypeScript, Node runs it directly) with tests in `test/cron.test.ts`.
+
+**What's in `src/cron.ts`**
+- `CronError` (name `"CronError"`, descriptive messages), `parse`, `nextRuns`, `matches`, and the `Schedule` interface.
+- `Schedule` holds the five sorted, de-duplicated arrays plus four extra flags (`dayOfMonthStar`/`dayOfWeekStar`: written as a lone `*`; `dayOfMonthOpen`/`dayOfWeekOpen`: starts with `*`, bare or stepped). `nextRuns`/`matches` use the flags, so day-of-month `*` versus `*/2` is distinguished, and `0` versus `0,1` in day-of-week is not treated as restricted.
+- Parsing: five fields split on spaces/tabs, macros (case-insensitive, `@reboot` rejected), names only in their own field, ranges, `a/n` = `a-last/n`, `*/n` from the field's first value, day of week 7 → 0. Every invalid form in the spec throws: wrong field count, out-of-range values, bad names, empty items, bad/reversed/open ranges, missing/zero/multiple steps, and expressions that can never fire (checked when either day field is unrestricted).
+- `nextRuns`: starts at the first whole minute strictly after `from`, walks whole days (real month lengths, Gregorian leap years, so gaps like Feb 29 take milliseconds), yields exactly `count` unique minutes; `RangeError` for a bad `count` or invalid `from`, `CronError` for a bad expression. `matches` compares UTC minute/hour/month and the day rule, ignoring seconds/ms.
+
+**One conflict in SPEC.md:** with five workday lists I now implement the sentence "A field that starts with `*` (`*`, `*/2`) counts as unrestricted" (so `0 0 */2 * 1` means Mondays on odd days, `0 0 * * */2` matches every day). The example "`0 0 1 * */2` only on a 1st that is a Sunday, Tuesday, Thursday or Saturday" is the opposite reading; the test records the implemented behaviour.
+
+**Verification:** `node --test` → 14 tests, all passing (parsing, every invalid case, day rule, leap years including 1900/2100, strictly-after semantics, `from` untouched, count/date validation, speed: 1000 Feb-29 runs in ~4 ms). I also ran a 7,320-case `nextRuns`/`matches` round-trip and a day-of-week check against `Date` for 1900–2200, all clean.

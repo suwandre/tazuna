@@ -1,0 +1,19 @@
+Section, taxonomy, and term pages now accept `slug`, and it localizes the URLs of the page and all its descendants. The new tests pass, and the `hugolib` and `resources/page` packages pass except for four network-dependent module tests.
+
+**How it works**
+- `hugolib/page__paths.go`: a new `slugifiedSectionDir` walks from the page's current section up through its parents. For each one with a slug, it replaces that section's directory segment with the slug. `createTargetPathDescriptor` uses it to build the output directories.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets two fields, `ContainerDir` and `SectionDir`. `CreateTargetPaths` uses them when set and otherwise falls back to the old `Path`/`Section` values.
+- Because the walk uses each page's own language's parent chain, a Spanish page resolves against the Spanish section. Your `help/` example produces `es/ayuda/como-frobear/`.
+- Pagination and the sitemap copy these descriptors, so they inherit the change.
+
+**Tests**: `hugolib/section_slug_test.go` adds four end-to-end tests:
+- `TestSectionSlugLocalizesDescendantURLs`: your multilingual example.
+- `TestSectionSlugNested`: slugs on two nested sections.
+- `TestSectionSlugNoLanguageChange`: a site with no slugs keeps `/help/page/`.
+- `TestTaxonomySlugLocalizesTermURLs`: a slug on a taxonomy's `_index` localizes its term URLs.
+
+**Not verified**
+- `./check.sh` fails in this sandbox because it can't install staticcheck with `GOPROXY=off`. I ran `go vet` and `gofmt` on the touched packages instead; both are clean.
+- Four tests fail with network errors: `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithVersionQuery`, and `TestModulePrivateRepo`. I confirmed only the first fails on the untouched baseline; I did not check the other three there.
+
+The changes are uncommitted in the working tree.

@@ -1,0 +1,16 @@
+I fixed the bug: every `import` block that targets a `for_each` or `count` resource is now honored. The new tests and the `internal/terraform` and `internal/refactoring` suites pass; parts of the `e2etest` package fail or time out (details below).
+
+**Cause:** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`) stored import blocks in a map with one entry per resource, keyed on the resource address without the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` shared one entry. The code was meant to let a block in a parent module override a block in a child module. But its check for that was always true whenever an entry already existed, so every block after the first was silently thrown away. That's why the block declared first survived, why single-instance resources were unaffected, and why modules didn't need to be involved.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of import blocks for each resource, in the order they're declared. Blocks from the same module are all kept. A parent module's blocks still override a child module's blocks for the same resource, as intended.
+- `findImportTargets` in `internal/terraform/context_plan.go` now goes through every block in each list. The rest of the planning code already expected several targets per resource.
+
+**Tests added:**
+- `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`: separate import blocks for each instance of a `for_each` resource and a `count` resource. All four instances should be imported with the right IDs. It failed before the fix (`a["second"]` and `b[1]` weren't imported) and passes now, so `count` was affected too.
+- `TestFindImportStatements` in `internal/refactoring/import_statement_test.go`, with fixtures in `testdata/import-statements/`. It checks that multiple blocks for one resource are all kept in order, and that a parent module's block overrides the child module's.
+
+**Verification:** `go test ./internal/refactoring/ ./internal/terraform/` passes and `go vet` is clean. The other `internal/command/...` packages pass. `internal/command/e2etest` does not pass:
+- `TestInitStateStoreUsingUnmanagedProvider` hangs until the timeout.
+- `TestMetaBackend_GetStateStoreProviderFactory` panics with a nil pointer error. It fails the same way with my change stashed, so it was already broken.
+- With both of those skipped, the package still hit an 8-minute timeout. I didn't find out which test was hanging, so I can't say for sure that it's unrelated.

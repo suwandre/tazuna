@@ -1,0 +1,17 @@
+`return` now works anywhere in a template, not just as the last command of a partial. It stops execution of the current template and, in a partial, hands back an optional value.
+
+I ran the `tpl/...` and `hugolib/...` tests. Everything passes except `TestVimeoShortcode`, which also fails on the untouched code, and four `hugolib` tests that fetch Git modules (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule…`). I assumed those four need network access and didn't re-run them on the original code. I did not run `./check.sh`.
+
+**What changed**
+- **Sentinel error:** `return` is now a real function, `partials.Namespace.Return`. It returns a `*texttemplate.ReturnError` carrying the optional value.
+- **Trapping it:** the forked `texttemplate` package has a small change in `evalCall` (`hugo_template.go`) and `errRecover` (`exec.go`). When a function returns that error, execution stops cleanly instead of being reported as a failure.
+- **Partials:** the partial executor in `tpl/partials/partials.go` reads the value from the error. If no `return` runs, the partial's output is its result, as before.
+- **Regular templates:** the template store treats a return as a normal finish, so `{{ return }}` ends a page or shortcode template early. Anything rendered before it is kept.
+- **Removed:** the old AST rewrite, including the `contextWrapper` and `HasReturn`.
+- **Compatibility:** `return add . 42` still works. A small rewrite turns it into `return (add . 42)`, because the function-call form is common in existing partials.
+
+**Behaviour differences**
+- **Piped returns:** `{{ return (delimit . ", ") | string }}` now reports the real `delimit` error instead of "wrong number of args". I updated `TestPartialReturnPanicIssue13600` to expect that.
+- **Nested templates:** `return` inside a `{{ template "x" }}` call ends the whole enclosing template, not just the inner one. Partials are unaffected.
+
+I added `TestReturnEarly` in `hugolib/template_test.go`. It covers early return from a regular template, a conditional return in a partial, a bare `return`, and a partial called from another partial.

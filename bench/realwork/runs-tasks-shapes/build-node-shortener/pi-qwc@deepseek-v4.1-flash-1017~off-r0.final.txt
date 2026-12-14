@@ -1,0 +1,27 @@
+The URL shortener is built and all 17 behavioural tests pass.
+
+## What's there
+
+```
+server.mjs        HTTP routing, JSON API, CLI entry point (exports createServer)
+lib/store.mjs     in-memory store + durable writes (atomic temp-file + fsync + rename, serialized)
+lib/util.mjs      URL / alias / RFC 3339 expiry validation, 8 KiB body reading, HTML escaping
+lib/pages.mjs     server-rendered HTML (home, created, stats, 410, 404, 405)
+lib/limiter.mjs   per-IP rolling creation limit
+lib/codes.mjs     crypto-random 7-char codes, 43-char delete tokens
+test/spec.test.mjs  17 tests against SPEC.md
+```
+
+## Behaviours worth calling out
+
+- **Ordering** is exactly as specified: rate limit → content type → size → input → alias taken. The limit is re-checked inside the creation queue so concurrent requests can't overshoot 10/60s, and only *successful* creations take a slot. `Retry-After` is the ceiling of the remaining window.
+- **Codes** are drawn from `node:crypto` and checked against a `used_codes` set that survives deletes, so a code is never reissued. Aliases and generated codes share that namespace and are case-sensitive.
+- **Clicks** persist before the 302 is written; 200 concurrent clicks were all counted and survived a restart. Only GET counts — HEAD returns headers only, and 410/404 never count.
+- **Persistence** writes a full snapshot atomically with fsync before every response, so a restart continues exactly where the last one stopped (links, clicks, tokens, deleted codes).
+- **Security details**: everything user-supplied is escaped (`& < > " '`) in text and attributes; destination URLs are percent-encoded in `Location`; delete tokens are compared with `timingSafeEqual` and never appear outside the creation response.
+
+## Fixed during testing
+
+Two real bugs surfaced: the form's success page rendered `undefined` for the token (it was reading the public link shape), and HEAD requests were counting as clicks. I also found that `new URL('//abc', …)` parses a leading `//` as a *host*, so `/`-handling now reads the raw request target — `/abc` and `//abc` route correctly.
+
+One deliberate reading: the spec defines URL validity as "`new URL(url)` accepts it", so a URL with an internal space is accepted and stored verbatim; it's still served as a valid `Location` (`%20`). Say the word if you'd rather reject those.

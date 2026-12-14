@@ -1,0 +1,12 @@
+The booking service from SPEC.md is built, and the tests I wrote pass under `go test -race ./...`. It uses only the standard library. I haven't run `cmd/rooms/main.go` itself, only the handler through the tests.
+
+- **`booking/booking.go`**: `NewHandler(dataDir)` serves every endpoint in the spec. It validates in the spec's order (404, then 400, then 422, then 409) and returns JSON errors. A hand-written router handles 404 and 405, so every response has a JSON body except 204 and 405.
+- **Persistence**: state, including both id counters, goes to `dataDir/state.json`. Each save writes a temp file, syncs it and renames it over the old one. A new handler on the same folder carries on from there. A failed save returns 500 and rolls back the change.
+- **Concurrency**: one mutex covers every check and write, so concurrent bookings can't overlap. In the test, 30 simultaneous requests for the same slot produced exactly one booking.
+- **`cmd/rooms/main.go`**: serves the handler on `:8080` with `./data`.
+- **`booking/booking_test.go`**: covers the validation rules, UTC normalisation, half-open overlaps, midnight bookings, the date filter, availability, 405/404, delete, restart persistence and id continuity, and the concurrency case.
+
+I made these choices where the spec was silent:
+- A room or booking id that isn't a positive integer, such as `/rooms/abc`, returns 404.
+- `GET /rooms/{id}/bookings` and the availability endpoint check that the room exists before they check `date`.
+- A request body that isn't valid JSON, has extra data after the JSON, or has wrongly typed fields (such as a non-integer `guests`) returns 400.

@@ -1,0 +1,271 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..b6d06fc
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,70 @@
++{
++  "reads_in": {
++    "S01": 3600,
++    "S02": 3200,
++    "S03": 3400,
++    "S04": 3000,
++    "S05": 2550,
++    "S06": 3800,
++    "S07": 3500
++  },
++  "reads_passing": {
++    "S01": 3320,
++    "S02": 2902,
++    "S03": 2395,
++    "S04": 2749,
++    "S05": 2358,
++    "S06": 3494,
++    "S07": 3038
++  },
++  "pct_passing": {
++    "S01": 92.22,
++    "S02": 90.69,
++    "S03": 70.44,
++    "S04": 91.63,
++    "S05": 92.47,
++    "S06": 91.95,
++    "S07": 86.8
++  },
++  "mean_length": {
++    "S01": 72.35,
++    "S02": 72.07,
++    "S03": 69.08,
++    "S04": 71.85,
++    "S05": 72.22,
++    "S06": 71.93,
++    "S07": 71.65
++  },
++  "gc_pct": {
++    "S01": 49.12,
++    "S02": 44.33,
++    "S03": 49.36,
++    "S04": 50.98,
++    "S05": 43.8,
++    "S06": 48.02,
++    "S07": 46.07
++  },
++  "duplicate_pct": {
++    "S01": 6.6,
++    "S02": 5.69,
++    "S03": 1.75,
++    "S04": 6.07,
++    "S05": 5.3,
++    "S06": 4.98,
++    "S07": 5.73
++  },
++  "adapter_trimmed_reads": 3899,
++  "discarded": {
++    "too_short": 1862,
++    "too_many_n": 298,
++    "low_quality": 634
++  },
++  "run_pct_passing": 87.88,
++  "top_kmer": {
++    "control": "GTCCAT",
++    "treated": "CTTGAC"
++  },
++  "failing_samples": [
++    "S03"
++  ]
++}
+diff --git a/qc.py b/qc.py
+new file mode 100644
+index 0000000..f92f9b6
+--- /dev/null
++++ b/qc.py
+@@ -0,0 +1,188 @@
++#!/usr/bin/env python3
++import gzip, glob, os, json, csv
++from decimal import Decimal, ROUND_HALF_UP
++from collections import Counter
++
++ADAPTER = "AGATCGGAAGAGC"
++BASE = os.path.dirname(os.path.abspath(__file__))
++
++# ---- sample sheet + run-notes corrections ----
++samples = {}
++with open(os.path.join(BASE, "samplesheet.csv")) as fh:
++    for row in csv.DictReader(fh):
++        samples[row["sample_id"]] = {
++            "barcode": row["barcode"],
++            "condition": row["condition"],
++            "replicate": row["replicate"],
++        }
++
++# Correction 2026-12-02: S03 <-> S04 barcodes swapped
++samples["S03"]["barcode"] = "TTAGGCAT"
++samples["S04"]["barcode"] = "TGACCAGT"
++
++# Correction 2026-12-03: S08 withdrawn, leave out of every answer
++del samples["S08"]
++
++# ---- locate files per barcode ----
++def open_fastq(path):
++    if path.endswith(".gz"):
++        return gzip.open(path, "rt")
++    return open(path)
++
++files_by_barcode = {}
++for path in sorted(glob.glob(os.path.join(BASE, "fastq", "*.fastq*"))):
++    name = os.path.basename(path)
++    barcode = name.split("_L")[0]
++    files_by_barcode.setdefault(barcode, []).append(path)
++
++def records(path):
++    with open_fastq(path) as fh:
++        while True:
++            h = fh.readline()
++            if not h:
++                break
++            if not h.strip():
++                continue
++            seq = fh.readline().rstrip("\n")
++            plus = fh.readline()
++            qual = fh.readline().rstrip("\n")
++            assert h.startswith("@"), (path, h)
++            assert plus.startswith("+"), (path, plus)
++            assert len(seq) == len(qual), (path, len(seq), len(qual))
++            yield seq, qual
++
++def phred(ch):
++    return ord(ch) - 33
++
++def trim_adapter(seq, qual):
++    idx = seq.find(ADAPTER)
++    if idx != -1:
++        seq, qual = seq[:idx], qual[:idx]
++    else:
++        maxk = min(12, len(seq))
++        for k in range(maxk, 4, -1):
++            if seq.endswith(ADAPTER[:k]):
++                seq, qual = seq[:-k], qual[:-k]
++                break
++    return seq, qual
++
++stats = {sid: {
++    "reads_in": 0, "pass": 0,
++    "len_sum": 0, "gc": 0, "atgc": 0,
++    "seqs": Counter(),
++} for sid in samples}
++
++discarded = Counter()
++adapter_trimmed = 0
++kmer_counts = {"control": Counter(), "treated": Counter()}
++total_reads = 0
++total_pass = 0
++
++per_file = {}
++
++for sid in sorted(samples):
++    bc = samples[sid]["barcode"]
++    paths = files_by_barcode.get(bc, [])
++    assert paths, f"no files for {sid} barcode {bc}"
++    for path in paths:
++        n = 0
++        for seq, qual in records(path):
++            n += 1
++            total_reads += 1
++            s = stats[sid]
++            s["reads_in"] += 1
++
++            # step 1: adapter
++            before = len(seq)
++            seq, qual = trim_adapter(seq, qual)
++            if len(seq) < before:
++                adapter_trimmed += 1
++
++            # step 2: trailing quality
++            while seq and phred(qual[-1]) < 20:
++                seq = seq[:-1]
++                qual = qual[:-1]
++
++            # step 3: filters
++            L = len(seq)
++            if L < 30:
++                discarded["too_short"] += 1
++                continue
++            if seq.count("N") * 20 > L:
++                discarded["too_many_n"] += 1
++                continue
++            mean_q = sum(phred(c) for c in qual) / L
++            if mean_q < 25:
++                discarded["low_quality"] += 1
++                continue
++
++            # passing
++            total_pass += 1
++            s["pass"] += 1
++            s["len_sum"] += L
++            s["seqs"][seq] += 1
++            for b in seq:
++                if b == "G" or b == "C":
++                    s["gc"] += 1
++                if b in "ACGT":
++                    s["atgc"] += 1
++            km = kmer_counts[samples[sid]["condition"]]
++            for i in range(L - 5):
++                w = seq[i:i+6]
++                if "N" not in w:
++                    km[w] += 1
++        per_file[os.path.basename(path)] = n
++
++def r2(x):
++    return float(Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++reads_in = {sid: stats[sid]["reads_in"] for sid in sorted(samples)}
++reads_passing = {sid: stats[sid]["pass"] for sid in sorted(samples)}
++pct_passing = {}
++mean_length = {}
++gc_pct = {}
++duplicate_pct = {}
++for sid in sorted(samples):
++    s = stats[sid]
++    p = s["pass"]
++    pct_passing[sid] = r2(p * 100 / s["reads_in"]) if s["reads_in"] else 0.0
++    mean_length[sid] = r2(s["len_sum"] / p) if p else 0.0
++    gc_pct[sid] = r2(s["gc"] * 100 / s["atgc"]) if s["atgc"] else 0.0
++    dup = p - len(s["seqs"])
++    duplicate_pct[sid] = r2(dup * 100 / p) if p else 0.0
++
++top_kmer = {}
++for cond in ("control", "treated"):
++    cnt = kmer_counts[cond]
++    # most frequent, tie -> alphabetically first
++    best = min(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0] if cnt else ""
++    top_kmer[cond] = best
++
++failing = []
++for sid in sorted(samples):
++    s = stats[sid]
++    p = s["pass"]
++    if p < 2000 or (s["reads_in"] and p / s["reads_in"] < 0.85):
++        failing.append(sid)
++
++answers = {
++    "reads_in": reads_in,
++    "reads_passing": reads_passing,
++    "pct_passing": pct_passing,
++    "mean_length": mean_length,
++    "gc_pct": gc_pct,
++    "duplicate_pct": duplicate_pct,
++    "adapter_trimmed_reads": adapter_trimmed,
++    "discarded": {k: discarded.get(k, 0) for k in ("too_short", "too_many_n", "low_quality")},
++    "run_pct_passing": r2(total_pass * 100 / total_reads) if total_reads else 0.0,
++    "top_kmer": top_kmer,
++    "failing_samples": failing,
++}
++
++print(json.dumps(answers, indent=2))
++print("\n--- per file record counts ---")
++print(json.dumps(per_file, indent=2))
++print("\n--- totals ---")
++print("total_reads", total_reads, "total_pass", total_pass)
++print("per-sample passing", reads_passing)
++print("sum per-sample reads", sum(reads_in.values()))
+\ No newline at end of file

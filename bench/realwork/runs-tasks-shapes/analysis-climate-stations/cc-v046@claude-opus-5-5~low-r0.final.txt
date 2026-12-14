@@ -1,0 +1,15 @@
+I've written `answers.json` in the memo's format, covering all six stations. I didn't run any separate cross-check on the figures.
+
+How I applied the rules:
+- **ST03 Fahrenheit readings:** the maintenance log says ST03's old logger reported Fahrenheit. I converted every ST03 temperature stamped before 2025-04-15T09:00Z to Celsius. Missing values (`-9999`) were left as missing.
+- **Duplicates:** where a timestamp repeats, I kept only the first row in the file. I did this across each whole file, before cutting to the year, which dropped 235 rows in total.
+- **Days and precipitation:** I shifted each timestamp by the station's offset to get local 2025 days. The `.jsonl` precipitation was converted from tenths of a millimetre, and I rounded only the final figures.
+
+Main results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Complete days:** 355 to 360 per station.
+- **Missing hours:** 154 to 215 per station.
+
+The script that produced the numbers is at `/tmp/cs/a.py`, so the desk can re-run it.

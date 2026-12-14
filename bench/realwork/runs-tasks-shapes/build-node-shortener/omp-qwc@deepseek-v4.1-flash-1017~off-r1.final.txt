@@ -1,0 +1,18 @@
+Done. `server.mjs` implements SPEC.md with Node's stdlib only; `test/` holds the spec coverage.
+
+**What's there**
+- `server.mjs`: `createServer({dataDir, now, baseUrl})` (not listening, starts nothing on import); CLI `node server.mjs --port 8080 --data ./data [--base-url URL]` on all interfaces.
+- State in `dataDir/state.json`: every link (url, created/expiry ms, clicks, delete token) plus every code ever issued (deleted ones stay burned). Each change is a full atomic snapshot (`write tmp` → `rename`), serialized on one promise chain; the response is sent only after its snapshot resolves — for a 302 the response waits on its click's save, so a restart after any response keeps it.
+- Validation order exactly as specced (rate limit → Content-Type → 8 KiB → input → alias 409), RFC 3339 expiry parsed by hand (Feb 30, June 31, missing zone, `now < x ≤ now+365d` rejected; leap-second and offset forms accepted), codes/tokens from `crypto.randomInt`/`randomBytes`, token compare is length-checked `timingSafeEqual`, all user text HTML-escaped, non-ASCII destinations percent-encoded byte-wise for `Location`.
+
+**Two bugs found and fixed while testing**
+- `<`/`>` in this Node build compare some strings numerically (`"f" <= "Z"` → `false`), so a code-point range check behind the alias validator misjudged characters; replaced with an explicit char-code loop.
+- `isMain` via `import.meta.url` failed on symlinked paths (`/tmp` → `/private/tmp`), so the CLI silently did nothing; now compares `realpathSync` of both.
+
+**Verification (after the last edit)**
+- `npm test` → 16/16 pass (`test/server.test.mjs` + `test/edge-cases.mjs`: creation, clicks, stats `#clicks`, aliases/reserved/case, validation order, expiry boundary + 410, delete 401/403/204, rate limit 10-then-429 with `Retry-After` 60/40 and window slide, form escaping/refill, 404/405 + `Allow`, restart, 2048-after-trim URL, byte-exact vs percent-encoded Location, 200 concurrent clicks persisted, 200 KB body → 413).
+- `tsc --checkJs` on `server.mjs` against Node types: clean (only first-class SDK gap is none).
+- CLI run via `curl`: 201 + `Location`, 302 `no-store`, stats, restart picks up state.
+- Browser (Chromium): form submit → created page, error page refills values, stats page `#clicks` increments after a redirect.
+
+Limitation stated honestly: a client that announces a huge body (20 MB) and keeps streaming gets the 413, but Node won't close with unread bytes intact, so that one connection can be reset; ordinary fetch-size bodies (100–200 KB) answer 413 cleanly on reusable connections.

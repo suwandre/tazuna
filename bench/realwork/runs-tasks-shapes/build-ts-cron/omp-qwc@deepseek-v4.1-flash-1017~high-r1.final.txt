@@ -1,0 +1,19 @@
+Implemented `src/cron.ts` (399 lines, no dependencies) covering the full spec:
+
+- **Parser**: five fields or case-insensitive macros; lists, ranges, names, `*/n`, `a-b/n`, `a/n`; day-of-week 7→0 normalization; sorted/deduped `Schedule` arrays; descriptive `CronError`s for every invalid form.
+- **Day rule**: syntactic restriction flags (`raw.startsWith("*")`) drive either/or vs both semantics, including `*/2` cases.
+- **Never-fire validation**: February treated as 29 days max; checked only when day-of-week is unrestricted, exactly as specified.
+- **`nextRuns`**: UTC, starts at the next whole minute strictly after `from`, jumps by month/day/hour/minute selections (no minute-by-minute scanning through gaps), Gregorian leap years, exact `count`, no mutation of `from`. `RangeError` for bad `count`/`from` and calendar exhaustion.
+- **`matches`**: UTC fields only, ignores seconds/ms.
+
+Verification run after the final edit:
+
+| Check | Result |
+|---|---|
+| Full parse/invalid/`nextRuns`/`matches` suite | 77 passed |
+| Differential `nextRuns`/`matches` vs brute-force minute scan, 16 expressions × 8 start dates | 10 passed |
+| 42 invalid forms rejected / 16 suspicious valid forms accepted | passed |
+| Boundary minimality (year/month/day transitions), UTC-offset input, year 0/negative years | passed |
+| `count` 1–1000 validation, invalid `from` | passed |
+| Performance: 1000 `* * * * *` runs **2.0 ms**; 200 Feb-29 runs **4.8 ms** | passed |
+| `lsp diagnostics src/cron.ts` | `OK` |

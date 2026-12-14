@@ -1,0 +1,20 @@
+Implementation complete and verified.
+
+## What changed
+
+- **`src/errors.ts`** — `CronError extends Error` with `name = "CronError"`.
+- **`src/fields.ts`** — field/item/step parsing: numbers and case-insensitive name tables, ranges, steps (`*/n`, `a-b/n`, `a/n` with `L` = last value, 6 for day-of-week), DOW 0–7 with 7 normalized to 0, star-based unrestricted detection, ascending de-duplicated expansion, and descriptive `CronError`s for every malformed item.
+- **`src/cron.ts`** — exports `Schedule`, `CronError`, `parse`, `nextRuns`, `matches`:
+  - macros (`@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`) case-insensitively;
+  - strict five-field validation and the can-never-fire check for `0 0 30 2 *` / `0 0 31 4,6,9,11 *` while keeping `0 0 29 2 *` valid;
+  - classic day rule (OR when both restricted, AND when either starts with `*`);
+  - UTC-only `matches`, ignoring seconds/ms;
+  - `nextRuns` starts at the first whole minute strictly after `from`, validates `count` 1–1000 and `from`, never mutates `from`, and searches by month/day/hour/minute jumps (not minute-by-minute), using real Gregorian month lengths.
+- **`test/cron.test.ts`** — 61 node:test cases covering parsing, all documented error classes, macros, day rules, boundary times, month lengths, leap years (incl. 2100/1900), duplicate/ordering guarantees, argument `RangeError`s, and long-gap performance.
+
+## Verification
+
+- `node --test test/` → **61/61 passing**.
+- `tsc -p tsconfig.json` → clean.
+- Cross-checked `nextRuns` against an independent minute-by-minute brute-force scanner on 19 tricky schedules (including `*/2`+DOW, month-end, Feb 29, 23:59 boundaries) — all matched.
+- 1000 runs of `0 0 29 2 *` complete in ~21 ms; 200 runs well under a second.

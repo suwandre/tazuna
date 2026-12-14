@@ -1,0 +1,15 @@
+Multiple `import` blocks targeting different instances of the same `for_each` (or `count`) resource now all get honored. The one-line-per-resource collapse came from `refactoring.FindImportStatements`.
+
+**Root cause:** `FindImportStatements` stored import blocks in a map keyed by the config resource address (`terraform_data.t`, with no instance key). A second block for the same resource hit the "already present" check and was dropped silently. That check was meant to let a parent module's block override a child's block, not to collapse blocks in the same module.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice of statements per resource. A new statement is kept if the existing entries are from the same module. It is skipped only if they came from a parent module, which preserves the parent-overrides-child rule.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices, so every block becomes an `ImportTarget`.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleInstancesOfForEachResource`. It has three import blocks against one `for_each` resource and checks that each instance gets its own ID.
+
+**Verification:**
+- The new test fails on the original code (only `["a"]` is imported) and passes with the fix.
+- `go test ./internal/refactoring/` and `go test ./internal/terraform/` pass in full.
+- `go test ./internal/command/` has two failures in `TestInit_providerLockFileReadonly`. They also fail on the untouched code, so they are pre-existing and unrelated (provider checksum mismatch in this environment).
+
+I did not change `importConfig: n.importTargets[0].Config` in `node_resource_plan.go`. It only supplies the provider reference during config generation, and the node already requires all targets to share one provider, so it doesn't affect this bug. I also did not add a `count` test; the same code path should cover it, but I haven't run one.

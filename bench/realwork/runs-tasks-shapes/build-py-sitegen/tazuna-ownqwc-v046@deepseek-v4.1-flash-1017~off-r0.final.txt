@@ -1,0 +1,16 @@
+I built `sitegen` as a standard-library-only Python package. The `example/` site builds cleanly, and the test suite passes.
+
+**Design**
+- `sitegen/site.py`: reads `site.json`, splits lines on `\n` or `\r\n` (a trailing newline adds no empty line), parses front matter strictly, collects every bad post's error, and reports duplicates on the later file, naming the earlier one.
+- `sitegen/markdown.py`: turns the body into code, heading, list and paragraph blocks, then handles inline markup in the spec's order: code spans first, then escaping, links, then `**` before `*`. Emphasis can't cross a code span or link. It also produces the feed summary as plain text.
+- `sitegen/render.py` / `sitegen/cli.py`: replaces all template placeholders in one pass and renders the home, post and tag pages, plus the Atom feed (10 newest posts; `1970-01-01T00:00:00Z` when empty; no clock). It stops on any error, so `OUT` is untouched, and rebuilds start by emptying `OUT`.
+
+**Verification:** `python3 -m unittest discover -s tests` runs 31 tests covering blocks, inline markup, front-matter errors, slug duplicates, draft handling, ordering, the 10-entry feed cap, empty summaries, placeholder behaviour (one pass, unknown-key error), clearing `OUT`, copying `static/`, and `site.json` errors. `python3 -m sitegen build example /tmp/example-out` exits 0 and writes the expected pages, feed and `static/style.css`.
+
+Where the spec was silent I chose:
+- **Comments in `example/`:** they say "The body starts here", but that text is treated as the body's first paragraph, as the spec says.
+- **Emphasis with `***x***`:** this becomes `<strong>*x</strong>*`, because the spec tries `**` first and scans left to right. If you want `<em>*x*</em>`, that would mean checking for stronger markers before `**`.
+- **Front-matter lines:** only spaces count as blank or trailing whitespace; tabs do not.
+- **A front matter that is just `---` alone:** reported as "not closed".
+
+Changes are uncommitted; I haven't committed or pushed anything.

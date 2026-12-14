@@ -1,0 +1,12 @@
+Created `answers.json` with the FY2025 consolidated figures.
+
+Approach:
+- Parsed each export by its own date/amount format; deduplicated DE01 by `Buchungs-ID`.
+- Applied reversals across all dates first, excluding both sides of every reversal pair.
+- Removed intercompany entries (counterparties `US01`, `DE01`, `JP01`), converted at each entry month’s FX rate, then filtered to entry dates in calendar 2025.
+- Computed revenue net of contra-revenue, COGS, opex by category, customer ranking, and Q3/Q4 revenue growth.
+
+Verification:
+- Cross-checked totals with an independent float-based recomputation; they matched.
+- Confirmed JSON validity and internal consistency of gross margin and operating income.
+- `reversal_entries_excluded` is 840 distinct entries (420 reversing entries + 420 reversed entries) before date filtering.

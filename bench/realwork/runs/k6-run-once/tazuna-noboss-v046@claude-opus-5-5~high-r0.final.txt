@@ -1,0 +1,7 @@
+`TestBrowserPermissions` is fixed: in three full runs of `go test ./internal/cmd/ ./internal/cmd/tests/` it passed every time. The only failures left are the four you said also fail without my change (`TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`, `TestRunTags`). The touched tests also pass with `-race`, and lint is clean.
+
+**Cause:** the failure wasn't in the `--once` logic. k6 points Go's process-wide `log` package at the logger of whichever test started most recently (`internal/cmd/root.go:429`). The gRPC test server used by `internal/cmd/tests` writes through that same logger. With tests running in parallel, its "ListFeatures called with…" line ended up in `TestBrowserPermissions`'s logs. That test only looked at `loglines[0]`, so it failed. It passes when run alone. My new parallel tests changed the timing enough to make the collision happen.
+
+**Fix:**
+- **`internal/cmd/tests/grpc.go`:** the gRPC test server now logs to its own test through `t.Logf` instead of the process-wide logger. A small guard stops it logging once the test is cleaning up, because logging to a finished test panics.
+- **`internal/cmd/tests/cmd_run_test.go`:** `TestBrowserPermissions` now looks for the expected error in every log line, not just the first one.

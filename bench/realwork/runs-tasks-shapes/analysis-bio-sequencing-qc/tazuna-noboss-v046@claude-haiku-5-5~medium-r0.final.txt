@@ -1,0 +1,18 @@
+I wrote the run 42 QC figures to `answers.json` in the format the README gives. One sample, S03, fails the acceptance threshold.
+
+Two corrections from `run_notes.md` shaped the inputs:
+- **Barcodes:** S03 and S04 were swapped in the sample sheet, so S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`.
+- **S08 withdrawn:** it is left out of every figure, total and list.
+
+S05 spans lanes 1 and 2, so both its files are counted.
+
+Headline results:
+- **Passing:** 87.88% of the 22,250 reads across the seven samples pass.
+- **Failing samples:** S03 (70.44% passing). S07 passes at 86.8%, just above the 85% cut-off.
+- **Discarded:** too_short 1,862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3,899.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+I checked the FASTQ files before computing: all records are four lines, headers and separators are well formed, and the bases are plain ACGTN. The script is in `/tmp/rw42-qc/qc.py`, outside the repo. I ran it with `python3 -I` and checked that `answers.json` parses. I did not compare the results against an independent implementation.
+
+`answers.json` is untracked; I did not commit it.

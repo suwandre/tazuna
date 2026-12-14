@@ -1,0 +1,17 @@
+`respond "{"` now parses, and your example Caddyfile adapts to a `static_response` with body `{`. The relevant tests pass: `go test -race -short ./caddyconfig/...`, plus the Caddyfile adapt tests under `caddytest/integration`. I didn't run the full `go test ./...` suite or `golangci-lint`.
+
+**Cause:** the parser and `Dispenser` decided where blocks open and close by comparing the token text to `"{"` and `"}"`. They never checked whether the token had been quoted.
+
+**Fix:**
+- **Helpers:** `Token` in `lexer.go` gets two unexported methods, `isOpenBrace()` and `isCloseBrace()`. They match only unquoted braces. Backtick strings and heredocs count as quoted.
+- **Call sites:** I switched every brace check in `parse.go` and `dispenser.go` to these helpers. That covers server-block parsing, directive collection, `blockTokens`, import/snippet nesting, and `NextArg`/`NextBlock`/`ArgErr`.
+- **Existing special case:** `directive()` in `parse.go` already special-cased quoted tokens in two spots. I removed the redundant `wasQuoted` check from one of them.
+
+**Tests added:**
+- **Parser:** `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go` covers `"{"`, `"}"`, backtick strings, a heredoc, nested `route` blocks and a snippet import. It also checks that unbalanced unquoted braces still produce errors.
+- **Dispenser:** `TestDispenser_NextBlockQuotedBraces` in `dispenser_test.go`.
+- **Adapt fixture:** `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`. I generated its expected JSON from the adapter's own output after checking it by eye.
+
+A quoted brace as a site address (`"{"` before the block) is no longer treated as the block opener. It becomes an address and then hits the existing "addresses cannot end with a curly brace" error. I left that as is.
+
+This change was AI-assisted (Claude Sonnet 5.5), which the contribution guidelines require you to disclose. You'll need to be able to explain every line of it yourself.

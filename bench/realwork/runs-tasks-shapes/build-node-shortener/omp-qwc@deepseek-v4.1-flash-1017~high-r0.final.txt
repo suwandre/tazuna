@@ -1,0 +1,17 @@
+Implemented `server.mjs` using only Node standard-library modules.
+
+Key points:
+- Named `createServer(options)` export; import has no side effects.
+- CLI entry point: `node server.mjs --port 8080 --data ./data [--base-url URL]`.
+- Full HTML pages and JSON API, including links, aliases, expiry, delete tokens, clicks, stats, redirects, and escaping.
+- Strict RFC 3339 expiry parsing and UTC normalization.
+- Sliding-window IP rate limiting with `Retry-After`.
+- Ordered creation checks: rate limit → content type → body size → validation → alias conflict.
+- Atomic synchronous persistence in `dataDir/links.json`, covering links, clicks, delete tokens, and permanent code tombstones.
+- Concurrent click counting with persisted state after each request.
+
+Verification run after the final edits:
+- `node --check server.mjs` — passed.
+- Integration suite covering 15 groups: HTML/API creation, aliases, expiry boundaries, deletion/auth ordering, media types, 8 KiB limits, 405/404 behavior, rate limits, restart continuity, concurrent clicks, escaping, and `createServer` contract — all passed.
+- CLI smoke test with `--base-url` — home page, API creation, and redirect worked.
+- Chunked and oversized-body requests — 413 responses confirmed, including connection cleanup.

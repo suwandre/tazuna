@@ -1,0 +1,26 @@
+`return` now works by returning a sentinel error that template execution catches. It can be used anywhere in any template, including regular ones, and it ends execution early. The new tests and the existing `tpl/...` tests pass. The only `hugolib` failure was `TestGitInfoFromGitModuleWithGoModInSubdir`, which needs network access to download a module, and that request was blocked here.
+
+**Changes to the Go template fork:** all in `tpl/internal/go_templates/texttemplate/hugo_template.go`, so `exec.go` is untouched and keeping the fork in sync stays easy.
+- A new `ReturnError{Value, HasValue}` type.
+- `executeWithState` takes the `ReturnError` back out of the wrapper it gets on the way up and returns it as is.
+- `try` lets a `ReturnError` pass through instead of catching it.
+
+**Hugo side:**
+- The `return` alias now points to `partials.Return(args ...any)`, which returns a `ReturnError`. More than one argument is an error.
+- `TemplateStore.ExecuteWithContext` treats a `ReturnError` as success. `ExecuteWithContextAndKey` passes it on so partials can read the value.
+- In a partial, `{{ return $v }}` makes `$v` the result, including falsy values. A bare `{{ return }}` returns whatever the partial has rendered up to that point.
+- All the old rewrite machinery is gone: `contextWrapper`, `partialReturnWrapper`, `collectReturnNode` and `ParseInfo.HasReturn`. This also means `.` and `$` in a partial with a return are now the real argument, with no wrapping.
+
+**Things to decide on:**
+- A `return` inside a `{{ define }}`, `{{ template }}` or `{{ block }}` stops the whole top-level template, not just that block. My test asserts this. With `baseof.html`, a `return` in the `main` block therefore cuts off the rest of the page. Limiting it to the block would mean patching `walkTemplate` in `exec.go`. I left that out to keep the fork small.
+- There's one behaviour change for existing sites: a partial that runs a bare `{{ return }}` now hands back its rendered output. In the old version a `return` with no argument wasn't recognised, so it didn't end the partial.
+
+Tests are in `tpl/partials/partials_integration_test.go`. `TestReturnEarly` covers:
+- an early return inside a conditional
+- falsy values
+- a bare return
+- `try` around a partial that returns
+- a return inside a `define`
+- an early return in `home.html`
+
+`TestReturnTooManyArgs` covers the error case. I ran `go test`, but not `./check.sh` from AGENTS.md.

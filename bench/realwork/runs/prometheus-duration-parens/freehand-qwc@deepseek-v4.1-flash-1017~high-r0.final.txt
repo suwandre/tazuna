@@ -1,0 +1,16 @@
+Implemented the fix.
+
+Summary of changes:
+- Added a `Wrapped` flag to `NumberLiteral` and made its `String()` print surrounding parentheses.
+- Preserved parentheses through unary `+`/`-` handling, including `foo offset -(5)` → `foo offset -(5)` rather than `foo offset -5s`.
+- Generalized duration-expression fields (`RangeExpr`, `OriginalOffsetExpr`, `StepExpr`) from `*DurationExpr` to `Expr` so wrapped literals can be retained.
+- Updated the grammar and regenerated the parser:
+  - Parenthesized duration literals now store `Wrapped`.
+  - Offset, range, and subquery-step positions retain wrapped literal expressions.
+- Updated subquery printing to prefer an explicit `StepExpr` over the evaluated `Step` value so parentheses are not dropped.
+- Added round-trip coverage for offset, matrix, and subquery duration literals, and updated affected parse AST expectations.
+
+Validation:
+- `go test ./promql/...` ✅
+- `go test ./web/api/v1` ✅
+- `go build ./...` ✅

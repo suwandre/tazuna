@@ -1,0 +1,8 @@
+Implemented slug-based URLs for section, taxonomy, and term pages.
+
+- Added `TargetPathDescriptor.SectionPath` and used it for branch URLs and regular-page directory paths.
+- Added section hierarchy slug resolution in `hugolib/page__paths.go`; non-slugged sections keep their directory names.
+- Added integration tests covering multilingual nested sections, taxonomy slugs, term slugs, and descendant pages.
+
+Verified with:
+`go test ./hugolib -run 'TestSectionSlugURLs|TestTaxonomyAndTermSlugURLs' -v`

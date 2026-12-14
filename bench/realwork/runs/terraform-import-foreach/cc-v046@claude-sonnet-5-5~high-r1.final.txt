@@ -1,0 +1,21 @@
+Terraform 1.16.0 now honors every `import` block for a `for_each` resource. The new tests pass, and the `refactoring` and `terraform` packages pass in full.
+
+**Cause.** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the target config resource, so `terraform_data.t["a"]` and `terraform_data.t["b"]` shared one slot. The check meant to let a parent module's block override a child module's block compared the stored address to the key, which is always equal. So every later block for the same resource was dropped, in the same module or not. That matches your report: the first block declared won, single-instance resources were unaffected, and nothing was reported.
+
+**Fix.**
+- `FindImportStatements` now returns a slice of statements instead of the map.
+- All blocks within one module are kept, so each instance can have its own block.
+- The parent-overrides-child rule still applies, but it now compares containing modules. A block from a deeper module is skipped only if an ancestor module already targets the same resource.
+- `internal/terraform/context_plan.go` is updated for the new return type.
+
+**Tests.**
+- `TestContext2Plan_importMultipleBlocksSameForEachResource` plans three separate import blocks on one `for_each` resource, in forward and reverse order. It checks that each instance gets its own import ID and a NoOp action. It fails on the unfixed code with "not being imported (action Create)" and passes now.
+- `TestFindImportStatements` uses a new fixture, `testdata/import-statements`. It checks that multiple same-module blocks are kept and that a parent's block still overrides a child's.
+
+**Test status.** `go test ./internal/command` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum mismatch. It fails identically with my changes stashed, so it's unrelated. `./backend/local` passes.
+
+I didn't run `count`, which your report left untested. It goes through the same code path, so it should be fixed too.
+
+One related spot I left alone: in `node_resource_plan.go`, `concreteResource` always takes `n.importTargets[0].Config` as the import config. That only matters for config generation, which `for_each` resources don't support. If config generation is ever extended to `for_each`, that line will need to pick the matching block.
+
+I haven't committed anything.

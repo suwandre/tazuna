@@ -1,0 +1,9 @@
+Created `answers.json` with the requested figures.
+
+Summary of the main treatments:
+- Excluded all 2024/2026 documents; used the corrected Westbrook statement and the per-adult pension cap.
+- Applied FIFO for Fernhill, named lots for Northgate, and ignored cancelled trades.
+- Used 2025-only rent/ledger dates, rented floor-area share for shared rental costs, and 2% building depreciation.
+- Applied charity-registration and per-charity/10% donation caps, childcare age/cap rules, and work-expense thresholds.
+
+Verified the JSON schema and arithmetic chain (total income → taxable income → brackets → credits → tax paid → balance). Result: **2,526.80 T refund** (`balance_due: -2526.80`).

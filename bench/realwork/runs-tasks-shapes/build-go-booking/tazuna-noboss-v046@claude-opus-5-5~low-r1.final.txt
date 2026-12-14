@@ -1,0 +1,23 @@
+I built the booking service in `booking/booking.go`, plus a `cmd/rooms/main.go` that serves it on `:8080` with `./data` as the data folder. It uses only the standard library. `go vet` is clean and the tests pass with the race detector on.
+
+**How it works**
+- **Routing:** Go's built-in router handles the URLs, so unknown paths get 404 and a known path with the wrong method gets 405. Ids that aren't positive integers, like `/rooms/x`, get 404.
+- **Concurrency:** a single lock covers every room check, the overlap check and the save. Two requests at the same time can't both book overlapping slots, and two rooms can't end up with the same name.
+- **Saving:** every change is written to `dataDir/state.json`. It's written to a temporary file first and then swapped in, so a crash mid-write can't leave a half-written file. The file holds rooms, bookings and both id counters, so a new handler on the same folder picks up where the last one stopped and never reuses an id. If a save fails, the change is undone and the request gets a 500.
+- **Bookings:** the checks run in the spec's order: 404, then 400, then 422, then 409. Times are converted to UTC before the quarter-hour check, and are stored and returned with a `Z` suffix. A booking that crosses midnight shows up in the lists for both days.
+- **Availability:** the free time between 08:00 and 18:00 UTC, with overlapping bookings merged and anything outside the window cut off.
+
+**Choices the spec didn't settle**
+- Room names are limited to 60 characters, counting letters rather than bytes.
+- Errors always come back as JSON with `Content-Type: application/json`. The exception is the router's own 404 and 405 replies, which are plain text; the spec allows any body for those.
+- A missing `name`, `capacity` or `guests` is treated as invalid and gets 400.
+
+**Tests** (`booking/booking_test.go`)
+- Room validation and duplicate names.
+- Each booking error and the order they're checked in.
+- Converting a `+01:00` time to UTC, and back-to-back bookings not counting as overlap.
+- Midnight-spanning bookings, the `?date=` filter and availability.
+- Delete, then reopening the same folder to check that data and the id counters carry over.
+- 50 simultaneous requests for the same slot, of which exactly one succeeds.
+
+One of my own tests was wrong at first: it used an 11-hour booking, which the 8-hour limit correctly rejected. I shortened the booking and the tests now pass.

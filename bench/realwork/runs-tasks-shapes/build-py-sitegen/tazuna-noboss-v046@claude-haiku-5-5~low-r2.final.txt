@@ -1,0 +1,24 @@
+I built the generator as a standard-library Python package in `sitegen/`. `python3 -m sitegen build example OUT` exits 0 and writes the pages, tag pages, feed and static files. The 27 unit tests in `tests/test_sitegen.py` pass.
+
+**Layout**
+- `sitegen/__main__.py`: the `build SRC OUT` command.
+- `sitegen/posts.py`: front matter, slugs, tags, dates and draft flags.
+- `sitegen/markdown.py`: blocks, inline markup and the feed summary.
+- `sitegen/build.py`: `site.json` and template loading, validation, rendering, the Atom feed and the output write.
+
+**Behaviour**
+- Every problem is reported as `error: PATH: MESSAGE` on stderr, with exit status 1. Nothing is written to `OUT` when there are errors.
+- Output is removed and rebuilt from scratch on success, so `OUT` matches a build into an empty folder.
+
+**Choices the spec left open, which other tools may notice**
+- Error messages other than the duplicate-slug line are my own wording.
+- Text values are HTML-escaped when inserted into templates; HTML values are inserted as they are. Unknown `{{ key }}` placeholders are left in place.
+- A missing `content/` folder, a missing template or a missing or invalid `site.json` is an error.
+- A code-fence language is HTML-escaped inside its class attribute.
+- A duplicate slug names the first file that claimed it.
+- Inside a paragraph, a code span or link takes priority over emphasis, scanning left to right. Link text is not code-processed.
+- Emphasis does not nest.
+- A bare `#`, `- ` or `* ` line is handled as a heading, list item or paragraph per the grammar, with no special case.
+- I added one safety check the spec does not mention: if `OUT` is `SRC` or one of its parents, the build refuses instead of deleting the site.
+
+The `README.md` command is unchanged and still applies. The work is uncommitted in the repository.

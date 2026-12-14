@@ -1,0 +1,13 @@
+I've written the QC results to `answers.json` in the README's format. I ran the protocol with a script kept outside the repo, at `/tmp/qc/qc.py`. I didn't cross-check the numbers with a second method or against any reference values.
+
+Three run-note corrections shaped the answers:
+- **S03 and S04:** I swapped their barcodes as the notes say, so S03's reads come from `TTAGGCAT` and S04's from `TGACCAGT`.
+- **S08:** It is left out of every answer.
+- **S05:** It has reads on both lanes (L001 and L002), and I counted both.
+
+Results:
+- **Failing sample:** S03 is the only one, with 70.44% of its reads passing (2,395 of 3,400). The others range from 86.80% (S07) to 92.47% (S05), and every sample has more than 2,000 passing reads.
+- **Run total:** 87.88% of reads pass across the seven samples.
+- **Adapter trimming:** step 1 shortened 3,899 reads.
+- **Discarded reads:** 1,862 were too short, 298 had too many Ns, and 634 were low quality.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.

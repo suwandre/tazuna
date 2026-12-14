@@ -1,0 +1,33 @@
+I've written `answers.json` in the project root, in the README's format. The 2025 return comes out to a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Short-term / long-term net (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital losses carried to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 (refund) |
+
+I computed these with a script in `/tmp/taxwork/calc.py`, outside the repo and the documents. Each figure is rounded once to the cent, as §1.3 requires.
+
+Readings I took where the rules or data left a choice:
+
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Joel's 2024 Kettle Lane statement is excluded. Ada's pension contributions are capped at 10,000.
+- **Interest:** I counted Pia's 23.07 savings interest, since the rules cover all household members' accounts. I included the two Lumen interest corrections booked in 2025.
+- **Dividends:** Northgate dividends are dated by pay date. Domestic means market code TWX.
+- **Capital gains:** Northgate sales use the lot they name. Fernhill sales use FIFO across all years, which required reconstructing the history. The 2024 carryforward of 13,300.22 was used against this year's net gain, up to half of it.
+- **Rental:** Unit A costs are fully deductible. Shared costs and depreciation use the 96/175 floor-area share. Improvements, principal and deposits are excluded. The May insurance refund reduces the cost.
+- **Donations:** Six donation payees are not on the register on their donation dates, so they are excluded. Refunds take the original receipt's date, category and charity.
+- **Childcare:** Only Pia and Ole count. Max turned 13 in June 2025, so he is not under 13 on 31 December.
+- **Tax paid:** Only the four 2025 instalments (2,600) count. The 2024 balance, the 2023 refund and the 2024 late-payment interest are excluded.
+
+I have not committed anything. The file is untracked in the working tree.

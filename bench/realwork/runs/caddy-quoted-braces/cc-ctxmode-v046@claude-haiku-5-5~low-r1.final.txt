@@ -1,0 +1,12 @@
+Quoted braces no longer affect block parsing. The example from the issue now adapts to JSON with `respond "{"` as a static response body, and the caddyfile and httpcaddyfile tests pass with `-race`.
+
+**Cause:** The lexer already tags `"{"` as a quoted token (`wasQuoted`), but the parser and dispenser compared only the token text, so a quoted brace opened or closed a block.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted `{` and `}`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace check now uses those helpers. That covers directive bodies, the top-level directive loop, import/snippet nesting counts, block capture, and the `openCurlyBrace`/`closeCurlyBrace` assertions, plus the dispenser's `NextArg`, `NextBlock` and `ArgErr`.
+- `caddyconfig/caddyfile/parse_test.go`: added `TestQuotedBracesAreNotBlockDelimiters`. It covers `"{"`, `"}"`, and backtick-quoted `{` as arguments, and checks that a quoted `"}"` does not close the server block.
+
+**Left alone:** the site-address check at `parse.go` (`value == "{"`) still compares text only. I judged it out of scope for directive bodies, but a quoted `"{"` used as a site address would still be treated as a block opener.
+
+**Not run:** `golangci-lint` (not run here) and the full `go test -race -short ./...`. I changed no commit or PR state.

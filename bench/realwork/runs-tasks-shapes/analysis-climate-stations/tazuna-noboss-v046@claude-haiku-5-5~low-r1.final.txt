@@ -1,0 +1,13 @@
+I've written the 2025 station summary to `answers.json` in the memo's format, with all twelve questions answered.
+
+The three data issues from the changelog are handled as the memo requires:
+- **ST03:** rows before 2025-04-15T09:00Z are Fahrenheit and are converted to Celsius. Missing values (-9999) are left as missing.
+- **ST04 and ST05:** repeated timestamps are dropped, keeping the first occurrence in file order. 235 duplicate rows were dropped across all files.
+- **ST04 and others:** JSON precipitation is converted from tenths of a millimetre to millimetres.
+
+Headline results:
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04, 2025-10-06, 83.5 mm.
+
+I checked the output for plausibility (for example, the warmest months and the ST05 summit mean) but did not write a separate test suite, since the repository has no existing tests for this. The calculation script was a scratch file, which I removed afterwards, so `answers.json` is the only new file in the repository.

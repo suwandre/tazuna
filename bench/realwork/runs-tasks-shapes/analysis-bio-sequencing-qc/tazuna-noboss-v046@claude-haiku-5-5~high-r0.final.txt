@@ -1,0 +1,27 @@
+I wrote the run 42 QC answers to `answers.json` in the format the README gives. Only S03 fails the acceptance threshold, at 70.44% passing.
+
+Before computing, I applied the corrections in `run_notes.md`, which override the sample sheet:
+- **S03 and S04 barcodes swapped:** S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`.
+- **S08 withdrawn:** its reads (`GATCAGTC`) are left out of every per-sample entry and every total.
+- **S05 on two lanes:** its reads from `GCCAATGA_L001` and `GCCAATGA_L002` are combined.
+
+Results (S01–S07):
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+Run-wide:
+- **Adapter-trimmed reads:** 3899.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Run % passing:** 87.88.
+- **Top 6-mer:** control `GTCCAT`, treated `CTTGAC`.
+- **Failing samples:** `["S03"]`.
+
+The script was a one-off in a temp directory outside the repo, so `answers.json` is the only change. I did not run a test suite, since the repo has none. I checked the outputs instead: the read totals reconcile (23,050 reads in = 20,256 passing + 2,794 discarded, with S08's 2,900 records excluded), and the sequence and quality characters are within the expected ranges.

@@ -1,0 +1,23 @@
+I added `--once` to `k6 run`, `k6 archive` and `k6 cloud run`. It runs the script with 1 VU and 1 iteration while keeping the scenario's `exec`, `env`, `tags` and browser options. I checked the behaviour with the built binary, and the new unit tests pass.
+
+**Behaviour, checked with the built binary:**
+- **Single scenario:** runs the scenario's `exec` once, with its `env` applied.
+- **No scenarios (`export default`):** runs `default()` once.
+- **Multiple scenarios:** fails with `--once can run a single scenario only`.
+- **With `--iterations`:** fails with `--once cannot be combined with --iterations`. The same error applies to `--vus`, `--duration` and `--stage`.
+- **`k6 archive --once`:** the archived metadata has one `shared-iterations` scenario with `vus: 1`, `iterations: 1`, and the original `exec` and `env`.
+
+**Changes:**
+- `internal/cmd/once.go` (new): the transform and the conflict checks.
+- `internal/cmd/test_load.go`: applies the transform to the consolidated config, before derivation. The archive and cloud paths use that config, so they get the same behaviour.
+- `internal/cmd/options.go`: registers the flag. It sits in the shared option flag set, so `cloud upload` also accepts it.
+- `lib/executor/base_config.go`: adds a `GetBaseConfig()` accessor so the transform can read the shared scenario fields.
+- `internal/cmd/once_test.go` (new): covers each path, each error, and that the derive step keeps the rewritten scenario.
+
+**Decisions to confirm:**
+- Shortcut options that come from the script, config file or env are silently discarded. Only shortcut flags passed on the command line are errors, which matches the proposal.
+- I didn't add a test for `k6 cloud run --once` itself. It goes through the same consolidated-config path that the archive test exercises, but I haven't run it end to end.
+
+**Tests:** `go test -race` passes for `./lib/executor/`, `./lib/`, and the new tests in `./internal/cmd/`. `TestStdLogOutputIsSet` in `./internal/cmd/` fails, but it also fails on a clean checkout of HEAD, so it is not caused by this change.
+
+Nothing is committed. Your CLAUDE.md asks for a feature branch, so I left the changes uncommitted for you to review.

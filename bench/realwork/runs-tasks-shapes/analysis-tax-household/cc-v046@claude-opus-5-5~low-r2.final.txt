@@ -1,0 +1,42 @@
+I've done the 2025 return and saved it to `answers.json`. On my figures you get **2,526.80 T back**. Nobody else has checked these numbers, so please look over the judgement calls below before you file.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividends (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit / dividend credit | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+**Judgement calls to check:**
+- **Westbrook:** I used only Ada's corrected statement (v2), which replaces the first one.
+- **Ada's pension:** her contributions come to 10,799.10 T across her two employers. Only 10,000 T is deductible.
+- **Joel's 2024 statement:** ignored, since it's for another year.
+- **Interest:** I included Pia's savings account, because the rules count every household member's accounts. I also subtracted the two Lumen interest corrections.
+- **Children's ages on 31 Dec 2025:**
+  - Childcare only counts for Pia and Ole. Max turned 13 in June 2025, so his after-school club is out.
+  - The child credit is for 3 children (Max, Pia, Ole). Lina turned 18 on 30 November 2025.
+  - The child credit is reduced because total income is above 150,000 T.
+- **Shares:**
+  - Cancelled trades are ignored.
+  - Fernhill sales are matched to purchases first in, first out, per account and per security, starting from the full account history.
+  - Half of this year's net gain was offset by last year's capital losses, which leaves 2,412.40 T to carry forward.
+- **Rent:**
+  - I counted rent by the date it was paid. That includes January 2026's rent paid on 29 Dec 2025, and leaves out January 2025's rent paid on 30 Dec 2024.
+  - Deposits, improvements (including the solar panels), mortgage principal and all Unit B costs are excluded.
+  - Whole-building costs and depreciation use the rented share of floor area, 96/175.
+  - The insurance refund reduces costs.
+- **Donations:** only charities registered on the date of each donation count, capped at 1,500 T per charity. Refunds are netted against the receipts they refund.
+- **Work expenses:** Joel's work costs are under 600 T, so he gets nothing.
+- **Tax paid:** the 2,600 T of 2025 instalments are included. Payments and refunds for 2023 and 2024, and the late-payment interest, are not.
+
+The calculation script is at `/tmp/tax.py` if you want to re-run it.

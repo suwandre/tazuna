@@ -1,0 +1,17 @@
+Implemented the complete URL shortener in `server.mjs`.
+
+What it includes:
+
+- `createServer({ dataDir, now?, baseUrl? })` exporting a non-listening `node:http` server
+- CLI startup: `node server.mjs --port 8080 --data ./data [--base-url URL]`
+- Server-rendered home, creation, error, stats, expired, and 404 pages
+- Full JSON API: create, lookup, delete with Bearer delete tokens
+- Cryptographically random 7-character codes and delete tokens
+- Strict RFC 3339 expiry parsing, bounds checking, and expiration behavior
+- Case-sensitive code namespace with permanent tombstones for deleted/used codes
+- Reserved alias validation, exact URL rules, HTML escaping, and content-type checks
+- Sliding-window per-IP rate limiting with `Retry-After`
+- Atomic, fsync-backed JSON persistence, including click counts and tokens across restarts
+- Concurrency-safe click counting and creation handling
+
+Validated with comprehensive suites covering spec behavior, persistence, rate limits, concurrency (including 400 simultaneous clicks), edge-case validation, and prototype-pollution-style aliases. All passed.

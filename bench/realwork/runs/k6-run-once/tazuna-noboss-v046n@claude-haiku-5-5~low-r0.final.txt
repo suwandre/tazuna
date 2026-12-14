@@ -1,0 +1,23 @@
+`--once` is implemented for `k6 run`, `k6 archive`, `k6 cloud run`, and `k6 cloud`. The new tests pass, and I checked the behavior with a built binary. I haven't committed anything.
+
+**What it does**
+- **No scenarios** (`export default`): runs `default()` with 1 VU and 1 iteration.
+- **Single scenario**: replaced by one `shared-iterations` executor with 1 VU and 1 iteration. It keeps the name, `exec`, `env`, `tags`, and scenario `options` (browser options). It drops `startTime`, `gracefulStop`, `duration`, `stages`, and similar fields. `setup()` and `teardown()` still run.
+- **Multiple scenarios**: fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration`, or `--stage`**: fails with `--once cannot be combined with --<flag>`.
+
+**Where the changes are**
+- `internal/cmd/options.go`: adds the `--once` flag to the shared option flag set, so all four commands get it.
+- `lib/executor/once.go` (new): `DeriveOnceScenario` does the transform.
+- `internal/cmd/test_load.go`: `onceFlagEnabled` checks for conflicts. In `consolidateDeriveAndValidateConfig`, the transform runs after derivation. The result is also written back to the consolidated options, so `archive` and `cloud` see the single scenario.
+- Tests: `lib/executor/once_test.go` and `internal/cmd/once_test.go`.
+
+**Verification**
+- `go test -race` passes for `lib/executor`, `lib`, and `internal/cmd`, except one test. `TestStdLogOutputIsSet` in `internal/cmd` fails on a clean `master` checkout too, so I skipped it and it's unrelated to this change.
+- Built the binary and ran it: the single-scenario script ran one iteration with the right `exec` and `env`, and `setup`/`teardown` ran. The multiple-scenario and `--iterations` conflicts produce the errors above. `k6 archive --once` writes the single shared-iterations scenario into the archive metadata.
+- Not exercised: `k6 cloud run` and `k6 cloud`, since they need a cloud account. They take the same derived path, but that is unverified.
+
+**Choices I made that you may want to change**
+- Only the CLI shortcut flags conflict with `--once`. Shortcuts set in the script's `export const options` (like `iterations: 10`) are silently overridden.
+- The flag is CLI-only. There's no `K6_ONCE` environment variable.
+- `k6 inspect` doesn't get the flag.

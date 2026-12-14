@@ -768,7 +768,9 @@ def build():
         name="build-go-booking", prompt=PROMPT,
         files={"go.mod": "module example.com/rooms\n\ngo 1.24\n", "SPEC.md": SPEC, "README.md": README},
         hidden={"booking/zz_hidden_acceptance_test.go": TESTS},
-        hidden_cmd="go test -json -count=1 ./booking/ 2>&1",
+        # only the hidden tests count (as tasks/ run theirs by name): an agent's own tests in the package ran beside them
+        # once (a committed booking_test.go, 19/19 for 17 hidden, 2026-12-12)
+        hidden_cmd="go test -json -count=1 -run '^TestRoomsSpec' ./booking/ 2>&1",
         total=17,
         meta={"kind": "build", "domain": "backend", "lang": "go", "difficulty": "medium",
               "source": "written spec, hidden acceptance tests (17)"},

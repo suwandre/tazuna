@@ -1,0 +1,13 @@
+Quoted `"{"` and `"}"` are now treated as literal text, so the example in the issue parses and adapts (`respond "{"` becomes `"body": "{"`).
+
+**Cause:** The lexer already kept quoted braces as a single token. The parser and dispenser then compared token text to `"{"`/`"}"` without checking whether the token was quoted, so a quoted brace was read as a block delimiter.
+
+**Changes:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenCurly()` and `Token.isCloseCurly()`. Both return true only for unquoted tokens.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: the block-structure checks now use these helpers. This covers address parsing, directive segmentation, block collection, snippet nesting, `openCurlyBrace`/`closeCurlyBrace`, `NextArg`, `NextBlock`, and `ArgErr`.
+- `caddyconfig/caddyfile/parse_test.go`: added cases for `respond "{"`, `respond "}"`, and a quoted brace next to a real nested block.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes, and `go vet` is clean on the lexer package.
+- `go run ./cmd/caddy adapt` on the issue's Caddyfile produces the expected JSON.
+- `caddytest/integration` has three failures, all `unix socket` tests. They fail with `bind: invalid argument` because the macOS temp socket path is too long. They are environmental and unrelated to this change, but I did not run them on a clean checkout to prove it.

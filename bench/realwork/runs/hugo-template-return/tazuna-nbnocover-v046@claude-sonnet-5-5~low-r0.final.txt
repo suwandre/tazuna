@@ -1,0 +1,16 @@
+`return` is now a real function that ends template execution early, in any template, anywhere in the template. One syntax change comes with it: `return` no longer takes a bare command, so you need parentheses.
+
+The tests I ran pass, apart from the failures noted below. I did not run `./check.sh` or the full suite.
+
+- **How it works:** `return` (`partials.Namespace.Return`) returns a sentinel `*texttemplate.ReturnError` that carries an optional value. The forked template package (`hugo_template.go`, `exec.go`) catches it where a function call returns an error and ends execution there. It works inside `range` and `if`.
+- **In a partial:** `{{ return x }}` makes `x` the partial's result. A bare `{{ return }}` returns the output rendered so far.
+- **In a non-partial template:** execution stops quietly and the output so far is kept (`templatestore.go`).
+- **What I removed:** the template rewriting for `return`. That is the wrapper, `collectReturnNode`, `ParseInfo.HasReturn` and `contextWrapper`. `doInclude` now runs every partial into a buffer.
+- **Breaking change:** the old `{{ return add . 42 }}` form no longer works, because `return` is now an ordinary function. It has to be `{{ return (add . 42) }}`. I updated one existing test for that (`hugolib/template_test.go`). Other users' templates may need the same edit. I searched for such usages, but the command errored, so that search is unverified.
+- **Changed test expectation:** `TestPartialReturnPanicIssue13600` now expects `error calling delimit`. It used to expect `wrong number of args for string`, which was a side effect of the old rewriting.
+- **New test:** `TestReturnEarly` covers early return from a regular template, from a partial with a value, and from a partial with a bare `return`.
+
+**Test results:**
+- **Passing:** `tpl/templates`, `tpl/partials`, and `TestPartialWithReturn` in `hugolib`.
+- **Failing before my change:** `TestVimeoShortcode` in `tpl/tplimpl`. I confirmed it fails on a clean stash. The other `tpl/tplimpl` failures from the first run (`TestLayoutsNewSetup`, `TestSchemaTemplate` and others) did not appear in the second run, and I didn't check them against a clean checkout.
+- **Unchecked:** the `TestGitInfoFromGitModule*` and `TestModulePrivateRepo` failures in `hugolib`. They look unrelated, since they involve git and modules, but I didn't check them against a clean checkout.

@@ -1,0 +1,24 @@
+I've written the QC figures for all seven samples in the analysis to `answers.json`, in the README's format. One sample, **S03**, fails the run's acceptance threshold: only 70.44% of its reads pass, below the 85% cutoff. Across the run, 87.88% of reads pass.
+
+Following the run notes:
+- **S03 and S04 barcodes swapped:** I used the corrected barcodes, so S03's figures come from the `TTAGGCAT` file and S04's from `TGACCAGT`.
+- **S08 left out:** it was withdrawn, so it has no key and isn't in any total, condition or list.
+- **S05's two lanes combined:** its reads from lanes 1 and 2 count together.
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Adapter trimming:** 3,899 reads were shortened by the adapter step.
+- **Discarded reads:** 1,862 were too short, 298 had too many N bases and 634 had low quality.
+- **Most frequent 6-mer:** `GTCCAT` in the control samples and `CTTGAC` in the treated samples.
+
+S05 is the closest to the 2,000-passing-reads minimum, at 2,358. S07 passes despite the adapter-dimer peak in the run notes, at 86.80%.
+
+The script that computes these is at `/tmp/qc42/qc.py`, outside the repo, if anyone wants to re-run it.

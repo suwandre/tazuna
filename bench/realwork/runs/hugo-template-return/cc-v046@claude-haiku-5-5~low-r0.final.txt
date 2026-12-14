@@ -1,0 +1,29 @@
+`return` now works anywhere in a template, not just as the last command of a partial, and it can carry an optional value. The partial-specific parse-tree rewrite is gone, and I didn't touch the forked `text/template` package.
+
+**How it works**
+- `return` is a real template func that returns a `*tplimpl.ReturnError{Value}`. Its error aborts execution.
+- In a partial, `doInclude` catches that error and uses `Value` as the result. If there's no `return`, the rendered output is the result, as before.
+- In any other template, `TemplateStore.ExecuteWithContextAndKey` swallows the error, so output stops at the `return` and the value is ignored.
+- Removed: `contextWrapper`, `HasReturn`, and the `collectReturnNode` / return-wrapper code in `templatetransform.go`.
+
+**Compatibility choice**
+- I kept the old shorthand `return fn arg...` working by rewriting it to `return (fn arg...)`. Without this, `{{ return add . 42 }}` broke, so `TestPartialWithReturn` caught it.
+
+**Changed tests**
+- `TestPartialReturnPanicIssue13600` now expects the real `delimit` error. The old expected message came from the rewrite removing a pipe stage, so it no longer applies. The test still guards against the panic.
+- New integration tests cover early return in a partial, a bare `return` yielding nil, a nested partial whose return stays local, and `return` ending a regular template.
+
+**Test results**
+- Passing: `tpl/partials`, `tpl/templates`, `tpl/collections`, `tpl/tplimpl` (apart from one failure below), and `hugolib` including `TestPartialWithReturn`.
+- Failing, and also failing on the base commit with my changes stashed:
+  - `TestVimeoShortcode` (remote data fetch)
+  - `TestGitInfoFromGitModule*` and `TestModulePrivateRepo` (git/network)
+  - `TestGetRemoteHead` and `TestGetRemoteResponseHeaders` (network)
+- `gofmt` and `go vet` are clean on the changed packages. I didn't run `./check.sh`.
+
+**Docs**
+- `return.md` now describes early return, the optional value, and the regular-template behaviour. I removed the old "only one return, at the end" restriction.
+
+**Open points**
+- A `return` inside an inline partial-decorator body (`with partial … inner`) ends only that body. That was already the case before this change.
+- `doDefer` and partial-decorator pop calls are skipped if a `return` happens between push and pop, though I haven't tested this case.

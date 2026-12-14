@@ -1,0 +1,19 @@
+Quoted `"{"` and `"}"` now parse as ordinary arguments, so the issue's config adapts to a `static_response` with body `{`. Nothing is committed.
+
+**Root cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared only the token text against `"{"` and `"}"`. A quoted `"}"` closed a block early, and a quoted `"{"` was rejected as a block opener in the argument path.
+
+**Changes** (all in `caddyconfig/caddyfile/`):
+- `lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which match only unquoted tokens.
+- `parse.go` and `dispenser.go`: every block-delimiter check now uses those helpers. I also added `!token.Quoted()` to the "site addresses cannot end with a curly brace" check, so a quoted address ending in `{` is accepted as a literal.
+- `parse_test.go`: new table-driven `TestQuotedBracesAreLiteralArguments`. It covers `"{"`, `"}"`, both together, backticks, a quoted brace followed by a real block, and a negative case where the real closing brace is missing.
+
+**Verification:**
+- Before the fix, the issue's config failed with "wrong argument count". After it, the adapter returns the expected JSON.
+- `go build ./...` passes.
+- `go test -race -short ./...` passes except three Unix-socket tests in `caddytest/integration`. They fail with `bind: invalid argument` because the macOS temp path is too long for a socket path. I didn't run them on the untouched baseline to confirm the same failure.
+- `golangci-lint run` on `caddyconfig/caddyfile/...` reports 0 issues.
+
+**Not changed:**
+- A quoted `"{block}"` or `"{blocks.name}"` is still substituted during import. That's a related quoting question, but it's a separate behaviour, so I left it alone.
+
+If you open a PR, `AGENTS.md` requires disclosing the AI assistance and that you can explain every line.

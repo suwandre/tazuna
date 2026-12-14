@@ -1,0 +1,19 @@
+`return` now works in any template and can appear anywhere in it, not just as the last command. It's built the way you suggested: `return` sends back a sentinel error that the template engine catches. Your proposed sketch returned the error as the value; the actual func returns `(any, error)` so execution actually stops. `go test` passes for `tpl/partials`, `tpl/templates` and the forked template packages. The only failures in `hugolib` and `tpl/tplimpl` (the git module tests and `TestVimeoShortcode`) fail the same way on the base commit; they look network-related.
+
+**The change to the forked Go template package is small:** only `hugo_template.go` changed, and none of the generated files. It adds a `ReturnError{Value, HasValue}` type, and `executeWithState` hands it back unwrapped instead of as a regular execution error. It shouldn't make the fork harder to maintain.
+
+**How it behaves:**
+- **Regular templates:** `{{ return }}` stops rendering, and whatever was written before it is kept. `TemplateStore.ExecuteWithContext` treats it as success.
+- **Partials:** `{{ return $v }}` makes `$v` the partial's result. A bare `{{ return }}` returns the output rendered so far. `partialCached` works the same way.
+- **Existing behaviour I kept:** `{{ return add . 42 }}` used to work, so a tiny parse step rewrites it to `{{ return (add . 42) }}`.
+
+**Removed:** the old wrapper that rewrote partials around a single `return`, `collectReturnNode`, `contextWrapper` and `ParseInfo.HasReturn`. The `return` alias now maps to `partials.Return`.
+
+**Things to be aware of:**
+- Every partial now renders into a buffer, even ones that return a value. Before, partials with `return` sent their output to `io.Discard`.
+- A `return` inside a `{{ template "x" }}` or `{{ block }}` stops the whole template, not just that sub-template. Containing it would mean patching `walkTemplate` in the generated `exec.go`, which is the kind of intrusion into the fork you wanted to avoid.
+- I updated the error expectation in `TestPartialReturnPanicIssue13600`. `{{ return (delimit . ", ") | string }}` now fails at `delimit` instead of at `string`. It's still an error rather than a panic, which is what that test checks.
+
+**Tests:** I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers returning early from inside `if` and `range`, a bare return in a partial, `return nil`, the `return add . 42` form, `partialCached`, and early return in the home and page templates.
+
+`./check.sh` didn't finish: it couldn't install staticcheck because module downloads are turned off here (`GOPROXY=off`). Its gofmt step passed.

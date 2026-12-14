@@ -1,0 +1,315 @@
+diff --git a/hugolib/content_map_page_assembler.go b/hugolib/content_map_page_assembler.go
+index 8fb0fbd..0576bb0 100644
+--- a/hugolib/content_map_page_assembler.go
++++ b/hugolib/content_map_page_assembler.go
+@@ -460,6 +460,33 @@ func (a *allPagesAssembler) doCreatePages(prefix string, depth int) error {
+ 		return
+ 	}
+ 
++	// createMissingSectionParents creates any missing ancestors of the page at s.
++	// Sections are created lazily when their first descendant page is seen, and
++	// a section may have other sections as ancestors, e.g. when its branch
++	// bundle's languages have different slugs (defined on the section pages).
++	createMissingSectionParents := func(s string, n contentNode, cascades *page.PageMatcherParamsConfigs) error {
++		vecs := n.(contentNodeForSites).siteVectors()
++		for i := strings.LastIndex(s, "/"); i > 0; i = strings.LastIndex(s[:i], "/") {
++			sectionKey := s[:i]
++			_, exists := treePages.GetRaw(sectionKey)
++			debugLog("CMSP", sectionKey, exists)
++			if exists {
++				continue
++			}
++			sectionPath := a.h.Conf.PathParser().Parse(files.ComponentFolderContent, sectionKey+"/_index.md")
++			if _, _, err := transformPages(sectionPath.Base(), &pageMetaSource{
++				pathInfo:        sectionPath,
++				sitesMatrixBase: vecs,
++				pageConfigSource: &pagemeta.PageConfigEarly{
++					Kind: kinds.KindSection,
++				},
++			}, cascades); err != nil {
++				return err
++			}
++		}
++		return nil
++	}
++
+ 	transformPagesAndCreateMissingHome := func(s string, n contentNode, isResource bool, cascades *page.PageMatcherParamsConfigs) (n2 contentNode, ns doctree.NodeTransformState, err error) {
+ 		if n == nil {
+ 			panic("nil node " + s)
+@@ -514,6 +541,13 @@ func (a *allPagesAssembler) doCreatePages(prefix string, depth int) error {
+ 				// itself already occupies the section root; creating a synthetic
+ 				// section on top of it would overwrite the real content.
+ 				if _, exists := treePages.GetRaw(rootSectionPath.Base()); exists {
++					// A real section will be created above it in the tree, so
++					// this may be the first time we see it: create any missing
++					// ancestor sections now.
++					debugLog("ROOT-EXISTS", s)
++					if err := createMissingSectionParents(s, n2, cascades); err != nil {
++						return true, err
++					}
+ 					return true, nil
+ 				}
+ 
+diff --git a/hugolib/page.go b/hugolib/page.go
+index 467f6c7..246b8c4 100644
+--- a/hugolib/page.go
++++ b/hugolib/page.go
+@@ -368,7 +368,16 @@ func (ps *pageState) RegularPages() page.Pages {
+ func (ps *pageState) Pages() page.Pages {
+ 	switch ps.Kind() {
+ 	case kinds.KindPage:
+-	case kinds.KindSection, kinds.KindHome:
++	case kinds.KindSection:
++		pages := ps.s.pageMap.getPagesInSection(
++			pageMapQueryPagesInSection{
++				Path:    ps.Path(),
++				KeyPart: "page-section-pages",
++				Include: pagePredicates.ShouldListLocal.And(pagePredicates.KindPage).BoolFunc(),
++			},
++		)
++		return append(pages, pageTree{p: ps}.childSections()...)
++	case kinds.KindHome:
+ 		return ps.s.pageMap.getPagesInSection(
+ 			pageMapQueryPagesInSection{
+ 				Path:    ps.Path(),
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..43821da 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -122,11 +123,17 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	sectionBase := pageInfoCurrentSection.Base()
++	if cs, ok := p.CurrentSection().(*pageState); ok && cs.IsSection() {
++		sectionBase = cs.sectionBaseWithSlug()
++	}
++
+ 	desc := page.TargetPathDescriptor{
+ 		PathSpec:    d.PathSpec,
+ 		Kind:        p.Kind(),
+ 		Path:        pageInfoPage,
+ 		Section:     pageInfoCurrentSection,
++		SectionBase: sectionBase,
+ 		UglyURLs:    s.h.Conf.IsUglyURLs(p.Section()),
+ 		ForcePrefix: s.h.Conf.IsMultihost() || alwaysInSubDir,
+ 		URL:         pm.pageConfig.URL,
+@@ -207,3 +214,13 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sectionBaseWithSlug returns the tree base of the section, with any slug
++// from the front matter applied to its last element.
++func (ps *pageState) sectionBaseWithSlug() string {
++	base := ps.m.pathInfo.Base()
++	if slug := ps.m.Slug(); slug != "" {
++		return path.Join(paths.Dir(base), slug)
++	}
++	return base
++}
+diff --git a/hugolib/page__tree.go b/hugolib/page__tree.go
+index 0b1b751..42b0f6a 100644
+--- a/hugolib/page__tree.go
++++ b/hugolib/page__tree.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/common/types"
+ 	"github.com/gohugoio/hugo/hugolib/doctree"
++	"github.com/gohugoio/hugo/hugolib/sitesmatrix"
+ 	"github.com/gohugoio/hugo/resources/kinds"
+ 	"github.com/gohugoio/hugo/resources/page"
+ )
+@@ -76,12 +77,85 @@ func (pt pageTree) CurrentSection() page.Page {
+ 	})
+ 
+ 	if n != nil {
++		// The section itself is not a valid parent of its own descendants, so
++		// if the tree key is the section's own path it may have been shifted
++		// in from another language with a different slug. Find the parent of
++		// the section's source path instead.
++		if n.(page.Page) != pt.p {
++			return n.(page.Page)
++		}
++		if pp := pt.parentSection(); pp != nil {
++			return pp
++		}
+ 		return n.(page.Page)
+ 	}
+ 
+ 	panic(fmt.Sprintf("CurrentSection not found for %q for %s", pt.p.Path(), pt.p.s.resolveDimensionNames()))
+ }
+ 
++// childSections returns the sections directly below this section in the
++// page tree, respecting any section slug.
++func (pt pageTree) childSections() page.Pages {
++	if !pt.p.IsSection() {
++		return nil
++	}
++
++	var pages page.Pages
++
++	w := &doctree.NodeShiftTreeWalker[contentNode]{
++		Tree:    pt.p.s.pageMap.treePages,
++		Prefix:  paths.AddTrailingSlash(pt.p.Path()),
++		NoShift: true,
++	}
++
++	w.Handle = func(key string, n contentNode) (radix.WalkFlag, error) {
++		p := lookupContentNodeForSite(n, pt.p.s.siteVector)
++		if p == nil || !p.IsSection() || p == pt.p || p.CurrentSection() != page.Page(pt.p) {
++			return radix.WalkContinue, nil
++		}
++		pages = append(pages, p)
++		return radix.WalkContinue, nil
++	}
++
++	if err := w.Walk(context.Background()); err != nil {
++		panic(err)
++	}
++
++	page.SortByDefault(pages)
++
++	return pages
++}
++
++// lookupContentNodeForSite returns the page for vec in n, if any.
++func lookupContentNodeForSite(n contentNode, vec sitesmatrix.Vector) *pageState {
++	m, ok := n.(contentNodeLookupContentNode)
++	if !ok {
++		return nil
++	}
++	p, _ := m.lookupContentNode(vec).(*pageState)
++	return p
++}
++
++// parentSection returns the closest ancestor section of this page, if any.
++func (pt pageTree) parentSection() page.Page {
++	dir := paths.Dir(pt.p.m.pathInfo.Dir())
++	for {
++		_, n := pt.p.s.pageMap.treePages.LongestPrefix(dir, false, func(n contentNode) bool {
++			return cnh.isBranchNode(n)
++		})
++		if n == nil {
++			return nil
++		}
++		if pp := n.(page.Page); pp != pt.p {
++			return pp
++		}
++		if dir == "" || dir == "/" {
++			return nil
++		}
++		dir = paths.Dir(dir)
++	}
++}
++
+ func (pt pageTree) FirstSection() page.Page {
+ 	s := pt.p.m.pathInfo.Dir()
+ 	if s == "/" {
+diff --git a/hugolib/site_sections_test.go b/hugolib/site_sections_test.go
+index 779c380..e1b106e 100644
+--- a/hugolib/site_sections_test.go
++++ b/hugolib/site_sections_test.go
+@@ -93,6 +93,8 @@ C
+ ---
+ title: "My Bundle"
+ ---
++-- layouts/page.html --
++Page: {{ .RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|Slug: {{ .Slug }}|{{ .Content }}
+ -- layouts/list.html --
+ Kind: {{ .Kind }}|RelPermalink: {{ .RelPermalink }}|SectionsPath: {{ .SectionsPath }}|SectionsEntries: {{ .SectionsEntries }}|Len: {{ len .SectionsEntries }}|
+ -- layouts/single.html --
+@@ -115,6 +117,8 @@ baseURL = "https://example.com/"
+ -- content/docs/logs/_index.md --
+ -- content/docs/logs/sdk.md --
+ -- content/docs/logs/sdk_exporters/stdout.md --
++-- layouts/page.html --
++Page: {{ .RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|Slug: {{ .Slug }}|{{ .Content }}
+ -- layouts/list.html --
+ {{ .RelPermalink }}|{{ with .Parent}}{{ .RelPermalink }}{{ end }}|
+ -- layouts/single.html --
+@@ -182,3 +186,52 @@ title: content/s1.md
+ 	b.AssertFileContent("public/s1.html", "content/s1.md")
+ 	b.AssertFileContent("public/s1/p1.html", "content/s1/p1.md")
+ }
++
++func TestSectionSlug(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disableKinds = ['rss','sitemap','taxonomy','term']
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++Frob EN
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++Frob ES
++-- layouts/page.html --
++Page: {{ .RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|Slug: {{ .Slug }}|{{ .Content }}
++-- layouts/list.html --
++RelPermalink: {{ .RelPermalink }}|Section: {{ .CurrentSection.RelPermalink }}|Slug: {{ .Slug }}|
++Pages:[{{ range .Pages }}{{ .RelPermalink }}|{{ end }}]
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "RelPermalink: /help/|Section: /help/|Slug: |", "Pages:[/help/how-to-frob/|]")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "Page: /help/how-to-frob/|Section: /help/|Slug: |", "Frob EN")
++	b.AssertFileContent("public/es/ayuda/index.html", "RelPermalink: /es/ayuda/|Section: /es/ayuda/|Slug: ayuda|", "Pages:[/es/ayuda/como-frobear/|]")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html",
++		"Page: /es/ayuda/como-frobear/|Section: /es/ayuda/|Slug: como-frobear|")
++	b.AssertFileExists("public/es/help/index.html", false)
++	b.AssertFileExists("public/es/help/how-to-frob/index.html", false)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..f41e599 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,10 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// The base (tree key) of the current section, with any section slug applied.
++	// Defaults to Section.Base().
++	SectionBase string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -165,6 +169,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.SectionBase != "" {
++			pb.Add(d.SectionBase)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}

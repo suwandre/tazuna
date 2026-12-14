@@ -1,0 +1,20 @@
+`server.mjs` is written and covers everything in SPEC.md. I checked it with a throwaway script that exercised the main paths, but I didn't write a test suite.
+
+What the script confirmed:
+- **Creation and validation:** a duplicate alias gives 409, and the reserved alias `API` gives 400. An `ftp://` URL and a June 31 expiry both give 400. A `+02:00` expiry is stored as UTC. Wrong content type gives 415, a 9000-byte body gives 413, and the form page escapes quotes and apostrophes in the refilled fields.
+- **Redirects:** `/Docs` answers 302 with the non-ASCII path percent-encoded, and 20 concurrent clicks were all counted.
+- **Restart:** a new server on the same folder kept the link and its 21 clicks.
+- **Rate limit:** the 11th creation within the minute got 429 with `Retry-After: 60`. A creation after an hour of fake time was accepted again.
+- **405:** `PUT /api/links` returned an `Allow` header.
+
+I didn't run the delete flow (401/403/204), the 410 for expired links, or the stats and 404 pages.
+
+How it works:
+- **Storage:** one append-only file, `journal.jsonl`, in `dataDir`, with one JSON line for each create, click or delete. Each response waits until its line is fsynced.
+- **Delete tokens:** only a hash of each token is stored.
+- **Codes:** deleted links stay in the log, so their codes are never reissued. Generated codes also avoid reserved words, since `Shorten` is 7 letters.
+- **Crash recovery:** a half-written last line from a crash is dropped when the server starts.
+- **Rate limit:** counted per socket IP address. `X-Forwarded-For` is not trusted, so behind a reverse proxy every client would share one limit.
+- **HEAD:** `HEAD` requests get 405, because the spec lists only GET for the page and redirect routes and says only 302s count as clicks.
+
+Nothing is committed.

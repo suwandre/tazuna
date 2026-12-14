@@ -1,0 +1,16 @@
+I've written `answers.json` using a script (`qc.py`) that follows the protocol exactly. Two corrections from `run_notes.md` are applied: the S03/S04 barcodes are swapped (so the `TTAGGCAT` files belong to S03), and S08 is excluded from every answer. S05's reads combine lanes 1 and 2.
+
+**Results summary**
+- **Total reads:** 23,050, with 20,256 passing (87.88%).
+- **Discards:** 1,862 `too_short`, 298 `too_many_n`, 634 `low_quality`. These add up exactly to reads_in minus reads_passing.
+- **Adapter trimming:** 3,899 reads were shortened.
+- **Failing sample:** S03 only — its 70.44% pass rate is below the 85% threshold (the unrounded value was used for the comparison).
+- **Top 6-mers:** control `GTCCAT`, treated `CTTGAC`.
+
+Two notes on the data and method:
+- All files are clean four-line records with 76-base reads, so no parsing quirks came up.
+- About 3,900 reads were adapter-trimmed, which is consistent with the adapter-dimer peak the notes mention for S07. Trimming leaves many of those reads short enough to be discarded rather than passing.
+
+Files are in the working directory:
+- `qc.py` — QC script
+- `answers.json` — results in the README's format

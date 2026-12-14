@@ -1,0 +1,25 @@
+I wrote the 2025 summary to `answers.json` in the format the memo gives. It parses and has all 12 keys. I did not commit it.
+
+The memo's data traps were handled as follows:
+- **ST03 (Fahrenheit):** rows before 2025-04-15T09:00Z were converted from °F to °C. Without this the station's annual mean would be far off.
+- **ST04 (re-sent hours):** for each timestamp only the first row in the file counts. The other rows are dropped. Total dropped across all files: 235.
+- **ST02, ST04, ST06 (jsonl):** precipitation is divided by 10 because it is in tenths of a millimetre.
+- **ST05 (late uploads):** rows are keyed by timestamp, so their position in the file does not matter.
+- **ST04 (+05:30 offset):** local times fall on half-hours, so the local 2025 window is applied to the exact local timestamps.
+
+Results:
+
+| Station | Complete days | Annual mean °C | Diurnal range °C | Frost days | Warmest month | Heatwaves | Precip mm | Missing hours |
+|---|---|---|---|---|---|---|---|---|
+| ST01 | 358 | 10.29 | 7.54 | 95 | 2025-07 | 0 | 484.7 | 208 |
+| ST02 | 359 | 14.10 | 11.71 | 69 | 2025-07 | 4 | 145.7 | 164 |
+| ST03 | 355 | 4.42 | 9.33 | 183 | 2025-07 | 1 | 275.5 | 215 |
+| ST04 | 358 | 22.44 | 6.77 | 0 | 2025-08 | 8 | 540.2 | 204 |
+| ST05 | 360 | -0.02 | 7.44 | 246 | 2025-08 | 0 | 508.4 | 189 |
+| ST06 | 359 | 17.16 | 10.11 | 3 | 2025-01 | 3 | 308.7 | 154 |
+
+- Longest heatwave: ST04, starting 2025-08-14, 15 days.
+- Coldest night: ST03, 2025-01-20, min −21.83 °C.
+- Wettest day: ST04, 2025-10-06, 83.5 mm.
+
+The computation script lives in a temp directory outside the repo. The script reported no ties in the warmest-month or wettest-day rankings, so none of the answers depended on a tie-break.

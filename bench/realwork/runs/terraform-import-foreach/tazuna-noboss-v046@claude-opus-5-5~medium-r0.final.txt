@@ -1,0 +1,16 @@
+I fixed the bug: every `import` block that targets a `for_each` resource is now honored, not just the first one declared. Tests for the fix pass. I didn't run the `terraform` CLI on your example config itself.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the resource address without the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` both landed under `terraform_data.t`, and every block after the first was skipped silently. That code was meant to let a parent module's import block override a child module's block for the same resource, which is why it skipped duplicates. But it also skipped duplicates within the same module. That explains what you saw: the block declared first survives, single-instance resources are fine, and it happens with no modules involved. Instances of a `count` resource are stored the same way, so `count` should have been affected too.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of import blocks per resource. All blocks from the same module are kept. Blocks in a child module are still skipped when a parent module already imports the same resource.
+- Its only caller, `findImportTargets` in `internal/terraform/context_plan.go`, now goes through each list.
+
+**Tests:**
+- `TestContext2Plan_importForEachSeparateBlocks` in `internal/terraform/context_plan_import_test.go`: two separate import blocks, deliberately in reverse key order, targeting instances of one `for_each` resource. It checks that both instances are imported with the right IDs. It fails without the fix (`test_object.a["first"]` isn't imported) and passes with it.
+- `TestFindImportStatements` in the new `internal/refactoring/import_statement_test.go`, using new test files in `testdata/import-statements`. It checks that blocks from the same module are all kept, a parent block overrides a child block for the same resource, and other child blocks are kept.
+
+**Test runs:**
+- `go test ./internal/refactoring ./internal/terraform ./internal/backend/local` and the `internal/command/...` subpackages pass.
+- `./internal/command` has one failing test, `TestInit_providerLockFileReadonly` (a provider checksum mismatch). The same failure happens without my change.
+- `./internal/command/e2etest` was stopped after hitting its 11-minute test timeout. Those tests build the binary and may need network access, so I don't think the timeout is related to this change.

@@ -1,0 +1,10 @@
+Quoted `{` and `}` no longer affect block parsing, so the issue's example now parses.
+
+**Root cause:** The lexer already keeps a quoted `"{"` as a single token, but the parser and dispenser compared token text to `{`/`}` without checking whether the token was quoted. So `respond "{"` opened a nested block that never closed.
+
+**Changes:**
+- `caddyconfig/caddyfile/parse.go`: brace checks now skip quoted tokens in address parsing, directive scanning, `directives()`, `openCurlyBrace`/`closeCurlyBrace`, `blockTokens`, and the snippet/import nesting counter.
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg` and `NextBlock` ignore quoted braces.
+- `caddyconfig/caddyfile/parse_test.go`: new `TestParseQuotedBraces` covering `"{"`, `"}"`, `"{" "}"`, backtick-quoted `{`, a quoted `{` inside a real block, and an unclosed quoted `{` that should still error.
+
+**Verification:** `go test ./caddyconfig/...` passes, including `caddyfile` and `httpcaddyfile`. I did not run the full suite, `-race`, or golangci-lint.

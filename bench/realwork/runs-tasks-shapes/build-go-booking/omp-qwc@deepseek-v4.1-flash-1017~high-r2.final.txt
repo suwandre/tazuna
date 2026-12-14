@@ -1,0 +1,25 @@
+Implemented the service per SPEC.md.
+
+**Files**
+- `booking/model.go` — `Room`, `Booking` (JSON shape/order as specced).
+- `booking/handler.go` — routing, validation, booking/availability logic, JSON errors.
+- `booking/store.go` — state loading, ID normalization, atomic temp-file+rename persistence.
+- `cmd/rooms/main.go` — serves `:8080` from `./data`.
+- `booking/handler_test.go` — rules, edge cases, persistence restarts, concurrency.
+
+**Key behavior**
+- All mutations (`create room`, `create booking`, `delete booking`) hold one mutex across validation + overlap check + save, so concurrent requests cannot double-book. Writes are fsynced to a temp file then renamed; failed saves leave in-memory and on-disk state unchanged.
+- Stored times canonicalized to UTC `Z`; quarter-hour and max-8h checks run after UTC conversion.
+- Half-open intervals everywhere; date filtering treats midnight correctly; availability clips bookings to 08:00–18:00 UTC and emits merged free spans (`[]` when fully booked).
+- Error ordering matches the spec: room existence (404) → body validity (400) → capacity (422) → overlap (409).
+- IDs are separate per resource, only consumed on successful saves, persisted across restarts, never reused.
+- 204 responses have an empty body; all JSON responses set `Content-Type: application/json`.
+
+Ambiguities resolved: deleting a missing booking → 404; fractional-second timestamps → 400 (not exactly on a quarter hour).
+
+**Verification** (after final edits)
+- `gofmt -l .` — clean
+- `go vet ./...` — clean
+- `go test -race ./... -count=1` — pass
+- `go test ./... -count=3 -shuffle=on` — pass
+- `go build ./...` — pass

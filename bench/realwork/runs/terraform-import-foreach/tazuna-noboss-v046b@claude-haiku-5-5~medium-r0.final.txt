@@ -1,0 +1,14 @@
+Multiple `import` blocks for the same `for_each` resource are now all honored. The fix is in place, with a regression test. `internal/refactoring` and `internal/terraform` pass.
+
+**Root cause:** `refactoring.FindImportStatements` returned `addrs.Map[addrs.ConfigResource, ImportStatement]`, which holds one entry per resource. A second block targeting another instance (`t["b"]`) hit the "already exists" check and was silently skipped. That's why the first-declared block survived and the rest were planned as creates.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now `[]ImportStatement`. Blocks in the same module are all kept. A parent module's blocks still override a child's for the same resource, as before.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates over every statement in each list.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksSameForEachResource`, with two static import blocks on `test_object.a["first"]` and `["second"]`. It fails before the fix (`second` planned as Create) and passes after.
+
+**Verification:**
+- `go test ./internal/refactoring/ ./internal/terraform/` passes.
+- `go test ./internal/command/` has one failing test, `TestInit_providerLockFileReadonly`. It also fails with my changes stashed, so it's unrelated (provider checksum mismatch in this environment).
+
+**Not changed:** `node_resource_plan.go` still passes `n.importTargets[0].Config` as `importConfig`. That field only feeds config generation (`-generate-config-out`), which the code already marks as unsupported for for_each. It could pick the wrong block if generation is ever enabled for for_each, so it's worth a follow-up.

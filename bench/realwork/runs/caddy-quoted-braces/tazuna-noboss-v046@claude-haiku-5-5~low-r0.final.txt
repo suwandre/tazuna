@@ -1,0 +1,15 @@
+Quoted braces no longer affect Caddyfile block parsing. The issue's example, `:8080 { respond "{" }`, now parses.
+
+**Cause:** The lexer already emits a quoted `"{"` as a single token, but the parser and dispenser compared token text to `"{"`/`"}"` without checking whether the token was quoted. So the quoted brace was treated as a block opener and the block never closed.
+
+**Fix:**
+- `caddyconfig/caddyfile/dispenser.go`: added `Dispenser.isUnquoted(text)`, which matches only unquoted tokens. `NextArg`, `NextBlock`, and `ArgErr` use it.
+- `caddyconfig/caddyfile/parse.go`: the same check in `addresses`, `directives`, `doImport` (anonymous-block check and snippet nesting count), `directive`, `openCurlyBrace`, and `closeCurlyBrace`.
+
+Backtick-quoted and heredoc braces are covered by the same check, since they are also marked quoted.
+
+**Tests:** Added `TestParseQuotedBraces` to `parse_test.go`. It covers `"{"`, `"}"`, `"{" "}"`, `` `{` ``, and a quoted `"{"` argument followed by a real sub-block. It also checks that an unclosed block with a quoted `"{"` still errors, and that a quoted `"}"` does not close the site block.
+
+`go test -race -short` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`, and `go vet` and `gofmt` are clean. I did not run `golangci-lint` or the full `./...` suite.
+
+I also found that a stray top-level `}` after a complete block is accepted on the original code too. That is unrelated to this issue, so I left it alone.

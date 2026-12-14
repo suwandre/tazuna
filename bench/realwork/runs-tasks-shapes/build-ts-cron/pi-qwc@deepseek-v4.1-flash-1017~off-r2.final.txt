@@ -1,0 +1,13 @@
+Implementation complete and verified against every example in the spec.
+
+**Files**
+- `src/cron.ts` — public API: `CronError` (re-exported), `Schedule`, `parse`, `nextRuns`, `matches`. Also handles macros and the unreachable-expression check.
+- `src/errors.ts` — `CronError extends Error` with `name = "CronError"`.
+- `src/fields.ts` — per-field grammar: values, names, ranges, steps, `L` shorthand, day-of-week 7→0 normalisation, and the `startsWithStar` flag used for the day rule.
+
+**Behaviour notes**
+- Parsing is strict: non-decimal numbers (`1.5`), partial names (`JANUARY`), out-of-field names, empty list items, reversed/endless ranges, and missing/zero/fractional/repeated steps all throw `CronError`. Fields are split on runs of spaces/tabs after trimming; macros are case-insensitive.
+- Day rule: DOM and DOW are combined with OR only when neither field is written as starting with `*`; otherwise AND. This flag is stored on `Schedule` as `dayOfMonthUnrestricted` / `dayOfWeekUnrestricted`.
+- Reachability: when the DOM applies (DOW starts with `*`), some listed DOM must exist in some listed month (using longest month lengths, so Feb 29 is allowed); otherwise the expression is always reachable.
+- `nextRuns` starts from the first candidate whole minute strictly after `from` and advances field-by-field (minute → hour → day → month) using Gregorian month lengths, so long gaps cost nothing (200 leap-day runs in ~4 ms). `Date` construction uses `setUTCFullYear` so years 0–99 and pre-1970 dates are correct. `from` is never mutated; `count`/`from` validation raises `RangeError` before parsing.
+- `matches` compares UTC year/month/day/hour/minute only, ignoring seconds and milliseconds, and uses the same day rule as `nextRuns`.

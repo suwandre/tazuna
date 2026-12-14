@@ -1,0 +1,16 @@
+`slug` now works on section, taxonomy and term pages. It works as if you had renamed the directory: the section's own URL, its resources, and the URLs of everything below it all use the slug. The example from your request now gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test passes, along with the `resources/page` tests and the `hugolib` tests for permalinks, slugs, sections, taxonomies, URLs, multihost, paths, cascade and bundles. `go vet` is clean. `./check.sh` didn't finish: it runs gofmt (which passed), then tries to install staticcheck, and that fails offline. So staticcheck and the full `hugolib` suite haven't been run.
+
+**How it works**
+- **`hugolib/page__paths.go`:** a new `sectionDirWithSlugs` walks up from the page's current section and swaps in each section's slug where one is set. If that path differs from the normal one, it's stored in a new `Dir` field on the path descriptor. For section pages it is the whole directory. For regular pages, any plain subdirectories below the section are kept, so `help/2020/sub/` with a slug on `sub` becomes `ayuda/2020/subseccion/`.
+- **`resources/page/page_paths.go`:** when building the output path, `Dir` replaces the directory Hugo would otherwise use. Configured `permalinks` and `url` in front matter still take precedence over slugs.
+- `disablePathToLower` is respected, and slugs are applied per language. I checked mixed-case directories with a one-off test that I didn't keep.
+
+**Test:** `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go` covers the example from your request, page resources, nested sections, a section without a slug inside one with a slug, taxonomy and term slugs, and that the old `es/help/...` paths are no longer created.
+
+**Docs:** `docs/content/en/content-management/front-matter.md` and `urls.md` said `slug` didn't apply to section, taxonomy or term pages. I changed both to describe the new behaviour.
+
+A resource with no language in its filename (e.g. `data.txt`) is shared between languages and published once, under the first language's path. So in the Spanish page it still links to `/help/how-to-frob/data.txt`, not the slugged path. That's how page-level slugs already behave; files named per language (e.g. `data.es.txt`) do get the slugged path, which is what the test uses.
+
+Nothing is committed yet.

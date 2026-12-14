@@ -1,0 +1,19 @@
+I fixed it: quoted `{` and `}` are now treated as plain text, not as the start or end of a block. Your example `respond "{"` now works, and the Caddyfile tests pass.
+
+**What changed** (`caddyconfig/caddyfile/`)
+- `dispenser.go`: I added two small helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`, that only match a brace when it isn't quoted. The dispenser's argument, block-looping and error-message checks use them now. That covers every module's Caddyfile parsing, not just the parser itself.
+- `parse.go`: the parser uses the same helpers wherever it opens or closes a server block, a directive's block or an import block. Two other places also skip quoted braces: the check that ends the site address list, and the brace counting that `import` uses to spot snippets. One existing check already special-cased quoted `{` but still counted it as opening a block; that special case is gone because quoted braces no longer reach it.
+
+Backtick-quoted (`` `{` ``) and heredoc tokens count as quoted too.
+
+**Checks**
+- `caddy adapt` on a config using `respond "{"`, `respond "}"` inside a snippet and `` respond `{` { close } `` produces the expected JSON. `caddy fmt` leaves the file unchanged.
+- **New tests:**
+  - in `parse_test.go`, cases for quoted braces in a block, inside a nested block, followed by a real block, and a quoted `{` with no closing brace (which must still fail);
+  - `TestDispenser_QuotedBraces` in `dispenser_test.go`, which checks argument reading, block looping and nesting depth.
+- `go test ./caddyconfig/... ./caddytest` passes, and `go vet` is clean.
+- `./caddytest/integration` has 12 failing tests (proxy protocol and unix socket tests). The same 12 fail with my change stashed, so they come from this machine, not the change.
+
+One behaviour stays the same: a quoted `"{"` used as a site address is still rejected with "Site addresses cannot end with a curly brace". It isn't a valid address anyway. That message wrongly suggests adding a space when the brace is quoted, so it could be reworded if you want.
+
+Per the repo's contribution rules, mention in the PR that this was made with Claude Opus 5.5.

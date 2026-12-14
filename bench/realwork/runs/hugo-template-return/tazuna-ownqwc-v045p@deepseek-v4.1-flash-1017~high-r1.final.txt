@@ -1,0 +1,20 @@
+Implemented the improved `return` behavior.
+
+**Changes**
+- Added a `ReturnErr` sentinel (optional value) in the forked `text/template` executor.
+- `return` now returns that sentinel; execution detects it and unwinds immediately, so it works:
+  - in any template, not just partials
+  - anywhere in the template, not only as the last command
+  - with multiple/branching return statements
+- Removed the old partial return wrapper/`contextWrapper` template transformations.
+- Plumbed the returned value and a `returned` flag through the template store so partials correctly distinguish a returned `nil` from normal rendered output.
+- Preserved the old unparenthesized syntax (`{{ return add . 42 }}`) via a small AST normalization.
+- Updated docs for `return`, `partial`, and `partialCached`.
+- Added integration tests for early return in regular templates and conditional/early return with and without a value in partials; updated the existing return-pipeline test.
+
+**Verification**
+- `go build ./tpl/...`
+- `go test ./hugolib/ -run 'TestReturnInTemplate|TestPartialReturnEarly|TestPartialWithReturn|TestPartialWithZeroedArgs|TestPartialCached'`
+- `go test ./tpl/partials/... ./tpl/templates/... ./tpl/internal/go_templates/texttemplate/... -run 'Return|Partial|TemplateExecutor'`
+- Broader `go test ./hugolib/ ./tpl/... -run Return` passed.
+- `./check.sh ./tpl/partials/...` could not run staticcheck because it is not installed and `GOPROXY=off`; gofmt and tests passed.

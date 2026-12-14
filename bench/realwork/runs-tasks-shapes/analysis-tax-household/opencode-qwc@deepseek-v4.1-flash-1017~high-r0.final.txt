@@ -1,0 +1,26 @@
+Done — `answers.json` is written with the required figures.
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT before netting | -13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits — child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due (negative = refund)** | **-2,526.80** |
+
+Key treatments applied:
+- Used only 2025 employment statements and bank certificates; Westbrook corrected v2 replaced the original; Ada’s pension contributions capped at 10,000.
+- Dividends counted by pay date, so 2025 ex-date / 2026 pay-date dividends were excluded; only domestic (TWX) withholding was credited.
+- Northgate sales used their named lots; Fernhill used FIFO per account/security with cancelled trades ignored; the 2024 capital loss was applied with the half-of-net-gain cap.
+- Rental income is cash-basis: the January 2026 rent received on 2025-12-29 is included, while the January 2025 rent received in 2024 is excluded; shared costs were apportioned by floor area (96/175).
+- Childcare allowed only for Pia and Ole (Max was 13 and Lina 18 on 31 December 2025); child credit covers Max, Pia, and Ole.
+- Tax paid includes the 2025 instalments only — the 2024 balance, 2024 late-payment interest, and 2023 refund were excluded.

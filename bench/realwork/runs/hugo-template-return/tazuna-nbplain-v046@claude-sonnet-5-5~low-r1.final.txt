@@ -1,0 +1,15 @@
+`return` is now a sentinel error, so it works in any template and doesn't have to be the last command. The tests I ran pass apart from five failures (below): `go test ./tpl/... ./hugolib/... ./commands/...` plus a new test for early return. I did not run `./check.sh`.
+
+- **Sentinel:** `texttemplate.ReturnError{Value}` is new in the template exec fork. `evalCall` panics with it when a function returns it, and `errRecover` hands it back as the execution error. The fork change is about 15 lines. The `try` handler now re-panics it so `try` can't swallow a `return`.
+- **`return` function:** `Namespace.Return(args ...any) (any, error)` is in `tpl/partials`. The second result has to be an error, or the template engine treats it as an ordinary value and prints it.
+- **Partials:** `doInclude` runs the partial into a buffer. If a `ReturnError` comes back, its value is the result. Otherwise the rendered output is the result, as before.
+- **Other templates:** `ExecuteWithContext` swallows the `ReturnError`, so `{{ return }}` ends a regular template early.
+- **Removed:** the return-wrapper template rewriting, `contextWrapper`, `ParseInfo.HasReturn`, and the placeholder `return` func.
+
+- **Old syntax kept:** `{{ return add . 42 }}` still works. A small transform in `tpl/tplimpl/templatetransform.go` rewrites it to `{{ return (add . 42) }}`, and the existing `TestPartialWithReturn` passes.
+- **Behaviour change:** a `return` that is never reached now gives the partial's rendered output instead of nil.
+- **One test edit:** `TestPartialReturnPanicIssue13600` now expects the `error calling delimit` error instead of `wrong number of args for string`. The `delimit` argument is now evaluated before `string`, so it fails first.
+
+Five tests fail: `TestVimeoShortcode`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. The git ones fail on network 403s; Vimeo also fails with my changes stashed. I didn't read the Vimeo error, so its cause is unconfirmed.
+
+The new test, `TestReturnEarlyAndInNonPartial` in `tpl/partials/partials_integration_test.go`, covers return from a conditional, from inside `range`, with no value, and in a regular template.

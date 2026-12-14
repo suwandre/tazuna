@@ -1,0 +1,26 @@
+Done. `answers.json` is written in the memo's format, produced by `analyze.py`.
+
+**Approach:** Parse `stations.csv` offsets, read each file, convert ST03's pre-switch rows from °F (changelog rule), treat `-9999` as missing (including `prcp` in tenths for `.jsonl`), drop later rows sharing a timestamp, shift by offset to local time, keep local 2025, then compute complete days (≥18 valid temps) and everything downstream from those.
+
+**Key results**
+
+| | ST01 | ST02 | ST03 | ST04 | ST05 | ST06 |
+|---|---|---|---|---|---|---|
+| complete days | 358 | 359 | 355 | 358 | 360 | 359 |
+| annual mean °C | 10.29 | 14.10 | 4.42 | 22.44 | -0.02 | 17.16 |
+| diurnal range °C | 7.54 | 11.71 | 9.33 | 6.77 | 7.44 | 10.11 |
+| frost days | 95 | 69 | 183 | 0 | 246 | 3 |
+| warmest month | 07 | 07 | 07 | 08 | 08 | 01 |
+| heatwaves | 0 | 4 | 1 | 8 | 0 | 3 |
+| precip mm | 484.7 | 145.7 | 275.5 | 540.2 | 508.4 | 308.7 |
+| missing hours | 208 | 164 | 215 | 204 | 189 | 154 |
+
+- Longest heatwave: ST04, 2025-08-14, 15 days. Coldest night: ST03, 2025-01-20, -21.83 °C. Wettest day: ST04, 2025-10-06, 83.5 mm. Duplicates dropped: 235.
+
+**Judgment calls worth flagging to the desk**
+- **Missing hours includes hours with no row at all**, not just `-9999`. Several stations have whole calendar days absent (e.g. ST04 on 2025-07-20 and 2025-10-18); those 24 hours each count as missing, which is why `missing_hours` exceeds the `-9999` count.
+- **ST03's Fahrenheit block yields very cold days in early 2025** (e.g. -21.8 °C on 20 Jan from a raw -7.3). That is a faithful conversion of the raw values, but it's worth a sanity check against the station's climate before publishing.
+- Duplicates are dropped *before* year filtering, as the memo describes them as a property of the file ("whole files").
+- Ties for `coldest_night` / `wettest_day` / `longest_heatwave` are broken by the memo's stated rules; where it gives no rule, by station id then date.
+
+**Verification:** I wrote a second, independent implementation and it matched every figure. I also checked the ST03 switch boundary (26.9 °F → -2.83 °C at 08:00Z, -3.0 °C left as-is at 09:00Z), confirmed the dedupe keeps the first row where 60 duplicate pairs differ in value (one has `-9999` second), and validated the output parses as JSON. No test suite exists in this repo, so no tests were added.

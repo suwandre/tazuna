@@ -1,0 +1,29 @@
+I added a `--once` flag. With it, `k6 run`, `k6 cloud run` (with or without `--local-execution`) and `k6 archive` run the script with 1 VU and 1 iteration while keeping the scenario's settings. The new tests pass and the linter reports no issues, but the full `internal/cmd/tests` package still has failures that I confirmed are not caused by this change (details below).
+
+**How it works**
+- **Flag:** it's defined in `internal/cmd/options.go` with the other shared options, so it also shows up on `k6 cloud upload` (which then uploads a 1/1 test). `k6 inspect` doesn't define it and isn't affected.
+- **Where it applies:** in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), right after all config layers are merged and before scenarios are derived from shortcuts. That's why archive and cloud uploads contain the 1/1 scenario rather than the original one.
+- **The transformation** (`internal/cmd/once.go`):
+  - **No scenarios:** it creates a `default` scenario with 1 VU and 1 iteration.
+  - **One scenario:** it keeps the scenario's name, `exec`, `env`, `tags` and `options` (browser options), switches the executor to `shared-iterations` with 1 VU and 1 iteration, and drops everything else (`startTime`, `gracefulStop`, `stages`, etc.).
+  - **More than one scenario:** it fails with `--once can run a single scenario only` and the invalid-config exit code.
+  - **Top-level `vus`, `iterations`, `duration` and `stages`** are cleared. Without that, a leftover `vus` would replace the scenario.
+- **Conflicting flags:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+- **`setup()` and `teardown()`** run normally.
+
+**One choice to check:** only those command-line flags are rejected. If the same settings come from environment variables (`K6_VUS`, `K6_ITERATIONS`) or the config file, `--once` silently overrides them, since the user asked for `--once` explicitly. If you'd rather get an error there too, it's a small change.
+
+**Tests**
+- `internal/cmd/once_test.go`: the flag checks, the transformation for each case, and `k6 archive --once` (checks the archive's `metadata.json`, plus the multiple-scenario error).
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `k6 run --once` tests:
+  - A script with `default` plus setup and teardown.
+  - A `ramping-arrival-rate` scenario, checking that `exec`, env and tags reach the iteration.
+  - The multiple-scenario error.
+  - Each conflicting flag.
+  - Environment variables being overridden.
+  - `k6 cloud run --once`, where the uploaded archive is replayed locally to confirm it runs 1/1.
+- `go test -race` on `internal/cmd`, `internal/cmd/tests` and `lib/executor`: all new tests pass.
+- **Remaining failures:** `TestSSLKEYLOGFILE*` and `TestRunTags` in `internal/cmd/tests` also fail on the unchanged base code, so they're environmental.
+- **One flaky failure:** `TestBrowserPermissions` failed once during a full run. It checks only the first log line, which a gRPC test running in parallel sometimes writes first. Run on its own, it passed 5 times out of 5.
+
+Nothing is committed yet. I can create a branch and commit when you want.

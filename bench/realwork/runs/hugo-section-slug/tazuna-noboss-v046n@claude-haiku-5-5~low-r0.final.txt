@@ -1,0 +1,16 @@
+Section, taxonomy, and term pages now honor `slug`. The section's slug replaces its directory segment in its own URL and in the URL of every page and branch beneath it, per language. Your example produces the paths you listed.
+
+**Change**
+- `hugolib/page__paths.go`: a new helper, `slugBranchDirs`, rewrites the directory segments of a page's path wherever an ancestor branch node (section, taxonomy, or term) has a slug. `createTargetPathDescriptor` applies it to both the page path and the current-section path. Lookups use the page's own site tree, so `_index.es.md` slugs only affect the Spanish site.
+- `hugolib/slug_branch_test.go`: `TestSlugInBranchPaths` is an end-to-end test with `en`/`es`. It covers the issue's section and bundle example, a taxonomy slug, and a term slug nested under that taxonomy.
+
+**Verification**
+- The new test passes. It fails when `page__paths.go` is stashed, so it exercises the change.
+- `go test ./hugolib/... ./resources/page/...`: everything passes except four module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModuleWith*`). They fail the same way without my change because the sandbox gets a 403 from GitHub.
+- gofmt and `go vet` are clean.
+- `./check.sh ./hugolib/...` ran gofmt and then stopped at installing staticcheck, which needs network access. The staticcheck and golangci steps have not run.
+
+**Choices and gaps**
+- I didn't commit anything, since you didn't ask for one.
+- The `DisablePathToLower` case is handled by keeping the original-case segments, but no test covers it yet.
+- Only generated target paths change. Lookups such as `ref`/`relref` still use the content path, and `:sectionslugs` permalink patterns already used section slugs before this change.

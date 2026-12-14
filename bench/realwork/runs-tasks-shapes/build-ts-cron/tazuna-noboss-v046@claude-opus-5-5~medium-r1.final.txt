@@ -1,0 +1,24 @@
+I've implemented the whole spec in `src/cron.ts` (`CronError`, `parse`, `nextRuns`, `matches`), with no dependencies and only erasable TypeScript. The tests in `test/cron.test.ts` all pass (9 of 9) with `node --test test/`.
+
+**How it works**
+- **Parsing:** each field is expanded into a sorted list of values with duplicates removed. All the item forms in the spec work, along with names in either case, the macros, and 7 read as Sunday.
+- **Either/both rule:** a field that starts with `*` counts as unrestricted. When both day fields are restricted, a day matches if either one does; otherwise it must match both. `Schedule` carries two extra flags, `dayOfMonthRestricted` and `dayOfWeekRestricted`, to record this.
+- **Impossible schedules:** when the day-of-week field starts with `*`, at least one listed day must exist in at least one listed month, counting Feb 29 as existing. Otherwise it's a `CronError`. When day of week is restricted the expression can always fire, so no check is needed there.
+- **Finding the next runs:** the search skips straight to the next matching month, then day, then hour, then minute, so long gaps aren't walked minute by minute. 200 runs of `0 0 29 2 *` take about 7 ms, and 1000 runs of `0 0 29 2 */7` (Feb 29 that is a Sunday, once every 28 years) take about 230 ms. Results are whole minutes strictly after `from`, which is not modified.
+- **Errors:** `RangeError` for a bad `count` or an invalid `from`. Every bad expression gets a `CronError` with a specific message.
+
+**Choices the spec doesn't settle**
+- **`7/n` in day of week** means Sunday only, not an error.
+- **Order of checks in `nextRuns`:** the expression is checked before `count` and `from`, so a bad expression with a bad `count` raises a `CronError`.
+- **`matches` with an invalid `Date`** throws a `RangeError`.
+- **Runs past the latest date JavaScript can hold** (year 275760) throw a `RangeError`.
+- **Years 0–99** are taken literally rather than turned into 1900–1999.
+
+**Bug found by the tests:** February counted as 29 days in every year, so `0 0 29 2 *` wrongly fired on March 1 in non-leap years. It's fixed. The tests cover:
+- how fields expand, the macros, and around 37 invalid expressions;
+- the spec's examples for the "strictly after" rule and the either/both rule;
+- leap years, including that 2100 is skipped and 2400 is included;
+- `count` and `from` checks, and that `from` isn't modified;
+- a comparison of `nextRuns` against a minute-by-minute scan for eight expressions.
+
+That scan comparison takes about 7 of the suite's seconds. I also added the test command to the README.

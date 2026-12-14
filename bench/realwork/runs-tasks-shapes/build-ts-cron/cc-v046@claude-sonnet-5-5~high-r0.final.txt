@@ -1,0 +1,16 @@
+I've finished the library and the tests pass, so I'm giving the summary now.
+
+`src/cron.ts` implements everything in SPEC.md: `CronError`, `parse`, `nextRuns` and `matches`. I also added `test/cron.test.ts`. All 10 tests pass with `node --test test/`, and the README example runs. I haven't committed anything.
+
+- **Parsing:** fields, names, ranges, steps, macros, and the day-of-week 7→0 mapping follow the spec. Every invalid form in the spec throws a `CronError` that names the field and the offending item. The "can never fire" check (`0 0 30 2 *`, `0 0 31 4,6,9,11 *`) applies only when day-of-week starts with `*`, as the spec says.
+- **`Schedule`:** besides the five arrays it carries `dayOfMonthAny` and `dayOfWeekAny`. These record whether each day field started with `*`, which the "either/both" rule needs.
+- **Day rule:** both day fields restricted means a day matches if either does. If either starts with `*`, a day must match both.
+- **`nextRuns`:** the search jumps through years, months and days and then takes the first matching hour and minute, so it never steps minute by minute. 200 runs of `0 0 29 2 *` take about 10 ms, and 1000 runs of the sparse `0 0 29 2 */7` also finish well under a second.
+- **Calendar maths:** I wrote my own date arithmetic instead of using `Date.UTC`, which would turn years 0–99 into 1900–1999. Leap years are Gregorian and 2100 is skipped. A cross-check test compares `matches` with `nextRuns` minute by minute over four months for four expressions.
+
+Where the spec didn't say, I chose:
+- `7/2` in the day-of-week field is an error, because `a/n` means `a-6/n` there and 7 is greater than 6.
+- Leading and trailing whitespace is trimmed, newlines included, but only spaces and tabs separate fields.
+- `matches` throws a `RangeError` for an invalid `Date`, the same as `nextRuns`.
+- `nextRuns` throws a `RangeError` if the next run would fall beyond the largest `Date` value.
+- Names and macros accept only ASCII letters, so look-alike characters such as `ſun` are rejected.

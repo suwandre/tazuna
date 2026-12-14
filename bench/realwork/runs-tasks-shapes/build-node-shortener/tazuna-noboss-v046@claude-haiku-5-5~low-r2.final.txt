@@ -1,0 +1,24 @@
+The URL shortener is built to SPEC.md with Node's standard library only, and all 11 tests pass (`npm test`). I also ran the server from the command line and created a link over the API.
+
+**Files**
+- `server.mjs`: `createServer(options)` (exported, not listening), the routing, the HTML pages, the JSON API, the rate limiter and the CLI (`--port`, `--data`, `--base-url`).
+- `store.mjs`: persistence. Every create, click and delete is appended to `dataDir/links.log` and fsynced before the response is sent. The log is replayed on start-up, so links, click counts, delete tokens and used codes all survive a restart. A torn final line from a crash is dropped.
+- `test/shorty.test.mjs`: tests against a live server with a controllable clock.
+- `package.json`: added a `test` script.
+
+**What the tests cover**
+- Create, redirect (302 with `no-store`, Location percent-encoded), click counting, stats, lookup, and delete with 401/403/204/404.
+- Validation of URLs, aliases, reserved words and RFC 3339 expiry, including invalid calendar dates and the 365-day limit.
+- Expiry: 410 for the redirect, stats and lookup still served.
+- Rate limit: 10 per 60 seconds per IP, `Retry-After` value, and refused requests not counted.
+- 415 and 413 checks, and the 400 and 409 form re-render with HTML escaping.
+- Routing: 404 as JSON under `/api/` and HTML elsewhere, 405 with `Allow`.
+- Restart persistence, a torn log tail, and 50 concurrent clicks all counted.
+
+**Decisions the spec left open**
+- Delete tokens are stored as SHA-256 hashes, never in plain text, and compared in constant time.
+- `short_url` uses `baseUrl` when given, otherwise `http://` plus the Host header.
+- Expiry accepts `T`, `t` or a space between date and time, and `Z` or a `±HH:MM` offset. Leap seconds (`:60`) are rejected.
+- The `Allow` header lists only the methods the spec's examples imply (no `HEAD`).
+
+Nothing is committed; the changes are in the working tree.

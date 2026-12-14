@@ -1,0 +1,8 @@
+The background test run has finished. Its wrapper reported exit 0, but that only reflects my shell wrapper. The actual `go test` output had one failure in `./internal/command`, `TestInit_providerLockFileReadonly`. I confirmed earlier that this test also fails on the original code, so it isn't caused by this change.
+
+Results from that run:
+- `./internal/refactoring/...` passed.
+- `./internal/terraform/...` passed, including the new regression test.
+- `./internal/command/...` had only that pre-existing `init` failure.
+
+Nothing else needs changing. The open items from my last message still stand: the changelog entry needs an issue number, and the `importTargets[0]` config-generation and diagnostic-range issues are not fixed.

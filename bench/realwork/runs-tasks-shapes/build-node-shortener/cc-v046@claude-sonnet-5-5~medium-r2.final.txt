@@ -1,0 +1,26 @@
+I built the shortener to the spec, using only Node's standard library, and committed it. I checked it with one throwaway smoke-test script (not in the repo). It passed on the checks below. Everything else in the spec is untested, including form validation errors, the 415 and 405 cases, HTML escaping, restart recovery of deleted codes, and the 413 path for chunked bodies without a `Content-Length` header.
+
+The code is in `server.mjs` (routes, validation, pages, rate limit) and `store.mjs` (storage).
+
+- **Storage:** Every change is appended to `dataDir/journal.jsonl` and fsynced before the response goes out. Writes from concurrent requests are batched and ordered, so concurrent clicks are all counted and the file stays intact. On startup the journal is replayed, so links, click counts, tokens and used codes survive a restart. A half-written last line from a crash is discarded. Delete tokens are stored as SHA-256 hashes and compared in constant time.
+- **Rate limit:** It is checked first, as the spec orders it, and checked again just before the link is saved. That keeps 12 simultaneous requests from getting past the limit of 10. Only successful creations count. The client is identified by its socket address, not by `X-Forwarded-For`.
+- **Redirects:** `Location` percent-encodes only non-ASCII and control characters, so IPv6 hosts such as `[::1]` are left alone.
+- **Body limit:** Oversized bodies get a 413 before the whole body is read.
+
+What the smoke test confirmed:
+- Alias creation, with a conflicting alias answering 409 and `API` answering 400.
+- An invalid date (February 30) answering 400.
+- The expiry converted to UTC.
+- A 302 redirect with `Location` percent-encoded.
+- Six concurrent-ish clicks all counted.
+- A delete returning 401 without a token and 403 with the wrong one.
+- 410 after expiry.
+- 405 with an `Allow` header.
+- 413 for an oversized body.
+- 429 with `Retry-After`.
+- Data intact after a restart.
+
+Behaviours the spec leaves open, which I settled this way:
+- `HEAD` requests get 405, since the spec only lists `GET` for pages.
+- A `Bearer` header with no token counts as missing credentials (401).
+- Expiry timestamps with a leap second (`:60`) are rejected.

@@ -1,0 +1,16 @@
+Implemented the complete booking service and committed it (`d6e803d`).
+
+**What was built**
+
+- `booking/http.go` — `NewHandler(dataDir string) (http.Handler, error)` plus a custom router for all spec endpoints. Unknown paths return 404; known paths with wrong methods return 405. All success and error bodies are JSON with `Content-Type: application/json`, except 204 on delete.
+- `booking/store.go` — concurrency-safe, transactional in-memory state persisted atomically to `<dataDir>/state.json` (temp file + fsync + rename). The state includes rooms, bookings, and the independent room/booking ID counters, so a new handler on the same folder resumes exactly where the previous one stopped. A single mutex makes validation, overlap checking, deletion, and persistence atomic, preventing concurrent double-booking.
+- `booking/validation.go` — strict input rules: trimmed names (≤60 characters), capacity 1–500, case-insensitive trimmed duplicate detection, strict RFC 3339 timestamps normalized to UTC, quarter-hour UTC alignment, duration ≤8 hours, guests ≥1, and 422 when guests exceed capacity. Availability computes 08:00–18:00 UTC minus bookings, clipped and merged, using half-open `[start, end)` intervals.
+- `cmd/rooms/main.go` — serves the handler on `:8080` with `./data`.
+- `bookingtest/booking_test.go` — full external test suite covering endpoints, validation ordering, overlaps/adjacency, concurrency races, date filtering, midnight spans, availability, ID reuse rules, persistence across restarts, routing, and content types.
+- `README.md` / `.gitignore` — usage notes and data-folder exclusion.
+
+**Verification**
+
+`gofmt`, `go vet ./...`, `go build ./...`, and `go test ./... -race -count=2` all pass. I also exercised the handler over a real HTTP server on an ephemeral port, confirming exact response shapes, UTC `Z` timestamps, 204 empty delete, and JSON 404/405 bodies.
+
+Note: port 8080 is occupied by an unrelated process in this shared environment, so the smoke test used an ephemeral port; the service itself still serves on `:8080` as requested.

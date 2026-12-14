@@ -1,0 +1,12 @@
+`answers.json` written.
+
+**Judgment calls from the memo/changelog:**
+- ST03: rows `< 2025-04-15T09:00Z` converted °F→°C (converted before missing/validity checks are applied; `-9999` left as missing in both).
+- `.jsonl` `prcp` is tenths of mm → divided by 10; `-9999` treated as missing, not summed.
+- Duplicates dropped by timestamp after parse (UTC instants), first occurrence only — across whole files (including 2024-12-31 / 2026-01-01 rows): 235 total (ST02 35, ST04 140, ST06 0; CSVs 0 beyond those). ST05's backfilled late rows are just unordered, not duplicates.
+- Local-day bucketing via fixed UTC offset; only local-2025 rows used (8,760-hour denominator). Complete day = ≥18 valid temps; incomplete days still contribute precipitation; incomplete/non-hot days break heatwave runs.
+- Rounding only at output (Python `round`).
+
+**Verification:** results were computed twice by independent code paths (main script vs. a separate cross-check pass over the raw files); they agree on all per-station counts, means, frost days, heatwave runs, and duplicate totals. Spot checks of raw rows confirmed the ST03 unit switch point, empty overlap of 2025-01-01 local and ST06's warm anomaly, and that JSONL `prcp` values are plain integers.
+
+Notable figures: coldest night ST03 2025-01-20 (−21.83 °C), longest heatwave ST04 from 2025-08-14 (15 days), wettest day ST04 2025-10-06 (83.5 mm).

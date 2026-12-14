@@ -1,0 +1,25 @@
+`return` now works in any template, anywhere in it, and can appear more than once. It's built the way you suggested: a sentinel error that the template executor catches. The old wrapper transformation and `ParseInfo.HasReturn` are gone. The new tests and the existing return and decorator tests pass. I haven't committed anything.
+
+**What changed in the forked executor** (`tpl/internal/go_templates/texttemplate/hugo_template.go`; all in Hugo's add-on file except one rename in the generated `exec.go`):
+- A new `ReturnError{Value, HasValue}` type.
+- `evalCall` turns a `ReturnError` from a function call into a panic, the same way Go's `break`/`continue` already work. `try` passes it through.
+- `executeWithState` catches it and hands back the value if there is one.
+- `walkTemplate` gets a Hugo override that catches it. I renamed the Go original to `walkTemplateOld` in `exec.go` and added that rename to `scripts/fork_go_templates/main.go`, so re-forking works the same way as for `evalCall`.
+
+**Elsewhere:**
+- `return` is now `templates.Return(args ...any)`. It used to be a dummy function in the partials namespace.
+- `TemplateStore.ExecuteWithContextAndKey` now returns `(ret any, hasRet bool, err error)`, and partials use that value instead of the old `contextWrapper`. `ExecuteWithContext` ignores a returned value.
+
+**How it behaves:**
+- **`{{ return X }}` in a partial** returns `X` and discards any rendered output.
+- **`{{ return }}`** with no value just stops. A partial then returns whatever it rendered up to that point. Before, a bare `{{ return }}` did nothing.
+- **Inside `define`/`block`**, `return` stops only that template, and any value is thrown away. For example, an early return inside `main` still renders the rest of `baseof`.
+- **A partial that never reaches its `return`** now gives back its rendered output. Before, any partial with a `return` always discarded its output.
+
+**One small parse-time rewrite remains.** Existing templates use `{{ return add . 42 }}`, which Go would otherwise read as "call `return` with the arguments `add`, `.` and `42`". To keep that working, `moveReturnLast` in `templatetransform.go` rewrites `return f a b` and `return X | f` to `… | return`. As a result, the whole pipeline's value is returned, so `{{ return . | upper }}` returns the upper-cased value. Plain `{{ return $v }}` and `{{ return nil }}` are left alone.
+
+**Tests:** I added `TestReturn` and `TestReturnTooManyArgs` in `tpl/templates/templates_integration_test.go`. They cover early return in a page template, in `baseof`/`block`, and inside `if`, `range` and `define`. They also cover bare `return`, function calls, pipes, `nil`/falsy values, `partialCached`, nested partials and text partials. I changed the expected error in the existing #13600 test: that template now fails on `delimit` before reaching `string`.
+
+The remaining failures in `./tpl/...` and `./hugolib/...` are `TestVimeoShortcode` and the git-module/private-repo tests. They also fail on the unchanged base and look like they need network access. Outside those two packages, some remote-resource and `warpc` tests also failed; I didn't check those against the base. `./check.sh` stopped because it couldn't download staticcheck while offline, so I ran `gofmt` and `go vet` by hand instead (both clean).
+
+I also rewrote `docs/content/en/functions/go-template/return.md` for the new behaviour.

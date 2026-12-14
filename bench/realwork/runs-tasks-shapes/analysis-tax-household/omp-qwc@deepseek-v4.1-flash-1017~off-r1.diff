@@ -1,0 +1,33 @@
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..4313a0e
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,26 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 964.03,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": 17274.44,
++    "long_term_net": 56136.88,
++    "taxable": 32042.66,
++    "loss_carryforward_to_2026": 0.0
++  },
++  "rental_income": 8122.26,
++  "total_income": 191213.7,
++  "deductions": {
++    "donations": 5395.6,
++    "childcare": 8900.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 153292.88,
++  "income_tax": 30147.86,
++  "credits": {
++    "child": 2927.18,
++    "dividend": 438.16
++  },
++  "tax_paid": 20316.55,
++  "balance_due": 6465.97
++}
+\ No newline at end of file

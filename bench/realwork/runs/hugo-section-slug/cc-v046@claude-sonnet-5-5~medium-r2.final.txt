@@ -1,0 +1,20 @@
+Section, taxonomy and term pages now honor `slug`. It replaces that section's path segment in the section's own URL and in every descendant URL.
+
+I added `TestSectionSlug` in `hugolib/page_test.go`, and it passes. It covers your `help/` example, a nested section with a slug, a regular page under a slugged section, and a term page (`tags/foo` with `slug: fu` becomes `es/tags/fu/`).
+
+Running `./hugolib/...` and `./resources/...` also gave seven failures, all in tests that need the network or git/module access:
+- `TestGitInfoFromGitModuleWithGoMod`
+- `TestGitInfoFromGitModuleWithVersionQuery`
+- `TestGitInfoFromGitModuleWithGoModInSubdir`
+- `TestModulePrivateRepo`
+- `TestSecureBaseTransportProxyFromEnvironment`
+- `TestGetRemoteHead`
+- `TestGetRemoteResponseHeaders`
+
+I didn't compare against a run on the original code. I didn't run `./check.sh`.
+
+How it works:
+- `createTargetPathDescriptor` in `hugolib/page__paths.go` builds the section directory with slugs applied. A new `SectionDir` field on `TargetPathDescriptor` carries it.
+- `CreateTargetPaths` in `resources/page/page_paths.go` uses `SectionDir` in place of the raw section path.
+- `slug` is applied literally and doesn't change the page's own file name.
+- A page that has `url` or a configured permalink is unaffected.

@@ -1,0 +1,16 @@
+The analysis is complete and cross-validated. `answers.json` is written at the repo root with the README's exact schema.
+
+**What changed**
+- Added `answers.json` containing run 42 QC: per-sample read/passing/length/GC/duplicate stats, adapter-trim and discard totals, run pass rate, per-condition top 6-mers, and failing samples.
+
+**Key results**
+- Samples S01–S07 only (S08 withdrawn, excluded from every total/condition/list).
+- S03/S04 barcode swap and S05's two lanes handled per `run_notes.md`.
+- `run_pct_passing` = 87.88%; `adapter_trimmed_reads` = 3899; discards: 1862 too short, 298 too many N, 634 low quality.
+- `failing_samples`: `["S03"]` (70.44% pass) — S07 stays in and passes at 86.8%.
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.
+
+**Verification**
+- Implemented the protocol independently twice (different parsing/structure) and confirmed identical values for every field.
+- Checked all records are 4-line/76-base, no CR line endings, bases only ACGTN, and every FASTQ header barcode matches its filename.
+- Confirmed adapter-trim counts summed directly from both full-adapter and adapter-prefix matches, and no rounding values fall on exact half-cent boundaries.

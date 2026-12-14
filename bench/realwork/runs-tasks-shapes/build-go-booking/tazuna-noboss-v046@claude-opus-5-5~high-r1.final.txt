@@ -1,0 +1,22 @@
+The booking service is built to SPEC.md, using only the standard library. The tests pass with the race detector on (run three times), and I also ran the real binary and checked it with curl.
+
+**What's there**
+- **`booking/handler.go`**: `NewHandler(dataDir)` and all seven endpoints.
+  - Every response except the 204 is JSON with `Content-Type: application/json`, including 404s and 405s. Errors are `{"error": "..."}`.
+  - Booking checks run in the spec's order: missing room 404, bad body 400, too many guests 422, overlap 409. Intervals are half-open.
+  - Times are checked for the quarter hour after converting to UTC, and are always returned with a `Z`.
+  - Availability merges back-to-back bookings, cuts bookings to the 08:00–18:00 window, and returns `"free": []` when the day is fully booked.
+- **Concurrency**: one lock covers the overlap check, the insert and the save, so two simultaneous requests can never book overlapping times.
+- **`booking/store.go`**: everything (rooms, bookings and both id counters) is saved to `dataDir/state.json`, and the folder is created if missing. Each save writes a temporary file and renames it over the old one, so a crash can't leave a half-written file. A new handler on the same folder carries on where the last one stopped, and ids are never reused, even when the newest booking was deleted. A corrupt file makes `NewHandler` return an error.
+- **`cmd/rooms/main.go`**: serves on `:8080` from `./data`. I added optional `-addr` and `-data` flags because port 8080 was already taken by another process on this machine, which I left alone.
+- **`booking/handler_test.go`**: covers every validation rule and the check order, overlap edge cases, date filtering across midnight, merging in availability, 404/405 routing, reloading from disk with id counters, and concurrent bookings (50 racing requests for overlapping times produce exactly one booking).
+
+**Choices where the spec is silent** (easy to change if other services expect otherwise):
+- A booking's `title` is stored trimmed, the same as room names.
+- A path whose id isn't a positive number (e.g. `/rooms/abc`) returns 404.
+- On list and availability requests, a missing room (404) is checked before a bad `date` (400).
+- Unexpected inputs get a 400: trailing data after the JSON, a fractional capacity like `2.5`, or a body over 1 MB.
+- If saving to disk fails, the change is undone and the response is 500.
+- HEAD works wherever GET does, and 405 responses include an `Allow` header.
+
+I also added a `.gitignore` for `data/`. Nothing has been committed.

@@ -1,0 +1,20 @@
+Parentheses around a plain duration literal now survive `Expr.String()` for offsets, range brackets and subquery range/step. The `promql/parser` tests pass and `go test ./...` from `promql/` is clean; I didn't run `make lint`.
+
+Output for the failing cases from the issue:
+
+| Input | `String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **Parser changes:** `NumberLiteral` has a new `Wrapped` field, and the parser sets it for `(N)` in duration positions. `-(5)` and `+(5)` become a unary `DurationExpr` around the wrapped literal. Parsed values are unchanged: `OriginalOffset`, `Range` and `Step` still hold the numeric value, and the expression is stored next to it for printing.
+- **Printer and prettier:**
+  - Subquery printing now prefers `StepExpr` over `Step`, which `foo[(5s):(1s)]` needed.
+  - The prettier no longer prints a leading `+` for a unary-plus duration, which matches the printer.
+- **Dropped `+`:** `+(5)` prints as `(5)`, so the `+` is lost. That matches how the multi-term case already behaves.
+- **Existing tests changed:** the parse expectations for `foo offset +(5)` and `foo offset -(5)` now include `OriginalOffsetExpr`. I added round-trip cases to `TestExprString`.
+- **Regenerated parser:** I regenerated `generated_parser.y.go` with `goyacc`.
+- **Not handled:** nested parens like `((5))` still collapse to a single pair.

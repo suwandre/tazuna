@@ -1,0 +1,28 @@
+The booking service is built to SPEC.md, using only the standard library. `go vet` is clean, and all 16 tests pass under `-race`. I also ran the real binary against HTTP requests. Nothing is committed; the changes are in the working tree.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir) (http.Handler, error)` and the HTTP layer. It has its own router so that 404 and 405 responses also carry a JSON `{"error": ...}` body.
+- `booking/rules.go`: validation and the time and date helpers.
+- `booking/store.go`: state, persistence, and the locked operations.
+- `booking/booking_test.go`: tests covering every rule in the spec.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`, and shuts down on SIGINT/SIGTERM.
+- `README.md` (run and test commands) and `.gitignore` (ignores `/data/` and the root `/rooms` binary).
+
+**How it's built**
+- **Persistence:** all state is one `state.json` under `dataDir`. Each change is written to a temp file, fsynced, and renamed over the old file before the response is sent. A new handler on the same folder picks up the rooms, bookings and id counters.
+- **Failed saves:** each mutation builds a new state, saves it, and only then swaps it in. If the save fails, the response is 500 and neither memory nor disk changes.
+- **Concurrency:** one `RWMutex` covers the whole booking operation (overlap check and insert), so overlapping requests can't both succeed. A 64-goroutine test confirms exactly one of them wins.
+- **Check order:** for a booking, an unknown room (404) is reported before the body is read, then body (400), capacity (422), overlap (409), as the spec orders them.
+
+**Choices the spec didn't settle**
+- A non-numeric or zero id in a path (`/rooms/abc`) is a 404, since no resource can have that id.
+- For `GET /rooms/{id}/bookings` and `/availability`, an unknown room (404) is checked before a bad `date` (400).
+- Booking titles are stored trimmed, as room names are.
+- Unknown JSON fields are ignored. Trailing data after the JSON value is a 400.
+- Request bodies are capped at 1 MiB; an oversized body gets 400, not 413.
+- HEAD is accepted wherever GET is.
+- Bookings are listed by start, then id.
+
+**Limitations**
+- Two handlers opened on the same folder at the same time are not supported. The spec describes sequential restarts; there is no cross-process lock.
+- Each write rewrites the whole state file. That is fine at this scale but would need replacing for large data.

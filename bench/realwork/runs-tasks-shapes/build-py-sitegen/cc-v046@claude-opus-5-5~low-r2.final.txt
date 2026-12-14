@@ -1,0 +1,18 @@
+I've built `sitegen` in Python with only the standard library. `python3 -m sitegen build example /tmp/eo` exits with status 0 and writes the home page, two post pages, three tag pages, the feed and `static/style.css`. I read the post page and the feed by hand and they match the spec. Beyond that, I only spot-checked a few error and Markdown cases; there's no test suite.
+
+**What I checked:**
+- An impossible date (`2025-02-30`) and a slug that another post already uses each give one error line, the duplicate-slug line in exactly the spec's wording. The exit status is 1 and the output folder is not created.
+- `2 * 3 * 4` stays plain text and `snake_case` gets no emphasis.
+- Emphasis inside link text works, and raw HTML like `<b>` is escaped.
+- The feed summary drops inline markup and keeps the text.
+
+**Choices where the spec is vague:**
+- **Error messages:** the spec only fixes the duplicate-slug wording, so I wrote my own for the other errors (bad date, unknown key, missing file and so on). Each invalid post gets one line, for its first problem. Problems in `site.json`, the templates and the posts are all reported together in a single run.
+- **Duplicate slugs:** only posts with no other errors are checked against each other.
+- **Emphasis:** I apply `**` first across the whole text, then `*`, as the spec's order suggests. So `*a **b** c*` becomes `<em>a <strong>b</strong> c</em>`.
+
+**Known gaps:**
+- `***a***` produces badly nested HTML: `<strong><em>a</strong></em>`.
+- A post containing the control characters `\x01`–`\x04` would render wrongly, because the emphasis code uses them as internal markers.
+
+The code is in `sitegen/cli.py`, with `sitegen/__main__.py` as the entry point. Nothing is committed yet.

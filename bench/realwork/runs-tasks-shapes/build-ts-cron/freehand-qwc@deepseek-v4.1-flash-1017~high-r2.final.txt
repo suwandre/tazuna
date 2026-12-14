@@ -1,0 +1,21 @@
+Implemented the complete cron library in **`src/cron.ts`** (444 lines, no dependencies).
+
+## What's included
+
+- **`CronError`** — extends `Error`, `name = "CronError"`, descriptive messages.
+- **`parse(expr)`** — expands all five fields into sorted, de-duplicated arrays:
+  - values, ranges, `*`, `/step`, and `a/n` shorthand; names (`JAN`–`DEC`, `SUN`–`SAT`) case-insensitive and field-local
+  - day-of-week `7` → Sunday `0`, including `5-7` → `[0,5,6]` and dow `a/n` ending at 6
+  - all macros (`@yearly`/`@annually`, `@monthly`, `@weekly`, `@daily`/`@midnight`, `@hourly`), case-insensitive
+  - rejects exactly the invalid forms in the spec: bad field counts, unknown macros, out-of-range values, bad names, empty items, reversed/malformed ranges, missing/zero/fractional/multiple steps, and expressions that can never fire (calendar-aware, February 29 allowed)
+- **`nextRuns(expr, from, count)`** — strictly-after, whole-minute UTC instants; jumps over non-matching months/days/hours/minutes, handles Gregorian leap years (2100 correctly skipped) and long gaps efficiently; validates `from`/`count` with `RangeError`.
+- **`matches(expr, date)`** — minute-level UTC match, ignoring seconds/milliseconds.
+- **Classic day rule** — OR when both day fields are restricted, AND when either starts with `*`; restrictions are tracked internally in a `WeakMap` so `Schedule` has exactly the five arrays the spec defines.
+
+## Validation performed
+
+- 1,093 targeted assertions covering every documented example, macro, day-rule case, invalid expression, and `RangeError` condition
+- 400 randomized differential cases against an independent minute-by-minute brute-force reference
+- 20,000-string parser fuzz ensuring only `CronError` ever escapes
+- Leap boundaries (1900, 2000, 2100), month-end/year-end rollovers, TZ independence, and 1000-run performance (`0 0 29 2 *` ≈ 31 ms)
+- Clean `tsc -p tsconfig.json` typecheck; Node runs the file directly.

@@ -1,0 +1,24 @@
+`k6 run`, `k6 archive` and the other commands that share the config path now accept `--once`. It runs one VU with one iteration and keeps the scenario's `exec`, `env`, `tags` and browser options. I built the binary and checked each case end to end; the changes are not committed.
+
+Verified with the real binary:
+- **No scenarios** (script exports `default`, and `vus`/`iterations` in the script): runs `default()` once, 1 VU.
+- **Single scenario**: runs the scenario as `shared-iterations` 1/1 with its `exec` and `env`; `setup()` and `teardown()` run.
+- **Multiple scenarios**: fails with `--once can run a single scenario only`.
+- **`--once --iterations 10`**: fails with `--once cannot be combined with --iterations`.
+- **`k6 archive --once`**: the archived metadata has the scenario as `shared-iterations` 1/1 with its env and exec intact.
+
+Changes:
+- `lib/executor/once.go`: new `DeriveOnceScenarios`, which clears the shortcut fields and rewrites the scenario. It doesn't copy `startTime` or `gracefulStop`, following the proposal's "discards other fields".
+- `internal/cmd/options.go`: registers the `--once` flag. It's on every command that already had the option flags.
+- `internal/cmd/config.go`: `validateOnceFlags` rejects `--vus`, `--iterations`, `--duration` and `--stage` alongside `--once`, with the invalid-config exit code.
+- `internal/cmd/test_load.go`: applies the transform to the consolidated options, so `archive` also records it.
+- Tests: `lib/executor/once_test.go` and `internal/cmd/once_test.go`. The `lib/executor` and `internal/cmd` tests I ran pass with `-race`.
+
+Decisions for you to check:
+- I reject all four shortcut flags, not only `--iterations` as the proposal shows. `--vus 5 --once` is contradictory, so I treated it the same way.
+- Script-level `options.vus`/`duration` don't trigger the error. Only explicit CLI flags do, and `--once` overrides the script's shortcut options.
+
+Not done:
+- I didn't run `make lint` or the full package test suites.
+- I didn't exercise remote `k6 cloud run` or `--local-execution` end to end. Both go through the same consolidation path, but I only verified the local binary.
+- I didn't touch the user docs.

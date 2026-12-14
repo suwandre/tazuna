@@ -1,0 +1,10 @@
+I added `--once` to the shared option flags, so it works on `k6 run`, `k6 cloud run` and `k6 archive`. The new unit tests pass, but I didn't test the command itself end to end. I also didn't test `k6 cloud run --local-execution` or `k6 archive`, which I assumed use the same code path.
+
+- **Where it's applied:** `internal/cmd/once.go` has `applyOnceFlag`, called from `consolidateDeriveAndValidateConfig` in `test_load.go`. It runs after the config layers are consolidated and before shortcut derivation, as the issue asks.
+- **No scenarios:** it creates a `default` scenario with 1 VU and 1 iteration and clears `vus`, `iterations`, `duration` and `stages`.
+- **Single scenario:** it replaces the executor with `shared-iterations` at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options` (including browser options). It discards the old executor's other fields.
+- **Errors:** more than one scenario gives `--once can run a single scenario only`. Combining it with `--vus`, `--iterations`, `--duration` or `--stage` gives `--once cannot be combined with --<flag>`. Both errors exit with the invalid-config code.
+- **Tests:** `once_test.go` covers `--once` off, no scenarios, a single scenario (with `exec`, `env` and `tags` kept), multiple scenarios, and the conflict case.
+- **Test scope:** I ran only `TestApplyOnceFlag` plus the existing Option and Config tests in `internal/cmd`. I haven't run the rest of the repo's tests.
+- **Cloud upload:** `cloud upload` shares the same flag set, so it now accepts `--once` too. I didn't check whether it applies it.
+- **Default `exec`:** a scenario with no `exec` gets `exec` set to `default` explicitly after the transform.

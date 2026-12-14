@@ -1,0 +1,22 @@
+I've added the `--once` flag. It works for `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload`. The new tests pass. One existing test, `TestRunTags`, fails, but it fails on master too without my changes, so it isn't caused by this.
+
+**How it works** (in `internal/cmd/config.go`):
+- The flag sits in the shared option flags in `options.go`. It's stored as `Config.Once`, which only the command line can set: it isn't saved to JSON or read from environment variables.
+- A new `applyOnce` step runs at the end of `getConsolidatedConfig`, after all config sources are merged and defaults applied, as the proposal asked:
+  - **Multiple scenarios:** error, `--once can run a single scenario only`.
+  - **`--vus`, `--iterations`, `--duration` or `--stage` given on the command line:** error, `--once cannot be combined with --<flag>`.
+  - **Exactly one scenario:** it becomes a `shared-iterations` scenario with 1 VU and 1 iteration, under the same name. It keeps `exec`, `env`, `tags` and `options` (such as browser options) and drops everything else.
+  - **No scenarios:** you get one `default` scenario with 1 VU and 1 iteration.
+  - In both cases the top-level `vus`, `iterations`, `duration` and `stages` are cleared. `setup()` and `teardown()` still run.
+- Both errors exit with the invalid-config exit code.
+- Because the change is made at merge time, the version saved into archives and cloud uploads is the transformed one. I checked with `k6 archive --once`: a `constant-vus` scenario was saved as `shared-iterations` with 1 VU, 1 iteration and its `exec` kept.
+
+**Tests:**
+- `internal/cmd/config_once_test.go` (new) covers the no-scenario, single-scenario, multiple-scenario and flag-conflict cases.
+- `TestRunOnce` and `TestRunOnceErrors` in `internal/cmd/tests/cmd_run_test.go` run the full command. They check that the scenario's function runs exactly once with its env, that setup and teardown run, and that both error messages appear.
+
+Two limits worth knowing:
+- The conflict check only looks at command-line flags. If you set `K6_ITERATIONS` in the environment or `iterations` in a config file, `--once` quietly overrides it instead of raising an error.
+- `startTime` and `gracefulStop` are reset to their defaults, because the proposal lists only `exec`, `options`, `env` and `tags` as kept.
+
+Nothing is committed. The changes are in the working tree on `master`.

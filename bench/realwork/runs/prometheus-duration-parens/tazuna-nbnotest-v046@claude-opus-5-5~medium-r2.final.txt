@@ -1,0 +1,32 @@
+Parentheses around a single duration literal now survive `Expr.String()`. All five cases from the issue print as written, except `+(5)`, which prints as `(5)`. `go test ./promql/... ./web/api/...` passes and `golangci-lint` reports nothing on `promql/parser`. I haven't committed anything.
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**How it works:** a number literal can't record that it had parentheses. So when one appears in parentheses in a duration position, the parser now stores it as a parenthesised "unary plus" duration expression around the literal. That form already existed (it's what `+step()` uses), the engine already evaluates it, and it already prints as `(5)`. The change is in `paren_duration_expr` in `generated_parser.y`, plus the `-(N)` / `+(N)` path in `applyUnaryOpToDurationExpr`. I regenerated `generated_parser.y.go` with goyacc v0.6.0; before editing I checked that it reproduces the committed file exactly.
+
+**Parse-time errors are unchanged.** The parser used to reject things like `foo[(0)]`, `foo[-(5)]` and `foo[5s / (0)]` by spotting a plain literal. A new helper, `durationLiteralValue`, sees through the wrapper (and any `-`) so those checks still fire, with the same error positions as before.
+
+**Behaviour changes to be aware of:**
+- **AST shape:** `foo offset (5)` and `foo[(5s)]` now set `OriginalOffsetExpr` / `RangeExpr` instead of `OriginalOffset` / `Range`. The value is filled in at evaluation time, like any other duration expression. Anything that reads the raw parsed AST without going through the engine will see the expression instead of a ready-made value.
+- **Unary plus is dropped:** `+(5)` prints as `(5)`, the same as the existing `+(5*2)` → `(5 * 2)`.
+- **Nested parens collapse:** `((5m))` prints as `(5m)`, as `((5m + 1m))` already did.
+- **Web UI:** its serializer prints unary operators as `op + rhs`, so it would show `(+5)`. That is still valid PromQL and evaluates the same; I left the UI alone.
+
+**Tests:**
+- **`parse_test.go`:**
+  - Updated the two existing expectations for `foo offset +(5)` / `-(5)`, which pinned the old, lossy result.
+  - Added error cases for `foo[(0)]`, `foo[-(5)]`, `foo[5s/(0)]` and `foo[5s%-(0)]`.
+- **`printer_test.go`:** added round-trip cases to `TestExprString`: `(5)`, `+(5)`, `-(5)`, `(5m)`, `((5m))`, `(5m) * 2`, `foo[(5s)]`, `foo[(5s) + 1s]`, `foo[(5m):(1m)]`, and a subquery with `offset -(1m)`.
+- **`promqltest/testdata/duration_expression.test`:** added engine evaluation cases with parenthesised literals in offsets, ranges and subquery steps.
+
+A suggested PR title is `promql/parser: preserve parentheses around single duration literals`, with `Fixes` pointing at the issue and this release note:
+
+```release-notes
+[BUGFIX] PromQL: Preserve parentheses around a single number or duration literal in offset and range duration expressions when printing queries.
+```

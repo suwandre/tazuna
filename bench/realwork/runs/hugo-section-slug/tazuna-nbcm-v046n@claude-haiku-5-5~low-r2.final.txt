@@ -1,0 +1,20 @@
+`check.sh` stopped at installing staticcheck, which needs network access here, so I ran `gofmt` and `go vet` by hand instead.
+
+Sections, taxonomy and term pages now honour `slug`, so a localized section slug changes the URL of the section and all its descendants.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `DirOverride` field. It is used wherever the directory was previously taken from `Section.Base()` or `Path.ContainerDir()`.
+- `hugolib/page__paths.go`: `createTargetPathDescriptor` computes the override with a new helper, `sectionSlugDir`. It walks the section chain from the root and replaces each section's directory segment with its slug when one is set. It returns `""` when no section in the chain has a slug, so existing sites produce identical paths.
+- `hugolib/section_slug_test.go` (new): two end-to-end `hugolib.Test` cases.
+  - The issue's `help/` example in en and es, plus a leaf bundle.
+  - Taxonomy and term pages with slugs in the es translation.
+
+**Verification**
+- The new tests and the existing `resources/page/...` tests pass.
+- `go test ./hugolib/... ./resources/...` has seven failures: four git-module tests in `hugolib` and three remote-fetch tests in `resources/resource_factories/create`. I ran them on a clean tree and they fail there too, so they come from the sandbox (no network, no git-module access), not from this change.
+- `gofmt` is clean.
+
+**Not done**
+- I didn't update the docs under `docs/`.
+- I didn't run `./check.sh` to completion, because its staticcheck install needs network.
+- I didn't confirm the new tests fail on the old code. They exercise the es `ayuda` and `etiquetas` paths, which the old code couldn't produce.

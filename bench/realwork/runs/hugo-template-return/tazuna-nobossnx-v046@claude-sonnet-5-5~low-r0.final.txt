@@ -1,0 +1,13 @@
+`return` now works as an early exit in any template and can appear anywhere in it, not just as the last command of a partial. The partial return-wrapper rewrite is gone. `go test` on `./hugolib/` and `./tpl/...` passes except the failures below. I didn't run `./check.sh`.
+
+How it works:
+- **Sentinel error:** `tpl.ReturnError{Value}` is the sentinel. `partials.Namespace.Return(args ...any)` returns it, and `return` is registered as its alias in `tpl/partials/init.go`.
+- **Trapping:** `TemplateStore.ExecuteWithContextAndKey` catches it with `errors.As`. For a partial it hands the error back to `doInclude`, which uses the value as the partial's result (nil if there's no argument). For any other template it ends execution quietly with no error.
+- **Removed code:** `HasReturn`, `contextWrapper`, `collectReturnNode`, and the `$` / `.` rebinding wrapper are all deleted. I made no changes to the forked Go template package.
+- **Tests:** I added `TestReturnEarly`. It covers early return in a partial, `return` with no value, a return after output, and `return` in a top-level template that skips the rest of it.
+
+**Syntax change:** `return` is now an ordinary function. The old unparenthesised form `{{ return add . 42 }}` and the pipe form `{{ return (x) | string }}` no longer work. You now need `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` and `TestPartialReturnPanicIssue13600` to match, and the second now expects `error calling delimit` instead of the old `string` arity error.
+
+**Remaining failures:** `TestVimeoShortcode` fails the same way with my changes stashed. I didn't check `TestModulePrivateRepo` or the three `TestGitInfoFromGitModule*` tests that way; they involve git modules, not templates.
+
+**Known gap:** a template run through `resources.ExecuteAsTemplate` that calls `return` just ends silently. That isn't tested.

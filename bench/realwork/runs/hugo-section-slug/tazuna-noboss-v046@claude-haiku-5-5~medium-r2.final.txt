@@ -1,0 +1,18 @@
+Section, taxonomy and term pages now honour `slug` in their target paths, and the slug applies to all descendant pages. I didn't commit.
+
+Your example now produces the paths from the proposal: `help/`, `help/how-to-frob/`, `es/ayuda/`, and `es/ayuda/como-frobear/`.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` replaces the `Section *paths.Path` field with `SectionDir string`. It holds the page's section directory with slugs applied.
+- `hugolib/page__paths.go`: new `sectionDirWithSlugs` builds that directory. It walks the page's own directory segments and, for each prefix that is a branch node, uses that node's slug in place of the directory name. `disablePathToLower` keeps the original case of the directory names.
+- `hugolib/page_permalink_test.go`: two end-to-end tests.
+  - `TestSlugInSectionTaxonomyAndTermPaths` covers the issue example, a nested section with a slug, and a taxonomy and term slug in `es`.
+  - `TestSlugInSectionWithDisablePathToLower` covers the unnormalized case.
+
+**Design choice**
+My first version walked `CurrentSection()` and broke existing permalink tests. Directories with no `_index` file have no section node, so their segments were dropped. The version above walks the page's own path, so those segments are kept.
+
+**Tests**
+- The two new tests pass.
+- Related existing tests pass in `hugolib` (permalink, section, taxonomy, home, bundle, multilingual, multihost, paths), `resources/page` and `common/paths`. I did not run the full `hugolib` suite or `./check.sh`.
+- `go vet` and `gofmt` are clean on the changed packages.

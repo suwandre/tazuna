@@ -1,0 +1,21 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in duration positions, so all the cases in the issue round-trip. The parser, `promql`, `web/api/v1`, `util/fuzzing` and `cmd/promtool` test packages pass. I didn't commit anything.
+
+**The fix**
+
+- **`promql/parser/parse.go`**: a parenthesised `*NumberLiteral` in a duration position is now wrapped in a unary `*DurationExpr` with `Wrapped: true`. This reuses the existing `Wrapped` printing path, which is how multi-term expressions already survive.
+- **`promql/parser/generated_parser.y`** and **`generated_parser.y.go`**: the paren rule and the unary-minus rule call the new helper. I hand-edited the `.y.go` to match the `.y`; I did not regenerate it. The local `goyacc` emits a different sentinel (`-32768` instead of `-1000`), which would have churned the whole file. The parse tables are unaffected because only actions changed.
+- **Division and modulo by zero**: the old check only caught a bare `*NumberLiteral` zero divisor, so I added `isConstantZeroDuration`. I compared error behaviour against the pristine code for `(0)`, `-(0)`, `(5) / (0)` and `(5m) / (0)`, and it is unchanged.
+
+**Tests**
+
+- **`printer_test.go`**: added round-trip cases for `foo offset (5)`, `+(5)`, `-(5)`, `(5m)` and `foo[(5s)]`.
+- **`parse_test.go`**: two existing expectations encoded the old AST shape for `foo offset +(5)` and `foo offset -(5)`, where the offset was a plain `NumberLiteral`. I updated them to the wrapped `DurationExpr` shape. This is a visible AST change for these two inputs, so reviewers should look at it.
+
+The panic in the test output is the intentional `TestRecoverParserRuntime` case, not a regression.
+
+**AGENTS.md items I did not do**
+
+- No `release-notes` block or PR body, since I didn't open a PR.
+- No commit, so no `git commit -s` sign-off yet.
+- `make lint` / `golangci-lint` was not run. `gofmt` and `go vet` are clean.
+- No benchmarks, since this isn't a perf change.

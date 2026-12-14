@@ -1,0 +1,25 @@
+Shorty is built per SPEC.md. It uses only `node:` modules, and all 15 tests in `npm test` pass on Node 26. I also started the real server from the command line and checked the home page, creating a link, the redirect and the click count. I didn't commit anything.
+
+**Files**
+- `server.mjs`: `createServer(options)`, the routing, and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `src/store.mjs`: the in-memory links, persisted to `<dataDir>/links.log`. Each change is appended and fsynced before its response is sent, and the log is replayed on start.
+- `src/validate.mjs`: URL, alias and expiry checks.
+- `src/limiter.mjs`: the per-IP creation limit.
+- `src/pages.mjs`: HTML pages, with all user input escaped.
+- `test/shorty.test.mjs`: tests covering the spec's behaviour.
+- `package.json`: added a `test` script (`node --test`).
+
+**Choices I made where the spec was silent**
+- **Concurrency:** writes are synchronous, so a request's limit check, alias check, write and record run without interruption. That is how concurrent requests stay safe.
+- **Rate limit:** checked at the start of a request (before the body is read) and again at commit time. The second check stops a race between concurrent requests; a request refused at either point is not counted.
+- **Limit timing:** a creation counts for exactly 60 seconds. `Retry-After` is the time until the oldest creation in the window leaves it.
+- **Delete tokens:** only a SHA-256 hash is stored. The comparison is constant-time.
+- **Reserved aliases:** a reserved alias such as `API` is rejected with 400, not 409.
+- **Deleted codes:** they stay in the set of used codes, so they are never generated or taken again, even after a restart.
+- **Location header:** besides non-ASCII characters, control characters are percent-encoded, because Node refuses to send them in a header.
+- **Expiry format:** `T` and `Z` are accepted in either case. A space in place of `T` is rejected.
+- **Strictness:** a leap second (`:60`) is rejected in `expires_at`, and `/api` on its own gets an HTML 404, since it is not under `/api/`.
+- **Other:** if a log record is cut off mid-write, it is dropped on start, since it was never acknowledged. `--port` defaults to 8080 and `--data` to `./data`.
+
+**Not covered**
+- The client IP is the socket address, as the spec says. Behind a reverse proxy every client would share one limit.

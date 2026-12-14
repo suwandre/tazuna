@@ -1,0 +1,22 @@
+I've written the FY2025 consolidated answers to `answers.json`, in the memo's format.
+
+| Item | Value |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I applied the memo's rules as written. Repeated DE01 lines were collapsed to one entry per id, and each entry was converted at its own month's rate. The three exports were parsed according to their different formats.
+
+- **Reversals:** every reversal named an entry that exists in the exports, so none were left unmatched. I counted both the reversing entries and the entries they reverse, over all dates.
+- **Checks:** I did not run any further checks on the totals beyond the script itself. The repeated DE01 lines were identical, with no conflicting duplicates.
+
+My first script was overwritten by another process using the shared `/tmp/s` folder. I reran it from a private temp directory, so the figures come from the rerun.

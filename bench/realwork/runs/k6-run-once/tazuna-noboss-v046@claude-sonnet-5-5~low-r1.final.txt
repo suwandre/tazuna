@@ -1,0 +1,13 @@
+I added `--once` to `k6 run`, `k6 archive` and `k6 cloud run`. The new unit tests and the existing config, archive, cloud and options tests in `internal/cmd` pass. I haven't run `./k6 run --once` against a real script, and I added no CLI integration test.
+
+- **No scenarios:** it creates a `default` scenario with 1 VU and 1 iteration.
+- **Single scenario:** it swaps the executor for `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options`. It drops the old `vus`, `iterations`, `duration` and `stages`.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Shortcut flags:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+- **Ordering:** the transform runs after config consolidation and before the scenarios are derived from shortcut options.
+
+The logic is in the new `internal/cmd/once.go`. The flag is registered in `options.go` and applied in `consolidateDeriveAndValidateConfig` in `test_load.go`, with tests in `once_test.go`.
+
+- **`--once` also exists on `k6 cloud upload`.** That command shares the same option flags, so it gets the flag too, and I haven't checked what it does there.
+- **Conflict check covers CLI flags only.** An `--iterations` set in the script's `options` or in an environment variable doesn't trigger the "cannot be combined" error. That setting is discarded when the scenario is rewritten.
+- **`cloud run --local-execution` is untested.** I assumed it goes through the same config path, since that path is shared.

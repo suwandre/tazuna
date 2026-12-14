@@ -1,0 +1,12 @@
+`slug` in front matter now works on section, taxonomy and term pages. It changes that page's URL and the URLs of every page under it, like renaming the directory. The example from the issue gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test passes, and so do `./resources/page/` and the rest of `./hugolib/` except four tests. Those four (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests) failed because they need to download Go modules and the network is blocked here, so I couldn't confirm them. `./check.sh` passed gofmt but stopped before staticcheck for the same network reason.
+
+**How it works:**
+- `TargetPathDescriptor` in `resources/page/page_paths.go` has a new `Dir` field: the page's directory with any section slugs applied. `CreateTargetPaths` uses it instead of reading the directory straight from the file path.
+- `sectionBaseWithSlugs` in `hugolib/page__paths.go` builds that directory by walking up the parent sections and swapping in each section's slug where one is set. It respects `disablePathToLower`.
+- For a regular page, only the part of the path that belongs to its section is rewritten. A plain subfolder with no `_index.md` keeps its name, so `help/nested/nosection/p1` becomes `/es/ayuda/anidado/nosection/p1/`.
+
+**Not affected:** a page with `url` set, or one whose section has a `permalinks` pattern, still uses that and ignores section slugs.
+
+**Test:** `TestSlugInSectionTaxonomyAndTermPages` in `hugolib/page_permalink_test.go` covers the issue's example plus a nested section, a subfolder that isn't a section, a taxonomy and a term.

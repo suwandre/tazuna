@@ -1,0 +1,19 @@
+`k6 run`, `k6 archive` and `k6 cloud run` now take `--once`, which runs the script with 1 VU and 1 iteration. The new tests pass. I didn't run the real binary against a script or `k6 cloud run --local-execution`. The only failure in `go test ./internal/cmd/` is `TestStdLogOutputIsSet`, which also fails with my changes stashed. It sees an extra cookie-warning log line.
+
+**How it behaves**
+- **No scenarios:** `--once` creates the default scenario with 1 VU and 1 iteration.
+- **Single scenario:** `--once` keeps `exec`, `env`, `tags`, `options`, `startTime` and `gracefulStop`. It swaps the executor for `shared-iterations` with 1 VU and 1 iteration.
+- **Multiple scenarios:** it fails with "--once can run a single scenario only".
+- **Combined flags:** `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>". Both errors exit with the invalid-config code.
+- **Script options:** script-level `vus`, `iterations`, `duration` and `stages` are dropped.
+- **Config order:** the transform runs after config consolidation, as the issue asked.
+
+**Changes**
+- `lib/executor/once.go` holds the scenario transform, `ApplyOnce`.
+- `internal/cmd/options.go` defines the flag and the conflict checks.
+- `internal/cmd/test_load.go` calls them after config consolidation.
+- `run.go`, `archive.go` and `cloud.go` register the flag.
+
+**Tests:** `lib/executor/once_test.go` covers the no-scenario, single-scenario and multi-scenario cases. I added `TestApplyOnceFlag` to `internal/cmd/options_test.go` for the flag handling and the conflict error.
+
+I didn't add `--once` to `k6 cloud upload`, since the issue only lists `run`, `cloud run` and `archive`. Nothing is committed.

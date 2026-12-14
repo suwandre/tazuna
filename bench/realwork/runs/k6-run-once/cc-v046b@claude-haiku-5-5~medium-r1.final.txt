@@ -1,0 +1,27 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (both remote and `--local-execution`). The new tests pass and lint is clean. Four existing tests fail, but they fail the same way on untouched HEAD. I haven't committed anything.
+
+**Behavior**
+- **No scenarios:** runs `default()` with 1 VU and 1 iteration.
+- **One scenario:** rewritten as `shared-iterations` with 1/1, keeping `exec`, `env`, `tags`, and browser `options`. `startTime` and `gracefulStop` are dropped.
+- **Several scenarios:** fails with "--once can run a single scenario only".
+- **`--iterations`, `--vus`, `--duration`, or `--stage`:** fails with "--once cannot be combined with the … option".
+
+**Choices I made that you may want to change**
+- I also reject `--vus`, `--duration`, and `--stage`, not just `--iterations`, since they'd be meaningless with 1/1.
+- The conflict check applies to any source of those options, including a script's `options` and env vars, not only CLI flags.
+- The transform runs on consolidated options, before shortcut derivation. That makes the archive and remote cloud run see the same single-iteration scenario as local runs.
+- The flag is registered on `run`, `archive`, and `cloud run` only. I left it off `cloud upload`, which would have accepted it and ignored it.
+- When the script has no `exec`, the rewritten scenario sets `exec` to `default` explicitly. Behavior is identical.
+
+**Files**
+- New: `internal/cmd/once.go` (flag, `applyOnce`), `internal/cmd/once_test.go` (unit tests), `internal/cmd/tests/cmd_run_once_test.go` (CLI tests).
+- Modified: `internal/cmd/test_load.go` (applies the transform after consolidation), `run.go`, `archive.go`, `cloud.go` (register the flag).
+
+**Verification**
+- New unit and CLI tests pass with `-race`, and `internal/cmd/...` tests run except the failures below.
+- By hand: `archive --once` on a single scenario produced a `shared-iterations` 1/1 entry with `exec`/`env`/`tags` intact. A two-scenario `cloud run --once` failed before any network call.
+- `golangci-lint` reports 0 issues on `./internal/cmd/...`. gofmt is clean.
+- Four tests fail: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`, and `TestRunTags`. They fail identically on a clean HEAD worktree. The logs point to this sandbox blocking outbound HTTP and TLS traffic, but I didn't confirm that directly.
+- Not verified: the remote `cloud run` upload itself, since it needs a Grafana Cloud login.
+
+I didn't update any docs, since none in this tree covered the flags. Nothing is committed. If you want it committed, I'll make a branch off `master` per the repo's workflow with the Co-Authored-By trailer.

@@ -1,0 +1,13 @@
+`python3 -m sitegen build SRC OUT` now builds the example site with exit status 0. It writes the home page, the post and tag pages, `feed.xml` and the static files. The code is in `sitegen/`. I did not add a test suite.
+
+What I ran:
+- **Example site:** I built it and read the feed, the home page and the `tour` post page. The output matched the spec.
+- **Errors:** I copied the example and added one post with an impossible date (`2025-02-30`) and one that reused the slug `hello`. Both got their own `error: PATH: MESSAGE` lines, the exit status was 1, and an existing `OUT` folder was left untouched.
+- **Inline markup:** a single sample line covered `2 * 3 * 4`, emphasis, strong, code spans, links and escaped HTML. It rendered as the spec describes.
+- **Not checked:** I did not run the fenced code, heading or list rules beyond what the example posts use. I also did not run the build after the final cleanup (removing an unused helper in `sitegen/markdown.py`); it exited 0 but I did not re-read the output.
+
+Where the spec was silent, I chose the following:
+- **One error line per post:** each invalid post reports only its first problem.
+- **Invalid posts keep their slug:** a post that is invalid for another reason still holds its slug if the slug is well-formed. A later valid post reusing it gets the "already used by" error, naming the invalid file.
+- **Templates and `site.json`:** a missing or unreadable template or `site.json` is reported as an error. An unknown placeholder is reported as `templates/NAME: unknown placeholder "key"`. All four templates are checked even if nothing would use them.
+- **Odd emphasis input:** inputs like `***a***` follow the spec's "opens at the first place it can, closes at the nearest" rule literally. The spec doesn't pin down the result.

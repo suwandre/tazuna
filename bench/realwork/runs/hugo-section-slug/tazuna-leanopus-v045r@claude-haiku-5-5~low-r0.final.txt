@@ -1,0 +1,16 @@
+`slug` now works on section, taxonomy, and term pages. A section's slug replaces its directory segment in the URL of the section and all its descendants, in that language. The example from the request produces the expected paths.
+
+**Change (`hugolib/page__paths.go`)**
+- New helper `withAncestorSlugs` walks from the page's current section up through its parents. For each branch ancestor with a `slug`, it swaps that directory segment and reparses the path.
+- `createTargetPathDescriptor` applies it to both the page path and the section path. When no ancestor has a slug, the path is returned unchanged.
+
+**Tests (`hugolib/hugolib_integration_test.go`)**
+- `TestSectionSlugLocalizesDescendantURLs`: the help/how-to-frob example in English and Spanish. I confirmed it fails without the fix.
+- `TestTaxonomySlugLocalizesTermURLs`: a taxonomy slug carries over to its term pages.
+
+**Docs**
+- Updated the `slug` entry in `docs/content/en/content-management/front-matter.md`, which previously said it did not apply to section, taxonomy, or term pages.
+
+**Verification**
+- `go test ./hugolib/...`, `./resources/page/...`, and `./common/paths/...` pass, except four git-module tests in `hugolib`. Those need GitHub access, which this sandbox blocks.
+- I did not run `./check.sh`. `gofmt` and `go vet` on `hugolib` are clean.

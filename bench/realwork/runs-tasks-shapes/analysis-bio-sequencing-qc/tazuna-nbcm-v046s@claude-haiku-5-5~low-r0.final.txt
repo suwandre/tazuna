@@ -1,0 +1,14 @@
+I've written the run 42 QC answers to `answers.json` in the format the README asks for. Only S03 fails the acceptance threshold.
+
+Two corrections from `run_notes.md` shaped the numbers:
+- **S03 and S04 barcodes are swapped** relative to `samplesheet.csv`. S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`, so I matched reads to those barcodes.
+- **S08 is withdrawn** and is left out of every total, condition, and list. S05 spans lanes 1 and 2, so its reads are summed across both files.
+
+Headline results:
+- **Samples:** S03 is the only failing sample, at 70.44% passing. Every other sample is between 86.8% and 92.5%.
+- **Run:** 87.88% of reads pass overall.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Adapter-trimmed:** 3,899 reads.
+- **Top 6-mer:** GTCCAT for control, CTTGAC for treated.
+
+I ran the protocol with a script kept outside the data folder, reading both plain and gzipped FASTQ. I checked that the JSON parses and has the expected keys, but I had no independent reference implementation to compare against. The only file added to the repo is `answers.json`, which is untracked and not committed.

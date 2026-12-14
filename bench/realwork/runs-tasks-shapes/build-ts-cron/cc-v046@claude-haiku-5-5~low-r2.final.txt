@@ -1,0 +1,15 @@
+I implemented the library in `src/cron.ts` and added a test suite in `src/cron.test.ts`. All 15 tests pass under `node --test src/cron.test.ts`, and the README example runs and prints correct times. I did not commit anything.
+
+**What's in place**
+
+- **`parse`** handles the five-field syntax, names, macros, steps, and ranges as SPEC.md defines them. It throws `CronError` for every invalid case listed in the spec. It also rejects expressions that can never fire when day-of-week is unrestricted, such as `0 0 30 2 *`.
+- **`nextRuns`** returns whole minutes strictly after `from`. It skips by month, day, hour, and minute rather than stepping minute by minute, so 200 runs of `0 0 29 2 *` take a few milliseconds. It throws `RangeError` for a bad `count` or `from`.
+- **`matches`** ignores seconds and milliseconds.
+- **Day-of-month / day-of-week rule:** OR when both fields are restricted, AND when either starts with `*`.
+
+**Choices you may want to check**
+
+- `Schedule` has two extra booleans, `dayOfMonthRestricted` and `dayOfWeekRestricted`. The spec allows extra properties, but any scheduler that deep-compares a `Schedule` against the five-array shape will see them.
+- `matches` throws `RangeError` for an invalid `Date`. The spec doesn't say what it should do there.
+- `nextRuns` throws `RangeError` if the next run would fall past the largest JavaScript `Date`. The spec doesn't cover this case.
+- `7/2` in the day-of-week field is rejected, following the spec's rule that `a/n` means `a-6/n` there. The spec doesn't list this case explicitly.

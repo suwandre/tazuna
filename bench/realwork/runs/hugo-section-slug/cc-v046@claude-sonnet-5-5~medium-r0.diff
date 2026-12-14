@@ -1,0 +1,178 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..ad1cc83 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -109,6 +109,61 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// sectionDirWithSlugs returns the directory of p with any ancestor section
++// slugs applied, or "" if no slugs are set.
++func sectionDirWithSlugs(p *pageState, desc page.TargetPathDescriptor) string {
++	var dir string
++	if kinds.IsBranch(p.Kind()) {
++		if p.Kind() == kinds.KindHome {
++			return ""
++		}
++		dir = desc.Section.Base()
++	} else {
++		dir = desc.Path.ContainerDir()
++	}
++	if dir == "" || dir == "/" {
++		return ""
++	}
++
++	slugs := map[string]string{}
++	add := func(s page.Page) {
++		if s.IsHome() || s.Slug() == "" {
++			return
++		}
++		slugs[s.PathInfo().Base()] = s.Slug()
++	}
++	if kinds.IsBranch(p.Kind()) {
++		add(p)
++		for _, a := range p.Ancestors() {
++			add(a)
++		}
++	} else {
++		cs := p.CurrentSection()
++		add(cs)
++		for _, a := range cs.Ancestors() {
++			add(a)
++		}
++	}
++	if len(slugs) == 0 {
++		return ""
++	}
++
++	parts := strings.Split(strings.Trim(dir, "/"), "/")
++	out := make([]string, len(parts))
++	var changed bool
++	for i, part := range parts {
++		out[i] = part
++		if slug, ok := slugs["/"+strings.Join(parts[:i+1], "/")]; ok {
++			out[i] = slug
++			changed = true
++		}
++	}
++	if !changed {
++		return ""
++	}
++	return strings.Join(out, "/")
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+@@ -140,6 +195,10 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		desc.BaseName = pageInfoPage.BaseNameNoIdentifier()
+ 	}
+ 
++	if desc.URL == "" {
++		desc.SectionDir = sectionDirWithSlugs(p, desc)
++	}
++
+ 	addPrefix := func(filePath, link string) {
+ 		if filePath != "" {
+ 			if desc.PrefixFilePath != "" {
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..2d2bfce
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,60 @@
++package hugolib
++
++import "testing"
++
++// Slug in section, taxonomy and term pages should affect their and descendants' URLs.
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++disableKinds = ["rss", "sitemap"]
++[taxonomies]
++tag = "tags"
++-- content/help/_index.md --
++---
++title: Help
++slug: ayuda
++---
++-- content/help/how-to-frob/index.md --
++---
++title: Frob
++slug: como-frobear
++tags: [foo]
++---
++-- content/help/sub/_index.md --
++---
++title: Sub
++---
++-- content/help/sub/p.md --
++---
++title: P
++---
++-- content/other/p.md --
++---
++title: O
++---
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/foo/_index.md --
++---
++title: Foo
++slug: fu
++---
++-- layouts/page.html --
++{{ .Title }}
++-- layouts/list.html --
++{{ .Title }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/ayuda/index.html", true)
++	b.AssertFileExists("public/ayuda/como-frobear/index.html", true)
++	b.AssertFileExists("public/ayuda/sub/index.html", true)
++	b.AssertFileExists("public/ayuda/sub/p/index.html", true)
++	b.AssertFileExists("public/help/index.html", false)
++	b.AssertFileExists("public/other/p/index.html", true)
++	b.AssertFileExists("public/etiquetas/index.html", true)
++	b.AssertFileExists("public/etiquetas/fu/index.html", true)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..f2c1627 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -74,6 +74,10 @@ type TargetPathDescriptor struct {
+ 	// Used to create paginator links.
+ 	Addends string
+ 
++	// Overrides the section directory (for pages the container dir)
++	// when ancestor sections have a slug.
++	SectionDir string
++
+ 	// The expanded permalink if defined for the section, ready to use.
+ 	ExpandedPermalink string
+ 
+@@ -165,6 +169,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.SectionDir != "" {
++			pb.Add(d.SectionDir)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -206,7 +212,9 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			if d.SectionDir != "" {
++				pb.Add(d.SectionDir)
++			} else if dir := d.Path.ContainerDir(); dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

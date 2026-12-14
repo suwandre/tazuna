@@ -1,0 +1,484 @@
+diff --git a/src/cron.ts b/src/cron.ts
+new file mode 100644
+index 0000000..0ed2ac9
+--- /dev/null
++++ b/src/cron.ts
+@@ -0,0 +1,477 @@
++/**
++ * cronext: classic five-field cron expressions in TypeScript.
++ *
++ * Everything is interpreted in UTC.  There are deliberately no dependencies.
++ */
++
++export interface Schedule {
++  minute: number[];
++  hour: number[];
++  dayOfMonth: number[];
++  month: number[];
++  dayOfWeek: number[];
++}
++
++export class CronError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = "CronError";
++  }
++}
++
++/* -------------------------------------------------------------------------- */
++/* Field definitions                                                          */
++/* -------------------------------------------------------------------------- */
++
++interface FieldDefinition {
++  /** Human-readable name used in error messages. */
++  label: string;
++  /** Smallest accepted numeric value. */
++  min: number;
++  /** Largest accepted numeric value. */
++  max: number;
++  /** Last value used by `*` and by the `a/n` shorthand. */
++  last: number;
++  /** Lower-case three-letter names accepted in this field. */
++  names: ReadonlyMap<string, number> | null;
++  /** Turn an accepted numeric value into its canonical cron value. */
++  canonical: (value: number) => number;
++}
++
++const MONTH_NAMES = new Map<string, number>([
++  ["jan", 1],
++  ["feb", 2],
++  ["mar", 3],
++  ["apr", 4],
++  ["may", 5],
++  ["jun", 6],
++  ["jul", 7],
++  ["aug", 8],
++  ["sep", 9],
++  ["oct", 10],
++  ["nov", 11],
++  ["dec", 12],
++]);
++
++const DAY_NAMES = new Map<string, number>([
++  ["sun", 0],
++  ["mon", 1],
++  ["tue", 2],
++  ["wed", 3],
++  ["thu", 4],
++  ["fri", 5],
++  ["sat", 6],
++]);
++
++const identity = (value: number): number => value;
++const sundayIsZero = (value: number): number => (value === 7 ? 0 : value);
++
++const MINUTE_FIELD: FieldDefinition = {
++  label: "minute",
++  min: 0,
++  max: 59,
++  last: 59,
++  names: null,
++  canonical: identity,
++};
++
++const HOUR_FIELD: FieldDefinition = {
++  label: "hour",
++  min: 0,
++  max: 23,
++  last: 23,
++  names: null,
++  canonical: identity,
++};
++
++const DAY_OF_MONTH_FIELD: FieldDefinition = {
++  label: "day of month",
++  min: 1,
++  max: 31,
++  last: 31,
++  names: null,
++  canonical: identity,
++};
++
++const MONTH_FIELD: FieldDefinition = {
++  label: "month",
++  min: 1,
++  max: 12,
++  last: 12,
++  names: MONTH_NAMES,
++  canonical: identity,
++};
++
++const DAY_OF_WEEK_FIELD: FieldDefinition = {
++  label: "day of week",
++  min: 0,
++  max: 7,
++  last: 6,
++  names: DAY_NAMES,
++  canonical: sundayIsZero,
++};
++
++/** Real maximum day for each month, using 29 for February (there are leap years). */
++const DAYS_IN_MONTH: readonly number[] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
++
++/* -------------------------------------------------------------------------- */
++/* Parsing                                                                    */
++/* -------------------------------------------------------------------------- */
++
++interface ParsedExpression {
++  schedule: Schedule;
++  /** True when the day-of-month field text starts with `*`. */
++  dayOfMonthUnrestricted: boolean;
++  /** True when the day-of-week field text starts with `*`. */
++  dayOfWeekUnrestricted: boolean;
++}
++
++function isDigits(text: string): boolean {
++  return /^[0-9]+$/.test(text);
++}
++
++function parseValue(text: string, field: FieldDefinition): number {
++  if (isDigits(text)) {
++    const value = Number(text);
++    if (!Number.isSafeInteger(value) || value < field.min || value > field.max) {
++      throw new CronError(
++        `${field.label} value "${text}" is out of range (${field.min}-${field.max})`,
++      );
++    }
++    return value;
++  }
++
++  const name = text.toLowerCase();
++  const named = field.names?.get(name);
++  if (named !== undefined) {
++    return named;
++  }
++
++  throw new CronError(`invalid ${field.label} value "${text}"`);
++}
++
++function parseStep(text: string, field: FieldDefinition, item: string): number {
++  if (text === "") {
++    throw new CronError(`missing step in ${field.label} item "${item}"`);
++  }
++  if (!isDigits(text)) {
++    throw new CronError(`step in ${field.label} item "${item}" must be a positive integer`);
++  }
++
++  const step = Number(text);
++  if (!(step > 0)) {
++    throw new CronError(`step in ${field.label} item "${item}" must be a positive integer`);
++  }
++  return step;
++}
++
++function expandRange(start: number, end: number, step: number, field: FieldDefinition): number[] {
++  if (start > end) {
++    throw new CronError(
++      `range start ${start} is after range end ${end} in ${field.label} field`,
++    );
++  }
++
++  const values: number[] = [];
++  for (let value = start; value <= end; value += step) {
++    values.push(field.canonical(value));
++  }
++  return values;
++}
++
++function parseField(text: string, field: FieldDefinition): number[] {
++  const values: number[] = [];
++
++  for (const item of text.split(",")) {
++    if (item === "") {
++      throw new CronError(`empty item in ${field.label} field`);
++    }
++
++    const slashParts = item.split("/");
++    if (slashParts.length > 2) {
++      throw new CronError(`more than one step in ${field.label} item "${item}"`);
++    }
++
++    const base = slashParts[0];
++    const stepText = slashParts.length === 2 ? slashParts[1] : null;
++    const step = stepText === null ? 1 : parseStep(stepText, field, item);
++
++    if (base === "") {
++      throw new CronError(`missing value in ${field.label} item "${item}"`);
++    }
++
++    if (base === "*") {
++      // `*` means every value of the field.  For day of week that is 0-6,
++      // even though 7 is accepted as another spelling of Sunday.
++      values.push(...expandRange(field.min, field.last, step, field));
++      continue;
++    }
++
++    const dashParts = base.split("-");
++    if (dashParts.length > 2) {
++      throw new CronError(`invalid range in ${field.label} item "${item}"`);
++    }
++
++    if (dashParts.length === 2) {
++      const [startText, endText] = dashParts;
++      if (startText === "" || endText === "") {
++        throw new CronError(`incomplete range in ${field.label} item "${item}"`);
++      }
++
++      const start = parseValue(startText, field);
++      const end = parseValue(endText, field);
++      values.push(...expandRange(start, end, step, field));
++      continue;
++    }
++
++    const value = parseValue(base, field);
++
++    if (stepText === null) {
++      values.push(field.canonical(value));
++    } else {
++      // `a/n` is shorthand for `a-L/n`, where L is the field's last value.
++      values.push(...expandRange(value, field.last, step, field));
++    }
++  }
++
++  return [...new Set(values)].sort((a, b) => a - b);
++}
++
++function expandMacro(token: string): string {
++  switch (token.toLowerCase()) {
++    case "@yearly":
++    case "@annually":
++      return "0 0 1 1 *";
++    case "@monthly":
++      return "0 0 1 * *";
++    case "@weekly":
++      return "0 0 * * 0";
++    case "@daily":
++    case "@midnight":
++      return "0 0 * * *";
++    case "@hourly":
++      return "0 * * * *";
++    default:
++      throw new CronError(`unknown macro "${token}"`);
++  }
++}
++
++function canEverFire(dayOfMonth: readonly number[], months: readonly number[]): boolean {
++  for (const day of dayOfMonth) {
++    for (const month of months) {
++      if (day <= DAYS_IN_MONTH[month - 1]) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++function parseExpression(expr: string): ParsedExpression {
++  if (typeof expr !== "string") {
++    throw new CronError("cron expression must be a string");
++  }
++
++  const trimmed = expr.trim();
++  if (trimmed === "") {
++    throw new CronError("empty cron expression");
++  }
++
++  const tokens = trimmed.split(/[ \t]+/);
++  let rawFields: string[];
++
++  if (tokens[0].startsWith("@")) {
++    if (tokens.length !== 1) {
++      throw new CronError(`unknown macro expression "${trimmed}"`);
++    }
++    rawFields = expandMacro(tokens[0]).split(" ");
++  } else {
++    if (tokens.length !== 5) {
++      throw new CronError(`expected five fields but found ${tokens.length}`);
++    }
++    rawFields = tokens;
++  }
++
++  const [minuteText, hourText, dayOfMonthText, monthText, dayOfWeekText] = rawFields;
++
++  const minute = parseField(minuteText, MINUTE_FIELD);
++  const hour = parseField(hourText, HOUR_FIELD);
++  const dayOfMonth = parseField(dayOfMonthText, DAY_OF_MONTH_FIELD);
++  const month = parseField(monthText, MONTH_FIELD);
++  const dayOfWeek = parseField(dayOfWeekText, DAY_OF_WEEK_FIELD);
++
++  const dayOfMonthUnrestricted = dayOfMonthText.startsWith("*");
++  const dayOfWeekUnrestricted = dayOfWeekText.startsWith("*");
++
++  // With an unrestricted day of week, both day fields must match.  That makes
++  // it possible to write a day-of-month (for example the 30th) that does not
++  // exist in any selected month, in which case the expression never fires.
++  if (dayOfWeekUnrestricted && !canEverFire(dayOfMonth, month)) {
++    throw new CronError(
++      "expression can never fire: no selected day of the month exists in any selected month",
++    );
++  }
++
++  return {
++    schedule: { minute, hour, dayOfMonth, month, dayOfWeek },
++    dayOfMonthUnrestricted,
++    dayOfWeekUnrestricted,
++  };
++}
++
++/**
++ * Parse a five-field cron expression or one of the supported `@` macros.
++ *
++ * All returned values are sorted ascending and contain no duplicates.
++ */
++export function parse(expr: string): Schedule {
++  return parseExpression(expr).schedule;
++}
++
++/* -------------------------------------------------------------------------- */
++/* Matching                                                                   */
++/* -------------------------------------------------------------------------- */
++
++function dayMatches(
++  date: Date,
++  parsed: ParsedExpression,
++): boolean {
++  const dayOfMonthMatches = parsed.schedule.dayOfMonth.includes(date.getUTCDate());
++  const dayOfWeekMatches = parsed.schedule.dayOfWeek.includes(date.getUTCDay());
++
++  if (!parsed.dayOfMonthUnrestricted && !parsed.dayOfWeekUnrestricted) {
++    return dayOfMonthMatches || dayOfWeekMatches;
++  }
++  return dayOfMonthMatches && dayOfWeekMatches;
++}
++
++/**
++ * Whether the expression fires during the minute containing `date`.
++ * Seconds and milliseconds are ignored.
++ */
++export function matches(expr: string, date: Date): boolean {
++  const parsed = parseExpression(expr);
++
++  if (!(date instanceof Date) || !Number.isFinite(date.getTime())) {
++    return false;
++  }
++
++  const { schedule } = parsed;
++  return (
++    schedule.month.includes(date.getUTCMonth() + 1) &&
++    schedule.hour.includes(date.getUTCHours()) &&
++    schedule.minute.includes(date.getUTCMinutes()) &&
++    dayMatches(date, parsed)
++  );
++}
++
++/* -------------------------------------------------------------------------- */
++/* Next runs                                                                  */
++/* -------------------------------------------------------------------------- */
++
++function isValidDate(value: unknown): value is Date {
++  return value instanceof Date && Number.isFinite(value.getTime());
++}
++
++/** Construct a UTC Date without JavaScript's special handling of years 0-99. */
++function utcDate(
++  year: number,
++  monthIndex: number,
++  day: number,
++  hour: number,
++  minute: number,
++): Date {
++  const date = new Date(0);
++  date.setUTCFullYear(year, monthIndex, day);
++  date.setUTCHours(hour, minute, 0, 0);
++  return date;
++}
++
++/** First value in a sorted array that is strictly greater than `value`. */
++function firstAfter(values: readonly number[], value: number): number | undefined {
++  for (const candidate of values) {
++    if (candidate > value) {
++      return candidate;
++    }
++  }
++  return undefined;
++}
++
++/**
++ * The next `count` UTC instants at which `expr` fires, strictly after `from`,
++ * earliest first.
++ */
++export function nextRuns(expr: string, from: Date, count: number): Date[] {
++  if (!Number.isInteger(count) || count < 1 || count > 1000) {
++    throw new RangeError("count must be an integer from 1 to 1000");
++  }
++  if (!isValidDate(from)) {
++    throw new RangeError("from must be a valid Date");
++  }
++
++  const parsed = parseExpression(expr);
++  const { schedule } = parsed;
++
++  const monthSet = new Set(schedule.month);
++  const hourSet = new Set(schedule.hour);
++  const minuteSet = new Set(schedule.minute);
++
++  const results: Date[] = [];
++
++  // Whole minutes strictly after `from`.
++  let candidate = new Date(Math.floor(from.getTime() / 60_000) * 60_000 + 60_000);
++
++  while (results.length < count) {
++    const time = candidate.getTime();
++    if (!Number.isFinite(time)) {
++      throw new RangeError("no representable next run exists after the given date");
++    }
++
++    const year = candidate.getUTCFullYear();
++    const monthIndex = candidate.getUTCMonth();
++    const month = monthIndex + 1;
++
++    if (!monthSet.has(month)) {
++      const nextMonth = firstAfter(schedule.month, month);
++      if (nextMonth !== undefined) {
++        candidate = utcDate(year, nextMonth - 1, 1, 0, 0);
++      } else {
++        candidate = utcDate(year + 1, schedule.month[0] - 1, 1, 0, 0);
++      }
++      continue;
++    }
++
++    const day = candidate.getUTCDate();
++    if (!dayMatches(candidate, parsed)) {
++      candidate = utcDate(year, monthIndex, day + 1, 0, 0);
++      continue;
++    }
++
++    const hour = candidate.getUTCHours();
++    if (!hourSet.has(hour)) {
++      const nextHour = firstAfter(schedule.hour, hour);
++      if (nextHour !== undefined) {
++        candidate = utcDate(year, monthIndex, day, nextHour, 0);
++      } else {
++        candidate = utcDate(year, monthIndex, day + 1, 0, 0);
++      }
++      continue;
++    }
++
++    const minute = candidate.getUTCMinutes();
++    if (!minuteSet.has(minute)) {
++      const nextMinute = firstAfter(schedule.minute, minute);
++      if (nextMinute !== undefined) {
++        candidate = utcDate(year, monthIndex, day, hour, nextMinute);
++      } else {
++        candidate = utcDate(year, monthIndex, day, hour + 1, 0);
++      }
++      continue;
++    }
++
++    results.push(new Date(time));
++    candidate = new Date(time + 60_000);
++  }
++
++  return results;
++}
+\ No newline at end of file

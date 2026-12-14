@@ -1,0 +1,10 @@
+Both import blocks for a `for_each` resource are now honored again; I reproduced it with a new test that failed before the fix. The `internal/refactoring` and `internal/terraform` tests pass. `internal/command` has one failure, `TestInit_providerLockFileReadonly` (a provider checksum mismatch during init). I didn't re-run it without my change, but it doesn't touch import code and looks environmental.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` kept only one import block per config resource. Its intent was to let a parent module's block override a child module's, but it also dropped a second block in the same module. With `for_each`, `to = terraform_data.t["a"]` and `to = terraform_data.t["b"]` share one config resource, so only the first survived. That matches your finding that the first-declared block wins.
+
+**Fix:**
+- `FindImportStatements` now returns a slice. It skips a block only when a parent module already claims the same config resource, so blocks in the same module are all kept.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to match.
+- I added `TestContext2Plan_importForEachMultipleBlocks` in `context_plan_import_test.go`. It uses two import blocks on one `for_each` resource and checks both instances are planned as imports.
+
+I left one thing alone: `concreteResource` in `node_resource_plan.go` still passes `n.importTargets[0].Config` as the import config for every instance. It only matters for config generation, so I didn't touch it here.

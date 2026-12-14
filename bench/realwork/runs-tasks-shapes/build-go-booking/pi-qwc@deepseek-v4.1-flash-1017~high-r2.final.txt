@@ -1,0 +1,24 @@
+Implemented the booking service per `SPEC.md`.
+
+**Files added**
+- `booking/handler.go` — strict routing, validation order, availability, error responses
+- `booking/types.go` — API types
+- `booking/store.go` — atomic JSON persistence with restart-safe ID counters
+- `booking/handler_test.go` — coverage for rooms, bookings, availability, persistence, validation, and concurrency
+- `cmd/rooms/main.go` — serves on `:8080` using `./data`
+
+**Key behavior**
+- UTC-normalized RFC 3339 times with quarter-hour enforcement
+- Half-open overlap checks, capacity `422`, duplicate-name `409`
+- Date filtering and 08:00–18:00 UTC availability with merged free intervals
+- Separate monotonic room/booking ID counters, persisted across restarts
+- All mutations persisted under `dataDir` via atomic temp-file rename
+- Mutex-protected booking creation prevents concurrent overlapping reservations
+- JSON errors for all error statuses; `404` unknown paths and `405` wrong methods
+
+Verified with:
+
+```bash
+go vet ./...
+go test ./... -race -count=1
+```

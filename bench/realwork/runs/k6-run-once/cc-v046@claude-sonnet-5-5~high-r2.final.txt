@@ -1,0 +1,22 @@
+I added `--once` to `k6 run`, `k6 archive` and `k6 cloud run`, including `--local-execution`. The new tests and lint pass. A few tests in `internal/cmd` and `internal/cmd/tests` fail, and they fail the same way on a clean checkout. I did not try `k6 cloud run` end to end against Grafana Cloud.
+
+It also shows up on `k6 cloud upload` and the legacy `k6 cloud`, because the flag lives in the shared option flag set. I didn't add a release note, since there's no `upcoming` directory in `release notes/`.
+
+**How it behaves**
+- **No scenarios:** a `default` scenario runs 1 VU and 1 iteration. Script options like `vus` and `duration` are discarded.
+- **One scenario:** its executor is replaced with `shared-iterations` at 1 VU and 1 iteration. `exec`, `env`, `tags` and `options` (including browser options) are kept. `startTime`, `gracefulStop` and the old executor fields are dropped.
+- **Several scenarios:** it fails with `--once can run a single scenario only`.
+- **Combined with `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --<flag>`, using the exit code for invalid config.
+- **Setup and teardown:** `setup()` and `teardown()` run as normal.
+- **Cloud and archive:** the transform is applied after config consolidation, so the archive and `k6 cloud run` both carry the once-scenario.
+
+The scenario transform is `DeriveOnceScenario` in `lib/executor/execution_config_shortcuts.go`. The flag definition and conflict checks are in `internal/cmd/options.go`, and `internal/cmd/test_load.go` applies it after consolidation.
+
+**Tests**
+- **`lib/executor/execution_config_once_test.go`:** unit tests for no scenarios, empty scenarios, one scenario with its fields preserved, and multiple scenarios.
+- **`internal/cmd/once_test.go`:**
+  - End-to-end `k6 run --once` runs for the default function and for a single scenario. The single-scenario run checks that `exec`, `env` and the scenario name carry through, and that the iteration runs once with `setup()` and `teardown()`.
+  - The multiple-scenario error and the four flag conflicts.
+  - An archive test checking the archived scenario is `shared-iterations` with 1 VU and 1 iteration, `exec`, `env` and `tags` preserved, and no top-level `vus` or `duration`.
+
+**Failing tests:** `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags` in `internal/cmd/tests`, and `TestStdLogOutputIsSet` in `internal/cmd`. Everything else in `lib/executor` and `internal/cmd` passes with `-race` when that last test is skipped.

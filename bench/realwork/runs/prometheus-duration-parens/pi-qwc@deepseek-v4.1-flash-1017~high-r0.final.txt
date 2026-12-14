@@ -1,0 +1,22 @@
+Implemented the fix.
+
+### Changes
+- Parenthesized plain duration literals are now wrapped in a `DurationExpr` with `Wrapped: true` instead of collapsing to a bare `*NumberLiteral`.
+- Handled unary `+`/`-` forms such as `foo offset +(5)` and `foo offset -(5)`, preserving parentheses on round-trip.
+- Updated duration pretty-printing to omit unary plus.
+- Updated duration AST translation/UI serialization to handle wrapped unary-plus literals.
+- Added regression tests for:
+  - `foo offset (5)` → `foo offset (5s)`
+  - `foo offset +(5)` → `foo offset (5s)`
+  - `foo offset -(5)` → `foo offset -(5s)`
+  - `foo offset (5m)` → `foo offset (5m)`
+  - `foo[(5s)]` → `foo[(5s)]`
+
+### Verification
+Regenerated the parser with `goyacc`, then ran:
+
+```bash
+go test ./promql/... ./web/api/v1 -count=1
+```
+
+All tests pass.

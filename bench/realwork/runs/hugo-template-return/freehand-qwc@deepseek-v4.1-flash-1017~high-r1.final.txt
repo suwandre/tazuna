@@ -1,0 +1,26 @@
+Implemented the improved `return` behavior.
+
+### What changed
+
+- Added a `ReturnErr` sentinel error in the text template execution package.
+- `return` is now a real template function that returns this sentinel, with an optional value.
+- Execution detects the sentinel and immediately unwinds the current template, so `return` now:
+  - works in partials and regular templates,
+  - can appear anywhere, including inside conditionals, loops, and `with` blocks,
+  - stops execution immediately rather than being evaluated later.
+- Partials capture the sentinel’s value and return it to the caller. Rendered output before an early return is discarded.
+- Kept support for existing syntax such as `{{ return add . 42 }}` as well as `{{ return (add . 42) }}`.
+- Preserved the no-value `return` behavior in partials: it returns an empty string of the template’s output type.
+- Removed the old partial-return AST wrapper/template transformation machinery.
+- Updated the `return`, `partials.Include`, and `partials.IncludeCached` documentation.
+- Added tests for early returns in partials and regular templates, branch-dependent returns, fallthrough rendering, false return values, and no-value returns.
+- Updated the old pipeline-return test to reflect the new early-exit semantics.
+
+### Tests run
+
+- `go test ./tpl/... -skip 'TestVimeoShortcode|TestXShortcodes' -count=1`
+- `go test ./hugolib -run 'Return|Partial' -count=1`
+- `go test ./resources/resource_transformers/templates -count=1`
+- `go build ./...`
+
+All relevant tests pass. The only failures in the full `hugolib` run were unrelated network-dependent module tests.

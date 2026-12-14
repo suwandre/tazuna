@@ -1,0 +1,15 @@
+`--once` is added. On a sample single-scenario script it ran 1 VU and 1 iteration and kept the scenario's `exec` and `env`. The new tests for it pass. I only tried `k6 run` by hand. I didn't run `k6 cloud run` or `k6 archive`, so those rely on the shared code path.
+
+One test fails: `TestStdLogOutputIsSet` in `internal/cmd`. It also fails with my changes stashed, so it isn't caused by this work. The failure shows a "Blocked by the benchmark" error on a request to example.com. I didn't run the rest of the `internal/cmd` tests separately from that failure.
+
+- **Flag:** `--once` is registered in `optionFlagSet()` in `internal/cmd/options.go`. That shared set is used by `run`, `archive`, `cloud run` and `cloud upload`, so all four accept it.
+- **No scenarios:** the script runs the `default` scenario with 1 VU and 1 iteration.
+- **Single scenario:** the scenario's name, `exec`, `env`, `tags`, options and `gracefulStop` are kept. The executor becomes `shared-iterations` with 1 VU and 1 iteration, and `startTime` is reset.
+- **Discarded fields:** `vus`, `iterations`, `duration` and `stages` are cleared, including any set in the script's own options.
+- **Multiple scenarios:** it fails with "--once can run a single scenario only".
+- **Combined with `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with "--once cannot be combined with --iterations" (or the flag you used).
+- **Exit code:** both errors use the invalid-config exit code.
+
+The transform runs on the consolidated config before derivation, so it avoids the problems with the shortcut flags that #883 and #2529 describe. The cloud and archive paths pick it up from the same config. I put the logic in the new `internal/cmd/once.go` and call it from `internal/cmd/test_load.go`. I also added a small `GetBaseConfig()` method on `BaseConfig` in `lib/executor/base_config.go`, so the scenario's base settings can be copied.
+
+The tests are in `internal/cmd/once_test.go`. They cover the no-scenario, single-scenario and multi-scenario cases and the flag conflict. I haven't committed anything.

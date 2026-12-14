@@ -1,0 +1,41 @@
+Your 2025 return is in `answers.json`. The result is a **refund of 2,526.80 T**: income tax after credits comes to 17,789.75 T and you've already paid 20,316.55 T.
+
+| Figure | T |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term, before netting | −13,586.32 / 35,361.97 |
+| Taxable capital gains / losses carried to 2026 | 5,443.91 / 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80 (refund)** |
+
+How I read the rules where a choice was needed:
+- **Employment:** Westbrook's corrected statement replaces its first one. Joel's 2024 Kettle Lane statement is left out. Ada's pension contributions add up to 10,799.10, so they're capped at 10,000.
+- **Interest:** the 2024 Harbour certificate is excluded. Pia's 23.07 is included because the rule covers every member of the household. The two Lumen interest corrections reduce the total.
+- **Shares:**
+  - Cancelled trades are ignored.
+  - For Fernhill, which doesn't say which purchase a sale comes from, sales are matched to purchases first in, first out, per account and share, using the full history.
+  - The two classes are netted into a long-term gain of 21,775.65. Only half of that (10,887.83) can be offset by your 13,300.22 of losses from earlier years, so the rest carries forward to 2026.
+- **Rental:**
+  - Rent is counted by the date it was received. January 2025's rent arrived on 30 Dec 2024, so it's out. January 2026's rent, paid early on 29 Dec 2025, is in.
+  - Deposits, improvements (kitchen, solar panels, the Unit B bathroom) and mortgage repayments are excluded.
+  - Costs for the whole building count at 96/175 (Unit A's share of the floor area). The insurance refund reduces the insurance cost.
+- **Donations:**
+  - Only charities on the register on the date of each donation count. So Lantern Literacy donations after 30 June are out, Greenway donations before 1 April are out, and payees not on the register are excluded.
+  - The 2,000 to North Shore Lifeboats is capped at 1,500, and Riverbank's total of 1,726.50 is also capped at 1,500.
+  - The 10% of total income limit wasn't reached.
+- **Refund receipts** are dated and categorised like the receipt they refund. For example, the full 80.00 refund cancels the January Lantern donation.
+- **Children:**
+  - Childcare counts only for Pia and Ole, because Max turns 13 in 2025. Pia's total is capped at 4,000.
+  - The child credit covers 3 children, because Lina turns 18 on 30 Nov 2025. It is reduced by 6% of the total income above 150,000.
+- **Work expenses:** only Ada's spending above 600 counts (624.47). Joel's 289.09 is under the 600 threshold.
+- **Tax paid** = tax withheld on the counted employment statements (17,059.30) + tax withheld on domestic (TWX) dividends (657.25) + the four 2025 instalments (2,600). The 2024 balance payment, the late-payment interest and the 2023 refund are for other years, so they're left out.
+
+To check the figures, I calculated everything in exact decimals and rounded each figure once, as RULES.md requires. The script also checks the source data as it runs: northgate lots are never oversold, every Fernhill sale is fully matched to earlier purchases, and gross dividend amounts equal net plus tax withheld. I also made sure the payee on each donation receipt matches the charity register. The script is `../work/compute.py`, outside the repo; run it with `python3 -I ../work/compute.py documents`.

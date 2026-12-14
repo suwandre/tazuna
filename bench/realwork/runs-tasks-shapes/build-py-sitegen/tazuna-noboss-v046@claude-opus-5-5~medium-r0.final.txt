@@ -1,0 +1,19 @@
+I've built `sitegen` in Python using only the standard library. `python3 -m sitegen build example /tmp/example-out` exits 0 and writes the home page, the two published post pages, three tag pages, `feed.xml` and `static/style.css`. The draft post `ideas.md` is correctly left out of all of them. I read through the generated files and they match the spec. The 9 tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests`).
+
+**What's there**
+- `sitegen/markdown.py` handles the Markdown: code fences, headings, lists and paragraphs, plus code spans, escaping, links and bold/italic in that order. It also produces the plain-text summary used in the feed.
+- `sitegen/build.py` checks `site.json`, the templates and the posts, renders the pages and feed, and writes the output.
+- `sitegen/__main__.py` is the `build SRC OUT` command.
+- The tests cover the Markdown edge cases from the spec, a full build of `example/`, a site with no published posts, and the error cases. For errors they check that there's one line per problem, that a duplicate slug names the earlier file, and that `OUT` is not created or changed.
+
+**Choices where the spec leaves room** (other tools might care about these):
+- **Error order:** `site.json` first, then the templates (base, post, index, tag), then posts by file name. Each invalid post gets exactly one line: its first problem.
+- **Duplicate slugs:** only posts that are otherwise valid count. A post that already has an error doesn't also get a duplicate-slug line, and its slug doesn't block later posts. The error names the first file that used the slug.
+- **Unknown placeholders:** each distinct unknown key in a template gets its own line, e.g. `unknown placeholder "{{ nope }}"`.
+- **Error text:** only the `error: PATH: ` part is fixed by the spec; the wording after it is mine.
+- **Other exit codes and missing folders:** wrong command-line arguments print a usage line and exit with 2. A missing `content/` folder is reported as `error: content: folder not found`.
+- **Bold inside italic:** `*a **b** c*` becomes `<em>a <strong>b</strong> c</em>`. If the asterisks would produce overlapping tags, I keep the HTML properly nested rather than output broken tags.
+- **Spaces:** "Blank line" and the trailing space allowed after `---` follow the spec literally: spaces only, not tabs.
+- **Writing the output:** everything is rendered and the static files are read into memory before `OUT` is touched. So an invalid site never changes `OUT`, and putting `OUT` inside `SRC` doesn't break the copy.
+
+Nothing has been committed.

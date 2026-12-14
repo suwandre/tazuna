@@ -1,0 +1,24 @@
+Implemented the full booking service.
+
+**Files**
+- `booking/booking.go` — HTTP routing, validation, bookings, listings, availability
+- `booking/store.go` — in-memory state, persistence, atomic saves, ID counters
+- `booking/booking_test.go` — comprehensive API, persistence, routing, and concurrency tests
+- `cmd/rooms/main.go` — serves the handler on `:8080`, using `./data`
+- `README.md` — run/test instructions
+
+**Key behaviours covered**
+- All endpoints from the spec, including UTC normalization, quarter-hour validation, half-open overlap checks, date filtering, and merged availability intervals.
+- Correct status codes: 201/204/400/404/405/409/422.
+- JSON errors with `Content-Type: application/json`.
+- Durable state under `dataDir`, atomic writes, counters preserved across restarts and deletions.
+- Mutex-protected booking insertion so concurrent requests cannot create overlapping bookings.
+- Unknown paths → 404, known paths with wrong methods → 405.
+
+Validation completed with:
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+```

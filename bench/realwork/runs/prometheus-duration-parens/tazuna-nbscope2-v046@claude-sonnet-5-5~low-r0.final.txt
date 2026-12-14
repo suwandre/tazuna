@@ -1,0 +1,18 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, and the `./promql/...` tests pass, including the new cases.
+
+A parenthesised number literal inside a duration expression is now stored as a `*DurationExpr` (unary `+`, `Wrapped: true`). It is no longer a bare `*NumberLiteral`. That reuses the existing `Wrapped` mechanism, so I didn't add a field to `NumberLiteral`. The engine already evaluates unary `+`, so evaluation is unchanged.
+
+| Input | `Expr.String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+- **Printing:** `foo offset (5)` prints as `(5)`, not `(5s)`. The `+` is dropped, as it already was for `foo offset +(5*2)`.
+- **Parse tree:** `foo offset +(5)` and `foo offset -(5)` used to parse to a plain `OriginalOffset` of ±5s. They now set `OriginalOffsetExpr`, because a parenthesised literal no longer folds into a plain duration. I updated those two expectations in `parse_test.go`. I also added the round-trip cases to `printer_test.go`.
+- **Parser not regenerated:** `goyacc` isn't installed here. I edited `generated_parser.y` and `generated_parser.y.go` by hand to match, so please run `make parser` to confirm the generated file is identical.
+- **Unchecked:** `foo offset (0)` goes through the same path now. I didn't check how it behaves, and the `(0)` / `-(0)` offset and range cases have no test.
+
+The main code change is in `promql/parser/parse.go`, plus the `paren_duration_expr` rule in the grammar.

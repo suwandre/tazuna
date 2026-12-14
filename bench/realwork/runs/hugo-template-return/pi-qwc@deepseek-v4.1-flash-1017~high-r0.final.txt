@@ -1,0 +1,19 @@
+Implemented the improved `return` behavior.
+
+### Changes
+- Added a `texttemplate.ReturnError` sentinel trapped during template execution.
+- `return` now:
+  - Works in any template, not just partials.
+  - Stops execution immediately, including inside `if`, `with`, and `range`.
+  - Returns optional values from partials, including falsy values and explicit `nil`.
+  - Only stops the invoked template for `template`/`block` calls.
+  - Supports existing forms like `{{ return add . 42 }}` and pipelines.
+- Removed the old partial return wrapper and `contextWrapper` machinery.
+- Added argument validation for `{{ return 1 2 }}`.
+- Updated `return`, `partial`, and `partialCached` documentation.
+- Added integration coverage, including nested templates and shortcodes.
+
+### Verification
+- `go test ./tpl/... -skip '^TestVimeoShortcode$' -count=1` passes.
+- `go test ./hugolib -run 'Return|Template|Partial|Decorator|Shortcode' -count=1` passes.
+- Full `hugolib` only fails on pre-existing network/module-download tests.

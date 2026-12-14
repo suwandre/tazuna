@@ -1,0 +1,31 @@
+Implemented the round-trip fix in `promql/parser`.
+
+### Changes
+- Added `NumberLiteral.Wrapped` so parenthesized scalar literals in duration positions retain their parentheses.
+- Changed duration-expression AST holders from `*DurationExpr` to `Expr`:
+  - `MatrixSelector.RangeExpr`
+  - `SubqueryExpr.RangeExpr`, `OriginalOffsetExpr`, `StepExpr`
+  - `VectorSelector.OriginalOffsetExpr`
+- Updated parser actions so wrapped literals are stored even when they evaluate to a single literal:
+  - offset, range, and subquery step/range positions
+  - unary minus around a wrapped literal remains outside the parentheses: `-(5)` not `(-5)`
+- Updated printing:
+  - `NumberLiteral.String()` emits parentheses when `Wrapped` is set.
+  - Subquery step printing now prefers `StepExpr` over the evaluated duration.
+- Regenerated `generated_parser.y.go` with `goyacc`.
+
+### Tests
+Added printer round-trip cases covering:
+- `foo offset (5)`
+- `foo offset +(5)` → `foo offset (5)`
+- `foo offset -(5)`
+- `foo offset (5m)`
+- `foo[(5s)]`
+- `foo[(5s)+1s]` → `foo[(5s) + 1s]`
+- `foo[(5s):(2s)] offset (1s)`
+
+Updated existing parse expectations for `foo offset +(5)` / `foo offset -(5)`.
+
+### Verification
+- `go test ./promql/... ./web/api/v1/...` — passed
+- `go build ./...` — passed

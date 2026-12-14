@@ -1,0 +1,14 @@
+Quoted `{` and `}` no longer affect block parsing. The issue's example now adapts to a `respond` with body `{`, and the caddyfile and httpcaddyfile tests pass with `-race`. Lint reports 0 issues on both packages.
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared token text against `{`/`}` without checking it. So `"{"` was treated as a real block opener.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isSyntax(text)`, true only for unquoted, non-heredoc tokens with that text.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-delimiter check now uses `isSyntax`. This includes the import-substitution nesting count, so a snippet containing quoted braces splices correctly. I also dropped a `wasQuoted == 0` guard in `directive()` that the new helper makes redundant.
+
+**Tests added:**
+- `caddyconfig/caddyfile/quoted_braces_test.go`: quoted `{`, `}`, both in one line, backtick-quoted, heredoc, and a quoted `{` with a real block. Also error cases where the quoted brace must not close or open a block, and an imported snippet with quoted braces.
+- `caddyconfig/caddyfile/quoted_braces_dispenser_test.go`: `NextArg`, `NextBlock` with quoted braces as arguments and inside a block.
+- `caddyconfig/httpcaddyfile/quoted_braces_test.go`: adapts the issue's example and a `"}"` variant to JSON.
+
+**Not changed:** On the original code, an unquoted `handle x { ... }` at EOF with no outer `}` is accepted, and I left that alone since it's outside this issue. Also, I did not commit anything. If you open a PR, the project's CONTRIBUTING requires disclosing AI-assisted changes to reviewers.

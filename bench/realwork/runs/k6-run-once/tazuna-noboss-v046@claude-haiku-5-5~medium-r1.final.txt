@@ -1,0 +1,18 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). I checked it against a built binary and the touched packages' tests pass with `-race`. I did not commit, since you didn't ask for one.
+
+**Behavior**
+- **No scenarios (`export default`)**: runs `default()` as a `shared-iterations` scenario with 1 VU and 1 iteration.
+- **Single scenario**: keeps its name, `exec`, `env`, `tags`, and `options` (browser config). Drops `vus`, `iterations`, `duration`, `stages`, `startTime`, `gracefulStop`, and `maxDuration`. `setup()` and `teardown()` run normally.
+- **Multiple scenarios**: errors with `--once can run a single scenario only, but N scenarios are defined`.
+- **Explicit `--vus`/`-u`, `--iterations`/`-i`, `--duration`/`-d`, or `--stage`/`-s` alongside `--once`**: errors with `--once cannot be combined with --<flag>`. Both errors exit with code 104 (invalid config).
+
+**Changes**
+- `lib/executor/execution_config_once.go`: new `ApplyOnceScenario`, which does the rewrite.
+- `internal/cmd/options.go`: the `--once` flag set and the conflict check.
+- `internal/cmd/test_load.go`: applies the rewrite after config consolidation and before derivation, so archive and cloud get the same options.
+- `run.go`, `archive.go`, `cloud.go`: register the flag. `cloud upload` does not get it.
+- Tests: `lib/executor/execution_config_once_test.go` and `internal/cmd/options_once_test.go`, covering each path and error case, plus flag registration on each command.
+
+**Choices I made that you may want to change**
+- Only CLI shortcut flags trigger the conflict error. Shortcut values set in the script's `options` are dropped silently. Shortcut values from `K6_VUS`/`K6_ITERATIONS` env vars are also dropped silently.
+- For a single scenario, I kept only the fields listed in the proposal (`exec`, `env`, `tags`, `options`). Everything else resets to defaults.

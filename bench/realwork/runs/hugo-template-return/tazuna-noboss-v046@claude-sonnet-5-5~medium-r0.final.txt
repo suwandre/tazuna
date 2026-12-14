@@ -1,0 +1,25 @@
+`return` now works early, from any template, via a sentinel error. The `tpl/partials` and `hugolib` template tests pass. `TestVimeoShortcode` in `tpl/tplimpl` fails, and it fails the same way on the base commit.
+
+I didn't run `./check.sh`.
+
+**How it works**
+- **Sentinel:** `texttemplate.ReturnError{Value}` is the sentinel. The `return` function (`partials.Namespace.Return`, still aliased as `return`) takes an optional first argument and returns that error.
+- **Trapping:** `evalCall` in the forked `texttemplate` turns it into a panic, and `errRecover` hands it back to the caller as the execution error. That was the only change in `exec.go`/`hugo_template.go` besides a small recover in `walkTemplate`.
+- **Plain templates:** `TemplateStore.ExecuteWithContext` swallows the sentinel, so returning from a page, shortcode or any other template just ends it.
+- **Partials:** `doInclude` renders into a buffer. If the sentinel comes back, its value is the partial's result. Otherwise the output is the result, as before.
+- **Nested templates:** `{{ template "x" }}` traps it, so `return` there only exits that template.
+- **`try`:** `try` re-panics it, so `try` can't swallow a return.
+
+**Removed**
+The `partialReturnWrapper` template rewrite, `contextWrapper`, `returnNode` and `ParseInfo.HasReturn` are gone.
+
+**One transform stays**
+`{{ return add . 42 }}` is existing syntax that `TestPartialWithReturn` covers. A function-style `return` would try to pass `add` as a value. So a small parse-time step (`wrapReturnArgs`) rewrites it to `return (add . 42)`.
+
+**Tests**
+I added `TestReturnEarlyAndNotLast` in `tpl/partials/partials_integration_test.go`. It covers:
+- early return inside `if` and inside `range`
+- return with no value
+- return in a text partial, which discards the later output
+- a command-style return
+- return in a regular template, and inside a `{{ define }}` called with `{{ template }}`

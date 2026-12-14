@@ -1,0 +1,15 @@
+Done. `answers.json` is written with the protocol-computed QC for run 42.
+
+Applied corrections from `run_notes.md`:
+- Swapped S03/S04 barcodes (`TTAGGCAT` → S03, `TGACCAGT` → S04)
+- Included S05 lanes 1 and 2
+- Excluded withdrawn S08 from all totals, conditions, and lists
+
+Key results:
+- Total reads analyzed: **23,050**; passing: **20,256** (`run_pct_passing` **87.88**)
+- Discarded: **1,862** too short, **298** too many N, **634** low quality
+- Adapter-trimmed reads: **3,899**
+- Top 6-mers: control **GTCCAT**, treated **CTTGAC**
+- Failing samples: **["S03"]** (70.44% passing)
+
+Artifacts: `answers.json`, with the reproducible analysis in `qc.py`.

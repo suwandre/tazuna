@@ -1,0 +1,17 @@
+I wrote the run 42 QC answers to `answers.json` in the repo root, in the README's format.
+
+Two things from `run_notes.md` shaped the numbers:
+- **Barcodes swapped:** S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`, the reverse of `samplesheet.csv`. I followed the notes.
+- **S08 withdrawn:** I left it out of every per-sample key, total, condition and list. Its `GATCAGTC` file is skipped.
+
+S05 has two lane files (L001 and L002), and I combined them into one sample.
+
+Results:
+- **Reads in and passing:** S01 3320/3600, S02 2902/3200, S03 2395/3400, S04 2749/3000, S05 2358/2550, S06 3494/3800, S07 3038/3500.
+- **Run pass rate:** 87.88%.
+- **Discarded:** too_short 1862, too_many_n 298, low_quality 634.
+- **Adapter-trimmed reads:** 3899.
+- **Top 6-mer:** control `GTCCAT`, treated `CTTGAC`.
+- **Failing samples:** `["S03"]`, at 70.44% passing. Every other sample passes both thresholds.
+
+I computed these with a throwaway script in `/tmp/qc42/`. It checks that every record has four lines and matching sequence and quality lengths, and it raised no errors. I did not write a test file, since the task was to produce the answers and not to change code. I did not commit anything.

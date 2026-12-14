@@ -1,0 +1,31 @@
+`answers.json` is written with all nine figures from the memo. Here's what they say, and how I got there.
+
+## Results (FY2025, USD, external only)
+
+| Line | USD |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Marketing | 4,138,147.30 |
+| R&D | 6,072,650.41 |
+| G&A | 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+
+- **Intercompany revenue eliminated:** 1,744,148.40
+- **Top customers:** C-5283 (2,361,540.88), C-6732 (1,915,776.92), C-1478 (1,705,295.76)
+- **Q4 vs Q3 revenue growth:** +5.76% (Q3 8,188,206.41 → Q4 8,660,038.28)
+- **Reversal entries excluded:** 840 (280 per subsidiary)
+
+## How it was done
+
+- Each entry was converted at its own month's average rate, keyed by entry month and currency per subsidiary (US01 USD, DE01 EUR, JP01 JPY); amounts were converted before any aggregation, and only the finals were rounded.
+- **DE01 duplicates:** 72 entry ids appear twice in the German export; these were collapsed to one entry each (all duplicate copies were identical). Without this, COGS and opex would have been overstated.
+- **Reversals (rule 2):** each file has 140 reversing entries targeting 140 distinct entries — no chains, no dangling targets, and no pair where the reversal equals the exact negation of the original or falls on the same day. Opex entries were mostly set aside by this rule, which is why I checked it.
+- **Intercompany (rule 3):** excluded anything with a counterparty of `US01`/`DE01`/`JP01`. The `BANK` counterparty only ever appears on `8000` and `8100` (other), so it never touches a reported figure.
+- **Revenue (rule 4):** revenue accounts `4000`/`4100` count positive; negative entries on them, like the −694.70 on `US-002201`, reduce revenue. `4900` refunds subtract as positive balances.
+- **Order of rules:** unreversed FY2025 entries were classified, intercompany was filtered out, then revenue/COGS/opex were summed. Top customers and the Q3/Q4 split use the same external revenue basis.
+
+## One judgment call worth flagging to the auditors
+
+Rule 2 says to drop both the reversal *and* the entry it reverses, whatever their dates. I applied that literally, including reversals dated after FY2025: if an entry was booked in 2025 and reversed in January 2026, I removed the 2025 entry from the FY2025 figures. That is what the memo's wording says; the alternative, a date-based cut-off, would leave the original in and treat the reversal as a 2026 item. If the auditors meant the latter, the figures will shift, so it's worth confirming.

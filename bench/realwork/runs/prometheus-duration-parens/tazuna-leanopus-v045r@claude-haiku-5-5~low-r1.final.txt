@@ -1,0 +1,13 @@
+Parentheses around a plain duration literal now survive `Expr.String()` round-trips in offset and range positions. The `promql/...` and `web/api/v1` test packages pass.
+
+**Root cause:** A parenthesised `*NumberLiteral` in a duration position was returned unwrapped. It has no `Wrapped` field, and offsets were folded straight into `OriginalOffset` (a `time.Duration`), so the parens were gone before printing.
+
+**Changes:**
+- `promql/parser/generated_parser.y`: in `paren_duration_expr`, a bare `*NumberLiteral` is now wrapped in a unary `DurationExpr{Op: ADD, Wrapped: true}`. The printer then emits `(5s)`.
+- `promql/parser/parse.go`: `applyUnaryOpToDurationExpr` does the same for the signed form `-(5)` / `+(5)`. It keeps the range check on the signed value and wraps the literal in a `SUB`/`ADD` expression.
+- `promql/parser/generated_parser.y.go`: regenerated with goyacc v0.6.0 (built from the module cache, since the network was blocked).
+- Tests: added round-trip cases to `printer_test.go` for all the cases in the issue plus `foo[-(5s)]` and `foo offset -(5m + 1m)`. Updated the `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go`.
+
+**Behaviour change to review:** `foo offset (5)`, `+(5)` and `-(5)` now produce a `DurationExpr` in `OriginalOffsetExpr` instead of a folded `OriginalOffset`. The engine evaluates this through `durations.go`, and the existing tests pass, but any external code that reads `OriginalOffset` directly for these inputs will now see zero. `+(5)` also prints as `(5)` rather than `+(5)`, since unary `+` is dropped as it already is elsewhere.
+
+I did not add an engine-level evaluation test for `foo offset (5)` or `foo[(5s)]`; the existing duration tests cover the visitor path.

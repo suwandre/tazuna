@@ -1,0 +1,11 @@
+Every `import` block for a `for_each` resource is now honored, not just the first. `go test` passes for `internal/refactoring` and `internal/terraform`.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource (`terraform_data.t`, with no instance key). `import` blocks targeting `t["a"]` and `t["b"]` therefore shared one key. The first block was kept and the later ones were dropped, with no error. The check meant to let a parent module's block override a child's was always true, so it skipped same-module blocks too.
+
+**Fix:** The function now returns a slice and keeps every block from the same module. A block from a parent module still overrides blocks from a child module for the same resource. I changed the one caller, `findImportTargets` in `internal/terraform/context_plan.go`, to match.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource`. It plans a `for_each` resource with two separate `import` blocks and checks that both instances are being imported.
+
+I didn't run the new test against the old code to confirm it fails there. I also didn't run the `terraform_data` reproduction from the report.
+
+I also noticed that `concreteResource` in `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. I left it alone because it didn't cause this bug. It may be wrong once a resource has several import blocks.

@@ -1,0 +1,13 @@
+Fixed.
+
+**Root cause:** `refactoring.FindImportStatements` deduplicated import blocks in an `addrs.Map` keyed by the target `ConfigResource`. Multiple blocks targeting different instances of the same `for_each` resource share that resource address, so every block after the first was silently dropped.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: return a slice of all import statements instead of a map. Blocks from the same module are all retained; a parent-module import still overrides a child-module import for the same resource, preserving existing behavior.
+- `internal/terraform/context_plan.go`: iterate the returned slice.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importForEachMultipleBlocks`, verifying both instances are imported with their correct IDs and no instance is planned for creation.
+
+**Verification:**
+- The new test failed before the fix (`expected test_object.a["b"] to be imported, got action Create`) and passes now.
+- Existing import/forEach/module-override tests pass.
+- `go test ./internal/refactoring ./internal/terraform -run 'Import|import'` passes.

@@ -1,0 +1,29 @@
+I've filled in `answers.json` for the 2025 return. The household is owed a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income (gross) | 8,479.59 |
+| Capital gains: short-term / long-term (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+Judgement calls that affect the numbers:
+- **Interest:** the Lumen Bank account's interest and interest corrections for 2025 (1,165.16) are included, alongside the three certificates.
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her pension contributions are capped at 10,000 T, and Joel's 2024 Kettle Lane statement is excluded.
+- **Childcare:** Max was 13 by 31 December 2025, so his childcare is excluded. Pia's childcare is capped at 4,000 T.
+- **Child credit:** three children count (Max, Pia, Ole). Lina turned 18 in November 2025.
+- **Rental:** Unit A's costs are deducted in full, shared costs at the 96/175 floor-area share, and Unit B's costs and the solar and bathroom improvements are excluded. The rent for January 2026 paid on 29 December 2025 counts as 2025 rent, since the rule is by receipt date. The 2025 depreciation is 3,423.09 T.
+- **Tax paid:** the four 2025 instalments (2,600 T) are included, and the 2024 balance, the 2024 interest and the 2023 refund are excluded.
+- **Carry-forward:** the 13,300.22 T prior-year capital loss is used up to half the year's net gain. The half-cent ties in the calculation are rounded away from zero, as §1 requires.
+
+I wrote the calculation as a script outside the repo (`/private/var/folders/.../T/tax-scripts/compute.py`) and ran it against the documents. The output matches the hand checks I made on the tax brackets, the child and dividend credits and the balance. The repo has no test suite, so there was nothing to run beyond that. `answers.json` is untracked and I did not commit it.

@@ -1,0 +1,3 @@
+`make lint` finished with a failure, but it isn't from my change. The reported finding is a deprecation warning in `storage/remote/otlptranslator/prometheusremotewrite/metrics_to_prw.go:480`, which I didn't touch. The tail of the output only showed that finding. I haven't checked whether lint reports anything else, including in the parser files I edited.
+
+The tests in the same run also passed: `promql`, `promql/parser`, `promql/promqltest` and `cmd/promtool`.

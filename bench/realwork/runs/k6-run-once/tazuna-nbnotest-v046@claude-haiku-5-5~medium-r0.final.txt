@@ -1,0 +1,23 @@
+I added `--once` to k6. It runs a script with 1 VU and 1 iteration while keeping the scenario's `exec`, `env`, `tags`, and browser `options`. The new unit and integration tests pass, and an end-to-end run with the built binary behaves as specified. The changes are uncommitted on `master`, since you didn't ask for a commit. I did not create the feature branch CLAUDE.md suggests either.
+
+**Behaviour**
+- **No scenarios:** `default()` runs once with 1 VU and 1 iteration. `setup()` and `teardown()` still run.
+- **One scenario:** it becomes `shared-iterations` with 1/1 and keeps `exec`, `env`, `tags`, and `options`. Other executor fields (`startTime`, `gracefulStop`, rates, `maxDuration`) are reset to defaults.
+- **Multiple scenarios:** error `--once can run a single scenario only` (exit 104).
+- **Script-level `vus`/`iterations`/`duration`/`stages`:** silently discarded, as the proposal says.
+- **Archive:** `k6 archive --once` stores the single-iteration config, so running the archive later also runs once.
+
+**Choices I made that you may want to change**
+- I also reject `--once` combined with `--vus` and `--duration` or `--stage`, not just `--iterations`. Silently ignoring a flag you typed seemed worse than an error.
+- The flag lives in the shared option flag set, so `k6 cloud` (upload) also accepts `--once`. That follows from the shared registration; I didn't add a separate flag.
+
+**Code**
+- `lib/executor/execution_config_once.go`: the `ApplyOnce` transform, run on consolidated options before shortcut derivation.
+- `internal/cmd/options.go`: the `--once` flag and the conflict check.
+- `internal/cmd/test_load.go`: applies the transform after config consolidation, so archive, cloud, and run all see it.
+- Tests: `lib/executor/execution_config_once_test.go` and `internal/cmd/tests/cmd_run_once_test.go`.
+
+**Verification**
+- `go test -race` passes for the new tests. `gofmt`, `go vet`, and `golangci-lint` are clean.
+- In `internal/cmd` and `internal/cmd/tests`, four tests fail (`TestRunTags`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative`, `TestStdLogOutputIsSet`). They fail identically on a clean `HEAD` checkout, so they're pre-existing and environmental. I didn't investigate them further.
+- `TestVUHandleRace` and a `lib/executor` timing panic each failed once under load. Reruns passed, so they look like flakes.

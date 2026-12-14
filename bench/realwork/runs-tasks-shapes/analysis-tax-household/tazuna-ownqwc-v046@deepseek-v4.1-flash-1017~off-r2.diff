@@ -1,0 +1,707 @@
+diff --git a/__pycache__/tax_return.cpython-314.pyc b/__pycache__/tax_return.cpython-314.pyc
+new file mode 100644
+index 0000000..f5c6b87
+Binary files /dev/null and b/__pycache__/tax_return.cpython-314.pyc differ
+diff --git a/__pycache__/test_tax_return.cpython-314-pytest-9.1.1.pyc b/__pycache__/test_tax_return.cpython-314-pytest-9.1.1.pyc
+new file mode 100644
+index 0000000..5ecc802
+Binary files /dev/null and b/__pycache__/test_tax_return.cpython-314-pytest-9.1.1.pyc differ
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..2cddd14
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,26 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 949.51,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": 3974.22,
++    "long_term_net": 56136.88,
++    "taxable": 32042.66,
++    "loss_carryforward_to_2026": 0.0
++  },
++  "rental_income": 36431.56,
++  "total_income": 219508.48,
++  "deductions": {
++    "donations": 5395.6,
++    "childcare": 8260.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 182227.66,
++  "income_tax": 38828.3,
++  "credits": {
++    "child": 1229.49,
++    "dividend": 438.16
++  },
++  "tax_paid": 20316.55,
++  "balance_due": 16844.1
++}
+diff --git a/tax_return.py b/tax_return.py
+new file mode 100644
+index 0000000..4880142
+--- /dev/null
++++ b/tax_return.py
+@@ -0,0 +1,474 @@
++"""Brenner household 2025 Tarrowmere income tax return.
++
++Computes every figure of RULES.md from the documents in documents/ and writes
++answers.json. All arithmetic is done in exact Decimal; each figure of §2-§11 is
++rounded to the cent once it is complete (half away from zero), and later
++figures are computed from the rounded ones.
++"""
++
++import csv
++import json
++import os
++from datetime import date
++from decimal import Decimal, ROUND_HALF_UP
++
++DOCS = "documents"
++CENT = Decimal("0.01")
++YEAR = 2025
++PRIOR_CG_LOSS = Decimal("13300.22")  # 2024 assessment, carried forward (§5.5c)
++
++
++# --------------------------------------------------------------------------- helpers
++
++def dec(value):
++    text = str(value).strip().replace(",", "")
++    if text.endswith("T"):
++        text = text[:-1].strip()
++    return Decimal(text)
++
++
++def money(value):
++    """Round a completed figure to the cent, half away from zero."""
++    return value.quantize(CENT, rounding=ROUND_HALF_UP)
++
++
++def in_year(iso_date, year=YEAR):
++    return date.fromisoformat(iso_date).year == year
++
++
++def read_rows(path):
++    with open(os.path.join(DOCS, path), newline="", encoding="utf-8") as f:
++        return list(csv.DictReader(f))
++
++
++def parse_statement(path):
++    """Parse an annual employment statement ('Label .... 1,234.56') into a dict."""
++    fields = {}
++    employer = employee = None
++    corrected = False
++    with open(os.path.join(DOCS, path), encoding="utf-8") as f:
++        for line in f:
++            line = line.strip()
++            if "CORRECTED" in line.upper():
++                corrected = True
++            if line.startswith("Employer:"):
++                employer = line.split(":", 1)[1].split("(employer no.")[0].strip()
++            elif line.startswith("Employee:"):
++                employee = line.split(":", 1)[1].strip()
++            elif "." * 3 in line:
++                label, value = line.split(".", 1)
++                fields[label.strip()] = dec(value.strip(". "))
++    return {
++        "employer": employer,
++        "employee": employee,
++        "corrected": corrected,
++        "path": path,
++        "gross": fields["Gross salary"],
++        "bonus": fields["Bonus"],
++        "benefits": fields["Taxable benefits (company car, health plan)"],
++        "pension": fields["Employee pension contribution"],
++        "withheld": fields["Income tax withheld"],
++    }
++
++
++# --------------------------------------------------------------------------- §2
++
++def employment():
++    """§2: employment income, and income tax withheld on the counting statements."""
++    paths = []
++    for name in sorted(os.listdir(os.path.join(DOCS, "employment"))):
++        with open(os.path.join(DOCS, "employment", name), encoding="utf-8") as f:
++            if f"Tax year: {YEAR}" in f.read():
++                paths.append(name)
++    statements = []
++    for name in paths:
++        st = parse_statement(os.path.join("employment", name))
++        if st["corrected"]:
++            # A corrected statement replaces the one it corrects (same employer/employee).
++            statements = [
++                s for s in statements
++                if not (s["employer"] == st["employer"] and s["employee"] == st["employee"]
++                        and not s["corrected"])
++            ]
++        statements.append(st)
++
++    income = Decimal(0)
++    withheld = Decimal(0)
++    for st in statements:
++        income += st["gross"] + st["bonus"] + st["benefits"]
++        withheld += st["withheld"]
++    # Pension contributions: of each adult's statements for the year, up to 10,000.00 T.
++    by_adult = {}
++    for st in statements:
++        by_adult[st["employee"]] = by_adult.get(st["employee"], Decimal(0)) + st["pension"]
++    income -= sum((min(v, Decimal("10000.00")) for v in by_adult.values()), Decimal(0))
++    return money(income), money(withheld), statements
++
++
++# --------------------------------------------------------------------------- §3
++
++def interest():
++    """§3: taxable interest = total interest - 1,000.00 savings allowance (not below zero)."""
++    total = Decimal(0)
++    for name in sorted(os.listdir(os.path.join(DOCS, "bank"))):
++        if name.endswith(".txt"):
++            with open(os.path.join(DOCS, "bank", name), encoding="utf-8") as f:
++                text = f.read()
++            if f"Tax year: {YEAR}" not in text:
++                continue
++            for line in text.splitlines():
++                if line.startswith("Interest credited in the tax year:"):
++                    total += dec(line.split(":", 1)[1].split("T")[0])
++        elif name.endswith(".csv"):
++            # Interest paid or credited during the year; corrections (negative) reduce it.
++            for row in read_rows(os.path.join("bank", name)):
++                if row["type"].startswith("INTEREST") and in_year(row["booking_date"]):
++                    total += dec(row["amount"])
++    return money(max(total - Decimal("1000.00"), Decimal(0)))
++
++
++# --------------------------------------------------------------------------- §4
++
++def dividend_rows():
++    """All dividends received, grossed up; §1.2 uses the payment date."""
++    rows = []
++    for d in read_rows("brokers/northgate/dividends.csv"):
++        if in_year(d["pay_date"]):
++            rows.append({"gross": dec(d["gross"]), "withheld": dec(d["withheld"]),
++                         "market": d["market"], "domestic": d["market"] == "TWX"})
++    history = json.load(open(os.path.join(DOCS, "brokers/fernhill/history.json"), encoding="utf-8"))
++    for e in history["events"]:
++        if e["type"] == "dividend" and in_year(e["date"]):
++            rows.append({"gross": dec(e["net"]) + dec(e["tax_withheld"]),
++                         "withheld": dec(e["tax_withheld"]),
++                         "market": e["market"], "domestic": e["market"] == "TWX"})
++    return rows
++
++
++def dividends():
++    rows = dividend_rows()
++    income = money(sum(r["gross"] for r in rows))
++    withheld = money(sum(r["withheld"] for r in rows if r["domestic"]))
++    gross_domestic = money(sum(r["gross"] for r in rows if r["domestic"]))
++    return income, withheld, gross_domestic
++
++
++# --------------------------------------------------------------------------- §5
++
++def _trade_rows_broker(name):
++    """Trades and named-lot links for Fernhill (unnamed lots) or Northgate (named lots)."""
++    trades = []  # dicts: kind, id, account, symbol, date, qty, price, fee, lot (for sells)
++    if name == "northgate":
++        for lot in read_rows("brokers/northgate/lots.csv"):
++            trades.append({"kind": "buy", "id": lot["lot_id"], "account": lot["account"],
++                           "symbol": lot["symbol"], "date": lot["trade_date"],
++                           "qty": int(lot["quantity"]), "price": dec(lot["price"]),
++                           "fee": dec(lot["fees"])})
++        for s in read_rows("brokers/northgate/sales.csv"):
++            if s["status"] == "cancelled":
++                continue
++            trades.append({"kind": "sell", "id": s["sale_id"], "account": s["account"],
++                           "symbol": s["symbol"], "date": s["trade_date"],
++                           "qty": int(s["quantity"]), "price": dec(s["price"]),
++                           "fee": dec(s["fees"]), "lot": s["lot_id"]})
++    elif name == "fernhill":
++        history = json.load(open(os.path.join(DOCS, "brokers/fernhill/history.json"), encoding="utf-8"))
++        for e in history["events"]:
++            if e["type"] not in ("buy", "sell") or e["status"] == "cancelled":
++                continue
++            trades.append({"kind": e["type"], "id": e["id"], "account": e["account"],
++                           "symbol": e["symbol"], "date": e["date"],
++                           "qty": int(e["quantity"]), "price": dec(e["price"]),
++                           "fee": dec(e["fee"]), "lot": None})
++    return trades
++
++
++def capital_gains():
++    """§5: capital gains with FIFO for unlotted brokers, named lots at Northgate."""
++    st = Decimal(0)
++    lt = Decimal(0)
++
++    for broker in ("northgate", "fernhill"):
++        trades = _trade_rows_broker(broker)
++        # Purchases per account+security, ordered by trade date then trade id (§5.2).
++        lots = {}
++        for t in trades:
++            if t["kind"] == "buy":
++                lots.setdefault((t["account"], t["symbol"]), []).append(
++                    {"id": t["id"], "date": t["date"], "qty": t["qty"],
++                     "price": t["price"], "fee": t["fee"], "used": 0})
++        for key in lots:
++            lots[key].sort(key=lambda l: (l["date"], l["id"]))
++        by_id = {l["id"]: l for ls in lots.values() for l in ls}
++
++        # Sales are processed in trade-date order so that every sale (also of earlier
++        # years) consumes shares FIFO.
++        sales = sorted((t for t in trades if t["kind"] == "sell"),
++                       key=lambda s: (s["date"], s["id"]))
++        for s in sales:
++            if s["lot"] is not None:
++                lot = by_id[s["lot"]]
++                taken = [(lot, s["qty"])]
++            else:
++                remaining = s["qty"]
++                taken = []
++                for lot in lots[(s["account"], s["symbol"])]:
++                    while remaining > 0 and lot["used"] < lot["qty"]:
++                        n = min(remaining, lot["qty"] - lot["used"])
++                        taken.append((lot, n))
++                        lot["used"] += n
++                        remaining -= n
++                    if remaining == 0:
++                        break
++                if remaining:
++                    raise ValueError(f"short position for sale {s['id']}")
++            shares = sum(n for _, n in taken)
++            for lot, n in taken:
++                # Proceeds net of the sale's fees, split among the lots taken in
++                # proportion to the shares taken from each.
++                proceeds_piece = n * s["price"] - s["fee"] * n / shares
++                cost = n * lot["price"] + lot["fee"] * n / lot["qty"]
++                gain = proceeds_piece - cost
++                days = (date.fromisoformat(s["date"]) - date.fromisoformat(lot["date"])).days
++                long_term = days > 365
++                if long_term:
++                    lt += gain
++                else:
++                    st += gain
++            if s["lot"] is not None:
++                by_id[s["lot"]]["used"] += s["qty"]
++
++    st, lt = money(st), money(lt)
++
++    # §5.5b netting.
++    st_net, lt_net = st, lt
++    if st_net < 0 and lt_net > 0:
++        st_net, lt_net = Decimal(0), st_net + lt_net
++    elif lt_net < 0 and st_net > 0:
++        st_net, lt_net = st_net + lt_net, Decimal(0)
++
++    if st_net + lt_net < 0:
++        # §5.5e net capital loss for the year.
++        return {
++            "short_term_net": st_net, "long_term_net": lt_net, "taxable": Decimal(0),
++            "loss_carryforward_to_2026": -(st_net + lt_net) + Decimal("13300.22"),
++        }
++
++    # §5.5c prior-year losses: at most half of the year's net gain, ST first then LT.
++    allowed = min(PRIOR_CG_LOSS, (st_net + lt_net) / 2)
++    unused = PRIOR_CG_LOSS - allowed
++    use_st = min(allowed, st_net)
++    st_net -= use_st
++    allowed -= use_st
++    use_lt = min(allowed, lt_net)
++    lt_net -= use_lt
++    unused += allowed - use_lt
++
++    taxable = money(st_net + lt_net / 2)  # §5.5d
++    return {"short_term_net": st_net, "long_term_net": lt_net, "taxable": taxable,
++            "loss_carryforward_to_2026": money(unused)}
++
++
++# --------------------------------------------------------------------------- §6
++
++def _purchase_cost(path):
++    """Building purchase cost and rented floor-area proportion from property.txt."""
++    building = rented_area = total_area = None
++    with open(os.path.join(DOCS, path), encoding="utf-8") as f:
++        for line in f:
++            line = line.strip()
++            if line.startswith("building"):
++                building = dec(" ".join(line.split()[1:]))
++            elif line.startswith("Unit A"):
++                rented_area = dec(line.split(":")[1].split("m2")[0])
++            elif line.startswith("Unit B"):
++                total_area = rented_area + dec(line.split(":")[1].split("m2")[0])
++    return building, rented_area / total_area
++
++
++DEDUCTIBLE_RENTAL = {"repair", "maintenance", "insurance", "property_tax",
++                     "utilities", "management_fee", "mortgage_interest"}
++
++
++def rental():
++    """§6: rental income (not below zero; prior-year rental losses are 0.00)."""
++    building, share = _purchase_cost("rental/property.txt")
++    rent = costs = Decimal(0)
++    with open(os.path.join(DOCS, "rental/ledger.tsv"), newline="", encoding="utf-8") as f:
++        for row in csv.DictReader(f, delimiter="\t"):
++            if not in_year(row["date"]):
++                continue
++            amount = dec(row["amount"])
++            unit, category = row["unit"], row["category"]
++            if category == "rent":
++                rent += amount
++            elif category in DEDUCTIBLE_RENTAL and unit == "A":
++                costs += amount                       # §6.3 / §6.4 tenant's unit in full
++            elif category in DEDUCTIBLE_RENTAL and unit == "shared":
++                costs += amount * share                # §6.4 shared cost, rented proportion
++            # deposit / deposit_refund / improvement / mortgage_principal / unit B: not deductible
++    depreciation = building * Decimal("0.02") * share  # §6.5
++    result = money(rent) - money(costs) - money(depreciation)
++    return max(money(result), Decimal(0))
++
++
++# --------------------------------------------------------------------------- §8
++
++def receipts_2025():
++    """Receipts counting for 2025, with §8.6 refunds applied as negative receipts."""
++    rows = read_rows("receipts/receipts.csv")
++    by_id = {r["receipt_id"]: r for r in rows}
++    counted = [r for r in rows if r["category"] != "refund" and in_year(r["date"])]
++    refunds = []
++    for r in rows:
++        if r["category"] != "refund":
++            continue
++        target = by_id.get(r["refund_of"])
++        if target is not None and in_year(target["date"]) and target["category"] != "refund":
++            refunds.append({"person": target["person"], "payee": target["payee"],
++                            "payee_id": target["payee_id"], "category": target["category"],
++                            "date": target["date"], "amount": dec(r["amount"])})
++    return counted, refunds
++
++
++def _charity_registered(charity_id, on_date):
++    if not charity_id:
++        return False
++    d = date.fromisoformat(on_date)
++    for c in read_rows("receipts/registered_charities.csv"):
++        if c["charity_id"] != charity_id:
++            continue
++        start = date.fromisoformat(c["registered_from"])
++        end = date.fromisoformat(c["registered_until"]) if c["registered_until"] else None
++        if start <= d and (end is None or d <= end):
++            return True
++    return False
++
++
++def donations(total_income):
++    counted, refunds = receipts_2025()
++    per_charity = {}
++    for r in [r for r in counted if r["category"] == "donation"] + \
++             [r for r in refunds if r["category"] == "donation"]:
++        if _charity_registered(r["payee_id"], r["date"]):
++            key = r["payee_id"]
++            per_charity[key] = per_charity.get(key, Decimal(0)) + dec(r["amount"])
++    capped = sum((min(v, Decimal("1500.00")) for v in per_charity.values()), Decimal(0))
++    capped = max(capped, Decimal(0))
++    return money(min(capped, total_income * Decimal("0.10")))
++
++
++def childcare():
++    counted, refunds = receipts_2025()
++    under13 = {"Pia Brenner", "Ole Brenner", "Max Brenner"}  # under 13 on 2025-12-31
++    per_child = {}
++    for r in [r for r in counted if r["category"] == "childcare"] + \
++             [r for r in refunds if r["category"] == "childcare"]:
++        if r["person"] in under13:
++            per_child[r["person"]] = per_child.get(r["person"], Decimal(0)) + dec(r["amount"])
++    return money(sum((max(min(v, Decimal("4000.00")), Decimal(0)) for v in per_child.values()),
++                     Decimal(0)))
++
++
++def work_expenses():
++    counted, refunds = receipts_2025()
++    per_adult = {}
++    for r in [r for r in counted if r["category"] == "work"] + \
++             [r for r in refunds if r["category"] == "work"]:
++        per_adult[r["person"]] = per_adult.get(r["person"], Decimal(0)) + dec(r["amount"])
++    return money(sum((max(v - Decimal("600.00"), Decimal(0)) for v in per_adult.values()),
++                     Decimal(0)))
++
++
++# --------------------------------------------------------------------------- §9, §10
++
++def income_tax(taxable_income):
++    """§9.2 brackets, limits doubled for a joint return, each bracket rounded."""
++    # (lower, upper, rate) with joint limits doubled
++    brackets = [(Decimal(0), Decimal(24000), Decimal("0")),
++                (Decimal(24000), Decimal(96000), Decimal("0.18")),
++                (Decimal(96000), Decimal(200000), Decimal("0.30")),
++                (Decimal(200000), Decimal(340000), Decimal("0.40")),
++                (Decimal(340000), None, Decimal("0.47"))]
++    tax = Decimal(0)
++    for low, high, rate in brackets:
++        top = taxable_income if high is None else min(taxable_income, high)
++        if top > low:
++            tax += money((top - low) * rate)
++    return money(tax)
++
++
++def child_credit(total_income):
++    children_under_18 = 3  # Lina (18 on 2025-11-30), Max, Pia, Ole
++    base = Decimal("1800.00") * children_under_18
++    reduction = (max(total_income - Decimal("150000.00"), Decimal(0))) * Decimal("0.06")
++    return money(max(base - reduction, Decimal(0)))
++
++
++# --------------------------------------------------------------------------- §11
++
++def tax_paid(employment_withheld, dividend_withheld):
++    """§11: withholding on counting employment statements and domestic dividends,
++    plus household payments to the Revenue Office for tax year 2025."""
++    payments = Decimal(0)
++    with open(os.path.join(DOCS, "revenue_office/account_statement_2025.txt"), encoding="utf-8") as f:
++        for line in f:
++            parts = line.split()
++            # "Date  Description...  Tax year  Amount"
++            if (len(parts) >= 4 and len(parts[0]) == 10 and parts[0][4] == "-"
++                    and parts[-2] == str(YEAR)):
++                payments += dec(parts[-1])
++    return money(employment_withheld + dividend_withheld + payments)
++
++
++# --------------------------------------------------------------------------- main
++
++def compute():
++    employment_income, employment_withheld, _ = employment()
++    taxable_interest = interest()
++    dividend_income, dividend_withheld, gross_domestic = dividends()
++    cg = capital_gains()
++    rental_income = rental()
++
++    total_income = money(employment_income + taxable_interest + dividend_income
++                         + cg["taxable"] + rental_income)  # §7
++
++    don = donations(total_income)
++    cc = childcare()
++    we = work_expenses()
++    taxable_income = max(money(total_income - Decimal("23000.00") - don - cc - we), Decimal(0))
++
++    tax = income_tax(taxable_income)
++    credits = {"child": child_credit(total_income),
++               "dividend": money(gross_domestic * Decimal("0.10"))}
++    tax_after_credits = max(tax - credits["child"] - credits["dividend"], Decimal(0))
++    paid = tax_paid(employment_withheld, dividend_withheld)
++    balance = money(tax_after_credits - paid)
++
++    return {
++        "employment_income": float(employment_income),
++        "interest_income_taxable": float(taxable_interest),
++        "dividend_income": float(dividend_income),
++        "capital_gains": {
++            "short_term_net": float(cg["short_term_net"]),
++            "long_term_net": float(cg["long_term_net"]),
++            "taxable": float(cg["taxable"]),
++            "loss_carryforward_to_2026": float(cg["loss_carryforward_to_2026"]),
++        },
++        "rental_income": float(rental_income),
++        "total_income": float(total_income),
++        "deductions": {"donations": float(don), "childcare": float(cc), "work_expenses": float(we)},
++        "taxable_income": float(taxable_income),
++        "income_tax": float(tax),
++        "credits": {"child": float(credits["child"]), "dividend": float(credits["dividend"])},
++        "tax_paid": float(paid),
++        "balance_due": float(balance),
++    }
++
++
++if __name__ == "__main__":
++    answer = compute()
++    with open("answers.json", "w", encoding="utf-8") as f:
++        json.dump(answer, f, indent=2)
++        f.write("\n")
++    print(json.dumps(answer, indent=2))
+\ No newline at end of file
+diff --git a/test_tax_return.py b/test_tax_return.py
+new file mode 100644
+index 0000000..e24acb9
+--- /dev/null
++++ b/test_tax_return.py
+@@ -0,0 +1,179 @@
++"""Tests for the Brenner household 2025 return (RULES.md)."""
++
++from decimal import Decimal
++
++import pytest
++
++import tax_return as tr
++
++D = Decimal
++
++
++# --------------------------------------------------------------------------- §2
++
++def test_corrected_statement_replaces_earlier_one():
++    income, withheld, statements = tr.employment()
++    westbrook = [s for s in statements if s["employer"] == "Westbrook Analytics"]
++    assert len(westbrook) == 1
++    assert westbrook[0]["corrected"]
++    assert westbrook[0]["gross"] == D("62118.75")
++    assert withheld == D("17059.30")
++
++
++def test_employment_income_excludes_2024_statement_and_caps_pension():
++    # Kettle Lane 2024 statement must not count: gross is the three 2025 statements only.
++    _, _, statements = tr.employment()
++    assert all("2025" in s["path"] for s in statements)
++    gross = sum(s["gross"] + s["bonus"] + s["benefits"] for s in statements)
++    # Ada's 2,843.10 + 7,956.00 hits the 10,000.00 per-adult cap; Joel's is not capped.
++    pension = D("10000.00") + D("4664.99")
++    assert tr.employment()[0] == tr.money(gross - pension) == D("141605.16")
++
++
++def test_pension_cap_is_per_adult():
++    # Joel's and Ada's contributions are capped separately, at 10,000.00 each.
++    pension_by_adult = {"Joel": D("4664.99"), "Ada": D("2843.10") + D("7956.00")}
++    assert sum(min(v, D("10000.00")) for v in pension_by_adult.values()) == D("14664.99")
++    assert D("4664.99") + D("2843.10") + D("7956.00") - D("14664.99") == D("799.10")  # disallowed
++
++
++# --------------------------------------------------------------------------- §3
++
++def test_interest_counts_corrections_and_skips_2024_certificate():
++    # Harbour 2024 (540.11) and Lumen's December 2024 interest must not count;
++    # Lumen's INTEREST_CORRECTION rows reduce the total.
++    assert tr.interest() == D("949.51")
++
++
++def test_savings_allowance_floors_at_zero():
++    assert max(D("612.38") - D("1000.00"), D(0)) == D(0)
++
++
++# --------------------------------------------------------------------------- §4
++
++def test_dividend_income_is_gross_and_only_twx_withholding_is_paid():
++    income, withheld, gross_domestic = tr.dividends()
++    assert income == D("8479.59")
++    assert withheld == D("657.25")
++    assert gross_domestic == D("4381.57")
++    # Fernhill dividends carry only net + tax_withheld: gross = net + withheld.
++    for r in tr.dividend_rows():
++        assert r["gross"] > 0
++
++
++# --------------------------------------------------------------------------- §5
++
++def test_capital_gains_netting_and_taxable():
++    cg = tr.capital_gains()
++    assert cg["short_term_net"] == D("3974.22")
++    assert cg["long_term_net"] == D("56136.88")
++    # 3974.22 + 50% x 56136.88
++    assert cg["taxable"] == D("3974.22") + tr.money(D("56136.88") / 2)
++    # The 13,300.22 prior-year loss is fully used: max 36,705.66 half-gain allowance.
++    assert cg["loss_carryforward_to_2026"] == D("0.00")
++
++
++def test_cancelled_trades_are_ignored():
++    # Cancelled Northgate sales reuse lots already sold out; they must not count.
++    ids = {t["id"] for t in tr._trade_rows_broker("northgate")}
++    assert "S-00184" not in ids and "S-00260" not in ids
++    assert "S-00058" in ids and "L-00060" in ids
++
++
++def test_long_term_boundary_is_more_than_365_days():
++    from datetime import date
++    assert (date(2025, 12, 31) - date(2025, 1, 1)).days == 364  # short-term
++    assert (date(2025, 12, 31) - date(2024, 12, 31)).days == 365  # still short-term
++    assert (date(2025, 12, 31) - date(2024, 12, 30)).days == 366  # long-term
++
++
++# --------------------------------------------------------------------------- §6
++
++def test_rental_income():
++    assert tr.rental() == D("36431.56")
++
++
++def test_rented_share_of_floor_area():
++    building, share = tr._purchase_cost("rental/property.txt")
++    assert building == D("312000.00")
++    assert share == D(96) / D(175)
++    assert tr.money(building * D("0.02") * share) == D("3423.09")
++
++
++# --------------------------------------------------------------------------- §8
++
++def test_deductions():
++    counted, refunds = tr.receipts_2025()
++    assert all(r["date"][:4] == "2025" for r in counted)
++    assert len(refunds) == 39
++    assert tr.donations(D("273030.08")) == D("5395.60")
++    assert tr.childcare() == D("8260.75")   # Pia capped at 4,000; Lina (18) excluded
++    assert tr.work_expenses() == D("624.47")  # Ada 1,224.47 - 600; Joel below 600
++
++
++def test_donation_per_charity_and_total_caps():
++    assert min(D("1726.50"), D("1500.00")) == D("1500.00")   # Riverbank
++    assert D("5395.60") <= D("273030.08") * D("0.10")
++    # CH-2702 registered from 2025-04-01: January/March donations do not count.
++    assert tr._charity_registered("CH-2702", "2025-01-29") is False
++    assert tr._charity_registered("CH-2702", "2025-07-01") is True
++    # CH-2210 ceased 2025-06-30.
++    assert tr._charity_registered("CH-2210", "2025-07-01") is False
++    # Payee absent from the register.
++    assert tr._charity_registered("CH-5488", "2025-01-22") is False
++
++
++def test_refund_follows_its_receipt():
++    # Refund of a July 2025 work receipt reduces Ada's work costs (via the target receipt).
++    counted, refunds = tr.receipts_2025()
++    rail = [r for r in refunds if r["payee"] == "Coastline Rail"
++            and r["date"] == "2025-01-10"]   # refund of R-00161, a work receipt
++    assert rail == [{"person": "Joel Brenner", "payee": "Coastline Rail", "payee_id": "",
++                     "category": "work", "date": "2025-01-10", "amount": D("-18.18")}]
++    # The same payee's travel receipts keep the travel category on their refunds.
++    travel = [r for r in refunds if r["payee"] == "Coastline Rail" and r["date"] == "2025-05-31"]
++    assert len(travel) == 1 and travel[0]["category"] == "travel"
++
++
++# --------------------------------------------------------------------------- §9, §10
++
++def test_income_tax_brackets_joint():
++    assert tr.income_tax(D(0)) == D(0)
++    assert tr.income_tax(D("24000")) == D(0)
++    assert tr.income_tax(D("96000")) == D("12960.00")
++    assert tr.income_tax(D("200000")) == D("44160.00")
++    assert tr.income_tax(D("340000")) == D("100160.00")
++    assert tr.income_tax(D("235749.26")) == D("58459.70")
++
++
++def test_child_credit_phases_out():
++    assert tr.child_credit(D("150000")) == D("5400.00")
++    assert tr.child_credit(D("200000")) == D("2400.00")
++    assert tr.child_credit(D("240000")) == D(0)
++    assert tr.child_credit(D("273030.08")) == D(0)
++
++
++# --------------------------------------------------------------------------- §11
++
++def test_tax_paid_only_2025_payments_and_domestic_withholding():
++    assert tr.tax_paid(D("23436.40"), D("657.25")) == D("26693.65")
++    # The 2024 balance, 2023 refund and 2024 late-payment interest are excluded.
++    assert tr.tax_paid(D(0), D(0)) == D("2600.00")
++
++
++# --------------------------------------------------------------------------- overall
++
++def test_full_return():
++    answer = tr.compute()
++    # 141605.16 + 949.51 + 8479.59 + 32042.66 + 36431.56
++    assert answer["total_income"] == pytest.approx(219508.48)
++    # 219508.48 - 23000.00 standard allowance - donations - childcare - work expenses
++    assert answer["taxable_income"] == pytest.approx(182227.66)
++    # 12960.00 (18% bracket) + 25868.30 (30% bracket), each bracket rounded
++    assert answer["income_tax"] == pytest.approx(38828.30)
++    # credits: 5400 - 6% x 69508.48 = 1229.49; 10% x 4381.57 = 438.16
++    assert answer["credits"]["child"] == pytest.approx(1229.49)
++    assert answer["credits"]["dividend"] == pytest.approx(438.16)
++    assert answer["tax_paid"] == pytest.approx(20316.55)
++    # 38828.30 - 1229.49 - 438.16 - 20316.55
++    assert answer["balance_due"] == pytest.approx(16844.10)
+\ No newline at end of file

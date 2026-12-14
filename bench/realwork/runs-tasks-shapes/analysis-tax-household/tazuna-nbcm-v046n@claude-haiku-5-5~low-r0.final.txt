@@ -1,0 +1,27 @@
+I've written the 2025 return figures to `answers.json`. The household is due a refund of **2,526.80 T**.
+
+| Figure | T |
+|---|---|
+| employment_income | 141,605.16 |
+| interest_income_taxable | 949.51 |
+| dividend_income | 8,479.59 |
+| capital_gains: short_term_net / long_term_net | −13,586.32 / 35,361.97 |
+| capital_gains: taxable / loss_carryforward_to_2026 | 5,443.91 / 2,412.40 |
+| rental_income | 8,122.26 |
+| total_income | 164,600.43 |
+| deductions: donations / childcare / work_expenses | 5,395.60 / 6,940.75 / 624.47 |
+| taxable_income | 128,639.61 |
+| income_tax | 22,751.88 |
+| credits: child / dividend | 4,523.97 / 438.16 |
+| tax_paid | 20,316.55 |
+| balance_due | −2,526.80 |
+
+The main judgement calls, all taken from RULES.md:
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her pension contributions are capped at 10,000 T.
+- **Interest:** includes the Lumen bank interest and corrections for 2025, plus the Harbour, Pia's youth account and Cobalt certificates.
+- **Capital gains:** Northgate sales use their named lots. Fernhill sales use first in, first out per account and security, across all years. Cancelled trades are ignored, and gains are split into short- and long-term by holding period.
+- **Rental:** Unit A rent, including the 29 December payment, which was received in 2025. Deposits, principal and improvements are excluded. Shared costs are split by floor area (96 of 175 m²), and depreciation is 2% of the building cost on the same share.
+- **Donations and childcare:** only charities on the register at the donation date count, with a 1,500 T cap per charity. Childcare counts only for Pia and Ole, since Max was 13 and Lina was 18 by 31 December.
+- **Tax paid:** the four 2025 instalments of 650 T. The 2024 balance, the 2024 late interest and the 2023 refund are excluded.
+
+I checked the arithmetic with a script that uses exact fractions and rounds each figure once. The repo has no test suite, so there was nothing else to run. The only file changed is the new `answers.json`, which is not committed.

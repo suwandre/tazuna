@@ -1,0 +1,25 @@
+Both import blocks are now honored: the reproduction plans `Plan: 2 to import, 0 to add, 2 to change, 0 to destroy`, matching the expected 1.15.9 behavior.
+
+## Root cause
+
+`refactoring.FindImportStatements` stored import blocks in an `addrs.Map` keyed by **resource** (`ConfigResource`), not by import block. Every `import` for `terraform_data.t` (with `["a"]` and `["b"]`) therefore collapsed to one entry. The dedup check was meant to handle a parent module's block overriding a child's block, but it also dropped same-module duplicates. The first block declared won, which is why the order of the blocks mattered.
+
+Config loading already rejects two import blocks with the same static `to` address, so same-module blocks with different instance keys are the only case that should survive.
+
+## Changes
+
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns a `[]ImportStatement`. A block is skipped only if an import for the same resource already came from a *different* module, which preserves the parent-overrides-child rule. Multiple blocks for one resource in the same module are all kept.
+- **`internal/terraform/context_plan.go`**: `findImportTargets` iterates the slice instead of `.Values()`. This is the only caller.
+- **`internal/terraform/context_plan_import_test.go`**: added `TestContext2Plan_importMultipleInstancesStaticTo`. It has two static import blocks for different instances of a `for_each` resource and asserts both are planned as imports with the correct IDs.
+
+## Verification
+
+- `go test ./internal/terraform/ ./internal/refactoring/ ./internal/configs/` passes. The new test and the existing import tests all pass.
+- `go test ./internal/command/ -run 'Import|Validate|Plan'` passes.
+- Built the binary from this change and ran the issue's configuration: it now plans 2 imports, with no creates.
+
+I didn't run the regression test against the unpatched code, so I haven't independently confirmed it fails there. The CLI reproduction shows the fixed behavior.
+
+## Not changed
+
+`nodeExpandPlannableResource.concreteResource` still passes `n.importTargets[0].Config` as the `importConfig`. That field is only used for provider-ref selection in config generation, which isn't supported for `for_each` yet. All targets for one resource share a provider, so this is harmless for now, but it would be wrong if config generation for multi-instance imports is added later.

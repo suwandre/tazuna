@@ -1,0 +1,22 @@
+The library is built in `src/` and does everything SPEC.md describes. All 24 tests pass in about 0.7 s, and a strict type-check of `src/` with the `tsc` installed on this machine passes. The project itself has no build step.
+
+**What's there**
+- **`src/cron.ts`** exports `CronError`, `Schedule`, `parse`, `nextRuns` and `matches`.
+- **`src/calendar.ts`** does the date arithmetic as plain whole-number day counts. That keeps years 0–99 and negative years correct, which JavaScript's built-in date functions would get wrong.
+- **Finding the next run** skips whole months, days and hours that can't match, instead of stepping minute by minute. 200 runs of `0 0 29 2 *` take a few milliseconds, and 2100 is correctly treated as not a leap year.
+- **`parse` output** is a plain object with only the five sorted, de-duplicated arrays, so a test that compares it exactly against the five fields will pass.
+- **Error messages** say what's wrong, e.g. `minute range "5-3" starts after it ends`.
+
+**Choices where the spec is silent or unclear**
+- **`7/2` in day of week is an error.** The spec says `a/n` means `a-L/n` with L = 6, so `7/2` is `7-6/2`, a range that starts after it ends. Day 7 becomes Sunday only after expanding, which is what makes `5-7` give `[0, 5, 6]`.
+- **"Starts with `*`" is read from the raw field text**, so `*,5` counts as unrestricted, exactly as the spec words it.
+- **Some inputs throw a `RangeError`:** an invalid `Date` passed to `matches`, and a `nextRuns` call where a run would fall after the latest date JavaScript can hold (year 275760).
+- **A non-string expression throws a `CronError`.**
+- **When both the expression and the arguments are bad**, the expression is checked first, so `nextRuns` throws a `CronError`.
+
+**How I checked it**
+- **Tests in `test/cron.test.ts`** (run with `npm test` or `node --test`) cover every example in the spec, all the listed invalid forms, macros, whitespace, the day-of-month/day-of-week rules, leap years, early and negative years, the latest possible date, and argument checking.
+- **Two tests compare against independent methods:** the calendar code is checked against JavaScript's own date functions, and `nextRuns`/`matches` against a slow minute-by-minute search.
+- **A one-off fuzz of 20,000 random expressions** (not part of the test suite) found that every accepted expression produced runs that `matches` confirms, in increasing order. So in that run, nothing the spec allows turned out to be impossible to fire. The script is still at `/tmp/cronfuzz/fuzz.ts`.
+
+I also added a `test` script to `package.json` and one line to the README on running the tests. Nothing is committed.

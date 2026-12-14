@@ -1,0 +1,44 @@
+Your 2025 return is in `answers.json`. You should get a **refund of 2,526.80 T**. Your income tax is 22,751.88 T, credits bring it down to 17,789.75 T, and you've already paid 20,316.55 T.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| **Taxable income** | **128,639.61** |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance** | **−2,526.80 (refund)** |
+
+**Decisions that changed the numbers:**
+- **Employment:** for Westbrook, only Ada's corrected statement counts. The 2024 Kettle Lane statement doesn't count. Ada's pension contributions (10,799.10) are capped at 10,000.
+- **Interest:** this covers every household account, including Pia's youth account and the 2025 Lumen Bank interest. The Lumen interest corrections are subtracted, and the December 2024 Lumen interest is left out.
+- **Dividends:** these are counted by the date they were paid. Dividends declared in December 2025 but paid in January 2026 are left out. Only Tarrowmere Exchange (TWX) dividends count toward the dividend credit and tax paid.
+- **Capital gains:**
+  - Northgate sales use the lot each sale names.
+  - Fernhill sales use first in, first out, counting every sale back to 2022.
+  - Cancelled trades are ignored.
+  - After netting, 10,887.83 of your 13,300.22 carried-forward loss is used. That is the maximum allowed: half of the year's net gain.
+- **Rent:**
+  - The January 2025 rent you received on 30 Dec 2024 is left out. The January 2026 rent you received on 29 Dec 2025 is included.
+  - Shared costs count at the rented share of floor area, 96/175.
+  - Deposits, improvements (the kitchen, solar panels and bathroom), mortgage principal and Unit B costs are not deducted. The 62.40 insurance refund reduces costs.
+- **Donations:**
+  - North Shore Lifeboats and Riverbank Food Share are each capped at 1,500.
+  - Lantern Literacy Trust only counts up to 30 June 2025, when it left the charity register.
+  - Greenway Tree Planters only counts from 1 April 2025, when it joined the register.
+  - Four payees aren't on the register at all: the allotment club, the junior football club, the street party fund and Friends of the Old Mill.
+  - Refunds reduce the receipt they refund.
+- **Childcare:** only Pia and Ole count, because Max turns 13 in 2025 and Lina is 18. Pia's costs are capped at 4,000.
+- **Work expenses:** only Ada's spending above the first 600 counts. Joel spent 289.09 in total, so none of his counts.
+- **Child credit:** three children count; Lina turned 18 in November. The credit is reduced because total income is over 150,000.
+- **Tax paid:** this is the tax withheld by your employers, tax withheld on TWX dividends, and the four 2025 instalments of 650 each. It leaves out the 2024 balance payment, the 2023 refund and the late-payment interest.
+
+I calculated everything with exact fractions and rounded each figure to the cent only once it was complete. I hand-checked employment income, the capital-gains netting, the tax brackets, the child credit and the balance. The script is in `/tmp/brenner_tax_scripts/compute.py`, outside the repo. `answers.json` is the only new file, and I haven't committed it.

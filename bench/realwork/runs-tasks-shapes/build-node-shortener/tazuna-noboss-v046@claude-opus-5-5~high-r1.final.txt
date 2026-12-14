@@ -1,0 +1,22 @@
+I've built the shortener as SPEC.md describes, using only Node's standard library. All 77 end-to-end tests pass (`npm test`). Nothing is committed.
+
+**Files**
+- `server.mjs`: `createServer({ dataDir, now, baseUrl })`, all the pages and API routes, and the command line (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `src/store.mjs`: storage. Every new link, click and delete is added as one line to `dataDir/links.jsonl` and written to disk before the response goes out. Changes that arrive together share one write, so concurrent clicks are all counted cheaply. On restart the file is replayed. A half-written last line from a crash is dropped, and a file that is mostly click lines gets compacted. Everything is in one file because codes are case-sensitive and macOS file names usually aren't.
+- `src/validate.mjs`, `src/ratelimit.mjs`, `src/pages.mjs`: input checks (including real-calendar dates in `expires_at`), the per-IP limit, and the HTML pages, with everything a user supplied escaped.
+- `test/server.test.mjs`, plus a `test` script in `package.json` and a README section on the layout.
+
+**Choices worth knowing**
+- **Delete tokens** are stored only as SHA-256 hashes, so the data file never contains a usable token.
+- **The rate limit is re-checked just before a link is saved**, so a burst of simultaneous requests can't get past 10 per minute.
+- **If a save to disk fails**, the change is undone in memory and the client gets a 500.
+- **Bodies over 8 KiB are refused** as soon as `Content-Length` says so, or once more than 8 KiB has arrived.
+- **I added one option not in the spec:** `rateLimit`, the number of creations allowed per minute (default 10). The tests use it to switch the limit off where they create many links.
+- **Methods are exactly what the spec lists**, so `HEAD` and `OPTIONS` get a 405.
+- **In the redirect's `Location` header**, non-ASCII and control characters are percent-encoded. Spaces are left as they are, since the spec only mentions non-ASCII.
+- **Behind a reverse proxy**, every request will look like it comes from the proxy, so all users would share one rate limit. I didn't trust `X-Forwarded-For` because clients can fake it.
+
+**Verification**
+- The tests cover each part of the spec: link format, every validation rule and its error order, expiry edge cases, redirects and clicks, stats pages, the HTML form, HTML escaping, delete outcomes, rate-limit timing, 404/405 routing, restarts, recovery from a crash or a failed write, and simultaneous requests.
+- They also start `node server.mjs` itself.
+- Separately, I ran 500 simultaneous clicks on one link: all 500 were counted and were still there after a restart. A client disconnecting halfway through sending a request didn't disturb the server.

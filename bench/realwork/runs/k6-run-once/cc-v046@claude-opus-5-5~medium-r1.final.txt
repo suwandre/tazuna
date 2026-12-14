@@ -1,0 +1,28 @@
+I added the `--once` flag. `k6 run`, `k6 cloud run` (including `--local-execution`), `k6 archive` and `k6 cloud upload` all accept it. The new `--once` tests and lint pass; four existing tests fail, but they fail the same way on the base commit.
+
+**How it works**
+- The flag is registered alongside `--vus`, `--iterations` and the other options flags in `internal/cmd/options.go`, which every one of those commands uses.
+- The rewrite happens in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), after all config layers (CLI, env, script, config file) have been merged. It changes the merged config itself, not just the copy the local run uses, so archives and cloud uploads get the rewritten scenario too. This avoids the layering problems in #883 and #2529.
+- The transform itself is in the new `internal/cmd/once.go`:
+  - **No scenarios:** the default scenario is built as k6 normally would, so a script with `vus: 10, duration: '1h'` still runs `default()` once.
+  - **One scenario:** it becomes a `shared-iterations` scenario with the same name, 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and `options` (browser config) and drops everything else, including `startTime` and `gracefulStop`. Top-level `vus`, `iterations`, `duration` and `stages` are cleared.
+  - **More than one scenario:** it fails with `--once can run a single scenario only, but the script defines 2 scenarios: [a b]`.
+  - **With `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --<flag>`.
+  - Both errors exit with the invalid-config code.
+- `setup()` and `teardown()` still run.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for each case above, plus a check that the result passes validation. There's also a `k6 archive --once` test that reads `metadata.json` back.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `k6 run --once` tests. They check that setup, the iteration and teardown each run, that the scenario's exec function sees its env var and tag, and the error cases. There's also a `k6 cloud run --once` test that inspects the archive sent to a mock cloud server.
+
+**Test results**
+- `go test -race ./internal/cmd/...`: everything passes except `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`. They hit blocked network requests in this environment.
+- `lib/executor`: `TestVUHandleStartStopRace` failed once with "returning took too long" and passed when re-run three times. It's a timing test in a package I didn't change.
+- `golangci-lint` on `internal/cmd/...`: 0 issues.
+
+**Choices you may want to change**
+- Only the CLI shortcut flags cause an error. `vus`, `iterations`, `duration` or `stages` set by env vars (e.g. `K6_ITERATIONS`) or in the script are silently dropped.
+- A script that sets both `iterations` and `scenarios` normally fails validation. With `--once` it runs, because the shortcut is dropped.
+- `k6 inspect` doesn't have the flag.
+
+I haven't added release notes or created a branch or commit. The repo's rules say to work on a new branch off `master`; tell me if you want me to commit there.

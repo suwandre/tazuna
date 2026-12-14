@@ -1,0 +1,26 @@
+Parenthesised literals in duration positions now keep their parentheses on `Expr.String()` round-trip. All of the issue's cases print as written, and the parse-time "must be greater than 0" check still fires for `(0)` and `-(5)`.
+
+**Cause:** `*NumberLiteral` has no `Wrapped` field. The grammar's parenthesis rules only set `Wrapped` on a `*DurationExpr`, so a literal payload lost its parentheses.
+
+**Fix:**
+- `promql/parser/parse.go`: a parenthesised literal is wrapped in a unary positive `*DurationExpr` with `Wrapped: true`. The wrapper is the only node type that can hold it in the existing offset and range fields. A unary minus applies outside the wrapper, so `-(5)` becomes `-` around `(5)`.
+- `promql/parser/generated_parser.y` and the regenerated `generated_parser.y.go`: the `paren_duration_expr` action uses the wrapper. `positive_duration_expr` now checks constant values through the wrapper, so `foo[(0)]` and `foo[-(5)]` still fail at parse time.
+- `promql/parser/prettier.go`: a unary `+` is no longer printed, so the pretty-printer doesn't emit `(+5s)`.
+
+**Choices to check:**
+- A unary `+` is dropped, matching the existing `foo offset +(5*2)` → `foo offset (5 * 2)` expectation. So `foo offset +(5)` prints `foo offset (5)`, not `+(5)`.
+- A bare number stays a number, so `foo offset (5)` round-trips as `(5)`, not `(5s)`.
+
+**Behaviour change:** `foo offset +(5)`, `-(5)`, and parenthesised range literals now populate `OriginalOffsetExpr` or `RangeExpr` instead of `OriginalOffset` or `Range`. The engine's duration visitor computes the same values from the expression, so evaluation is unchanged. I updated the two existing `parse_test.go` expectations for `+(5)` and `-(5)` to match.
+
+**Tests added:**
+- `printer_test.go`: the issue's losing and round-tripping cases, plus `foo[(5s)]` and `foo[4s:(1m)]`.
+- `parse_test.go`: a parse-time error for `foo[(0)]`.
+- `durations_test.go`: a parenthesised positive and negated literal in `TestCalculateDuration`.
+
+**Results:**
+- `go test` passes for `./promql/parser/`, `./promql/`, `./promql/promqltest/`, `./rules/`, `./model/rulefmt/`, and `./cmd/promtool/`.
+- `golangci-lint` reports nothing in the parser files I touched. It does report gofumpt issues in `promql/bench_test.go`, `promql/engine.go`, `promql/functions.go`, and `promql/promql_test.go`, which I didn't modify.
+- `go vet` flags `Seek` signatures in `promql/` files I didn't touch.
+
+Nothing is committed. Per `AGENTS.md`, the commit needs `git commit -s` and a `release-notes` block in the PR body. I can do that if you want a commit or PR.

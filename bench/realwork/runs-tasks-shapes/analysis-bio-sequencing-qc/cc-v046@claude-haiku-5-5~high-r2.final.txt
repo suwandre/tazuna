@@ -1,0 +1,17 @@
+I wrote `answers.json` to the repo root. Run 42 has one sample failing the acceptance threshold: **S03** passes only 70.44% of its reads (threshold 85%), so the core should look at it before the libraries go to the analysis group.
+
+Run notes changed how the reads map to samples, and I applied them:
+- **S03 and S04 barcodes are swapped** relative to `samplesheet.csv`. The `TTAGGCAT` files are S03's reads and the `TGACCAGT` files are S04's.
+- **S08 is excluded** from every answer. Its `GATCAGTC` file is ignored, so the totals cover 23,050 reads.
+- **S05 spans two lanes.** I counted both its `GCCAATGA` files (L001 and L002).
+- **Gzipped and plain FASTQ** are both read. All records parsed cleanly, with no length mismatches or unexpected characters.
+
+Headline figures:
+- **Run pass rate:** 87.88%.
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded:** 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mer:** `GTCCAT` for control, `CTTGAC` for treated.
+
+The rounded values don't depend on tie-breaking: I recomputed them with exact half-up arithmetic and they matched.
+
+I haven't committed the file, since you only asked for the answers.

@@ -1,0 +1,20 @@
+`answers.json` is written in the memo's format.
+
+## Approach
+- `solve.py` reads `stations.csv`, applies each station's fixed offset to get local hours, then per the changelog treats ST03's pre-`2025-04-15T09:00Z` rows (UTC stamps) as Fahrenheit.
+- Duplicate timestamps: only the first row in file order is kept; the rest are counted as dropped. JSONL `prcp` is divided by 10 only after checking for the `-9999` sentinel.
+- Complete days need ≥18 valid temps; only those feed means/ranges/frost/month/heatwaves. Precip sums all used hours. Rounding is applied only to final output.
+- I verified with a second, independently written implementation (different parsing, epoch arithmetic, calendar iteration) — it matched every number exactly. I also checked that no reported pick has a tie (coldest night, wettest day, longest heatwave are all clear winners), so the tie-break rules don't affect the answers.
+
+## Issues found and fixed while computing (each changed results)
+1. **Sentinel dividing in JSONL precip** — `-9999` tenths became `-999.9` mm, giving absurd negative annual precipitation (e.g. ST02 −53848.9). Fixed to 145.7 mm.
+2. **Fahrenheit conversion** — raw ST03 includes values up to 48.6; applying the changelog cut-off produces a smooth series (e.g. 26.9 °C at 08:00Z → −3.0 °C at 09:00Z on the swap day).
+3. **Missing hours** — counts hours with no *valid* temperature, so both absent hours and `-9999` hours count (e.g. ST02: 90 absent + 74 sentinel = 164).
+4. **Time-zone keying** — local hours are stored as naive wall-clock keys so the day loops match.
+
+## Key results
+- Complete days 355–360; warmest month July for most, August for ST04/ST05, and January for ST06 (southern hemisphere, +10:00).
+- Longest heatwave: ST04, 15 days from 2025-08-14. Coldest night: ST03, 2025-01-20, −21.83 °C. Wettest day: ST04, 2025-10-06, 83.5 mm.
+- 235 duplicate rows dropped across all files (ST02 35, ST04 140, ST05 60; the rest none).
+
+Files left in the repo: `answers.json` and `solve.py` (rerunnable with `python3 solve.py`).

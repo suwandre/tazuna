@@ -1,0 +1,17 @@
+Parentheses around a bare duration literal now survive `Expr.String()`. `foo offset (5)`, `foo offset -(5)`, `foo[(5s)]` and the other cases in the issue round-trip, and `go test` passes for `promql/parser`, `promql`, `promql/promqltest` and `web/api/v1`.
+
+**The fix:** a parenthesised duration whose payload is a bare `*NumberLiteral` is now wrapped in a unary `*DurationExpr` with `Wrapped: true`. That is the same node shape the existing multi-term path already uses, so the printer and the query-time evaluator need no new logic.
+
+**Changes**
+- `promql/parser/parse.go`: new `wrapDurationExpr` helper; `applyUnaryOpToDurationExpr` keeps the parens for `+(N)` and `-(N)`.
+- `promql/parser/generated_parser.y` and `generated_parser.y.go`: the `paren_duration_expr` action calls the helper. The grammar is unchanged.
+- `promql/parser/prettier.go`: `Pretty` now drops the implicit unary `+` as `String()` does. Without this, the new node would print `(+5s)`.
+- Tests: `TestExprString` gains the issue's cases; `TestDurationExprPretty` gains `+(5s)` and `-(5s)`; `TestParseExpressions` expectations for `foo offset +(5)` and `-(5)` now assert the new AST.
+
+**Choices to review**
+- **AST change:** `foo offset +(5)` and `-(5)` previously parsed to a plain `OriginalOffset`. They now populate `OriginalOffsetExpr`. That is the only way to retain the parens, and it is why two existing parser expectations changed.
+- **`+` is dropped:** `foo offset +(5)` prints as `foo offset (5)`, matching the existing `+(5*2)` → `(5 * 2)` behaviour. The issue did not specify this case.
+- **Generated parser:** I did not run `make parser`. The installed goyacc does not match the Makefile's pinned v0.6.0 and produced a noisy table diff. I hand-applied the action change to `generated_parser.y.go` instead. Running `make parser` with v0.6.0 would be a good check that the file matches.
+- **Positions:** the new node's start and end positions come from the inner literal, not the parentheses or unary sign. This only affects error locations.
+
+Nothing is committed. The AGENTS.md rules (`git commit -s`, release-notes block, `make lint`) still apply before a PR; I did not run the linter.

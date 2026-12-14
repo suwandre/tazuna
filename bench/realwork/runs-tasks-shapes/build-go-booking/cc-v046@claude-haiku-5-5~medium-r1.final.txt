@@ -1,0 +1,24 @@
+The booking service is built to the spec. `go vet` is clean and `go test -race ./...` passes, including a 50-goroutine test showing that only one of 50 simultaneous requests for the same slot succeeds. I haven't committed anything.
+
+**Layout**
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)`, routing, validation and JSON responses. Stdlib only.
+- `booking/store.go`: in-memory state behind one mutex, saved to `<dataDir>/state.json` after every change.
+- `booking/booking_test.go`: one test per rule group, plus persistence across handlers and the concurrency check.
+- `cmd/rooms/main.go`: serves `:8080` with `./data`.
+- `.gitignore`: ignores `/data/`.
+
+**Behaviour**
+- Check order for bookings is 404 room, then 400 body, then 422 capacity, then 409 overlap, as the spec lists it.
+- Every change is written to a temp file, fsynced and renamed into place. If the save fails, the change is rolled back and the response is 500.
+- Ids come from counters that are persisted and never reused. On load, the counters are raised above any id already on disk.
+
+**Choices the spec left open**
+- Booking titles are stored trimmed, the same as room names. The spec only says to reject an empty title after trimming.
+- Non-numeric or zero ids (`/rooms/abc`, `/bookings/0`) return 404 on any method, not 405.
+- 404 and 405 responses also have a JSON error body, which satisfies both the "any body" and the "errors are JSON" rules.
+- `Allow` is set on 405 responses, and HEAD is served by the GET handlers.
+- The failed-save response is 500 with `{"error": "could not save the change"}`. The spec doesn't define it.
+- Unknown JSON fields are ignored rather than rejected.
+
+**Limits**
+- The whole state is rewritten on every change and overlap checks scan all bookings. That's fine for a small service but would need a real store for large data volumes.

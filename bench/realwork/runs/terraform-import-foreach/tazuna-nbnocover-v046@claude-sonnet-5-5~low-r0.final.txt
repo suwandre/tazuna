@@ -1,0 +1,12 @@
+Terraform now honors every import block for a `for_each` resource, so your example gives `2 to import, 0 to add`. I didn't run your exact config with the CLI. The new test and the existing tests pass in `internal/refactoring` and `internal/terraform`.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` collected import blocks in a map keyed by the config resource (`terraform_data.t`). Import blocks for `t["a"]` and `t["b"]` share that key, so only the first one was kept. The same-module case was skipped silently, and it was meant to catch only a parent module overriding a child.
+
+**Fix:**
+- `FindImportStatements` now returns a slice instead of a map.
+- It skips a block only when a different, parent module already has an import for the same resource. That keeps the "parent overrides child" rule.
+- I updated its one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource`, which plans two import blocks against one `for_each` resource. Both instances must be imported.
+
+**Not changed:** `concreteResource` in `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. With several blocks per resource, that is the first block's config, not the one for that instance. It may matter for generated config or the provider reference, but I didn't check that.

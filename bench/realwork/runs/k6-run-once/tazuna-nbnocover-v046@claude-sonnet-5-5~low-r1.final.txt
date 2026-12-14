@@ -1,0 +1,11 @@
+I added `--once` to the shared option flags, so it's available on `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. The new tests pass; I didn't run the full test suite or try it end to end with a real script and `k6 run`.
+
+- **Transform:** `lib/executor/once.go` has `ApplyOnce`, which swaps the executor for `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and scenario `options` (browser options). It discards `vus`, `iterations`, `duration` and `stages`. If the script has no scenarios, it creates a scenario named `default`.
+- **Multiple scenarios:** more than one scenario returns the error "--once can run a single scenario only…".
+- **Conflicts:** passing `--vus`, `--iterations`, `--duration` or `--stage` with `--once` gives "--once cannot be combined with --X". The check only looks at flags given on the command line, not at `vus`/`iterations`/etc. set in the script's `options`.
+- **Where it runs:** `internal/cmd/test_load.go` applies it right after config consolidation, before validation, as the issue asked.
+- **Tests:** `lib/executor/once_test.go` covers no scenarios, a single scenario and multiple scenarios. `internal/cmd/once_test.go` covers the flag when unset, when set and when combined with `--iterations`.
+
+I put the flag in `optionFlagSet()`, so `k6 cloud upload` also accepts `--once`.
+
+The `--once` description in the `--help` output is mine, so reword it if you like.

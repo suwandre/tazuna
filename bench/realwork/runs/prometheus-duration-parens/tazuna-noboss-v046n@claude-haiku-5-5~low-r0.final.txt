@@ -1,0 +1,19 @@
+The parentheses now survive the round-trip for all five lossy cases in the issue, and the `promql/...` and `web/api/v1` test packages pass. I haven't committed anything.
+
+**Cause:** a parenthesised literal reduces to a bare `*NumberLiteral`, which has no field to record the parens. Offsets then converted it straight to a `time.Duration`, so the information was gone before printing.
+
+**Fix:**
+- **`promql/parser/parse.go`:** a new `wrapParenthesisedNumber` wraps a parenthesised literal in a unary `*DurationExpr` with `Wrapped: true`. The printer already handles that shape, so the output needs no printer changes. `applyUnaryOpToDurationExpr` uses it for `+(5)` and `-(5)`.
+- **`promql/parser/generated_parser.y`** (and regenerated `.go` with the repo's goyacc): the `paren_duration_expr` action uses the same wrapper. Grammar conflict counts are unchanged from baseline.
+- **Zero/negative check:** the wrapper initially hid the literal from the `positive_duration_expr` check, so `foo[(0)]` stopped failing at parse time. A new `constantNumberValue` helper looks through wrappers, so those errors are reported again, at the same positions as before.
+
+**Choices you may want to change:**
+- `foo offset +(5)` prints as `foo offset (5)`, not `foo offset +(5)`. Both re-parse to the same AST; I matched the existing `+(5*2)` → `(5 * 2)` convention. The issue didn't specify the expected string.
+- Parenthesised offsets and ranges now live in `OriginalOffsetExpr` / `RangeExpr` instead of `OriginalOffset`. Evaluation goes through `promql/durations.go`, which already handles that shape, and the existing promql tests pass.
+
+**Tests:**
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations encoded the lossy shape, so I updated them. Added parse-error cases for `foo[(0)]`, `foo[-(5)]`, and `foo[+(0s)]`.
+- `printer_test.go`: round-trip cases for `offset (5)`, `offset +(5)`, `offset -(5)`, `offset (5m)`, `offset +(5m)`, `offset -(5m)`, `[(5s)]`, and `[+(5s)]`.
+- `go test ./promql/parser/` passes, `golangci-lint run ./promql/parser/...` reports nothing, and the `promql/...` and `web/api/v1` packages pass.
+
+The changes are uncommitted. When you commit, AGENTS.md wants `git commit -s`, a `release-notes` block (likely `[BUGFIX]`), and a `Fixes` line for the issue. The commit also needs the `Co-Authored-By` trailer from the attribution reminder.

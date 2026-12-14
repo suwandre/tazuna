@@ -1,0 +1,15 @@
+Both import blocks are now honored. The `terraform_data` reproduction from the report plans `2 to import, 0 to add, 2 to change`, matching 1.15.9.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the target `ConfigResource`, which is the resource without its instance key. Any second import block for the same resource hit the `continue` in the dedupe check and was dropped silently. The dedupe was meant to apply only across modules, where a parent's import overrides a child's. Blocks within one module were never meant to collapse.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a `[]ImportStatement` per resource. A block is skipped only when an existing entry came from a different (parent) module. Blocks in the same module are all kept.
+- `internal/terraform/context_plan.go`: `findImportTargets` iterates over the slices.
+- `internal/terraform/context_plan_import_test.go`: new `TestContext2Plan_importMultipleBlocksSameForEachResource`, with two literal import blocks targeting `test_object.a["first"]` and `["second"]`. It fails on the old code (the second instance is planned as `Create`) and passes with the fix.
+
+**Verification:**
+- `go test` on `./internal/refactoring/`, `./internal/terraform/` and `./internal/command/` (import and plan tests) all pass.
+- The new test fails without the fix and passes with it.
+- Built the binary and ran the report's configuration. It plans `2 to import, 0 to add, 2 to change`.
+
+**Not changed:** `node_resource_plan.go` (around line 354) still passes `n.importTargets[0].Config` as `importConfig` to every instance. That value is only used for the provider reference during config generation, so with multiple blocks on one `for_each` resource, generated config could pick the wrong provider alias. It's a separate, smaller issue, so I left it out of this fix.

@@ -1,0 +1,24 @@
+The bug is fixed: every `import` block for a `for_each` resource is now honored, not just the first one. Both new tests fail on the original code and pass with the fix, and the affected packages pass.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) deduplicated import blocks by `ConfigResource`, which drops the instance key. `t["a"]` and `t["b"]` therefore collapsed into one entry, and the first declared block won. The second was discarded silently, and its instance was planned as a create. The issue's observation that declaration order decides the winner matches this.
+
+**Changes:**
+- **`internal/refactoring/import_statement.go`**: `FindImportStatements` now returns a slice of all blocks. Dedup is keyed by the statically known instance address, so `t["a"]` and `t["b"]` are distinct, and the parent-module-overrides-child rule still applies to the same instance. Blocks whose target is only known at plan time (for_each) are still deduplicated per resource, as before.
+- **`internal/terraform/context_plan.go`**: updated the caller for the new return type.
+- **`internal/terraform/transform_config.go`**: unclaimed import targets (no matching resource config) are grouped per resource, so there is still one graph node per resource. Previously each target got its own node, which would have created duplicate nodes for the same address once multiple targets could reach it.
+- **`internal/terraform/context_plan_import_test.go`**: two new tests:
+  - `TestContext2Plan_importMultipleInstancesOfForEachResource`: three static import blocks declared out of key order, all imported.
+  - `TestContext2Plan_importOverrideFromParentModuleForInstance`: a parent block overrides the child's block for one instance, and the child's block for the other instance is still honored.
+
+**Verification:**
+- `go test ./internal/refactoring/ ./internal/terraform/ -count=1`: pass.
+- `go test ./internal/command/ -run 'Import|Plan'`, plus `configs/...`, `addrs/...`, and `command/views/...`: pass.
+- `gofmt -l` is clean.
+- I did not run the full repository test suite.
+
+**Not addressed / things to know:**
+- I did not test `count` resources. The same key logic covers integer indexes, but I have not verified it.
+- For-each import blocks still dedupe per resource. A for_each block and a static block that target the same instance in one module are now both kept, and the later one wins silently. Before, one was dropped silently, so this is not a regression, but it's a silent conflict either way.
+- `importConfig: n.importTargets[0].Config` in `node_resource_plan.go` still uses the first block's config. It only affects provider alias during config generation, and the no-config keyed case already fails validation, so I left it alone.
+- I did not add a changelog entry under `.changes/`. I can add one if you want it.
+- Nothing is committed.

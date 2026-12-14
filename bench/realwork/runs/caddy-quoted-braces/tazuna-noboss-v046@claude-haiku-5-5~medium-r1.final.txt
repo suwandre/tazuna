@@ -1,0 +1,18 @@
+Quoted `"{"` and `"}"` are now ordinary arguments, so the issue's example works: `respond "{"` adapts to a static response with body `{`.
+
+**Cause:** the lexer already recorded whether a token was quoted, but the parser and dispenser compared only the token text to `{` and `}`. A quoted `"{"` was therefore treated as a block opening.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isUnquoted(s)`, which is true only when the token is unquoted and has text `s`.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every brace-syntax comparison now uses it (`{`, `}`, `{}`), including the server-block, directive, import and block-token paths. I also removed the `wasQuoted == 0` checks that are now redundant.
+- The site-address check for a trailing `{` now skips quoted addresses.
+
+**Choices I made:**
+- Backtick-quoted braces are also literal, matching double quotes.
+- I left the `{block}` and `{blocks.*}` import placeholder substitution unchanged. A quoted `"{block}"` is still substituted, because that is a separate feature. Say if you want quoted placeholders to be literal too.
+
+**Tests:**
+- `TestParseQuotedBraces` in `parse_test.go` covers quoted `{`, `}`, `{}`, backticks, a quoted `{` followed by a real block, and error cases: an unclosed block, and unquoted braces that still fail.
+- `TestDispenser_QuotedBracesAreArguments` and `TestDispenser_ArgErrQuotedBrace` in `dispenser_test.go` cover `NextArg`, `NextBlock` and `ArgErr`.
+- `go test -race -short ./caddyconfig/caddyfile/ ./caddyconfig/httpcaddyfile/` passes, `go build ./caddyconfig/...` succeeds, and `go vet` is clean.
+- I did not run `golangci-lint` or the full repo test suite.

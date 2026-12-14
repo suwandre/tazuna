@@ -1,0 +1,29 @@
+The site generator is built. `python3 -m sitegen build example /tmp/example-out` builds the example site, and an invalid site prints `error: PATH: MESSAGE` lines to stderr, exits with status 1 and writes nothing. I added 16 tests in `tests/test_sitegen.py`, and they all pass; run them with `python3 -m unittest discover tests`. Nothing is committed yet.
+
+**Code layout**
+- `sitegen/build.py` reads and checks the site, renders the pages and writes the output.
+- `sitegen/markdown.py` handles the Markdown subset and produces the plain-text summary for the feed.
+- `sitegen/cli.py` and `sitegen/__main__.py` are the command-line entry point.
+
+**How it works**
+- The whole site, including the static files, is read, checked and rendered in memory first. `OUT` is only cleared and written once that has all succeeded.
+- On an error it reports everything it finds in one run: `site.json`, then the templates, then each post in file-name order.
+- The spec's own example of the duplicate-slug message comes out word for word.
+- For the feed's summary, the HTML and the plain text come from the same matching pass, so they can't disagree.
+
+**Choices where the spec is silent or loose (worth checking against the tools that will use the output)**
+- **One line per invalid file:** a post or template with several problems gets one line, for the first problem found.
+- **Duplicate slugs:** only posts that are otherwise valid are compared.
+- **Emphasis:** `*…*` is matched after `**…**` has been replaced, so `*a **b** c*` nests correctly. The catch is that odd input like `*a **b* c**` gives badly nested tags.
+- **Feed escaping:** `&`, `<`, `>` and `"` are replaced; `'` is left as it is, which is valid XML.
+- **Strictness:**
+  - The `---` and closing code-fence lines allow trailing spaces only, not tabs.
+  - A UTF-8 byte-order mark at the start of a post makes it invalid.
+  - "Trimmed" means Python's `str.strip()`.
+- **Other errors:** the spec only gives the wording for the duplicate-slug message. All my other messages, such as `date "2025-1-1" is not a valid YYYY-MM-DD date`, use my own wording.
+- **Usage errors:** wrong arguments print a usage line and exit with status 2.
+
+**Additions beyond the spec**
+- If `OUT` would contain `site.json`, `content/`, `templates/` or `static/` (for example `build site site`), the build stops with an error. Otherwise clearing `OUT` would delete your source files.
+- If `OUT` is inside `static/`, it is skipped when the static files are copied, so old output isn't copied into the new site.
+- I added a `.gitignore` for `__pycache__/`.

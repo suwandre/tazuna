@@ -1,0 +1,17 @@
+`return` now exits early from any template, not just the end of a partial, and my new test passes. The remaining failures are `TestVimeoShortcode`, plus `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. The network is blocked here, which shows in the git-module failures, which are all `go mod download` errors. `TestVimeoShortcode` failed the same way with my changes stashed. I haven't run `./check.sh`.
+
+**How it works**
+- `return` is now a real template function, `Return(args ...any) (any, error)` in `tpl/partials/partials.go`. It returns a `*texttemplate.ReturnError{Value}` sentinel. I used `(any, error)` rather than the bare `ReturnErr` you sketched because Go templates only accept functions returning a value plus an error.
+- The sentinel type is `ReturnError` in `tpl/internal/go_templates/texttemplate/hugo_template.go`. In `evalCall`, a function error that unwraps to it is re-panicked. `errRecover` in `exec.go` then turns it back into the returned error.
+- In `tpl/tplimpl/templatestore.go`, `ExecuteWithContext` swallows the sentinel, so a plain `{{ return }}` in a page or other template just stops rendering there. `ExecuteWithContextAndKey` passes it through so `doInclude` in `tpl/partials/partials.go` can use its value as the partial's result.
+- I removed the old transformation (the `range`/`Set` wrapper and `contextWrapper`) from `tpl/tplimpl/templatetransform.go`.
+
+**Things that behave differently**
+- `return` is still detected at parse time so `HasReturn` is set. A partial that has a `return` but doesn't reach it still yields nil, as before.
+- `{{ return add . 42 }}` still works. The transform wraps the arguments as `return (add . 42)`.
+- Inside a partial, `.` and `$` are no longer rewritten to point at the partial's argument. They are simply the partial's own context, which the existing tests didn't depend on.
+- The error from `TestPartialReturnPanicIssue13600` changed, because the old "wrong number of args for string" message came from the removed rewrite. The failure now surfaces as "can't iterate over", so I updated the expected message in `tpl/templates/templates_integration_test.go`.
+
+I added `TestReturnEarly` to `tpl/partials/partials_integration_test.go`. It covers a conditional return in a partial, a return from inside a `range` loop, and an early `{{ return }}` in a page template.
+
+I did not check `return` inside `try`, which recovers any panic and would swallow the sentinel.

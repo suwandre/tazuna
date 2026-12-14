@@ -1,0 +1,7 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` now parses. The `caddyfile` and `httpcaddyfile` package tests pass, including a new test. I didn't run the integration tests or the full `./...` suite.
+
+I added `isOpenBrace()` and `isCloseBrace()` to `Token` in `lexer.go`. They only match an unquoted brace. I then switched the brace checks in `dispenser.go` and `parse.go` over to them. That covers block nesting, the address-list terminator, the end of a server block, and the import-block handling.
+
+The new test, `TestParseQuotedBraces` in `parse_test.go`, covers a quoted `"{"`, a quoted `"}"`, a backtick-quoted brace, and a quoted brace followed by a real block.
+
+I didn't look at other packages that might compare token text to `{` or `}`, such as `httpcaddyfile` beyond its tests. There may be a few more checks of that kind.

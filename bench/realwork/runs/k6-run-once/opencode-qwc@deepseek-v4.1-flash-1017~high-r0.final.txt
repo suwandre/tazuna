@@ -1,0 +1,28 @@
+Implemented `--once` support across `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+### Changes
+- Added the `--once` flag in `internal/cmd/options.go`.
+- Added `Once` to `internal/cmd/config.go`, including CLI/env/config-file consolidation and precedence handling.
+- Added `executor.DeriveScenariosFromOnce()` in `lib/executor/execution_config_shortcuts.go`:
+  - No scenarios → creates a `shared-iterations` scenario with 1 VU / 1 iteration.
+  - One scenario → preserves name, `exec`, `env`, `tags`, and scenario options; replaces the executor with `shared-iterations` 1/1.
+  - Multiple scenarios → error: `--once can run a single scenario only`.
+  - Clears `vus`, `iterations`, `duration`, `stages`, `startTime`, `gracefulStop`, etc.
+- Added validation rejecting `--once` combined with `--vus`, `--iterations`, `--duration`, or `--stage`.
+- Applied the transformation after config consolidation, so script/config/env/CLI settings are all resolved first.
+
+### Tests added
+- `lib/executor/execution_config_shortcuts_test.go` for the transformation logic.
+- `internal/cmd/config_consolidation_test.go` cases for scenario preservation, discarded shortcuts, conflicts, and multiple scenarios.
+- `internal/cmd/archive_test.go` verifying archived metadata contains the transformed scenario.
+- `internal/cmd/tests/cmd_run_test.go` end-to-end tests for default-only scripts, single-scenario `exec` preservation, multiple scenarios, and shortcut conflicts.
+- `internal/cmd/tests/cmd_cloud_run_test.go` coverage for the cloud command conflict.
+- `internal/cmd/config_test.go` coverage for `K6_ONCE`, config application, and derivation.
+
+### Test results
+Passing relevant packages:
+- `go test ./internal/cmd -run 'TestConfig|TestDerive|TestArchive|TestOptions'`
+- `go test ./internal/cmd/tests -run 'TestRunOnce|TestArchiveOnce|TestCloudRunCommandIncompatibleFlags'`
+- `go test ./lib/executor`
+
+Full package runs show unrelated pre-existing failures caused by the environment blocking outbound requests to `example.com` (e.g. `TestSSLKEYLOGFILE*`, `TestRunTags`, `TestStdLogOutputIsSet`).

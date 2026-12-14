@@ -1,0 +1,27 @@
+`return` now works in any template, anywhere in it, by stopping execution through a sentinel error, as you suggested. The old template-rewriting wrapper is gone. The new and updated tests pass. The full `go test ./...` still has failures in eight packages; most of them clearly come from this sandbox having no network access (it can't download modules or reach GitHub). I ran `TestVimeoShortcode`, `TestCommands/hugo__static_issue14507`, `TestGreet`, the GitInfo/private-repo tests and `TestGetRemote*` on the base commit and they fail there too. I didn't re-run `TestModuleImportWithVersion`, `TestGreetParallel` or `TestKatexParallel` on the base commit; they look like the same environment problem, but I haven't confirmed it.
+
+**Changes to the Go template fork** (small; every change is marked `// Added for Hugo.`)
+- `hugo_template.go` adds a `ReturnError{Value, HasValue}` type. When a function call fails with it, `evalCall` panics with it instead of reporting an error. `executeWithState` catches it and passes it back to the caller.
+- `try` passes it through rather than treating it as an error.
+- `exec.go` has two one-line changes. A `return` inside a `{{ template }}` or `{{ block }}` only ends that block, so a `define "main"` can return early and `baseof.html` still renders the footer. The second change makes Go's own `Execute` treat a return as a normal stop.
+- I added both `exec.go` changes to the replacer in `scripts/fork_go_templates/main.go`, so they survive the next re-fork.
+
+**Hugo side**
+- `return` is now `templates.Return` with the `return` alias. The old placeholder function in the `partials` package is removed.
+- In partials, `return VALUE` returns that value. A bare `return` returns whatever the partial has rendered so far.
+- In other templates, `return` just stops execution and keeps the output so far. A value passed there is ignored.
+- Removed: `HasReturn`, `contextWrapper`, the partial return wrapper and `collectReturnNode`.
+- I had to keep one small rewrite of the parsed template: `{{ return add . 42 }}` becomes `{{ return (add . 42) }}`. Without it, `return` would get `add`, `.` and `42` as three separate arguments. That would break existing sites, and `TestPartialWithReturn` caught it.
+
+**Behaviour changes to be aware of**
+- Partials are now always buffered, even when they return a value; before, their output was thrown away unbuffered. It costs little because the buffers come from a pool.
+- `TestPartialReturnPanicIssue13600` now fails at the `delimit` call, so I updated the error it expects. It still produces an error, not a panic.
+- `{{ return 1 2 }}` now reports "can't give argument to non-function 1". The new "return takes at most one argument" check only triggers through `templates.Return 1 2`.
+- A `return` inside a `with partial …` decorator block or a `templates.Defer` block only ends that block, because Hugo runs those blocks as separate internal templates.
+- `ExecuteWithContextAndKey` now also returns the `*ReturnError` alongside the error. Its only external caller is the partials package.
+
+**Tests and docs**
+- New `TestReturnEarly`, `TestReturnTooManyArgs` and `TestReturnInTry` in `tpl/templates/templates_integration_test.go`. They cover early and multiple returns, falsy values, a bare return, `partialCached`, shortcodes, `define`/`block`, `with`, `range` and `try`.
+- `docs/content/en/functions/go-template/return.md` is rewritten: the "only one return, at the end" rules are gone.
+
+I haven't committed anything.

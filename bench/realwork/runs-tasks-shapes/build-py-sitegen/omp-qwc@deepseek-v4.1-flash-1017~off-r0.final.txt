@@ -1,0 +1,8 @@
+Built `sitegen/` (stdlib only): `markdown.py` (blocks + inline), `post.py` (front matter), `template.py`, `build.py` (site, pages, feed, errors, output), `cli.py`/`__main__.py`.
+
+Design choices where the spec leaves room:
+
+- **Emphasis** is implemented as its literal step 4: `**…**` paired over the escaped plain piece with a `*`-free body, then `*…*` over the result. Consequence: `*a **b** c*` nests, while `a **b *c* d**` leaves the `**` literal (no close exists for the outer `**` with a marker-free body).
+- **Template errors**: a missing/invalid `site.json` or template yields one error line each (`is missing or not valid UTF-8`, `is not valid JSON: …`, `has no "title" string`, …); an unknown placeholder key yields `has no placeholder key "K"` (or `keys "A", "B"`), attributed to the template that holds it.
+
+Verified after the last edit: `example/` builds with exit 0 and exactly the expected files, static copied byte-identical; 12-post fixture gives 10 feed entries, correct newest-first/slug-A–Z ordering, draft-only tag suppressed, feed XML and pages parse; invalid sites emit one line per problem (all invalid posts, slug line on the later file naming the earlier one) with exit 1, `OUT` untouched/not created even for a nested `OUT`; bad args exit 2. Unit sweeps over front-matter edge cases (CRLF, trailing spaces on `---`, empty optional keys, tag dedupe/lowercase, calendar dates, BOM), template placeholders, and inline/block markup (escaping, code spans, links, unclosed fences, summary text).

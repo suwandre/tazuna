@@ -1,0 +1,12 @@
+Implemented the library in `src/cron.ts`:
+
+- `CronError`, `Schedule`, `parse`, `nextRuns`, and `matches`.
+- Full field parsing: macros, names, ranges, steps, `a/n` expansion, DOM/DOW `*`-restriction flags, day-of-week `7 → 0`, and impossible date-combination validation.
+- `nextRuns` jumps across months/days/hours using allowed-value sets, so sparse schedules like leap-day midnight are fast; results are strict whole UTC minutes.
+- Added `test/cron.test.ts` covering parsing, invalid expressions, macros, the classic DOM/DOW rule, leap years, ordering, argument errors, `matches`, and brute-force cross-checks.
+
+Verified with:
+
+- `tsc -p tsconfig.json` — passes.
+- `node --test` — 12 tests pass.
+- Spot-checked 1000-run schedules: leap-day runs complete in ~5 ms.

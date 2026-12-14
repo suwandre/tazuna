@@ -1,0 +1,11 @@
+I've built `sitegen` in `sitegen/` (`__main__.py`, `build.py`, `markdown.py`). It uses only the standard library, and `python3 -m sitegen build SRC OUT` follows SPEC.md.
+
+I ran it once on `example/`. It exited 0 and wrote the home page, two post pages, three tag pages, `feed.xml` and the static files. I read `feed.xml` and the tour post's HTML, and both match the spec. I didn't test the error cases, drafts, duplicate slugs or the Markdown edge cases, and there is no test suite.
+
+Where the spec was open, I chose as follows:
+- **Several problems in one post:** each gets its own `error:` line, so a post with a bad date and a bad tag produces two lines. A post whose front matter is missing or unclosed gets a single line, because parsing stops there.
+- **Slug clashes:** a post with an invalid field still claims its slug, so a later file with the same slug is reported as a duplicate of it.
+- **Templates:** all four are checked on every build, including ones the site doesn't use. A missing template, or a placeholder key the template doesn't allow, is an error on `templates/NAME.html`. A bad key is reported once per template.
+- **`site.json`:** a missing file, invalid JSON, or a missing or non-string `title`, `base_url` or `author` is an error on `site.json`.
+- **Nothing written on error:** everything is rendered in memory first. `OUT` is only touched, and cleared, once the whole site has validated.
+- **Emphasis:** the `**` pass runs first, then the `*` pass runs over its result. Odd input like `***a***` therefore gives literal but ugly nesting.

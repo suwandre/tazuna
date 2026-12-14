@@ -1,0 +1,10 @@
+Created `answers.json` with all requested 2025 figures.
+
+Key handling:
+- Applied the changelog’s ST03 Fahrenheit→Celsius conversion before `2025-04-15T09:00Z`.
+- Deduplicated per file keeping the first row; **235** duplicate rows dropped.
+- Shifted UTC to local time using each station’s offset and restricted to local 2025.
+- Used ≥18 valid temperatures per day for complete days; JSONL precipitation converted from tenths of mm.
+- Applied strict “below 0.0” for frost days and rounded only final figures.
+
+Verified by recomputing everything with exact fraction arithmetic, matching the generated answers, and validating the JSON structure.

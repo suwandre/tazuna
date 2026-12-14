@@ -1,0 +1,14 @@
+Done. `answers.json` now contains the full 2025 station summary in the memo's format.
+
+**Approach**
+- Read all six files in raw file order, applied dedup (first row per timestamp wins) before any filtering, and counted 235 dropped duplicate rows across all files.
+- Parsed CSV `time_utc` and JSONL Unix `ts` as UTC, converted ST03's pre-`2025-04-15T09:00Z` temperatures from °F, converted JSONL `prcp` tenths→mm, and mapped `-9999` to missing.
+- Shifted timestamps by each station's fixed offset for local days/year, aggregated complete days (≥18 valid temps), and only rounded final figures.
+- Fixed one subtlety found during verification: ST04's `+05:30` offset means local hours aren't UTC-hour aligned, so `missing_hours` counts the 8,760 UTC hourly slots whose local time falls in 2025, not local midnight-to-midnight.
+
+**Verification**
+- Built a second, independent implementation; every per-station and global figure matched.
+- Confirmed each station has exactly 8,760 local-year slots (`valid + missing = 8760`).
+- Checked exact rational arithmetic: no temperature or precipitation figure sits on a rounding boundary.
+- Confirmed no ties for warmest month, longest heatwave, coldest night, or wettest day.
+- Noted ST03's exact converted minimum is `-21.833…`; per "round only the final figures" it is reported as `-21.83` (not rounded per-hour to `-21.8`).

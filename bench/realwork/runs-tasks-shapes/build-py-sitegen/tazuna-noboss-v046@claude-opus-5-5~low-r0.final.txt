@@ -1,0 +1,17 @@
+I've built the generator in `sitegen/` using only the standard library. `python3 -m sitegen build example OUT` exits 0, and I read through every page it writes: the home page, two post pages, three tag pages, `feed.xml` and `static/style.css`. The draft (`ideas.md`) gets no page.
+
+I added 6 tests in `tests/test_sitegen.py`, and all pass with `python3 -m unittest tests.test_sitegen`. They cover inline and block Markdown, plain-text summaries, clearing old output, the error lines and exit status 1, and an unknown template placeholder.
+
+**How it behaves:**
+- **Validation first:** it checks `site.json`, all four templates (even ones a build wouldn't use) and every post before writing anything. If there's any error, `OUT` is left untouched.
+- **Error lines:** each invalid post gets exactly one line, for its first problem. The duplicate-slug message matches the spec's wording exactly.
+- **Emphasis:** it handles cases like `2 * 3 * 4` (no emphasis), and code spans and links split the text so emphasis never crosses them. Strong is matched first, with emphasis then matched inside and between it; this keeps the HTML properly nested in odd inputs like `*a **b* c**`.
+- **Feed summaries:** these come from the same pass that renders the HTML, so they always match the page's first paragraph.
+
+**Where the spec left me to decide** (worth checking against whatever tools will read the output):
+- **Error wording:** the spec only fixes the duplicate-slug message, so I wrote the others myself, e.g. `invalid date "2025-02-30"`, `unknown placeholder "nope"`, `missing title`, `file not found`.
+- **Missing folders:** a missing `content/` folder is an error (`error: content: folder not found`), because the spec lists it as required. A missing `static/` is fine, since the spec says it's optional.
+- **Trimming:** "trimmed" removes ASCII whitespace only, not Unicode spaces like the non-breaking space.
+- **Usage errors:** wrong command-line arguments print a usage line and exit with status 2.
+
+Nothing is committed.

@@ -1,0 +1,23 @@
+I've answered the memo's questions in `answers.json`, in the format it asks for:
+
+| Item | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing / R&D / G&A | $4,138,147.30 / $6,072,650.41 / $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I applied the memo's rules as written. A few points on how I read the data:
+
+- **German duplicates:** 72 entry IDs in the German (DE01) export appear more than once, and every repeat is an exact copy of the first line. I counted each entry once. Two of the repeats are reversal lines, so the German file has 142 reversal lines but only 140 actual reversals. That makes 140 reversals in each of the three files, which removes 840 entries in total (each reversal plus the entry it cancels).
+- **Data checks:** every reversal points to an entry in the same file, no entry is reversed twice, and no reversal is itself reversed. Every account is in the chart of accounts, and every month has an exchange rate.
+- **Order of rules:** I took out reversals before marking entries as intercompany. Intercompany entries are the ones whose counterparty is US01, DE01 or JP01.
+- **Revenue:** refunds are subtracted from revenue, both in the total and in each customer's figure for the top-customer ranking. Negative amounts on revenue accounts are kept as recorded. `BANK` entries only touch the "other" accounts, so they don't appear in any figure.
+- **Rounding:** I kept full precision through the calculation and rounded only the final numbers, half-up.
+
+The calculation script is at `/tmp/cons/calc.py`, outside the repo, if Controlling wants to re-run it. I haven't committed anything.

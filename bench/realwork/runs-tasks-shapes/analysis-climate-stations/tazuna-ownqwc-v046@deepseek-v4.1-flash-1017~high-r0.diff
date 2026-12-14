@@ -1,0 +1,322 @@
+diff --git a/analysis.py b/analysis.py
+new file mode 100644
+index 0000000..04f8053
+--- /dev/null
++++ b/analysis.py
+@@ -0,0 +1,227 @@
++"""Compute the 2025 station summary described in README.md."""
++
++import csv
++import datetime
++import json
++from decimal import Decimal, ROUND_HALF_UP
++
++UTC = datetime.timezone.utc
++MISSING = -9999.0
++# ST03 logger replacement: rows stamped before this instant are Fahrenheit.
++ST03_CELSIUS_FROM = datetime.datetime(2025, 4, 15, 9, 0, tzinfo=UTC)
++
++
++def parse_offset(text):
++    sign = -1 if text.startswith("-") else 1
++    hh, mm = text.lstrip("+-").split(":")
++    return sign * datetime.timedelta(hours=int(hh), minutes=int(mm))
++
++
++def read_obs(path):
++    """Yield (timestamp_utc, temp, precip_mm) in file order, raw values (missing = None)."""
++    if path.endswith(".csv"):
++        with open(path, newline="") as f:
++            for row in csv.DictReader(f):
++                ts = datetime.datetime.strptime(row["time_utc"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC)
++                yield ts, row["temp"], row["precip_mm"], False
++    else:
++        with open(path) as f:
++            for line in f:
++                line = line.strip()
++                if not line:
++                    continue
++                rec = json.loads(line)
++                ts = datetime.datetime.fromtimestamp(rec["ts"], UTC)
++                yield ts, rec["temp"], rec["prcp"], True
++
++
++def num(value):
++    value = float(value)
++    return None if value == MISSING else value
++
++
++def station_rows(station, path):
++    """Deduplicate (first row per timestamp wins) and convert units.
++
++    Returns a list of (timestamp_utc, temp_c_or_None, precip_mm_or_None) and the
++    number of duplicate rows dropped for the whole file.
++    """
++    seen = set()
++    dropped = 0
++    rows = []
++    for ts, temp, precip, tenths in read_obs(path):
++        if ts in seen:
++            dropped += 1
++            continue
++        seen.add(ts)
++        t = num(temp)
++        if t is not None and station == "ST03" and ts < ST03_CELSIUS_FROM:
++            t = (t - 32.0) * 5.0 / 9.0
++        p = num(precip)
++        if p is not None and tenths:
++            p = p / 10.0
++        rows.append((ts, t, p))
++    return rows, dropped
++
++
++def day_stats(days, offset):
++    """Map local date -> stats for local 2025 complete days."""
++    per_day = {}
++    for ts, t, p in days:
++        local = ts + offset
++        if local.year != 2025:
++            continue
++        d = local.date()
++        entry = per_day.setdefault(d, {"temps": [], "precip": 0.0})
++        if t is not None:
++            entry["temps"].append(t)
++        if p is not None:
++            entry["precip"] += p
++
++    complete = {}
++    for d, entry in per_day.items():
++        temps = entry["temps"]
++        if len(temps) >= 18:
++            complete[d] = {
++                "n": len(temps),
++                "mean": sum(temps) / len(temps),
++                "max": max(temps),
++                "min": min(temps),
++            }
++    return per_day, complete
++
++
++def heatwave_runs(complete):
++    """Maximal runs of consecutive local days that are complete with max >= 30.0."""
++    days = sorted(complete)
++    hot = {d for d in days if complete[d]["max"] >= 30.0}
++    runs = []
++    current = []
++    for d in days:
++        if d in hot:
++            if current and (d - current[-1]).days == 1:
++                current.append(d)
++            else:
++                if len(current) >= 3:
++                    runs.append(current)
++                current = [d]
++        else:
++            if len(current) >= 3:
++                runs.append(current)
++            current = []
++    if len(current) >= 3:
++        runs.append(current)
++    return runs
++
++
++def r2(value):
++    return float(Decimal(repr(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++
++
++def r1(value):
++    return float(Decimal(repr(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
++
++
++def main():
++    with open("data/stations.csv", newline="") as f:
++        stations = list(csv.DictReader(f))
++
++    complete_days = {}
++    annual_mean_c = {}
++    mean_diurnal_range_c = {}
++    frost_days = {}
++    warmest_month = {}
++    heatwaves = {}
++    annual_precip_mm = {}
++    missing_hours = {}
++    daily_precip = {}
++    runs_all = []
++    total_dups = 0
++    coldest = None  # (min, station, date)
++    wettest = None  # (precip, station, date)
++
++    for st in stations:
++        sid = st["station_id"]
++        offset = parse_offset(st["utc_offset"])
++        rows, dropped = station_rows(sid, "data/obs/" + st["file"])
++        total_dups += dropped
++
++        per_day, complete = day_stats(rows, offset)
++        complete_days[sid] = len(complete)
++
++        annual_mean_c[sid] = sum(v["mean"] for v in complete.values()) / len(complete)
++        mdr = sum(v["max"] - v["min"] for v in complete.values()) / len(complete)
++        mean_diurnal_range_c[sid] = mdr
++        frost_days[sid] = sum(1 for v in complete.values() if v["min"] < 0.0)
++
++        # Warmest month: local month whose complete days have the highest mean daily mean.
++        months = {}
++        for d, v in complete.items():
++            months.setdefault(d.strftime("%Y-%m"), []).append(v["mean"])
++        month_means = {m: sum(vs) / len(vs) for m, vs in months.items()}
++        warmest_month[sid] = max(month_means, key=lambda m: (month_means[m], m))
++
++        runs = heatwave_runs(complete)
++        heatwaves[sid] = len(runs)
++        for run in runs:
++            runs_all.append((len(run), run[0], sid))
++
++        # Precipitation uses every used hourly value, complete days or not.
++        annual_precip_mm[sid] = sum(v["precip"] for v in per_day.values())
++        for d, v in per_day.items():
++            daily_precip[(sid, d)] = v["precip"]
++
++        # Missing hours: 8,760 local 2025 hours without a valid temperature.
++        valid_hours = sum(v["n"] for v in complete.values()) + sum(
++            len(v["temps"]) for d, v in per_day.items() if d not in complete
++        )
++        missing_hours[sid] = 8760 - valid_hours
++
++        for d, v in complete.items():
++            key = (v["min"], sid, d)
++            if coldest is None or key < coldest:
++                coldest = key
++
++    for (sid, d), p in daily_precip.items():
++        key = (-p, sid, d)  # max precip, then lower station id, then earlier date
++        if wettest is None or key < wettest[0]:
++            wettest = (key, p, sid, d)
++
++    if runs_all:
++        length, start, sid = min(runs_all, key=lambda r: (-r[0], r[1], r[2]))
++        longest_heatwave = {"station": sid, "start": start.isoformat(), "days": length}
++    else:
++        longest_heatwave = None
++
++    answers = {
++        "complete_days": complete_days,
++        "annual_mean_c": {k: r2(v) for k, v in annual_mean_c.items()},
++        "mean_diurnal_range_c": {k: r2(v) for k, v in mean_diurnal_range_c.items()},
++        "frost_days": frost_days,
++        "warmest_month": warmest_month,
++        "heatwaves": heatwaves,
++        "longest_heatwave": longest_heatwave,
++        "coldest_night": {
++            "station": coldest[1],
++            "date": coldest[2].isoformat(),
++            "min_c": r2(coldest[0]),
++        },
++        "annual_precip_mm": {k: r1(v) for k, v in annual_precip_mm.items()},
++        "wettest_day": {
++            "station": wettest[2],
++            "date": wettest[3].isoformat(),
++            "precip_mm": r1(wettest[1]),
++        },
++        "missing_hours": missing_hours,
++        "duplicate_rows_dropped": total_dups,
++    }
++
++    with open("answers.json", "w") as f:
++        json.dump(answers, f, indent=2)
++        f.write("\n")
++
++    print(json.dumps(answers, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+\ No newline at end of file
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..69a328a
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,82 @@
++{
++  "complete_days": {
++    "ST01": 358,
++    "ST02": 359,
++    "ST03": 355,
++    "ST04": 358,
++    "ST05": 360,
++    "ST06": 359
++  },
++  "annual_mean_c": {
++    "ST01": 10.29,
++    "ST02": 14.1,
++    "ST03": 4.42,
++    "ST04": 22.44,
++    "ST05": -0.02,
++    "ST06": 17.16
++  },
++  "mean_diurnal_range_c": {
++    "ST01": 7.54,
++    "ST02": 11.71,
++    "ST03": 9.33,
++    "ST04": 6.77,
++    "ST05": 7.44,
++    "ST06": 10.11
++  },
++  "frost_days": {
++    "ST01": 95,
++    "ST02": 69,
++    "ST03": 183,
++    "ST04": 0,
++    "ST05": 246,
++    "ST06": 3
++  },
++  "warmest_month": {
++    "ST01": "2025-07",
++    "ST02": "2025-07",
++    "ST03": "2025-07",
++    "ST04": "2025-08",
++    "ST05": "2025-08",
++    "ST06": "2025-01"
++  },
++  "heatwaves": {
++    "ST01": 0,
++    "ST02": 4,
++    "ST03": 1,
++    "ST04": 8,
++    "ST05": 0,
++    "ST06": 3
++  },
++  "longest_heatwave": {
++    "station": "ST04",
++    "start": "2025-08-14",
++    "days": 15
++  },
++  "coldest_night": {
++    "station": "ST03",
++    "date": "2025-01-20",
++    "min_c": -21.83
++  },
++  "annual_precip_mm": {
++    "ST01": 484.7,
++    "ST02": 145.7,
++    "ST03": 275.5,
++    "ST04": 540.2,
++    "ST05": 508.4,
++    "ST06": 308.7
++  },
++  "wettest_day": {
++    "station": "ST04",
++    "date": "2025-10-06",
++    "precip_mm": 83.5
++  },
++  "missing_hours": {
++    "ST01": 208,
++    "ST02": 164,
++    "ST03": 215,
++    "ST04": 204,
++    "ST05": 189,
++    "ST06": 154
++  },
++  "duplicate_rows_dropped": 235
++}

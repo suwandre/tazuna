@@ -1,0 +1,26 @@
+`return` now works in any template and can appear anywhere, so you can exit early without wrapping large blocks in conditionals. It's built as a sentinel error, as you suggested. The template rewrite that wrapped partials in a `contextWrapper` is gone, along with `ParseInfo.HasReturn`. The `tpl`, `hugolib` and new `return` tests pass. The only failures in `go test ./...` are tests that need network or module access, and they fail the same way on a clean checkout.
+
+**Changes to the Go template fork** (kept small for maintenance):
+- `exec.go`: one line. `walkTemplate` is renamed to `walkTemplateOld`, the same `*Old` pattern already used for `evalCall`. I added the matching rename to `scripts/fork_go_templates/main.go`.
+- `hugo_template.go` adds:
+  - **The sentinel:** a `ReturnError{Value, HasValue}` type.
+  - **`evalCall`:** if a function's error is a `*ReturnError`, it panics with it directly instead of wrapping it. The `try` recover passes it through untouched.
+  - **`executeWithState`:** catches the sentinel and ends the template. If there's a value, it's handed back as the error.
+  - **`walkTemplate`:** a copy of the original that catches a plain `return`, so `{{ return }}` inside a `define`/`block` (e.g. `main` in a baseof) ends only that block and the rest of baseof still renders.
+
+**Behaviour:**
+- `{{ return }}` with no value ends the current template early and keeps the output rendered so far. In a partial, that output is the result.
+- `{{ return $v }}` or `{{ $v | return }}` in a partial gives `$v` to the caller, as before, but now from inside `if`/`range` and in any position. Falsy values such as `false`, `0` and `nil` work. A partial that never reaches a `return` gives back its rendered output.
+- `{{ return $v }}` outside a partial, or inside a `define`d template, is an error. Values only travel back from partials.
+
+**Compatibility:**
+- **`return add . 42` (no parentheses):** this old form still works. It's rewritten to `return (add . 42)` when the template is parsed, which matches the old behaviour. Without this, `TestPartialWithReturn` broke.
+- **`return X | string`:** this is now a parse error ("return must be the last command in a pipeline"). With a plain function, `return` would run before `string` and silently return X unconverted. It used to fail at runtime with a confusing message, and I updated `TestPartialReturnPanicIssue13600` to expect the new error.
+- **`{{ return }}` with no value:** this was effectively a no-op before and now ends the template.
+- **Leftover output:** a partial that returns a value now renders into a pooled buffer that's thrown away, instead of writing to `io.Discard`.
+
+I added `TestReturnEarly`, `TestReturnEarlyValues` and `TestReturnErrors` in `tpl/partials/partials_integration_test.go`. They cover regular templates, baseof blocks, inline and cached partials, `try`, the pipeline form, the unparenthesised call form and the error cases.
+
+`./check.sh` didn't finish: it stopped at installing staticcheck because module downloads are disabled here. I ran gofmt, `go vet` and the tests separately instead.
+
+Nothing is committed yet.

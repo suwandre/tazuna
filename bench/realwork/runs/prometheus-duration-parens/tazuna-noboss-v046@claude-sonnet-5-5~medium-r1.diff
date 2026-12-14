@@ -1,0 +1,408 @@
+diff --git a/promql/parser/ast.go b/promql/parser/ast.go
+index 49608a1..3c9a528 100644
+--- a/promql/parser/ast.go
++++ b/promql/parser/ast.go
+@@ -164,6 +164,7 @@ type NumberLiteral struct {
+ 	Val float64
+ 
+ 	Duration bool // Used to format the number as a duration.
++	Wrapped  bool // Set when the number is wrapped in parentheses in a duration expression.
+ 	PosRange posrange.PositionRange
+ }
+ 
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..3c1c6ce 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -579,9 +579,9 @@ paren_expr      : LEFT_PAREN expr RIGHT_PAREN
+ 
+ positive_duration_expr : duration_expr
+                         {
+-                            if numLit, ok := $1.(*NumberLiteral); ok {
+-                                if numLit.Val <= 0 {
+-                                    yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
++                            if d, expr := splitDuration($1); expr == nil || d != 0 {
++                                if d <= 0 {
++                                    yylex.(*parser).addParseErrf($1.PositionRange(), "duration must be greater than 0")
+                                     $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+                                     break
+                                 }
+@@ -594,12 +594,15 @@ positive_duration_expr : duration_expr
+ 
+ offset_expr: expr OFFSET offset_duration_expr
+                         {
+-                        if numLit, ok := $3.(*NumberLiteral); ok {
+-                            yylex.(*parser).addOffset($1, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+-                            $$ = $1
+-                            break
++                        offsetNl, offsetExpr := splitDuration($3)
++                        if offsetExpr == nil {
++                            yylex.(*parser).addOffset($1, offsetNl)
++                        } else {
++                            yylex.(*parser).addOffsetExpr($1, offsetExpr)
++                            if isFoldedDuration($3) {
++                                yylex.(*parser).setFoldedOffset($1, offsetNl, offsetExpr)
++                            }
+                         }
+-                        yylex.(*parser).addOffsetExpr($1, $3.(*DurationExpr))
+                         $$ = $1
+                         }
+                 | expr OFFSET error
+@@ -661,11 +664,7 @@ matrix_selector : expr LEFT_BRACKET positive_duration_expr RIGHT_BRACKET
+                                 yylex.(*parser).addParseErrf(errRange, "%s", errMsg)
+                         }
+ 
+-                        var rangeNl time.Duration
+-                        if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
+-                        }
+-                        rangeExpr, _ := $3.(*DurationExpr)
++                        rangeNl, rangeExpr := splitDuration($3)
+                         $$ = &MatrixSelector{
+                                 VectorSelector: $1.(Expr),
+                                 Range: rangeNl,
+@@ -677,16 +676,8 @@ matrix_selector : expr LEFT_BRACKET positive_duration_expr RIGHT_BRACKET
+ 
+ subquery_expr   : expr LEFT_BRACKET positive_duration_expr COLON positive_duration_expr RIGHT_BRACKET
+                         {
+-                        var rangeNl time.Duration
+-                        var stepNl time.Duration
+-                        if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
+-                        }
+-                        rangeExpr, _ := $3.(*DurationExpr)
+-                        if numLit, ok := $5.(*NumberLiteral); ok {
+-                                stepNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
+-                        }
+-                        stepExpr, _ := $5.(*DurationExpr)
++                        rangeNl, rangeExpr := splitDuration($3)
++                        stepNl, stepExpr := splitDuration($5)
+                         $$ = &SubqueryExpr{
+                                 Expr:  $1.(Expr),
+                                 Range: rangeNl,
+@@ -698,11 +689,7 @@ subquery_expr   : expr LEFT_BRACKET positive_duration_expr COLON positive_durati
+                         }
+                 | expr LEFT_BRACKET positive_duration_expr COLON RIGHT_BRACKET
+                         {
+-                        var rangeNl time.Duration
+-                        if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
+-                        }
+-                        rangeExpr, _ := $3.(*DurationExpr)
++                        rangeNl, rangeExpr := splitDuration($3)
+                         $$ = &SubqueryExpr{
+                                 Expr:  $1.(Expr),
+                                 Range: rangeNl,
+@@ -1402,6 +1389,9 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
++                            if nl, ok := $2.(*NumberLiteral); ok {
++                                nl.Wrapped = true
++                            }
+                             $$ = $2
+                         }
+                 ;
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..e810ca9 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -1648,9 +1648,9 @@ yydefault:
+ 	case 85:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[1].node.(*NumberLiteral); ok {
+-				if numLit.Val <= 0 {
+-					yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
++			if d, expr := splitDuration(yyDollar[1].node); expr == nil || d != 0 {
++				if d <= 0 {
++					yylex.(*parser).addParseErrf(yyDollar[1].node.PositionRange(), "duration must be greater than 0")
+ 					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+ 					break
+ 				}
+@@ -1662,12 +1662,15 @@ yydefault:
+ 	case 86:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				yylex.(*parser).addOffset(yyDollar[1].node, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+-				yyVAL.node = yyDollar[1].node
+-				break
++			offsetNl, offsetExpr := splitDuration(yyDollar[3].node)
++			if offsetExpr == nil {
++				yylex.(*parser).addOffset(yyDollar[1].node, offsetNl)
++			} else {
++				yylex.(*parser).addOffsetExpr(yyDollar[1].node, offsetExpr)
++				if isFoldedDuration(yyDollar[3].node) {
++					yylex.(*parser).setFoldedOffset(yyDollar[1].node, offsetNl, offsetExpr)
++				}
+ 			}
+-			yylex.(*parser).addOffsetExpr(yyDollar[1].node, yyDollar[3].node.(*DurationExpr))
+ 			yyVAL.node = yyDollar[1].node
+ 		}
+ 	case 87:
+@@ -1722,11 +1725,7 @@ yydefault:
+ 				yylex.(*parser).addParseErrf(errRange, "%s", errMsg)
+ 			}
+ 
+-			var rangeNl time.Duration
+-			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
+-			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
++			rangeNl, rangeExpr := splitDuration(yyDollar[3].node)
+ 			yyVAL.node = &MatrixSelector{
+ 				VectorSelector: yyDollar[1].node.(Expr),
+ 				Range:          rangeNl,
+@@ -1737,16 +1736,8 @@ yydefault:
+ 	case 96:
+ 		yyDollar = yyS[yypt-6 : yypt+1]
+ 		{
+-			var rangeNl time.Duration
+-			var stepNl time.Duration
+-			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
+-			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+-			if numLit, ok := yyDollar[5].node.(*NumberLiteral); ok {
+-				stepNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
+-			}
+-			stepExpr, _ := yyDollar[5].node.(*DurationExpr)
++			rangeNl, rangeExpr := splitDuration(yyDollar[3].node)
++			stepNl, stepExpr := splitDuration(yyDollar[5].node)
+ 			yyVAL.node = &SubqueryExpr{
+ 				Expr:      yyDollar[1].node.(Expr),
+ 				Range:     rangeNl,
+@@ -1759,11 +1750,7 @@ yydefault:
+ 	case 97:
+ 		yyDollar = yyS[yypt-5 : yypt+1]
+ 		{
+-			var rangeNl time.Duration
+-			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
+-			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
++			rangeNl, rangeExpr := splitDuration(yyDollar[3].node)
+ 			yyVAL.node = &SubqueryExpr{
+ 				Expr:      yyDollar[1].node.(Expr),
+ 				Range:     rangeNl,
+@@ -2546,6 +2533,9 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
++			if nl, ok := yyDollar[2].node.(*NumberLiteral); ok {
++				nl.Wrapped = true
++			}
+ 			yyVAL.node = yyDollar[2].node
+ 		}
+ 	}
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..a318dac 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1214,6 +1214,68 @@ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	}
+ }
+ 
++// isFoldedDuration reports whether n is a duration that is a plain literal
++// wrapped in parentheses, optionally preceded by a unary sign. Such durations
++// have a known constant value at parse time.
++func isFoldedDuration(n Node) bool {
++	switch e := n.(type) {
++	case *NumberLiteral:
++		return e.Wrapped
++	case *DurationExpr:
++		if e.LHS != nil || (e.Op != ADD && e.Op != SUB) {
++			return false
++		}
++		nl, ok := e.RHS.(*NumberLiteral)
++		return ok && nl.Wrapped
++	}
++	return false
++}
++
++// splitDuration splits a parsed duration into its constant value and, when the
++// original syntax must be preserved for printing (anything other than a bare
++// literal), a duration expression. The value is zero for non-constant
++// expressions.
++func splitDuration(n Node) (time.Duration, *DurationExpr) {
++	toDur := func(v float64) time.Duration {
++		return time.Duration(math.Round(v * float64(time.Second)))
++	}
++	switch e := n.(type) {
++	case *NumberLiteral:
++		if e.Wrapped {
++			return toDur(e.Val), &DurationExpr{Op: ADD, RHS: e, StartPos: e.PosRange.Start}
++		}
++		return toDur(e.Val), nil
++	case *DurationExpr:
++		if isFoldedDuration(e) {
++			v := e.RHS.(*NumberLiteral).Val
++			if e.Op == SUB {
++				v = -v
++			}
++			return toDur(v), e
++		}
++		return 0, e
++	}
++	return 0, nil
++}
++
++// setFoldedOffset sets the constant offset value next to its expression.
++func (p *parser) setFoldedOffset(e Node, d time.Duration, expr *DurationExpr) {
++	switch s := e.(type) {
++	case *VectorSelector:
++		if s.OriginalOffsetExpr == expr {
++			s.OriginalOffset = d
++		}
++	case *MatrixSelector:
++		if vs, ok := s.VectorSelector.(*VectorSelector); ok && vs.OriginalOffsetExpr == expr {
++			vs.OriginalOffset = d
++		}
++	case *SubqueryExpr:
++		if s.OriginalOffsetExpr == expr {
++			s.OriginalOffset = d
++		}
++	}
++}
++
+ // applyUnaryOpToDurationExpr applies a unary operator to a duration expression
+ // node, which may be a *DurationExpr or a *NumberLiteral. When wrapped is true
+ // (parenthesised form), the Wrapped flag is set on *DurationExpr nodes.
+@@ -1232,6 +1294,16 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
++		if wrapped {
++			// Keep the literal intact and put the sign in a unary node so
++			// that the parentheses can be printed back.
++			if durationLiteralOutOfRange(e.Val) {
++				p.addParseErrf(op.PositionRange(), "duration out of range")
++				return &NumberLiteral{Val: 0}
++			}
++			e.Wrapped = true
++			return &DurationExpr{Op: op.Typ, RHS: e, StartPos: op.Pos}
++		}
+ 		if op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..1a36404 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1718,6 +1718,11 @@ var testExpr = []struct {
+ 		expected: &VectorSelector{
+ 			Name:           "foo",
+ 			OriginalOffset: 5 * time.Second,
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: 5, Wrapped: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1729,6 +1734,11 @@ var testExpr = []struct {
+ 		expected: &VectorSelector{
+ 			Name:           "foo",
+ 			OriginalOffset: -5 * time.Second,
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       SUB,
++				RHS:      &NumberLiteral{Val: 5, Wrapped: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/prettier.go b/promql/parser/prettier.go
+index 4b9ee17..b19d36a 100644
+--- a/promql/parser/prettier.go
++++ b/promql/parser/prettier.go
+@@ -81,7 +81,10 @@ func (e *BinaryExpr) Pretty(level int) string {
+ 
+ func (e *DurationExpr) Pretty(int) string {
+ 	var s string
+-	if e.LHS == nil {
++	if e.LHS == nil && e.Op == ADD {
++		// Unary plus is not printed.
++		s = e.RHS.Pretty(0)
++	} else if e.LHS == nil {
+ 		// This is a unary duration expression.
+ 		s = fmt.Sprintf("%s%s", e.Op, e.RHS.Pretty(0))
+ 	} else {
+diff --git a/promql/parser/printer.go b/promql/parser/printer.go
+index 703dd09..496a0f7 100644
+--- a/promql/parser/printer.go
++++ b/promql/parser/printer.go
+@@ -325,10 +325,10 @@ func (node *SubqueryExpr) ShortString() string {
+ // getSubqueryTimeSuffix returns the '[<range>:<step>] @ <timestamp> offset <offset>' suffix of the subquery.
+ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+ 	step := ""
+-	if node.Step != 0 {
+-		step = model.Duration(node.Step).String()
+-	} else if node.StepExpr != nil {
++	if node.StepExpr != nil {
+ 		step = node.StepExpr.String()
++	} else if node.Step != 0 {
++		step = model.Duration(node.Step).String()
+ 	}
+ 	offset := ""
+ 	switch {
+@@ -356,6 +356,13 @@ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+ }
+ 
+ func (node *NumberLiteral) String() string {
++	if node.Wrapped {
++		return "(" + node.unwrappedString() + ")"
++	}
++	return node.unwrappedString()
++}
++
++func (node *NumberLiteral) unwrappedString() string {
+ 	if node.Duration {
+ 		if node.Val < 0 {
+ 			return fmt.Sprintf("-%s", model.Duration(-node.Val*1e9).String())
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..e3f0c6e 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -269,6 +269,39 @@ func TestExprString(t *testing.T) {
+ 		{
+ 			in: "foo offset -(step())",
+ 		},
++		{
++			in: "foo offset (5)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo offset -(5)",
++		},
++		{
++			in:  "foo offset (5m)",
++			out: "foo offset (5m)",
++		},
++		{
++			in:  "foo offset -(5m)",
++			out: "foo offset -(5m)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
++		{
++			in: "foo[(5s):(1s)]",
++		},
++		{
++			in: "foo[(5s):] offset -(1m)",
++		},
++		{
++			in: "foo offset (5m + 1m)",
++		},
++		{
++			in: "foo[(5s + 1s)]",
++		},
+ 		{
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",

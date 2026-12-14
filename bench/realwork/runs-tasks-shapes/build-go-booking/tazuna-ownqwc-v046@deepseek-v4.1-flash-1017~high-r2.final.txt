@@ -1,0 +1,13 @@
+Implemented the booking service.
+
+**What changed**
+- `booking/booking.go` — `NewHandler(dataDir)` returning an `http.Handler` with a small explicit router:
+  - `POST/GET /rooms`, `GET /rooms/{id}`, `GET/POST /rooms/{id}/bookings`, `DELETE /bookings/{id}`, `GET /rooms/{id}/availability`.
+  - Exact 404 for unknown paths, 405 + `Allow` for known paths with a wrong method, JSON `{"error": ...}` bodies and `application/json` on every response (204 stays empty).
+  - All room and booking rules in the spec's stated order: trimming, 60-rune name limit, capacity 1–500, case-insensitive duplicate names (409); room-check-before-body (404), body validation (400), capacity (422), half-open overlap (409). Times are parsed as RFC 3339, validated on the UTC quarter-hour grid, max 8h, and always stored/returned as UTC `Z`.
+  - `?date=` validation, day-overlap filtering (including overnight bookings), bookings sorted by start/id, and availability as merged, clipped free intervals within 08:00–18:00 UTC with `[]` when fully booked.
+- `booking/store.go` — atomic JSON persistence (`state.json` + temp-file rename) including both id counters; every request reloads state under a per-directory mutex plus `flock` (`lock_unix.go`, no-op fallback in `lock_other.go`), so concurrent requests, multiple handlers, and multiple processes cannot double-book. Ids are never reused after deletes.
+- `cmd/rooms/main.go` — serves on `:8080` with `./data` (flags for both).
+- `booking/booking_test.go` — covers every endpoint, every validation rule and its error status, ordering/normalization, availability clipping/merging, persistence across handler instances, id counters, routing/405 behavior, and concurrent booking attempts (single winner, including across two handlers on one directory).
+
+**Verification**: `gofmt`, `go vet ./...`, `go build ./...`, and `go test ./... -count=1 -race` all pass.

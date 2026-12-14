@@ -1,0 +1,17 @@
+`return` now works early in any template, not just as the last command of a partial. It is implemented as a sentinel error trapped during execution, as you suggested. The `templates` and `partials` packages pass. In `tplimpl` and `hugolib` only the failures below remain; I ran `go test` only on `tpl/templates`, `tpl/partials`, `tpl/tplimpl` and `hugolib`, not `./check.sh`.
+
+**Remaining failures**
+- `TestVimeoShortcode` fails on the base commit too, so it isn't caused by this change.
+- The git-module tests in `hugolib` (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule…`) fail. I didn't check them against the base commit.
+
+**How it works**
+- **Sentinel:** `texttemplate.ReturnError{Value}` is defined in `hugo_template.go`. When a function call returns it, the fork panics with an `ExecError` wrapping it. This is a small addition in `evalCall`.
+- **Trapping:** `TemplateStore.ExecuteWithReturn` catches it and returns `(value, returned, err)`. Every template type therefore stops cleanly at `return`, and `ExecuteWithContextAndKey` still works for non-partials.
+- **Partials:** if `return` was called, the partial's value is that value, which may be nil. Otherwise it is the rendered output, as before.
+- **`return` function:** it is now `partials.Namespace.Return(args ...any)`, so a bare `{{ return }}` works.
+- **Removed:** the return-wrapper transform, `contextWrapper`, `HasReturn` and `collectReturnNode`.
+- **Kept:** one small parse-time rewrite, `{{ return fn args }}` → `{{ return (fn args) }}`. The existing `{{ return add . 42 }}` form depends on it, and `TestPartialWithReturn` covers it.
+
+**Behaviour change:** a pipeline after `return`, such as `{{ return x | string }}`, no longer applies the later stage. `return` runs first and exits. I updated the assertion in `TestPartialReturnPanicIssue13600` for that.
+
+I added `TestReturnEarly`. It covers early return from a plain template, from inside `if` and `range` in a partial, and a bare `return` in a partial (the value is nil).

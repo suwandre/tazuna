@@ -1,0 +1,14 @@
+I added `--once`, and my new unit tests pass. I haven't run it end to end with `k6 run`, `k6 cloud run` or `k6 archive`, and I didn't run the wider `internal/cmd` package tests.
+
+**How it works**
+- The flag is defined in `optionFlagSet()` in `internal/cmd/options.go`. `run`, `cloud`, `archive` and `cloud_upload` all use that flag set, so they all get it.
+- `internal/cmd/test_load.go` applies it right after config consolidation, before thresholds and scenario validation. This follows your note about applying it after consolidation (#883, #2529). It's applied to the consolidated config, which `archive` and `cloud` use, as well as the derived config.
+- The transform is in the new `internal/cmd/once.go`:
+  - **No scenarios:** it creates a `default` `shared-iterations` scenario with 1 VU and 1 iteration. It also clears `vus`, `iterations`, `duration` and `stages`, so the shortcut derivation doesn't override the result.
+  - **One scenario:** it replaces the executor with `shared-iterations` at 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options`. It drops `startTime` and `gracefulStop` along with the other executor-specific fields.
+  - **More than one scenario:** it fails with "--once can run a single scenario only…".
+- Combining `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with "--once cannot be combined with --<flag>".
+
+**Limits**
+- The conflict check only looks at CLI flags. If the script itself sets `iterations` or `vus` in `options`, `--once` overrides it without an error.
+- The new tests are in `internal/cmd/once_test.go`. They cover the no-scenario, single-scenario, multi-scenario and flag-conflict cases.

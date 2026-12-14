@@ -1,0 +1,27 @@
+I've implemented the library in `src/cron.ts` and added a test suite. All 12 tests pass, and the library type-checks cleanly under the project's strict, `erasableSyntaxOnly` config.
+
+## What's there
+
+`src/cron.ts` (single file, no dependencies) exports exactly what the spec asks for:
+
+- **`CronError`** – every invalid expression throws it, with `name === "CronError"` and a message naming the field and problem (e.g. `minute field "60": "60" is out of range (0-59)`).
+- **`parse(expr)`** – returns a `Schedule` with each field expanded to sorted, unique numbers.
+- **`nextRuns(expr, from, count)`** – the next `count` UTC minute-aligned instants strictly after `from`; validates `count` (1–1000) and `from`, throwing `RangeError` otherwise.
+- **`matches(expr, date)`** – mid-minute check, ignoring seconds and milliseconds.
+
+Covered behaviour: macros, field names (case-insensitive, only in their own field), ranges, steps (`*/n`, `a-b/n`, and `a/n` meaning `a`–last), day-of-week `7`→`0`, the classic day-of-month **OR** day-of-week rule with the "starts with `*`" exception, the "never fires" check (including Feb 29 being valid), Gregorian leap years, and every listed error case.
+
+## Approach to `nextRuns`
+
+It searches coarse-to-fine — jumping whole months, then days, then hours, then minutes — so long gaps like `0 0 29 2 *` are cheap (1000 results in ~10 ms). It also naturally stops at the end of the `Date` range, returning fewer than `count` if there aren't enough representable instants.
+
+## Testing (`test/`)
+
+- `cron.test.ts` – spec examples, macros, invalid inputs, boundary seconds (`.999`, `:30`), the OR rule, leap years/2100, argument checks, and Date-range exhaustion.
+- `fuzz.test.ts` – cross-checks `nextRuns` and `matches` against a minute-by-minute brute-force reference over randomly generated expressions.
+
+A note on process: the fuzzer caught two genuine bugs in my first version of the search (reprocessing the wrong month after a day/hour carry). Both are fixed, and I additionally verified agreement across ~2,400 random expressions over six different random seeds before trimming the committed suite so it runs in ~7 s.
+
+Run the tests with:
+
+    node --test test/

@@ -1,0 +1,16 @@
+I've written the 2025 summary to `answers.json` at the project root, in the memo's key order.
+
+Four data issues shaped the numbers:
+
+- **ST03 temperatures:** rows before 2025-04-15T09:00Z are Fahrenheit, so I converted them to Celsius. Before the switch the converted mean is −6.3 °C, consistent with the Celsius rows after it.
+- **Duplicates:** I kept the first row for each timestamp and dropped the rest, 235 rows in total (ST02: 35, ST04: 140, ST05: 60).
+- **ST02 precipitation:** the `prcp` field is in tenths of a millimetre, so I divided it by 10.
+- **Missing values:** `-9999` is treated as missing. Hours absent from a file also count as missing in `missing_hours`.
+
+Choices I made that you may want to check:
+
+- **Unrounded Fahrenheit conversion:** the memo says to round only final figures, so I did not round the converted temperatures. This matters for one answer: rounding them to one decimal would change `coldest_night.min_c` from −21.83 to −21.8.
+- **Heatwaves:** I counted maximal runs of at least 3 consecutive local days, each complete with a daily max of at least 30.0 °C.
+- **Ties:** the longest heatwave, coldest night and wettest day had no ties, so the tie-break rules did not come into play.
+
+I didn't commit anything. The working scripts are in `/tmp/rw-scripts/`, outside the project.

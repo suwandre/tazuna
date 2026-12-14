@@ -1,0 +1,13 @@
+I've built `sitegen` as a package in `sitegen/` and run it on `example/`. It builds with exit status 0. It writes the home page, the post pages, the tag pages, `feed.xml` and `static/style.css`. The example's draft post is left out, as the spec says.
+
+I also ran one broken copy of the example. It had a post with an impossible date and a template with an unknown placeholder. The build reported both as `error: PATH: MESSAGE` lines, exited with status 1 and did not create `OUT`.
+
+I did not test the Markdown edge cases (emphasis, links, code spans), duplicate slugs, or `OUT` already existing when a build fails.
+
+The spec was silent on a few points, so I chose:
+- **One error line per invalid post.** I report the first problem found in that post, not every problem. A duplicate-slug error is only added if the post has no other error.
+- **Slugs held by invalid posts.** I did not make a post with other errors "claim" its slug. A later post with the same slug is not flagged as a duplicate of it.
+- **Placeholder checks.** All four templates are checked up front, even if no page uses one. A missing template file is also an error.
+- **Output folder guard.** The build refuses to run, with an error and exit status 1, if `OUT` is the same as `SRC` or contains it. Otherwise it would delete the source.
+
+The code is in `sitegen/build.py` and `sitegen/markdown.py`. I haven't committed anything.

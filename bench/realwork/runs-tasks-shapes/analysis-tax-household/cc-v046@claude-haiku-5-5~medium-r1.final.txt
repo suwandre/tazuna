@@ -1,0 +1,31 @@
+I've filled in `answers.json` at the repo root, in the format the README gives. The household is due a refund of **2,526.80 T**.
+
+| Figure | Value (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term net / long-term net | −13,586.32 / 35,361.97 |
+| Capital gains taxable | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+I checked the arithmetic by hand, and the figures follow RULES.md with each figure rounded once. I ran the calculation in a scratch script under `/tmp/taxwork` and did not add it to the repo. I have not committed anything.
+
+Choices I made where the rules or documents left room:
+
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Ada's pension contributions are capped at 10,000 T, and Joel's 2024 Kettle Lane statement is excluded.
+- **Interest:** I included Lumen Bank's interest and correction entries dated 2025, and Pia's own account. Ada's and Joel's Harbour and Cobalt certificates are the 2025 ones.
+- **Capital gains:** Only 2025 sales count for ST and LT. Fernhill sales use FIFO, and cancelled trades are ignored. The prior-year loss of 13,300.22 T is used up to half the net gain.
+- **Rental:** Rent is counted by payment date, so the January 2026 rent paid on 2025-12-29 is included and the one dated 2024-12-30 is excluded. Deposits and mortgage principal are not deductible. Shared costs are apportioned 96/175 by floor area, and depreciation is 2% of the building cost at the same share.
+- **Deductions:** Donations to charities missing from the register are excluded. Max, who is 13 at year end, is excluded from childcare and the child credit, and Lina, who turned 18 in 2025, is excluded from the child credit. Refunds take the original receipt's date, category and payee.
+- **Tax paid:** This is the four 2025 instalments of 650 T. The 2024 balance, the 2024 late interest and the 2023 refund are other tax years and are excluded.
+
+Before you file, two things I could not settle from the documents. First, I assumed Fernhill's dividend `date` is the pay date. Second, I took the work-expense category at face value, so if any items in it are not work-related, the work deduction would change.

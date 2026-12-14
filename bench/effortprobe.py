@@ -14,7 +14,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from canary import ask, grade  # noqa: E402
 
-EFFORTS = ["low", "high", "xhigh", "max", "ultra"]
+# EFFORTS=none,low,...: other levels (2026-12-12: Qwen Cloud's DeepSeek, whether low and none differ from high)
+EFFORTS = os.environ.get("EFFORTS", "low,high,xhigh,max,ultra").split(",")
 hle = "--hle" in sys.argv  # three HLE math questions instead: AIME was too easy to tell GPT's xhigh from max (2026-11-01)
 args = [a for a in sys.argv[1:] if a != "--hle"]
 model, key_env = args[0], args[1]

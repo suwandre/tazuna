@@ -1,0 +1,30 @@
+Parentheses around a plain number in offset, range and subquery positions now survive `String()`. The parser, `promql`, and `web/api/v1` test packages pass, and `go vet` is clean on the parser. I did not run `make lint` or the benchmarks, and I did not commit.
+
+**Cause:** the grammar returned a parenthesised literal as a bare `*NumberLiteral`. The offset, range and step sites then copied it into a plain `time.Duration` and dropped the parentheses. `*DurationExpr` avoided this because it has a `Wrapped` field.
+
+**Fix:**
+- `NumberLiteral` gets a `Wrapped` flag, set when it is parenthesised in a duration expression. `NumberLiteral.String()` prints the parentheses.
+- A new helper, `asDurationExpr` in `parse.go`, wraps a wrapped literal in a unary `+` `*DurationExpr` with `Wrapped` set. The offset, range and subquery rules store that in `OriginalOffsetExpr`, `RangeExpr` or `StepExpr`. Non-wrapped literals are unchanged.
+- `generated_parser.y` is edited and `generated_parser.y.go` regenerated with goyacc.
+- `getSubqueryTimeSuffix` now checks `StepExpr` before the numeric `Step`, matching the offset and range branches. Without this, `foo[4s:(1s)]` lost its parentheses.
+
+**Output for the issue's cases:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset (-5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`-(5)` prints as `(-5)` rather than `-(5)`. Both reparse to the same value. Matching `-(5)` exactly would need a different wrapper shape; I did not add one.
+
+**Behaviour change:** `foo offset (N)` and `foo[(N)]` now store the value in the expression field, with the numeric `OriginalOffset`/`Range` left at 0, following the existing `(1^2)` pattern. Consumers that read the numeric fields without preprocessing will see 0 for these cases. The engine recomputes them during preprocessing.
+
+**Tests:**
+- Two `parse_test.go` expectations for `foo offset +(5)` and `foo offset -(5)` encoded the bug; I updated them to the new representation.
+- `printer_test.go` gains round-trip cases for offset, range and subquery step parentheses, plus `foo offset (5) + 1`.
+- `parse_test.go` gains an error case: `foo[(0)]` still reports "duration must be greater than 0" at 5–6.
+
+The repo's AGENTS.md also asks for a benchmark-free release-notes block and a signed-off commit. I have not done those; say if you want a commit or PR prepared.

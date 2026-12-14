@@ -1,0 +1,13 @@
+`--once` is added as a flag in the shared option flag set, so it works on `k6 run`, `k6 cloud run`, `k6 archive` and the cloud upload command. I didn't run `--once` end to end through `k6 run`; I only have the new unit tests, which pass.
+
+`TestStdLogOutputIsSet` fails in this environment, and it fails the same way with my changes stashed, so it's unrelated. That check was a single run of that one test, not the whole package.
+
+- **Transform:** it lives in `internal/cmd/once.go` and runs in `consolidateDeriveAndValidateConfig` (`test_load.go`) right after config consolidation, before validation.
+  - **No scenarios:** it creates the default scenario with 1 VU and 1 iteration.
+  - **One scenario:** it keeps `exec`, `env`, `tags` and the scenario options, and swaps the executor for `shared-iterations` with 1/1.
+  - **Several scenarios:** it errors with "--once can run a single scenario only".
+  - **Dropped settings:** it clears the top-level `vus`, `iterations`, `duration` and `stages`, so they don't conflict with the scenario.
+- **Flag conflicts:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` errors with "--once cannot be combined with --<flag>". Both errors exit with the invalid-config code.
+- **Tests:** `once_test.go` covers the three scenario cases and the flag-conflict check.
+
+I didn't add a test that goes through the `k6 run` command itself. It also doesn't reject `vus`, `iterations`, `duration` or `stages` set in the script or via env vars. Those are silently discarded, which I took from "Discards `vus`, `iterations`, `duration`, `stages`" in your spec.

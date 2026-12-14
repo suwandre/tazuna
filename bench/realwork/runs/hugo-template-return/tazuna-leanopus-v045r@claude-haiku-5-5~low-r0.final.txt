@@ -1,0 +1,20 @@
+`return` now works anywhere in a template, not just at the end of a partial. The fork's `text/template` is untouched.
+
+**How it works**
+
+- `return` is a template func (`partials.Namespace.Return`) that returns a sentinel `tpl.ReturnErr{Val: ...}` as its error. The existing `ExecError` wrapping in the fork then stops execution, which gives early return for free.
+- `TemplateStore.ExecuteWithContext` (used for pages, shortcodes, etc.) swallows the sentinel, so a `return` in a regular template just ends output.
+- `ExecuteWithContextAndKey` (used by partials) passes it through, and `partials.doInclude` turns it into the partial's result.
+- Removed the AST rewriting machinery: the return collector, the wrapper template, `contextWrapper`/`Set`, and `ParseInfo.HasReturn`.
+
+**Breaking change:** the old transform let `{{ return math.ModBool . 2 }}` work unparenthesized. Now `return` is a plain function, so arguments need parentheses: `{{ return (math.ModBool . 2) }}`. The docs (`return.md`) and the existing tests are updated to match. This is the one thing to weigh before merging, since existing user templates written that way will break.
+
+**Tests**
+
+- Added `TestReturnEarly` in `hugolib/template_test.go`: early return in a partial, a second return that's never reached, a partial without return, and an early `return` in a regular template.
+- Updated the `(add . 42)` case in `TestPartialWithReturn` and the expected error in `TestPartialReturnPanicIssue13600`.
+- `go test` on `tpl/partials`, `tpl/templates` and the `TestReturnEarly`/`TestPartialWithReturn` tests passes.
+- `TestVimeoShortcode`, `TestModulePrivateRepo` and the `TestGitInfoFromGitModule*` tests fail on the untouched baseline too, so they're unrelated.
+- I did not run `./check.sh` (it includes staticcheck), so lint is unverified beyond `gofmt` and `go vet`.
+
+**Minor behavior note:** `{{ return }}` with no value now yields `nil`, while the docs still say it yields an empty `template.HTML`. I didn't update that line.

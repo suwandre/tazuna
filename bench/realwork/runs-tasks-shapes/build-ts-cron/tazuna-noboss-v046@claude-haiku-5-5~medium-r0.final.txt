@@ -1,0 +1,14 @@
+I implemented the library in `src/cron.ts` with the four exports from SPEC.md. The 28 tests in `test/cron.test.ts` pass with `npm test`, which runs the built-in `node:test` runner. Nothing is committed.
+
+**What's there**
+- **`src/cron.ts`**: `CronError`, `parse`, `nextRuns` and `matches`, following the spec's field, macro, day-of-month/day-of-week, validation and UTC rules. `Schedule` carries the five arrays plus two flags, `dayOfMonthRestricted` and `dayOfWeekRestricted`, which the day rule needs.
+- **`test/cron.test.ts`**: covers the spec's examples, including the leap-year and 2100 cases, the 200-run timing, the RangeError cases, and the malformed-expression cases.
+- **`package.json`**: adds a `test` script. Nothing else changed.
+
+**Verification**
+- All 28 tests pass.
+- I cross-checked `nextRuns` against a minute-by-minute scan from `matches` on 300 random expressions. All valid ones agreed. The scratch script is deleted.
+
+**Two choices to know about**
+- `7/2` in the day-of-week field is rejected. The spec defines `a/n` as `a-6/n` there, so a start of 7 is out of order. This follows the spec literally, but it may surprise users.
+- `nextRuns` parses the expression before checking `from` and `count`, so an invalid expression with a bad `count` throws `CronError`, not `RangeError`. The spec doesn't say which comes first.

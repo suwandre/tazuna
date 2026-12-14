@@ -1,0 +1,21 @@
+Quoted braces no longer affect Caddyfile block parsing. Your example now adapts to a `static_response` with body `{`, and `caddy fmt` leaves it unchanged.
+
+**What was wrong:** the parser and dispenser compared token text to `"{"` and `"}"` without checking whether the token was quoted. So `respond "{"` was treated as a block opening.
+
+**Fix:** I added `Token.isOpenBrace()` and `Token.isCloseBrace()`, which only match unquoted braces. `Dispenser` gets matching helpers. I used them in the places that treat braces as structure:
+- **`dispenser.go`:** `NextArg`, `NextBlock` and `ArgErr`.
+- **`parse.go`:** `addresses`, `directives`, `directive`, `blockTokens`, the open/close assertions, the import-block mapping, and the snippet-nesting tracking during import.
+
+In `directive()`, the old `wasQuoted == 0` check next to the brace test is now redundant, so I removed it.
+
+**Behaviour left as is:** a quoted site address ending in `{` still gives the "Site addresses cannot end with a curly brace" error, and I left the other `"{}"` handling alone.
+
+**Tests added:**
+- **`parse_test.go`:** `TestQuotedBracesDoNotAffectBlockParsing` covers `"`"`, backtick, `{`, `}`, extra args, nested blocks, and unquoted braces still being errors. `TestQuotedBracesInSnippetsAndImports` covers snippets and `import`.
+- **`dispenser_test.go`:** `TestDispenser_QuotedBracesAreArguments`.
+
+`go test ./caddyconfig/...` passes and `gofmt` is clean. I didn't run `golangci-lint` or the full `-race -short ./...` suite.
+
+`caddytest/integration` has 12 failing tests, mostly proxy-protocol and unix-socket ones. The same 12 fail with my change stashed, so they come from this environment, not from the change.
+
+The project guidelines ask for AI disclosure: this change was written with Claude Sonnet 5.5, and the human submitter should read and understand it before opening a PR.

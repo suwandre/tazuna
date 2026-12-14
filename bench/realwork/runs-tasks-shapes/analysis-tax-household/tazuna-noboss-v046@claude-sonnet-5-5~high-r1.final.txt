@@ -1,0 +1,41 @@
+I've filled in `answers.json` in the format from the README. We come out owed a refund of **2,526.80 T**.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Short-term net / long-term net | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried forward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Child credit / dividend credit | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** |
+
+I ran the figures with a script kept in `/tmp/taxwork`, outside the project and your documents. I re-checked the tax brackets, the child credit and the donation cap by hand. I did not run any other tests.
+
+How the rules were applied to your paperwork:
+
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Joel's 2024 statement is ignored. Ada's pension contributions total 10,799.10, so only 10,000 counts.
+- **Interest:** this includes Pia's youth account and the Lumen interest net of its two corrections. Lumen's December 2024 interest is left out.
+- **Dividends:** I counted dividends by pay date. Eight Northgate dividends were paid in January 2026, so they are excluded. Only dividends from TWX-listed companies feed the dividend credit and the tax already paid.
+- **Capital gains:**
+  - Northgate sales use the lot each sale names.
+  - Fernhill sales use first-in, first-out, with earlier years' sales included.
+  - Cancelled trades are ignored.
+  - The 13,300.22 loss carried in from 2024 was capped at half of this year's net gain.
+- **Rental:**
+  - Rent received counts by the date it was paid. That drops the January 2025 rent, paid on 30 December 2024, and includes the January 2026 rent, paid early on 29 December 2025.
+  - Deposits, improvements and mortgage principal are excluded, as are costs of your own unit.
+  - Shared costs are scaled to the rented share of the floor area (96 of 175 m²), and the same share applies to depreciation.
+- **Deductions:**
+  - Childcare counts only for Pia and Ole. Max turned 13 in June 2025 and Lina is 18, so neither qualifies.
+  - Only donations to charities registered on the donation date count. Lantern Literacy Trust drops out after July 2025, and several clubs were never on the register.
+  - Each charity is capped at 1,500, and North Shore Lifeboats' 2,000 donation is cut to that.
+  - Work expenses count only above 600 per adult, so only Ada's exceed it.
+- **Credits and tax paid:** the child credit covers three children, since Lina is 18. Tax paid includes the four 2025 instalments of 650. It excludes the 2024 balance payment, the 2023 refund and the late-payment interest.

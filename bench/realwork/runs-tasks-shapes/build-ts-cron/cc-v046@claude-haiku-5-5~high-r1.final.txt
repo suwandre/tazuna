@@ -1,0 +1,19 @@
+The library is implemented in `src/cron.ts`, with a test suite in `test/cron.test.ts`. All 26 tests pass, and the README one-liner works. Nothing is committed.
+
+**Verification**
+- A brute-force minute-by-minute oracle agreed with `nextRuns` on 423 runs from random valid expressions, and every returned date passed `matches`.
+- The 258 random expressions the oracle skipped were all rejections the spec requires, such as `5-3`, `0 0 30 2 */3`, and `*/31/2`.
+- `tsc -p tsconfig.json` type-checks `src/` cleanly. The tests were not type-checked because there is no `@types/node`.
+
+**Files**
+- `src/cron.ts`: exports `CronError`, `parse`, `nextRuns`, `matches`, and the `Schedule` interface.
+- `test/cron.test.ts`: uses `node:test`, so there are no packages.
+- `package.json`: adds `"test": "node --test test/cron.test.ts"`.
+
+**Choices where the spec was silent or ambiguous**
+- **`7/2` in day of week is an error.** The spec defines `a/n` as `a-6/n` for day of week, which starts after it ends. `7-7` and `5-7` are still valid.
+- **`matches` and `nextRuns` throw `RangeError` for an invalid `Date`.** The spec does not say what `matches` does with one.
+- **Non-string input to `parse` throws `CronError`**, so schedulers only need to catch one error type.
+- **`Schedule` has two extra booleans**, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, which the spec allows. They record whether each field starts with `*`.
+- **A search that runs past the representable `Date` range throws `RangeError`.** The spec does not cover this.
+- **The search covers a full 400-year Gregorian cycle.** After that, no further match is possible, so the search cannot loop forever.

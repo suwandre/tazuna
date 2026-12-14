@@ -1,0 +1,17 @@
+`slug` now works in section, taxonomy and term front matter. It renames that directory in the URL, and every page below it picks up the new name. The example from the request gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`. The new test passes. The full `hugolib` run has four failures, and the same four fail without my change, because they download modules from GitHub and the network is blocked here. gofmt and vet are clean. I ran `go test`, gofmt and vet separately, not `./check.sh`.
+
+**How it works:**
+- `hugolib/page__paths.go`: a new `sectionSlugBase` walks up from a page's section through its parents. Wherever an ancestor has a slug, it swaps in the slug for that directory name. It respects `disablePathToLower` and only changes anything if a slug is actually set.
+- `resources/page/page_paths.go`: two new override fields, `SectionBase` and `ContainerDir`, carry that rewritten path into URL building. Sections, taxonomies and terms use the first; regular pages use the second, so folders between a page and its section (folders with no `_index.md`) are kept.
+- A URL set by a permalinks config pattern or by `url` in front matter still takes precedence over section slugs.
+
+**Things to check:**
+- **Behaviour change for existing sites:** a `slug` on an `_index.md` used to do nothing. Sites that already have one will see their URLs move when they upgrade.
+- **Permalinks config tokens:** `:section` and `:sections` still produce the original directory names, not the slugs. I left that alone to keep the change small.
+
+**Test:** `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go` covers the example from the request plus:
+- a nested section with a mixed-case slug (it ends up lowercased in the URL)
+- a page in a plain folder under a slugged section
+- a taxonomy and a term that each have a slug
+
+Nothing is committed.

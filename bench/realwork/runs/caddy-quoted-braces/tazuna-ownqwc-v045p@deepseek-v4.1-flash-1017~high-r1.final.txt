@@ -1,0 +1,10 @@
+Implemented the fix so quoted braces (`"{"` / `"}"`) are treated as ordinary token text instead of block delimiters.
+
+Changes:
+- Added `isOpenBrace` / `isCloseBrace` helpers to `Dispenser`, which ignore quoted tokens.
+- Updated block parsing in `dispenser.go` and `parse.go` to use these helpers: `NextArg`, `NextBlock`, `ArgErr`, address parsing, directives, imports, brace assertions, and token collection.
+- Added regression tests covering the reported `respond "{"` case, standalone quoted braces, and quoted braces inside nested blocks.
+
+Verified with:
+- `go test ./caddyconfig/caddyfile/...`
+- `go test ./caddyconfig/httpcaddyfile/...`

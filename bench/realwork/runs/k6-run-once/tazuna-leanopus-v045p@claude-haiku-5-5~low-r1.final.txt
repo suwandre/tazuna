@@ -1,0 +1,22 @@
+I added a `--once` flag to `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`. It runs the script with 1 VU and 1 iteration while keeping each scenario's `exec`, `env`, `tags`, and browser `options`.
+
+**Changes**
+- **`lib/options.go`**: new `Once null.Bool` option. It's excluded from JSON and env parsing, and `Apply` carries it through config layers.
+- **`internal/cmd/options.go`**: the `--once` flag, parsed into that option.
+- **`lib/executor/execution_config_shortcuts.go`**: when `Once` is set, `DeriveScenariosFromShortcuts` replaces the scenarios with one `shared-iterations` scenario at 1/1. It keeps `exec`, `env`, `tags`, and `options`, and discards everything else (including `gracefulStop`). Errors:
+  - multiple scenarios: `--once can run a single scenario only`
+  - combined with `--iterations`, `--duration`, `--vus`, or `--stage`: `--once cannot be combined with --<flag>`
+  - no scenarios exported: runs `default()` with 1/1.
+- **`lib/executor/base_config.go`**: a `GetBaseConfig()` accessor so the rewrite can read the original scenario's fields.
+
+Because the rewrite happens in the derivation step after config consolidation, `setup()`/`teardown()` run normally and `archive` and cloud paths get the same behaviour.
+
+**Tests**
+- `lib/executor/execution_config_shortcuts_once_test.go` (new): default export, a single scenario keeping its fields, multiple-scenario rejection, shortcut-flag conflicts, and `once=false` leaving the regular derivation unchanged.
+- `internal/cmd/config_test.go`: `--once` through the real flag parsing and `deriveAndValidateConfig`, plus the `--once --iterations 10` error.
+- `go test ./lib/ ./lib/executor/` and the focused `internal/cmd` tests pass, and `gofmt` and `go vet` are clean.
+
+**Not verified**
+- `TestStdLogOutputIsSet` in `internal/cmd` fails deterministically. It counts log lines and picks up an extra "Blocked by the benchmark" warning from an HTTP request in this sandbox. I didn't confirm it fails on a clean checkout, but it doesn't touch the code I changed.
+- I didn't run the full `internal/cmd` or `go test ./...` suite, and I didn't run an end-to-end `k6 run --once` against a real script.
+- `--once` is also registered on `k6 cloud upload`, where it has no effect, because that command doesn't go through config derivation. I left it there because that flag set is shared.

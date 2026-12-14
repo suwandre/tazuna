@@ -1,0 +1,31 @@
+I've implemented the change. Every package I could run passes, except one test that was already failing on the base commit.
+
+## What changed
+
+`return` is now an ordinary template function instead of a parse-tree rewrite, so it works anywhere.
+
+- **`tpl/partials/partials.go`**: `Namespace.Return(args ...any)` returns a `tplimpl.ReturnErr{Value}` error. Zero args gives a nil value. More than one arg is an error. `partial` reads the value with `errors.As` and uses it as the result.
+- **`tpl/tplimpl/templatestore.go`**: defines `ReturnErr`. `ExecuteWithContextAndKey` passes it through unwrapped, so it isn't buried under file context. `ExecuteWithContext` (used for page layouts, shortcodes and so on) swallows it, so a layout just stops rendering.
+- **`tpl/tplimpl/templatetransform.go`**: removed the partial-only return wrapper, `returnNode`, `collectReturnNode` and the `keep` plumbing. What remains is one small rewrite: a leading `return a b` becomes the pipeline `a b | return`. That keeps `{{ return add . 42 }}` working, and an existing test depends on it.
+- **Removed**: `HasReturn` (`template_info.go`), `contextWrapper`, and the `.Arg` dot-rebinding.
+- **No changes to the texttemplate fork.** The sentinel travels as an error through `ExecError`, which already unwraps.
+
+## Semantics I chose
+
+- `return` stops execution of the top-level template it runs in: a page layout, a partial, a shortcode, or a resource executed as a template.
+- In a partial, the value (or nil) replaces the output. In a layout, the value is ignored and only the early stop matters, which matches your "return early from regular templates" goal.
+- `return` inside a `define` invoked with `{{ template }}` stops the whole top-level execution, not just that define. I think that's the right model, but it's a judgement call.
+- A bare `{{ return }}` gives a nil partial result. I haven't checked how that prints; I expect `<no value>` if printed directly, so `with` is the safe pattern.
+
+## Tests
+
+Seven new tests in `tpl/partials/partials_integration_test.go`: early return in a partial, no-value return, return from inside `range`, nested partials not stopping the caller, the too-many-values error, return in a layout, and the command form.
+
+## Verification
+
+- `gofmt` and `go vet ./tpl/...` are clean.
+- `go test` passes for `tpl/partials`, `resources/resource_transformers/templates`, and the `Template|Partial|Shortcode|Return|Layout` subset of `hugolib`.
+- `tpl/tplimpl` has one failure, `TestVimeoShortcode`. It fails the same way on the base commit, so it isn't caused by this change.
+- `./check.sh` stops at installing staticcheck, because `GOPROXY=off` blocks it here. The full suite wasn't run.
+
+Nothing is committed. The Hugo docs site is a separate repo, so the `return` documentation there still needs updating.

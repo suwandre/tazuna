@@ -1,0 +1,13 @@
+I fixed the bug: every import block aimed at a `for_each` resource is now honored. The new test for your case passes, and the full `go test ./internal/refactoring ./internal/terraform` run passes. I haven't run the `internal/command` tests, and I didn't try a `count` resource, though the fix doesn't depend on whether the resource uses `count` or `for_each`.
+
+**Cause:** in `internal/refactoring/import_statement.go`, `FindImportStatements` (part of the #38352 module-import support) stored import blocks in a map with one entry per resource. All instances of a `for_each` resource share that entry, so the second block for `t["b"]` found the slot already taken by `t["a"]` and was skipped without any message. That's why the block declared first wins and why single-instance resources weren't affected.
+
+The code meant to skip a block only when a parent module already has a block for the same resource ("parent overrides child"). The check it used was true for any earlier block at all, so it also dropped blocks from the same module.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of blocks per resource. It skips a block only when the blocks already stored for that resource came from a different module (a parent, since parents are processed first). Blocks from the same module are all kept.
+- `findImportTargets` in `internal/terraform/context_plan.go`, the only caller, now goes through each list. Nothing else needed changing.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource` to `internal/terraform/context_plan_import_test.go`. It uses your configuration (two blocks for a `for_each` resource) and checks that both instances import with the right IDs. It failed before the fix (`test_object.a["b"]` had no import) and passes now.
+
+I noticed one possibly related spot that I left alone: `concreteResource` in `node_resource_plan.go` uses the first block's settings (`importConfig: n.importTargets[0].Config`) for every imported instance. Each instance still gets its own ID, but per-block settings like a provider alias come from the first block. With several blocks per resource now getting through, that could be worth a follow-up.

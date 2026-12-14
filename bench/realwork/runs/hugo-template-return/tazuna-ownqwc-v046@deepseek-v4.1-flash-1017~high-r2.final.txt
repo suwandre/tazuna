@@ -1,0 +1,24 @@
+Implemented the improved `return`.
+
+### What changed
+- Added a `ReturnErr` sentinel + `ReturnValue` capture sink to the patched template executor.
+- `evalCall` now traps `ReturnErr`, records the optional value, and unwinds the current template execution early.
+- `return` now works in **all** templates, not just partials, and can return early from any position.
+- Partials capture return values via a context sink instead of wrapping/rewriting the AST.
+- Removed the old return machinery: `HasReturn`, `contextWrapper`, `partialReturnWrapper`, `collectReturnNode`, and the return-node relocation.
+- Preserved existing syntax like `{{ return add . 42 }}` by evaluating the rest of the return command as a value.
+- Updated the issue-13600 test to the new, cleaner error and added tests for:
+  - early/conditional return in partials
+  - return in regular templates
+  - partials where `return` is not reached rendering normally
+
+### Verification
+```text
+ok tpl/internal/go_templates/texttemplate
+ok tpl/internal/go_templates/texttemplate/parse
+ok tpl/partials
+ok tpl/templates
+ok hugolib (targeted return tests)
+```
+
+Note: `TestVimeoShortcode` in `tpl/tplimpl` fails due to a changed remote Vimeo response; I confirmed it also fails on the unmodified base commit.

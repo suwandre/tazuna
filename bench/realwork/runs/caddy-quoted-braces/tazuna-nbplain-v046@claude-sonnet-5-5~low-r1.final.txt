@@ -1,0 +1,11 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` now parses. The `caddyfile` and `httpcaddyfile` tests pass. I didn't run the integration tests, lint, or `-race`.
+
+**The fix:**
+- I added `Token.isOpenBrace()` and `Token.isCloseBrace()` in `lexer.go`. They match only when the text is exactly `{` or `}` and the token wasn't quoted. Double quotes, backticks and heredocs all count as quoted.
+- I used them everywhere the parser and dispenser compared token text to a brace. That covers the server-block address loop, `directives()`, `directive()`, `openCurlyBrace`/`closeCurlyBrace`, nested-block collection, snippet detection, and `NextArg`/`NextBlock`/`ArgErr` in `dispenser.go`.
+
+**The test:** I added `TestParseQuotedBraces` in `parse_test.go`. It covers quoted `{` and `}`, a backtick-quoted brace, and a quoted brace inside a nested block.
+
+I didn't grep `httpcaddyfile` for its own brace comparisons. Its tests pass, but there may be a spot I missed.
+
+Since this change was AI-assisted (Claude Sonnet 5.5), the AGENTS.md rules say to disclose that to reviewers. I haven't created a PR or issue.

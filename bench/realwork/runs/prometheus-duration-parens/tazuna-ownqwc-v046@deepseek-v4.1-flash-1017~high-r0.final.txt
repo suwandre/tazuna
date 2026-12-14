@@ -1,0 +1,16 @@
+Implemented the round-trip fix.
+
+- Added `Wrapped` to `NumberLiteral` and made duration-expression selectors hold `Expr`, so parenthesised literals are no longer folded away.
+- Updated the grammar/unary handling to preserve:
+  - `foo offset (5)` / `(5m)`
+  - `foo offset +(5)` → `(5)`
+  - `foo offset -(5)` → `-(5)`
+  - `foo[(5s)]` and parenthesised subquery ranges/steps.
+- Updated `NumberLiteral.String()` and selector printing to emit the parentheses.
+- Updated existing parser expectations and added printer round-trip cases.
+
+Verified with:
+
+```bash
+go test ./promql/... ./web/api/v1
+```

@@ -1,0 +1,18 @@
+`slug` in front matter now works for section, taxonomy and term pages. It changes the URL of that page and of everything under it, as in your `help/` example.
+
+A new end-to-end test, `TestSectionTaxonomyTermSlug`, passes. It covers:
+- a section slug (`help` becomes `ayuda`);
+- a regular page nested under that section;
+- a page's own slug on top of its section's (`ayuda/como-frobear/`);
+- a nested directory with no `_index.md` (`ayuda/sub/p/`);
+- sections without a slug, which are unchanged;
+- a taxonomy slug (`etiquetas`);
+- a term slug (`etiquetas/fu/`).
+
+`resources/page` and `resources/page/pagemeta` pass. In `hugolib`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule…` tests fail, and they also fail with my change stashed. They look unrelated to this work. I didn't run `./check.sh`.
+
+How it works: in `hugolib/page__paths.go`, a new helper `sectionSlugsDir` builds the section path from the page's section chain, using each section's slug or its directory name. It leaves the path alone when no section in the chain has a slug. `resources/page/page_paths.go` takes that path through a new `SectionSlugsDir` field on `TargetPathDescriptor` instead of the section base or container directory.
+
+Two things to be aware of:
+- I haven't tested a section slug combined with a `url` or a configured `[permalinks]` pattern. A `url` still wins. A configured permalink pattern also bypasses the new path for branch pages (sections, taxonomies, terms). Regular pages with a permalink pattern are bypassed too.
+- The test file is `hugolib/section_slug_test.go`. I put `// See issue 5524.` on it as a guess, so please replace that with the real issue number.

@@ -1,0 +1,23 @@
+I've written the FY2025 consolidated figures to `answers.json`, in the memo's format:
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**What was in the data:**
+- **Repeated lines in the German export:** 72 entry IDs in DE01 appear twice, and the repeated lines are identical. As the memo says, I counted each entry ID once. Two of the repeats are reversal entries. Without removing repeats first, the counts would have gone wrong.
+- **Reversals:** each file has 140 distinct reversal entries, each cancelling a different original entry. Every original it names is in the same file. Leaving out both sides gives 2 × 420 = 840 entries. This covers all dates, so a reversal posted in 2026 also removes a 2025 entry, and the reverse. The reversal entries carry the same sign as the originals rather than the opposite, so they can't simply be added up to cancel; they have to be left out.
+- **Intercompany:** this was decided only by counterparty codes US01, DE01 and JP01. Counterparties named "BANK" were treated as external, but they appear only on accounts that don't feed these figures. All revenue counterparties left after removing intercompany entries are customer IDs (`C-…`).
+- **Other checks:** every account in the ledgers is in the chart of accounts, every month has an exchange rate, and each file's dates and number formats were consistent. Rounding is half-up and happens only on the final numbers.
+
+**Verification:** I profiled the exports first (column counts, date and amount formats, repeated IDs, reversal targets, counterparty codes, account codes). The calculation uses exact decimal arithmetic. I didn't cross-check the results against any separate reference figure.
+
+The scripts are outside the repo in `/tmp/cons/` (`explore.py` and `calc.py`). Rerun the calculation from the repo folder with `python3 -I /tmp/cons/calc.py data answers.json`. Only `answers.json` was added to the repo, and nothing was committed.

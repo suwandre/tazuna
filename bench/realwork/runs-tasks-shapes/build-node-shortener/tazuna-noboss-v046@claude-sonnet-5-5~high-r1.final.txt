@@ -1,0 +1,27 @@
+I built the shortener as the spec describes, using only Node's standard library. The 18 tests I wrote with `node --test` all pass, and a manual run of `node server.mjs` created a link and wrote the journal file.
+
+**Where things are:**
+- `server.mjs` has `createServer(options)`, the routing, the create flow and the command line. Importing it starts nothing.
+- `lib/store.mjs` holds the links and the journal.
+- `lib/validate.mjs`, `lib/limiter.mjs` and `lib/pages.mjs` hold the validation, the rate limiter and the HTML pages.
+- `test/server.test.mjs` is the test file. I also added an `npm test` script and updated the README.
+
+**How I read the spec where it was loose:**
+- **Storage:** every change is appended to `links.jsonl` in the data folder. The server flushes it to disk before it sends the response. A restart replays the file, so links, click counts, delete tokens and used codes all carry over. A half-written last line from a crash is ignored.
+- **Delete tokens:** only a SHA-256 hash of each token is stored.
+- **Used codes:** deleted codes stay marked as used, so a deleted code can't come back, even as an alias.
+- **Rate limit:** the check runs again at the moment of creation, so 30 simultaneous requests still give exactly 10 successes.
+- **Redirects:** `Location` is the stored URL with non-ASCII and control characters percent-encoded, and nothing else changed.
+- **405 vs 404:** a wrong method on a route that has a pattern (such as `POST /{code}`) gets 405 even if no link with that code exists.
+- **Paths:** `/api` on its own gets the HTML 404, because the spec says JSON only "under `/api/`".
+- **HEAD:** it isn't supported, so a HEAD request gets 405.
+- **Client IP:** the rate limit uses the socket address and ignores `X-Forwarded-For`, so behind a proxy all clients would share one limit.
+
+If the journal write fails, the request gets a 500 but the in-memory change isn't rolled back.
+
+The tests cover:
+- the full create, redirect, stats and delete flow
+- URL, alias and expiry validation
+- the 415 → 413 → 400 → 409 check order and the 429 timing
+- HTML escaping and the 405/404 `Allow` headers
+- restart persistence, a torn journal line, and 200 concurrent clicks

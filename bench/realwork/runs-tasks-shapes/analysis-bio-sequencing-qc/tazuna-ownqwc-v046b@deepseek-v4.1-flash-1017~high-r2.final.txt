@@ -1,0 +1,11 @@
+Done. I created `answers.json` with all requested QC figures, computed exactly by the README protocol.
+
+Key results:
+- **23,050** reads in across the seven analysis samples; **20,256** passing (**87.88%**).
+- **S03** is the only failing sample (70.44% passing, below the 85% threshold).
+- Adapter trimming shortened **3,899** reads; discarded: 1,862 `too_short`, 298 `too_many_n`, 634 `low_quality`.
+- Top 6-mers: control `GTCCAT`, treated `CTTGAC`.
+
+Run-note corrections applied: S03↔S04 barcodes swapped, S05 reads combined across lanes 1–2, and S08 excluded from every key/total/condition/list.
+
+Verification: I validated all FASTQ records (header/sequence/quality line lengths consistent), then recomputed the entire result with a second independent implementation — it matched `answers.json` exactly. The file is valid JSON and left uncommitted (no commit was requested).

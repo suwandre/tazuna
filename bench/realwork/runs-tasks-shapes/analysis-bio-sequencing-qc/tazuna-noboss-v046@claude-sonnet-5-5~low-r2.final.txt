@@ -1,0 +1,15 @@
+I've written the QC results to `answers.json` in the README's format. One sample fails the acceptance threshold: S03, with 70.44% of its reads passing. Every other sample is above 85% and has well over 2,000 passing reads.
+
+I computed everything with a script outside the repo, following the protocol and applying the run notes:
+- **Barcode swap:** S03 and S04 had their barcodes swapped, so S03's reads are in `TTAGGCAT` and S04's are in `TGACCAGT`.
+- **S08:** it is withdrawn, so it is left out of every answer.
+- **S05:** its reads from both lanes are combined.
+- **Gzipped files:** these were read directly.
+
+Run-wide figures:
+- **Passing:** 87.88% of reads pass.
+- **Adapter trimming:** 3,899 reads were shortened by adapter trimming.
+- **Discarded:** 1,862 reads were `too_short`, 298 `too_many_n` and 634 `low_quality`.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+I haven't cross-checked the numbers with a second implementation.

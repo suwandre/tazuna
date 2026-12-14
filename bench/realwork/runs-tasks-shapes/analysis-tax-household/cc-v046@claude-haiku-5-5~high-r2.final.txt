@@ -1,0 +1,34 @@
+I've written `answers.json` in the repo root with the figures in the format README asks for. The return comes out to a **refund of 2,526.80 T**.
+
+| Figure | Talens |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: ST / LT (before netting) | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.39 |
+| Rental income | 8,122.26 |
+| Total income | 164,600.43 |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| Balance due | −2,526.80 |
+
+The figures are computed from the rules and documents, not checked against the Revenue Office. I recomputed them in scripts kept outside the repo and confirmed the JSON matches them.
+
+**Judgment calls**
+- **Employment:** Ada's corrected Westbrook statement replaces the original. Her two statements' pension contributions total 10,799.10, so 10,000 is deducted. Joel's 2024 Kettle Lane statement is excluded.
+- **Interest:** Pia's own savings account (23.07) is included, since the rule covers every household member. Lumen's 2025 interest is net of its two 2025 corrections. The December 2024 credit is excluded.
+- **Dividends:** counted by pay date across both brokers. Fernhill gives only one date per dividend, so I treated it as the pay date. Domestic means market TWX.
+- **Capital gains:** Northgate sales use the lot each names. Fernhill sales use first-in, first-out per account and security, across all years. Cancelled trades are ignored. The 2,412.39 carry-forward rounds the half-cent cap (10,887.825) to 10,887.83 first, as the rounding rule says; if you round it differently, the carry-forward becomes 2,412.40.
+- **Rental:** Unit A is 96 of 175 m², so shared costs are deducted at 96/175. Rent includes the January 2026 rent paid early on 29 December 2025, and excludes January 2025 rent received in December 2024. Improvements and principal are excluded. The 62.40 insurance refund reduces the insurance cost. Depreciation is 3,423.09.
+- **Donations:** four donation IDs are not on the register and are excluded (Eastmere Allotment Club, Eastmere Juniors Football, Quarry Row Street Party Fund, Friends of the Old Mill). Lantern Literacy Trust is excluded after 30 June 2025. Greenway Tree Planters is excluded before 1 April 2025. Riverbank is capped at 1,500 and North Shore Lifeboats at 1,500. Refunds reduce the donation they refund.
+- **Childcare:** only Pia and Ole count. Max turned 13 in June 2025, so he is not under 13 on 31 December. Pia is capped at 4,000.
+- **Work:** I took the receipts marked `work` at face value as work-related. Ada's total is 624.47 above the 600 allowance. Joel is under 600.
+- **Child credit:** three children are under 18 on 31 December 2025. Lina turned 18 on 30 November, so she is excluded. The credit is reduced by 6% of total income above 150,000.
+- **Tax paid:** only the four 2025 instalments (2,600) count. The 2024 balance and the 2023 refund are excluded.
+
+I have not committed `answers.json`. It is currently untracked in the repo.

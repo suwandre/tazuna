@@ -1,0 +1,24 @@
+`check.sh` got through gofmt, then stopped because it couldn't install staticcheck offline. That's an environment limit, so I'll report it rather than work around it.
+
+## Summary
+
+Yes, the sentinel approach is feasible, and the fork change is small. `return` is now a regular template function that stops execution with a sentinel error, and the transform hack is gone.
+
+**How it works**
+- **Fork (`texttemplate`):** a new `ReturnError{Value}` type. `evalCall` re-panics it instead of wrapping it as an exec error, and `errRecover` keeps it. This mirrors the existing `break`/`continue` handling.
+- **`partials.Return(args ...any) (any, error)`:** returns `nil, &ReturnError{Value: args[0]}`. It's `(any, error)` on purpose: a single `error` result is treated as a value by `text/template`, which I hit during testing.
+- **`doInclude`:** `errors.As` pulls the value out of the error. The `contextWrapper`, `HasReturn`, and the `partialReturnWrapper` template are removed.
+- **`ExecuteWithContext`:** swallows a `ReturnError` at the top level, so `return` in a regular layout just stops rendering. The partial path uses `ExecuteWithContextAndKey` and keeps the error.
+- **Transform:** `collectReturnNode` and the wrapper rewrite are removed. One small `wrapReturnArgs` step keeps the documented `{{ return math.ModBool . 2 }}` form working, since `return` now takes a single argument.
+
+**Result:** `return` works in partials and in regular templates, anywhere in the template, including inside `if`/`range`.
+
+**Tests**
+- Added `TestReturnEarly` (early return from a range, bare `return`, nil return, top-level stop) in `tpl/partials`.
+- Renamed `TestPartialReturnPanicIssue13600` to `TestPartialReturnInPipeline` with a `// See issue 13600.` comment. Its old expectation depended on the rewrite's quirk, so it now checks a valid pipeline.
+- Updated `return.md` and `Include.md`, which described the old restrictions.
+- Passing: `./tpl/...`, `./hugolib/...`, `./markup/...`, and `./resources/resource_transformers/templates/...`, except for the failures below.
+
+**Pre-existing failures (also fail on the untouched tree):** `TestVimeoShortcode`, `TestModulePrivateRepo`, and the `TestGitInfoFromGitModule*` tests. The last ones look network or git related.
+
+**Not run:** `./check.sh` fails at staticcheck because it can't be installed offline here. gofmt passes.

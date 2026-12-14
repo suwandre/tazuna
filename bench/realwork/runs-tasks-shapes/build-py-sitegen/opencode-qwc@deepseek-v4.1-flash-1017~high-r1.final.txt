@@ -1,0 +1,19 @@
+Implemented the static site generator in `sitegen/` using only the Python standard library.
+
+What’s included:
+- `python3 -m sitegen build SRC OUT` CLI
+- Full front-matter parsing and validation
+- Draft handling, slug uniqueness, and tag normalization
+- Markdown blocks, code fences, inline code, links, and emphasis
+- Template placeholder validation and one-pass rendering
+- Post, tag, home, and Atom feed generation
+- Static file copying and safe output-directory replacement
+- Error reporting with no output written on invalid sites
+
+Verified with:
+
+```bash
+python3 -m sitegen build example /tmp/example-out
+```
+
+which builds successfully with exit status 0.

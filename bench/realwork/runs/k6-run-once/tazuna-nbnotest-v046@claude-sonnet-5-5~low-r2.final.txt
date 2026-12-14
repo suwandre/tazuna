@@ -1,0 +1,14 @@
+I added a `--once` flag to `k6 run`, `k6 archive` and `k6 cloud run`. The new unit tests pass, but I haven't run the flag against a real script, and one existing test in the package fails.
+
+- **No scenarios:** the default function runs with 1 VU and 1 iteration. Script-level `vus`, `iterations`, `duration` and `stages` are discarded.
+- **Single scenario:** the scenario becomes `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and its scenario options. The other fields, including `startTime`, are dropped.
+- **Multiple scenarios:** it errors with "--once can run a single scenario only".
+- **With shortcut flags:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` errors with "--once cannot be combined with --<flag>".
+
+The transform lives in a new `applyOnce` in `internal/cmd/once.go`. It runs right after config consolidation in `consolidateDeriveAndValidateConfig`.
+
+I didn't touch `k6 cloud run --local-execution`. I never checked whether it goes through the same config path, so `--once` there is unconfirmed.
+
+The new tests are in `internal/cmd/once_test.go` and cover the four cases above. `go vet` is clean.
+
+`TestStdLogOutputIsSet` fails in the same package because it logs a second warning ("Request Failed … Blocked by the benchmark"). It looks unrelated to this change. I didn't confirm it fails without my change: my stash check was inconclusive, since `git stash` leaves the new untracked files in place and the output was cut off.

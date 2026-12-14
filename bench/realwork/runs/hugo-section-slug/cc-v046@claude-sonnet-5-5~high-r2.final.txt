@@ -1,0 +1,19 @@
+`slug` now works on section, taxonomy and term pages. A section's slug replaces its directory name in its own URL and in the URLs of everything below it, so the issue's example produces the paths you listed.
+
+- **Tests:** the new tests pass. They cover the issue's English/Spanish layout, nested slugged sections, leaf bundles, a taxonomy with a slugged term, and a section whose child has no slug of its own.
+- **Remaining failures:** a few tests in `hugolib`, `tpl/tplimpl` and `resources/resource_factories/create` fail. I re-ran the `hugolib` git-module tests and `TestVimeoShortcode` on the unmodified code and they fail there too. They need git or network access. I didn't re-run the three `create` failures (remote fetch) on the base.
+- **`check.sh`:** it passed `gofmt` but couldn't run `staticcheck`, because it can't be downloaded with module lookup disabled here. I ran `go vet` on `hugolib` and `resources/page` and it was clean.
+
+**How it works**
+- `TargetPathDescriptor` in `resources/page/page_paths.go` has a new `SectionSlugs` field holding one slug per path segment, with an empty string where there is none.
+- `sectionSlugs` in `hugolib/page__paths.go` fills it from the current section and its ancestors. It skips the home page.
+- The slug is substituted for both a section page's own path and a regular page's container directory. Slugs are sanitized and lowercased like any other path element.
+
+**Behaviours to be aware of**
+- A `url` in front matter still wins, as it already does for page slugs.
+- If a `permalinks` pattern matches a page, the slugs are not applied. The `:sectionslugs` token already covers that case, and I left the permalink code alone.
+- I did not change `:section` or `:sections`, so they still use directory names.
+
+**Docs:** `content-management/urls.md` and `content-management/front-matter.md` said `slug` was "not applicable" to these page types. I corrected that and added the Spanish example.
+
+The tests are in `hugolib/section_slug_test.go`. I haven't committed anything.

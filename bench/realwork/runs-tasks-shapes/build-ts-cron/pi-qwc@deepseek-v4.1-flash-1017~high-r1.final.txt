@@ -1,0 +1,10 @@
+Implemented the library in `src/cron.ts` with:
+
+- `CronError`, `Schedule`, `parse`, `nextRuns`, and `matches`
+- Full five-field parsing: lists, ranges, steps, names, Sunday `7 → 0`, macros
+- The classic day-of-month/day-of-week `OR` vs `AND` rule using raw `*` prefixes
+- Invalid-expression detection, including impossible month/day combinations
+- Efficient UTC-based next-run calculation across months, leap years, and long gaps
+- `RangeError` validation for `count` and `from`
+
+Verified with `tsc -p tsconfig.json --noEmit` and extensive runtime checks, including leap-century handling and 1000 Feb-29 runs in ~24 ms.

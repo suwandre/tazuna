@@ -1,0 +1,28 @@
+I added the `--once` flag to `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags`, and `options`. The changes are uncommitted in the working tree, since you didn't ask for a commit.
+
+**Behavior**
+- **No scenarios:** runs `default()` once.
+- **Single scenario:** keeps the scenario and its exec function, sets it to `shared-iterations` with 1/1.
+- **Multiple scenarios:** fails with `--once can run a single scenario only, but N scenarios are configured` (exit code `InvalidConfig`).
+- **`--iterations`, `--duration`, or `--stage` on the CLI:** fails with `--once cannot be combined with --<flag>`.
+- **`--vus`:** silently discarded, as the proposal specifies.
+
+**Choices I made beyond the proposal**
+- I also rejected `--duration` and `--stage` with `--once`, not just `--iterations`. The proposal only lists `--iterations`, so say if you'd rather those be discarded silently like `--vus`.
+- The conflict check applies only to CLI flags. Script-exported or env/config-file `iterations`/`duration`/`stages` are discarded instead of erroring.
+- The start time and graceful-stop settings of the original scenario are dropped along with the other execution fields.
+- `--once` is a CLI-only option (`json:"-"`, `ignored:"true"`), so it doesn't reach archives or config files.
+
+**Changes**
+- `lib/options.go`: new `Once` field, propagated in `Options.Apply`.
+- `internal/cmd/options.go`: `--once` flag and the CLI conflict check.
+- `lib/executor/execution_config_shortcuts.go`: `SingleIterationScenario` helper.
+- `internal/cmd/config.go`: `applyOnce` runs in `deriveAndValidateConfig` after shortcut derivation and before validation.
+- `internal/cmd/once_test.go` (new): end-to-end run through the root command (exec runs exactly once with its env), multi-scenario error, flag conflicts, and a unit test for the transform.
+
+**Verification**
+- The new tests pass with `-race`, and `gofmt -s` is clean.
+- `go test ./lib/...` passes.
+- `internal/cmd` and `internal/js` have 33 failing tests, all network-dependent (DNS, example.com, cookies, host blocking). The same 33 fail on the untouched tree, so they're pre-existing and unrelated to this change.
+- I ran the built binary by hand: no-scenario and script-shortcut cases run once, `--vus` is discarded, the `-i` conflict errors, and `archive --once` produces an archive.
+- I didn't run `make lint` because golangci-lint wasn't set up here.

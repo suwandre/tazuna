@@ -1,0 +1,17 @@
+I implemented the cron library in `src/cron.ts` as specified, with a test suite in `test/cron.test.ts`. All 13 tests pass via `npm test`.
+
+**What's there**
+- `CronError`, `parse`, `nextRuns` and `matches`, exported as the spec describes. `parse` returns the `Schedule` with the five sorted, de-duplicated value arrays.
+- Full expression grammar: `*`, values, names (case-insensitive), ranges, steps (`*/n`, `a/n`, `a-b/n`), lists, the macros, and day-of-week 7 mapped to Sunday.
+- Day-of-month/day-of-week rule: OR when both fields are restricted, AND otherwise.
+- Rejection of impossible expressions like `0 0 30 2 *`, while `0 0 29 2 *` stays valid.
+- `nextRuns` works on whole minutes strictly after `from`, scans by day rather than by minute, and handles leap years including the 2100 rule. It throws `RangeError` for a bad `count` or `from`.
+
+**Verification**
+- The tests cover the spec's examples: boundaries (10:00:00, 09:59:59.999, 10:00:30), OR/AND day rules, the 200-run leap-day case (well under a second), argument validation, and invalid-expression cases.
+- I checked the expected dates by hand where the first run wasn't obvious, and corrected two of my own wrong expectations; the implementation was right in both.
+
+**Decisions the spec didn't settle**
+- `matches` throws `RangeError` for an invalid `Date`, matching `nextRuns`.
+- A non-string expression throws `CronError`.
+- `7/2` in the day-of-week field is an error, since `a/n` means `a-6/n` and `7` starts after `6`.

@@ -1,0 +1,30 @@
+I've written the QC results for run 42 to `answers.json` in the README's format. S03 is the only sample that fails acceptance: 70.44% of its reads pass, against the 85% threshold.
+
+I applied the protocol exactly as written. The run notes changed three things:
+- **S03 and S04 barcodes:** I swapped them, so the `TTAGGCAT` files are S03 and the `TGACCAGT` files are S04.
+- **S08:** I left it out of every answer, as the notes say it was withdrawn.
+- **S05:** I combined its reads from lanes 1 and 2.
+
+Every record was well-formed, and each header's barcode matched its filename.
+
+**Per sample (S08 excluded):**
+
+| Sample | Reads in | Reads passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3,600 | 3,320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3,200 | 2,902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3,400 | 2,395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3,000 | 2,749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2,550 | 2,358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3,800 | 3,494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3,500 | 3,038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+**Totals across all samples:**
+- **Adapter-trimmed reads:** 3,899.
+- **Discarded reads:** 1,862 too short, 298 too many N, and 634 low quality.
+- **Run pass rate:** 87.88%.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+
+S07, the sample with the adapter-dimer peak, still passes at 86.8%, above the 85% threshold. S05 has the fewest reads but still has 2,358 passing, above the 2,000 minimum.
+
+The script I used is `/tmp/qcscript/qc.py`, kept outside the repo.

@@ -1,0 +1,26 @@
+Answers are written to `answers.json`, produced by `consolidate.py` (rerun with `python3 consolidate.py`; it prints the figures and the Q3/Q4 totals for checking).
+
+```json
+{
+  "revenue_usd": 1082416103.66,
+  "cogs_usd": 324921708.15,
+  "gross_margin_pct": 69.98,
+  "opex_usd": {"marketing": 134335845.04, "rnd": 196691954.89, "g_and_a": 153388353.3},
+  "operating_income_usd": 273078242.28,
+  "intercompany_revenue_eliminated_usd": 58855435.71,
+  "top_customers": ["C-5283", "C-6732", "C-1478"],
+  "q4_vs_q3_revenue_growth_pct": 10.35,
+  "reversal_entries_excluded": 840
+}
+```
+
+How the data was handled, per the memo's rules:
+- **Formats:** DE is parsed as `;` separated, `DD.MM.YYYY`, with `1.234,56` amounts; JP amounts are whole yen; each entry is converted at its own month's rate from `fx_monthly.csv`.
+- **Duplicates:** the DE export repeats 72 line ids, but every repeat is byte-identical to the original. They are counted once, which is why this repo's `answers.json` differs from a naive row-by-row count. The same holds for entry ids across the whole ledger.
+- **Reversals (840 excluded):** 420 reversing entries (US 140, DE 142, JP 140) and the 420 entries they name. Every one names a valid target in the same file, and nothing is reversed twice or reversed in turn, so the set of excluded entries is unambiguous; the 840 count covers all dates, including 2024 and 2026 entries.
+- **Intercompany:** rows whose counterparty is `US01`/`DE01`/`JP01` are dropped from every figure. They are booked in both directions, so the 58.86m is the net revenue left out after reversals.
+- **Figures:** revenue uses revenue accounts minus contra-revenue accounts, with no clamping of negative price adjustments; COGS and opex come from the account types and categories in `accounts.csv`, and account type `other` is left out. Rounding is applied only at the end (cents; percentages to two decimals), using decimal arithmetic.
+
+Checks: the Gross margin is (conservation check) 65.99% gross-margin-to-revenue ratio, and the operating income is consistent with revenue, COGS and all three opex categories. The revenue split by subsidiary (US01 ≈ 1.061bn, DE01 ≈ 10.6m, JP01 ≈ 11.1m) reflects much larger transaction sizes in US01 and JP01 rather than any parsing problem. The top three customers are well clear of the fourth (83.4m / 62.3m / 53.4m vs 41.6m).
+
+I have not committed anything; let me know if you want this checked in.

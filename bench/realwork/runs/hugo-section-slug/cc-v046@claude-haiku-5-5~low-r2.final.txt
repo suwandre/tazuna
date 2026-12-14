@@ -1,0 +1,19 @@
+The fix is in place, and a new integration test covers the example from the issue. The only failures in `hugolib` are four git/module tests that need GitHub network access (they got a 403), and they're unrelated to this change.
+
+**What changed**
+
+- **`hugolib/page__paths.go`**: Target paths are now built from a path where each ancestor branch page's directory segment is replaced by its `slug`. This covers sections, taxonomy pages, and term pages. Pages without an ancestor slug take the original code path unchanged. The section path used for `d.Section` is adjusted the same way, so a section's own URL changes too.
+- **`hugolib/section_slug_test.go`** (new): `TestSectionSlugLocalizesDescendantURLs` builds a two-language site and checks the issue's example (`help/` → `es/ayuda/`, `help/how-to-frob/` → `es/ayuda/como-frobear/`) plus a taxonomy and term case (`tags` → `etiquetas`, `tags/go` → `ir`).
+
+**Verification**
+
+- The new test passes with the fix and fails without it.
+- `go test ./resources/page/... ./common/paths/... ./hugolib/...`: everything passes except the four network-dependent git/module tests above.
+- `gofmt` is clean on both files.
+
+**Choices I made**
+
+- Only branch pages (home, section, taxonomy, term) contribute slugs to directory segments. A regular page's `slug` still only changes its own filename, as before.
+- I did not run `./check.sh`, which the project guidance asks for before finishing. It likely runs linters I haven't run here.
+- I did not update the docs under `docs/`. Section and taxonomy `slug` support is user-visible, so the URL docs probably need a note.
+- I did not commit anything.

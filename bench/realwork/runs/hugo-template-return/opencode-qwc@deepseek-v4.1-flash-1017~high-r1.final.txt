@@ -1,0 +1,29 @@
+Implemented early `return` support for all templates.
+
+### What changed
+- `return` now returns a sentinel `ReturnError` that is trapped at the template execution boundary.
+- Partials capture the returned value via a `ReturnValueWriter`; regular templates simply stop rendering early.
+- Removed the old return-wrapper template transformation, `HasReturn` parse state, and `contextWrapper` logic.
+- Kept support for existing syntax like `{{ return add . 42 }}` via a small parse rewrite to `{{ return (add . 42) }}`.
+- `try` explicitly lets `ReturnError` propagate instead of swallowing it.
+
+### Behavior now supported
+- Early return from regular templates, shortcodes, and partials.
+- Multiple/conditional return statements.
+- Return from inside `if`, `with`, `range`, etc.
+- Partials render normally when their `return` is not reached.
+
+### Tests
+Added integration tests for:
+- Return from regular templates.
+- Early/conditional return from partials.
+- Return from within a range.
+- Updated the old return-pipeline regression test.
+
+Relevant tests pass:
+```bash
+go test ./tpl/internal/go_templates/texttemplate ./tpl/partials ./tpl/templates ./tpl/tplimpl ./hugolib \
+  -run 'TestReturn|TestPartialReturn|TestPartialWithReturn|TestDecorator|TestPartialWithZeroedArgs|TestTemplateExecutor' -count=1
+```
+
+Broader runs only failed in unrelated network-dependent tests (GitHub module downloads and the Vimeo remote-data hash).

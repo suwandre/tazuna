@@ -1,0 +1,19 @@
+Implemented `server.mjs` (Node stdlib only), exporting `createServer({ dataDir, now?, baseUrl? })` plus the required CLI.
+
+**What’s covered**
+- All HTML routes (`/`, `/shorten`, `/{code}`, `/{code}/stats`) with exact status codes, escaping, and form error re-rendering.
+- JSON API (`POST/GET/DELETE /api/links...`) with Bearer-token deletion and `delete_token` shown only on creation.
+- Strict aliases, reserved words, 7-char crypto-generated codes, shared never-reused code namespace.
+- RFC 3339 expiry validation (timezone required, real-date checks, > now, ≤ 365 days), stored as UTC.
+- Rate limiting: 10 successes/60s/IP, `Retry-After` rounded up, only successful creations counted, concurrency-safe.
+- Ordering: rate limit → media type → 8 KiB body limit → validation → alias conflict.
+- 404/405 handling with `Allow`, HTML vs JSON by path.
+- Per-link click counting, percent-encoded `Location`, `Cache-Control: no-store`, expired 410.
+- Atomic `shorty.json` persistence under `dataDir`; batched fsynced writes, each response waits for its change. Restart preserves links, clicks, tokens, expiry, and tombstones.
+- CLI on all interfaces with `--port`, `--data`, `--base-url`; import has no side effects.
+
+**Verification run after final edit**
+- `node --check server.mjs` — passed.
+- 15-test integration suite covering routes, validation, ordering, escaping, expiry, deletion, rate limiting, concurrency, restart persistence — all passed.
+- 500 concurrent redirects on one link — all 500 counted, state reloaded after restart with count 500.
+- CLI smoke test on a live port with `--data` and `--base-url` — create, redirect, 302 observed.

@@ -1,0 +1,17 @@
+Quoted `{` and `}` no longer affect block parsing, so the example from the issue now adapts successfully.
+
+**Cause:** The lexer already keeps a quoted `"{"` as one token, but the parser and dispenser compared token text against `{` and `}` without checking whether the token was quoted. So `respond "{"` opened a block that never closed, and the closing `}` failed.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isBlockOpen()` and `Token.isBlockClose()`. Each returns true only for an unquoted brace.
+- `parse.go` and `dispenser.go`: every structural brace check now uses these helpers. That covers directive blocks, `NextArg`, `NextBlock`, `blockTokens`, the server-address loop, the anonymous-block check in imports, and the snippet nesting count.
+
+**Tests:**
+- `caddyconfig/caddyfile/parse_test.go`: `TestQuotedBracesAreLiteral` covers `"{"`, `"}"`, backtick-quoted braces, and an unquoted block that contains a quoted `"}"`.
+- `caddyconfig/httpcaddyfile/quotedbraces_test.go` (new): `TestQuotedBracesAdapt` runs the issue's example through the real Caddyfile adapter.
+
+With the fix stashed, both new tests fail with the issue's `Unexpected '}' because no matching opening brace` error. With it restored, the full `caddyfile` and `httpcaddyfile` package suites pass under `-race -short`. `go build`, `go vet`, and `gofmt` are clean on the changed packages. I did not run `golangci-lint` or the whole repository's tests.
+
+**Left unchanged:** A quoted site address that ends in `{` still errors (the address-suffix check in `parse.go`). I didn't touch it because it's about address text rather than block structure. Say if you want it changed too.
+
+Nothing is committed. Per `AGENTS.md`, an AI-assisted PR needs to disclose that AI was used, and name the model, when it's opened.

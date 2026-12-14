@@ -1,0 +1,10 @@
+I wrote `answers.json` in the repo root with the run 42 QC figures for the seven analysis samples.
+
+- **Sample mapping:** Per `run_notes.md`, S03 is barcode TTAGGCAT and S04 is TGACCAGT, which reverses the sample sheet. S08 (GATCAGTC) is withdrawn, so it is left out of every count and list.
+- **Results:** 23,050 reads in, 20,256 pass (87.88%). Discards: 1,862 too short, 298 too many N, 634 low quality. 3,899 reads were adapter-trimmed.
+- **Failing samples:** `["S03"]`. Its pass rate is 70.44%, below the 85% threshold. Every other sample passes both thresholds.
+- **Top 6-mers:** control `GTCCAT`, treated `CTTGAC`.
+
+The totals reconcile: reads in minus reads passing equals the discard sum (2,794).
+
+The first `README.md` read returned only a stub that pointed to a search command, so I indexed the file and read it in full with `ctx_search`. The script that computes the answers is in `/tmp/qc42/qc.py`, outside the data directory, and I ran it with `python3 -I`. I did not run the node script the stub suggested.

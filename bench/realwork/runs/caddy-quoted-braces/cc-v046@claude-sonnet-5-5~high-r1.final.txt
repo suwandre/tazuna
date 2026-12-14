@@ -1,0 +1,22 @@
+Quoted `{` and `}` no longer affect block parsing. The Caddyfile from the issue (`respond "{"`) now adapts correctly, and `caddy fmt` leaves it unchanged.
+
+`go test -race -short ./caddyconfig/...` passes, as does the Caddyfile adapt integration test (`go test ./caddytest/integration -run TestCaddyfileAdaptToJSON`). `go vet` is clean. I didn't run `golangci-lint` or the full `./...` suite.
+
+**The cause:** the dispenser and parser decided where blocks open and close by comparing the token text to `"{"` or `"}"`. That text is the same whether or not the token was quoted. So `respond "{"` was read as opening a block.
+
+**The fix:**
+- **Helpers:** `caddyconfig/caddyfile/lexer.go` gains `Token.isOpenBrace()` and `Token.isCloseBrace()`, which are true only for unquoted braces. They are unexported, so there's no new public API.
+- **Where they're used:** the brace checks in `dispenser.go` and `parse.go` now use them. That covers `NextArg`, `NextBlock`, `ArgErr`, the site address and directive parsing, `blockTokens`, and the nesting tracking for imports and snippets.
+- **Cleanup:** I dropped a `wasQuoted == 0` check in `directive()` that the new helpers make redundant.
+
+**Tests:**
+- `parse_test.go`:
+  - Quoted braces in double quotes, backticks, nested blocks, multiple directives, and a site block without braces.
+  - Quoted braces inside snippets and imports.
+  - An unquoted stray `}` still errors.
+- `dispenser_test.go` checks that quoted braces come through as arguments.
+- A new fixture, `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`, covers the end-to-end adaptation.
+
+I confirmed the three new unit tests fail with the source changes stashed. The adapt fixture's expected JSON was generated from the fixed build's own output, so I checked it by reading, not against an independent source.
+
+Per the project's AI disclosure rules, this change was AI-assisted by Claude Sonnet 5.5, so say so to reviewers. You should read through the diff before submitting it. I haven't committed anything.

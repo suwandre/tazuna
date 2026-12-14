@@ -1,0 +1,9 @@
+Completed. I wrote `answers.json` in the working directory with all requested sections for ST01–ST06.
+
+Key cross-station results:
+- **Longest heatwave:** ST04, 2025-08-14, 15 days
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C
+- **Wettest day:** ST04, 2025-10-06, 83.5 mm
+- **Duplicate rows dropped:** 235
+
+I applied the ST03 Fahrenheit-to-Celsius switch at `2025-04-15T09:00Z`, kept the first file-order row for repeated timestamps, grouped by each station’s fixed local offset, and included ST05’s late-uploaded backfill rows.

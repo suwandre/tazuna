@@ -1,0 +1,23 @@
+I've written the run 42 QC figures to `answers.json` in the README's format. Only S03 fails the acceptance threshold: 70.44% of its reads pass, against the 85% minimum. I checked every FASTQ record for a valid four-line structure with matching base and quality lengths. I didn't cross-check the figures against a second implementation.
+
+**How the run notes changed the analysis**
+- **S03 and S04:** I swapped their barcodes. S03's reads come from the `TTAGGCAT` file and S04's from `TGACCAGT`.
+- **S05:** I combined its two lanes, which gives 2,550 reads.
+- **S08:** I left it out of everything, including the totals and the treated condition.
+- **S07:** I kept it in. The 86.8% of its reads that pass clears the threshold.
+
+**Results**
+
+| Item | Value |
+|---|---|
+| Adapter-trimmed reads | 3,899 |
+| Discarded: `too_short` | 1,862 |
+| Discarded: `too_many_n` | 298 |
+| Discarded: `low_quality` | 634 |
+| Run-wide passing | 87.88% |
+| Top 6-mer, control | `GTCCAT` |
+| Top 6-mer, treated | `CTTGAC` |
+
+The per-sample figures are all in `answers.json`.
+
+The script is `/tmp/qc/qc.py`, outside the repo. It reads the gzip and plain files directly, so rerunning it regenerates `answers.json`.

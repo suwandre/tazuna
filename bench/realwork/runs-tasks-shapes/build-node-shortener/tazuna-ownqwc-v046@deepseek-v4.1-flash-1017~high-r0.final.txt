@@ -1,0 +1,21 @@
+Built the URL shortener to the spec. Summary of what changed and how it was verified:
+
+## Implementation
+
+**`server.mjs`** — exports `createServer({ dataDir, now, baseUrl })` returning a non-listening `http.Server`; importing it starts nothing. Run directly it parses `--port`/`--data`/`--base-url` and listens on all interfaces. Contains routing for the pages (`/`, `POST /shorten`, `GET /{code}`, `GET /{code}/stats`, 404/405 with `Allow`) and the JSON API (`POST /api/links`, `GET`/`DELETE /api/links/{code}`).
+
+**`lib/store.mjs`** — in-memory state persisted to `<dataDir>/links.json`: mkdir with parents, atomic temp-file + fsync + rename, all writes serialized through a promise chain, and a permanent `used_codes` tombstone set so deleted codes are never reused. Tokens are persisted (so delete survives restarts) but never exposed in reads or pages.
+
+**`lib/validate.mjs`** — URL validation (`new URL`, http/https, 2048 chars, trim-and-store-raw), alias rules (trim, 3–32 of `A-Za-z0-9_-`, case-insensitive reserved words), strict RFC 3339 parsing (rejects date-only, zone-less, Feb 30/Jun 31, out-of-range; enforces later-than-now and ≤365 days), crypto-random 7-char codes and 32-char tokens.
+
+**`lib/ratelimit.mjs`** — per-IP sliding window (10/60 s), `Retry-After` rounded up. The limit is checked first (before content-type/size, returning 429 for those) and re-checked at creation so concurrent bursts stop at exactly 10.
+
+**`lib/pages.mjs`** — server-rendered HTML with the required five-character escaping everywhere (text and attributes), form re-rendered with submitted values on 400/409, full `short_url`/destination/token on success, and `<span id="clicks">N</span>` on stats.
+
+Key details handled: check order 429 → 415 → 413 → 400 → 409; body limit exactly 8192 bytes; clicks incremented and persisted *before* the 302; expired links give 410 but keep stats/API; deletes are 404/401/403 in spec order; non-ASCII (and control/lone-surrogate) characters percent-encoded in `Location`; generated codes also avoid reserved route words so no link is shadowed.
+
+## Verification
+
+- `npm test` (`node --test`, stdlib only) — **31 tests, all passing**, run 3× to rule out flakiness. Covers pages and escaping, form/API creation, validation and expiry matrix, 415/413/429 ordering, rate-limit window countdown and concurrency, delete auth flow, tombstones, 405 `Allow` headers, click concurrency (50 parallel → 50 clicks), and full restart persistence.
+- `node --check` on every file, plus CLI smoke tests (`node server.mjs --port 0 --data …`), a raw-socket oversized-body/keep-alive test, and an odd-URL redirect check.
+- `package.json` gained a `test` script; `README.md` notes `--base-url` and tests. Nothing was committed (not requested).

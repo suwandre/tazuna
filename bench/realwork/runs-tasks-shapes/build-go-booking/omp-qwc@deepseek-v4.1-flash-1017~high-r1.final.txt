@@ -1,0 +1,21 @@
+Implemented the booking service per `SPEC.md`.
+
+**Structure**
+- `booking/model.go` — response shapes (`Room`, `Booking`, `Interval`) and request inputs.
+- `booking/store.go` — mutex-guarded state, validation, overlap/availability math, atomic JSON persistence (`state.json` via temp file + rename), id counters.
+- `booking/handler.go` — `NewHandler`, exact routing, status codes, JSON content type, date parsing.
+- `cmd/rooms/main.go` — serves on `:8080` with `./data`.
+- `booking/handler_test.go` — 9 tests covering validation ordering, half-open overlap, UTC normalization, date filtering across midnight, availability merging/clamping, empty arrays, routing 404/405, delete + restart persistence, and 40-way concurrent booking conflict.
+
+**Key invariants**
+- Room and booking id counters are separate, persisted, and never reused.
+- Booking checks run in spec order: room existence → body validity → capacity → overlap.
+- All writes serialize on one mutex and persist before mutating in-memory state; concurrent overlapping bookings cannot both succeed.
+- Times are converted to UTC before storage and serialized with `Z`.
+- Unknown paths → 404; known paths with wrong methods → 405; all JSON responses use `Content-Type: application/json`.
+
+**Verification**
+- `go vet ./...` — clean.
+- `gofmt -l .` — no output.
+- `go test -race ./... -count=1` — pass (`booking`, no test files in `cmd/rooms`).
+- `go build ./...` — success.

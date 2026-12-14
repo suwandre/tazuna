@@ -1,0 +1,20 @@
+Quoted `{` and `}` no longer affect block parsing. The issue's config now adapts to a response with body `{`.
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared `Text` to `"{"`/`"}"` without checking that. A quoted `"}"` was treated as a closing brace, which caused "Unexpected '}' because no matching opening brace".
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Each returns true only for an unquoted brace.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses those helpers. That covers address parsing, directive and block parsing, `openCurlyBrace`/`closeCurlyBrace`, nesting counts in import/snippet handling, and the dispenser's block iteration.
+- `caddyconfig/caddyfile/quoted_braces_test.go` (new): table-driven tests for quoted `"{"`, quoted `"}"`, both together, and an unquoted block still parsing.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes, including the new tests.
+- `go build ./...`, `go vet`, and `gofmt -l` are clean.
+- `go test -race -short ./caddytest/...` has three failures, all in `TestDialWithPlaceholderUnix` and two `TestReverseProxyHealthCheckUnixSocket*` tests. They fail with `bind: invalid argument` because the socket path is 125 bytes and exceeds macOS's limit of about 104. This comes from the long working-directory path, not from this change.
+- I did not run `golangci-lint`, since it wasn't available to me here.
+
+**Left alone:**
+- `importargs.go` uses `strings.Contains` on `}`/`{` in import argument substitution. It matches text rather than block structure, so I didn't change it.
+- A stray unquoted `}` at the top level is accepted silently. The original code does the same, so it isn't part of this issue.
+
+Nothing is committed. Changes are in the working tree on `master`.

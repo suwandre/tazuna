@@ -1,0 +1,7 @@
+I've implemented the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, following SPEC.md. I wrote four tests in `test/cron.test.ts`, covering parsing, invalid expressions, `nextRuns` and the day-of-month/day-of-week rule. They pass with `node --test test/`. They include the spec's examples, such as 200 runs of `0 0 29 2 *`, which finish in well under a second.
+
+I had to decide a few things the spec leaves open:
+- **`7/2` in the day-of-week field:** it throws a `CronError`. I read `a/n` as `a-6/n` literally, so 7 gives a range whose start is after its end.
+- **`matches` with an invalid `Date`:** it returns `false` rather than throwing.
+- **`nextRuns` near the end of the representable date range:** it throws a `RangeError` if it can't find enough runs.
+- **Extra `Schedule` properties:** `dayOfMonthStar` and `dayOfWeekStar` record whether each of those two fields starts with `*`. The day-of-month/day-of-week rule needs them.

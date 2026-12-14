@@ -1,0 +1,22 @@
+I've replaced the old template rewriting with a sentinel error, and `return` now works anywhere in any template. I haven't committed anything.
+
+**How it works**
+- **Template engine (forked `texttemplate`):** I added a `ReturnError{Value, HasValue}` type. When a function returns it, execution stops at once instead of reporting an error. It's caught in two places: at the top of the template being run, and at `{{ template }}`/`{{ block }}` calls, where `return` acts like returning from a function and the calling template carries on. The fork change is about 30 lines across `exec.go` and `hugo_template.go`, mostly marked "Added for Hugo".
+- **`return` function** (`tpl/partials`): `{{ return }}` just stops; `{{ return v }}` also sets the partial's value. The old placeholder function is gone.
+- **Partials:** if a partial returns a value, you get that value (including `nil`). If it stops without one, or never returns, you get whatever it had output up to that point.
+- **Normal page rendering** treats an early return as success, not an error.
+- **Removed:** the old return rewriting in `templatetransform.go` and the `HasReturn` flag.
+- **Kept a small parse-time rewrite** so the old form `{{ return add . 42 }}` still works: it becomes `{{ return (add . 42) }}`. Without it, `TestPartialWithReturn` failed.
+
+**Behaviour changes for existing sites**
+- A partial that returns a value no longer has its `.` and `$` swapped in behind the scenes; it simply runs as written.
+- `{{ return }}` with nothing after it used to be silently ignored. Now it really stops the template, so any site that had a stray one will lose the output after it.
+- One existing test got a different error message for a bad template (`TestPartialReturnPanicIssue13600`). It still fails as intended; I updated what the test expects.
+
+**Tests**
+- `TestReturnEarly` covers returning from inside `if` and `range`, returning with no value, returning `nil`, returning from a `define`, and stopping a page template early.
+- `TestReturnPipelineWithoutParens` covers the old `{{ return add . 42 }}` form.
+- `./tpl/...`, `./hugolib/...` and `./resources/...` pass, apart from tests that need the network: `TestVimeoShortcode`, the git-module tests, and two remote-fetch tests (`TestGetRemoteHead`, `TestGetRemoteResponseHeaders`). I confirmed `TestVimeoShortcode` also fails without my change; I didn't check the others that way.
+- `./check.sh` got through gofmt but stopped when it tried to install staticcheck (the network is blocked here), so I ran `go vet` on `./tpl/...` and `./hugolib` by hand.
+
+**Not handled:** returning from inside a `{{ with partial … }}` block (the partial-decorator feature) may skip its cleanup step.

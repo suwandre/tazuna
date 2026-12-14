@@ -1,0 +1,29 @@
+Implemented the booking service per `SPEC.md`.
+
+## Files
+
+- **`booking/booking.go`** — the `booking` package with `NewHandler(dataDir string) (http.Handler, error)`.
+- **`booking/booking_test.go`** — comprehensive tests covering validation, overlap rules, availability, persistence, routing, and concurrency.
+- **`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data`.
+- **`README.md`** — run/test instructions.
+
+## Key behaviour
+
+- Hand-written router so unknown paths return `404` and known paths with the wrong method return `405`; every response sets `Content-Type: application/json`.
+- Rooms are trimmed, uniqueness is trimmed/case-insensitive, capacity bounded `1..500`.
+- Bookings validate in the spec's exact order: room `404` → body `400` → capacity `422` → overlap `409`.
+- Times are parsed as RFC 3339, normalized to UTC, checked for quarter-hour alignment in UTC, required `end > start`, and max 8 hours.
+- Half-open overlap semantics and availability computed as `08:00–18:00 UTC` minus clipped/merged bookings.
+- All times serialized with a `Z` suffix; empty lists/availability encode as `[]`.
+- State (rooms, bookings, both counters) is persisted atomically to `state.json` inside `dataDir` after every successful change, including deletions. Counters are monotonic and survive reloads.
+- A single `sync.RWMutex` guards check-and-insert and persistence, so concurrent requests can never create overlapping bookings.
+
+## Verification
+
+```sh
+go vet ./...
+go build ./...
+go test ./... -race -count=5
+```
+
+All pass, including concurrent-booking and concurrent-duplicate-room tests.

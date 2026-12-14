@@ -1,0 +1,20 @@
+The URL shortener is built and uses only Node's standard library. `npm test` runs 26 tests, all passing. I also hand-checked journal compaction, very large bodies, control characters, and broken Unicode in URLs. Nothing is committed yet.
+
+**Files**
+- `server.mjs`: exports `createServer({ dataDir, now?, baseUrl? })`. Run directly, `node server.mjs --port 8080 --data ./data [--base-url URL]` serves on all interfaces; importing it starts nothing.
+- `lib/store.mjs`: links are kept in memory and in an append-only log at `dataDir/links.log`. Every create, click and delete is written to disk before its response goes out, and changes that arrive together are written together. 15,000 concurrent clicks took about 1.4 s and all were counted after a restart. On startup the server rebuilds from the log and skips a half-written last line. The log is compacted at startup and whenever it grows well beyond the live data. Deleted codes are kept so they are never reused.
+- `lib/validate.mjs`: URL, alias and expiry rules. Expiry timestamps must include a time zone, and dates that don't exist (like February 30) are rejected.
+- `lib/ratelimit.mjs`: 10 creations per IP in any 60 seconds, with `Retry-After`. Only successful creations count. The limit is checked again just before a link is saved, so 25 simultaneous requests yield exactly 10 links.
+- `lib/html.mjs`: the pages, with every user-supplied value HTML-escaped.
+- `test/server.test.mjs`: the test suite. It also covers the order of the creation checks (429 → 415 → 413 → 400 → 409) and an unclean restart.
+
+**Choices where the spec is silent**
+- **Delete tokens** are stored only as SHA-256 hashes and compared in constant time, so the data files never contain a usable token.
+- **Unlisted methods:** `HEAD` and `OPTIONS` get 405, so the `Allow` headers match the spec exactly (for example `GET`, or `GET, DELETE`).
+- **Redirect header:** non-ASCII characters in the `Location` header are percent-encoded, as the spec says. I do the same for control characters such as tab and newline: `new URL` accepts them, but Node can't send them in a header.
+- **Oversized bodies:** the server reads and discards up to 64 MiB of an oversized body before answering 413, so clients actually see the 413 instead of a connection error. Bodies declared larger than that get the 413 and are then disconnected.
+- **Rate-limit identity:** the limit uses the connecting IP address and ignores `X-Forwarded-For`, which clients could fake. Behind a reverse proxy every client would share the proxy's address, so the limit would apply to all of them together. That needs changing if you deploy behind a proxy.
+- **One process per folder:** only one server process may use a data folder at a time.
+- **Shutdown:** SIGINT/SIGTERM let in-flight requests finish before exiting.
+
+I also rewrote the README and added a `test` script and a Node `>=26` engine requirement to `package.json`.

@@ -1,0 +1,5 @@
+The background run finished with one failure in `./internal/command`, in `TestInit_providerLockFileReadonly`. It is a provider lock-file checksum error during `init`, which looks unrelated to import handling. I haven't confirmed that it also fails without my change.
+
+`./internal/backend/local` passes, and so do `./internal/refactoring` and `./internal/terraform` from the earlier run.
+
+To confirm the failure is independent of my change, I can stash it and rerun that test.

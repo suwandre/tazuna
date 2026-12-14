@@ -1,0 +1,18 @@
+I've checked the data and `answers.json` is written. Here's a summary.
+
+I wrote `answers.json` in the memo's format, with all twelve answers for the six stations. I worked in exact fractions throughout and rounded only the final figures, as the memo asks.
+
+**What I checked before trusting the numbers**
+- **Fahrenheit change at ST03:** the maintenance log says ST03 reported in Fahrenheit until its logger was replaced, so I converted every reading stamped before 2025-04-15 09:00 UTC. The switch is clear in the file: 26.9 at 08:00, then −3.0 at 09:00 (26.9 °F is −2.8 °C). Without this step, ST03's figures would be badly wrong.
+- **Duplicate rows:** 235 were dropped (ST04: 140, ST05: 60, ST02: 35), keeping the first copy of each hour as the memo says. ST05's late uploads at the end of its file are handled because I sort by timestamp rather than by file order.
+- **Rain units:** the `.jsonl` files give rain in tenths of a millimetre, so I divided by 10. Missing values (−9999) are excluded everywhere.
+- **Local days:** I used each station's fixed offset, including ST04's half-hour offset of +05:30. Hours with no row at all count as missing in `missing_hours` (8,760 minus the valid hours).
+- **Ties:** the questions with tie-break rules had no ties, and no figure landed exactly on a rounding boundary.
+
+**Headline results**
+- **Longest heatwave:** ST04, starting 2025-08-14 and lasting 15 days. ST04 also has the most heatwaves, with 8.
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm. That's far above the next wettest day (17.7 mm at ST03). I checked the hourly rows and it reads as a sustained storm rather than a data error: about 15 hours of 2.5–14.2 mm each.
+- **Warmest month:** ST06's is January, which fits a southern-hemisphere station (its +10:00 offset suggests one).
+
+The script that produces the file is at `/tmp/cs_scripts/compute.py`, outside the repo. I haven't committed anything.

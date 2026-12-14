@@ -1,0 +1,17 @@
+Implemented `sitegen/` (stdlib only): `cli.py`, `site.py`, `posts.py`, `markdown.py`, `templates.py`, `build.py`, `errors.py`.
+
+**Design decisions**
+- `build.write` renders every page + feed *before* touching disk, so a template placeholder error writes nothing; output is assembled in a sibling staging dir then swapped in (old dir renamed, copied mode preserved).
+- Front-matter errors carry line numbers in *source line order* (`content/c.md:3`, `:4`, …) so the date/unknown-key/duplicate/no-colon mix is deterministic.
+- Emphasis scanning handles both expansions and left-to-right first-pair semantics without lookahead (e.g. `***x***` → `<strong><em>x</em></strong>`, `2 * 3 * 4` stays literal); code spans/links split text so `*` around them doesn't cross.
+- Feed summary is unescaped plain text from `text_of()` (code/link/emphasis text, `&amp;` as written), then XML-escaped once.
+
+**Verified** (all run, not inferred)
+- Example builds exit 0; two independent builds are byte-identical (`diff -r`).
+- Errors: slug collision on the later file naming the earlier (`content/b.md: slug "hello" is already used by content/a.md`), unknown key, duplicate key, no-colon line, impossible date, bad tag, bad draft, bad slug (given and filename-derived), missing front matter — every invalid post listed, exit 1, OUT not created nor existing OUT modified.
+- Template: unknown placeholder → `error: templates/tag.html: no placeholder "{{ nope }}"`, exit 1, nothing written; `{{title}}`/`{{ title }}` equivalent; `{{ title }}` inside a post/inserted value stays literal.
+- Drafts excluded from home/tag/feed; draft-only tag gets no page; same-date posts ordered by slug desc, newest first; tags deduped lowercase in first-seen order.
+- Feed: validates as 11→10-entry cap, epoch `updated` when empty, empty `<summary>` for a heading-only post, entities escaped (`T&lt;/x&gt;`, `A&amp;B`), `base_url` trailing slashes dropped (incl. `/` for root, empty).
+- Markdown: `#tag`/7 `#` not headings, blank line splits lists, fence language trimmed, unclosed fence to EOF, empty fence, unpaired backtick literal, `snake_case` plain, CRLF front matter + body.
+- `OUT` = regular file is replaced by the directory; missing `site.json` and bad JSON reported.
+- Empty `static/` copied; `static/` absent is fine.

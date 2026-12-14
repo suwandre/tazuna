@@ -1,0 +1,19 @@
+`return` now works in any template, not only partials, and it no longer has to be the last command. I replaced the template-rewriting approach with a sentinel error, as you suggested.
+
+**Tests:** `go test` on `tpl/...`, `hugolib/...`, `resources/...` and `commands/...` passes, apart from network and git failures unrelated to this change. Those are `TestVimeoShortcode`, the git-module tests in `hugolib`, and `TestGetRemoteHead`/`TestGetRemoteResponseHeaders`. I did not check whether they also fail without my changes. `./check.sh` got as far as gofmt, which passed. It then failed installing staticcheck because the module proxy is off here, so the rest of the check did not run.
+
+**How it works**
+- `texttemplate.ReturnError{Val any}` is the sentinel (`tpl/internal/go_templates/texttemplate/exec.go`).
+- The `return` template function in `tpl/partials/partials.go` takes an optional value and returns the sentinel as an error.
+- The Hugo `evalCall` panics with the sentinel instead of wrapping it. `errRecover` turns that into a plain return from `Execute`. This touches the template fork in two small places.
+- Partials: `doInclude` catches the sentinel and uses its value as the partial's result. If `return` is never called, you still get the rendered output.
+- Top-level templates, shortcodes and so on: `TemplateStore.ExecuteWithContext` swallows the sentinel, so `{{ return }}` just ends the template.
+- Removed: the `partialReturnWrapper` rewrite, `contextWrapper`, `HasReturn`, and the `$` and `.` rebinding.
+
+**Behaviour changes**
+- **Syntax rewrite:** The old syntax `{{ return add . 42 }}` still works. The transform rewrites it to `return (add . 42)` so `return` can be an ordinary one-argument function.
+- **Buffer:** Partials that use `return` now render into a buffer that is then discarded, because they are no longer detected ahead of time.
+- **`{{ template "x" }}`:** A `return` inside a template called this way ends the whole outer template, not just the inner one. I did not trap it there.
+- **#13600 test:** `TestPartialReturnPanicIssue13600` expected the error "wrong number of args for string". It now gets "error calling delimit" instead. `return` runs before the `| string` stage in `return ( delimit . ", " ) | string`, so the error comes from `delimit` being given a page. I changed the assertion; it still checks that this fails with an error and not a panic.
+
+I added `TestReturnEarlyInTemplates` in `hugolib/template_test.go`. It covers returning early from a partial, from a `range` in a regular template, and with no value.

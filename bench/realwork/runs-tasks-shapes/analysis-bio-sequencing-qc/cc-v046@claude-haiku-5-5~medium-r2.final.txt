@@ -1,0 +1,15 @@
+I wrote the run 42 QC answers to `answers.json` in the format the README gives. Only S03 fails the acceptance threshold, so the libraries are not clear to go to the analysis group as they stand.
+
+Three notes from `run_notes.md` shaped the answers:
+- **Barcodes swapped:** S03 is `TTAGGCAT` and S04 is `TGACCAGT`, the reverse of `samplesheet.csv`.
+- **S08 withdrawn:** its `GATCAGTC` reads are left out of every figure, total and list.
+- **S05 on two lanes:** both `GCCAATGA_L001` and `GCCAATGA_L002` are counted.
+
+Key results:
+- **Failing samples:** S03 only. It passes 70.44% of reads (2,395 of 3,400), below the 85% threshold.
+- **Run total:** 87.88% of reads pass.
+- **Adapter-trimmed reads:** 3,899, across all samples.
+- **Discarded reads:** 1,862 too short, 298 too many N, 634 low quality.
+- **Top 6-mer:** `GTCCAT` in controls, `CTTGAC` in treated.
+
+The full per-sample numbers are in the file. The script that produced them is at `/tmp/rw42_qc/qc.py`, outside the data folder. I did not commit anything. `answers.json` is untracked in the repo.

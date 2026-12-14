@@ -1,0 +1,19 @@
+Section, taxonomy, and term pages now honor `slug`. The slug replaces the directory name for the page and all its descendants, so the issue's example produces `es/ayuda/` and `es/ayuda/como-frobear/`. The change is uncommitted.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor.Section` is replaced by a `Dir` string that already has slugs applied. It is the only exported field I changed, and only `hugolib` uses it.
+- `hugolib/page__paths.go`: a new `Site.slugDir` walks each segment of the directory, looks up the branch node in the current site's tree, and substitutes its slug. Lookups use the same normalization as the path parser, so mixed case and spaces match.
+- `hugolib/slug_test.go`: four end-to-end tests: the issue's multilingual example with a nested section, a directory with spaces, `disablePathToLower` with mixed case, and taxonomy plus term slugs. All four fail on the original code and pass now.
+- Docs: `urls.md` and `front-matter.md` no longer say `slug` doesn't apply to sections, taxonomies, or terms.
+
+**Choices you may want to change**
+- A slug only applies in the language where it's set. If `_index.en.md` has `slug: x` and there is no `_index.es.md`, the `es` section keeps its directory name. This matches how per-translation front matter works, but it differs from what you might expect for an inherited value.
+- The `slug` on a branch page is only read from that page's own front matter. Cascade-set slugs are not separately checked.
+
+**Known gap: `hugo server` rebuilds**
+If you edit a section's slug while the server is running, the section updates, but its descendants keep their old URLs until a restart. The rebuild only re-reads files directly in the changed section's folder, so descendants in subfolders are not re-created. I confirmed that the existing `:sectionslugs` permalink token has the same problem on the original code. Fixing it means adding invalidation to the assembler, similar to how cascade changes are handled. I didn't do that here; it's a separate change to the rebuild machinery. I can take it on next if you want it in this PR.
+
+**Verification**
+- `gofmt` and `go vet` are clean on the changed packages.
+- Full `go test ./hugolib/ ./resources/page/`: only four tests fail, all `TestGitInfoFromGitModule*` and `TestModulePrivateRepo`. They need to download GitHub modules, which returns 403 in this sandbox. They fail the same way on the original code.
+- Not run: `staticcheck` (not installed here) and the full `./check.sh`. Its `-failfast` test step would stop at those network tests.

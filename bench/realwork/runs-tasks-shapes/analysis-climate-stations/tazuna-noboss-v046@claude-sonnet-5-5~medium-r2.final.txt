@@ -1,0 +1,19 @@
+I've written the 2025 station summary to `answers.json` in the memo's format. I haven't cross-checked the figures independently. I only ran the script once and read the output.
+
+The network-wide answers:
+- **Longest heatwave:** ST04, starting 2025-08-14, lasting 15 days.
+- **Coldest night:** ST03 on 2025-01-20, with a daily minimum of -21.8 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicate rows dropped:** 235, counted across all files.
+
+Per-station figures are in the file.
+
+The changelog entry that changes how a file is read is ST03's logger swap. ST03 rows before 2025-04-15T09:00Z are in Fahrenheit, so I converted them to Celsius before any other step.
+
+I also applied these rules from the memo:
+- Local days use each station's fixed UTC offset.
+- Only the first row for a repeated timestamp counts.
+- `-9999` is treated as missing.
+- ST02, ST04 and ST06 report precipitation in tenths of a millimetre, so I divided by 10.
+
+The script is `/tmp/s/a.py`, outside the repo. Run it from the project root to regenerate `answers.json`.

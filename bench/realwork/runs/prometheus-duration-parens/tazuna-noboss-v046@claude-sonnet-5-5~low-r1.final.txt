@@ -1,0 +1,18 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. `go test ./promql/...` passes.
+
+I first tried adding a `Wrapped` flag to `NumberLiteral`, but offset and range handling drops number literals before printing. So the fix is in the grammar instead. A parenthesised literal now becomes a wrapped unary-plus `DurationExpr`, the same shape multi-term expressions already use. This is in `paren_duration_expr` in `generated_parser.y`, plus `applyUnaryOpToDurationExpr` in `parse.go`. I regenerated `generated_parser.y.go` with goyacc.
+
+**Round-trip output**
+- `foo offset (5m)` stays `foo offset (5m)`.
+- `foo offset -(5m)` stays `foo offset -(5m)`.
+- `foo[(5s)]` stays `foo[(5s)]`.
+- `foo offset (5)` now prints as `foo offset (5)` instead of `foo offset 5s`.
+- `foo offset +(5)` now prints as `foo offset (5)`. The `+` is dropped, as it already is for `+(5m + 1m)`.
+
+**Tests**
+- I added these cases to the table in `TestExprString` in `printer_test.go`.
+- The two existing parse tests for `foo offset +(5)` and `foo offset -(5)` now expect `OriginalOffsetExpr` rather than a plain `OriginalOffset`. The parser now keeps an expression there, like it already does for `-(5m+1m)`.
+
+**Earlier run:** `TestRecoverParserRuntime` printed a "parser panic" trace in a couple of my test runs. It deliberately triggers a panic, so I read that output as expected and not a failure. The package still reports `ok`.
+
+I haven't committed anything.

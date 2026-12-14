@@ -1,0 +1,9 @@
+Every `import` block targeting a `for_each` resource is now honored, so your example plans as `2 to import, 0 to add`. I didn't run your exact `terraform_data` config through the CLI. The new regression test below covers the same shape.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource, so `terraform_data.t` was one key for both `["a"]` and `["b"]`. It kept the first block and skipped the rest, which is why the surviving block depended on declaration order. That also explains why single-instance resources weren't affected.
+
+**Fix:** It now returns a slice of all blocks. It still skips a child module's block when a parent module has already claimed the same resource, which was the original override rule. Multiple blocks in the same module all survive. I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Tests:** I added `TestContext2Plan_importForEachMultipleBlocks`. It uses two separate import blocks for one `for_each` resource and checks that both instances are planned as imports with the right IDs. I ran the new test alongside the other import plan tests. The full `internal/refactoring` and `internal/terraform` packages also pass.
+
+I didn't test `count`, so I can't confirm it was affected, but it goes through the same code path.

@@ -1,0 +1,32 @@
+I've built the booking service as SPEC.md describes, using only the standard library. The tests pass, including three repeated runs with Go's race detector; nothing is committed.
+
+**What's there**
+- **`booking/handler.go`**: `NewHandler(dataDir)` and the routing, written by hand so that unknown paths (404) and wrong methods (405) also get a JSON error body. A 405 also says which methods are allowed (`Allow` header). Every JSON response has `Content-Type: application/json`. A successful `DELETE` returns 204 with an empty body.
+- **Validation in the spec's order:**
+  - **Rooms:** 400 for bad input, then 409 for a duplicate name (trimmed, case-insensitive).
+  - **Bookings:** 404 if the room doesn't exist, then 400 for an invalid body, then 422 for too many guests, then 409 for an overlap.
+  - **Times:** checked for the quarter hour after converting to UTC, and always returned in UTC with a `Z`.
+  - **Overlaps:** bookings are treated as `[start, end)`, so back-to-back bookings are allowed.
+- **Lists and availability:** a missing or invalid `date` gets a 400. Availability is the 08:00–18:00 UTC window minus that day's bookings, merged and in time order. A fully booked day returns `"free": []`.
+- **`booking/store.go`**: the in-memory data, guarded by one lock. The capacity check, overlap check, insert and save all happen under that lock, so two concurrent requests can't both book overlapping times. Every change rewrites `dataDir/state.json` safely (a temporary file that replaces the old one). If saving fails, the change is undone and the request gets a 500. The saved file keeps the id counters, so ids are never reused, even after deleting the newest booking and restarting. `NewHandler` returns an error if the file is corrupt rather than starting empty.
+- **`cmd/rooms/main.go`** serves on `:8080` with `./data`, and **`.gitignore`** excludes `/data/`.
+
+**Tests** (`booking/handler_test.go`, 87% coverage) cover:
+- room rules, including the 60-character limit counted in characters (multi-byte names allowed);
+- routing 404s and 405s;
+- each invalid booking body, plus the order of the checks;
+- time-zone offsets that land off the quarter hour in UTC;
+- touching and overlapping bookings, and deleting without reusing ids;
+- date filtering, including bookings over midnight and one ending exactly at midnight;
+- availability edge cases;
+- restarting on the same folder (three handlers in turn) and a corrupt data file;
+- 50 concurrent overlapping booking requests (exactly one succeeds) and concurrent room creation.
+
+I couldn't do a live run of the binary: port 8080 was already in use by another process here. The binary builds, and the tests exercise the handler directly.
+
+**Decisions the spec left open:**
+- Booking titles are trimmed before saving, the same as room names. The spec only says a blank title is rejected.
+- A room or booking id that isn't a positive number (e.g. `/rooms/abc`) returns 404.
+- A wrong method on a known path returns 405 even if the id is invalid.
+- An empty `?date=` returns 400.
+- `HEAD` is not treated as `GET`, so it returns 405.

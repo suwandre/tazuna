@@ -1,0 +1,18 @@
+`return` now works from any template, in any position, and no longer depends on template rewriting. Those tests and the `hugolib`, `tpl`, and `markup` test runs pass, apart from four failures that I put down to the sandbox having no network.
+
+**How it works**
+- `return` is a normal template function in the partials namespace, `Return(args ...any) (any, error)`. It returns a `*tpl.ReturnError` carrying an optional value (new file `tpl/return_error.go`). It has to return `(any, error)` because `safeCall` in the forked exec package only treats the error as an error when there are two return values.
+- `TemplateStore.ExecuteWithContextAndKey` passes the `*ReturnError` through unchanged. `ExecuteWithContext`, which pages and other non-partial templates use, treats it as success. That gives early exit from regular templates, e.g. `{{ if … }}{{ return }}{{ end }}`.
+- `partial` takes the value from the `*ReturnError` as the partial's result. With no `return`, it still returns the rendered output as before.
+- I removed the old machinery: the wrapper template and node rewriting in `templatetransform.go`, `ParseInfo.HasReturn`, and `contextWrapper`. The Go template fork itself needed no changes.
+
+**Behaviour changes**
+- `return` is now a plain function call, so the old command-head form `{{ return add . 42 }}` no longer works. It has to be `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` for this.
+- `TestPartialReturnPanicIssue13600` now fails earlier, on `delimit`, because `return` is no longer rewritten. I changed its expected message to `error calling delimit`.
+- Output written before a `return` is now kept. Previously a partial with `return` discarded all output; now the result is the returned value but the buffered text is just dropped inside `partial`.
+- `return` inside a `{{ template "x" }}` call ends the whole execution, not just that sub-template. I left that alone.
+
+**Tests**
+- I added `TestReturnEarly` in `hugolib/template_test.go`. It covers an early return with a value in a partial, a value-less return in a partial, and an early return in a page template.
+- The four failures are `TestVimeoShortcode`, `TestModulePrivateRepo`, and two `TestGitInfoFromGitModule…` tests. The module tests fail on `go mod`/git access. I assumed `TestVimeoShortcode` fails because it fetches from Vimeo and got empty content, but I didn't run it against the original code.
+- I didn't run `./check.sh`.

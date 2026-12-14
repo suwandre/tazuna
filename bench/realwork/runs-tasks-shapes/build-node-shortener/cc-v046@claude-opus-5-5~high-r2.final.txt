@@ -1,0 +1,23 @@
+The URL shortener is built and follows SPEC.md, using only Node's standard library. All 24 tests in the new suite pass (`npm test`). I also tried edge cases by hand: oversized bodies sent in chunks, a client disconnecting halfway through a request, and non-ASCII redirects. Nothing is committed yet.
+
+**Files**
+- `server.mjs`: exports `createServer(options)` and runs the command line `node server.mjs --port 8080 --data ./data [--base-url URL]`. Importing it starts nothing.
+- `lib/store.mjs`: saves the links.
+- `lib/validate.mjs`: checks URLs, aliases and expiry timestamps, and generates codes and delete tokens.
+- `lib/ratelimit.mjs` and `lib/pages.mjs`: the rate limit and the HTML pages.
+- `test/server.test.mjs`: the tests.
+
+**How it saves data**
+- Every new link, click and delete is written to `<data>/links.log` before the response is sent.
+- Concurrent clicks can't be lost: each write and its matching in-memory update happen in one uninterrupted step. The tests fire 300 parallel clicks and still count exactly 300 after a restart.
+- At startup the log is rebuilt into a clean file. A half-written last line from a crash is dropped, since that change was never confirmed to anyone. Damage anywhere else stops the server from starting, rather than silently losing links.
+- Delete tokens are stored only as SHA-256 hashes, so the data folder doesn't contain usable tokens.
+
+**Decisions the spec left open**
+- **HEAD requests** get a 405, because the spec lists only GET for those paths. This also means a HEAD on a short link can't be counted as a click.
+- **Location header:** besides non-ASCII characters, control characters such as a newline are also percent-encoded. Some URLs that pass `new URL()` contain them, and sending them raw would break the header.
+- **Expiry timestamps:** a leap second (`:60`) is rejected. Lowercase `t` and `z` are accepted, as RFC 3339 allows.
+- **Generated codes** never spell a reserved word; `shorten` is exactly 7 letters, so it could otherwise come up.
+- **Oversized bodies:** the server answers 413 and quietly reads the rest of the body so the client still receives the answer. Past 1 MiB it hangs up instead, so in that case the client sees a broken connection rather than the 413.
+- **Rate limit by IP:** it uses the address of the connection itself and ignores `X-Forwarded-For`, which clients can fake. Behind a reverse proxy, every user would therefore share one limit of 10 links a minute. I noted this in the README.
+- **Disk syncing:** changes are flushed to disk only during the startup cleanup, not after every write. They survive a crash or restart of the server, but the last few could be lost in a power cut. Syncing every write would add disk latency to each click.

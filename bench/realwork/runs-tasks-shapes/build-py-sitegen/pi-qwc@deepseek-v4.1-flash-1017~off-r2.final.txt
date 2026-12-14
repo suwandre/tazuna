@@ -1,0 +1,16 @@
+I've built `sitegen` as a standard-library-only Python package. `python3 -m sitegen build example /tmp/out` exits 0 and produces the home page, post pages, tag pages, the Atom feed and a byte-identical `static/` copy.
+
+**Files**
+- `sitegen/__main__.py`, `sitegen/cli.py` — entry point; exit 0 on success, 1 on an invalid site, with one `error: PATH: MESSAGE` line per problem.
+- `sitegen/site.py` — loads `site.json`, splits lines (`\n`/`\r\n`, no phantom final line), parses front matter and validates every post (title, real calendar date, normalized/deduped/lowercased tags, `draft` defaulting to false, slug from file name, all posts checked including drafts).
+- `sitegen/markdown.py` — block parser (code fences, headings, lists, paragraphs) and an inline tokenizer used for both HTML and the feed summary, so the summary is exactly the rendered text's plain text.
+- `sitegen/templates.py` — single-pass `{{ key }}` substitution; text values escaped with `html.escape`, HTML values inserted raw; unknown placeholders are errors.
+- `sitegen/build.py` — rendering, the `post-list`/`tags` HTML, XML-escaped Atom feed (10 newest, `1970-01-01T00:00:00Z` when empty, fixed `T00:00:00Z` dates), and output writing.
+
+**Details worth noting**
+- Validation runs over all posts and templates before anything is written, so every problem is reported and an existing `OUT` is left untouched; on success `OUT` is wiped and rebuilt.
+- Slug collisions are reported on the later file (by file name) naming the earlier one: `slug "hello" is already used by content/a.md`.
+- Ordering is date descending, then slug ascending; tags are unique per post in first-appearance order; draft-only tags get no page.
+- Markdown: emphasis is paired strong-first then em within plain-text pieces (so `***x***` follows the literal nearest-pair rule), code spans/links split emphasis, raw HTML is escaped.
+
+I tested it on `example/`, on fixtures for edge cases (CRLF, missing bodies, drafts, 12-post feed truncation, stale output removal, static subfolders and binary files) and on error fixtures (bad dates, unknown/duplicate keys, missing front matter, bad slugs/drafts, unknown placeholders, missing `site.json` keys).

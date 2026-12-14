@@ -1,0 +1,12 @@
+I added `--once` to the shared option flags, so `k6 run`, `k6 cloud run`, `k6 cloud upload` and `k6 archive` all accept it. The new `TestApplyOnce` and the existing config and consolidation tests pass. I didn't run the whole package, and I didn't run `k6 run script.js --once` against a real script.
+
+- **Where it runs:** the change is in `internal/cmd/config.go`. After the normal config consolidation, `applyOnce` rewrites the scenarios.
+- **No scenarios:** the script runs `default` with 1 VU and 1 iteration.
+- **One scenario:** it becomes a `shared-iterations` scenario with 1 VU and 1 iteration. Its `exec`, `env`, `tags` and scenario `options` are kept.
+- **Discarded fields:** the top-level `vus`, `duration`, `iterations` and `stages` are cleared, so they can't override `--once`. Fields on the old executor config, such as its own `duration` or `startTime`, are dropped too.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Shortcut flags:** `--once` combined with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+
+The tests cover the no-scenario, single-scenario, multiple-scenario and conflicting-flag cases, and call `applyOnce` directly. There's no test that goes through `getConsolidatedConfig` or the `cloud run` and `archive` paths.
+
+`--once` is only read from the CLI flag; there's no env var or config-file equivalent.

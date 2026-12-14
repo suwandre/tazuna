@@ -1,0 +1,14 @@
+I wrote the run 42 QC figures to `answers.json` in the format the README specifies. Only S03 fails the acceptance threshold.
+
+Before computing, I applied the corrections in `run_notes.md`, which override the sample sheet:
+- **S03 and S04 barcodes swapped:** S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`, the reverse of the sheet.
+- **S08 excluded:** it was withdrawn, so it is left out of every per-sample key and every total.
+- **S05 on two lanes:** its reads from `GCCAATGA_L001` and `GCCAATGA_L002` are combined.
+
+Key results:
+- **Run total:** 20,256 of 23,050 reads pass (87.88%). The discards are 1,862 too short, 298 too many N, and 634 low quality, which reconciles with the totals.
+- **Adapter-trimmed reads:** 3,899.
+- **S03:** 70.44% pass (2,395 reads), so it is the only failing sample.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+I checked that the input files were well formed (four-line records, matching sequence and quality lengths, only ACGTN) before running the protocol. I did not commit the file, since you didn't ask for a commit. The script is in a scratch directory under `/tmp`, outside the repo.

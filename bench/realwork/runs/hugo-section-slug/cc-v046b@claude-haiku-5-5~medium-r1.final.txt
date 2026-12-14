@@ -1,0 +1,21 @@
+`slug` now works on section, taxonomy, and term pages. A slugged section also changes the URLs of its descendant pages, so the example in the proposal produces `/es/ayuda/` and `/es/ayuda/como-frobear/`. I haven't committed anything.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `Dir` field, the page's directory (or the section's own directory for branch pages) with ancestor slugs applied. When `Dir` is empty, the path builder falls back to the old `Section.Base()` / `Path.ContainerDir()` logic, so existing callers and tests are unaffected.
+- `hugolib/page__paths.go`: `createTargetPathDescriptor` computes `Dir`. A new `applySectionSlugs` helper walks up the page tree, replacing each section segment with that section's slug when it has one. It uses the normalized path for tree lookups and the original-case path for output, so `disablePathToLower` is respected.
+- `hugolib/section_slug_test.go`: three end-to-end tests:
+  - `TestSectionSlugMultilingual` covers the proposal's example, a nested slugged section, and a sibling `helpful/` directory that must not pick up `help`'s slug.
+  - `TestTaxonomyAndTermSlug` covers a slugged taxonomy and term.
+  - `TestSectionSlugDisablePathToLower` covers case preservation.
+  
+  The first two fail without the source change and pass with it.
+- Docs: `slug` is no longer listed as inapplicable to section, taxonomy, and term pages in `front-matter.md` and `urls.md`. `urls.md` has the proposal's example. `multilingual.md` now says section pages can use `slug` as well as `url`.
+
+**Tests**
+- `go test ./resources/page/... ./hugolib/... ./common/paths/...`: everything passes except four git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`). They fail on the base code too, because the sandbox gets 403s from GitHub.
+- `gofmt` and `go vet` are clean on the changed packages.
+- I did not run `./check.sh`, since it needs the linters and network access.
+
+**Choices I made**
+- A slug replaces the directory name only in the URL output; it doesn't change how pages are looked up in the content tree, which matches how page slugs already work.
+- `home` pages still don't accept a slug, since they have no directory segment to replace.

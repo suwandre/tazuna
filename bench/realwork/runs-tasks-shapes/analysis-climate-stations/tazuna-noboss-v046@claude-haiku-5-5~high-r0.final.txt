@@ -1,0 +1,16 @@
+I wrote `answers.json` at the repo root in the memo's format. Two independent implementations agree on every figure.
+
+Handling choices the memo's rules led to:
+
+- **ST03 units:** rows before 2025-04-15T09:00Z were Fahrenheit and are converted to Celsius. The series is continuous across that timestamp after conversion, and the uncorrected values would put the station's coldest winter well above freezing.
+- **Duplicates:** the first row in file order for each UTC timestamp is kept and the rest are dropped. That gives 235 dropped rows across ST02 (35), ST04 (140) and ST05 (60). ST02 has no changelog entry for re-sends, but the memo's rule applies to every file.
+- **Missing hours:** hours with no row in the file count as missing, as do `-9999` temperatures.
+- **Thresholds:** the 30.0 °C heatwave threshold is inclusive, and the frost test is strictly below 0.0. Several days sit exactly on these values in the source data.
+- **Rounding:** values are kept exact until the final step, then rounded half-up.
+
+Two figures to know about before they go in the report:
+
+- `longest_heatwave` is ST04's 15-day run from 2025-08-14. It's the largest single figure in the answers, so it's worth a second look by whoever owns the ST04 re-send handling.
+- `coldest_night` (ST03, -21.83 °C on 2025-01-20) depends on the Fahrenheit conversion above. If the desk's logger history says otherwise, that answer and ST03's frost-day count would change.
+
+The file is untracked and I did not commit it. The scratch scripts are in a temp directory outside the repo.

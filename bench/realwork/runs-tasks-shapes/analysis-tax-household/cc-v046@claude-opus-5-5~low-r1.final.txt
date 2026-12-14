@@ -1,0 +1,30 @@
+Your 2025 return is in `answers.json`. By my calculation you get a refund of **2,526.80 T**. I did the arithmetic with a script and haven't checked it any other way, so it's worth a look before you file.
+
+| Figure | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: short-term / long-term | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Capital loss carried to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work expenses | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 22,751.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−2,526.80** (refund) |
+
+How I applied the rules to your paperwork:
+- **Documents for other years:** Joel's 2024 Kettle Lane statement and the 2024 Harbour certificate are left out. Ada's original Westbrook statement is replaced by the corrected one.
+- **Interest:** I included every 2025 interest entry from the Lumen account, minus the two interest corrections, plus the three bank certificates (including Pia's account). Lumen's December 2024 interest is excluded. The Lumen export doesn't say whose account it is, so I counted it as the household's.
+- **Rent:** The January 2026 rent paid early on 29 Dec 2025 counts as 2025 rent, because the rules go by the date money is received.
+- **Rental costs:** Tenant deposits, mortgage principal and all improvements are left out, including the kitchen, solar panels and bathroom. Costs for the whole building are counted at 96/175, Unit A's share of the floor area. The insurance refund reduces the insurance cost.
+- **Childcare:** Only Pia and Ole count. Max turned 13 in 2025 and Lina turned 18, so their childcare costs don't qualify. Pia's 4,814.50 is capped at 4,000.
+- **Child credit:** It covers Max, Pia and Ole, the three children under 18. It is reduced because total income is above 150,000.
+- **Tax paid:** Only the four 2025 instalments (2,600) count from the Revenue Office statement. The 2024 balance payment, the late-payment interest and the 2023 refund relate to other years.
+- **Fernhill sales:** These are matched to purchases first in, first out, per account and share, with cancelled trades ignored. When a purchase and a sale fall on the same day, I matched the purchase first; the rules don't say which comes first.
+
+The calculation script is at `/tmp/taxcalc/calc.py` if you want to re-run or check it.

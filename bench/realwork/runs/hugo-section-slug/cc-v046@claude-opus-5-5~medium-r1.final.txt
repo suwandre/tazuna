@@ -1,0 +1,12 @@
+Setting `slug` on a section, taxonomy or term page now changes that page's own URL segment, and the URLs of everything under it pick up the change. Your example works as described: `help/_index.es.md` with `slug: ayuda` gives `/es/ayuda/`, and the frob page becomes `/es/ayuda/como-frobear/`. The English pages stay at `/help/` and `/help/how-to-frob/`.
+
+The new test passes, and so do `resources/page` and the rest of `hugolib` with four exceptions. Those four `hugolib` tests fail, along with three in `resources/resource_factories/create`. All seven need network access, which is blocked here, and they fail the same way on the base commit. `./check.sh` got through gofmt but couldn't install staticcheck offline, so that step didn't run.
+
+**How it works**
+- In `hugolib/page__paths.go`, a new `applySectionSlugs` goes up from the page's current section to the home page. For each section that has a slug, it replaces that section's part of the path with the slug.
+- In `resources/page/page_paths.go`, the descriptor's `Section *paths.Path` field is replaced by `Dir string`: the directory part of the URL with slugs already applied. `CreateTargetPaths` builds paths from it. For regular pages it's the containing folder, as before.
+- An explicit `url` and `permalinks` config still take priority. Slugs don't change the `:sections` token, but `:sectionslugs` already uses them.
+
+**Test:** `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go` covers your example, a nested section with a non-ASCII slug, and taxonomy/term slugs (`/es/etiquetas/fu/`).
+
+Nothing is committed yet.

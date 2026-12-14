@@ -1,0 +1,13 @@
+Setting `slug` on a section, taxonomy or term page now changes its URL and the URLs of everything below it, as if the directory had been renamed. With your example, the Spanish pages come out at `/es/ayuda/` and `/es/ayuda/como-frobear/`, and the English ones stay at `/help/` and `/help/how-to-frob/`.
+
+The new test passes, and so does the rest of `./hugolib` and `./resources/...` except seven tests that need network access. Those seven fail the same way without my change. `./check.sh` stopped early because it couldn't install `staticcheck` offline, so I ran `gofmt` and `go vet` instead, and both are clean. I haven't committed anything.
+
+**How it works:**
+- **`resources/page/page_paths.go`:** a new `Dir` field on `TargetPathDescriptor`. When it's set, it replaces the section path for sections, taxonomies and terms, and the parent directory for regular pages. When it's empty, paths are built as before.
+- **`hugolib/page__paths.go`:** `sectionDirWithSlugs` builds that path by going up the parent sections and swapping each one's directory name for its `slug` where one is set. Regular pages get their section's slugged path plus the rest of their own directory, so pages in plain subfolders without an `_index.md` (like `help/nodir/p2.md`) also pick up the parent's slug. `disablePathToLower` still works.
+
+**Things to know:**
+- If a `permalinks` pattern or a front matter `url` is set, it still wins over these slugs, and `:section`/`:sections` in permalink patterns still use the directory names.
+- If you set `slug` through `cascade`, every section below would get the same slug, which probably isn't what you want.
+
+**Test:** `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go` covers your example plus nested sections, pages in plain subfolders, and slugs on taxonomy and term pages.

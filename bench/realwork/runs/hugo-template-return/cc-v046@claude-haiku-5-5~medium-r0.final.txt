@@ -1,0 +1,23 @@
+`return` now works anywhere in a template, not just as the last command of a partial. I didn't touch the Go template fork. The sentinel error is handled in Hugo's own code, and the AST rewriting that made `return` position-sensitive is gone.
+
+**How it works**
+- `return` is a template func that returns a `*tplimpl.ReturnErr` sentinel, carrying an optional value. Text/template stops on any error, so it halts execution at the call site.
+- `TemplateStore.ExecuteWithContextAndKey` recognises the sentinel. `partial`/`partialCached` get the value back. The plain `ExecuteWithContext` used by all other callers swallows it, so page, shortcode and render-hook output up to that point is kept.
+- Removed: `contextWrapper`, the partial-return wrapper template, `collectReturnNode`, `ParseInfo.HasReturn`, and the `keep` plumbing in the transform.
+- Kept: a small `groupReturnArgs` transform. It turns `return a b` into `return (a b)`, which the documented `{{ return math.ModBool . 2 }}` form needs.
+
+**Behaviour changes to be aware of**
+- `return` in a regular template ends rendering at that point. Output before it is kept.
+- `return` with no value in a partial now returns the output rendered so far. The old docs said it returned an empty string, and the old code never actually returned in that case.
+- `return` inside a nested `{{ template }}` call ends the root execution, not just that template. I did not test this case.
+- I changed `TestReturnPanicIssue13600`'s expected error from `wrong number of args for string` to `can't iterate over`. The old message came from the AST quirk that the rewrite removed. The new error is a normal one, not a panic.
+
+**Tests**
+- Added to `tpl/partials/partials_integration_test.go`: return mid-partial (with and without a value), return from a regular template inside `range`, and value type preserved from a loop.
+- `go test` on `./tpl/...`, `./hugolib/...`, `./resources/...`, `./internal/js/...` and `./commands/...`: the failure set is identical to the untouched baseline. The failures are network-dependent (GitHub 403s for module and git-info tests, remote HEAD) plus `TestVimeoShortcode`, which also fails on baseline.
+- `./check.sh ./tpl/...`: the gofmt step passes. Staticcheck could not install because the sandbox has no network access, so I didn't run it. `go vet ./tpl/...` is clean.
+
+**Docs**
+- Updated `return.md`, `Include.md` and `IncludeCached.md`. They no longer claim `return` must be last or unique.
+
+Not done: I didn't commit anything.

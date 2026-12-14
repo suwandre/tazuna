@@ -1,0 +1,14 @@
+I wrote the run 42 QC figures to `answers.json` in the README's format. The file parses as valid JSON.
+
+Two of the README's answers depend on run notes that change the sample set:
+- **S08 is excluded everywhere.** Its library failed the fragment analyzer check, so its reads are left out of every per-sample key, total, condition and list. Its reads are still in `fastq/`, so the reads counted are 7 samples' worth.
+- **S03 and S04 barcodes are swapped.** The notes say `TTAGGCAT` holds S03's reads and `TGACCAGT` holds S04's, the reverse of `samplesheet.csv`. I used the corrected mapping.
+
+Also, S05's reads come from both lanes (`L001` and `L002`), and I counted all of them, as the protocol asks.
+
+Results:
+- **Failing samples:** S03 only, at 70.44% passing. Every other sample passes both thresholds: S07 is closest at 86.8%, above the 85% cutoff.
+- **Run-level:** 87.88% of reads pass. 3,899 reads were adapter-trimmed. Discards were 1,862 too short, 298 too many N, and 634 low quality.
+- **Top 6-mers:** `GTCCAT` for control, `CTTGAC` for treated.
+
+I computed everything with a script kept outside the data directory. It parses every record, and it asserts the 4-line structure and matching sequence and quality lengths. The script hit no parse errors. I did not write a test suite, since none exists in this repo and the task was to produce the figures.

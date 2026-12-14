@@ -1,0 +1,20 @@
+The booking service is built in `booking/` with an entrypoint in `cmd/rooms/`. It uses only the standard library, and `go vet` and `go test -race ./...` pass. I left the changes uncommitted.
+
+**What's there**
+- `booking.NewHandler(dataDir)` serves every endpoint in the spec. Routing is hand-written so every error, including unknown paths and wrong methods, has a JSON body and `Content-Type: application/json`. A 405 also sets `Allow`.
+- Storage is one `state.json` in `dataDir`, created if missing. Each change is written to a temp file, synced and renamed over the old one. If the save fails, the response is 500 and the in-memory state is left unchanged.
+- All requests share one mutex, and the overlap check and insert happen in the same critical section. A test fires 50 requests at one slot and 200 at random overlapping slots, and checks that exactly one wins and no accepted bookings overlap.
+- Validation order follows the spec: room 404 first, then body 400, then capacity 422, then overlap 409. Ids come from counters that are saved with the data, so they are not reused after a delete. On load, a counter that doesn't lie beyond the existing ids is rejected.
+- `cmd/rooms` serves on `:8080` with `./data`. I also ran it over HTTP to check the offset handling, the 409 on overlap, merged free time, the 204 delete and the 405 `Allow` header.
+
+**Tests**
+The tests in `booking/` cover every rule in the spec: the validation table, the 404/422/409 ordering, half-open intervals, UTC day filtering across midnight, availability merging and clipping, restart persistence, failed-save rollback (skipped when run as root), and the concurrency checks above.
+
+**Decisions where the spec is silent**
+- Booking titles are stored trimmed, as room names are.
+- Non-numeric or zero ids in the path return 404 ("not found") rather than 400.
+- Deleting an unknown booking returns 404.
+- `HEAD` works on every `GET` route.
+- Request bodies are capped at 1 MiB. Unknown JSON fields are ignored.
+- The whole state is rewritten on each change. That is fine at this scale but would need a different store for large data.
+- Only one live handler per data folder is supported. Two handlers on the same folder in one process would each hold their own state and could overwrite each other.

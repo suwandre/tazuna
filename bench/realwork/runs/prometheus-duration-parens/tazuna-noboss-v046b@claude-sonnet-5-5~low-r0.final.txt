@@ -1,0 +1,13 @@
+Parentheses around a plain duration literal now survive `Expr.String()` for all five cases in the issue. Tests pass in `promql/parser` and `promql`. I didn't run `make lint`.
+
+**Fix.** When parentheses wrap a single number or duration literal, the parser now wraps it in a `*DurationExpr`. That node has `Op: ADD` and `Wrapped: true`, and it is the same unary-plus form the evaluator already handles. `-(5)` becomes a `SUB` node around the wrapped literal. The change is in `parse.go`, with the new helper `wrapNumberLiteral`. I edited `generated_parser.y` and `generated_parser.y.go` by hand to match each other, because I didn't regenerate the parser.
+
+**What the printer now gives:**
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo offset (5m)` and `foo[(5s)]` keep their parentheses.
+- `foo offset +(5)` → `foo offset (5)`. The `+` is dropped, the same as `+(5m + 1m)` already behaves.
+
+**Tests.** I added these cases to the existing table in `printer_test.go`, including `foo offset (5m + 1m)` as a regression check. The two AST expectations in `parse_test.go` for `foo offset +(5)` and `foo offset -(5)` changed. They now expect the wrapped `OriginalOffsetExpr` instead of a plain `OriginalOffset`.
+
+**Behaviour change.** A parenthesised literal offset or range is now stored as an expression rather than a plain duration. For `foo offset (5)`, `OriginalOffsetExpr` is set and `OriginalOffset` stays 0. Anything that reads `OriginalOffset` or `Range` directly will no longer see the value for those parenthesised forms. I didn't change any such code.

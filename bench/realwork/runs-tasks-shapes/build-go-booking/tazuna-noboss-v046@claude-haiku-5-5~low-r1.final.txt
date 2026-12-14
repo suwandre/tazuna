@@ -1,0 +1,15 @@
+The booking service is built in `./booking` with a `cmd/rooms/main.go` entry point. `go vet` is clean, and `go test -race ./...` passes, including a concurrency test where 50 simultaneous requests for the same slot produce exactly one booking.
+
+**What's there**
+- `booking/booking.go`: the handler, `NewHandler(dataDir string) (http.Handler, error)`. Routing is hand-written so that unknown paths and wrong methods also return JSON `{"error": ...}` (405 includes an `Allow` header).
+- `booking/store.go`: in-memory state guarded by one mutex. Every successful change rewrites `dataDir/state.json` through a temp file, fsync and rename. If the write fails, the in-memory change is rolled back and the request returns 500. Rooms, bookings and both id counters are restored on startup.
+- `booking/booking_test.go`: tests for each rule in the spec (validation order, half-open overlaps, quarter-hour and 8-hour limits, date filtering including over-midnight bookings, availability gaps, id non-reuse, persistence across handlers, concurrent booking).
+
+**Choices the spec left open**
+- Booking titles are trimmed and stored trimmed.
+- A malformed id in the path (e.g. `/rooms/abc`) returns 404 whatever the method.
+- Lists and availability check that the room exists before checking the `date` parameter.
+- Times are not checked against the current date, so past bookings are accepted.
+- The 204 response for delete carries no `Content-Type`, since it has no body.
+
+Nothing is committed; the work is in the working tree.

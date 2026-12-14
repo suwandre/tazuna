@@ -1,0 +1,17 @@
+`k6 run`, `k6 archive` and `k6 cloud run` (remote and `--local-execution`) now accept `--once`. It runs 1 VU for 1 iteration.
+
+The new tests pass, but the wider `internal/cmd/...` run has 4 failures. `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags` also fail with my changes stashed, so they aren't caused by this change. At least `TestStdLogOutputIsSet` fails because the sandbox blocks `example.com`. I didn't look into the others.
+
+**Behaviour**
+- **No scenarios:** `default()` runs once, and any `vus`/`iterations`/`duration`/`stages` from the script, config file or env are dropped.
+- **One scenario:** it becomes a `shared-iterations` scenario with 1/1. Its name, `exec`, `env`, `tags` and `options` (browser) are kept; `startTime`, `gracefulStop` and the other fields are discarded.
+- **More than one scenario:** it fails with `--once can run a single scenario only`.
+- **With a shortcut flag:** `--vus`, `--iterations`, `--duration` or `--stage` give `--once cannot be combined with --iterations` (several are listed together). Both errors use the invalid-config exit code.
+- **Timing:** the change is applied after config consolidation, so no config layer can override it. The archive and the cloud upload carry the rewritten scenario.
+
+The transform is `ApplyOnce` in `lib/executor/once.go`, and the flag handling is in `internal/cmd/once.go`.
+
+- **Env var conflict:** the conflict check only looks at CLI flags. A `K6_ITERATIONS` env var combined with a scenario-based script drops the script's scenario before `--once` sees it, so you get a default scenario instead. Say if you want that to be an error or a warning.
+- **`cloud upload`:** it doesn't get the flag, since it never runs anything.
+
+I added unit tests for the transform and the flag handling. I also added integration tests covering `run`, `archive` and `cloud run`, including the uploaded archive contents.

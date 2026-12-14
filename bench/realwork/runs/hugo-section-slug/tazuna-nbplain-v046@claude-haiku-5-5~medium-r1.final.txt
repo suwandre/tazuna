@@ -1,0 +1,13 @@
+The full `go test ./...` run has finished. Every failure is environmental: the network is blocked or the environment is misconfigured. Each failing test also fails on a clean tree with my changes stashed, so none come from this change.
+
+**Failures (all pre-existing, environmental)**
+- Git and module fetches from github.com fail with connection errors or 403s: `TestCommands`, `TestModuleImportWithVersion`, `TestModulePrivateRepo`, `TestGitInfoFromGitModule*` (in `hugolib`, `modules`, and the root package).
+- Remote HTTP fetches fail: `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`, and `TestSecureBaseTransportProxyFromEnvironment` (in `resources/resource_factories/create`).
+- `TestVimeoShortcode` (in `tpl/tplimpl`) fails on a clean tree too.
+
+**Passing:** every other package, including `resources/page`, `common/paths`, and the new `TestSectionSlugMultilingual` and `TestSectionSlugTaxonomyAndTerm` in `hugolib`.
+
+The working tree has the changes I made earlier and nothing is committed:
+- `hugolib/page__paths.go` and `resources/page/page_paths.go`: the section slug logic.
+- `hugolib/page_permalink_test.go`: the two new tests.
+- Two docs pages under `docs/content/en/content-management/`.

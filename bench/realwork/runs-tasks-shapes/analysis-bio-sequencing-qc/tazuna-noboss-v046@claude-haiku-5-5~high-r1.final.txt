@@ -1,0 +1,17 @@
+I've written the run 42 QC answers to `answers.json` in the README's format. Only S01–S07 are included.
+
+Two corrections in `run_notes.md` changed the analysis:
+- **S03 and S04 barcodes are swapped.** S03 is `TTAGGCAT` and S04 is `TGACCAGT`, as the 2026-12-02 note says, so the `TTAGGCAT` files count as S03.
+- **S08 is withdrawn.** Its `GATCAGTC` reads are left out of every figure and total.
+
+**Headline results**
+- 23,050 reads across S01–S07; 20,256 pass, so `run_pct_passing` is 87.88.
+- Adapter trimming shortened 3,899 reads. Discards: 1,862 too short, 298 too many N, 634 low quality.
+- **S03 fails** the acceptance threshold at 70.44% passing; every other sample passes. S07 is close at 86.8%.
+- Top 6-mers: `GTCCAT` for control, `CTTGAC` for treated.
+
+**Checks**
+- Read counts match the file line counts, with S05 summed over both lanes.
+- The adapter and filter logic was rerun with a separate regex implementation; its counts match exactly.
+
+The calculation script is in a scratch directory outside the repo, and nothing was committed.

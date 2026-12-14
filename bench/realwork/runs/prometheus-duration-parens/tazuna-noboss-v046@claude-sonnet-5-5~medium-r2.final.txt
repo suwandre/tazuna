@@ -1,0 +1,17 @@
+Parentheses around a plain number in an offset or range bracket now survive `Expr.String()`. The `promql/parser` and `promql` tests pass. I didn't run `make lint`.
+
+The fix is in the parser, not the printer. A parenthesised bare number is now stored as a wrapped unary-plus `DurationExpr` around the `NumberLiteral`. This reuses the existing `Wrapped` field, so no new AST field was needed, and the engine already evaluates unary plus.
+
+The change is in three places:
+- **`generated_parser.y`:** the `paren_duration_expr` rule wraps a bare `NumberLiteral` in a unary-plus `DurationExpr`.
+- **`generated_parser.y.go`:** I applied the same edit to the generated file by hand, because `goyacc` isn't installed here. Please regenerate it (`make parser`) to confirm it matches.
+- **`parse.go`:** `applyUnaryOpToDurationExpr` handles `-(5)` and `+(5)` the same way.
+
+AST changes:
+- `foo offset (5)`, `foo offset -(5)`, `foo offset +(5)` and `foo[(5s)]` now parse with an offset or range expression instead of a static value. `OriginalOffset` is zero for these, so anything reading it directly needs to look at `OriginalOffsetExpr`.
+- Plain `foo offset 5` and `-5` are unchanged.
+- I updated the two existing parse tests for `foo offset +(5)` and `foo offset -(5)` to expect the new AST.
+
+I added round-trip cases to `TestExprString` for `foo offset (5)`, `-(5)`, `(5m)`, `foo[(5s)]`, and the multi-term forms. `foo offset +(5)` is expected to print as `foo offset (5)`, since the leading `+` is dropped, the same as `+(5*2)` today.
+
+I didn't commit anything.

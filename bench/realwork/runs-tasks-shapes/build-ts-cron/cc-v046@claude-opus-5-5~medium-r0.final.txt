@@ -1,0 +1,14 @@
+I've written the library in `src/cron.ts` and a test suite in `test/cron.test.ts`. All 7 tests pass with `node --test test/`, and the README example works. I haven't committed anything.
+
+**How it works**
+- **Parsing:** `parse` returns exactly the five arrays in the spec, sorted and without duplicates. Each error message names the field and the problem. Every invalid case listed in the spec throws a `CronError`, including expressions that can never fire, like `0 0 30 2 *`. `0 0 29 2 *` is accepted.
+- **Day of month vs. day of week:** a field counts as unrestricted if its text starts with `*`. Days match on either field only when both are restricted; otherwise they must match both.
+- **`nextRuns`:** it skips straight through years, months, days, hours and minutes instead of stepping minute by minute. 200 runs of `0 0 29 2 *` take about 2 ms, and they correctly skip 2100 and include 2400. Dates are computed with my own calendar arithmetic rather than `Date.UTC`, because `Date.UTC` treats years 0–99 as 1900–1999. `from` is never modified.
+- **Tests:** they cover the examples in the spec, leap years, months with a 31st, dates before 1970 and before year 100, the bad-argument errors, and a check that `nextRuns` agrees with a minute-by-minute scan using `matches`.
+
+**Decisions the spec left open**
+- **Day 7 with a step:** `7/2` in the day-of-week field is rejected, because it means `7-6/2` and the range's start is after its end. The same rule makes `MON-SUN` invalid, since SUN is 0; `MON-7` is the way to write it.
+- **Invalid date in `matches`:** it throws a `RangeError`, the same as `nextRuns` does for a bad `from`.
+- **Which error comes first:** the expression is checked before the other arguments, so a call with a bad expression and a bad `count` throws `CronError`.
+- **Runs past the last valid `Date`:** if a run would fall after the latest date JavaScript can hold (year 275760), `nextRuns` throws a `RangeError` rather than returning invalid dates.
+- **Non-string input:** passing something other than a string to `parse` throws a `CronError`.

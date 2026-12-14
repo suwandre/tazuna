@@ -1,0 +1,28 @@
+Implemented the fix for duration-expression parentheses.
+
+### Changes
+- Parenthesized number literals in duration positions are now wrapped in a `DurationExpr` with `Wrapped: true`, preserving parentheses for offsets, ranges, steps, and subqueries.
+- Unary minus now stays outside the parentheses, e.g. `foo offset -(5)` round-trips as `foo offset -(5)`.
+- Preserved parse-time validation through the wrapper for:
+  - non-positive durations
+  - division by zero
+  - modulo by zero
+- Regenerated `generated_parser.y.go` from the grammar.
+- Added/updated parser, printer, and PromQL evaluation tests.
+
+### Verified behavior
+| Input | `Expr.String()` |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+### Tests run
+```bash
+go test ./promql/...
+go test ./web/api/v1 ./rules/...
+```
+
+All passed.

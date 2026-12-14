@@ -1,0 +1,19 @@
+I've written the 2025 station summary to `answers.json`, in the format the memo asks for.
+
+**Headline figures:**
+- **Longest heatwave:** ST04, starting 2025-08-14 and lasting 15 days.
+- **Coldest night:** ST03 on 2025-01-20, with a low of −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicate rows dropped:** 235 across all six files.
+- **Complete days per station:** between 355 and 360.
+- **Missing hours per station:** between 154 and 215, out of 8,760.
+
+**How the data was read:**
+- **ST03:** the maintenance log says the old logger reported Fahrenheit, so I converted every reading stamped before 2025-04-15T09:00Z to Celsius. ST03's figures, including the coldest night, depend on this.
+- **Duplicates:** when a timestamp appears more than once, only the first row in the file counts. This deals with ST04's re-sent hours, and with ST05's late uploads being at the end of the file.
+- **Missing values and time zones:** `-9999` is treated as missing, and the `.jsonl` rainfall is divided by 10 to get millimetres. Each station's rows are assigned to local days using its offset, and only local 2025 is counted.
+- **The other rules** (18 valid hours for a complete day, rounding only the final figures) follow the memo.
+
+**Checks:** the script ran without errors. I sanity-checked the results by eye: ST05, the highest station, has the lowest mean (−0.02 °C), and ST06 is the only one whose warmest month is January, as expected for a station east of UTC+10 likely in the southern hemisphere. I didn't recompute anything independently or check for ties in the "at any station" answers.
+
+The script is outside the repo at `/tmp/wx/a.py` and is run with `python3 -I /tmp/wx/a.py data`.

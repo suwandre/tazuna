@@ -1,0 +1,25 @@
+I've put the answers in `answers.json`, in the format the memo asked for. The input checks came back clean.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Entries left out as reversals | 840 |
+
+**How I calculated it:** A script reads all three exports, each in its own date and number format. Every entry is converted to USD at its month's average rate. Reversal pairs are dropped whatever their dates, and the remaining entries are filtered to calendar 2025. Entries whose counterparty is US01, DE01 or JP01 go to the intercompany figure only. Amounts are kept exact and rounded only at the end.
+
+**Checks on the data:**
+- **German export duplicates:** an entry id is counted once. Every repeated line was an exact copy, so dropping the repeats didn't lose any differing data.
+- **Accounts:** every account used in the ledgers is in the chart of accounts.
+- **Exchange rates:** every month and currency has a rate.
+- **Reversals:** every reversal points to an entry that exists, and no entry id appears in more than one file.
+
+The script is at `/tmp/s/a.py`, outside the project folder. If you want it kept for the audit trail, it should be moved into the repo.

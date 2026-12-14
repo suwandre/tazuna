@@ -1,0 +1,10 @@
+I built `sitegen`, a standard-library-only Python package implementing SPEC.md. `python3 -m sitegen build example OUT` exits 0 and produces the expected pages, tag pages, and feed.
+
+Package layout (`sitegen/`):
+- `site.py` — reads `site.json` (type-checked, trailing slashes stripped from `base_url`) and parses posts: front matter (`---`/trailing-space rules, `key: value` at first colon, unknown/duplicate keys, required `title`/`date`, real calendar dates, tag normalization, `draft`, slug default and validation). Collects one error per invalid post plus slug clashes naming the earlier file.
+- `markdown.py` — the block grammar (fences with language/EOF fallback, headings, tight lists, paragraphs) and the exact inline order: code spans tokenized first, links split the text, HTML-escaping, then emphasis; plus the plain-text rendering used for feed summaries.
+- `templates.py` — `{{ key }}` / `{{key}}` placeholders replaced in one pass (inserted values never re-scanned), per-template key tables, HTML vs. text keys, and unknown-placeholder errors.
+- `build.py` — deterministic ordering (date desc, then slug A–Z), post/tag listings, links, the 10-entry Atom feed with the 1970 fallback, byte-exact `static/` copy, and an atomic swap so a failed build never touches `OUT`.
+- `__main__.py` — validates posts, templates and `site.json` together, prints sorted `error: PATH: MESSAGE` lines to stderr and exits 1 without writing anything.
+
+Verification: I ran a 59-case check suite covering every error class (messages and exit status, `OUT` absent), page/feed/static output, drafts, tag pages, ordering, feed cap, `\r\n` posts, escaping, and placeholder isolation — all passed, then removed the test file and left the example site's output verified.

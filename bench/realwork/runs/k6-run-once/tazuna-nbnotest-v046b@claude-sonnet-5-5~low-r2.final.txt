@@ -1,0 +1,10 @@
+I added `--once` to `k6 run`, `k6 cloud run`, `k6 archive` and the cloud upload command. I didn't test it end to end with a real script or the cloud/archive commands. The new `TestApplyOnce` tests pass. `go test ./internal/cmd` still shows one failure, `TestStdLogOutputIsSet`. It also fails with my changes stashed, so my changes don't cause it.
+
+The flag is defined in `internal/cmd/options.go` and applied in `internal/cmd/test_load.go`. It runs right after config consolidation and before the scenarios are derived from shortcut flags, so the #883 and #2529 problems shouldn't come up. The transform itself is in the new `internal/cmd/once.go`:
+
+- **No scenarios:** it sets 1 VU and 1 iteration and clears `duration` and `stages`, so `default()` runs once.
+- **Single scenario:** it swaps the executor for `shared-iterations` with 1 VU and 1 iteration. It keeps `exec`, `env`, `tags` and the scenario `options`. It drops `startTime` and `gracefulStop` (my choice, since the spec says other fields are discarded), and the executor's own `vus`, `iterations`, `duration` and `stages`.
+- **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+- **Combined with shortcut flags:** `--vus`, `--iterations`, `--duration` or `--stage` give `--once cannot be combined with --<flag>`. I applied the same check to `--vus`, `--duration` and `--stage`, not only `--iterations`.
+
+The new tests in `internal/cmd/once_test.go` cover the four cases above.

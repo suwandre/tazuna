@@ -1,0 +1,26 @@
+I built the booking service from SPEC.md. `go test -race ./...` passes, but the one test I wrote only covers the main paths.
+
+The test covers these:
+- Creating rooms, including the duplicate-name 409.
+- Booking with a non-UTC offset, which comes back in UTC.
+- The overlap 409.
+- Availability, delete, and the 405/404 routing.
+- Restarting the handler on the same folder and getting the same data.
+
+Several rules are not tested: the 400 and 422 validation order, the `?date=` filtering, and a booking that crosses midnight. Concurrent booking and persistence failures aren't tested either.
+
+**What I built**
+- `booking/booking.go` has `NewHandler(dataDir)` and the whole API, with hand-written routing.
+- `cmd/rooms/main.go` serves it on `:8080` with `./data` as the data folder.
+- `booking/booking_test.go` is the test described above.
+
+**Concurrency:** one mutex covers every request. The overlap check and the insert happen under it, so two concurrent requests can't book overlapping times.
+
+**Persistence:** all state goes in `state.json` under `dataDir`: rooms, bookings and both id counters. It is saved by writing a temp file and renaming it over the old one. If a save fails, the in-memory change is rolled back and the request gets a 500.
+
+**Choices the spec didn't settle**
+- Ids that aren't positive integers return 404. That includes `/rooms/abc` and `DELETE /bookings/abc`.
+- A missing `name` or `capacity` on `POST /rooms` returns 400.
+- A trailing slash or an unknown path returns 404.
+- Unknown fields in a request body are ignored.
+- On the list and availability endpoints, a missing room is checked first (404), then `?date=` (400).

@@ -1,0 +1,7 @@
+Section pages can now set `slug`, and it changes the URL of the section and everything under it. Your `help/` example gives `es/ayuda/` and `es/ayuda/como-frobear/`, while the English URLs stay `help/` and `help/how-to-frob/`.
+
+I added `TestSectionSlug` in `hugolib/page_test.go`. It builds your help/how-to-frob example plus a regular page under the Spanish section, and it passes. The wider `./hugolib/` and `./resources/...` runs show failures in `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithGoModInSubdir`, `TestModulePrivateRepo`, `TestSecureBaseTransportProxyFromEnvironment`, `TestGetRemoteHead` and `TestGetRemoteResponseHeaders`. The one I looked at (`TestGetRemoteResponseHeaders`) failed on a blocked outbound network call, and the rest look like git/network tests; I didn't run them on the base commit. I didn't run `./check.sh`.
+
+- **How it works:** `createTargetPathDescriptor` in `hugolib/page__paths.go` builds the container path from the ancestor sections, using each one's slug where set. That path is passed through a new `SectionPath` field on the target path descriptor in `resources/page/page_paths.go`. Slugs are run through `URLize`.
+- **When it applies:** only when the page has no front matter `url` and no permalink pattern matches. Permalink patterns already have their own `:sectionslug` and `:sectionslugs` tokens.
+- **Taxonomy and term pages:** these go through the same code, so a `slug` on a taxonomy or term should apply too. I didn't test that.

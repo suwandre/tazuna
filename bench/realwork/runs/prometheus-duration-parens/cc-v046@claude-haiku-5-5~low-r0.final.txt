@@ -1,0 +1,17 @@
+Parenthesised plain numbers in duration positions now keep their parentheses on `Expr.String()`, and `go test ./promql/...` passes.
+
+**Cause:** `paren_duration_expr` and the unary-paren rule returned a bare `*NumberLiteral` for `(5)`, so nothing recorded the parentheses. `*DurationExpr` already has `Wrapped` for this.
+
+**Fix:**
+- **`promql/parser/parse.go`:** new helper `parenthesizeNumberLiteral` wraps the literal in a unary `*DurationExpr` (`Op: ADD`, `Wrapped: true`). `applyUnaryOpToDurationExpr` uses it when the operand was parenthesised. The engine already evaluates unary `ADD`/`SUB` on duration expressions, so no evaluation change was needed.
+- **`promql/parser/generated_parser.y`** and the regenerated **`generated_parser.y.go`**: the paren rule calls the helper. I regenerated with the goyacc already in `$GOPATH/bin`. The diff is only the changed action.
+
+**Behaviour change to review:** `foo offset (5)`, `foo offset +(5)`, `foo offset -(5)` and `foo[(5s)]` now carry a `*DurationExpr` instead of a plain `OriginalOffset` / `Range`. Evaluation is the same, but the parse tree differs. Two existing `parse_test.go` expectations for `+(5)` and `-(5)` encoded the old shape, so I updated them. Other callers that inspect `OriginalOffset` for these inputs would see 0 now.
+
+**Output:** `+(5)` prints as `(5)`, dropping the `+`. That matches the existing `+(5*2)` → `(5 * 2)` behaviour. `-(5)` keeps its sign and prints `-(5)`.
+
+**Tests:**
+- `printer_test.go`: added round-trip cases for the issue's tables.
+- `parse_test.go`: updated the two AST expectations above.
+
+Nothing is committed. The repo's AGENTS.md asks for a `release-notes` block, a `[BUGFIX]` entry, and a `git commit -s` sign-off; I haven't written those because you didn't ask for a commit.

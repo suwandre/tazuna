@@ -1,0 +1,13 @@
+Multiple `import` blocks that target different instances of the same `for_each` resource are now all honored. I haven't run the full `internal/terraform` suite, and I didn't reproduce your exact `terraform plan` run. I checked with a new plan test and the existing tests.
+
+**Cause:** `refactoring.FindImportStatements` in `internal/refactoring/import_statement.go` keyed import blocks by config resource, so `terraform_data.t["a"]` and `["b"]` shared one key. It skipped any later block for a key it had already seen, with no error or warning. That is why the first block won and the rest were dropped. Single-instance resources only ever have one block, so they were unaffected.
+
+**Fix:**
+- **`import_statement.go`:** it now keeps a list of statements per config resource. It still lets an import block in a parent module override blocks in a child module. It no longer drops other blocks from the same module.
+- **`context_plan.go`:** `findImportTargets` now loops over those lists.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEach` in `context_plan_import_test.go`. It plans a `for_each` resource with two import blocks and checks that both instances are being imported.
+
+**Checks:** the new test passes, along with the other import and plan-import tests in `internal/terraform` and the `internal/refactoring` tests. In the command I ran, the `cd` into `internal/terraform` for the refactoring step failed because the shell was already in that directory. `go test ../refactoring` still ran and passed.
+
+I haven't tried `count`. It goes through the same code path, so I expect it was affected too and is fixed, but I haven't tested it.

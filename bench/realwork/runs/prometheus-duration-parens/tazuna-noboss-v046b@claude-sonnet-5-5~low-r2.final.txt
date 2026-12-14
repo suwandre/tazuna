@@ -1,0 +1,14 @@
+Parentheses around a plain duration literal now survive `Expr.String()`: `foo offset (5)` stays `foo offset (5)`, and `foo[(5s)]` stays `foo[(5s)]`. `go test ./promql/parser` passes. Earlier, `./promql/...` failed only in the parser package, from the two stale expectations I updated afterwards. I haven't re-run `./promql/...` since the final edits.
+
+**The fix:** a parenthesised number literal in a duration position is now wrapped in a `*DurationExpr` with `Wrapped: true`. I did this in `parse.go` (a new `wrapNumberLiteral` helper plus the unary-operator path) and in the `paren_duration_expr` rule of `generated_parser.y`. I regenerated `generated_parser.y.go` with goyacc. The evaluator already handles a unary-plus `DurationExpr`, so values don't change.
+
+**Output differences from your table:**
+- **`foo offset +(5)`:** it prints as `foo offset (5)`, so the unary `+` is dropped. This is the same as how `foo offset +(5*2)` already prints `foo offset (5 * 2)`.
+- **`foo offset -(5)`:** it prints as `foo offset -(5)`.
+- **`foo offset (5m)`:** it prints as `foo offset (5m)`.
+
+**Behaviour change:** a wrapped number is no longer checked at parse time, because the check only looks at bare number literals. For example, `foo[(0)]` now gets "duration must be greater than 0" from the evaluator instead of the parser. No existing test covers this and I added none. Checking now would mean also unwrapping the new node, which I left alone.
+
+**Tests:**
+- In `parse_test.go`, the two existing expectations for `foo offset +(5)` and `foo offset -(5)` now expect the wrapped `OriginalOffsetExpr` instead of a plain offset.
+- In `printer_test.go`, I added round-trip cases for the five inputs from the issue.

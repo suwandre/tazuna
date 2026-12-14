@@ -1,0 +1,21 @@
+`--once` is implemented for `k6 run`, `k6 archive`, and `k6 cloud run` (remote and `--local-execution`). The changes are uncommitted in the working tree.
+
+**What it does**
+- **No scenarios:** the script runs `default()` with 1 VU and 1 iteration. Top-level `vus`, `iterations`, `duration`, and `stages` are discarded, including ones from env or config files.
+- **One scenario:** it becomes `shared-iterations` with 1 VU and 1 iteration. The name, `exec`, `env`, `tags`, and browser options are kept. Other executor fields (`startTime`, `gracefulStop`, `maxDuration`) are dropped.
+- **Several scenarios:** error, `--once can run a single scenario only, but N scenarios are configured`.
+- **`--vus`, `--iterations`, `--duration`, `--stage` passed on the CLI with `--once`:** error, `--once cannot be combined with --X`, exit code `InvalidConfig`. I included `--vus`, `--duration`, and `--stage` alongside `--iterations` from the proposal, since `--once` would otherwise silently discard them. Values from env or config files are discarded silently, as the proposal describes.
+
+**Where it lives**
+- `lib/executor/execution_config_once.go`: `ApplyOnce`, the transform.
+- `internal/cmd/options.go`: the flag. It is in the shared `optionFlagSet()`, so it also appears on `cloud upload`. I did not test that command; it doesn't go through the consolidation path, so the flag is probably a silent no-op there. Say if you want it removed from `cloud upload`.
+- `internal/cmd/config.go` and `test_load.go`: `applyOnceFlag` runs after config consolidation, so it sees the final scenarios. `archive` and the cloud paths get the transformed config through the same call.
+
+**Tests** (all passing with `-race`)
+- `lib/executor`: the full package, including new `TestApplyOnce` cases.
+- `internal/cmd`: `TestApplyOnceFlag`, covering the no-flag case used by `inspect`, `--once=false`, each conflict, and the multi-scenario error.
+- `internal/cmd/tests`: CLI runs for the no-scenario default, a single scenario keeping `exec`/`env`/`tags`, the error cases, and `--once=false`. Also `k6 archive --once` (archive contents checked), `k6 cloud run --once` (the uploaded archive checked via the mock server), and the cloud error paths.
+
+**Not covered**
+- The success path of `k6 cloud run --local-execution --once` is untested; only its multi-scenario error is.
+- I did not add release notes or docs.

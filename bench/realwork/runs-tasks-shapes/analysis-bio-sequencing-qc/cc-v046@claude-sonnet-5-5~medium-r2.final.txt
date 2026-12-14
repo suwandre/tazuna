@@ -1,0 +1,13 @@
+I've written the QC results to `answers.json` in the README's format, and S03 is the only sample that fails acceptance.
+
+- **S03:** 70.44% of its reads pass, below the 85% threshold. It has 2,395 passing reads, so it clears the 2,000-read minimum.
+- **Run-wide:** 87.88% of reads pass. 3,899 reads had adapter trimmed. The filters discarded 1,862 reads as `too_short`, 298 as `too_many_n` and 634 as `low_quality`.
+- **Top 6-mers:** `GTCCAT` for control and `CTTGAC` for treated.
+
+I applied the run notes' corrections:
+- S03 and S04's barcodes are swapped from the sample sheet, so S03 uses `TTAGGCAT` and S04 uses `TGACCAGT`.
+- S05 combines its lane 1 and lane 2 files.
+- S08 is withdrawn, so it is left out of every answer and every total.
+- S07 stays in, with its adapter dimers handled by the protocol.
+
+I ran the protocol with a script at `/tmp/qcwork/qc.py`, which is outside the repo. I didn't spot-check any reads by hand.

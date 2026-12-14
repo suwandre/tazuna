@@ -1,0 +1,29 @@
+I fixed this: every case in the issue's "lose parentheses" table now prints with its parentheses, and the parser and promql tests pass. I haven't committed anything.
+
+**Before and after**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` prints as `(5)` because a unary `+` in a duration is already dropped, as with `foo offset +(5*2)` → `foo offset (5 * 2)`. Subquery steps (`foo[5m:(1m)]`) and partly bracketed expressions (`foo[(5s) + 1s]`) also keep their parentheses now.
+
+**How it works** (`promql/parser/parse.go`, `generated_parser.y`)
+- A number in parentheses in a duration position is now stored as a "plus" `*DurationExpr` with `Wrapped: true` around the number. `*DurationExpr` can remember parentheses and a plain number can't.
+- The parse-time checks still apply through these wrappers, so `foo[(0)]`, `foo[-(5)]`, `/ (0)` and `% -(0)` are still rejected when parsing instead of slipping through to evaluation.
+
+**Behaviour change:** the bracketed forms now set `OriginalOffsetExpr`, `RangeExpr` or `StepExpr` instead of the fixed `OriginalOffset`, `Range` or `Step` fields. They are now handled exactly like `(5m + 1m)`: the query engine works out the value before running the query. Code that uses the parser directly without the engine will see a zero `OriginalOffset` for `foo offset (5m)`. Brackets in duration positions already require the `ExperimentalDurationExpr` flag, so I think that's acceptable, but it should go in the PR description.
+
+**Tests**
+- `parse_test.go`: updated the expected trees for `foo offset ±(5)`, and added `foo offset (5)` plus the error cases above.
+- `printer_test.go`: added round-trip cases for each row in the issue's table, plus the subquery and mixed cases.
+- `duration_expression.test`: added end-to-end checks that `offset (4)`, `+(4s)`, `-(4)`, `[(30s)]` and `[(30s):(10s)]` give the right results.
+
+**Before opening a PR:**
+- **Regenerate the parser file.** Only goyacc v0.48.0 was available offline, not the pinned v0.6.0. Its output tables differ even from the committed file, so CI's generated-parser check will fail. Run `make install-goyacc && make parser`; the grammar file itself is correct.
+- **Web UI explain view.** It prints this new form as `(+5s)` rather than `(5s)`. That is still valid PromQL, but it doesn't match the Go output. I left the UI unchanged; making `serialize.ts` and `format.tsx` drop the unary `+` would be a small follow-up.
+- **PR details.** A possible title is `promql/parser: preserve parentheses around plain duration literals`, with the release note `[BUGFIX] PromQL: Preserve parentheses around plain duration literals in offset and range expressions when printing.`

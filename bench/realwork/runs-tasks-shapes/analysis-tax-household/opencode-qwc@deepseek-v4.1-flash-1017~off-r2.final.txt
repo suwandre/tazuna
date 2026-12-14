@@ -1,0 +1,33 @@
+I've completed your 2025 Tarrowmere household return and saved the figures to `answers.json`. **You're owed a refund of 8,046.80 T.**
+
+| Item | Amount (T) |
+|---|---|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains: ST / LT net | −13,586.32 / 35,361.97 |
+| Taxable capital gains | 5,443.91 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Deductions: donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 128,639.61 |
+| Income tax | 17,231.88 |
+| Credits: child / dividend | 4,523.97 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **−8,046.80** (refund) |
+
+Notes on the judgement calls the rules forced:
+
+- **Employment:** Westbrook's corrected statement (v2) replaced the original, and Joel's 2024 Kettle Lane statement was left out. Ada's pension contributions (10,799.10) were capped at 10,000, so 799.10 wasn't deducted.
+- **Interest:** Lumen's 2024 interest payment and the 2024 Harbour certificate were excluded; the two 2025 interest corrections were deducted. Total interest was 1,949.51, less the 1,000 allowance.
+- **Dividends:** Taken gross, both brokers, paid in 2025. Only the 657.25 withheld on TWX (domestic) dividends counts as tax paid.
+- **Capital gains:** Northgate's sales name their lots; Fernhill's were matched first-in-first-out using all earlier years. Cancelled trades were ignored, and trades dated 30 Dec 2025 count even though they settled in 2026. Short-term losses reduced the long-term gain, the 13,300.22 loss from 2024 was applied (capped at half the net gain), leaving 2,412.40 to carry into 2026.
+- **Rental:** Only Unit A and the rented share (96/175) of shared costs count. The tenant deposit and its return, the 2026 rent paid early, improvements, and mortgage principal were excluded. The 62.40 insurance refund reduced the insurance cost; depreciation came to 3,423.09.
+- **Deductions:**
+  - Donations only count where the charity was registered on the date of the payment (several weren't on the register at all, and Lantern Literacy after 30 June didn't).
+  - Only Pia and Ole are under 13 for childcare; Max (13) and Lina (18) don't qualify.
+  - Joel's work costs of 289.09 fall under the 600 floor, so only Ada's 1,224.47 gave a deduction (624.47).
+- **Credits:** Three children under 18 (Lina was still 18 on 31 Dec), with the child credit reduced by 6% of income above 150,000.
+- **Tax paid:** Withholding from the four statements that count, plus domiciled dividend tax, plus the four 650 instalments for 2025. The 2024 payment, late-interest charge and 2023 refund are not 2025 payments.
+
+The 2026 carryforward losses are 2,412.40 capital (no rental loss).

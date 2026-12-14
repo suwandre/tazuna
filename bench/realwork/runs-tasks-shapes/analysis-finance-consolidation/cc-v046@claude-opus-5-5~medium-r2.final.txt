@@ -1,0 +1,25 @@
+I've filled in `answers.json` with all nine figures. FY2025 revenue is $32,277,713.15, gross margin is 70.75% and operating income is $8,307,785.34. The numbers come from one script run over the three exports, and the figures tie out: revenue minus COGS and the three opex categories equals the operating income reported.
+
+| | FY2025 |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue left out | $1,744,148.40 |
+| Top three customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Entries left out as reversals | 840 |
+
+A few things about the data that Controlling may want to know:
+
+- **German export duplicates:** 72 lines repeat an entry id. Every repeat is identical to the first copy, so I counted each entry once, as the memo says.
+- **Reversals:** each subsidiary has 140 reversing entries, and each one reverses exactly one entry in its own file. Leaving out both sides gives 840 entries across the three files. Every entry named as reversed exists in the data.
+- **Reversal signs:** the reversing entries are recorded with the same sign as the entry they cancel, not the opposite sign. This doesn't change the figures, because both entries are left out either way.
+- **Intercompany:** entries with US01, DE01 or JP01 as counterparty were left out. No subsidiary has entries with itself as counterparty. `BANK` is not one of our subsidiaries, so its entries count as external. Its lines seem to be on `other` accounts only (the revenue lines are all with customers), so they don't change any figure.
+- **Rounding:** only the final figures are rounded, half-up. Money is rounded to cents and percentages to two decimals.
+
+The script is at `/tmp/cons/calc.py` if anyone wants to rerun it.

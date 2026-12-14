@@ -1,0 +1,15 @@
+I've written the 2025 station summary to `answers.json`, in the format the memo gives. I haven't cross-checked it against any other source; the only check was that a first run gave impossible precipitation totals, which I traced and fixed.
+
+- **Precipitation bug:** my first run gave negative annual totals for ST01, ST03 and ST05. The missing-value marker (-9999) in the CSV files was being scaled to tenths of a millimetre like a real reading. It is now excluded before scaling.
+- **ST03 temperatures:** the changelog says ST03.csv is in Fahrenheit before 2025-04-15T09:00Z. I converted those rows to Celsius before computing anything.
+- **Duplicates:** only the first row for each timestamp counts, whatever the values of the later ones. That dropped 235 rows across all files, including rows outside 2025.
+
+These headline figures come from the final run:
+
+| Question | Result |
+|---|---|
+| Longest heatwave | ST04, starting 2025-08-14, 15 days |
+| Coldest night | ST03, 2025-01-20, -21.83 °C |
+| Wettest day | ST04, 2025-10-06, 83.5 mm |
+
+The script that produced the answers is `/tmp/s/a.py`, outside the project. It is not in the repo, and I added no tests.

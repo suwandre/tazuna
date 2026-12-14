@@ -1,0 +1,18 @@
+`src/cron.ts` implements the spec: `CronError`, `parse`, `nextRuns` and `matches`, in one erasable-TypeScript file with no dependencies. All 74 tests pass with `node --test test/` (also wired as `npm test`).
+
+**Verification**
+- Unit tests in `test/cron.test.ts` cover parsing, names, steps, `7` as Sunday, macros, every invalid-expression class in the spec, the day-of-month/day-of-week rule, whole-minute boundaries, leap years and month lengths, and the count/`from` argument checks.
+- A brute-force minute-by-minute oracle, kept outside the repo, agreed with `nextRuns` and `matches` on 3000 random expressions and start times.
+- The 200-run `0 0 29 2 *` case takes about 7 ms.
+- I checked that every valid day/month pair reaches all seven weekdays within a 400-year cycle. That makes the 400-year search limit safe, so a valid expression never runs out of candidates early.
+
+**Choices the spec leaves open**
+- `7/2` in the day-of-week field is rejected, because `a/n` means `a-6/n` and the start is after the end.
+- `matches` with an invalid `Date` throws `RangeError`, matching `nextRuns`.
+- A non-string expression throws `CronError`.
+- `nextRuns` checks the expression before `count` and `from`.
+- If runs would pass the largest representable `Date` (year ±275760), `nextRuns` throws `RangeError` rather than returning fewer than `count`.
+
+**Not done**
+- There is no `tsc` in this setup, so types were checked by reading, not by a compiler. Node 26 ran the code and the tests without errors.
+- Nothing is committed.

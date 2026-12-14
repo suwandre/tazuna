@@ -1,0 +1,18 @@
+Parentheses around a plain duration literal now survive the `String()` round-trip for offsets and range brackets. The `promql/parser` and `promql` tests pass.
+
+**The fix:** `(N)` in a duration position now parses to a wrapped `*DurationExpr` that holds the number literal. Previously the parser returned the bare `*NumberLiteral` and the parentheses were lost. The change is in:
+- `paren_duration_expr` in `generated_parser.y`.
+- `applyUnaryOpToDurationExpr` in `parse.go`, plus a small `wrapNumberLiteral` helper.
+- `generated_parser.y.go`, which I edited by hand to match because `goyacc` isn't installed here. Please run `make parser` to confirm it regenerates identically.
+
+**Printing now:**
+- `foo offset (5)` stays `foo offset (5)`, and `foo offset (5m)` stays `foo offset (5m)`.
+- `foo[(5s)]` stays `foo[(5s)]`.
+- `foo offset -(5)` stays `foo offset -(5)`.
+- `foo offset +(5)` prints as `foo offset (5)`, so the `+` is dropped.
+
+Literals inside the parentheses still print in the form they were parsed as, so a bare `5` stays `5` rather than becoming `5s`.
+
+**AST change:** a parenthesised offset like `foo offset -(5)` now fills `OriginalOffsetExpr` instead of `OriginalOffset`. I updated the `foo offset +(5)` and `foo offset -(5)` expectations in `parse_test.go` to match, and added round-trip cases to `TestExprString` in `printer_test.go`.
+
+I did not test `foo[(5s)]` for evaluation, only for printing.

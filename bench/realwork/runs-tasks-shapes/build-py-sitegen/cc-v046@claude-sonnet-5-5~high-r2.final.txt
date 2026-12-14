@@ -1,0 +1,16 @@
+I've built `sitegen` as a package in `sitegen/` and run it on `example/`. The output matches the spec: the home page, post pages, tag pages, `feed.xml` and `static/style.css`. The draft `ideas` post gets no page, and its `intro` tag still has a page because `hello` also uses it. I haven't committed anything.
+
+I ran the error cases and several Markdown edge cases by hand, not through a test suite. I didn't test the feed's 10-post cap or the output-folder wipe on rebuild beyond a small site.
+
+- **Error lines:** a site with seven problems printed all seven lines and exited 1. A pre-existing `OUT` was left untouched, and `OUT` isn't created if it didn't exist. A non-existent `SRC`, or an `OUT` that is `SRC` or contains it, also gives an `error:` line and exit 1 instead of wiping the source. Wrong command-line arguments print a usage line and exit 2.
+- **Success output:** a successful build prints nothing.
+
+Where the spec didn't pin things down, I chose:
+
+- **One line per invalid post:** a post with several problems gets one line, for the first problem found. The order is front matter first, then `title`, `date`, `tags`, `draft` and `slug`.
+- **One line per template:** a template with several unknown placeholders also gets one line.
+- **Message wording:** the spec fixes only the duplicate-slug message, so the other messages are my own wording.
+- **Duplicate slugs:** only posts that are otherwise valid count when checking for a shared slug.
+- **Missing pieces:** a missing `content/` folder is treated as no posts. A missing or invalid `site.json`, or a missing template, is an error.
+
+I also added a `.gitignore` for `__pycache__/`.

@@ -1,0 +1,19 @@
+`return` now works in any template, anywhere in it, and the parse-time rewrite is gone. Everything passes except `TestVimeoShortcode`, which also fails on the untouched base commit. I ran `go test` on `./tpl/...`, `./hugolib/...`, `./resources/...` and `./commands/...`, but not `./check.sh`.
+
+**How it works**
+- `texttemplate` has a new `ReturnError{Value}` sentinel in `hugo_template.go`.
+- In `exec.go`, `evalCall` panics with a `ReturnError` when a template func returns one, and `errRecover` hands it back as the error from `Execute`.
+- `walkTemplate` traps it too, so `return` inside `{{ template "x" }}` only exits that sub-template.
+- `partials.Namespace.Return(args ...any)` is aliased as `return`. It returns the sentinel with an optional value.
+- `Include` catches the sentinel and uses its value as the partial's result. With no return it behaves as before: the rendered string, or `template.HTML` for HTML templates.
+- `ExecuteWithContext` swallows the sentinel, so a bare `{{ return }}` in a page, shortcode or other regular template just stops rendering. `ExecuteWithContextAndKey` passes it through for partials.
+- I removed `partialReturnWrapper`, `collectReturnNode`, `returnNode` and `ParseInfo.HasReturn`.
+
+**Behaviour changes**
+- `return` is now an ordinary function call, so it no longer needs to be the last command. `{{ return (…) | string }}` no longer pipes into `string`, because `return` ends execution before the pipe runs.
+- `TestPartialReturnPanicIssue13600` relied on the old rewrite. I changed its expected message to the real `error calling delimit` error.
+- Output written before a `return` is kept for regular templates but discarded for partials, which use the returned value instead.
+
+**Tests**
+- I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers a conditional return with a value, a return inside `range`, a bare `return` in a partial (the call yields nil), and an early return in a regular template that stops the rest of the page from rendering.
+- I didn't add a test for `return` inside `{{ template }}`, so the sub-template behaviour is untested.

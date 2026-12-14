@@ -1,0 +1,178 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..0303cff 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -109,6 +109,29 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// applySectionSlugs replaces the path elements in dir belonging to s
++// or any of its ancestor sections with their slugs, if set.
++func applySectionSlugs(s page.Page, dir string) string {
++	var elems []string
++	for ; s != nil && !s.IsHome(); s = s.Parent() {
++		slug := s.Slug()
++		if slug == "" {
++			continue
++		}
++		if elems == nil {
++			elems = strings.Split(dir, "/")
++		}
++		// dir starts with a slash, so the first element is empty.
++		if i := strings.Count(s.Path(), "/"); i < len(elems) {
++			elems[i] = slug
++		}
++	}
++	if elems == nil {
++		return dir
++	}
++	return strings.Join(elems, "/")
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+@@ -116,7 +139,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 	alwaysInSubDir := p.Kind() == kinds.KindSitemap
+ 	pageInfoPage := p.PathInfo()
+ 
+-	pageInfoCurrentSection := p.CurrentSection().PathInfo()
++	currentSection := p.CurrentSection()
++	pageInfoCurrentSection := currentSection.PathInfo()
+ 	if p.s.Conf.DisablePathToLower() {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+@@ -132,6 +156,12 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
++	if kinds.IsBranch(p.Kind()) {
++		desc.Dir = applySectionSlugs(currentSection, pageInfoCurrentSection.Base())
++	} else {
++		desc.Dir = applySectionSlugs(currentSection, pageInfoPage.ContainerDir())
++	}
++
+ 	if pm.Slug() != "" {
+ 		desc.BaseName = pm.Slug()
+ 	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+diff --git a/hugolib/page_permalink_test.go b/hugolib/page_permalink_test.go
+index d5ae693..4347342 100644
+--- a/hugolib/page_permalink_test.go
++++ b/hugolib/page_permalink_test.go
+@@ -201,3 +201,81 @@ path = '/books/**'
+ 
+ 	b.AssertFileContent("public/shelf/my-book/index.html", "RelPermalink: /shelf/my-book/")
+ }
++
++func TestSlugInSectionTaxonomyAndTerm(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++baseURL = "https://example.com"
++disableKinds = ['rss','sitemap']
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++tags: [a]
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Como frobear
++slug: como-frobear
++tags: [a]
++---
++-- content/help/how-to-frob/data.txt --
++data
++-- content/help/sub/_index.es.md --
++---
++title: Sub
++slug: subsección
++---
++-- content/help/sub/deep/p1.es.md --
++---
++title: p1
++---
++-- content/help/p2.es.md --
++---
++title: p2
++url: /custom/
++---
++-- content/tags/_index.es.md --
++---
++title: Etiquetas
++slug: etiquetas
++---
++-- content/tags/a/_index.es.md --
++---
++title: A
++slug: eh
++---
++-- layouts/all.html --
++{{ .Title }}|{{ .RelPermalink }}|{{ with .Resources.Get "data.txt" }}{{ .RelPermalink }}{{ end }}|
++`
++
++	b := Test(t, files)
++
++	b.AssertFileContent("public/help/index.html", "Help|/help/|")
++	b.AssertFileContent("public/help/how-to-frob/index.html", "How to frob|/help/how-to-frob/|/help/how-to-frob/data.txt|")
++	b.AssertFileContent("public/tags/index.html", "|/tags/|")
++	b.AssertFileContent("public/tags/a/index.html", "|/tags/a/|")
++
++	b.AssertFileContent("public/es/ayuda/index.html", "Ayuda|/es/ayuda/|")
++	b.AssertFileContent("public/es/ayuda/como-frobear/index.html", "Como frobear|/es/ayuda/como-frobear/|")
++	b.AssertFileContent("public/es/ayuda/subsección/index.html", "Sub|/es/ayuda/subsecci%C3%B3n/|")
++	b.AssertFileContent("public/es/ayuda/subsección/deep/p1/index.html", "p1|/es/ayuda/subsecci%C3%B3n/deep/p1/|")
++	b.AssertFileContent("public/custom/index.html", "p2|/custom/|")
++	b.AssertFileContent("public/es/etiquetas/index.html", "Etiquetas|/es/etiquetas/|")
++	b.AssertFileContent("public/es/etiquetas/eh/index.html", "A|/es/etiquetas/eh/|")
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..c95328d 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,10 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// Dir is the content directory with any section slugs applied.
++	// For branch nodes this is the section itself, else the page's container dir.
++	Dir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -166,7 +170,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(d.Dir)
+ 		}
+ 		needsBase = false
+ 	}
+@@ -206,9 +210,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
+-				pb.Add(dir)
+-			}
++			pb.Add(d.Dir)
+ 			if d.BaseName != "" {
+ 				pb.Add(d.BaseName)
+ 			} else {

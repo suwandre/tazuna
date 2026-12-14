@@ -1,0 +1,21 @@
+Implemented `sitegen` as a standard-library-only Python package.
+
+What changed:
+- Added `sitegen/` with:
+  - `__main__.py` implementing `python3 -m sitegen build SRC OUT`
+  - `generator.py` for site.json parsing, post validation, templates, output writing, static copying, and Atom feed generation
+  - `markdown.py` for the specified block/inline Markdown subset and feed summaries
+- Added `tests/test_sitegen.py` covering Markdown, drafts, tags, ordering, duplicate slugs, error behavior, feed limits/summaries, static files, and template errors.
+- Added `.gitignore` for Python bytecode.
+
+Behavior implemented includes:
+- Exact `error: PATH: MESSAGE` reporting with exit status 1
+- All invalid posts reported, including the specified duplicate-slug message
+- No output created or modified when validation fails
+- Output cleanup before successful builds
+- Per-template placeholder validation and one-pass insertion with proper HTML escaping
+- Date/slug ordering, draft exclusion, tag page generation, feed with 10 newest posts, and byte-for-byte static copying
+
+Verified with:
+- `python3 -m unittest discover -s tests` — 16 tests pass
+- `python3 -m sitegen build example /tmp/sitegen-final` — builds successfully with expected posts, tags, feed, and static files

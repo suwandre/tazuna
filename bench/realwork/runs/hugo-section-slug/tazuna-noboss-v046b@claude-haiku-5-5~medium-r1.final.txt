@@ -1,0 +1,16 @@
+Section, taxonomy and term `slug` now apply to the URL, and to the pages under them. The example from the issue renders as proposed: `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`.
+
+**The change**
+- `hugolib/page__paths.go`: a new `withSectionSlugs` helper walks each directory prefix of the page's path, looks up the branch node in the page tree, and substitutes its slug. This works for pages under implicit directories (no `_index`) too.
+- `resources/page/page_paths.go`: `TargetPathDescriptor.Section *paths.Path` is replaced by `SectionPath string`, which carries the slugged directory. Regular pages and section pages both use it. The field was only read inside `CreateTargetPaths`.
+- If no slug applies, the helper returns the original directory, so sites without slugs get the same output as before.
+
+**Tests**
+- New `hugolib/section_slug_test.go` with `TestSlugInSectionsTaxonomiesAndTerms`. It is an end-to-end multilingual test covering a slugged section, a nested slugged section, a page under an implicit directory, a leaf bundle, a taxonomy (`/es/etiquetas/`) and a term (`/es/etiquetas/frobeo/`). It failed before the change and passes now.
+- `go test ./resources/page/... ./hugolib/...`: everything passes except four git-module tests (`TestGitInfoFromGitModuleWith*`, `TestModulePrivateRepo`). They fail with `CONNECT tunnel failed, response 403` because the sandbox cannot reach GitHub. I did not run them on the original code to confirm.
+- `golangci-lint` on the two packages reports no issues in the changed files. There are 88 pre-existing issues elsewhere in those packages.
+
+**Things I didn't do**
+- I didn't run `./check.sh`. It runs the full suite and installs staticcheck from the network.
+- I didn't test the language fallback case, where a language has no translated section file and inherits the default language's slug.
+- I didn't add docs or release notes, and I didn't commit.

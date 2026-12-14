@@ -1,0 +1,14 @@
+The cron library is implemented in `src/cron.ts`, with a test suite in `src/cron.test.ts`. All 17 tests pass on Node v26.9.0, and the README example runs. I didn't commit anything.
+
+**What's there**
+- `parse`, `nextRuns`, `matches`, `CronError` and `Schedule` as the spec defines them. `Schedule` carries two extra booleans, `domRestricted` and `dowRestricted`, which the day-matching rule needs.
+- Only erasable TypeScript is used, with no enums, namespaces or parameter properties.
+- The search jumps by month, day, hour and minute rather than stepping through minutes, so 200 runs of `0 0 29 2 *` finish in a few milliseconds.
+
+**Choices I made where the spec was silent or the literal reading was awkward**
+- **Impossible expressions:** I didn't implement only the spec's dow-starts-with-`*` check. `parse` searches a full 400-year Gregorian cycle for any date matching the day fields and rejects the expression if none exists. That covers the spec's examples, and it also catches cases like `0 0 */2 2 MON` only if no odd-day Monday ever falls in February, which the search decides.
+- **`a/n` with day-of-week 7:** `7/2` is rejected, because the spec's `a-L/n` form with L = 6 gives start > end. `5-7` is still valid.
+- **"Starts with `*`":** I took this literally on the raw field text, so `*,5` counts as unrestricted.
+- **Out-of-range `matches` or `nextRuns` dates:** an invalid `Date` in `matches` throws a `RangeError`, the same as `nextRuns`. The spec doesn't say.
+
+**Not verified:** I couldn't run `tsc` because there is no TypeScript toolchain here, and the spec forbids one. Type errors would only show up under a real type-check, so the code is checked by Node's type stripping and the tests alone.

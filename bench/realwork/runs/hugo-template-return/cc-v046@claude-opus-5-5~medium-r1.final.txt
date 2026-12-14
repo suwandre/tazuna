@@ -1,0 +1,25 @@
+I've reworked `return` as you suggested. It's now a sentinel value that stops execution, instead of the old parse-tree rewrite, so it works anywhere in any template, not just as the last command in a partial. The new tests and the `tpl/...` and `hugolib` suites pass, apart from a few failures that also happen on a clean checkout (details at the end). Nothing is committed yet.
+
+**How it works**
+- `return` (the `partials.Return` function) returns a `*texttemplate.ReturnValue`, which holds an optional value. Passing more than one argument is an error.
+- In the forked `evalCall`, any call result of that type triggers a panic carrying the value. `try` passes it on instead of catching it.
+- The panic is caught at the top of each execution (`executeWithState`). It is also caught in `walkTemplate`, so a `return` inside a `define`/`block` only stops that template. A `{{ return }}` in the `main` block still lets `baseof` render its footer.
+- The executor and `TemplateStore.ExecuteWithContextAndKey` now also return the `*ReturnValue`, and `partials.doInclude` uses it:
+  - **`return` with a value:** the partial's result is that value, even if it's falsy like `false` or `0`.
+  - **`{{ return }}` with no value:** the partial returns whatever it rendered up to that point, which is what you want for an early exit in an HTML partial.
+
+**Fork footprint:** the only change to Go-generated code is renaming `walkTemplate` to `walkTemplateOld` in `exec.go`. I added that rename to `scripts/fork_go_templates/main.go`, alongside the existing ones for `evalCall` and others. Everything else is in `hugo_template.go`.
+
+**Removed:** the partial return wrapper template, `contextWrapper`, `ParseInfo.HasReturn`, `collectReturnNode` and the pipeline-command deletion logic in `templatetransform.go`.
+
+**Kept for backwards compatibility:** a small parse rewrite in `templatetransform.go` that turns `{{ return add . 42 }}` into `{{ return (add . 42) }}`. Without it the existing `TestPartialWithReturn` broke.
+
+**Behaviour changes to review:**
+- **Pipes after `return` no longer run.** In `{{ return X | string }}`, execution stops at `return`, so `string` is never called. I updated `TestPartialReturnPanicIssue13600` to match: it still errors, now on `delimit`. Values can still be piped into `return`: `{{ "foo" | upper | return }}` works.
+- **Partials are always buffered.** Partials that use `return` used to write to `io.Discard`; now every partial writes to a buffer. The cost should be small.
+
+**Tests added** in `tpl/partials/partials_integration_test.go`:
+- `TestReturnEarly` covers early return with a value, falsy values, return with no value, return inside `range`, piping into `return`, `try`, nested partials, the old multi-argument syntax, `define`, and early return from `home.html`.
+- `TestReturnInBaseof` and `TestReturnTooManyArgs`.
+
+**Failures not caused by this change:** `TestVimeoShortcode`, `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests also fail on a clean checkout; they need network or git access. `./check.sh` couldn't install staticcheck because there's no network; gofmt and `go vet` are clean.

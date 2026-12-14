@@ -1,0 +1,20 @@
+`answers.json` is written. You owe **6,460.75 T**; `total_income` 191,199.18, `taxable_income` 153,278.36.
+
+**Checks run after the last edit:** recomputed `total_income` = sum of its five components, `taxable_income` = total − 23,000 standard allowance − 14,920.82 deductions, `balance_due` = tax − credits − paid — all match exactly. Data-integrity checks: no `sales.csv` row references a missing lot, no lot sold beyond its quantity, no sale before its purchase.
+
+**Judgement calls where the rules interact:**
+
+- **Employment (§2):** Westbrook `_v2` replaces the 01-19 statement (62,118.75 gross, 7,821.48 withheld). Kettle Lane 2024 statement and Brightwater are correctly excluded/included. Pension 2,843.10 + 7,956.00 = 10,799.10 for Ada, capped at 10,000 → income 141,605.16.
+- **Interest (§3):** Lumen `INTEREST` rows only, minus the two `INTEREST_CORRECTION` rows booked 2025-04-02 (−3.12) and 2025-09-03 (−11.40). Includes Pia's youth account (household member). Taxable = 1,949.51 − 1,000.
+- **Dividends (§4):** paid-date in 2025 across both brokers (ex-date 2025 but paid 2026 excluded, and vice-versa included). Gross 8,479.59; domestic (TWX) gross 4,381.57, withheld 657.25. Fernhill dividends all report `market`; markets other than TWX are non-domestic.
+- **Capital gains (§5):**
+  - Northgate: §5.2 explicitly names the lot on every sale, so lot IDs are used, not FIFO. I did check they're self-consistent (no lot oversold, none sold in overlapping pieces), so the divergence from FIFO (220 of 244 sales) is deliberate, not an artefact.
+  - Fernhill: FIFO per account+symbol across all events from 2022, cancelled trades ignored, ordered by trade date then trade id. Fees allocated per §5.1.
+  - 2025 sales only; ST 17,274.44, LT 56,136.88 (both gains, so netting is a no-op). Prior carryforward 13,300.22 set off, capped at half the 73,411.32 net gain → exactly 13,300.22 used, carry to 2026 = 0. Taxable = 3,974.22 + 50% × 56,136.88 = 32,042.66.
+- **Rental (§6):** rent by receipt date (Jan-2026 rent paid 2025-12-29 excluded, Jan-2025 rent paid 2024-12-30 excluded). Deposits/mortgage principal/improvements excluded. Owner's Unit B costs excluded. Shared costs at 96/175 (54.857%) — furnace/roof/water are building-wide. Insurance refund of 62.40 nets against shared insurance. Depreciation 312,000 × 2% × 54.857% = 3,423.09. Result 8,122.26 positive.
+- **Donations (§8.2):** register check by payee ID; Eastmere Allotment Club, Juniors Football, Friends of the Old Mill and the unregistered Street Party Fund excluded; Lantern Literacy excluded for donations after its 2025-06-30 deregistration. Refund R-02505 to the street party has no effect. Per-charity cap 1,500.00 applied (Riverbank and North Shore both reduced); total well under the 10% total-income cap.
+- **Childcare (§8.3):** Lina (under 18 but not under 13) excluded; Max, Pia, Ole each capped at 4,000 → 4,000 + 4,000 + 2,940.75.
+- **Work expenses (§8.4):** Ada 1,224.47 − 600 + Joel 289.09 − 600 = 624.47.
+- **Tax (§9):** limits doubled for a joint return → 24k / 96k / 200k / 340k. Total 30,143.51.
+- **Credits (§10):** child credit 3 × 1,800 − 6% × (191,199.18 − 150,000) = 2,928.05; dividend credit 10% × 4,381.57 = 438.16. Both fully used against tax.
+- **Tax paid (§11):** 17,059.30 employment withheld + 657.25 domestic dividend tax + 2,600.00 of 2025 instalments. The 2024 balance payment, 2023 refund and 2024 late-payment interest are not 2025 tax paid.

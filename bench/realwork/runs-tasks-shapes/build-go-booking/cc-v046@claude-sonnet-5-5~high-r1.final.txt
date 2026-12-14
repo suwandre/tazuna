@@ -1,0 +1,17 @@
+The booking service is built to SPEC.md, and `go vet` and `go test -race` both pass. I only ran the handler through `httptest`; I did not start `cmd/rooms` on `:8080`.
+
+- **Where things are:** `booking/handler.go` has `NewHandler`, routing and validation. `booking/store.go` has the state, persistence and locking. `cmd/rooms/main.go` serves it on `:8080` with `./data`. I also added `.gitignore` with `data/`.
+- **Tests:** `booking/handler_test.go` covers validation, the 404 → 400 → 422 → 409 order, offset normalisation, touching intervals, midnight-crossing bookings and availability. It also covers 404 and 405 routing, id counters that are never reused (including after a restart), and 60 concurrent identical bookings, of which exactly one succeeds.
+- **Concurrency:** capacity, overlap and insert happen under one lock, so concurrent requests can never book overlapping times.
+- **Persistence:** every change rewrites `dataDir/rooms.json` atomically (temp file, fsync, rename). If the write fails, the change is rolled back in memory and the request gets a 500. A new `NewHandler` on the same folder restores rooms, bookings and both counters, and returns an error if the file is corrupt.
+- **Routing:** I wrote this by hand instead of using `http.ServeMux`. The mux would redirect paths like `//rooms` and would send plain-text errors, and HEAD requests would match GET routes. Here every 404 and 405 has a JSON error body, and a 405 also carries an `Allow` header.
+
+I made a few calls where the spec is silent:
+- **Bad ids:** non-numeric, zero, negative or zero-padded ids such as `/rooms/01` get 404.
+- **Booking `title`:** stored trimmed, like the room `name`.
+- **Missing `guests`:** a 400.
+- **`date` on a missing room:** `?date=` is validated after the room lookup, so a missing room gives 404 even with a bad date.
+- **Request bodies:** over 1 MB, or with trailing data after the JSON, get 400.
+- **Times:** fractional seconds are rejected, because the spec requires zero seconds. The quarter-hour check is made after converting to UTC.
+
+I haven't committed anything.

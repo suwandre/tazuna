@@ -1,0 +1,23 @@
+The issue's Caddyfile now works: `respond "{"` returns a `{` body, and `respond "}"` works too. Only bare `{` and `}` open and close blocks now. Quoted ones (`"{"`, `` `{` ``, or a heredoc whose content is `{`) are plain text.
+
+**What was wrong:** brace detection compared only the token text, so `"{"` and `{` looked the same. It failed in two places:
+- **Parser** (`parse.go`): a quoted `{` raised the nesting level and a quoted `}` lowered it. That's why `respond "}"` failed with "Unexpected '}' because no matching opening brace". The parser already half-handled quoted `{` (it allowed tokens after it on the same line) but still counted it as a brace.
+- **Dispenser** (`dispenser.go`), which directives use to read their own tokens: `NextArg` treated a quoted `{` as the start of a block. So `respond "{"` got through the parser but then failed with "wrong argument count".
+
+**Fix:** I added two small helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`, in `caddyconfig/caddyfile/lexer.go`. They return true only for unquoted braces, and every brace check in the parser and dispenser now uses them. That covers server block open/close, directive nesting, snippets, import block handling and `NextArg`/`NextBlock`/`ArgErr`. Nothing else in the repo compares token text to `{` or `}` directly, so directives get the fix through the dispenser with no changes of their own.
+
+**Behavior change:** a quoted `"{"` used to (partly) open a block and now never does. I doubt anyone relies on that, but it belongs in the PR description.
+
+**Tests added:**
+- `TestParseQuotedBraces` in `parse_test.go`: quoted `{` and `}` as arguments, backticks, heredocs, quoted braces inside a real block, a snippet containing `"}"`, and error cases (a quoted `}` can't close a site block, a quoted `{` can't open one, a bare `}` as an argument is still an error).
+- `TestDispenser_QuotedBraces` in `dispenser_test.go`: `RemainingArgs`, `NextBlock` and `NextArg` with quoted braces.
+- `caddytest/integration/caddyfile_adapt/quoted_braces.caddyfiletest`: an end-to-end Caddyfile-to-JSON test using `respond` and `header`.
+
+I checked that the new unit tests fail without the fix and pass with it.
+
+**Results:**
+- `go test -race -short` over `./caddyconfig/...`, `./modules/...` and `./caddytest/...` passes.
+- `golangci-lint` reports 0 issues and `gofmt` is clean.
+- Three Unix-socket tests in `caddytest/integration` failed with "bind: invalid argument" because this sandbox's temp directory path is too long for a macOS socket path. They pass with `TMPDIR=/tmp`, and they have nothing to do with this change.
+
+Nothing is committed. Per the repo's AI contribution rules, if this goes upstream the PR has to say it was AI-assisted (Claude Opus 5.5), and you need to be able to explain every line of it.

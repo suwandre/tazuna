@@ -1,0 +1,24 @@
+`return` now works anywhere in a template, not just as the last command of a partial. It's a `return` func that aborts execution with a sentinel error, and the template-AST rewriting is gone.
+
+**How it works**
+- `return` is a plain template func that always fails with a `*tplimpl.ReturnError` carrying its optional value.
+- `partials.Include`/`IncludeCached` catch that error and use the value as the result. Without a `return`, they still return the rendered output.
+- The template store catches it for top-level renders (pages, shortcodes, `ExecuteAsTemplate`), so the output written so far is kept and no error is reported.
+- Removed: the partial return wrapper, `contextWrapper`, `ParseInfo.HasReturn`, and `collectReturnNode`.
+
+**Choices I made that you should check**
+- `return a b c` still works as a command, as before. A small parse-tree step groups the arguments into one pipeline, and an existing test depends on this. Without it, `return add . 42` would break.
+- More than one value passed to `return` (for example `{{ "x" | return "y" }}`) is an error.
+- A bare `return` yields `nil`. The old docs said it yielded an empty string, so I updated them.
+- A partial that never reaches a `return` now returns its rendered output. Before, it returned nil.
+- `return` inside `{{ template }}` ends the enclosing partial or page, not just the named template.
+
+**Tests**
+- Added integration tests in `tpl/partials/partials_integration_test.go` for early return (including `partialCached`), `return` inside `range`, a bare `return`, nested partials, top-level return, and the too-many-arguments error.
+- I changed one existing assertion in `tpl/templates/templates_integration_test.go` (`TestPartialReturnPanicIssue13600`). It expected an error from the `| string` pipe, which no longer runs because `return` evaluates its argument first. The test now checks the output.
+- `tpl/partials`, `tpl/templates`, and the related `hugolib` tests pass. `go vet` and `gofmt` are clean.
+- `tpl/tplimpl` still fails only on `TestVimeoShortcode`. It already failed before my change.
+- I did not run `./check.sh` in full, because it runs the whole suite and staticcheck.
+
+**Docs**
+- Updated `docs/content/en/functions/go-template/return.md` and `docs/content/en/functions/partials/Include.md` to remove the "only one `return`, at the end" limits.

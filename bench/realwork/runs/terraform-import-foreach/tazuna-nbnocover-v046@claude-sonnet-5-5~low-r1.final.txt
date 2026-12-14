@@ -1,0 +1,16 @@
+Every `import` block targeting a `for_each` resource is now honored. In your example both `a` and `b` are imported.
+
+**Cause:** `refactoring.FindImportStatements` keyed its results by config resource address (`terraform_data.t`). The "parent module overrides child" check compared that key to itself, so it was always true. Every import block after the first one for the same resource was silently dropped. That is why the first-declared block survived and the rest were planned as creates.
+
+**Fix:**
+- `FindImportStatements` in `internal/refactoring/import_statement.go` now returns a slice of statements.
+- It only skips a block when a different, parent module already imports the same resource. Several blocks in the same module are all kept.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to match.
+
+**Verification:**
+- I added `TestContext2Plan_importMultipleBlocksSameForEachResource`, which imports two instances of one `for_each` resource through separate blocks. I did not run it against the old code, so I haven't confirmed it fails without the fix.
+- It passes, along with the other import tests in `internal/terraform` (`-run 'Import|import'`) and the full `internal/refactoring` package.
+- I did not run the rest of the `internal/terraform` test suite, and I did not run a real `terraform plan` on your configuration.
+- I did not test `count` or the module-override case.
+
+**Unfixed:** `node_resource_plan.go` still reads `n.importTargets[0].Config` in two places: the import config handed to config generation, and the "missing import config" error's source location. With several blocks on one resource these can point at the wrong block. I left them alone because they don't affect which instances get imported.

@@ -1,0 +1,187 @@
+diff --git a/.work/cg.py b/.work/cg.py
+new file mode 100644
+index 0000000..c6d2f28
+--- /dev/null
++++ b/.work/cg.py
+@@ -0,0 +1,54 @@
++import csv, json, sys
++from datetime import date
++from fractions import Fraction as F
++D=sys.argv[1]
++def d(s): return date.fromisoformat(s)
++recs=[]  # (saledate, gain(Fraction), purchdate)
++# Northgate
++lots={r['lot_id']:r for r in csv.DictReader(open(D+'/brokers/northgate/lots.csv'))}
++used={}
++for s in csv.DictReader(open(D+'/brokers/northgate/sales.csv')):
++    if s['status']!='settled': continue
++    L=lots[s['lot_id']]
++    assert L['account']==s['account'] and L['symbol']==s['symbol'], s
++    q=int(s['quantity']); lq=int(L['quantity'])
++    used[s['lot_id']]=used.get(s['lot_id'],0)+q
++    assert d(L['trade_date'])<=d(s['trade_date']),s
++    g=q*F(s['price'])-F(s['fees']) - (q*F(L['price'])+F(L['fees'])*q/lq)
++    recs.append((d(s['trade_date']),g,d(L['trade_date']),'NG'))
++for k,v in used.items():
++    if v>int(lots[k]['quantity']): print('OVERUSE',k,v,lots[k]['quantity'])
++# Fernhill
++ev=json.load(open(D+'/brokers/fernhill/history.json'))['events']
++tr=[e for e in ev if e['type'] in('buy','sell') and e['status']=='executed']
++tr.sort(key=lambda e:(e['date'],e['id']))
++from collections import defaultdict
++q=defaultdict(list)
++for e in tr:
++    k=(e['account'],e['symbol'])
++    if e['type']=='buy':
++        q[k].append([e,e['quantity']]); continue
++    n=e['quantity']; tot=n
++    while n>0:
++        if not q[k]: print('SHORT',e); break
++        b,rem=q[k][0]; t=min(n,rem)
++        g=t*F(str(e['price']))-F(str(e['fee']))*t/tot-(t*F(str(b['price']))+F(str(b['fee']))*t/b['quantity'])
++        recs.append((d(e['date']),g,d(b['date']),'FH'))
++        n-=t; q[k][0][1]-=t
++        if q[k][0][1]==0: q[k].pop(0)
++ST=sum(g for s,g,p,_ in recs if s.year==2025 and (s-p).days<=365)
++LT=sum(g for s,g,p,_ in recs if s.year==2025 and (s-p).days>365)
++print('ST',float(ST),'LT',float(LT))
++# dividends
++gross=dom=wh=0
++for r in csv.DictReader(open(D+'/brokers/northgate/dividends.csv')):
++    if r['pay_date'][:4]!='2025': continue
++    g=F(r['net'])+F(r['withheld'])
++    if g!=F(r['gross']): print('GROSSDIFF',r)
++    gross+=g
++    if r['market']=='TWX': dom+=g; wh+=F(r['withheld'])
++for e in ev:
++    if e['type']!='dividend' or e['date'][:4]!='2025': continue
++    g=F(str(e['net']))+F(str(e['tax_withheld'])); gross+=g
++    if e['market']=='TWX': dom+=g; wh+=F(str(e['tax_withheld']))
++print('div gross',float(gross),'dom',float(dom),'wh',float(wh))
+diff --git a/.work/ded.py b/.work/ded.py
+new file mode 100644
+index 0000000..9694ca9
+--- /dev/null
++++ b/.work/ded.py
+@@ -0,0 +1,27 @@
++import csv,sys
++from fractions import Fraction as F
++from collections import defaultdict
++D=sys.argv[1]
++R={r['receipt_id']:r for r in csv.DictReader(open(D+'/receipts/receipts.csv'))}
++reg=defaultdict(list)
++for c in csv.DictReader(open(D+'/receipts/registered_charities.csv')):
++    reg[c['charity_id']].append((c['registered_from'],c['registered_until'] or '9999'))
++eff=[]
++for r in R.values():
++    if r['category']=='refund':
++        o=R[r['refund_of']]; assert o['category']!='refund'
++        eff.append(dict(o,amount=r['amount'],rid=r['receipt_id']))
++    else: eff.append(dict(r,rid=r['receipt_id']))
++don=defaultdict(F); cc=defaultdict(F); wk=defaultdict(F)
++for e in eff:
++    if e['date'][:4]!='2025': continue
++    a=F(e['amount'])
++    if e['category']=='donation':
++        if any(f<=e['date']<=u for f,u in reg.get(e['payee_id'],[])): don[e['payee_id']]+=a
++    elif e['category']=='childcare': cc[e['person']]+=a
++    elif e['category']=='work': wk[e['person']]+=a
++print({k:float(v) for k,v in don.items()})
++print('donations capped per charity',float(sum(min(v,1500) for v in don.values())))
++print({k:float(v) for k,v in cc.items()})
++print({k:float(v) for k,v in wk.items()})
++print('work',float(sum(max(v-600,0) for v in wk.values())))
+diff --git a/.work/final.py b/.work/final.py
+new file mode 100644
+index 0000000..07dea59
+--- /dev/null
++++ b/.work/final.py
+@@ -0,0 +1,33 @@
++from decimal import Decimal as D, ROUND_HALF_UP
++import json,sys
++r=lambda x:D(x).quantize(D('0.01'),ROUND_HALF_UP)
++emp=r(D('25846.40')+D('62118.75')+D('4500')+D('1862.40')-D('10000')+D('2430')+D('58312.60')+D('1200')-D('4664.99'))
++lumen=sum(map(D,'96.43 99.65 123.91 -3.12 116.75 104.20 112.23 73.02 122.00 -11.40 69.02 77.68 91.26 93.53'.split()))
++intr=r(max(D('148.90')+D('612.38')+D('23.07')+lumen-1000,D(0)))
++div=r(D('8479.59')); dom=D('4381.57'); domwh=D('657.25')
++ST=r(D('-13586.317015359627')); LT=r(D('35361.967537154'))
++net=ST+LT; assert ST<0<LT and net>0
++cf=D('13300.22'); use=min(cf,net/2)
++taxcg=r((net-use)/2); carry=r(cf-use)
++rent=r(D('8122.264114285715'))
++tot=r(emp+intr+div+taxcg+rent)
++don=r(min(D('5395.60'),tot/10)); cc=r(D('4000')+D('2940.75')); wk=r(D('624.47'))
++ti=r(max(tot-23000-don-cc-wk,D(0)))
++tax=D(0)
++br=[(0,24000,0),(24000,96000,18),(96000,200000,30),(200000,340000,40),(340000,10**12,47)]
++for lo,hi,rt in br:
++    part=min(max(ti-lo,0),hi-lo); tax+=r(part*rt/100)
++tax=r(tax)
++child=r(max(3*1800-D('0.06')*max(tot-150000,0),0))  # Lina, Max, Pia, Ole: Lina born 2007-11-30 -> 18 on 2025-11-30
++divc=r(dom/10)
++after=max(tax-child-divc,0)
++paid=r(D('2612.77')+D('7821.48')+D('121.50')+D('6503.55')+domwh+2600)
++bal=r(after-paid)
++f=float
++out={"employment_income":f(emp),"interest_income_taxable":f(intr),"dividend_income":f(div),
++ "capital_gains":{"short_term_net":f(ST),"long_term_net":f(LT),"taxable":f(taxcg),"loss_carryforward_to_2026":f(carry)},
++ "rental_income":f(rent),"total_income":f(tot),
++ "deductions":{"donations":f(don),"childcare":f(cc),"work_expenses":f(wk)},
++ "taxable_income":f(ti),"income_tax":f(tax),"credits":{"child":f(child),"dividend":f(divc)},
++ "tax_paid":f(paid),"balance_due":f(bal)}
++json.dump(out,open(sys.argv[1],'w'),indent=2); print(json.dumps(out,indent=2))
+diff --git a/.work/rent.py b/.work/rent.py
+new file mode 100644
+index 0000000..944f606
+--- /dev/null
++++ b/.work/rent.py
+@@ -0,0 +1,16 @@
++import csv,sys
++from fractions import Fraction as F
++p=F(96,175)
++rent=cost=0
++ded={'repair','maintenance','insurance','property_tax','utilities','management_fee','mortgage_interest'}
++for r in csv.DictReader(open(sys.argv[1]+'/rental/ledger.tsv'),delimiter='\t'):
++    if r['date'][:4]!='2025': continue
++    a=F(r['amount'])
++    if r['category']=='rent':
++        assert r['unit']=='A'; rent+=a
++    elif r['category'] in ded:
++        if r['unit']=='A': cost+=a
++        elif r['unit']=='shared': cost+=a*p
++    elif r['category'] not in ('deposit','deposit_refund','improvement','mortgage_principal'): print('??',r)
++dep=F(312000)*F(2,100)*p
++print(float(rent),float(cost),float(dep),float(rent+cost-dep))
+diff --git a/answers.json b/answers.json
+new file mode 100644
+index 0000000..92db213
+--- /dev/null
++++ b/answers.json
+@@ -0,0 +1,26 @@
++{
++  "employment_income": 141605.16,
++  "interest_income_taxable": 949.51,
++  "dividend_income": 8479.59,
++  "capital_gains": {
++    "short_term_net": -13586.32,
++    "long_term_net": 35361.97,
++    "taxable": 5443.91,
++    "loss_carryforward_to_2026": 2412.4
++  },
++  "rental_income": 8122.26,
++  "total_income": 164600.43,
++  "deductions": {
++    "donations": 5395.6,
++    "childcare": 6940.75,
++    "work_expenses": 624.47
++  },
++  "taxable_income": 128639.61,
++  "income_tax": 22751.88,
++  "credits": {
++    "child": 4523.97,
++    "dividend": 438.16
++  },
++  "tax_paid": 20316.55,
++  "balance_due": -2526.8
++}
+\ No newline at end of file

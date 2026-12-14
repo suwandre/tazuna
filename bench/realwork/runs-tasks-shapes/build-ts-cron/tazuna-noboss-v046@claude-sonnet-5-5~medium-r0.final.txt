@@ -1,0 +1,16 @@
+I implemented the library in `src/cron.ts` as the spec describes. It exports `CronError`, `parse`, `nextRuns` and `matches`. The tests in `test/cron.test.ts` pass (`node --test test/`). I didn't run a type-check, since there is no `tsc`.
+
+The tests cover:
+- field expansion, including names, steps and `5-7` for day of week;
+- 26 invalid expressions;
+- the day-of-month/day-of-week "either/both" rule;
+- leap years, where 200 runs of `0 0 29 2 *` finish in well under a second and skip 2100;
+- `RangeError` for a bad `count` or `from`;
+- that `from` isn't modified.
+
+Where the spec was silent, I made these choices:
+- **`SUN` in a range:** `SUN` is always 0, so `FRI-SUN` is rejected as a range that starts after its end. Use `5-7` instead.
+- **Invalid date in `matches`:** it returns `false` rather than throwing.
+- **`nextRuns` limit:** it throws a `RangeError` if no run exists before about year 275000, near JavaScript's maximum date.
+- **Years before 100:** these aren't handled, because `Date.UTC` treats years 0–99 as 1900–1999.
+- **Extra `Schedule` properties:** `Schedule` also carries `dayOfMonthStar` and `dayOfWeekStar`, which record whether those fields started with `*`.

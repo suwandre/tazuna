@@ -1,0 +1,26 @@
+Implemented `--once` for single-run execution mode.
+
+### Changes
+- Added `--once` to the shared option flags, available on `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, and `k6 archive`.
+- Transforms consolidated config into a single `shared-iterations` scenario with `1` VU and `1` iteration.
+- Preserves scenario `exec`, `env`, `tags`, `options`, `startTime`, and `gracefulStop`.
+- Clears top-level `vus`, `iterations`, `duration`, and `stages`.
+- Errors when multiple scenarios are configured.
+- Errors when combined with `--vus`, `--iterations`, `--duration`, or `--stage`.
+- `setup()` / `teardown()` behavior remains unchanged.
+- Archive metadata contains the transformed scenario, so archived tests run correctly without needing `--once` again.
+
+### Tests
+Added unit and integration coverage for:
+- No-scenario scripts with shortcut options.
+- Single custom scenarios preserving scenario config.
+- Multiple-scenario and shortcut-flag errors.
+- `k6 run`, `k6 archive`, and `k6 cloud run` consolidation paths.
+
+Passing relevant packages:
+
+```shell
+go test ./lib ./lib/executor ./internal/cmd ./internal/cmd/tests -count=1
+```
+
+Proxy environment variables were unset during tests because the benchmark proxy blocks the local `example.com` test fixtures.

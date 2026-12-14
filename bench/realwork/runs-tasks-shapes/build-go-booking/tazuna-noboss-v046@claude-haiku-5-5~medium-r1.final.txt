@@ -1,0 +1,25 @@
+The booking service is built to the spec and passes its tests, including under the race detector. Nothing is committed.
+
+**What's in the repo**
+- `booking/booking.go`: `NewHandler(dataDir string) (http.Handler, error)`, the router, validation and the booking rules.
+- `booking/store.go`: persistence. All state (rooms, bookings, both id counters) lives in `dataDir/state.json`, written atomically (temp file, fsync, rename). A change is applied in memory only after its save succeeds; on a failed save the client gets 500 and nothing changes.
+- `booking/booking_test.go`: 12 tests against the handler.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `.gitignore`: ignores `/data/`.
+
+**How the spec is covered**
+- Booking checks run in the spec's order: room 404, body 400, capacity 422, overlap 409. Overlap is half-open, so back-to-back bookings are allowed.
+- The overlap check, insert and save all happen under one write lock, so concurrent requests can't double-book. A test with 50 simultaneous requests for one slot confirms exactly one succeeds.
+- Ids come from counters that are persisted, so they are never reused, even after a delete or a restart.
+- Times are stored and returned in UTC with `Z`.
+- Every response, including 404 and 405, is JSON with `Content-Type: application/json`. A 405 also carries an `Allow` header.
+
+**Choices the spec left open**
+- `title` is stored as sent. Only its emptiness after trimming is checked. Room `name` is stored trimmed, as the spec says.
+- A non-numeric or zero room or booking id gets a 404, not a 400.
+- An oversized body gets 413.
+- Trailing data after the JSON value is a 400.
+
+**Verification**
+- `gofmt`, `go vet` and `go test -race -count=3 ./...` all clean.
+- The tests cover every validation rule, the 8-hour limit, the quarter-hour and UTC conversion, the date filter over midnight, availability gaps, persistence across a restart, a corrupt state file, and the concurrency case.

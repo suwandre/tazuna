@@ -1,0 +1,20 @@
+`return` is now an ordinary template function that works in any template, not just as the last statement of a partial. The changed packages pass, except for failures that also occur without my change (listed below).
+
+**How it works**
+- `partials.Return(args ...any)` returns a new `texttemplate.ReturnError{Value}`. The executor traps it with a panic recovered in `errRecover`, which stops the current template.
+- `Return` has to return `(any, error)`, because Go templates only treat an error as one when it's the second return value.
+- `doInclude` now catches the sentinel and uses `Value` as the partial's result. If a partial never returns, the rendered output is used as before.
+- In a regular template, `ExecuteWithContext` swallows the sentinel, so `{{ with … }}{{ return }}{{ end }}` ends the template early.
+- I deleted the old template rewriting (the return wrapper, `collectReturnNode`, `HasReturn` and `contextWrapper`) and bumped `TemplateVersion` to 3.
+- A small rewrite remains so existing templates keep working: `{{ return add . 42 }}` and `{{ return $x | foo }}` are turned into `return (add . 42)` and `return ($x | foo)`, because `return` is now a plain function.
+
+**Tests**
+- I added `TestReturnEarly`. It covers an early return from a partial, a bare `return`, and an early return from `home.html`.
+- I rewrote the expectation in `TestPartialReturnPanicIssue13600`. The old "wrong number of args for string" error came from the old argument stripping, and the same template now fails earlier with `error calling delimit: can't iterate over`.
+- `go test ./tpl/... ./hugolib/` passes apart from the failures below. I did not run `./check.sh`.
+- `TestVimeoShortcode` fails with and without my change (I checked by stashing it).
+- `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule…` tests also fail. I assumed they need network or git access and did not check them against the unmodified code.
+
+**Behaviour change**
+- Output printed by a partial before its `return` is now discarded, same as before. Output from a partial that never returns is still rendered.
+- A `return` inside a `{{ template "x" }}` call ends the whole enclosing template or partial, not just the inner template.

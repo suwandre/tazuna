@@ -1,0 +1,26 @@
+`k6 run`, `k6 archive`, and `k6 cloud run` now accept `--once`, which runs the test with 1 VU and 1 iteration of its single scenario. The new and targeted tests pass, and the changes are uncommitted on `master`.
+
+**Behavior**
+- **No scenarios:** runs the `default` function once.
+- **One scenario:** the scenario becomes `shared-iterations` with 1 VU and 1 iteration. Its `exec`, `env`, `tags`, and browser `options` are kept. Its executor, `startTime`, and `gracefulStop` are discarded.
+- **Shortcuts in the script, config file, or env** (`options.vus`, `duration`, `iterations`, `stages`) are discarded silently, as the spec says.
+- **Shortcut flags on the command line** (`--vus`, `--iterations`, `--duration`, `--stage`) with `--once` are an error, exit code `InvalidConfig`.
+- **Multiple scenarios** are an error: `--once can run a single scenario only, but the test defines N scenarios`.
+
+**Implementation**
+- `lib/executor/once.go`: `ApplyOnce` derives the shortcuts, requires exactly one scenario, and rewrites it.
+- `internal/cmd/once.go`: the flag, plus the CLI conflict check.
+- `internal/cmd/test_load.go`: the rewrite runs right after config consolidation, on the consolidated options. Archives store those options, so `k6 archive --once` carries the rewritten scenario.
+- The flag is attached only to `run`, `archive`, and `cloud run`. It is not on `inspect`, `cloud upload`, or `deps`, which share the runtime flag set.
+
+**Tests**
+- `lib/executor/once_test.go`: each derivation path, field preservation and discarding, and the error paths.
+- `internal/cmd/once_test.go`: the flag lookup and the CLI conflict check.
+- `internal/cmd/tests/cmd_run_once_test.go`: end-to-end `run --once` (script shortcuts ignored, `exec` preserved, multi-scenario error, CLI conflict error) and `archive --once` (stored options rewritten).
+- `TestBinaryNameHelpStdout` also passes, since `archive` help changed.
+
+**Not verified**
+- `cloud run` with `--local-execution` or against the cloud has no end-to-end test. It uses the same consolidation path as `run`, and I checked that `--once` appears in its help.
+- I did not run golangci-lint.
+
+Per CLAUDE.md, this should go on a feature branch, which I haven't created. I can create one and commit with the required trailer if you want.

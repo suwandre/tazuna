@@ -1,0 +1,18 @@
+Implemented the complete booking service.
+
+**Files**
+- `booking/model.go` — `Room`, `Booking`, `Interval` types and domain errors.
+- `booking/store.go` — thread-safe store with atomic JSON persistence (`dataDir/state.json`), persisted room/booking ID counters, overlap-safe inserts, date filtering, and availability calculation.
+- `booking/http.go` — `NewHandler(dataDir)` plus explicit routing, validation, status mapping, UTC formatting, and JSON error responses.
+- `cmd/rooms/main.go` — serves the handler on `:8080` with `./data` (overridable via flags).
+- `booking/http_test.go` — external-package test suite covering rooms, booking validation order, overlap boundaries, date filtering, availability, deletes/ID reuse, persistence across restarts, routing errors, and concurrent overlapping bookings.
+
+**Key behaviour**
+- Strict RFC 3339 validation (including quarter-hour rules in UTC) and strict `YYYY-MM-DD` dates.
+- Booking validation order: room 404 → body 400 → capacity 422 → overlap 409.
+- Half-open `[start, end)` intervals; availability merges busy intervals and clips to 08:00–18:00 UTC.
+- Every mutation is persisted atomically before responding; a new handler on the same folder restores rooms, bookings, and counters.
+- A single mutex serializes check-then-insert operations, so concurrent requests cannot double-book overlapping times.
+- Unknown paths return 404 JSON; known paths with wrong methods return 405; all JSON responses use `Content-Type: application/json`.
+
+Verification: `go build ./...`, `go vet ./...`, `gofmt -l .`, `go test ./...`, and `go test -race ./...` all pass.

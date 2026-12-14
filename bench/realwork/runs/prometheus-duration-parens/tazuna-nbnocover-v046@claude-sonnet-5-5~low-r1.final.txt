@@ -1,0 +1,11 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. The `promql/parser` and `promql` tests pass.
+
+**Fix:** When the grammar sees `(N)` in a duration position, it now wraps the number as a `*DurationExpr` with `Op: ADD`, `Wrapped: true` and the number as `RHS`. That is a unary plus, which the evaluator in `promql/durations.go` already handles. The change is in `wrapNumberLiteral` and `applyUnaryOpToDurationExpr` in `parse.go`, plus the `paren_duration_expr` rule in `generated_parser.y`.
+
+**Generated parser:** `goyacc` isn't installed and the network is off, so I couldn't regenerate `generated_parser.y.go`. I made the same edit to it by hand. Please run `make parser` once to confirm the generated file matches.
+
+**Printing:** Every case in the issue's failing table now prints with its parens, and the printer test covers them. The one exception is `foo offset +(5)`, which prints `foo offset (5)`. The unary `+` is dropped, as it already was for multi-term wrapped expressions.
+
+**Tests:** I added printer cases for `foo offset (5)`, `+(5)`, `-(5)`, `(5m)`, `-(5m)` and `foo[(5s)]` in `printer_test.go`. I also updated the expected ASTs for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go`. They now expect an `OriginalOffsetExpr` rather than a plain `OriginalOffset`.
+
+**Behaviour change:** A parenthesised literal such as `foo offset (5)` now goes through `OriginalOffsetExpr` (and `RangeExpr` for ranges) instead of setting `OriginalOffset` or `Range` directly. Offsets and ranges still evaluate to the same values.

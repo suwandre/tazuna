@@ -1,0 +1,27 @@
+I've written the QC results for run 42 to `answers.json` in the README's format. **S03 is the only sample that fails acceptance:** only 70.44% of its reads pass, against the 85% threshold.
+
+**Run notes applied:**
+- **S03/S04 barcode swap:** S03's reads come from the `TTAGGCAT` files and S04's from the `TGACCAGT` files.
+- **S05:** its two lanes (L001 and L002) are combined, for 2,550 reads in total.
+- **S08:** left out of every answer, total, condition and list, as the notes say.
+- **S07:** included as normal; the adapter-trimming step handles its adapter dimers.
+
+**Results:**
+
+| Sample | Reads in | Passing | % passing | Mean length | GC % | Duplicate % |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Run as a whole:** 87.88% of reads pass, and 3,899 reads were shortened by adapter trimming.
+- **Discarded reads:** 1,862 were too short, 298 had too many Ns and 634 had low quality.
+- **Most frequent 6-mer:** `GTCCAT` in the control samples and `CTTGAC` in the treated samples.
+
+**How I checked it:** Before running anything, I confirmed that every file is well-formed. Every record has four lines and a 76-base read. Bases are only A, C, G, T and N, and each quality line is the same length as its read. Every read header carries the same barcode as its filename. The calculation is a script kept outside the project (`/tmp/qc42/qc.py`). It follows the protocol steps in order, and the output loads as valid JSON.
+
+My first attempt at running the script failed and left an empty `fastq/answers.json`, which I deleted. The only new file in the project is `answers.json`.

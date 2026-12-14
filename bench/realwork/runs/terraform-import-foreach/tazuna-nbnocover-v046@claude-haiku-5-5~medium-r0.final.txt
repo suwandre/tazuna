@@ -1,0 +1,14 @@
+Multiple `import` blocks targeting different instances of the same `for_each` resource are now all honored. The fix is in place and the relevant tests pass.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) built its result as a map keyed by the *resource* (`ConfigResource`), not by the individual import block. When a second block targeted the same resource, the existing-entry check treated it as a parent-module override and skipped it. So `terraform_data.t["b"]` never got an import target and was planned as a create. This is a 1.16.0 regression. The doc comment said dedup should happen per `To` address, but the code didn't do that.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map now holds a slice of statements per resource. A later block is skipped only when the existing entries come from an ancestor module, which keeps the parent-overrides-child rule. Same-module blocks are all kept. Same-module exact duplicates are still rejected at config load (`configs/module.go`).
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices into one `ImportTarget` per block.
+- Tests:
+  - New `TestContext2Plan_importMultipleBlocksSameForEachResource` (`internal/terraform/context_plan_import_test.go`) with three static blocks on a `for_each` resource. It fails on the original code with the same symptom as the issue, and passes with the fix.
+  - New `internal/refactoring/import_statement_test.go` covering multiple blocks on one resource and the parent-overrides-child rule.
+
+**Verification:** `go test` passed for `./internal/refactoring/`, `./internal/terraform/`, `./internal/configs/...`, and `./internal/command/` (filtered to Import/Validate/Plan). `gofmt` is clean.
+
+**Not addressed:** `concreteResource` in `node_resource_plan.go` still uses `n.importTargets[0].Config` for the `importConfig` field. That only affects which provider is used when generating config. It can pick the wrong `provider =` for a `for_each` resource whose blocks use different provider refs. This is a separate, narrower issue and I left it alone to keep the fix small.

@@ -1,0 +1,19 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The new and related existing tests pass, and golangci-lint reports 0 issues. I left the changes uncommitted on `master`, since you didn't ask for a commit or branch.
+
+**Behavior**
+- **No scenarios:** runs `default()` once with 1 VU and 1 iteration.
+- **Single scenario:** replaced by a `shared-iterations` scenario with 1/1. The name, `exec`, `env`, `tags` and scenario `options` (browser) are kept. Other fields such as `startTime`, `maxDuration` and `gracefulStop` are discarded.
+- **Multiple scenarios:** error, `--once can run a single scenario only, but N scenarios are defined`.
+- **CLI `--vus`, `--iterations`, `--duration` or `--stage` with `--once`:** error, `--once cannot be combined with ...`.
+- **Shortcuts from the script or env:** silently replaced by the 1/1 rewrite, with a warning logged.
+
+**Changes**
+- `lib/executor/execution_config_shortcuts.go`: new `ConfigureSingleIteration`. It is applied to the *consolidated* options, not only the derived ones. `runCloudTest` and archive build from the consolidated options, so the rewrite reaches the uploaded archive.
+- `internal/cmd/options.go`: the `--once` flag in `optionFlagSet`, plus helpers for detecting the flag and rejecting CLI shortcut conflicts.
+- `internal/cmd/test_load.go`: `consolidateDeriveAndValidateConfig` runs the conflict check and the rewrite.
+- Tests: `lib/executor/execution_config_once_test.go` (unit) and `internal/cmd/tests/cmd_once_test.go` (end-to-end for run, archive and cloud run).
+
+**Choices to review**
+- `--once` is registered via `optionFlagSet`, so `k6 cloud upload` also accepts it. It goes through the same path, but the spec didn't list it.
+- The conflict check looks only at CLI flags. Shortcuts from a script or `K6_*` env vars are discarded, not rejected, which matches the spec's "discards" wording.
+- The cloud remote-execution path is covered by conflict and multi-scenario error tests only. I didn't add a success test against the mock cloud server, so the rewritten archive is verified via `k6 archive` rather than an uploaded cloud test.

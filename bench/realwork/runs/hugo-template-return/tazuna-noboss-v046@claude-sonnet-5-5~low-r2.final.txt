@@ -1,0 +1,15 @@
+`return` now works as an early exit in any template, not only as the last command of a partial. The partials, templates and `hugolib` tests pass, apart from the failures noted below.
+
+It works the way you suggested. The `return` function now returns a `*texttemplate.ReturnError` carrying an optional value. The template executor traps it in `internal/go_templates/texttemplate/hugo_template.go` and `exec.go`, and `ExecuteWithContextAndKey` unwraps it.
+
+- **Partials:** the returned value is the partial's result. `partial` still discards the template's output for any partial containing `return`, as before.
+- **Other templates:** a `return` simply ends rendering at that point.
+- **`{{ template "x" }}`:** a `return` inside it ends only that sub-template. I chose this; say if you'd rather it end the whole template.
+- **Transform cleanup:** the old rewriting (the `$_hugo_dot`/`range`/`Set` wrapper and `contextWrapper`) is gone. The transform now only marks partials that use `return`, and rewrites `{{ return a b | c }}` to `{{ return (a b | c) }}`. That keeps the existing syntax such as `{{ return add . 42 }}` working.
+- **API change:** `ExecuteWithContextAndKey` now returns `(any, error)`.
+
+I added `TestReturnEarlyAndInRegularTemplates`. It covers an early return from a partial, a conditional return, a nil return, a return inside a `{{ template }}` block, and a top-level `return` in a regular template.
+
+One behaviour change: `TestPartialReturnPanicIssue13600` now expects the error `can't iterate over`. Previously `{{ return ( delimit . ", " ) | string }}` reported `wrong number of args for string`. The arguments are now evaluated first, so the `delimit` error surfaces earlier.
+
+Failures that remain are `TestVimeoShortcode` and the git-module tests (`TestGitInfoFromGitModule*`, `TestModulePrivateRepo`). All of them need network access, which I assumed is blocked here. I did not run `./check.sh`.

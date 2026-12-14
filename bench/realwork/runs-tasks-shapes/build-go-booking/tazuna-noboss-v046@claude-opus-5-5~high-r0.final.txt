@@ -1,0 +1,27 @@
+I've built the booking service in `./booking`, with `NewHandler(dataDir)` as the spec describes, plus `cmd/rooms/main.go`, which serves it on `:8080` with `./data`. It uses the standard library only. `go vet` is clean and the tests pass with the race detector on. I also ran the real binary and tried it with curl: creating a room, booking with an offset time, checking availability, a 405, a 404 and a delete all behaved as the spec says. Nothing is committed yet.
+
+**How it works**
+- **Routing:** I wrote a small router instead of using Go's built-in one, because the built-in one answers unknown paths and wrong methods in plain text. Here every JSON response, errors included, has `Content-Type: application/json`, and 405s also say which methods are allowed.
+- **Concurrent requests:** one lock covers the capacity check, the overlap check, the insert and the save. Two requests can never book overlapping times, and no id is handed out twice.
+- **Saving:** every change rewrites `dataDir/state.json` safely (write to a temporary file, flush to disk, then swap it in). The file holds the rooms, the bookings and both id counters. Because the counters are saved, a deleted booking's id is not reused after a restart. If a save fails, the change is undone and the request gets a 500. If the file is corrupt, `NewHandler` returns an error instead of starting empty.
+
+**Choices where the spec was silent** — the other services should know these:
+- A room or booking id that isn't a plain positive number (`abc`, `+1`, `0`) gets a 404, not a 400.
+- The booking title is stored trimmed, the same as room names.
+- An empty `?date=` is treated as invalid (400). On the availability endpoint, a missing date is also 400.
+- An unknown room returns 404 before the date is checked, on the list and availability endpoints as well as the booking one.
+- A request body with anything after the JSON, or a value of the wrong type (e.g. `"capacity": 8.5`), is a 400.
+- `HEAD` is answered like `GET`.
+- A trailing slash (`/rooms/`) is a 404.
+- Bookings that start at the same time are listed in id order.
+- The 60-character name limit counts characters, not bytes, so accented names aren't cut short.
+
+**Tests** (`booking/booking_test.go`) cover:
+- every room and booking validation rule, and the order in which they're checked (404 → 400 → 422 → 409);
+- times with offsets converted to UTC, and quarter hours checked in UTC;
+- bookings that touch end-to-start not counting as overlaps;
+- day filtering for bookings that cross midnight;
+- merging free time in availability, including bookings that start before 08:00 or run past 18:00, and a fully booked day returning `"free":[]`;
+- 404 and 405 routing;
+- reloading from the same folder;
+- 40 overlapping booking requests at once (exactly one succeeds), and rooms being created at the same time with clashing names.

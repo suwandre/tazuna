@@ -1,0 +1,18 @@
+`slug` now works on section, taxonomy, and term pages, and it applies to their descendant pages. Your example produces `help/`, `help/how-to-frob/`, `es/ayuda/`, and `es/ayuda/como-frobear/`.
+
+The `hugolib`, `resources/page`, and `common/paths` tests pass, apart from four tests that need GitHub access and fail with a 403 in this sandbox (`TestModulePrivateRepo` and three `TestGitInfoFrom…` tests). The new tests fail without the change.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `Dir` field. Branch pages and regular pages now build their directory from `Dir` instead of `Section.Base()` and `Path.ContainerDir()`.
+- `hugolib/page__paths.go`: `Dir` is computed from the page's section chain. Each section's slug replaces its own segment. Directories without a section page (e.g. `a/b` in `a/b/c`) are kept.
+- `hugolib/page_permalink_test.go`: two end-to-end tests.
+  - `TestSlugInSectionsTaxonomiesAndTerms` covers multilingual sections, a nested section with a regular page, a taxonomy slug, and a term slug.
+  - `TestSlugInSectionsWithDisablePathToLower` covers mixed-case directory names.
+- Docs: `front-matter.md`, `urls.md`, and `multilingual.md` no longer say `slug` is inapplicable to section, taxonomy, and term pages.
+
+**Choices I made**
+- A slug only changes the URL segment and is not urlized, which matches how page slugs already work.
+- `url` and `ExpandedPermalink` still take precedence, as before.
+- Home pages ignore `slug`.
+
+I didn't commit anything, and I didn't run the full `./check.sh`; I ran gofmt and vet on the changed packages.

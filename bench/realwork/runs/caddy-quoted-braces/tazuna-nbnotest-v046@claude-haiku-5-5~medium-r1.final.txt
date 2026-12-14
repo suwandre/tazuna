@@ -1,0 +1,15 @@
+The command still exits 1 in this sandbox. I fixed the one failure that was a real test bug, but the other 9 are caused by the environment, not the code.
+
+**Fixed:** `TestDialWithPlaceholderUnix`, `TestReverseProxyHealthCheckUnixSocket` and `TestReverseProxyHealthCheckUnixSocketWithoutPort` now pass. They built socket paths under `TMPDIR`, which on macOS is too long for the 104-byte Unix socket path limit (`bind: invalid argument`). A new `unixSocketPath` helper in `caddytest/integration/reverseproxy_test.go` puts the socket in a short `/tmp` directory and removes it afterwards. This also fixes a temp-file leak in the old code.
+
+**Not fixed, environmental:**
+- **7 proxy-protocol tests** (`TestProxyProtocol*`, including `ServerAndProxy`): the shell sets `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (and lowercase forms) to a local proxy at `127.0.0.1:62956`, which answers 405 instead of the test backend. With all six variables unset, they pass. Unsetting only one doesn't help. I tried a harness change to ignore the environment proxy in the test client, but it didn't fix it, so I reverted it.
+- **`TestReverseProxySNIPlaceHolder`**: the `http/3` case fails with `write udp ... sendmsg: operation not permitted`. The sandbox blocks the UDP send that QUIC needs. The `http/1.1 + h2` case passes.
+
+**Verification:**
+- Confirmed on the base commit that the 12 listed tests fail there too, so they predate my change.
+- `go test ./caddyconfig/caddyfile/` passes.
+- `go test ./caddytest/integration/` with proxy variables cleared: only `TestReverseProxySNIPlaceHolder` fails.
+- `golangci-lint` reports one `staticcheck` SA1019 at `caddytest/caddytest.go:341` (`DualStack` deprecated). That's existing code I didn't touch.
+
+To get a fully green run, you'd need to run the tests with the proxy variables unset and outside the sandbox, which would let the UDP send work. Should I rerun that way? That's a sandbox override, so it's your call.

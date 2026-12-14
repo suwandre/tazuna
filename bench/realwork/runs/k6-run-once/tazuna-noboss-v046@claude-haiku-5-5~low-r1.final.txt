@@ -1,0 +1,21 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. It runs the script with 1 VU and 1 iteration while keeping the scenario's exec, env, tags and browser options. The new and existing tests pass, and I checked the binary against sample scripts.
+
+**Behaviour, checked with the built binary:**
+- **No scenarios** (script exports `default`): runs `default()` once with 1 VU and 1 iteration.
+- **Single scenario**: runs it as `shared-iterations` 1/1, keeping `exec`, `env` and `tags`.
+- **Multiple scenarios**: fails with `--once can run a single scenario only, but the configuration has 2 scenarios`.
+- **`--once --iterations 10`**: fails with `--once cannot be combined with --iterations`.
+
+**Changes:**
+- `lib/executor/once.go`: new `ApplyOnce`, which rewrites the consolidated options before shortcut derivation. It discards `vus`, `iterations`, `duration` and `stages` from any config layer, including the file and env.
+- `internal/cmd/options.go`: registers the flag and rejects `--once` combined with the CLI shortcut flags.
+- `internal/cmd/test_load.go`: applies the transform after config consolidation, so archive and cloud see the same result.
+- `run.go`, `cloud.go`, `archive.go`: register the flag. I did not add it to the shared option set, so `cloud upload` doesn't accept a flag it would ignore.
+- Tests: `lib/executor/once_test.go` and additions to `internal/cmd/options_test.go`.
+
+**Choices I made beyond the spec:**
+- The spec only names `--iterations` as a conflict. I made `--vus`, `--duration` and `--stage` conflict too, since `--once` overrides all of them.
+- `--once` ignores `vus`, `iterations`, `duration` and `stages` in config files and env vars without warning. The spec asked for that, but it is silent.
+- A scenario's start time and graceful stop are reset rather than kept, since the spec lists them among the fields to discard.
+
+I did not commit anything, and I did not run `make lint`.

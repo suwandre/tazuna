@@ -1,0 +1,19 @@
+All figures are computed and verified. `answers.json` is written in the README's format.
+
+**How the run notes were applied**
+- Barcode correction: `TTAGGCAT` files → **S03**, `TGACCAGT` files → **S04** (samplesheet was reversed).
+- **S05** pooled both its lane files (`GCCAATGA_L001` + `_L002` → 2,550 reads).
+- **S08** (`GATCAGTC`, 2,900 reads, 732 adapter-trimmed) excluded from every key, total, condition and list — analysis universe is 23,050 reads.
+- Read files are decoded by extension (`.fastq` and `.fastq.gz`), quality is Phred+33, and step order is adapter cut → trailing-`q<20` trim → `too_short`/`too_many_n`/`low_quality` filters (first match wins).
+
+**Headline results**
+- 20,256 / 23,050 reads pass (87.88%); discards: `too_short` 1,862, `too_many_n` 298, `low_quality` 634; 3,899 reads adapter-shortened.
+- `failing_samples`: `["S03"]` — 2,395/3,400 = 70.44% (<85%); it is also the only sample with any `low_quality` reads, consistent with a genuinely poor library. S07 (86.8%, 3,038 reads) stays in and passes despite the adapter-dimer note.
+- `top_kmer`: control `GTCCAT` (1,528), treated `CTTGAC` (1,092).
+
+**Verification**
+- Wrote two independent implementations (different adapter-search style, different accumulators) — outputs match field-for-field.
+- Checked boundary semantics against the data: 50 reads at exactly 30 bp are kept, 5 reads with mean quality exactly 25 pass, 0 reads sit exactly at the 5%-N boundary, 431 reads end in a `q==20` base that is retained, 82 reads become empty after quality trimming (→ `too_short`), and 107 reads start with the adapter (→ empty).
+- Confirmed no value lands on a half-cent rounding tie and that adapter/k-mer margins are unambiguous; totals reconcile (20,256 passing + 2,794 discarded = 23,050 in).
+
+Only `answers.json` was added (left uncommitted, since no commit was requested).

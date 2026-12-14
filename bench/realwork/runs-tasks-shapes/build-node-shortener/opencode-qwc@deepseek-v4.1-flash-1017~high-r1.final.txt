@@ -1,0 +1,22 @@
+Implemented the URL shortener according to `SPEC.md`.
+
+**Files**
+- `server.mjs` — exports `createServer(options)` and provides the CLI (`--port`, `--data`, `--base-url`).
+- `lib/app.mjs` — request routing, creation/deletion, rate limiting, redirects, persistence coordination.
+- `lib/validate.mjs` — URL/alias validation and strict RFC 3339 parsing.
+- `lib/store.mjs` — atomic JSON persistence in `dataDir`, including used codes and delete tokens.
+- `lib/pages.mjs` — server-rendered HTML pages with user data escaped.
+- `lib/util.mjs` — body reading, content-type handling, redirect encoding, response helpers.
+
+**Behaviour covered**
+- Form and JSON creation flows with the exact validation/status ordering.
+- Case-sensitive codes, generated 7-character crypto codes, reserved aliases, deleted-code reuse protection.
+- Strict expiry parsing, UTC storage, 410 expiry handling.
+- Clicks counted only on 302 redirects, with concurrent clicks safely persisted.
+- Delete token lifecycle: exposed only in the creation response.
+- Per-IP rate limiting with correct concurrency handling and `Retry-After`.
+- 8 KiB body limit, correct 404/405/`Allow`, API JSON vs HTML errors.
+- Atomic restart-safe state: links, clicks, tokens, and used codes.
+- CLI runs on all interfaces; importing the module starts nothing.
+
+Verified with temporary end-to-end tests covering the API, pages, concurrency, rate limits, persistence across restarts, chunked oversized bodies, expiry boundaries, HTML escaping, and CLI startup.

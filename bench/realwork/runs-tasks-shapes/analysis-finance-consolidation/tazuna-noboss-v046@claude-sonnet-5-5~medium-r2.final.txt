@@ -1,0 +1,23 @@
+I've answered all the memo's questions in `answers.json`, in the format it asks for.
+
+| Question | Answer |
+|---|---|
+| Revenue | $32,277,713.15 |
+| COGS | $9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex: marketing | $4,138,147.30 |
+| Opex: R&D | $6,072,650.41 |
+| Opex: G&A | $4,317,033.21 |
+| Operating income | $8,307,785.34 |
+| Intercompany revenue eliminated | $1,744,148.40 |
+| Top customers | C-5283, C-6732, C-1478 |
+| Q4 vs Q3 revenue growth | 5.76% |
+| Reversal entries excluded | 840 |
+
+I implemented the memo's rules as written in a script. I did not cross-check the results independently. The script found no unknown account codes and no reversals pointing at missing entries.
+
+- **Duplicates:** the three exports hold 23,292 rows but only 23,220 distinct entry ids. I counted each id once, as the memo says for DE01.
+- **Reversals:** the 840 is counted by distinct entry id. It covers each reversing entry and the entry it cancels, across all dates and all three files.
+- **Intercompany:** I excluded entries whose counterparty is one of our subsidiary codes from every figure. Their revenue appears only in the intercompany line.
+
+I ran the script from `/tmp/s/a.py`, outside the project folder. It is not in the repo, so nothing there will regenerate the numbers.

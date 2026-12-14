@@ -1,0 +1,10 @@
+Quoted `{` and `}` are no longer treated as block delimiters, so the Caddyfile from the issue (`respond "{"` inside a `:8080` block) now parses. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I didn't run the full `go test -race -short ./...`, the linter, or the integration tests.
+
+**What changed**
+- **`dispenser.go`:** I added `isOpenBrace()` and `isCloseBrace()` helpers. They are true only for an unquoted `{` or `}`. `NextArg`, `NextBlock` and `ArgErr` now use them.
+- **`parse.go`:** the server-block, directive and block-contents parsing, snippet detection, and the open/close-brace assertions use the same helpers. The address loop and the snippet-detection switch got the equivalent `!token.Quoted()` check.
+- **`parse_test.go`:** `TestParseQuotedBraces` covers `"{"`, `"}"`, both together, and a backtick-quoted `` `{` ``.
+
+I didn't touch the `{}` and `{block}` handling.
+
+Since this touches the Caddyfile parser, it would be worth a close read before merging. Per the project's AI-disclosure rules, mention in the PR that Claude Sonnet 5.5 generated the change.

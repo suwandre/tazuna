@@ -1,0 +1,23 @@
+Done — `answers.json` written in the memo's format.
+
+| Line | FY2025 (USD) |
+|---|---|
+| Revenue | 32,277,713.15 |
+| COGS | 9,442,096.89 |
+| Gross margin | 70.75% |
+| Opex — marketing | 4,138,147.30 |
+| Opex — R&D | 6,072,650.41 |
+| Opex — G&A | 4,317,033.21 |
+| Operating income | 8,307,785.34 |
+| Intercompany revenue eliminated | 1,744,148.40 |
+| Q4 vs Q3 revenue growth | 5.76% |
+
+Top external customers: `C-5283` (2.36M), `C-6732` (1.92M), `C-1478` (1.71M). Reversal entries excluded: 840.
+
+How it was computed (Python/Decimal, exact FX per month, rounding only at the end):
+- **Parsing:** DE01 semicolon/decimal-comma/`DD.MM.YYYY` and renamed columns handled; US01 `MM/DD/YYYY`; JP01 integer yen.
+- **Duplicate DE01 lines:** 7,812 rows → 7,740 unique entry ids (72 exact duplicate rows dropped). All duplicate groups were byte-identical, so no ambiguity.
+- **Reversals:** every `Storno-von`/`reverses` target exists in the same file; no chains or self-reversals. 140/142/140 reversing entries in US/DE/JP + their targets = 840 entries excluded across all dates (rule 2 is date-agnostic).
+- **Intercompany:** counterparties US01/DE01/JP01 dropped from all figures (also excluded from `top_customers`); reflected separately as the eliminable revenue figure.
+- **Revenue:** `revenue` accounts minus `contra_revenue` (4900), with negative revenue amounts reducing revenue as recorded.
+- **Quarters:** Q3 = Jul–Sep 2025 (8,188,206.41), Q4 = Oct–Dec 2025 (8,660,038.28), after all eliminations.

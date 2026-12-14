@@ -1,0 +1,15 @@
+I've written all 12 answers to `answers.json` in the memo's format. The file parses as valid JSON. I haven't cross-checked the figures with a second method.
+
+Headline results:
+- **Longest heatwave:** ST04, 15 days from 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, at -21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicate rows dropped:** 235 across all files.
+
+How I handled the memo's rules and the changelog:
+- **ST03 temperatures:** I converted them from Fahrenheit to Celsius for rows before 2025-04-15T09:00Z, as the changelog says, and left later rows alone. I converted before any rounding. As a plausibility check, the coldest ST03 night works out to about -7 °F in the raw file.
+- **Duplicates:** I kept only the first row for each timestamp in file order, including rows outside 2025 and rows whose first copy had a missing value.
+- **Units and missing values:** I divided the `.jsonl` precipitation by 10 to get mm, and treated `-9999` as missing in every field.
+- **Days and hours:** I shifted timestamps by each station's UTC offset and kept only local 2025. A day counts as complete with at least 18 valid temperatures. Rounding was applied only to the final figures.
+
+The script I used is in `/tmp/work/a.py`, outside the repository, so `answers.json` is the only new file there.

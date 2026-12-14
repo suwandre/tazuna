@@ -1,0 +1,22 @@
+Implemented the fix so quoted braces are treated as ordinary tokens during Caddyfile parsing.
+
+Changes:
+- Updated block parsing in `caddyconfig/caddyfile/parse.go` to ignore quoted `{`, `}`, and `"{}"` tokens in:
+  - server block addresses
+  - directive nesting
+  - block token collection
+  - imports and snippet detection
+  - opening/closing brace assertions
+- Updated `caddyconfig/caddyfile/dispenser.go` so `NextArg`, `NextBlock`, and `ArgErr` ignore quoted braces.
+- Added regression tests in `parse_test.go` and `dispenser_test.go`, including the reported config.
+
+Verified:
+- `go test -race ./caddyconfig/caddyfile/...`
+- `go test ./caddyconfig/...`
+- `go test ./caddytest/integration -run TestCaddyfileAdaptToJSON`
+
+The reported config now adapts successfully:
+
+```json
+{"apps":{"http":{"servers":{"srv0":{"listen":[":8080"],"routes":[{"handle":[{"body":"{","handler":"static_response"}]}]}}}}}}
+```

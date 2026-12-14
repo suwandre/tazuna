@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud run`. It runs a script with 1 VU and 1 iteration while keeping the scenario's `exec`, `env`, `tags`, and browser `options`. The new tests pass, and `golangci-lint` reports 0 issues on the touched packages. Nothing is committed.
+
+**Behavior**
+- **No scenarios:** runs `default()` once with 1 VU and 1 iteration.
+- **Single scenario:** replaces its executor with `shared-iterations` at 1/1. `startTime` and `gracefulStop` are also reset, so only `exec`, `env`, `tags`, and `options` carry over.
+- **Multiple scenarios:** fails with `the --once flag can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration`, or `--stage` on the CLI:** fails with `--once cannot be combined with --<flag>`. Script-level or env-level values of those options are silently discarded.
+- **`--once` is not read from the config file or from `K6_ONCE`.**
+
+**Design choices**
+- The transform runs on the consolidated options, not only the derived ones. The `cloud run` remote path sends consolidated options into the archive, so this is the only place that keeps all paths consistent. I confirmed the archive contains the `shared-iterations` scenario.
+- The flag is defined on `run`, `archive`, and `cloud run` only. `cloud upload` doesn't accept it. The proposal didn't list `cloud upload`, so tell me if you want it added.
+
+**Changes**
+- `lib/executor/execution_config_shortcuts.go`: new `DeriveSingleIterationScenario`.
+- `internal/cmd/config.go`: `Once` field on `Config`, the flag set, and the conflict checks.
+- `internal/cmd/test_load.go`, `run.go`, `archive.go`, `cloud_run.go`: wiring.
+- New tests: `lib/executor/execution_config_shortcuts_once_test.go`, `internal/cmd/once_test.go`, and `internal/cmd/tests/cmd_run_once_test.go`.
+
+**Testing**
+- The new tests pass under `-race`.
+- I manually ran the proposal's four cases with a built binary.
+- Pre-existing failures that also fail on an untouched base checkout: `TestRunTags`, `TestSSLKEYLOGFILEARelative`, `TestSSLKEYLOGFILEAbsolute`, and `TestStdLogOutputIsSet`. I didn't fix them.
+- `TestVUHandleRace` and `TestVUHandleStartStopRace` failed once in a broad run and passed on rerun. I didn't verify them against base; they look timing-sensitive.
+- I did not run a real `k6 cloud run` against Grafana Cloud because it needs auth. The remote path is covered only by code reading.

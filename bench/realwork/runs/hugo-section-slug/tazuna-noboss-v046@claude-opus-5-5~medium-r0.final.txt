@@ -1,0 +1,18 @@
+Setting `slug` on a section, taxonomy or term page now changes that part of the URL for the page itself and for everything below it. Your example now builds to `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test, `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go`, passes. It covers your example plus:
+- a plain page inside a section that has a slug;
+- a nested section, and a page in a subfolder that isn't a section;
+- a taxonomy slug (`/es/etiquetas/`) and a term slug (`/es/etiquetas/fu/`);
+- the default language, where no slug is set and URLs stay unchanged.
+
+The rest of `./hugolib/...` and `./resources/page/...` also passes, except for 4 module and git tests that fail the same way without my change (they need network access). gofmt and `go vet` are clean. `./check.sh` stopped early because it couldn't download staticcheck with the module proxy off, so staticcheck didn't run.
+
+**How it works:** when building a page's path, `createTargetPathDescriptor` in `hugolib/page__paths.go` walks up through the parent sections and swaps in any slugs it finds. When a slug changes the path, it's stored in a new `Dir` field on `TargetPathDescriptor`. `CreateTargetPaths` uses it in place of the section path (for section pages) or the folder path (for regular pages). When no slug is involved, `Dir` is empty and paths are built exactly as before.
+
+**Behaviour to be aware of:**
+- `url` in front matter and the `permalinks` config still take priority over this.
+- A `url` set on a section is not passed down to its child pages. Only slugs are.
+- I haven't tested `hugo server`. If you change a section's slug while it's running, the child pages may keep their old URLs until a full rebuild.
+
+Nothing is committed.

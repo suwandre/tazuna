@@ -1,0 +1,16 @@
+Implemented the URL shortener from `SPEC.md`.
+
+## What changed
+
+- **`server.mjs`** — exports `createServer(options)` returning an unlistened `node:http` server, plus CLI handling for `--port`, `--data`, `--base-url`, and `--help`.
+- **`lib/validate.mjs`** — URL/alias validation, strict RFC 3339 expiry parsing with calendar validation, crypto-generated 7-character codes and 43-character delete tokens.
+- **`lib/store.mjs`** — persistent JSON storage with atomic temp-file/rename writes, a serialized write queue for concurrent requests, and a permanent used-code namespace for deleted links.
+- **`lib/limiter.mjs`** — per-IP sliding 60-second rate limiter with correct `Retry-After` rounding.
+- **`lib/pages.mjs`** — escaped HTML pages for the home form, create success/errors, stats, 404, 410, 405, 413, 415, 429, and 500.
+- **`test/server.test.mjs`** — 16 tests covering pages, API, validation order, expiry, rate limits, deletion/auth order, persistence across restart, concurrent clicks, method handling, escaping, and the CLI.
+- **`package.json` / `README.md`** — added `npm test` and usage/API notes.
+
+## Verification
+
+- `npm test` — **16/16 tests pass**.
+- Manually verified CLI startup on all interfaces (IPv4 + IPv6), redirect encoding for non-ASCII and existing percent escapes, concurrent click persistence, and generated/aliased route behaviour.

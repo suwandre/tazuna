@@ -1,0 +1,11 @@
+`slug` in the front matter of a section, taxonomy or term page now sets that page's URL segment, and the descendant URLs follow. Your example gives `es/ayuda/` and `es/ayuda/como-frobear/`. The new test passes, and I confirmed it fails without the change.
+
+The failing tests are all network-bound: the module and git-info tests and the remote-resource ones. In each case the output points to the sandbox blocking network access (a 403 on the CONNECT tunnel, `GOPROXY=off`) rather than to this change. I didn't run them on a clean checkout, so that's unconfirmed. `./check.sh` stopped before its staticcheck step because the sandbox couldn't download it, so lint wasn't run.
+
+- **How it works:** Hugo builds the directory part of the URL with each ancestor section's slug swapped in for its folder name. It applies to sections, taxonomies, terms and regular pages, including bundles. The change is a new `SlugDir` field in `resources/page/page_paths.go` and a `sectionSlugDir` helper in `hugolib/page__paths.go`.
+- **Precedence:** a configured `[permalinks]` pattern or a page's own `url` still wins over a section slug. A home-page slug is ignored.
+- **Sections without an `_index`:** a directory with no `_index.md` has no front matter to carry a slug, so it keeps its folder name.
+- **Behavior change:** a `slug` on an existing `_index.md`, taxonomy or term page was previously ignored and now changes its URL.
+- **Test:** `TestSectionSlug` in `hugolib/page_permalink_test.go` covers a multilingual site with a section slug, a bundle slug, a nested section slug and a taxonomy-plus-term slug. It also checks that English URLs are unchanged.
+
+I didn't test `hugo server` rebuilds. If you edit a section's slug there, I haven't confirmed that its descendant pages' URLs refresh without a restart.

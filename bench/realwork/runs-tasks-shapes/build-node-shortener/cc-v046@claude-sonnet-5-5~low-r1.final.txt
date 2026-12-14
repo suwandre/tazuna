@@ -1,0 +1,21 @@
+I've written the shortener in `server.mjs`, using only Node's standard library. I only ran a few quick smoke checks by hand, not a full pass over the spec, and I haven't written any tests.
+
+What the checks covered:
+- **Create and redirect:** creating a link through the API with an alias and a timezone-offset expiry worked. The redirect percent-encoded `é`, and the click count on the stats page went up.
+- **Errors and limits:** a form submission with a bad URL gave a 400 with the form re-filled and the alias HTML-escaped. A `PUT` on `/api/links` gave a 405 with an `Allow` header. The 10-per-minute limit gave a 429 on the 10th creation request attempt.
+- **Alias and form success path:** a form submission with a 2-character alias returned 400 as expected, but I never ran a successful form creation, so the success page is unchecked.
+
+Not checked at all:
+- Restart persistence, concurrent clicks, and the 413, 415, 401, 403, 404 and 410 responses.
+- Expiry edge cases such as February 30 or a time over 365 days out.
+- The `Retry-After` value on the 429.
+
+Choices the spec left open:
+- **HEAD requests:** `HEAD` on a short link gets a 405, because I only allow `GET` there.
+- **POST on any code:** `POST /{code}` and `POST /{code}/stats` get a 405 whether or not the code exists.
+- **Generated codes:** a generated code that happens to be a reserved word, like `Shorten`, is rejected and regenerated.
+- **Client IP:** the rate limit uses the socket's address, not `X-Forwarded-For`, so behind a proxy all clients share one limit.
+
+Data is stored as an append-only log at `dataDir/links.log`. Each change is synced to disk before the response is sent. Delete tokens are stored as hashes. A half-written last line is skipped when the server starts.
+
+I also left stray test output in `/tmp` (the `t.sh` script and a few `shd*` and `shx` data folders). The repo itself only has the new `server.mjs`, uncommitted.

@@ -1,0 +1,21 @@
+I built `sitegen` in Python 3 with only the standard library, and it runs exactly as the spec says: `python3 -m sitegen build SRC OUT`. The example site builds cleanly (exit 0), and a 22-test suite (`python3 -m unittest`) passes.
+
+**Files**
+- `sitegen/post.py` — front matter and post model: line splitting (`\n`/`\r\n`), `---` delimiters with trailing spaces, the five keys, per-post problem collection, date, tag and slug validation.
+- `sitegen/markdown.py` — the block parser (code fences, headings, lists, paragraphs) and inline markup in the spec's order: code spans → escaping → links → `**strong**` → `*em*`, plus plain-text extraction for feed summaries.
+- `sitegen/templates.py` — one-pass placeholder replacement (inserted values are never re-scanned), `html.escape` for text values, raw insertion for HTML values.
+- `sitegen/build.py` — loading, error reporting, page rendering, post/tag ordering (date newest first, then slug), the Atom feed (10 newest entries, no clock), static copying, and output replacement.
+- `tests/test_sitegen.py` — covers the tricky details below.
+
+**Details the tests pin down**
+- All invalid posts are reported together, plus template problems in the same run; nothing is written and OUT is left untouched on error.
+- A shared slug is reported on the later file by file name, naming the earlier one, drafts included.
+- Every error line is exactly `error: PATH: MESSAGE` on stderr with exit status 1.
+- Emphasis follows the spec literally: `2 * 3 * 4` gives `<em> 3 </em>`, `**a**` gives `<strong>a</strong>`, and `*a*` inside `**…**` works.
+- A link consumes the URL up to `)`, so `[x](u))` renders the link and leaves `)` as text — the example site's `[a link](https://example.com/?a=1&b=2).` shows the same result.
+- Drafts are fully validated but get no page, tag page or feed entry; a tag used only by drafts gets no page.
+- Feed dates at `T00:00:00Z`, `1970-01-01T00:00:00Z` when empty, trailing slashes removed from `base_url`, and XML escaping applied.
+
+Where the spec left input open (a missing `site.json`, a non-string value there, or files that aren't valid UTF-8), I report a clear error instead of publishing a broken page, since an invalid site should not be built.
+
+I also added a `.gitignore` for Python cache files.

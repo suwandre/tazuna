@@ -1,0 +1,21 @@
+Parenthesised single literals now survive the `String()` round-trip in duration positions. All five lossy cases from the issue print their parentheses, and the existing `(5s + 1s)`-style cases are unchanged. Nothing is committed.
+
+**Root cause:** the grammar folds a bare number in `offset` or `[...]` into a plain `time.Duration`/`Range` field, so the parentheses were gone before printing. Multi-term expressions survived only because they stay as a `*DurationExpr` with `Wrapped`.
+
+**What changed (all in `promql/parser/`):**
+- `ast.go`: `NumberLiteral` gets an unexported `wrapped` flag. It's unexported, so no public API change.
+- `printer.go`: `NumberLiteral.String()` prints the parens when `wrapped` is set, with any sign outside them, e.g. `-(5)`.
+- `parse.go`: new helper `durationExprOf`. A parenthesised literal is kept as a `DurationExpr` instead of being folded. Unparenthesised literals still fold exactly as before.
+- `generated_parser.y` and `generated_parser.y.go`: the paren rule sets `wrapped`, and the offset/range/step actions use the helper. Both files got the same action-code edits.
+- Tests:
+  - `parse_test.go`: the `foo offset +(5)` and `-(5)` expectations now show the kept expression instead of a folded value.
+  - `printer_test.go`: round-trip cases for the issue's table.
+  - `promql/durations_test.go`: checks that the engine still evaluates `offset (1m)`, `[(5s)]` and `offset -(5)` to the right durations.
+
+**Verification:** `go test` passes for `./promql/...`, `./rules/...`, `./model/rulefmt/...` and `./cmd/promtool/...`. `go vet` is clean on `promql/parser`.
+
+**Caveats:**
+- I didn't regenerate the parser with goyacc. The goyacc I could build from the module cache (v0.48) doesn't reproduce the committed tables byte-for-byte, so I hand-edited the action code in both files. Please run `make parser` with the pinned goyacc v0.6.0 and confirm the output only differs in the action code.
+- Because the offset is now evaluated from `OriginalOffsetExpr`, the AST for `foo offset (5)` changes. Evaluated values are the same, and the engine tests pass.
+- `make lint` isn't run here since golangci-lint isn't installed.
+- Per AGENTS.md, the eventual PR needs a `release-notes` block (likely `[BUGFIX]`), a signed-off commit, and a closing reference if there's an issue number. I haven't created a commit or PR since you didn't ask for one.

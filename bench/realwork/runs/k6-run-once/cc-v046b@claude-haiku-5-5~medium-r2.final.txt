@@ -1,0 +1,27 @@
+`--once` is implemented on branch `add-once-flag`. It works for `k6 run`, `k6 archive`, and `k6 cloud run` (including `--local-execution`). The new tests pass, and lint reports 0 issues.
+
+**Behaviour**
+- **No scenarios:** runs `default()` as a `shared-iterations` scenario with 1 VU and 1 iteration.
+- **Single scenario:** keeps its name, `exec`, `env`, `tags`, and scenario `options` (browser options included). It becomes `shared-iterations` with 1/1, and `duration`, `stages`, `startTime`, `gracefulStop`, and `maxDuration` are dropped.
+- **Multiple scenarios:** exit 104 with `--once can run a single scenario only`.
+- **`--vus`, `--iterations`, `--duration`, `--stage`:** exit 104 with `--once cannot be combined with the \`<name>\` option`.
+- **`cloud upload`:** rejects `--once` as an unknown flag, since it doesn't run a script.
+
+**Choices I made where the spec was open**
+- The transform runs on the consolidated options, before shortcut derivation. That way `archive` and `cloud run` store the once-transformed scenario too; I checked the archive metadata.
+- Shortcut conflicts are checked against the consolidated options, so a `vus`/`duration`/etc. set in the script or via `K6_*` env also errors, not only the CLI flags.
+- `--once` is a CLI flag only. It isn't read from the config file or env.
+- `--once` only leaks `exec` when it differs from the default function, so archives for default-function scenarios stay unchanged.
+
+**Changes**
+- `lib/executor/once.go` (+ `once_test.go`): the transform and its unit tests.
+- `internal/cmd/config.go`, `test_load.go`, `run.go`, `cloud.go`, `archive.go`: flag registration and the hook.
+- `internal/cmd/once_test.go` and `testdata/once/`: end-to-end CLI tests for the error paths and the single-run behaviour.
+
+**Test results**
+- `lib/executor` passes under `-race`.
+- `internal/cmd`: all new `TestOnceFlag` cases pass. One existing test, `TestStdLogOutputIsSet`, fails, and it also fails on an untouched `master` worktree, so it's unrelated.
+- The `default()` test case would also pass without the flag, since that path already defaults to 1/1. The single-scenario case is the one that actually distinguishes behaviour.
+- I did not run `cloud run` end-to-end because it needs a cloud token and network. I only checked that its config error fires before any upload.
+
+Nothing is committed. Say if you want me to commit on `add-once-flag` and open a PR against `main`.

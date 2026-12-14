@@ -1,0 +1,29 @@
+Done — `answers.json` is written in the README format.
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — ST / LT before netting | −13,586.32 / 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss c/f to 2026 | 2,412.40 |
+| Rental income | 36,431.56 |
+| **Total income** | **192,909.73** |
+| Deductions — donations / childcare / work | 5,395.60 / 6,940.75 / 624.47 |
+| Taxable income | 156,948.91 |
+| Income tax | 31,244.67 |
+| Credits — child / dividend | 2,825.42 / 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **7,664.54** (payable) |
+
+Key points applied:
+- Used the corrected Westbrook statement only; excluded all 2024 statements/certificates and the 2024 balance/interest/refund in the tax account.
+- Included Lumen’s 2025 interest credits and corrections alongside the three 2025 certificates.
+- Dividends counted gross on pay date; only TWX withholding treated as tax paid.
+- Northgate sales matched to the named lot; Fernhill matched FIFO per account/security by trade date then trade id; cancelled trades ignored; prior-year 13,300.22 loss applied subject to the half-of-net-gain cap.
+- Rental on a cash basis: excluded January 2025 rent received in Dec 2024, included January 2026 rent received in Dec 2025; excluded deposits, improvements and mortgage principal; shared costs at 96/175; 2% building depreciation.
+- Donations only where the charity was registered on the donation date, after refunds and per-charity cap; childcare only for Pia and Ole (both under 13 on 31 Dec); work expenses only above 600 per adult.
+- Child credit for Max, Pia and Ole (Lina was 18 on 31 Dec).
+
+Verified by independently recomputing total income, taxable income, bracket tax, credits and balance, and by re-running the capital-gains matching with exact fractions; the JSON parses cleanly.

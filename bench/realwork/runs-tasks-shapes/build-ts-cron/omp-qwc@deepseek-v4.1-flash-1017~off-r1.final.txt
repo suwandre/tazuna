@@ -1,0 +1,18 @@
+`src/cron.ts` implements SPEC.md. Node runs it directly (erasable syntax only, no imports).
+
+**Design**
+- `parseField` expands one field: `*`, values, names (own field only, case-insensitive), ranges `a-b` (`a>b` rejected), steps `/n` (`*/n`, `a-b/n`, `a/n` = `a-L/n`). DOW `7` folds to `0` after expansion, so `5-7` → `[0,5,6]` and `1/2` → `[0,1,3,5]`.
+- `Schedule` carries the spec's five arrays plus `dayOfMonthIsStar` / `dayOfWeekIsStar`, set when the field's *first* item starts with `*`, used for the OR/both day rule.
+- Never-fires check (spec rule, applied when DOW starts with `*`): a DOM ≥29 outside February is impossible only in months without a 31st; 29/30 in February always occurs (leap years); everything else occurs in every month.
+- `nextRuns` jumps by month/day, never by minute: rejects invalid month, normalizes past end of month using Gregorian leap rule (2100 not leap), then emits matching hour/minute pairs strictly after the floored minute of `from`. `from` is not mutated. `count`/`from` validated with `RangeError`.
+- Parsed schedules are interned in a `Map` so repeated `nextRuns`/`matches` calls skip parsing.
+- Non-string `expr`, non-Date `date` → `CronError`/`RangeError` instead of a `TypeError`; years beyond 9999 → `CronError`.
+
+**Verification** (scratch harness in a temp copy, after the last edit): all passed —
+- ±100 assertions of expansions (`*/15`, `5/20`, `10-30/7`, `1/21`, `*/5` DOM, `*/2` DOW, `5-7`, `7`, `0-7`, month/dow name ranges, dedupe, tabs/whitespace) and all macros.
+- `nextRuns` boundaries (10:00:00 → 11:00, 09:59:59.999 → 10:00, `*` from 10:00:30 → 10:01), OR/both day rules for both fields, 31st months, leap years incl. 2096→2104 across 2100, pre-epoch dates, `from` untouched, 1000 results.
+- ~45 invalid expressions each throw `CronError` with `name === "CronError"` (`1.5`, `JANUARY`, `MON` in month, `1,,2`, `5-3`, `1-`, `*/0`, `*/`, `/5`, `*/1.5`, `1-5/2/3`, `0 0 30 2 *`, `0 0 31 4,6,9,11 *`, `@reboot`, …); valid edge cases (`0 0 31 2,4,6 *`, `0 0 30 2 SUN`) parse; `count` 0/1001/1.5/NaN and invalid dates throw `RangeError`.
+- 3000 random expressions cross-checked minute-by-minute against `matches`: `nextRuns` agreed every time.
+- 200 runs of `0 0 29 2 *` in ~2 ms.
+
+Not run: `tsc` (no npm; not installable here), so types are unverified by a compiler.

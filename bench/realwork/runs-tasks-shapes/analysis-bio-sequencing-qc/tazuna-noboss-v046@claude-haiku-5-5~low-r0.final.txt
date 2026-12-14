@@ -1,0 +1,21 @@
+I wrote the run 42 QC figures to `answers.json` in the README's format. Only S03 fails the acceptance threshold.
+
+Two things in the run notes changed the analysis:
+- **Barcode swap:** S03 and S04 were swapped in the sample sheet, so `TTAGGCAT` reads are S03 and `TGACCAGT` reads are S04.
+- **Withdrawn sample:** S08 is left out of every figure, including the totals, condition k-mers and failing list.
+
+S05 spans two lanes, so I counted reads from both `GCCAATGA` files.
+
+| Sample | Reads in | Passing | % passing | Failing? |
+|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | no |
+| S02 | 3200 | 2902 | 90.69 | no |
+| S03 | 3400 | 2395 | 70.44 | **yes** |
+| S04 | 3000 | 2749 | 91.63 | no |
+| S05 | 2550 | 2358 | 92.47 | no |
+| S06 | 3800 | 3494 | 91.95 | no |
+| S07 | 3500 | 3038 | 86.80 | no |
+
+Across the seven samples, 87.88% of reads pass. The top 6-mers are `GTCCAT` for control and `CTTGAC` for treated. 3,899 reads were adapter-trimmed. Discards were 1,862 too short, 298 too many N and 634 low quality.
+
+I computed these with a script in `/tmp/rw42-qc/qc.py`, outside the data directory. It checks the record structure and the per-read rules as the protocol states them. I did not cross-check the results with a second implementation.

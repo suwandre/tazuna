@@ -1,0 +1,15 @@
+Implemented `--once` for `k6 run`, `k6 cloud run` (including `--local-execution`), and `k6 archive`.
+
+What changed:
+- Added the `--once` flag and CLI conflict validation against `--vus`, `--iterations`, `--duration`, and `--stage`.
+- Added `ApplyOnce`, which replaces the executor with `shared-iterations` at 1 VU / 1 iteration while preserving scenario name, `exec`, `env`, `tags`, and browser `options`.
+- Applies the transformation after config consolidation so script/config-layer scenarios are handled correctly, and before archive/cloud serialization.
+- Multiple scenarios now fail with `--once can run a single scenario only`.
+- Added unit tests for transformation/conflicts and integration tests for `run`, `archive`, setup/teardown, preserved `exec`, and multi-scenario errors.
+
+Verification:
+- `go test ./lib/executor`
+- `go test ./internal/cmd -run 'TestConfigConsolidation|TestGetOptionsOnce|TestArchive|TestConfig'`
+- `go test ./internal/cmd/tests -run 'TestRunOnce|TestArchiveOnce|TestSimpleTestStdin|TestWrongEnvVarIterations|TestExecutionTestOptionsDefaultValues'`
+
+All targeted tests pass. The full `internal/cmd` package run encountered an unrelated network-dependent `TestStdLogOutputIsSet` failure because outbound requests are blocked in this environment.

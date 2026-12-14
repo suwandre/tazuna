@@ -1,0 +1,23 @@
+Parentheses around a single literal in a duration position now survive `String()`. The fix is in `promql/parser`, and the targeted tests pass.
+
+**Cause:** `paren_duration_expr` only set `Wrapped` on a `*DurationExpr`. A `*NumberLiteral` was returned unchanged, and `-(5)` was folded straight into `Val = -5`.
+
+**Change:**
+- `promql/parser/parse.go`: new `parenDurationExpr` helper. A parenthesised `*NumberLiteral` is wrapped in a unary `ADD` `*DurationExpr` with `Wrapped: true`. `applyUnaryOpToDurationExpr` does the same for `-(…)`/`+(…)`, so the `-` becomes an outer `SUB` node.
+- `generated_parser.y` and `generated_parser.y.go`: the `paren_duration_expr` action now calls the helper. I edited both by hand to match; I did not regenerate with goyacc.
+
+**Results:**
+- `foo offset (5)`, `foo offset -(5)`, `foo offset (5m)`, `foo[(5s)]` and `foo[-(5s)]` now round-trip with their parentheses.
+- `foo offset +(5)` prints as `foo offset (5)`. Unary `+` is dropped, matching the existing `+(5*2)` behaviour.
+- Scalar `(5)` and `(5) + 1` still round-trip unchanged.
+
+**Behaviour change to review:** `foo offset (5)` and `foo offset -(5)` now parse to `OriginalOffsetExpr` instead of `OriginalOffset`. The evaluator folds it to the same duration, so results should be identical. I updated the two affected parse-test expectations accordingly.
+
+**Tests added or updated:**
+- `printer_test.go`: round-trip cases from the issue plus `+(5)`, `-(5m + 1m)`, `foo[-(5s)]`, `(5)`, `(5) + 1`.
+- `parse_test.go`: updated expectations for `foo offset -(5)` and `foo offset +(5)`; new error case `foo offset -(9.5e10)`.
+- `durations_test.go`: wrapped literal evaluates to `5s`; negated wrapped literal evaluates to `-5s`.
+
+**Verification:** `go test` passes for the targeted parser and promql tests (`TestExprString`, `TestParseExpressions`, `TestPrettier`, `TestCalculateDuration`, `TestDurationVisitor`, etc.). I did not run the full packages, `make lint`, or the broader engine tests. `go vet` reports `Seek` signature warnings in unrelated files, which were already there.
+
+I have not committed anything. The AGENTS.md conventions for a PR (signed-off commit, `release-notes` block with `[BUGFIX]`, closing keyword) are still to do if you want this turned into a PR.

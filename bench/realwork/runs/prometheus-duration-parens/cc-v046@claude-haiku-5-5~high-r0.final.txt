@@ -1,0 +1,39 @@
+Parentheses around a plain number in duration position now survive `String()`. The parser, `promql`, `promqltest` and `web/api/v1` test packages all pass, and the new round-trip cases fail on the original code. I haven't committed anything.
+
+**Output after the fix**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+Subquery ranges and steps (`foo[5m:(5s)]`) and nested forms (`foo offset ((5) + 1)`) are fixed the same way. Top-level `(5)` was already a `*ParenExpr` and is unchanged.
+
+**Cause:** the grammar dropped the parentheses. Offsets, range selectors and subquery steps fold a plain `*NumberLiteral` into a `time.Duration`, so nothing recorded the parentheses.
+
+**Fix**
+- `ast.go`: `NumberLiteral` gets a `Wrapped bool` field, mirroring `DurationExpr.Wrapped`.
+- `generated_parser.y`: the parenthesised rule and the unary-operator path set `Wrapped` on literals. The offset, range and step actions now keep a wrapped literal as an expression rather than folding it.
+- `generated_parser.y.go`: regenerated with `goyacc -l` (v0.6.0 from GOPATH/bin). Before editing, I checked that regenerating the unchanged grammar reproduces the committed file exactly.
+- `parse.go`: new `durationExprOf` helper. A wrapped literal is stored as `DurationExpr{Op: ADD, RHS: literal}`, a unary plus, which is the identity. The existing evaluator and printer handle it without changes.
+- `printer.go`: a wrapped literal prints its own parentheses, with any sign outside them, as `-(5m + 1m)` already does.
+
+**Choices to review**
+- **Unary plus drops out:** `+(5)` prints as `(5)`. This matches the existing `+(5m + 1m)` → `(5m + 1m)` behaviour for `DurationExpr`.
+- **Sign placement:** `(-5)` prints as `-(5)`, a different text but the same value and AST on re-parse.
+- **Explicit zero:** `foo offset (0)` now counts as an offset being set, so `foo offset (0) offset 1m` errors. The bare `foo offset 0` was never counted that way.
+- **API output:** the `/api/v1` AST translation of `foo offset (5)` now returns a `durationExpr` for `offsetExpr` rather than a null with the value folded into `originalOffset`.
+
+**Tests**
+- `printer_test.go`: 15 round-trip cases added to `TestExprString`, covering offset, range, subquery and nested forms.
+- `parse_test.go`: the existing `foo offset +(5)` and `foo offset -(5)` expectations now expect the expression form instead of a folded `OriginalOffset`.
+- `durations_test.go`: new `TestDurationVisitorParenthesisedNumberLiterals`, checking that each wrapped form resolves to the same durations as its bare form.
+
+Error cases are unchanged: zero or negative ranges, division by zero and out-of-range values inside parentheses still fail at parse time.
+
+**Lint and vet:** `golangci-lint` is clean on the changed files. It reports gofumpt issues in four files I didn't touch (`promql/bench_test.go`, `engine.go`, `functions.go`, `promql_test.go`). `go vet ./promql/` reports `Seek` signature warnings in `histogram_stats_iterator.go` and `value.go`. Both are outside this change.
+
+**Before a PR**, per AGENTS.md: commit with `git commit -s`, add a `release-notes` block (e.g. `[BUGFIX] PromQL: ...`), and link `#18243`-style closing keywords only if this is the issue you mean to close. The new `Wrapped` field on the exported `NumberLiteral` is an additive API change, so it may need a note in the changelog.

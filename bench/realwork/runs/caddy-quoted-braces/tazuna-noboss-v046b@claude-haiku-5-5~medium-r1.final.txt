@@ -1,0 +1,23 @@
+Quoted `{` and `}` are now plain words in Caddyfile parsing, so `respond "{"` works and the `respond "}"` case no longer errors. The fix is uncommitted in the working tree.
+
+**Root cause:** the lexer was already correct. It returns `"{"` as a quoted token with text `{`. The parser and dispenser then checked `Val() == "{"` without looking at whether the token was quoted, so a quoted brace was treated as block syntax.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: two helpers, `Token.isBlockOpen()` and `Token.isBlockClose()`, which match only unquoted braces. Quoted, backtick, and heredoc braces don't match.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every block-structure check now uses those helpers. I also made the quoted `"{}"` check in `directive()` skip quoted tokens, so a quoted `"{}"` at the start of a line no longer breaks the directive.
+
+**Tests:**
+- `caddytest/integration/caddyfile_test.go`: `TestRespondQuotedBraces` serves `respond "{"`, `"}"`, and `"{}"` inside `handle` blocks.
+- `caddyconfig/caddyfile/parse_test.go`: `TestQuotedBracesAreNotBlockSyntax` covers backtick and heredoc braces, nested blocks, unquoted braces still forming blocks, and unclosed-block errors. `TestQuotedBracesInSnippetAndImport` covers snippets and imports.
+- `caddyconfig/caddyfile/dispenser_test.go`: two tests cover `NextArg` and `NextBlock` with quoted braces.
+
+**Verification:**
+- `go test -race -short ./caddyconfig/...` passes.
+- `TestRespondQuotedBraces` and the new parser and dispenser tests fail on the original source and pass with the fix.
+- `TestCaddyfileAdaptToJSON` passes.
+- `go vet`, `gofmt`, and `go build ./...` are clean.
+- I did not run `golangci-lint`.
+
+**Pre-existing behavior left alone:** `Parse` accepts a stray top-level `}` and some unclosed `respond {` blocks without error, both before and after this change. I left that out of the tests because it isn't part of this issue.
+
+Since AI assistance was used, the disclosure in CONTRIBUTING.md applies if you open a PR.

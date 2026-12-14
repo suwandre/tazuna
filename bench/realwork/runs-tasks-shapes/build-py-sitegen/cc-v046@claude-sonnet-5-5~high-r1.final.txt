@@ -1,0 +1,19 @@
+`sitegen` is built, using only the standard library. `python3 -m sitegen build example /tmp/example-out` builds the example site and exits 0. I haven't committed anything.
+
+I ran the example and a handful of ad-hoc checks, and the output matched the spec each time. I didn't write a test suite. The checks covered:
+- the draft post and its tag, which get no page
+- the feed's 10-entry limit
+- an empty site and `\r\n` line endings
+- static files copied byte for byte
+- `{{ title }}` inside post text, which is left alone
+- an invalid site, which printed all its errors, exited 1 and left an existing `OUT` untouched
+
+The code is in `sitegen/`, split into the CLI and build (`cli.py`), post and front-matter parsing (`post.py`), Markdown (`markdown.py`) and templates (`templates.py`). I also added a `.gitignore` for `__pycache__/`.
+
+The spec leaves some points open. These are the choices I made:
+- **One error line per invalid post or template:** only the first problem in each file is reported. Posts with a bad field don't claim their slug, so they can't cause a duplicate-slug error for another post.
+- **Error order:** errors are sorted by path.
+- **Other errors I added:** `site.json` problems, missing or invalid templates, and an unusable `SRC` each get an error line. The same goes for an `OUT` that would overwrite the site. A missing `content/` folder is treated as no posts.
+- **Blank lines:** a line holding only whitespace, tabs included, counts as blank.
+- **XML escaping:** the feed escapes `& < > " '` everywhere, text and attributes alike.
+- **Strong and emphasis:** these are applied as two passes, as the spec says. As a result `***c***` comes out with crossed tags, `<strong><em>c</strong></em>`. That follows the spec literally, so I left it.

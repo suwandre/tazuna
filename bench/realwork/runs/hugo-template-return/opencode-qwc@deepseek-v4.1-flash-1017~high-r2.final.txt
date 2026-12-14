@@ -1,0 +1,25 @@
+Implemented the improved `return` keyword.
+
+### What changed
+
+- Added a `ReturnError` sentinel carrying an optional value, trapped in template execution.
+- `return` now works in all templates, not just partials.
+- Returns terminate execution immediately at their location:
+  - Partial returns pass the value to the caller.
+  - Regular templates stop rendering; the value is ignored.
+- Multiple `return` statements in conditionals are now supported.
+- Preserved expression-style syntax such as `{{ return add . 42 }}`.
+- Removed the old partial-return parse-tree rewriting and `HasReturn` tracking.
+- Updated partial execution to capture return values directly.
+- Updated docs and tests, including early returns inside conditionals and ranges.
+
+### Tests
+
+- `go test ./tpl/...` — passed except the pre-existing network-dependent `TestVimeoShortcode`.
+- `go test ./hugolib` — passed except pre-existing network-dependent Git module tests.
+- Targeted return/partial/dependency tests passed:
+  - `TestPartialWithReturn`
+  - `TestPartialWithEarlyReturn`
+  - `TestReturnInRegularTemplate`
+  - decorator return tests
+  - template executor tests

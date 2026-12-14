@@ -1,0 +1,14 @@
+Implemented `sitegen` as a stdlib-only Python package.
+
+**What changed**
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT` entry point.
+- `sitegen/build.py` — site loading, front-matter parsing/validation, slug uniqueness checks, template rendering, post/tag/home pages, Atom feed, static copying, output clearing, and `error: PATH: MESSAGE` reporting with exit status 1.
+- `sitegen/markdown.py` — the specified Markdown subset: fenced code, headings, lists, paragraphs, inline code, links, emphasis, HTML escaping, and first-paragraph summaries.
+- `tests/test_sitegen.py` — 40 tests covering Markdown edge cases, CRLF handling, front matter defaults/errors, drafts, ordering, feed limits/epoch, templates/escaping, static copying, slug conflicts, and error atomicity.
+- `.gitignore` for Python bytecode.
+
+**Verification**
+- `python3 -m unittest discover -s tests` → 40 tests pass.
+- `python3 -m sitegen build example /tmp/sitegen-final-out` → exit 0.
+- Confirmed expected output tree, feed parses as Atom XML, drafts are omitted, tag pages are correct, and static content is byte-identical.
+- Confirmed invalid sites produce reported errors and leave `OUT` untouched.

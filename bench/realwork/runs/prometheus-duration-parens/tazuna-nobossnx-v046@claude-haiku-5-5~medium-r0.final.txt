@@ -1,0 +1,20 @@
+Parenthesised single literals in duration positions now keep their parentheses through `String()`. All the cases in the issue round-trip, and the affected tests pass.
+
+**Fix:** The grammar used to fold `(N)` into a bare `*NumberLiteral`, which has nowhere to store the parens. Now `parenthesizeDurationExpr` in `promql/parser/parse.go` wraps it in a unary `*DurationExpr` (`Op: ADD`, `Wrapped: true`), the same shape the multi-term case already uses. The `+` sign is dropped, matching the existing `+(5*2)` → `(5 * 2)` behaviour. `-(N)` becomes `SUB` over that wrapper, so it prints `-(5)`.
+
+**Consequences to be aware of:**
+- `foo offset (5)` and `foo[(5s)]` now carry a `DurationExpr` in `OriginalOffsetExpr` / `RangeExpr`, so `OriginalOffset` / `Range` are zero until `PreprocessExpr` runs. That is the same as today's behaviour for `(5s + 1s)`. I checked end-to-end that the resolved values are correct (5s, -5s, 5m, 5s range, 2s subquery offset, 1m5s for `((5) + 1m)`).
+- `prettier.go` now omits the sign for unary `ADD`, so the wrapper prints `(5s)` rather than `(+5s)`.
+- Two existing `parse_test.go` expectations (`foo offset +(5)` and `foo offset -(5)`) encoded the buggy collapsed AST. I updated them to the wrapped shape.
+
+**Tests added:**
+- `printer_test.go`: the issue's lost-paren cases plus sign, nested, range, subquery and scalar variants.
+- `prettier_test.go`: `rate(foo[(5s)])` and `rate(foo[+(5s)])`.
+- `durations_test.go`: unary-positive and unary-negative wrapped-literal cases in `TestCalculateDuration`.
+
+Targeted tests (`TestParseExpressions`, `TestExprString`, `TestDurationExprPretty`, `TestCalculateDuration`, `TestDurationVisitor`) pass in `promql/parser` and `promql`, and `web/api/v1` translate tests pass. `go vet` reports `Seek` signature warnings in `promql/` that predate this change.
+
+**Not done:**
+- **Generated parser:** the local goyacc doesn't match the pinned v0.6.0, so I couldn't regenerate. I hand-applied the same change to `generated_parser.y.go`. Please run `make parser` with the pinned goyacc to confirm it matches.
+- **Lint:** I didn't run `make lint`.
+- **Commit and PR:** nothing is committed. When you open the PR, AGENTS.md asks for a signed-off commit, a `release-notes` block (`[BUGFIX] …`), and a title like `promql/parser: keep parentheses around a single literal in duration expressions`.

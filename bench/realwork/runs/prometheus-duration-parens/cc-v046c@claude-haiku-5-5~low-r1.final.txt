@@ -1,0 +1,28 @@
+The round-trip bug is fixed: parentheses around a single literal in an offset or range now survive `Expr.String()`. The `promql/...` tests pass, and I ran `go test` on the relevant packages.
+
+**Cause:** the parser folds a plain number in an offset or range into a `time.Duration` (`OriginalOffset` / `Range`), so the parentheses had nowhere to live. `*NumberLiteral` has no `Wrapped` field to record them.
+
+**Fix:**
+- **`promql/parser/parse.go`:** a new helper, `wrapNumberLiteralDuration`, builds a `*DurationExpr` wrapping the literal with `Wrapped: true`. `applyUnaryOpToDurationExpr` uses it for parenthesised literals, and the sign stays outside the parens (`-(5)`).
+- **`promql/parser/generated_parser.y`:** the `paren_duration_expr` action uses the same helper. I regenerated `generated_parser.y.go` with the pinned goyacc from GOPATH; the output matches the committed file apart from the header line.
+
+**Behaviour change:** `foo offset (5)` now keeps the parens and sets `OriginalOffsetExpr` instead of `OriginalOffset`. Code that reads `OriginalOffset` directly will now see 0 for these inputs. Evaluation is unchanged; the duration visitor handles the new shape.
+
+**Output for the issue's cases:**
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+**Tests:**
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations now use the new AST shape.
+- `printer_test.go`: round-trip cases for the issue's inputs and a few neighbours.
+- `durations_test.go`: two `TestCalculateDuration` cases, a wrapped literal (5s) and a negated one (-5s).
+
+The `TestRecoverParserRuntime` panic in the output is intentional and recovered; it is not a failure. `go vet` reports `Seek` signature issues in files I didn't touch; they predate this change.
+
+I haven't committed. The AGENTS.md conventions (`git commit -s`, a `release-notes` block with `[BUGFIX]`, and `Fixes #…` in the PR body) apply when you open the PR. I also didn't run `make lint`.

@@ -1,0 +1,11 @@
+Root cause: `refactoring.FindImportStatements` deduplicated import blocks in an `addrs.Map` keyed by `ConfigResource`, so multiple blocks targeting different instances of the same `for_each`/`count` resource collapsed into one.
+
+Changed:
+- `FindImportStatements` now returns all import statements as a slice.
+- Multiple import blocks in the same module are preserved, while parent-module imports still override child-module imports for the same resource.
+- `Context.findImportTargets` consumes the full list.
+- Added `TestContext2Plan_importMultipleBlocksForEachResource`, asserting both instances are imported with their respective IDs.
+
+Verified with:
+- `go test ./internal/terraform -run TestContext2Plan_importMultipleBlocksForEachResource -count=1`
+- `go test ./internal/refactoring ./internal/terraform -run 'Import|import|TestFindRemoveStatements' -count=1`

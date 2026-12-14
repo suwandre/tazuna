@@ -1,0 +1,143 @@
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..c04a82f 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -18,6 +18,7 @@ import (
+ 	"path"
+ 	"strings"
+ 
++	"github.com/gohugoio/hugo/common/paths"
+ 	"github.com/gohugoio/hugo/output"
+ 
+ 	"github.com/gohugoio/hugo/resources/kinds"
+@@ -132,6 +133,8 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 		URL:         pm.pageConfig.URL,
+ 	}
+ 
++	desc.Dir = sluggedDir(p, pageInfoPage, pageInfoCurrentSection)
++
+ 	if pm.Slug() != "" {
+ 		desc.BaseName = pm.Slug()
+ 	} else if pm.isStandalone() && pm.standaloneOutputFormat.BaseName != "" {
+@@ -207,3 +210,48 @@ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error)
+ 
+ 	return desc, nil
+ }
++
++// sluggedDir returns the section directory of p with any section slugs
++// applied, or "" if no slug applies.
++func sluggedDir(p *pageState, pagePath, sectionPath *paths.Path) string {
++	var dir string
++	if kinds.IsBranch(p.Kind()) {
++		dir = sectionPath.Base()
++	} else {
++		dir = pagePath.ContainerDir()
++	}
++	if dir == "" || dir == "/" {
++		return ""
++	}
++
++	slugs := map[string]string{}
++	add := func(q page.Page) {
++		if q.IsHome() || q.Slug() == "" || !kinds.IsBranch(q.Kind()) {
++			return
++		}
++		slugs[q.PathInfo().Base()] = q.Slug()
++	}
++	if p.IsPage() {
++		add(p.Parent())
++	} else {
++		add(p)
++	}
++	for _, a := range p.Ancestors() {
++		add(a)
++	}
++	if len(slugs) == 0 {
++		return ""
++	}
++
++	parts := strings.Split(strings.Trim(dir, "/"), "/")
++	var sb strings.Builder
++	var prefix string
++	for _, part := range parts {
++		prefix += "/" + part
++		if slug, ok := slugs[prefix]; ok {
++			part = slug
++		}
++		sb.WriteString("/" + part)
++	}
++	return sb.String()
++}
+diff --git a/hugolib/section_slug_test.go b/hugolib/section_slug_test.go
+new file mode 100644
+index 0000000..b14005b
+--- /dev/null
++++ b/hugolib/section_slug_test.go
+@@ -0,0 +1,31 @@
++package hugolib
++
++import "testing"
++
++func TestSectionSlug(t *testing.T) {
++	files := `
++-- hugo.toml --
++baseURL = "https://example.org/"
++-- content/help/_index.md --
++---
++slug: ayuda
++---
++-- content/help/how-to/index.md --
++---
++slug: como
++---
++-- content/help/sub/_index.md --
++---
++slug: sub-es
++---
++-- content/help/sub/p.md --
++-- layouts/all.html --
++{{ .RelPermalink }}
++`
++	b := Test(t, files)
++	b.AssertFileExists("public/ayuda/index.html", true)
++	b.AssertFileExists("public/ayuda/como/index.html", true)
++	b.AssertFileExists("public/ayuda/sub-es/index.html", true)
++	b.AssertFileExists("public/ayuda/sub-es/p/index.html", true)
++	b.AssertFileExists("public/help/index.html", false)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..8afe5d3 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,9 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// Dir is the directory with section slugs applied, if any.
++	Dir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -165,6 +168,8 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 	} else if d.Kind != kinds.KindPage && d.URL == "" && d.Section.Base() != "/" {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
++		} else if d.Dir != "" {
++			pb.Add(d.Dir)
+ 		} else {
+ 			pb.Add(d.Section.Base())
+ 		}
+@@ -206,7 +211,11 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			dir := d.Dir
++			if dir == "" {
++				dir = d.Path.ContainerDir()
++			}
++			if dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

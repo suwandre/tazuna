@@ -1,0 +1,15 @@
+Only the first `import` block per `for_each` resource was honored. The rest were dropped silently, so the plan showed a create where an import was intended. Fixed, with a regression test.
+
+**Root cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed by `ConfigResource`, which has no instance key. A second block for `terraform_data.t["b"]` hit the same key as `["a"]` and was discarded. That is why the first-declared block survived, and why the single-instance imports in the report worked.
+
+**Changes:**
+- `internal/refactoring/import_statement.go`: the map value is now a slice, so all blocks targeting the same resource in one module are kept. The existing rule still applies across modules: a block from a parent module wins over one from a child module, as before.
+- `internal/terraform/context_plan.go`: `findImportTargets` flattens the slices.
+- `internal/terraform/context_plan_import_test.go`: added `TestContext2Plan_importMultipleBlocksSameForEachResource`. It declares two literal import blocks for instances of one `for_each` resource, in reverse key order, and checks that both instances are imported with the right IDs.
+
+**Verification:**
+- `go test ./internal/refactoring/ ./internal/terraform/` passes, including the new test.
+- `go vet` and `gofmt` are clean on the changed packages.
+- `go test ./internal/command/` has two failures in `TestInit_providerLockFileReadonly`. The error is a provider lock-file checksum mismatch during `init`, which this change doesn't touch. I did not confirm it fails on the base commit.
+
+I did not run the new test against the unmodified code to confirm it fails there. The old code's dedupe-by-resource logic clearly drops the second block, so I expect it to.

@@ -1,0 +1,21 @@
+`k6 run`, `k6 archive`, and `k6 cloud run` now accept `--once`, which runs one iteration with 1 VU. The `lib/executor` and `internal/cmd` tests pass, except `TestStdLogOutputIsSet`, which also fails on a clean checkout of `HEAD` in this sandbox (it fails on a blocked outbound request), so it's unrelated. I also ran the built binary: a no-scenario script, a named scenario, the multi-scenario error, the `--iterations` conflict, and an archive re-run all behave as described in the proposal.
+
+**What changed**
+- **Flag:** registered on `run`, `archive`, and `cloud run` only. `cloud upload` shares the same option set but doesn't load a test, so it doesn't get the flag.
+- **Transform:** `executor.ApplyOnce` in `lib/executor/once.go` replaces the single scenario with `shared-iterations` at 1 VU / 1 iteration. It keeps `exec`, `env`, `tags`, and `options`, and drops `startTime`, `gracefulStop`, `maxDuration`, and other fields.
+- **Errors:** `--once` fails if the consolidated options set `vus`, `iterations`, `duration`, or `stages`, whatever the source (CLI, env, config file, or script). It also fails if there is more than one scenario.
+- **Archive:** `archive` serializes the consolidated options, so the once-transformed scenario is copied back into them. Without that, an archive would ignore `--once`.
+- **Refactor:** the derive step moved into a `deriveConfig` helper, which the test harness also calls. The harness previously called `DeriveScenariosFromShortcuts` directly, so it would never have exercised `--once`.
+
+**Choices I made that you may want to revisit**
+- The top-level conflict check also fires for values from the environment, config file, and script options, not only the CLI flags. The proposal only gave the CLI example.
+- `Config.Once` is `json:"-"` with `envconfig:"-"`, so there is no `K6_ONCE` env var and the flag never reaches the serialized options.
+- The 1/1 values are set as valid, unlike the shortcut defaults, so the archive carries them explicitly.
+
+**Not done**
+- I haven't committed. The repo's CLAUDE.md says to branch off `master` before committing, and I didn't create a branch. I can do that if you want.
+- I didn't run `golangci-lint`, and I didn't add docs or a release note.
+
+**Tests added**
+- `lib/executor/once_test.go`: unit tests for `ApplyOnce`.
+- `internal/cmd/config_consolidation_test.go`: `--once` cases for the default script, a preserved named scenario, each rejected combination, and the multi-scenario error.

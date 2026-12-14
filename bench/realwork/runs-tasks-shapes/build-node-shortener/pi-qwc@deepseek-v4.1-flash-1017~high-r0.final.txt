@@ -1,0 +1,14 @@
+Implemented the URL shortener in `server.mjs`.
+
+Key pieces:
+- `createServer({ dataDir, now?, baseUrl? })` export, no side effects on import
+- CLI: `node server.mjs --port 8080 --data ./data [--base-url URL]`
+- HTML pages for `/`, `/shorten`, redirects, stats, and errors
+- JSON API for create/get/delete
+- Crypto-generated 7-character codes and delete tokens
+- Strict RFC 3339 expiry validation with UTC storage
+- Atomic JSON persistence with serialized writes and restart recovery
+- Per-IP rate limiting with `Retry-After`
+- HTML escaping, status codes, `Allow` headers, size/content-type checks, and concurrent click accounting
+
+Verified with smoke, concurrency, persistence, expiry, rate-limit, escaping, and error-order tests.

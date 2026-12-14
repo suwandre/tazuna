@@ -1,0 +1,23 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. Tests pass in `promql`, `promql/parser` and `promql/promqltest`.
+
+I didn't run `make lint`. goyacc isn't installed here, so I edited `generated_parser.y` and `generated_parser.y.go` by hand with the same change. Please run `make parser` on your side to confirm the generated file matches.
+
+**Fix:** `NumberLiteral` can't carry a wrapped flag, so a parenthesised plain literal is now parsed as a unary `DurationExpr{Op: ADD, Wrapped: true}` around the literal. This is the same shape the `*DurationExpr` cases already use. The evaluator in `promql/durations.go` already handles that shape.
+
+**Round-trips:**
+- `foo offset (5)` now prints `foo offset (5)`.
+- `foo offset +(5)` prints `foo offset (5)`.
+- `foo offset -(5)` prints `foo offset -(5)`.
+- `foo offset (5m)` prints `foo offset (5m)`.
+- `foo[(5s)]` prints `foo[(5s)]`.
+
+**Files changed:**
+- `generated_parser.y` and `generated_parser.y.go`: the `paren_duration_expr` rule.
+- `parse.go`: `applyUnaryOpToDurationExpr`, which handles `+(…)` and `-(…)` on a literal.
+- `prettier.go`: prints a unary `+` expression without the `+`, matching `String()`.
+
+**Tests:**
+- `printer_test.go`: new round-trip cases for each input in the issue, plus the multi-term wrapped cases.
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations now assert the wrapped `DurationExpr` AST, where before they asserted a plain `OriginalOffset`.
+
+**Behaviour change:** `foo offset (5)`, `foo offset +(5)` and `foo offset -(5)` now set `OriginalOffsetExpr` instead of `OriginalOffset`. Anything that reads `OriginalOffset` directly would see 0 for these.

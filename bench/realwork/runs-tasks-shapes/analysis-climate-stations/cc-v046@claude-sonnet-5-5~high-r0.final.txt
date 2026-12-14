@@ -1,0 +1,16 @@
+`answers.json` is written in the memo's format. I haven't checked the figures against any independent source, only that the files parsed cleanly.
+
+Headline results:
+- **Longest heatwave:** ST04, 15 days from 2025-08-14.
+- **Coldest night:** ST03 on 2025-01-20, at −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, with 83.5 mm.
+- **Duplicate rows dropped:** 235 across all files.
+
+I followed the memo's rules and the changelog:
+- **ST03 temperatures:** rows before 2025-04-15T09:00Z are in Fahrenheit, so I converted them to Celsius before any calculation. Missing values stay missing.
+- **ST02, ST04 and ST06 precipitation:** the `.jsonl` values are in tenths of a mm, so I divided them by 10.
+- **Duplicates:** I kept the first row for each timestamp and dropped the rest, before looking at which values were missing.
+- **Local days:** each timestamp is shifted by the station's offset, and only local 2025 rows are used.
+- **Rounding:** only the final figures are rounded.
+
+The script is at `/tmp/ws_scripts/an.py`, outside the repo. I haven't committed anything.

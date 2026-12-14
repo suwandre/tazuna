@@ -1,0 +1,32 @@
+Done — I’ve written the completed return to `answers.json`.
+
+| Figure | Amount (T) |
+|---|---:|
+| Employment income | 141,605.16 |
+| Taxable interest | 949.51 |
+| Dividend income | 8,479.59 |
+| Capital gains — short-term | -13,586.32 |
+| Capital gains — long-term | 35,361.97 |
+| Capital gains — taxable | 5,443.91 |
+| Capital loss carryforward to 2026 | 2,412.40 |
+| Rental income | 8,122.26 |
+| **Total income** | **164,600.43** |
+| Donations | 5,395.60 |
+| Childcare | 6,940.75 |
+| Work expenses | 624.47 |
+| **Taxable income** | **128,639.61** |
+| **Income tax** | **22,751.88** |
+| Child credit | 4,523.97 |
+| Dividend credit | 438.16 |
+| Tax paid | 20,316.55 |
+| **Balance due** | **-2,526.80** (refund) |
+
+Main treatments applied:
+- Used the corrected Westbrook statement and ignored the 2024 Kettle Lane statement.
+- Capped Ada’s pension deduction at 10,000.
+- Excluded the 2024 Harbour interest certificate and included Pia’s account interest.
+- Used payment dates for dividends; only TWX withholding counts as tax paid.
+- Applied FIFO for Fernhill, lot-specific matching for Northgate, ignored cancelled trades, and limited the prior-year capital loss to half the net gain.
+- For rental, excluded deposits, improvements, mortgage principal, and Unit B costs; allocated shared costs and depreciation by the 96/175 rented floor-area proportion. The January 2025 rent paid in December 2024 was excluded, while the January 2026 rent paid early in December 2025 was included.
+- Childcare only for Pia and Ole (Max was 13 on 31 December; Lina was 18). Donations were filtered by registration dates, reduced by refunds, and capped per charity.
+- Tax paid includes 2025 employment withholding, domestic dividend withholding, and the four 2025 Revenue Office instalments only.

@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()` in offset and range positions. The tests pass in `promql/...`, `web/...` and `rules/...`.
+
+`*NumberLiteral` has no `Wrapped` field, and the parser folded a single number straight into `OriginalOffset` or `Range`, so the parentheses were gone before printing. When the parenthesised payload is a lone number, the parser now wraps it in a unary-plus `*DurationExpr` with `Wrapped: true`. That value goes down the existing duration-expression path.
+
+Printed results:
+- `foo offset (5)` and `foo offset (5m)` print unchanged.
+- `foo[(5s)]` prints unchanged.
+- `foo offset -(5)` prints unchanged.
+- `foo offset +(5)` prints `foo offset (5)`, the same as the existing `+(5*2)` → `(5 * 2)` case. The `+` is dropped but the parentheses stay.
+
+Changes:
+- **Grammar:** edited `generated_parser.y` (the `paren_duration_expr` rule) and `parse.go` (`applyUnaryOpToDurationExpr`, for `-(5)` and `+(5)`).
+- **Generated file:** I patched `generated_parser.y.go` by hand to match, because I didn't regenerate it with goyacc. Running `make parser` would confirm it matches.
+- **AST change:** `foo offset (5)`, `foo offset +(5)` and `foo offset -(5)` now set `OriginalOffsetExpr` rather than `OriginalOffset`. I updated the two existing parse tests that expected the folded value, `foo offset +(5)` and `foo offset -(5)`.
+- **New tests:** I added printer round-trip cases in `printer_test.go` for `(5)`, `(5m)`, `+(5)`, `-(5)` and `foo[(5s)]`.
+
+I didn't commit anything.

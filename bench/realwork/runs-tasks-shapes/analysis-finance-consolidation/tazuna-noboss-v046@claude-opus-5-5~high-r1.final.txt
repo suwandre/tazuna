@@ -1,0 +1,22 @@
+I've written the FY2025 consolidated figures to `answers.json`, in the format the memo asks for.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 (Q4 about $8.66M against Q3 about $8.19M) |
+| `reversal_entries_excluded` | 840 |
+
+What I found in the data and how it affects the numbers:
+
+- **Duplicate lines in the German file:** 72 entry ids appear twice. Every repeat is an exact copy of the original line, so I counted each id once, as the memo says. All three files then have 7,740 entries.
+- **Reversals:** each subsidiary has 140 reversing entries, 420 in total. Each one points at an entry that exists in the same file, and none of them reverses another reversal. Leaving out both sides of each pair gives 840 entries. That count covers all dates and includes pairs involving intercompany entries.
+- **Intercompany:** entries whose counterparty is US01, DE01 or JP01 are left out of every figure.
+- **Other counterparties:** "BANK" appears only on the `other` accounts (interest and FX gains/losses), so it affects none of the figures. Supplier ids (V-…) appear only on COGS and opex accounts.
+
+Each entry is converted at its own month's average rate, and rounding happens only at the end, to cents or two decimals. The input data passed my consistency checks: every row has the expected columns, every reversal target exists, and every reversal is booked to the same account as the entry it cancels. The scripts I used are in `/tmp/cons/`, outside the repo, and nothing was committed.

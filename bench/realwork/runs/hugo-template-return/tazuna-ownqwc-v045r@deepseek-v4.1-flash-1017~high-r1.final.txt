@@ -1,0 +1,16 @@
+Implemented the improved `return` keyword.
+
+- Added a `ReturnErr` sentinel plus a return-value holder to the template executor.
+- `return` now works in any template, early and inside conditionals; execution stops immediately.
+- Partial return values are captured through context instead of the old template-rewriting wrapper.
+- Removed the return-node transformation and context wrapper complexity.
+- Added integration tests for early return in partials and regular templates.
+- Updated the related documentation.
+
+Verified with:
+
+```bash
+go test ./tpl/partials ./tpl/tplimpl ./tpl/internal/go_templates/texttemplate
+```
+
+Relevant tests pass. The only failure was the unrelated network-dependent `TestVimeoShortcode`, which returned a different remote-content hash.

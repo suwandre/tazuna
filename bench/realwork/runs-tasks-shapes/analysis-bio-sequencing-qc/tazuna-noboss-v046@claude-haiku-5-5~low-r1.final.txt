@@ -1,0 +1,23 @@
+I've written the run 42 QC answers to `answers.json` in the repo root, in the README's format.
+
+Sample S03 fails the acceptance threshold: only 70.44% of its reads pass, below the 85% cut-off. The other samples pass both checks, and S07 is the closest at 86.8%.
+
+Two corrections from `run_notes.md` shaped the analysis:
+- **S03 and S04 barcodes are swapped.** I used the corrected mapping: S03 is `TTAGGCAT` and S04 is `TGACCAGT`, as the notes say.
+- **S08 is withdrawn.** Its reads (`GATCAGTC`) are left out of every per-sample key and every total, condition, and list.
+
+The script reads all lanes and both plain and gzipped files, applies the adapter, trailing-quality and filter steps in the order the protocol gives, and writes the figures out. It ran on 23,050 reads from the seven included samples. Results per sample:
+
+| Sample | Reads in | Passing | % passing |
+|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 |
+| S02 | 3200 | 2902 | 90.69 |
+| S03 | 3400 | 2395 | 70.44 |
+| S04 | 3000 | 2749 | 91.63 |
+| S05 | 2550 | 2358 | 92.47 |
+| S06 | 3800 | 3494 | 91.95 |
+| S07 | 3500 | 3038 | 86.80 |
+
+Run-level figures: 3,899 reads were shortened by the adapter step, the filters discarded 1,862 as too short, 298 as too many N, and 634 as low quality, and 87.88% of reads pass overall. The most frequent 6-mer is `GTCCAT` for control and `CTTGAC` for treated.
+
+I verified it by running the script once and checking that `answers.json` loads with all the expected keys. I did not write a separate test suite, since this was a one-off computation rather than a change to tested code. The script lives in a scratch directory outside the repo, and nothing is committed.

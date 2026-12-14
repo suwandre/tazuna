@@ -1,0 +1,16 @@
+`sitegen` is built as a Python package in `sitegen/`, using only the standard library. `python3 -m sitegen build example /tmp/example-out` exits 0 and writes the pages, the feed, and `static/`. The 38 unit tests in `tests/test_sitegen.py` pass (`python3 -m unittest discover -s tests`). I haven't committed anything.
+
+**What's there**
+- `sitegen/` holds the code: `cli.py` (the command), `source.py` (site.json, templates, posts, validation), `markdown.py` (blocks, inline markup, summary text), `render.py` (placeholders, lists, pages, feed), and `build.py` (validate, then write).
+- Errors are collected rather than stopping at the first one. Each goes to stderr as `error: PATH: MESSAGE`, exit 1, and nothing is written. For example, two posts with the same slug give exactly `error: content/b.md: slug "hello" is already used by content/a.md`.
+
+**Choices where the spec is silent** (you may want to redirect these):
+- **Duplicate slugs:** the first file by name keeps the slug. Every later file gets the error naming that first file, and is left out of the site.
+- **Missing `content/` or `templates/` files:** an error, since only `static/` is optional. A site with `content/` present but no posts is valid.
+- **Unknown keys in site.json:** ignored. Missing or non-string `title`, `base_url`, or `author` is an error.
+- **Output safety:** if `OUT` is the site folder or contains it, the build refuses with `error: OUT: would replace the site folder`. This message isn't in the spec.
+- **Atomic replace:** the output is staged in a temp folder and then moved over `OUT`. This keeps a copy of `static/` from being deleted mid-build.
+- **Feed escaping:** apostrophes are written as `&apos;`. HTML escaping uses `&#x27;`, as Python's `html.escape` does.
+- **Emphasis:** `**` is applied before `*`, both as string passes over each plain-text piece, so `*a **b** c*` renders as `<em>a <strong>b</strong> c</em>`. The spec doesn't cover edge cases such as runs of more than two asterisks, so those follow the same rules literally.
+
+I checked the example output by hand: the draft is absent, the tag pages are correct, the feed `updated` is `2025-02-01T00:00:00Z`, and the `&` in the link URL is escaped to `&amp;`.

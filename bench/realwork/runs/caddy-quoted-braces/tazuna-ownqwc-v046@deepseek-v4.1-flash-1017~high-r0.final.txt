@@ -1,0 +1,8 @@
+Reviewed the diff against the request. Changes look complete and targeted.
+
+Summary:
+- Added `Token.isOpenBrace()` / `Token.isCloseBrace()` helpers that only treat unquoted tokens as structural braces (double-quoted, backtick-quoted, and heredoc braces are ignored).
+- Updated all Caddyfile structural brace checks in `dispenser.go` and `parse.go`: block parsing, `NextArg`/`NextBlock`, import handling, brace assertions, and server block detection.
+- Added regression tests covering `respond "{"`, `respond "}"`, `respond "{" "}"`, quoted braces in `NextArg`/`NextBlock`, including backtick-quoted braces.
+
+Verification: `go test ./caddyconfig/caddyfile/` passes.

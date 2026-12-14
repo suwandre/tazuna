@@ -1,0 +1,10 @@
+I added `--once` to `k6 run`, `k6 archive` and the cloud run flag set. The new tests pass, along with the existing `Run` and `Archive` tests in `internal/cmd` and the `lib/executor` package. I didn't run the full suite or try the flag end to end on a real script.
+
+- **Transform:** `ApplyOnce` is in `lib/executor/execution_config_shortcuts.go`. With no scenarios it builds a default `shared-iterations` scenario with 1 VU and 1 iteration. With one scenario it keeps `exec`, `env`, `tags` and scenario `options`, and swaps the executor to `shared-iterations` 1/1. `startTime` and `gracefulStop` are dropped, and `vus`, `iterations`, `duration` and `stages` are cleared. With more than one scenario it errors with "--once can run a single scenario only".
+- **Wiring:** `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go` applies the transform right after config consolidation. That way the `archive` and cloud paths get the transformed config too.
+- **Flag conflicts:** `validateOnceFlag` in `internal/cmd/options.go` rejects `--once` together with `--vus`, `--iterations`, `--duration` or `--stage`. For example: "--once cannot be combined with --iterations". I read "shortcut flags" as these four.
+- **Tests:** `lib/executor/apply_once_test.go` covers the no-scenario, single-scenario and multi-scenario cases. `internal/cmd/once_test.go` covers the flag validation.
+
+The flag is added separately to the run, archive and cloud flag sets rather than inside `optionFlagSet()`. That keeps it off `k6 cloud upload`, which shares `optionFlagSet()`.
+
+I didn't touch `getCloudRunLocalExecutionConfig`. It should go through the same `consolidateDeriveAndValidateConfig` path, but I didn't confirm that.

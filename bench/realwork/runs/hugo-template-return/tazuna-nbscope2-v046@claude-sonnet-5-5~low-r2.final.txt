@@ -1,0 +1,19 @@
+`return` now works as an ordinary template function that stops execution early. It works in any template, anywhere, and more than once.
+
+The tests in `tpl/partials`, `tpl/templates`, `tpl/internal/...` and the `TestPartial*` tests in `hugolib` pass. The full `hugolib` and `tpl/...` runs also showed failures in `TestVimeoShortcode`, which fails on the base commit as well, and in four `TestGitInfo*`/`TestModulePrivateRepo` tests that I didn't investigate. I didn't run `./check.sh`.
+
+**How it works**
+- `return` is a function that hands back a `texttemplate.ReturnError{Value}` as an error, so Go's template execution package needed no changes.
+- `TemplateStore.ExecuteWithContextAndKeyReturn` catches that error and returns the value. The existing `ExecuteWithContextAndKey` calls it and discards the value, so a `return` in a regular template just stops it cleanly.
+- `doInclude` uses the returned value as the partial's result. If there was no `return`, it uses the rendered output as before.
+- I removed the old template rewriting: the return-node collection, the return wrapper template, `contextWrapper` and `ParseInfo.HasReturn`.
+
+**Behaviour changes**
+- **Syntax:** `return` is now a normal function call, so `{{ return add . 42 }}` no longer works. Write `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` and the docs example accordingly.
+- **Bare `return`:** a partial that does a bare `return` now yields `nil`, not an empty `template.HTML`. The docs now say this.
+- **Nested templates:** a `return` inside a `{{ template }}` call ends the whole execution, not just that nested template.
+- **`TestPartialReturnPanicIssue13600`:** its input now fails earlier, at `delimit`, so I changed the expected message to `can't iterate over`.
+
+I added `TestReturnEarly` in `tpl/partials/partials_integration_test.go`. It covers early return from a partial, a bare `return` in a partial, `return` inside a `range`, and `return` in a regular template, including a check that output after it is not rendered.
+
+I also rewrote `docs/content/en/functions/go-template/return.md` to drop the "must be last" and "only one `return`" rules.

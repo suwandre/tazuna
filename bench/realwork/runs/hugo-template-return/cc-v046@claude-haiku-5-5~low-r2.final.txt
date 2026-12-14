@@ -1,0 +1,23 @@
+The `return` keyword now works anywhere in templates, not just as the last command in a partial. The parse-time rewrite is gone, and the forked `text/template` package is untouched.
+
+**How it works**
+- `return` is now a plain template func (`Namespace.Return` in `tpl/partials/partials.go`). It returns a sentinel `tpl.ReturnErr` as the error, which unwinds execution like any template error.
+- `doInclude` puts a holder in the context. If `return` ran, the partial's result is the value passed to it. Otherwise the result is the rendered output, as before.
+- `tplimpl`'s `ExecuteWithContextAndKey` treats `ReturnErr` as a clean finish, so a top-level template that returns early just stops.
+- Removed: the `collectReturnNode` logic, the return wrapper, `HasReturn`, and `contextWrapper`.
+- Kept: `{{ return add . 42 }}` still works. A small parse-time rewrite (`wrapReturnArgs`) wraps those arguments in a pipeline, so existing partials don't break.
+
+**Behavior changes to review**
+- A partial that contains `return` but doesn't reach it now returns its rendered output. Before, it returned nil.
+- Adding `return` to a regular template is new behavior, so the docs should be updated.
+
+**Tests**
+- Added integration tests for early return in a regular template, a conditional return in a partial, and a partial with no return.
+- Changed one existing assertion in `TestPartialReturnPanicIssue13600`. The old error text came from the removed rewrite; the new error is a real `can't iterate over` from `delimit`. The test's purpose (no panic) still holds.
+- `go test ./tpl/... ./hugolib/...`: all pass except `TestVimeoShortcode` and the module/git tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). I confirmed the same failures on the untouched baseline.
+- `gofmt` and `go vet` are clean. `./check.sh` stopped at staticcheck, which couldn't be installed because the environment is offline. Lint has not been run.
+
+**Known gap**
+- A `return` inside `resources.ExecuteAsTemplate` (or similar) called from within a partial would also set that partial's value, because the holder is inherited through the context. I didn't test this case.
+
+I haven't committed anything.

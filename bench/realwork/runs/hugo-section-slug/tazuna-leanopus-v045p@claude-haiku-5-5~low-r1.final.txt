@@ -1,0 +1,13 @@
+Section, taxonomy, and term pages now honor `slug`. The slug replaces the directory name in the URL of the page and all its descendants, so your `help/` example produces the paths you listed.
+
+**Changes**
+- `resources/page/page_paths.go`: new `SectionDir` field on `TargetPathDescriptor`. Section pages and descendant pages build their paths from it instead of the raw section path.
+- `hugolib/page__paths.go`: new `sectionSlugDir` helper. It walks the section's ancestors and substitutes each slug for its directory segment. It keys by path rather than the parent chain, because virtual sections (no `_index` file) are missing from that chain.
+- `resources/page/path_integration_test.go`: new `TestSlugInSectionTaxonomyAndTerm` covering the `help/` example across en/es, plus a taxonomy and a term slug.
+- `docs/content/en/content-management/urls.md`: updated, since the docs said `slug` was not applicable to these pages.
+
+**Verification**
+- `go vet` is clean and `gofmt` reports nothing.
+- `go test ./resources/page/` passes, including the new test.
+- `go test ./hugolib/...` passes except four `TestModulePrivateRepo` and `TestGitInfoFrom*` tests. They fail because the sandbox has no GitHub access. An earlier run also showed `TestSectionEntries`, `TestNestedSectionsEmpty` and `TestRelRefWithTrailingSlash` failing, caused by my first version of the helper; the rewrite fixed them.
+- I did not run `./check.sh`.

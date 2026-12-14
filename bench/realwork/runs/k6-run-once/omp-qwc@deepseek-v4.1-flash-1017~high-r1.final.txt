@@ -1,0 +1,8 @@
+Full `go test ./internal/js/...` completed: all non-browser JS packages passed. `internal/js/modules/k6/browser/tests` failed at `network_manager_test.go:160` — that package is Chromium/browser-environment dependent and none of the changed files touch browser code. Not fixed as unrelated.
+
+Relevant checks after the final edits remain green:
+
+- `go test ./internal/cmd/... ./lib -count=1` — pass.
+- `go test ./internal/js -run 'TestBundle|TestOptions' -count=1` — pass.
+- `go build ./...` — pass.
+- `gofmt -l internal/cmd lib` — clean.

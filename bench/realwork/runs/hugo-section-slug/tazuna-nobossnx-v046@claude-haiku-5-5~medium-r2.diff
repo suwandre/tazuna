@@ -1,0 +1,306 @@
+diff --git a/docs/content/en/content-management/front-matter.md b/docs/content/en/content-management/front-matter.md
+index 9210d75..b81e413 100644
+--- a/docs/content/en/content-management/front-matter.md
++++ b/docs/content/en/content-management/front-matter.md
+@@ -126,7 +126,7 @@ The most common front matter fields are `date`, `draft`, `title`, and `weight`,
+   <!-- markdownlint-enable MD049 -->
+ 
+ `slug`
+-: (`string`) Overrides the last segment of the URL path. Not applicable to `home`, `section`, `taxonomy`, or `term` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
++: (`string`) Overrides the last segment of the URL path. For `section`, `taxonomy`, and `term` pages, it also applies to the URL paths of their descendant pages. Not applicable to `home` pages. See the [URL management][] page for details. Access this value from a template using the [`Slug`][] method on a `Page` object.
+ 
+ `summary`
+ : (`string`) Conceptually different than the page `description`, the summary either summarizes the content or serves as a teaser to encourage readers to visit the page. Access this value from a template using the [`Summary`][] method on a `Page` object.
+diff --git a/docs/content/en/content-management/multilingual.md b/docs/content/en/content-management/multilingual.md
+index a05d341..2c13f11 100644
+--- a/docs/content/en/content-management/multilingual.md
++++ b/docs/content/en/content-management/multilingual.md
+@@ -88,7 +88,7 @@ Because paths and file names are used to handle linking, all translated pages wi
+ To localize URLs:
+ 
+ - For a regular page, set either [`slug`][] or [`url`][] in front matter
+-- For a section page, set [`url`][] in front matter
++- For a section, taxonomy, or term page, set either [`slug`][] or [`url`][] in front matter
+ 
+ For example, a French translation can have its own localized slug.
+ 
+diff --git a/docs/content/en/content-management/urls.md b/docs/content/en/content-management/urls.md
+index 0a7095f..a35bbbd 100644
+--- a/docs/content/en/content-management/urls.md
++++ b/docs/content/en/content-management/urls.md
+@@ -22,7 +22,7 @@ Override the default URL for a page using these front matter fields.
+ 
+ ### Slug
+ 
+-Set the `slug` in front matter to override the last segment of the path. This front matter field is not applicable to `home`, `section`, `taxonomy`, or `term` pages.
++Set the `slug` in front matter to override the last segment of the path. For `section`, `taxonomy`, and `term` pages, the slug also applies to the path of all their descendant pages. This front matter field is not applicable to `home` pages.
+ 
+ {{< code-toggle file=content/posts/post-1.md fm=true >}}
+ title = 'My First Post'
+diff --git a/hugolib/page__paths.go b/hugolib/page__paths.go
+index 46a3a99..367f465 100644
+--- a/hugolib/page__paths.go
++++ b/hugolib/page__paths.go
+@@ -109,27 +109,59 @@ func (l pagePaths) OutputFormats() page.OutputFormats {
+ 	return l.outputFormats
+ }
+ 
++// sectionBaseWithSlugs returns the base path of the branch page b, with the slug
++// of b and of each of its ancestors (if set) replacing the matching path element.
++func sectionBaseWithSlugs(b page.Page, disablePathToLower bool) string {
++	base := branchPathBase(b, disablePathToLower)
++	if base == "" || base == "/" {
++		return ""
++	}
++	elems := strings.Split(strings.TrimPrefix(base, "/"), "/")
++	for s := b; !s.IsHome(); s = s.Parent() {
++		if s.Slug() == "" {
++			continue
++		}
++		depth := strings.Count(branchPathBase(s, disablePathToLower), "/")
++		elems[depth-1] = s.Slug()
++	}
++	return "/" + strings.Join(elems, "/")
++}
++
++func branchPathBase(b page.Page, disablePathToLower bool) string {
++	pi := b.PathInfo()
++	if disablePathToLower {
++		pi = pi.Unnormalized()
++	}
++	return pi.Base()
++}
++
+ func createTargetPathDescriptor(p *pageState) (page.TargetPathDescriptor, error) {
+ 	s := p.s
+ 	d := s.Deps
+ 	pm := p.m
+ 	alwaysInSubDir := p.Kind() == kinds.KindSitemap
++	disablePathToLower := p.s.Conf.DisablePathToLower()
++	currentSection := p.CurrentSection()
+ 	pageInfoPage := p.PathInfo()
+ 
+-	pageInfoCurrentSection := p.CurrentSection().PathInfo()
+-	if p.s.Conf.DisablePathToLower() {
++	pageInfoCurrentSection := currentSection.PathInfo()
++	if disablePathToLower {
+ 		pageInfoPage = pageInfoPage.Unnormalized()
+ 		pageInfoCurrentSection = pageInfoCurrentSection.Unnormalized()
+ 	}
+ 
++	slugSectionBase := sectionBaseWithSlugs(currentSection, disablePathToLower)
++
+ 	desc := page.TargetPathDescriptor{
+-		PathSpec:    d.PathSpec,
+-		Kind:        p.Kind(),
+-		Path:        pageInfoPage,
+-		Section:     pageInfoCurrentSection,
+-		UglyURLs:    s.h.Conf.IsUglyURLs(p.Section()),
+-		ForcePrefix: s.h.Conf.IsMultihost() || alwaysInSubDir,
+-		URL:         pm.pageConfig.URL,
++		PathSpec:            d.PathSpec,
++		Kind:                p.Kind(),
++		Path:                pageInfoPage,
++		Section:             pageInfoCurrentSection,
++		SluggedSectionBase:  slugSectionBase,
++		SluggedContainerDir: slugSectionBase + strings.TrimPrefix(pageInfoPage.ContainerDir(), pageInfoCurrentSection.Base()),
++		UglyURLs:            s.h.Conf.IsUglyURLs(p.Section()),
++		ForcePrefix:         s.h.Conf.IsMultihost() || alwaysInSubDir,
++		URL:                 pm.pageConfig.URL,
+ 	}
+ 
+ 	if pm.Slug() != "" {
+diff --git a/hugolib/slug_test.go b/hugolib/slug_test.go
+new file mode 100644
+index 0000000..fe7f170
+--- /dev/null
++++ b/hugolib/slug_test.go
+@@ -0,0 +1,154 @@
++// Copyright 2026 The Hugo Authors. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package hugolib
++
++import (
++	"testing"
++)
++
++func TestSlugInSectionsMultilingual(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disableKinds = ['rss','sitemap']
++defaultContentLanguage = 'en'
++[languages.en]
++weight = 1
++[languages.es]
++weight = 2
++-- layouts/home.html --
++home
++-- layouts/section.html --
++section
++-- layouts/page.html --
++page
++-- content/help/_index.en.md --
++---
++title: Help
++---
++-- content/help/_index.es.md --
++---
++title: Ayuda
++slug: ayuda
++---
++-- content/help/how-to-frob/index.en.md --
++---
++title: How to frob
++---
++-- content/help/how-to-frob/index.es.md --
++---
++title: Cómo frobear
++slug: como-frobear
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileExists("public/help/index.html", true)
++	b.AssertFileExists("public/help/how-to-frob/index.html", true)
++	b.AssertFileExists("public/es/ayuda/index.html", true)
++	b.AssertFileExists("public/es/ayuda/como-frobear/index.html", true)
++	b.AssertFileExists("public/es/help/index.html", false)
++	b.AssertFileExists("public/es/help/how-to-frob/index.html", false)
++	b.AssertFileExists("public/es/ayuda/how-to-frob/index.html", false)
++}
++
++func TestSlugInNestedSectionsAndDisablePathToLower(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disableKinds = ['home','rss','sitemap','taxonomy','term']
++disablePathToLower = true
++-- layouts/section.html --
++section
++-- layouts/page.html --
++page
++-- content/Docs/_index.md --
++---
++title: Docs
++slug: Documentation
++---
++-- content/Docs/Guides/_index.md --
++---
++title: Guides
++slug: Manuals
++---
++-- content/Docs/Guides/Intro.md --
++---
++title: Intro
++---
++-- content/Docs/Guides/Setup/index.md --
++---
++title: Setup
++slug: Install
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileExists("public/Documentation/index.html", true)
++	b.AssertFileExists("public/Documentation/Manuals/index.html", true)
++	b.AssertFileExists("public/Documentation/Manuals/Intro/index.html", true)
++	b.AssertFileExists("public/Documentation/Manuals/Install/index.html", true)
++	b.AssertFileExists("public/Docs/index.html", false)
++	b.AssertFileExists("public/Documentation/Guides/index.html", false)
++}
++
++func TestSlugInTaxonomyAndTermPages(t *testing.T) {
++	t.Parallel()
++
++	files := `
++-- hugo.toml --
++disableKinds = ['home','rss','sitemap']
++[taxonomies]
++tag = 'tags'
++-- layouts/taxonomy.html --
++taxonomy
++-- layouts/term.html --
++term
++-- layouts/page.html --
++page
++-- content/tags/_index.md --
++---
++title: Tags
++slug: etiquetas
++---
++-- content/tags/go/_index.md --
++---
++title: Go
++slug: golang
++---
++-- content/tags/hugo/_index.md --
++---
++title: Hugo
++---
++-- content/post/p1.md --
++---
++title: P1
++tags: [go, hugo]
++---
++`
++
++	b := Test(t, files)
++
++	b.AssertFileExists("public/etiquetas/index.html", true)
++	b.AssertFileExists("public/etiquetas/golang/index.html", true)
++	b.AssertFileExists("public/etiquetas/hugo/index.html", true)
++	b.AssertFileExists("public/tags/index.html", false)
++	b.AssertFileExists("public/tags/golang/index.html", false)
++	b.AssertFileExists("public/tags/hugo/index.html", false)
++	b.AssertFileExists("public/post/p1/index.html", true)
++}
+diff --git a/resources/page/page_paths.go b/resources/page/page_paths.go
+index 4f24488..993247f 100644
+--- a/resources/page/page_paths.go
++++ b/resources/page/page_paths.go
+@@ -45,6 +45,11 @@ type TargetPathDescriptor struct {
+ 	Path    *paths.Path
+ 	Section *paths.Path
+ 
++	// Section.Base() and Path.ContainerDir() with the slugs of the sections
++	// in their path applied.
++	SluggedSectionBase  string
++	SluggedContainerDir string
++
+ 	// For regular content pages this is either
+ 	// 1) the Slug, if set,
+ 	// 2) the file base name (TranslationBaseName).
+@@ -166,7 +171,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			pb.Add(d.Section.Base())
++			pb.Add(d.SluggedSectionBase)
+ 		}
+ 		needsBase = false
+ 	}
+@@ -206,7 +211,7 @@ func CreateTargetPaths(d TargetPathDescriptor) (tp TargetPaths) {
+ 		if d.ExpandedPermalink != "" {
+ 			pb.Add(d.ExpandedPermalink)
+ 		} else {
+-			if dir := d.Path.ContainerDir(); dir != "" {
++			if dir := d.SluggedContainerDir; dir != "" {
+ 				pb.Add(dir)
+ 			}
+ 			if d.BaseName != "" {

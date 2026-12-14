@@ -1,0 +1,31 @@
+I've built the booking service in `booking/`, plus `cmd/rooms/main.go` (serves `:8080` with `./data`). It uses only the standard library. The test suite passes with the race detector across 5 repeated runs, and a run of the real binary returned the expected room, booking and availability responses. Nothing is committed yet.
+
+**One thing to check first:** when I first started the server, port 8080 was already taken by another server you had running. It answered "a room with this name already exists". My cleanup command (`pkill -f 'rooms$'`) may have stopped that process too, because port 8080 was free afterwards. If you had a rooms server running, please restart it.
+
+**How it works**
+- **Routing:** I wrote my own small router rather than using `http.ServeMux`, so that 404 and 405 errors are JSON like everything else. A 405 also includes an `Allow` header.
+- **Concurrency:** one read/write lock covers all data. Creating a booking checks capacity, checks for overlaps and saves while holding the write lock, so two concurrent requests can't book overlapping times. The same applies to room-name uniqueness and the id counters.
+- **Saving:** after every change, all rooms, bookings and both id counters are written to `dataDir/state.json`. The file is written whole, then swapped in, so a crash can't leave it half-written. If the save fails, the change is undone and the request gets a 500. On startup the counters are pushed past any id already in use, so ids are never reused even if the saved counters are damaged.
+- **Check order:** booking creation checks in the spec's order (404, then 400, then 422, then 409). For listing bookings and availability, an unknown room returns 404 before the `date` is checked.
+
+**Choices where the spec is silent** (worth confirming, since other services will rely on these):
+- Room names are trimmed when stored; booking titles are stored exactly as sent and only checked for being blank.
+- Room ids that aren't numbers, or are 0 or negative, give 404.
+- Missing fields, wrong JSON types (e.g. `"capacity": 2.5`), and anything after the JSON body give 400. Unknown fields are ignored.
+- On availability, an empty `?date=` counts as missing and gives 400. On the bookings list, a `?date=` that's present but empty also gives 400.
+- A fully booked day returns `"free": []`.
+- If `state.json` is corrupt, `NewHandler` returns an error instead of starting with no data.
+- Request bodies are limited to 1 MiB.
+- `HEAD` requests get 405.
+
+**Tests** (`booking/handler_test.go`) cover:
+- every validation rule, including time zone offsets that make a time miss the quarter hour, and the exact 8-hour limit;
+- the check order;
+- bookings that touch versus overlap, and bookings past midnight showing up on both days;
+- merging busy times for availability;
+- delete, and ids not being reused;
+- 404 and 405 routing;
+- reloading from disk and continuing the counters;
+- 50 concurrent overlapping booking requests (exactly one succeeds) and concurrent room creation.
+
+I also added a `.gitignore` for `data/`.

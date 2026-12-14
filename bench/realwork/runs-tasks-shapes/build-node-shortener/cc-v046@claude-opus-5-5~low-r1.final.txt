@@ -1,0 +1,17 @@
+Shorty is built in `server.mjs` using only Node's standard library, with tests in `test/smoke.test.mjs` (`npm test`). Both tests pass, and starting it with `node server.mjs --port … --data …` serves requests and saves links to disk.
+
+**How it works**
+- **Storage:** the links, plus every code ever used, go in `dataDir/links.json`. Each change rewrites the whole file safely (write a temp file, flush it to disk, swap it in) before the response goes out. Because the save happens in one uninterrupted step, many clicks at once are all counted and the file can't be left half-written.
+- **Tokens:** only a SHA-256 hash of each delete token is stored. A token is checked by hashing what the client sends and comparing in constant time, so the token itself appears only in the response that created the link.
+- **Rate limit:** checked first, before the content type and body size as the spec orders. It is checked again just before a link is saved, so a burst of simultaneous requests can't get past 10. Only successful creations count, and `Retry-After` is computed from the oldest creation still in the window.
+- **Expiry dates:** these are parsed strictly. A date with no time, a time with no zone, a date that doesn't exist (Feb 30), or anything outside "after now, within 365 days" is rejected.
+- **Other spec details:** the redirect `Location` header percent-encodes non-ASCII characters. Escaping, the 405 `Allow` headers, JSON 404s under `/api/` and HTML 404s elsewhere all follow the spec.
+
+**What the tests cover:** creating links through the API and the form, validation and 409s, expiry and 410s, redirects, click counts, deleting (401, 403, 204, then 404), 405, 413, 415, escaping in pages, the rate limit and its `Retry-After`, 50 simultaneous clicks all counted, and a restart picking up where it left off.
+
+**Choices the spec doesn't settle:**
+- Rate limiting is per `socket.remoteAddress`. If the app runs behind a reverse proxy, every client will look like the proxy's address and share one limit. `X-Forwarded-For` is deliberately not trusted.
+- Every change rewrites the whole data file. That's simple and safe, but it gets slower as the number of links grows into the hundreds of thousands.
+- `HEAD` requests aren't supported and get a 405, because the spec doesn't list them.
+
+Nothing is committed yet.

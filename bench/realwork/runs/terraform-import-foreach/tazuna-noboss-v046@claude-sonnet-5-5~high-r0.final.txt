@@ -1,0 +1,13 @@
+All the import blocks for a `for_each` resource are honored again. Your example now plans as 2 to import, 0 to add. I didn't run the real `terraform plan` binary; I checked this with a new Go test.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`). Every instance of a `for_each` resource shares that key, so only the first block was kept and the rest were dropped silently. The check meant to let a parent module's block override a child's compared the address with itself, so it matched every time. That also explains why the surviving block was whichever was declared first.
+
+**Fix:**
+- `FindImportStatements` now returns a slice, in configuration order, instead of a map. `context_plan.go` is updated to use it.
+- A block is skipped only when one targeting the same config resource already came from a different module. That keeps the parent-overrides-child rule while allowing several blocks in the same module.
+
+**Tests:** I added `TestContext2Plan_importMultipleBlocksSameForEachResource`, which uses two import blocks on one `for_each` resource. It fails without the fix (`second` is not being imported) and passes with it. The full `internal/refactoring` and `internal/terraform` test packages pass.
+
+I didn't test `count`, but it goes through the same code path and should be fixed too.
+
+I noticed one separate problem and left it alone: in `node_resource_plan.go`, `importConfig` is always taken from `n.importTargets[0]`. It only matters for config generation, which doesn't apply to `for_each`.

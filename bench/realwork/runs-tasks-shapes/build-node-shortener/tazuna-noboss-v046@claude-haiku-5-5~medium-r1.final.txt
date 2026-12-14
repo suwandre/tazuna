@@ -1,0 +1,21 @@
+Shorty is built to SPEC.md, using only Node's standard library. `npm test` passes all 22 tests, and I smoke-tested the real CLI with curl.
+
+**What's in the repo**
+- `server.mjs`: `createServer(options)`, routing, the HTML and JSON handlers, and the CLI (`--port`, `--data`, `--base-url`). Importing it starts nothing.
+- `store.mjs`: links live in `<data>/links.log`, an append-only JSON-lines log. Each change is fsynced before its response, and the log is replayed on start. Mutations run through a queue, so concurrent clicks are all counted and checks never interleave. A torn last line from a crash is dropped.
+- `validate.mjs`: URL, alias, and RFC 3339 expiry checks, and code generation with `node:crypto`.
+- `ratelimit.mjs`: the in-memory per-IP limit. Slots are reserved before the body is read and released if the request is refused, so refused requests don't count, and concurrent requests can't exceed 10.
+- `pages.mjs`: HTML pages, with every user value escaped.
+- `test/shorty.test.mjs`: 22 tests against a real server on an ephemeral port, covering the spec's rules, persistence across restarts, concurrency, and the rate limit.
+- `package.json` gets a `test` script, and the README gets a usage note.
+
+**Decisions where the spec was open**
+- Delete tokens are stored as SHA-256 hashes, so the log never contains a usable token.
+- `Allow` lists exactly the methods in the spec's table. I did not add HEAD support, so `HEAD /` returns 405.
+- `/api` itself gets a JSON 404.
+- The rate limit window is "less than 60 s old". `Retry-After` is the time until the oldest creation in the window leaves it, rounded up.
+- Location percent-encodes non-ASCII characters and control characters. The control-character encoding goes beyond the spec, but without it a URL containing a newline would make the header invalid.
+- For the form, 400 and 409 re-render the form with the submitted values, and 415, 413 and 429 show a message page.
+- `--port` defaults to 8080 and `--data` to `./data`, since the spec didn't give defaults.
+
+I haven't committed anything, since you didn't ask for a commit.

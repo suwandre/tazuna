@@ -1,0 +1,15 @@
+Section slugs now work, and taxonomy and term pages honour their own `slug` too. Your example produces the paths you listed: `es/ayuda/` and `es/ayuda/como-frobear/`. I didn't commit anything.
+
+**What changed**
+- `resources/page/page_paths.go`: `TargetPathDescriptor` has a new `Dir` field. Section, taxonomy and term pages, and regular pages, build their directory from `Dir` instead of `Section.Base()` or `Path.ContainerDir()`.
+- `hugolib/page__paths.go`: `Dir` is computed by walking up the section chain and applying each section's `slug`. Section chains can skip empty implicit directories, so the helper takes the segment between a node and its parent from the real paths, rather than rebuilding it from parent pointers.
+- `hugolib/slug_test.go`: two end-to-end multilingual tests, `TestSlugInSectionAndDescendants` and `TestSlugInTaxonomyAndTerm`. They cover your example, a nested section with no `_index` file, and taxonomy and term slugs.
+
+**Test results**
+- The two new tests pass, and `go test ./resources/page/` passes.
+- `go test ./hugolib/... ./resources/... ./commands/...` has failures only in tests that need network access or module downloads (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`, `TestGetRemoteHead`, `TestGetRemoteResponseHeaders`, `TestSecureBaseTransportProxyFromEnvironment`). The errors are download and DNS failures. I didn't re-run them on a clean tree to prove they fail there too.
+- `gofmt` and `go vet` are clean. `./check.sh` fails at the staticcheck install step because the sandbox has no network, so I couldn't run the full check.
+
+**Decisions I made**
+- I used `slug` on branch pages, not `url`, to match the request, and left `url` and permalink patterns unchanged.
+- The docs under `docs/` don't mention section slugs yet. I didn't update them.

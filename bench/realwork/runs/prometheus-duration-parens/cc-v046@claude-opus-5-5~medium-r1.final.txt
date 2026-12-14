@@ -1,0 +1,34 @@
+I fixed the issue: parentheses around a plain duration literal now survive `Expr.String()` in offsets, range brackets and subquery range/step. The full `./promql/...` test suite passes and `go build ./...` succeeds. Nothing is committed.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` drops the plus sign, which is how `+(5*2)` is already printed.
+
+**How it works**
+- `NumberLiteral` has no field to record parentheses, so the parser now stores a parenthesised literal as a `DurationExpr` with the existing `Wrapped` flag set. The printer already handles that flag. The change is in `paren_duration_expr` in `generated_parser.y` and in `applyUnaryOpToDurationExpr` in `parse.go`.
+- I regenerated `generated_parser.y.go` with goyacc. It only changed the edited rules.
+
+**What changes for users of the parsed result**
+- Queries like `foo offset (5m)` now put the offset in `OriginalOffsetExpr` instead of `OriginalOffset`, and the same goes for `Range`/`RangeExpr` and `Step`/`StepExpr`. The engine works out the value when the query runs, the same way it already does for `(5m + 1m)`.
+- Anything that reads `OriginalOffset` or `Range` straight from the parsed query, before the engine processes it, will now see 0 for these forms.
+- This only applies when `ExperimentalDurationExpr` is on. Without it, `foo offset -(5)` still parses (as before) and keeps its old structure, so it still prints as `-5s`.
+
+**Parse-time errors are unchanged.** Before, these checks only looked at bare numbers, so a wrapped number would have slipped past them. I added a helper, `durationLiteralValue`, that looks through the brackets and +/- signs. As a result, these still fail when parsed rather than when evaluated:
+- `foo[(0)]`
+- `foo[-(5)]`
+- `foo[5s/(0)]`
+- `foo[5s%(0)]`
+- `foo offset (9.5e10)`
+
+**Tests**
+- `parse_test.go`: updated the expected parse result for `foo offset +(5)` and `foo offset -(5)`, and added the error cases above.
+- `printer_test.go`: added the issue's cases, plus nested, negated, subquery and mixed ones, to the existing round-trip table in `TestExprString`.
+- `duration_expression.test`: added checks that `offset (4)`, `+(4)`, `-(4)`, `(-4)` and `[(30s):(10s)] offset (100s)` give the same values as the unwrapped forms.
+
+Nested brackets reduce to one pair (`((5m))` prints as `(5m)`), the same as `((5m + 1m))` already does.

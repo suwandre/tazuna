@@ -1,0 +1,17 @@
+Wrote `answers.json`.
+
+Handling applied from the memo/changelog:
+- **ST03**: Fahrenheit → Celsius for rows before `2025-04-15T09:00Z`.
+- **Duplicates**: first row per timestamp kept, later rows dropped entirely (235 total: ST02 35, ST04 140, ST05 60), including ST05's end-of-file backfill.
+- **JSONL** precipitation converted from tenths of mm; `-9999` treated as missing in all fields.
+- **Local days**: UTC timestamps shifted by each station's fixed offset; only local-2025 hours used; 8,760-hour totals.
+
+Key figures:
+- Complete days: 355–360 per station; missing hours 154–215.
+- Annual means: ST01 10.29, ST02 14.10, ST03 4.42, ST04 22.44, ST05 −0.02, ST06 17.16 °C.
+- Longest heatwave: ST04, 2025-08-14, 15 days.
+- Coldest night: ST03, 2025-01-20, −21.83 °C.
+- Wettest day: ST04, 2025-10-06, 83.5 mm.
+- Annual precipitation: 145.7–540.2 mm across stations.
+
+Verification: computed with two independently structured implementations (different day-bucketing, parsing, and aggregation paths) — outputs identical; schema validated against the memo (all six station IDs in every per-station object).

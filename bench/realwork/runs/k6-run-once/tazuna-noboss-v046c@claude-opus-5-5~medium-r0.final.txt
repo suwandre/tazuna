@@ -1,0 +1,25 @@
+I've added `--once`. It works with `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution` and `k6 archive`, and runs the script with 1 VU and 1 iteration while keeping the scenario's settings. The new tests pass and lint is clean.
+
+**How it works**
+- **New transform** (`lib/executor/once.go`): `DeriveOnceScenario` turns the scenarios into a single 1 VU / 1 iteration run:
+  - **No scenarios:** a `default` shared-iterations scenario is created.
+  - **One scenario:** its executor is replaced with `shared-iterations`. The name, `exec`, `env`, `tags` and `options` (including browser options) are kept. Everything else, such as `startTime`, `gracefulStop` and `duration`, is dropped.
+  - **Several scenarios:** it fails with `--once can run a single scenario only` and lists the scenario names.
+  - In every case, top-level `vus`, `duration`, `iterations` and `stages` are cleared.
+- **When it runs** (`internal/cmd/test_load.go`): the transform is applied right after the config layers are merged, before thresholds are checked and the run plan is built. Archives and cloud uploads are built from that merged config, so an archive made with `--once` contains the 1/1 scenario. Running that archive later runs once without the flag.
+- **The flag** is defined in `optionFlagSet`, so it also appears on `k6 cloud` and `k6 cloud upload`, which use the same flags.
+- **Conflicts** (`applyOnceFlag` in `internal/cmd/config.go`): `--once` exits with an invalid-config error if combined with `--vus`/`-u`, `--duration`/`-d`, `--iterations`/`-i` or `--stage`/`-s`.
+
+**Decision for you:** `--once` also refuses to run if `K6_VUS`, `K6_ITERATIONS`, `K6_DURATION` or `K6_STAGES` is set. I added this because those variables silently replace the script's scenarios, so `--once` would otherwise run `default()` instead of the scenario you meant. The flip side is that someone with one of them exported in their shell gets an error. Say if you'd rather they be ignored.
+
+**Tests**
+- **Unit tests** (`lib/executor/once_test.go`): no scenarios, empty scenarios, one scenario with every kept field, a scenario without `exec`, and several scenarios. They also check that the result passes through the normal run-plan step unchanged.
+- **Integration tests** (`internal/cmd/tests/cmd_run_once_test.go`):
+  - `k6 run`: `setup` and `teardown` run, the scenario function runs exactly once with its `env` and `tags`, multiple scenarios error, and each conflicting flag and env var errors.
+  - `k6 archive`: the archive metadata holds the 1/1 scenario, and running that archive does one iteration.
+  - `k6 cloud run`: the uploaded archive is checked.
+  - `k6 cloud run --local-execution`: only the error cases are tested, not a successful local run.
+
+The existing tests in `lib/executor` and the related cloud, archive and config tests in `internal/cmd/tests` pass. In `internal/cmd`, `TestStdLogOutputIsSet` fails, but it fails the same way with my changes stashed, so it isn't caused by this work.
+
+Nothing is committed yet.

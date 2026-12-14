@@ -1,0 +1,17 @@
+Root cause: `refactoring.FindImportStatements` deduplicated import blocks in an `addrs.Map` keyed by `addrs.ConfigResource`, which drops instance keys. Two blocks targeting `resource.t["a"]` and `resource.t["b"]` collapsed to one resource-level key; the first won.
+
+Fix:
+- `FindImportStatements` now returns an ordered slice instead of a resource-keyed map, preserving every block.
+- Parent-over-child override is retained: blocks in the same module are all kept; across modules, static targets compare at instance-address granularity, and dynamic targets fall back to resource-level override.
+- Added `configs.Import.StaticToAddr` to reuse the existing static `to` parser.
+- `Context.findImportTargets` consumes the ordered slice.
+
+Tests added in `internal/terraform/context_plan_import_test.go`:
+- `TestContext2Plan_importMultipleInstancesOfSameResource` (`for_each` and `count` subtests) — both import blocks honored with correct IDs.
+- `TestContext2Plan_importParentOverridesChild` — verified the parent/child override behavior is unchanged.
+
+Checks run after the final edits:
+- `go test ./internal/refactoring ./internal/configs -count=1` — pass.
+- `go test ./internal/terraform -run 'TestContext2Plan_import|TestContextPlan_import' -count=1` — pass.
+- `go build ./...` — exit 0.
+- New tests verified individually with `-v`; both subtests and the override test pass.

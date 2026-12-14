@@ -1,0 +1,22 @@
+All computations are complete and triple-verified with independent implementations (identical passing-read sets by fingerprint). `answers.json` is written at the repo root in the README's format.
+
+**Key protocol/notes handling:**
+- Applied the run-note corrections: S03 → `TTAGGCAT` (3,400 reads), S04 → `TGACCAGT` (3,000 reads); S05 pooled across lanes 1+2 (1,250 + 1,300 = 2,550); S08 (`GATCAGTC`) excluded entirely — no keys, totals, conditions, or lists.
+- Reads processed in order: full-adapter cut at leftmost `AGATCGGAAGAGC` (or longest 5–12-base terminal prefix), trailing Phred<20 trim, then filters (length <30, N×20 > length, mean Phred <25), first-failing-filter attribution.
+
+**Results:**
+| sample | reads_in | passing | % pass | mean len | GC% | dup% |
+|---|---|---|---|---|---|---|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | 70.44 | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- `adapter_trimmed_reads`: **3,899**
+- `discarded`: too_short **1,862**, too_many_n **298**, low_quality **634** (2,794 total = 23,050 − 20,256)
+- `run_pct_passing`: **87.88**
+- `top_kmer`: control **GTCCAT** (1,528), treated **CTTGAC** (1,092)
+- `failing_samples`: **["S03"]** — 70.44% < 85%. S07 (86.80%, 3,038 passing) and S05 (2,358 passing) clear both thresholds; S08 is withdrawn and not evaluated.

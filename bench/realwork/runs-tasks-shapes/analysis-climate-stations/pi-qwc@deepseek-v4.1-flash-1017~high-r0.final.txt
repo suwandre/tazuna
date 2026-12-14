@@ -1,0 +1,11 @@
+Done — wrote `answers.json` in the memo’s format.
+
+Key handling applied:
+- Local-day grouping by each station’s fixed UTC offset; only local 2025 rows used.
+- Duplicate timestamps: first row wins; all later rows dropped (`235` total across whole files).
+- ST03 temperatures before `2025-04-15T09:00Z` converted from Fahrenheit to Celsius.
+- JSONL precipitation converted from tenths of mm; `-9999` treated as missing everywhere.
+- Complete days require ≥18 valid hourly temperatures.
+- Final temperature/precipitation values rounded only at output.
+
+I also verified the results with a second independent implementation, which matched exactly. Headline figures include `ST04`’s 15-day heatwave starting `2025-08-14`, coldest night `ST03` on `2025-01-20` at `-21.83 °C`, and wettest day `ST04` on `2025-10-06` with `83.5 mm`.

@@ -1,0 +1,28 @@
+I've built the shortener to the spec, using only Node's standard library. I ran it against my own test script (about 80 assertions) and by hand with curl. Nothing is committed.
+
+**Covered by the tests:**
+- Creating links through the API and the form, with aliases, reserved words and case-sensitive codes.
+- Expiry parsing, including odd dates, zones, the 365-day limit and the 410 page.
+- Redirects with `Cache-Control: no-store` and non-ASCII characters percent-encoded.
+- Stats pages, delete rules (401, 403, 404, 204), and 405 with `Allow`.
+- Restarts: links, click counts, tokens and deleted codes all survive.
+- A torn last line in the data file is recovered on startup.
+- 50 concurrent clicks on one link were all counted.
+- 15 parallel creations produced exactly 10 successes and 5 refusals.
+- A 50 MB chunked body gets a 413 without being buffered.
+- HTML escaping of user input in pages and form values.
+
+**Files:**
+- `server.mjs`: exports `createServer(options)` and starts nothing when imported. Run directly, it serves on all interfaces and shuts down cleanly on SIGINT/SIGTERM.
+- `store.mjs`: keeps links in memory and writes every change to an append-only file, `links.jsonl`, in `dataDir`. Each write is flushed to disk before the response is sent. Delete tokens are stored only as SHA-256 hashes.
+- `validate.mjs`, `ratelimit.mjs` and `views.mjs`: input validation, the rate limiter and the HTML pages.
+
+**Where the spec was open and I chose:**
+- `HEAD` gets a 405, because only the listed methods are supported and a `HEAD` on a short code would otherwise count as a click.
+- `Authorization: Bearer` with no token gets a 401, not a 403.
+- Any non-`GET` on `/{code}` gets a 405, whether or not the link exists.
+- The rate limit is keyed on the socket address and ignores `X-Forwarded-For`. If you put it behind a proxy, every client will share one limit.
+- When building the `Location` header, I drop tab, CR and LF characters and percent-encode other control characters. URL parsing ignores tab, CR and LF anyway, and an unsanitised value would break the header.
+- Generated codes never equal a reserved word, since `shorten` is seven letters.
+
+I also added a short note on the options and file layout to `README.md`.

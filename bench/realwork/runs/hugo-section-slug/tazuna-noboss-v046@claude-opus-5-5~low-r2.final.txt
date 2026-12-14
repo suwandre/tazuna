@@ -1,0 +1,14 @@
+You can now set `slug` on section, taxonomy and term pages, and it works like renaming that directory. It changes the URL of that page and every page below it. Your example now produces `es/ayuda/` and `es/ayuda/como-frobear/`, while the English URLs stay `help/` and `help/how-to-frob/`.
+
+I added one integration test, `hugolib/page_slug_section_test.go`. It covers your example, a regular page under a slugged section (`/es/ayuda/plain/`), a slugged taxonomy (`/es/etiquetas/`), and a slugged term inside it (`/es/etiquetas/fu/`). It passes, as do the `resources/page` package tests and the `hugolib` tests matching slug, URL, permalink, section and taxonomy. I haven't run the full `./check.sh`.
+
+**What changed:**
+- `hugolib/page__paths.go`: a new helper, `sluggedSectionBase`, walks up from the current section through its parents and applies any slugs it finds. The result goes into the target path descriptor.
+- `resources/page/page_paths.go`: the descriptor has two new optional fields, `SectionBase` and `ContainerDir`. When set, they replace the section path and the page's directory that were used to build the URL.
+
+**Things to know:**
+- A `url` set in front matter still wins over any slug, as before.
+- If a section has a `permalinks` pattern in the site config, that pattern takes precedence. Tokens like `:sections` still use the directory names, not the slugs.
+- Pages with no slug anywhere above them keep exactly the paths they had before.
+
+Nothing is committed yet.

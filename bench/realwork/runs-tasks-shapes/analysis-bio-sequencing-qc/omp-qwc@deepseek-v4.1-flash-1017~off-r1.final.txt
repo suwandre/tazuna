@@ -1,0 +1,10 @@
+`answers.json` written, conforming to the README schema.
+
+**Protocol decisions (from `run_notes.md`):**
+- S03 ↔ S04 barcodes swapped per 2026-12-02 note: S03 reads `TTAGGCAT_*`, S04 reads `TGACCAGT_*`.
+- S05 spans lanes 1+2 (`GCCAATGA_L001/L002`); all lanes summed.
+- S08 (`GATCAGTC`) excluded entirely — no key, not in totals/discards/condition kmers/failing list.
+
+**Results:** 23,050 reads in, 20,256 passing (87.88%). Adapter shortened 3,899 reads; discards 1,862 `too_short` / 298 `too_many_n` / 634 `low_quality` (sum + passing = 23,050, accounting for every read). Only **S03** fails acceptance (70.44% < 85%) — consistent with the mislabeled-barcode note and confirmed by its lower mean length (69.08) and near-zero duplication (1.75%). S07's adapter-dimer signal shows as 86.80% passing, just above threshold; 3,038 passing > 2,000.
+
+**Verification after last edit:** all 12 fields recomputed in one pass; per-read invariants asserted (4-line records, header/`+`, seq/qual equal length) — no failures; read accounting reconciles exactly; `jq empty` validates the JSON; S07 percentage re-checked against unrounded ratio.

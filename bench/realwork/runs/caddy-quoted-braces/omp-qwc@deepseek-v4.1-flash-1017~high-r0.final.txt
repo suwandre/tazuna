@@ -1,0 +1,9 @@
+Implemented: quoted `{` / `}` tokens are now treated as ordinary values, never block delimiters.
+
+Changes:
+- `caddyconfig/caddyfile/dispenser.go`: `NextArg` and `NextBlock` ignore quoted braces when detecting block open/close.
+- `caddyconfig/caddyfile/parse.go`: quote-aware block handling in `addresses`, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, import snippet nesting, and import block mappings.
+- Tests: added the reported `respond "{"` case plus quoted `"}"` and paired quoted braces in `parse_test.go`; added `NextBlock` coverage in `dispenser_test.go`.
+
+Checks after last edit:
+- `go test ./caddyconfig/...` — `caddyfile` and `httpcaddyfile` pass.

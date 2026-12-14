@@ -1,0 +1,30 @@
+The booking service is built to the spec. All tests pass with the race detector, and a manual run of the real binary answered as the spec says.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir)`, the routing, the request handlers and the JSON responses. Every response with a body is JSON with `Content-Type: application/json`, including 404, 405 and 500.
+- `booking/model.go`: the request and response shapes, input checks, time and date parsing, and the free-time calculation for availability.
+- `booking/store.go`: the in-memory state and saving to disk.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data` by default. I added `-addr` and `-data` flags, and it shuts down cleanly on SIGINT/SIGTERM.
+- `booking/booking_test.go`: tests for each endpoint and rule, the rule order (404 → 400 → 422 → 409), back-to-back bookings, bookings over midnight, persistence across restarts, and concurrent requests.
+
+**Concurrency and saving**
+- Writes go through a single lock, so the capacity check, the overlap check and saving the booking happen as one step. Two concurrent requests can't both book the same time, and two rooms can't both get the same name.
+- After every change the whole state is written to `<dataDir>/state.json`. It goes to a temporary file first, is flushed to disk, then renamed over the old file, so a crash can't leave a half-written file. A new `NewHandler` on the same folder reloads the rooms, bookings and both id counters.
+- If a save fails, the change is undone and the request gets a 500. A failed or rejected create doesn't use up an id.
+- A corrupt state file makes `NewHandler` return an error rather than starting empty.
+
+**Choices where the spec is silent**
+- **Titles are stored trimmed,** like room names.
+- **Lowercase `t`/`z` in times are accepted,** which RFC 3339 allows.
+- **Names are limited to 60 characters, not bytes.**
+- **Invalid ids return 404.** That covers ids like `/rooms/abc` or `/rooms/0`. A wrong method on any route returns 405 with an `Allow` header, whatever the id.
+- **The room is checked first on lists and availability:** a missing room returns 404 before `?date=` is looked at, the same order the spec gives for creating bookings.
+- **`?date=` present but empty returns 400.**
+- **`HEAD` returns 405,** because the spec only lists the methods shown.
+- **Large bodies return 400:** anything over 1 MiB is rejected as invalid.
+
+**Speed:** each change rewrites the whole file and waits for the disk flush, which takes about 9 ms per write on this Mac. That's fine for meeting-room traffic, but it's the first thing to change if write volume ever grows a lot.
+
+Port 8080 was already in use by another process on this machine, so I ran the manual test on port 18089 and didn't touch that process.
+
+Nothing is committed yet; tell me if you want a commit.

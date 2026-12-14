@@ -1,0 +1,21 @@
+Parentheses around a plain duration literal now survive `Expr.String()` round-trips in offset and range positions. Tests in `promql/parser` and `promql` pass, but I haven't run `make lint`.
+
+**Cause:** a bare literal in `(5)` or `(5m)` is turned into a `time.Duration` at parse time. The AST then holds no expression, so no paren information was kept. Only `*DurationExpr` has a `Wrapped` field.
+
+**Fix:** a parenthesised literal is now stored as a wrapped `*DurationExpr` (unary `+`) around the `*NumberLiteral`, which the evaluator in `promql/durations.go` already handles. This is done by a new `wrapNumberLiteral` helper in `parse.go`. It is used by the `paren_duration_expr` grammar rule and by the `unary_op ( duration_expr )` path.
+
+**Printing after the fix:**
+- `foo offset (5)` → `foo offset (5)`
+- `foo offset (5m)` → `foo offset (5m)`
+- `foo[(5s)]` → `foo[(5s)]`
+- `foo offset -(5)` → `foo offset -(5)`
+- `foo offset +(5)` → `foo offset (5)`, so the unary `+` is dropped. That matches how `+(5m + 1m)` already prints.
+
+**Tests:**
+- I added the issue's cases to `TestExprString` in `printer_test.go`.
+- The AST expectations for `foo offset +(5)` and `foo offset -(5)` in `parse_test.go` changed. These now populate `OriginalOffsetExpr` instead of `OriginalOffset`.
+- The engine resolves the expression to the same offset at evaluation time.
+
+**Other notes:**
+- `goyacc` isn't installed here, so I edited `generated_parser.y` and `generated_parser.y.go` by hand with the same one-line change. Running `make parser` where `goyacc` is available should confirm there's no diff.
+- Parenthesised literals in offsets and ranges now count as expression nodes. Any other code that reads `OriginalOffset` or `Range` straight after parsing, without evaluating, will see them unset.

@@ -1,0 +1,22 @@
+I've written the answers to `answers.json`:
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 (Q3 8.19M → Q4 8.66M) |
+| `reversal_entries_excluded` | 840 |
+
+Things worth knowing about the data:
+
+- **German duplicates:** the DE01 export has 72 entry ids that appear more than once. Every copy was identical to the first, so I counted each id once, as the memo says. That leaves 7,740 entries in each of the three files.
+- **Reversals:** there are 420 reversing entries (140 per subsidiary), each cancelling a different entry, so 840 entries were left out. All the reversed entries exist in the same file. A reversing entry repeats the original's amount and sign rather than negating it, so netting them would have doubled these entries instead of cancelling them. Following the rule and dropping both avoids that. 36 of the pairs span the year boundary, so dropping both sides moved those entries' amounts out of FY2025 as well.
+- **Intercompany:** entries are intercompany when the counterparty is US01, DE01 or JP01; none of these were in the export of the subsidiary they name. `BANK` counts as an external counterparty, but it only appears on accounts that aren't revenue, so it doesn't affect the top-customer list. C-8630 is fourth at about 1.16M, well behind C-1478 at about 1.71M.
+- **Rounding:** I did the arithmetic in exact decimals and rounded only the final figures, half-up to cents or two decimal places.
+
+The script is in `/tmp/consol_scripts/consolidate.py`, outside the repo, if Controlling wants to rerun it. `answers.json` is not committed.

@@ -1,0 +1,33 @@
+`return` now works the way you described: it's a sentinel error caught during template execution, so it can be used anywhere, in any template. The changes to the forked Go template package are small. The new tests pass, but a few existing tests still fail (details at the end).
+
+**Changes to the Go template fork** (`texttemplate/hugo_template.go`):
+- **New type:** `ReturnError{Value any; HasValue bool}`.
+- **`evalCall`:** if a function returns a `*ReturnError`, it panics with it directly instead of wrapping it in an `ExecError`. The `try` keyword passes it through rather than catching it.
+- **`executeWithState`:** recovers the panic and returns it as the error.
+- **`walkTemplate`:** now overridden, same pattern as `evalCall` (the original is renamed `walkTemplateOld` in `exec.go`, and `scripts/fork_go_templates/main.go` has the matching rename). A `return` inside a template called with `{{ template }}` or `{{ block }}` stops only that template. So an early `return` in the `main` block of `page.html` still lets `baseof.html` render its footer.
+
+**Hugo side:**
+- **`templates.Return`:** new function with the alias `return`. It takes zero or one argument and replaces the dummy function in the partials namespace.
+- **`TemplateStore.ExecuteWithContextAndKey`:** hands the `ReturnError` back to the caller for partials, and treats it as a normal finish for every other kind of template.
+- **Partial result:**
+  - `return x` gives `x`; output is discarded, and `return nil` gives nil.
+  - A bare `return` gives the output rendered so far.
+  - If no `return` runs, the partial returns its output as before.
+- **Removed:** the old wrapper rewrite, `collectReturnNode`, `ParseInfo.HasReturn` and `contextWrapper`.
+
+**One parse-tree rewrite remains** (`moveReturnLast`): it turns `{{ return add . 42 | f }}` into `{{ add . 42 | f | return }}`. Without it, plain Go evaluation would run `return` first, ignore the rest of the pipeline, and break existing partials like `{{ return add . 42 }}`.
+
+**Behaviour changes:**
+- `return` used to be a no-op outside partials. Existing non-partial templates that contain it will now stop at that point.
+- In `TestPartialReturnPanicIssue13600` I changed the expected error to the real `error calling delimit` message. The old message came from the old rewrite.
+- A `return` inside a `{{ with partial … }}` decorator block exits the internal decorator partial, not the outer template. I didn't change that edge case.
+
+**Tests and docs:**
+- Added `TestReturnEarly` and `TestReturnTooManyArgs` in `tpl/templates/templates_integration_test.go`. They cover returning from regular templates, `define`/`block`, `range`, shortcodes, partials (value, nil, bare return, return not reached, pipelines, `try`), and HTML vs text output.
+- Updated `docs/content/en/functions/go-template/return.md`.
+
+**Test results:** `go test ./tpl/... ./hugolib/... ./resources/...` passes except for these:
+- `TestVimeoShortcode`, `TestModulePrivateRepo` and the three `TestGitInfoFromGitModule*` tests also fail on the base commit.
+- `TestGetRemoteHead` and `TestGetRemoteResponseHeaders` fail too. I didn't run them on the base commit, but they look network-dependent.
+
+`./check.sh` didn't finish because it couldn't install staticcheck with network access off. gofmt and `go vet` are clean.

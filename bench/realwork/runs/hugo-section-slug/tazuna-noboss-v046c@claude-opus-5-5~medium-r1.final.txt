@@ -1,0 +1,11 @@
+`slug` in front matter now works for section, taxonomy and term pages. It changes that page's own URL and the URL of every page below it, as if the directory had been renamed. The new integration test passes, as do `go vet` and the `resources/page` package tests, but `./check.sh` didn't finish: gofmt passed, then it stopped because it couldn't install staticcheck offline. I haven't run the full `hugolib` package; I only ran the path, URL, section and taxonomy tests in it, and they pass.
+
+**How it works:**
+- `hugolib/page__paths.go`: a new function, `sectionBaseWithSlugs`, walks up from a page's current section to the home page and swaps in any slug it finds along the way. Pages in plain subfolders that aren't sections also get the slugged prefix (e.g. `help/sub/deep/p3.es.md` → `/es/ayuda/sub/deep/p3/`).
+- `resources/page/page_paths.go`: `TargetPathDescriptor` no longer holds the section's path object. It now gets two ready-made strings, `SectionBase` and `ContainerDir`, with the slugs already applied, and builds the path from those.
+
+**Test:** `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_permalink_test.go` uses the example from the issue and adds nested sections, a plain subfolder, a taxonomy and a term. In Spanish, `/help/` becomes `/es/ayuda/`, `/help/how-to-frob/` becomes `/es/ayuda/como-frobear/`, and the tag pages become `/es/etiquetas/` and `/es/etiquetas/fu/`. The English URLs stay the same.
+
+**Two behaviours to know about:**
+- If a section matches a `[permalinks]` setting, that setting still decides its URL and the section's slug is ignored.
+- `slug` set through `cascade` would now also rename every section underneath, not just the pages. I didn't add a guard for that.

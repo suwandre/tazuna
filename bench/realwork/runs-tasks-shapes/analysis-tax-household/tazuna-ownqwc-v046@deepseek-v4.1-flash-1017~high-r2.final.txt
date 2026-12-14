@@ -1,0 +1,10 @@
+Done — I've written the completed return to `answers.json`.
+
+**Summary of the return**
+- Total income: **164,600.43 T**
+- Income tax: **22,751.88 T**
+- Credits: **4,962.13 T** (child 4,523.97 + dividend 438.16)
+- Tax paid: **20,316.55 T**
+- Balance due: **−2,526.80 T** (a refund)
+
+I used the corrected Westbrook statement, excluded 2024/2026 documents, applied Northgate lot IDs and Fernhill FIFO (ignoring cancelled trades), cash-basis 2025 rent with deposits/improvements/principal excluded, and the donation/childcare/work caps and refunds. I verified the calculations with exact-decimal arithmetic and independent recomputations of the capital gains, rental, and deduction figures.

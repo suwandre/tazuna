@@ -1,0 +1,12 @@
+Implemented the full `sitegen` package in Python with only the standard library.
+
+**Design**
+- `sitegen/posts.py`: line/CRLF handling, front-matter parsing, validation, tag normalization, draft handling, and slug-collision detection.
+- `sitegen/markdown.py`: block parser (fences, headings, lists, paragraphs) plus code spans, links, emphasis, HTML escaping, and summary extraction.
+- `sitegen/templates.py`: placeholder syntax/validation, one-pass rendering, HTML escaping of text values.
+- `sitegen/build.py`: config/template loading, page rendering, post/tag ordering, Atom feed, output replacement, static copying, and error collection before any writes.
+- `sitegen/cli.py` / `__main__.py`: `python3 -m sitegen build SRC OUT`, with `error: PATH: MESSAGE` stderr lines and exit status 1.
+
+**Verification**
+- `python3 -m unittest -q`: 37 tests pass, covering the example site, front matter edge cases, drafts, ordering, slug collisions, all error paths, output preservation on failure, templates/one-pass substitution, Markdown blocks/inline markup, feed summaries/escaping/10-entry limit, and static byte-for-byte copying.
+- Ran `python3 -m sitegen build example /tmp/example-final` successfully and verified the generated pages, tag pages, feed, and static file.

@@ -1,0 +1,23 @@
+`return` now works in any template, anywhere in it, and stops execution there. The new tests and the existing `tpl` tests pass, apart from `TestVimeoShortcode`, which fails with and without my changes. The wider `hugolib`, `resources` and `tpl` runs also fail on git/network tests, and those fail identically with my changes stashed. `gofmt` and `go vet` are clean. I couldn't run staticcheck from `./check.sh` because it needs network access to install.
+
+**How it works**
+- **Return function:** `return` is now a real template function, `templates.Return(args ...any) (any, error)`, with `return` as its alias. It moved out of `partials`, where it was a no-op stub. It returns a sentinel `*texttemplate.ReturnError{Value}`, and passing more than one argument is an error.
+- **Trapping the sentinel:** In the Go template fork, `evalCall` panics with the sentinel instead of wrapping it as "error calling return". `errRecover` turns that panic into the returned error, and `try` re-panics it so it can't swallow a return. That's three small additions, each marked "Added for Hugo".
+- **Store and partials:** `TemplateStore.ExecuteWithContextAndKey` now returns `(any, error)`. It treats the sentinel as success and returns its value, so a `return` in a page or shortcode template just stops it. `partials.doInclude` uses that value directly. The `contextWrapper` and the `$`/dot rewriting are gone.
+- **Transformer:** The AST hoisting is gone. The transformer now only sets `HasReturn` and wraps a multi-argument return in parentheses, so `{{ return add . 42 }}` still works.
+
+**Behaviour changes**
+- A partial with `return <value>` discards its output and yields the value. If a conditional return isn't reached, it yields `nil`. Previously the hoisted return ran unconditionally at the end.
+- A bare `{{ return }}` keeps the output so far. That's what makes early exit from a normal partial useful, so it doesn't set `HasReturn`.
+- A `return` inside a `{{ template }}` or `{{ define }}` stops the whole template, not just that sub-template.
+- `{{ return x | f }}` is now a transform error ("return must be the last command in a pipeline"). Before, it only failed by accident. I updated `TestPartialReturnPanicIssue13600` to expect this error. The `{{ $x | return }}` form works.
+
+**Not handled**
+- A `return` inside the body of a `with partial ...` decorator block ends up in the extracted internal decorator partial. It exits only that body, not the enclosing template. That's roughly how it behaved before. I left it alone, but it's worth a follow-up if you want it to behave like a normal early return.
+
+New tests in `tpl/templates/templates_integration_test.go`:
+- `TestReturnEarlyFromTemplate`
+- `TestReturnFromPartial`
+- `TestReturnErrors`
+
+Nothing is committed.

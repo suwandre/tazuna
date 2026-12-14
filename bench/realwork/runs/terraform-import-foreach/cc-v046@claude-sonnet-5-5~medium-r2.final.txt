@@ -1,0 +1,13 @@
+Fixed: every `import` block for a `for_each` resource is now honored, and your repro should give `2 to import, 0 to add`. I didn't run your exact config. I covered it with a new test.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) returned a map keyed by the config resource (`terraform_data.t`), not by instance. With `to = terraform_data.t["a"]` and `to = terraform_data.t["b"]`, both blocks had the same key, so the first was kept and the second was dropped without an error. That is also why swapping the blocks swapped which instance survived. Single-instance resources only ever have one block, so they weren't affected.
+
+**Fix:**
+- **`import_statement.go`:** `FindImportStatements` now returns a slice and keeps every block in a module. A parent module's blocks still override a child module's blocks for the same resource, as before.
+- **`context_plan.go`:** `findImportTargets` iterates the slice instead of `.Values()`.
+
+I added `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`. It has three import blocks for one `for_each` resource and checks that all three instances are planned as imports. Against the old code it fails: only `["x"]` is imported, and `["y"]` and `["z"]` are planned as Create.
+
+**Tests:** the full `internal/terraform` and `internal/configs` packages pass. In `internal/command`, `TestInit_providerLockFileReadonly` fails with a provider checksum mismatch in the lock file. That looks unrelated to this change, but I didn't run it on the original code to confirm.
+
+I didn't test `count`; it goes through the same path, so it should be fixed too.

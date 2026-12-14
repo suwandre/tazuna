@@ -1,0 +1,23 @@
+`return` now works anywhere: it stops the current template, and inside a partial it hands back a value. The fix uses a sentinel error instead of the parse-time rewrite, so I didn't need to patch Go's template fork. Nothing is committed.
+
+**What changed**
+- `tpl/tplimpl/templatestore.go`: new `ReturnErr{Value}` type. `ExecuteWithContext` (used for pages, shortcodes, and other top-level renders) treats it as a normal stop.
+- `tpl/partials/partials.go`: `return` is a function that returns `ReturnErr`. `doInclude` reads the value from it. Partials no longer wrap `.` in a `contextWrapper`.
+- `tpl/tplimpl/templatetransform.go`, `template_info.go`: removed the `HasReturn` flag, the `contextWrapper` rewrite, and `collectReturnNode`.
+- Docs (`docs/content/en/functions/go-template/return.md`) updated for the new behavior and syntax.
+
+**Behavior changes to review**
+- `return` now takes a function argument. `{{ return add . 42 }}` no longer works; write `{{ return (add . 42) }}`. I updated `TestPartialWithReturn` and the docs to match. No embedded Hugo template used the old form.
+- A partial that falls through without `return` now returns its rendered output. It previously returned `nil`. This matches the `Include` docs.
+- `{{ return }}` with no value yields `nil`. The docs previously said it yielded an empty `template.HTML`.
+- Two or more arguments to `return` are an error.
+
+**Not verified**
+- `return` inside a sub-template called with `{{ template "x" }}` should end the outer Hugo-executed template, not just `x`. I haven't tested this. Fixing it would need a small hook in the fork's `walkTemplate`.
+
+**Tests**
+- Added `TestReturnEarlyInPartial` (early return with and without a value, plus fall-through output) and `TestReturnEarlyInLayout`.
+- Updated the Issue 13600 expectation in `tpl/templates`: the error now comes from `delimit` evaluating first. It is still an error, not a panic.
+- `go test ./tpl/...` passes except `TestVimeoShortcode`. That test also fails on the untouched base commit; it needs network access.
+- The targeted `hugolib` tests (partials, rebuild, decorator, template) pass. I did not run the full `hugolib` suite.
+- gofmt and vet are clean. I did not run `./check.sh`, which includes staticcheck; it may need network to install.

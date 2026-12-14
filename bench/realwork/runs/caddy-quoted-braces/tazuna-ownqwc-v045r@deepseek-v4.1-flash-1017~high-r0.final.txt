@@ -1,0 +1,9 @@
+Implemented the quoted-brace fix.
+
+Summary:
+- Added `Dispenser.tokenIsUnquoted` and used it wherever `{`, `}`, and `{}` are interpreted structurally.
+- Covered site addresses, directives, blocks, snippets, named routes, imports, `NextArg`, `NextBlock`, and `ArgErr`.
+- Quoted braces (`"{"`, `"}"`, `"{}"`) now remain ordinary tokens, so `respond "{"` parses correctly.
+- Added parser and dispenser regression tests, including unmatched quoted braces and quoted closing braces inside blocks.
+
+Verified with `go test ./caddyconfig/caddyfile/` — all tests pass.

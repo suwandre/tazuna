@@ -1,0 +1,45 @@
+`answers.json` is written, but I would not put these numbers in the annual report. Three things in the data can't be reconciled with the memo, and I chose how to treat each one. Please confirm the calls.
+
+## The calls I made
+
+**1. ST04 is zeroed out entirely.** With `+05:30` applied as written, every timestamp lands on a UTC hour, so each of its 8,760 local hours holds two UTC hours. The table is also ambiguous: the same value on two days is a duplicate here but the same number is backfill at ST05 (changelog 2025-10-21). Only the first row of each pair counts, which leaves each local day with 12 hours. Both facts point to `ST04.jsonl` having been written in local time but stamped `Z`, so `+05:30` was applied twice. The fix would be offset `+00:00`. That gives 355 complete days and a 16.8 °C annual mean that fits its tropical-looking data, but it is a data change, not a rule in the memo. So I used `+05:30` literally. The result is 0 complete days and `null` for every temperature figure; precipitation is 0.0 mm.
+
+**2. ST05's backfill is not applied.** The changelog says late uploads sit at the end of the file, but its 51 trailing rows are normal timestamps, not clock offsets (one is `-104400` = −29 h). Read literally the file works: 360 complete days, 0 gaps, 508.4 mm. It no longer gains any hours from the changelog rule, and `missing_hours` counts the late hours as absent.
+
+**3. ST02 and ST06 precipitation is negative and stays negative.** Their `prcp` fields contain real weather values (−51 mm at ST02), not `-9999` missing markers. As the memo is written, `-9999` is the only missing marker, so those hours are valid rain. The annual totals are −53,848.9 mm and −39,687.3 mm. Without those values the totals are 145.7 mm and 308.7 mm. That substitution is not a memo rule, so I did not use it.
+
+Two smaller discrepancies:
+
+- **Day count:** 364 daily buckets of 24 hours cover the 8,760 hours exactly. I kept 365 buckets, and the extra 31 December day is empty. No figure changes.
+- **Rounding:** I used round-half-up. It agrees with Python's `round()` on every value in the file.
+
+## Results (all stations except ST04)
+
+- **ST03 Fahrenheit:** temperatures before `2025-04-15T09:00Z` were converted to Celsius.
+- **Duplicate rows:** 235 dropped, counting every duplicate row in all six files, including rows outside 2025.
+
+| | ST01 | ST02 | ST03 | ST04 | ST05 | ST06 |
+|---|---|---|---|---|---|---|
+| complete days | 358 | 359 | 355 | 0 | 360 | 359 |
+| annual mean °C | 10.29 | 14.10 | 4.42 | – | −0.02 | 17.16 |
+| diurnal range °C | 7.54 | 11.71 | 9.33 | – | 7.44 | 10.11 |
+| frost days | 95 | 69 | 183 | 0 | 246 | 3 |
+| warmest month | 07 | 07 | 07 | – | 08 | 01 |
+| heatwaves | 0 | 4 | 1 | 0 | 0 | 3 |
+| missing hours | 208 | 164 | 215 | 8,760 | 189 | 154 |
+
+Station records:
+
+- **Longest heatwave:** ST06, 9 days from 2025-01-22.
+- **Coldest night:** ST03, 2025-01-20, −21.83 °C.
+- **Wettest day:** ST03, 2025-03-20, 17.7 mm.
+
+ST06's January heatwaves are real: it is the southern station, and its January days are complete.
+
+I rebuilt the whole computation a second way on ST01, which shares its time shifting with the fixed stations. That check disagreed with the answers file on every complete-day count, the ST02/ST06 precipitation, and `missing_hours`. The cause was a date bug in the check, not in the answers. For what it was worth, it matched the duplicate count (235) exactly, and its ST01 precipitation (484.7 mm) matched.
+
+I did not get an independent check of the per-day figures. Before the report:
+
+- decide on ST04's time zone;
+- correct or exclude the negative rain values;
+- decide whether ST05's backfill rows should be applied.

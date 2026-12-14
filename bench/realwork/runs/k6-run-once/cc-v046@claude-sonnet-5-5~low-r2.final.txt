@@ -1,0 +1,14 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. The new unit tests pass, but I didn't run the new flag end-to-end through `k6 run`, `k6 cloud run` or `k6 archive`. I didn't run the full `internal/cmd` suite to completion either, because `TestStdLogOutputIsSet` fails. It fails the same way with my changes stashed, so it was already failing before this work.
+
+- **Flag:** `--once` is registered in `optionFlagSet` in `internal/cmd/options.go`, which all three commands share. I haven't checked how `k6 cloud run --local-execution` picks up the flag.
+- **Placement:** The transformation runs in `internal/cmd/test_load.go`, right after config consolidation and before the derive and validate step. That means the cloud and archive paths see the result too.
+- **Logic:** It lives in `internal/cmd/once.go`.
+  - **No scenarios:** the script runs `default()` as a `shared-iterations` scenario with 1 VU and 1 iteration.
+  - **Single scenario:** that scenario becomes `shared-iterations` with 1 VU and 1 iteration. Its name, `exec`, `env`, `tags` and browser options are kept. Its executor and other fields are discarded.
+  - **Shortcut options:** `vus`, `iterations`, `duration` and `stages` are cleared. This includes any set in the script's own options.
+  - **Multiple scenarios:** it fails with `--once can run a single scenario only`.
+  - **Combined flags:** passing `--once` with `--vus`, `--iterations`, `--duration` or `--stage` fails with `--once cannot be combined with --<flag>`.
+  - **Exit code:** both errors use the invalid-config exit code.
+- **Tests:** `internal/cmd/once_test.go` covers the three scenario cases and the flag conflict.
+
+I didn't commit anything.

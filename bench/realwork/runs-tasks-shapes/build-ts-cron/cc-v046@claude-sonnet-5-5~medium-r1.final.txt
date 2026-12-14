@@ -1,0 +1,16 @@
+I've written the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches`, and it runs directly under Node with no build step.
+
+I ran a quick set of checks by hand (scratch scripts, nothing committed), not a test suite. They covered these cases:
+- **Macros and fields:** `@yearly`, and `5-7` in the day-of-week field coming out as `[0, 5, 6]`.
+- **Day rule:** `0 9 13 * 5` firing on the 13th or any Friday. `0 0 */2 * 1` and `0 0 1 * */2` require both fields to match.
+- **Leap years:** `0 0 29 2 *` gives 2024, 2028, 2032, and from 2096 it skips 2100 and lands on 2104.
+- **Speed:** 200 runs of `0 0 29 2 *` took about 5 ms.
+- **Rejected expressions:** each one I tried throws a `CronError`. That covers `1-`, `*/0`, `1-5/2/3`, `/5`, `*/1.5`, `1,,2`, `1,`, `5-3`, `JANUARY`, `MON` in the minute field, `1.5`, `@reboot`, empty input and `0 0 30 2 *`.
+
+I did not run `nextRuns` argument validation (`RangeError` for a bad `count` or an invalid `from`), the "does not modify `from`" rule, or `matches` with seconds set.
+
+Choices where the spec was ambiguous:
+- **`7/n` in the day-of-week field:** I read it as `7-6`, so it throws, because the spec says `a/n` means `a-L/n` with `L` = 6 there. If you'd rather accept it as Sunday, that's a one-line change.
+- **Extra `Schedule` properties:** `Schedule` carries two extra booleans, `dayOfMonthStar` and `dayOfWeekStar`, recording whether each field started with `*`.
+- **`matches` with an invalid `Date`:** it throws a `RangeError`, the same as `nextRuns`.
+- **Dates near the limit:** `nextRuns` throws a `RangeError` if the next run would fall past the maximum `Date`.

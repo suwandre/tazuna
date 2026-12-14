@@ -1,0 +1,17 @@
+Parentheses around a plain duration literal now survive `Expr.String()`, so `foo offset (5)`, `foo offset -(5)`, `foo offset (5m)` and `foo[(5s)]` round-trip unchanged. `go test ./promql/...` passes.
+
+**Cause:** the grammar and `applyUnaryOpToDurationExpr` collapsed a parenthesised `*NumberLiteral` into the bare number, and `*NumberLiteral` has nowhere to store the parentheses. Multi-term `*DurationExpr` payloads kept them via `Wrapped`.
+
+**Fix:**
+- `promql/parser/parse.go`: new helper `wrapNumberLiteralInDuration`. It wraps a parenthesised literal in a unary `*DurationExpr` (`Op: ADD`, `Wrapped: true`). `applyUnaryOpToDurationExpr` uses it for the `unary_op ( ... )` case, so `-(5)` becomes `SUB` over that wrapper.
+- `promql/parser/generated_parser.y`: `paren_duration_expr` uses the same helper for number literals. I regenerated `generated_parser.y.go` with `goyacc`.
+
+**Tests:**
+- `parse_test.go`: the `foo offset +(5)` and `foo offset -(5)` expectations now assert the wrapped `OriginalOffsetExpr` instead of a plain `OriginalOffset`.
+- `printer_test.go`: added round-trip cases for the issue's inputs.
+
+**Caveats:**
+- The AST changes for parenthesised plain literals in offset and range positions. Any code type-asserting `OriginalOffset` or `*NumberLiteral` on those would now see a `*DurationExpr`. Evaluation is unchanged, since `durations.go` already handles unary `ADD`/`SUB`.
+- `+(5)` now prints as `(5)`. The explicit `+` is dropped, which is semantically identical.
+- I did not check whether `foo[(0)]` still reports "duration must be greater than 0" at parse time. The positivity check only inspects `*NumberLiteral`, so the wrapped form may defer that error to evaluation. I didn't test this, so it's worth a look before merging.
+- I did not run `make lint`.

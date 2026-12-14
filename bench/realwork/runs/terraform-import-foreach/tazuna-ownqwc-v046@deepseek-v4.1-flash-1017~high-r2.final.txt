@@ -1,0 +1,11 @@
+Implemented the fix.
+
+**Root cause:** `refactoring.FindImportStatements` deduplicated import blocks by `addrs.ConfigResource`, so every import targeting a different instance of the same `for_each`/`count` resource collapsed to one entry. The first block won and the rest were silently dropped.
+
+**Changes:**
+- Added `refactoring.FindAllImportStatements`, which deduplicates using the static target instance key when available, falling back to a wildcard key for dynamic targets. Parent-module imports still override child-module imports for the same target.
+- Kept the existing `FindImportStatements` API for compatibility, implemented on top of the new function.
+- Updated `Context.findImportTargets` to consume all import statements.
+- Added a regression test covering multiple import blocks for both `for_each` and `count` resources, asserting every instance is imported with the correct ID and planned as a no-op.
+
+**Verification:** Ran the targeted tests in `./internal/refactoring` and `./internal/terraform`, including the new regression test and existing import/module/duplication tests. All passed.

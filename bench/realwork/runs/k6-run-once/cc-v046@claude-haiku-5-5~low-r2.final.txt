@@ -1,0 +1,25 @@
+I added `--once` to `k6 run`, `k6 archive`, and `k6 cloud` / `k6 cloud run`. It runs the script with 1 VU and 1 iteration while keeping the scenario's `exec`, `env`, `tags` and browser options. The changes are not committed.
+
+**How it behaves**
+- **No scenarios (`default` export):** runs one shared-iterations scenario with 1 VU and 1 iteration.
+- **One scenario:** replaces its executor with `shared-iterations` (1 VU, 1 iteration), keeping `exec`, `env`, `tags` and scenario options.
+- **Several scenarios:** fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage` on the command line:** fails with `--once cannot be combined with --iterations` (or the matching flag).
+- **Shortcut options in the script or env (`options.vus`, `K6_ITERATIONS`, etc.):** silently discarded. The spec says to discard them, but a warning might be friendlier.
+
+**My choices beyond the spec**
+- `startTime` and `gracefulStop` are also dropped, since they don't make sense for a single iteration.
+- The transform runs right after config consolidation, so archive and cloud upload get the same once-config as a local run.
+
+**Changes**
+- `lib/executor/execution_config_shortcuts.go`: new `DeriveOnceScenarios`.
+- `internal/cmd/options.go`: `--once` flag helper and the conflict check.
+- `internal/cmd/run.go`, `archive.go`, `cloud.go`: register the flag.
+- `internal/cmd/test_load.go`: `applyOnceFlag`, called after consolidation.
+- New tests: `lib/executor/execution_config_shortcuts_once_test.go` and `internal/cmd/once_test.go`.
+
+**Verification**
+- `go test -race ./lib/executor/` passes.
+- `go test ./internal/cmd/` passes except `TestStdLogOutputIsSet`. It fails the same way on a clean checkout of HEAD, so it's not from this change.
+- I built the binary and ran it: a single-scenario script ran `fn` once with `env` preserved, a `default`-export script ran once, multiple scenarios and the `--iterations` conflict both errored with exit 104. `k6 archive --once` exits 0, but I did not inspect the archived scenario config.
+- I did not exercise `k6 cloud run --once` against the cloud or `--local-execution`; they share the same consolidation path, so I expect them to behave the same.

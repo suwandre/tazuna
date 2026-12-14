@@ -1,0 +1,17 @@
+I've built the generator in `sitegen/` using only the standard library. `python3 -m sitegen build example /tmp/sg-out` exits 0 and produces the home page, both published posts, three tag pages, `feed.xml` and `static/style.css`. The draft `ideas.md` is left out, as is the tag that only it uses. I also ran it on throwaway sites built to test edge cases. I haven't written a test suite, and nothing is committed: `sitegen/` is still untracked.
+
+**What I checked by hand:**
+- **Output:** the example pages match the spec's formats. Posts with the same date sort by slug, the feed stops at 10 entries, and a site with no posts gets an empty list and `1970-01-01T00:00:00Z` in the feed. Text like `{{ title }}` inside a post comes through as written, and rebuilding into an old `OUT` removes what was there before.
+- **Errors:** a site with 13 broken posts and a bad template printed one `error: PATH: MESSAGE` line per problem and exited 1. That covered missing or unclosed front matter, unknown or repeated keys, bad dates, tags, drafts and slugs, non-UTF-8 files, duplicate slugs and an unknown placeholder. A duplicate slug gives exactly the spec's wording, and the existing `OUT` was left untouched.
+- **Markdown:** the tricky cases behave as described, e.g. `2 * 3 * 4` stays plain, emphasis can nest inside bold and the other way round, and `snake_case` is untouched.
+
+**Places where the spec is silent, so I chose:**
+- **Error wording:** only the duplicate-slug message is fixed by the spec. The others are my own, e.g. `invalid date "2025-02-30": not a calendar date`, and other tools matching on them would need to know that.
+- **One line per post:** a post with several problems reports only the first one found. Lines come out in this order: `site.json`, then the templates, then the posts sorted by file name.
+- **Duplicate slugs:** only posts that are otherwise valid are compared. With three or more posts on one slug, each later one names the first.
+- **Missing folders:** a missing `content/` folder is an error (`error: content: directory not found`) rather than an empty site.
+- **Feed escaping:** the feed escapes `& < >` in text and also `"` in attributes. Post pages use `html.escape`.
+- **`***a***`:** this gives `<strong>*a</strong>*`. A plain apply-bold-then-italic approach would give broken HTML here, so I keep italics from crossing a bold boundary.
+- **Command line:** wrong arguments print a usage line and exit with status 2.
+
+The code is in `sitegen/build.py` (reading, checking, rendering, writing) and `sitegen/markdown.py`, with `sitegen/__main__.py` as the command.

@@ -1,0 +1,28 @@
+I've written `answers.json` in the repo root, in the memo's format. It validates as JSON and is the only change, uncommitted.
+
+| Question | Answer |
+|---|---|
+| `revenue_usd` | 32,277,713.15 |
+| `cogs_usd` | 9,442,096.89 |
+| `gross_margin_pct` | 70.75 |
+| `opex_usd` | marketing 4,138,147.30 · rnd 6,072,650.41 · g_and_a 4,317,033.21 |
+| `operating_income_usd` | 8,307,785.34 |
+| `intercompany_revenue_eliminated_usd` | 1,744,148.40 |
+| `top_customers` | C-5283, C-6732, C-1478 |
+| `q4_vs_q3_revenue_growth_pct` | 5.76 |
+| `reversal_entries_excluded` | 840 |
+
+**How I applied the memo's rules**
+- **DE01 duplicates:** the German export repeats 72 rows exactly. I kept one row per entry id, as the memo says.
+- **FX:** each entry is converted at the average rate for its own entry-date month.
+- **Reversals:** 140 reversal entries in each file, each pointing at a distinct entry in the same file. Both sides of each pair are excluded, whatever their dates.
+- **Intercompany:** applied after reversals. Counterparties US01, DE01 and JP01 are excluded from the consolidated figures.
+- **Top customers:** ranked by FY2025 net revenue, external counterparties only. There are no ties at the top three.
+- **Rounding:** I kept full precision in the calculations and rounded only the final numbers.
+
+**Judgement calls to check**
+- **`reversal_entries_excluded` = 840:** the memo asks how many entries rule 2 left out, and rule 2 removes both the reversing entry and the one it reverses. If the board pack means reversal pairs or reversing rows only, the figure would be 420 or 140 per file, so check that wording.
+- **`intercompany_revenue_eliminated_usd`:** this excludes entries already removed by rule 2 (28 entries are both reversed and intercompany), so it counts only what rule 3 removed on top.
+- **`BANK` counterparty:** it appears only on `other` accounts, so it doesn't affect revenue, COGS, opex or the top customers.
+
+The scratch scripts are in `/tmp/fin_scripts`, outside the repo, so the folder only contains `answers.json`. I haven't committed it, since you didn't ask me to.

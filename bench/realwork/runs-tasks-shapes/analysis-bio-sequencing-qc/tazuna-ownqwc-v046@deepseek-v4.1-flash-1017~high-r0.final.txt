@@ -1,0 +1,10 @@
+Wrote `answers.json` with all eleven fields from the README. Key decisions, all from `run_notes.md`:
+
+- Applied the barcode correction: `TTAGGCAT` → S03, `TGACCAGT` → S04.
+- Excluded S08 (`GATCAGTC`) from every per-sample key, total, condition and list.
+- Combined S05's two lanes (`GCCAATGA_L001` + `L002`).
+- Step order: adapter (full leftmost match, else longest 5–12 bp suffix) → trailing Phred<20 trim → ordered filters.
+
+Results: 23,050 reads in, 20,256 passing (87.88%); adapter shortened 3,899 reads; discarded `{too_short: 1862, too_many_n: 298, low_quality: 634}`; `failing_samples: ["S03"]` (70.44% passing); `top_kmer` control `GTCCAT`, treated `CTTGAC`.
+
+Verified by re-implementing the protocol independently (different trimming loop, `fmean`/`Counter` aggregations) and diffing all eleven fields — every field matched. Also validated all FASTQ records (4-line, `@`/`+`, sequence/quality length match, sole alphabet ACGTN, headers matching filenames).

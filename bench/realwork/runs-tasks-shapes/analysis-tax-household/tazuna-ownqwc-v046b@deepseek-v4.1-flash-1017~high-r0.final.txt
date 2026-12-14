@@ -1,0 +1,13 @@
+Done — the return figures are in `answers.json`.
+
+**Result:** total income **164,600.43 T**, taxable income **128,639.61 T**, income tax **22,751.88 T**, credits **4,962.13 T**, tax already paid **20,316.55 T**, so the household is due a refund of **2,526.80 T**.
+
+Key treatments applied:
+- Used Westbrook’s corrected statement and capped Ada’s pension contributions at 10,000 T.
+- Included Lumen interest net of corrections and Pia’s account; excluded the 2024 certificates.
+- Used named lots for Northgate and FIFO across all Fernhill history; applied the prior-year capital loss subject to the half-net-gain limit, leaving **2,412.40 T** to carry forward.
+- Treated rent on a payment-date basis, so January 2026 rent paid early in December 2025 is included, while January 2025 rent paid in December 2024 is not.
+- Applied the rented-floor-area proportion (96/175) to shared rental costs and depreciation.
+- Allowed donations only where the charity was registered on the donation date, with refunds and per-charity/10% caps applied.
+
+I verified the JSON structure and independently recomputed the total-income, taxable-income, tax, credit and balance arithmetic.

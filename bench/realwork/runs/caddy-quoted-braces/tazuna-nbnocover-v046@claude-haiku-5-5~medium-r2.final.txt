@@ -1,0 +1,18 @@
+Quoted `{` and `}` no longer count as block delimiters, so `respond "{"` now adapts to a static response with body `{`. The `caddyconfig` tests pass with `-race`, and `golangci-lint` reports 0 issues on the changed packages.
+
+**Cause:** The lexer already records whether a token was quoted, but the parser and dispenser compared only the token text against `{` and `}`. The quoted `"{"` therefore opened a block, and `NextArg` refused it as an argument.
+
+**Fix:**
+- `caddyconfig/caddyfile/lexer.go`: added `Token.isOpenBrace()` and `Token.isCloseBrace()`. Both require an unquoted token.
+- `caddyconfig/caddyfile/parse.go` and `dispenser.go`: every structural brace check now uses these helpers. That covers directive parsing, block open/close assertions, `NextArg`, `NextBlock`, `ArgErr`, the anonymous-block check, and the import nesting counter.
+
+**Tests:**
+- `parse_test.go`: new `TestParseAll` cases for quoted `{` and `}` as arguments, backtick-quoted braces, and unquoted braces that still delimit blocks, plus an unterminated-block error case.
+- `builtins_test.go`: new `TestQuotedBracesDoNotAffectBlockParsing`, which adapts the issue's example and checks the output body.
+- Without the source fix, the parser cases and the adapter test fail. With it, they pass.
+
+**Choices I made:**
+- A quoted `{` in a site address is also no longer a block opener, for consistency.
+- I left the formatter and the `{block}`/`{blocks.*}` placeholder substitution alone. They are not block parsing, though the formatter may have its own quoting gaps.
+
+I haven't committed anything or opened a PR. I ran the `caddyconfig` packages, not the full `go test -race -short ./...` or the integration suite.

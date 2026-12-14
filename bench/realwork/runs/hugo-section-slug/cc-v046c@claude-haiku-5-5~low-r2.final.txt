@@ -1,0 +1,15 @@
+Section, taxonomy, and term pages now honor `slug`, and descendant pages pick up the localized segment. The new tests pass. I haven't committed anything.
+
+**What changed**
+- `hugolib/page__paths.go`: a new `slugAdjustedDir` helper walks the ancestor branch pages of a page. For each one with a `slug`, it swaps that segment for the slug. `createTargetPathDescriptor` uses it for the page's container directory and its section directory.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets `ContainerDir` and `SectionDir` fields, and `CreateTargetPaths` uses them in place of reading the raw path. Paginators reuse the descriptor, so they inherit the localized paths.
+- The helper keeps the original letter case when `disablePathToLower` is set, and sites without slugs get the same output as before.
+- Tests: `hugolib/site_section_slug_test.go` has two end-to-end multilingual tests. One covers the `help` example from the issue (`/es/ayuda/como-frobear/`). The other covers a taxonomy slug with a term page (`/es/etiquetas/go/`).
+- Docs: `content-management/front-matter.md` and `content-management/multilingual.md` now say `slug` applies to section, taxonomy, and term pages.
+
+**Verification**
+- `go test ./hugolib/... ./resources/... ./common/paths/...` passes except for 7 tests that need network or git access. I stashed my changes and reran them on the original code, and they fail there too.
+- `go vet` passes on the changed packages.
+- `./check.sh` stops at its staticcheck install because the sandbox has no network access. gofmt passes.
+
+Taxonomy and term slugs needed no extra code, since they use the same ancestor walk. I didn't check other nested-section edge cases beyond the one-level example in the issue.

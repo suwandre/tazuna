@@ -1,0 +1,16 @@
+`slug` in front matter now works for sections, taxonomies and terms. A slug on a section replaces that section's directory name in its own URL and in the URLs of every page below it, which gives your `help` example the URLs you wanted:
+
+- `help/`
+- `help/how-to-frob/`
+- `es/ayuda/`
+- `es/ayuda/como-frobear/`
+
+**Test results:** the new test, `TestSlugInSectionTaxonomyAndTerm` in `hugolib/section_slug_test.go`, passes. It covers your example plus a slugged section inside another slugged section, a regular page in a slugged section, and a taxonomy and term with slugs. The full `./hugolib/...` and `./resources/page/...` test runs pass except for 4 module/Git tests (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`). Those also fail with my changes stashed, so they aren't caused by this change; they look like they need network or Git access. I haven't run `./check.sh`.
+
+**Changes:**
+- `hugolib/page__paths.go`: a new function, `sectionSlugDir`, walks up from the page through its parent sections. Wherever a section has a slug, it swaps that section's part of the path for the slug.
+- `resources/page/page_paths.go`: a new `Dir` field on `TargetPathDescriptor` carries the rewritten path. When it's set, it's used instead of the section's own path (for section pages) or the page's folder (for regular pages).
+
+If a page sets `url` or the section has a permalink pattern configured, those still win over the slug.
+
+Nothing is committed yet.

@@ -1,0 +1,8 @@
+Implemented the booking service per SPEC.md:
+
+- **`booking/store.go`** — mutex-guarded rooms/bookings state with separate monotonic id counters, loaded from `dataDir/state.json` and persisted atomically (temp file + fsync + rename) before a mutation is acknowledged. Mutations copy the state, save, then swap, so failed writes don't corrupt memory.
+- **`booking/handler.go`** — hand-rolled router giving exact known-path 404/405 behaviour (with `Allow`), JSON errors with `application/json` everywhere, spec-ordered booking validation (404 → 400 → 422 → 409), UTC/RFC 3339 normalisation, quarter-hour checks after UTC conversion, half-open overlap detection, date filtering, and 08:00–18:00 availability merged/complemented intervals. Overlap check and insert share one lock, so concurrent requests cannot double-book.
+- **`cmd/rooms/main.go`** — serves the handler on `:8080` with `./data`.
+- **`booking/handler_test.go`** — covers rooms CRUD and name rules, every booking validation branch, validation ordering, UTC conversion, half-open overlap, ordering/date filters, availability (merging, clipping, full coverage, empty `[]`), deletes and non-reused ids, cross-restart persistence, 404/405 routing, content types, and concurrent booking races.
+
+Verified with `gofmt -l` (clean), `go vet ./...` and `go test ./...` (all passing).

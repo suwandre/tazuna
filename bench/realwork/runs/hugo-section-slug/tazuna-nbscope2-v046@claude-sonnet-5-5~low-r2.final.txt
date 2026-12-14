@@ -1,0 +1,13 @@
+`slug` in a section, taxonomy or term page now changes that page's URL and the URLs of everything under it. Your `help/` example gives `/ayuda/` and `/ayuda/como-frobear/`.
+
+The new test, `TestSectionTaxonomyTermSlug` in `hugolib/section_slug_test.go`, passes. It covers a section slug, a page slug under it, a nested page whose directory has no `_index`, and a taxonomy slug with a term slug.
+
+The full `hugolib` run has four failures. They are `TestGitInfoFromGitModuleWithGoMod`, `TestGitInfoFromGitModuleWithVersionQuery`, `TestGitInfoFromGitModuleWithGoModInSubdir` and `TestModulePrivateRepo`. All four also fail with my change stashed, so they are not caused by it. They look like they need network or git-module access. I only looked at the failure lines for `hugolib`, and the `resources/page` result was cut off in the output, so I haven't confirmed that package passes. I also didn't run `./check.sh`.
+
+Two limits:
+- **Permalink patterns:** only the default URL path is affected. Custom `[permalinks]` patterns that use `:sections` still use the directory names.
+- **Test layout:** I didn't test multi-language setups or `url` set in front matter, so the `help/` example above is not covered with `_index.es.md`.
+
+The change is in two places:
+- **`hugolib/page__paths.go`:** a page now collects the slugs of its section and ancestor sections, and swaps them in for the matching directory names.
+- **`resources/page/page_paths.go`:** the target-path builder uses those slugged paths when they are set.

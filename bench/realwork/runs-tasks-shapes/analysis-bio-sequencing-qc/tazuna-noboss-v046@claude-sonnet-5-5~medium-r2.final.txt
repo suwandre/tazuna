@@ -1,0 +1,12 @@
+I've written the QC figures for run 42 to `answers.json` in the README's format. One sample, S03, fails the acceptance threshold. I computed everything with a script that follows the protocol, but I haven't cross-checked the numbers against a second implementation.
+
+- **S03:** 70.44% of its reads pass, below the 85% cutoff. No other sample fails: S07 is the next lowest at 86.8%, and S05 has the fewest passing reads at 2,358, still above 2,000.
+- **Run notes applied:**
+  - I swapped the S03 and S04 barcodes as the notes correct them.
+  - I left S08 out of every answer.
+  - I read S05's reads from both lanes.
+- **Run totals:** 87.88% of reads pass across the seven samples. Step 1 shortened 3,899 reads.
+- **Discards:** 1,862 reads were `too_short`, 298 `too_many_n` and 634 `low_quality`.
+- **Top 6-mer:** `GTCCAT` for control and `CTTGAC` for treated.
+
+The script is at `/tmp/qc/qc.py`, outside the repo.

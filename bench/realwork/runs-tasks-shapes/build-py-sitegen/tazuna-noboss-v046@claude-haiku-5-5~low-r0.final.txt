@@ -1,0 +1,19 @@
+I built `sitegen` as a standard-library-only Python package. `python3 -m sitegen build example OUT` produces the full site, and the 29 unit tests pass (`python3 -m unittest`). I haven't committed anything.
+
+**Layout**
+- `sitegen/cli.py`, `__main__.py`: the `build SRC OUT` command. Errors go to stderr as `error: PATH: MESSAGE`; exit status is 0 or 1.
+- `sitegen/posts.py`: line splitting (`\r\n` handling), front matter, and the field rules (title, date, tags, draft, slug).
+- `sitegen/markdown.py`: block parsing (fences, headings, lists, paragraphs), inline markup (code spans, links, emphasis), and the HTML and plain-text output used for feed summaries.
+- `sitegen/templates.py`: placeholder checks and single-pass rendering.
+- `sitegen/build.py`: `site.json`, validation, slug collisions, output, the Atom feed, and copying `static/`.
+
+**Checks**
+- Every invalid post gets its own error line. Slug collisions are reported on the later file by name, with the exact message from the spec.
+- Nothing is written when there are errors. OUT is only removed and rebuilt after validation succeeds.
+- The example's output looks right by inspection: home page, post pages, tag pages, feed, and static files.
+
+**Decisions the spec didn't settle**
+- **Refusing to delete the source:** if SRC is OUT or lies inside it, the build stops with `error: OUT: refusing to replace SRC or a folder that contains SRC`. This is a guard beyond the spec, so tell me if you'd rather drop it.
+- **Message wording:** the spec fixes the error *format* and one message, but not the wording for other problems (missing title, bad date, and so on). I chose plain wording.
+- **Missing pieces:** a missing `content/`, `site.json` or template is an error. A `static` path that is a file is also an error.
+- **Emphasis edge cases:** the spec's rules leave some nesting cases open. I made `**bold *em***` nest as expected, and a lone `**` that doesn't pair stays literal.

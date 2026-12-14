@@ -1,0 +1,34 @@
+Parentheses around a plain duration literal now survive `Expr.String()`. Every case from the issue round-trips, and `go test ./promql/... ./web/api/... ./cmd/promtool/...` passes. The new engine test cases were added after that run started, so I ran `TestEvaluations` separately: it passes, and it fails when I deliberately break one of the new cases, so they are actually being run.
+
+| Input | Before | After |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+A leading unary `+` is dropped, which matches how `+(5*2)` already prints as `(5 * 2)`.
+
+## How it works
+
+- **Wrapping:** when the parser sees `(N)` in a duration position, it wraps the number in a unary-`+` `*DurationExpr` with `Wrapped: true`. That reuses the existing `Wrapped` printing, so `*NumberLiteral` needs no new field. The new helper is `wrapDurationExpr` in `promql/parser/parse.go`.
+- **Values are still computed at parse time:** a new helper, `durationLiteralValue`, works out the value of a literal that is only wrapped in parens and unary `+`/`-`. The grammar uses it for range, step and offset, so `Range`, `Step` and `OriginalOffset` are still set when parsing, as before. The duration expression is stored alongside for printing.
+- **Errors still caught at parse time:** `foo[(0)]`, `foo[-(5)]`, `foo[1m:(0)]` and `foo offset (1e300)` still fail during parsing, not at query time. I compared results before and after the change.
+- **Simplification:** `applyUnaryOpToDurationExpr` no longer needs its `wrapped` argument.
+- **Printer fix:** the subquery printer now prefers `StepExpr` over `Step`, the same way range and offset already work. Without this, `foo[(5s):(1s)]` printed as `foo[(5s):1s]`.
+- **Generated parser:** I regenerated `generated_parser.y.go` with goyacc; its diff contains only the grammar changes.
+
+## Behaviour changes to be aware of
+
+- **AST shape:** `foo offset (5)`, `-(5)` and `foo[(5s)]` now have `OriginalOffsetExpr` / `RangeExpr` / `StepExpr` set in addition to the numeric value. This shows up in the parse-query AST returned by `web/api` (`offsetExpr`/`rangeExpr`). The mantine UI serializer would render the new node as `(+5)`, which is valid PromQL; I didn't run the UI tests.
+- **Error position:** `foo[(0)]` now reports column 5 (the `(`) instead of column 6 (the `0`), which matches how `foo[-(5)]` already reports the operator.
+- **Not changed (already the case before):** `foo offset -(5)` parses without `ExperimentalDurationExpr`, but `foo offset (5)` requires it.
+
+## Tests
+
+- **`parse_test.go`:** updated the expected ASTs for `foo offset ±(5)`.
+- **`printer_test.go`:** added the issue's cases to `TestExprString`, plus `((5m))`, `(5m) + 1m`, `min_of((5m), 1m)`, and subquery and offset combinations.
+- **`duration_expression.test`:** added three engine cases checking the query results for `offset (4)`, `offset -(4)` and `[(30s):(10s)] offset (200s)`.
+
+Nothing is committed yet. If you'd like a PR, a title could be `fix(PromQL): preserve parentheses around duration literals when printing`, with a `[BUGFIX]` release note.

@@ -1,0 +1,20 @@
+`return` now works anywhere in a template and no longer needs the template rewriting. I did not touch the Go fork. The existing `return`-in-partials tests and the new ones pass; the full `tpl`/`hugolib` run has only unrelated failures.
+
+**How it works now**
+- `return` is a regular template function that returns a `*tplimpl.ReturnErr` sentinel carrying an optional value. Execution stops on it, using the standard function-error path.
+- `partial` catches the sentinel via `errors.As` and uses its value as the result. If a partial finishes without hitting `return`, it returns its rendered output, not `nil` as before.
+- Top-level `ExecuteWithContext` treats the sentinel as a normal stop, so output written before `return` is kept.
+- Removed: the `return`-to-wrapper rewrite (`collectReturnNode`, `wrapInPartialReturnWrapper`, the wrapper template, `HasReturn`, `contextWrapper`).
+- Kept one small parse-tree rewrite: `return a b` becomes `return (a b)`, so existing syntax like `{{ return add . 42 }}` still works.
+
+**Behavior changes**
+- `return` in regular templates and nested `with`/`range` blocks works.
+- `return` with no argument is allowed.
+- In `TestPartialReturnPanicIssue13600`, the error now comes from `delimit` (argument evaluated first) instead of `string`. I updated that expectation.
+
+**Tests**
+- Added `TestReturnEarlyInPartial` and `TestReturnEarlyInRegularTemplate` in `tpl/partials/partials_integration_test.go`.
+- `go test ./tpl/... ./hugolib/... ./resources/resource_transformers/templates/...`: the remaining failures are `TestVimeoShortcode` (it fails on the original code too) and the git/module tests (they need network access).
+- `./check.sh` ran the gofmt step only. Installing staticcheck needs network access, which isn't available here, so static analysis is not verified.
+
+I haven't checked the `return` docs in `docs/` for "must be last" wording; that text may need updating.

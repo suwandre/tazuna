@@ -1,0 +1,26 @@
+I implemented the cron library in `src/cron.ts` following SPEC.md, and added a test suite. All 24 tests pass, and the code type-checks cleanly against the repo's `tsconfig.json` (erasable-only, no `tsc` needed at runtime).
+
+**What changed**
+- `src/cron.ts`: exports `CronError`, `parse`, `nextRuns` and `matches`, plus the `Schedule` type.
+- `test/cron.test.ts`: tests for every rule and example in the spec, run with `node:test`.
+- `package.json`: added `test` and `typecheck` scripts.
+- Nothing is committed.
+
+**How it works**
+- Parsing covers every item form, names, the 7→Sunday rule, macros, and the listed error cases. Fields come back as sorted, de-duplicated arrays.
+- The day rule is OR when both day fields are restricted, and AND when either starts with `*`.
+- `nextRuns` jumps month, day, hour and minute directly instead of stepping minute by minute. 200 runs of `0 0 29 2 *` take about 8 ms.
+- The "can never fire" check is the spec's day-of-month × month existence test. I confirmed that every real (month, day) pair meets all seven weekdays within a 400-year Gregorian cycle, so a valid expression always fires within the search horizon.
+
+**Verification**
+- Field expansion matched independently computed sets on 20,000 random expressions.
+- `nextRuns` matched a brute-force minute-by-minute search on 400 random cases.
+- Test expectations about weekdays and leap years were checked against the calendar, not copied from the implementation.
+
+**Judgement calls the spec doesn't settle**
+- If the next run would fall outside the JS `Date` range, `nextRuns` throws a `RangeError`, since it can't return exactly `count` dates.
+- An expression that isn't a string throws `CronError`. A `from` that isn't a valid Date throws `RangeError`.
+- Argument validation order: the expression is parsed first, then `count` and `from` are checked.
+- `Schedule` carries two extra flags, `dayOfMonthStar` and `dayOfWeekStar`, which the day rule needs.
+- A field counts as unrestricted only if its text starts with `*`, so `1,*` is restricted.
+- `7/2` in the day-of-week field is an error, because it expands to `7-6/2`, which starts after it ends.

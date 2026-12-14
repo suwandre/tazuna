@@ -1,0 +1,23 @@
+I've built the booking service as specced. `go vet` is clean and `go test -race ./...` passes.
+
+The code is in `booking/booking.go`, with `NewHandler(dataDir)` as the entry point, and there is a `cmd/rooms/main.go` that serves it on `:8080` with `./data`.
+
+The two tests cover:
+- **Main flow:**
+  - room creation and the duplicate-name 409;
+  - UTC normalisation of times;
+  - the 422 and 409 booking rules;
+  - the availability intervals;
+  - a missing `date` returning 400;
+  - delete;
+  - 404 and 405 responses;
+  - persistence, including that a deleted booking's id is not reused after restarting the handler.
+- **Concurrency:** 20 simultaneous identical bookings end with exactly one accepted.
+
+Things you might not assume:
+- **Storage:** all data goes in a single `rooms.json` under `dataDir`, written to a temp file and renamed into place. If a save fails, the change is rolled back and the request gets a 500. A room id consumed by a failed save is not reused.
+- **Locking:** one mutex covers every read and write, which is how two requests can never book overlapping times.
+- **Not-found ids:** an id in the path that isn't a positive number is treated as not found (404).
+- **Bad `date`:** on the bookings list, a bad `date` returns 400 only after the room check, so an unknown room still gets 404.
+
+Wrong-method 405s and unknown-path 404s come from Go's built-in router, so their bodies are plain text rather than JSON. The spec allows any body there.

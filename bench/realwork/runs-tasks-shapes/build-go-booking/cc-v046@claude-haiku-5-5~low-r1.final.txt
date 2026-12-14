@@ -1,0 +1,19 @@
+The booking service is built as specified, and all tests pass under `go test -race`. I did not commit anything.
+
+**What's there**
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)`, the routes, validation, and the JSON error format.
+- `booking/store.go`: in-memory state behind one lock, persisted to `dataDir/state.json`. Each save writes a temp file, fsyncs it, then renames it over the old file. If a save fails, the change is rolled back and the request gets a 500.
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+- `booking/handler_test.go`: covers the validation order, 404/422/409 precedence, half-open overlap, UTC conversion, date filters, availability gaps, 405/404 routing, reload persistence with counters, and 200 concurrent bookings of the same slot producing exactly one 201.
+
+**Choices where the spec was silent**
+- A booking's `title` is stored as sent. Only the emptiness check trims it. Room `name` is stored trimmed, as the spec says.
+- Requests for a missing room return 404 before the body is checked, including for `GET .../bookings` and `GET .../availability`. The `?date=` check comes after the room check.
+- A malformed id such as `/rooms/abc` or `/bookings/0` returns 404.
+- Unknown JSON fields are ignored. The body must be exactly one JSON value, and bodies are capped at 1 MiB.
+- `?date=` present but invalid is a 400 on the bookings list. On availability, a missing `date` is also a 400.
+- The 404 and 405 responses from the router use Go's default plain-text body, which the spec allows.
+
+**Limits**
+- Every change rewrites the whole state file. That is fine for a small service, but it will get slow with large data.
+- Overlap checks scan all bookings. Again fine at small scale.

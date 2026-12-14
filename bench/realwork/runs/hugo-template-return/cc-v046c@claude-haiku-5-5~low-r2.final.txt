@@ -1,0 +1,18 @@
+`return` now works anywhere in a template, not only as the last command of a partial. It is a real template func that unwinds execution via a sentinel error, and the old AST rewrite is gone.
+
+**How it works**
+- `tpl/template.go`: new `tpl.ReturnError{Value}` sentinel.
+- `tpl/partials/partials.go`: `Namespace.Return(args...)` returns that sentinel. `doInclude` executes into a buffer and, when it sees the sentinel, uses its value as the partial result. The `contextWrapper` and the `.`/`$` rewriting are gone.
+- `tpl/tplimpl/templatestore.go`: `ExecuteWithContext` (top-level page, shortcode, and render-hook execution) swallows the sentinel, so a regular template just stops output at the `return`. `ExecuteWithContextAndKey` passes it through unwrapped for partials.
+- `tpl/tplimpl/templatetransform.go`: removed the return-wrapper template, `collectReturnNode`, and the "keep" flag on pipe commands. `HasReturn` is removed from `template_info.go`.
+
+**One choice to check:** existing sites use `{{ return add . 42 }}`, which the func form would read as several arguments. I kept that working with a small rewrite to `return (add . 42)` (`wrapReturnArgs`). That makes `return` in the new model unwind before any following pipe runs, so `{{ return (x) | string }}` no longer applies `string`. In practice the result is the same for string-returning expressions, but it's a behaviour change. `TestPartialReturnPanicIssue13600` expected the old "wrong number of args" error, so I changed its assertion to `can't iterate over`; it still guards the original panic.
+
+**Tests**
+- Added `TestReturnFromNestedControlFlowInPartial` (return from inside `with`/`if`, bare `return`, and multiple partial calls) and `TestReturnEarlyInTemplate` (early return from a regular template) in `tpl/partials/partials_integration_test.go`. Both pass.
+- `go test ./tpl/... ./hugolib/...`: everything passes except failures that also occur without my change or need network access:
+  - `TestVimeoShortcode` fails on the untouched tree too.
+  - `TestGitInfoFromGitModule*` and `TestModulePrivateRepo` fail with GitHub 403s, since the sandbox has no network.
+- `go vet` and `gofmt` are clean on the touched packages. I couldn't run `./check.sh` to completion because it needs to download staticcheck and the sandbox is offline.
+
+Nothing is committed. The changes are in the working tree on `master`.

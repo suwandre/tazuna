@@ -1,0 +1,14 @@
+I've written the library in `src/cron.ts`. It exports `CronError`, `parse`, `nextRuns` and `matches` as SPEC.md describes, and uses only erasable TypeScript, so Node runs it directly. I checked it with a throwaway script (not saved in the repo) against the spec's examples, and every output was correct. There's no test suite in the repo, and I haven't committed anything.
+
+**What the script covered:**
+- **Parsing:** `5-7` in the day-of-week field gives `[0, 5, 6]`, `*/15` in the day-of-month field gives `1, 16, 31`, `5/20` in the minute field gives `5, 25, 45`, and names work in any letter case.
+- **Next runs:** the from-10:00:00, from-09:59:59.999 and from-10:00:30 cases give the times the spec gives.
+- **Day matching:** `0 9 13 * 5`, `0 0 */2 * 1` and `0 0 1 * */2` all fire on the right days.
+- **Leap years:** `0 0 29 2 *` correctly skips 2100, and 200 runs of it took 4 ms.
+- **Errors:** every invalid example in the spec throws a `CronError` with a message saying what's wrong. A bad `count` (0, 1001, 1.5) or an invalid `from` throws a `RangeError`.
+
+**Behaviour the spec doesn't cover:**
+- **Extra properties on `Schedule`:** it has two more, `dayOfMonthUnrestricted` and `dayOfWeekUnrestricted`, which record whether each day field starts with `*`. The spec allows extra properties.
+- **Running out of dates:** if `nextRuns` reaches the end of the range JavaScript dates can represent before finding `count` runs, it throws a `RangeError`.
+- **Bad dates in `matches`:** passing an invalid date to `matches` throws a `RangeError`.
+- **Years 0–99:** these are handled correctly; a plain `Date.UTC` call would turn them into 1900–1999.

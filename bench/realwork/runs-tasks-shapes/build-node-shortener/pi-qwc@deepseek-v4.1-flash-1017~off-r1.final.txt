@@ -1,0 +1,18 @@
+Done. The shortener is implemented with Node's standard library only, and all 16 tests pass.
+
+**Files**
+- `server.mjs` — exports `createServer({ dataDir, now?, baseUrl? })` (returns a non-listening `http.Server`), routing, and the CLI (`--port`, `--data`, `--base-url`, plus `--host`). Starts nothing on import.
+- `lib/store.mjs` — persistence in `dataDir/links.json`: atomic write-temp-then-rename, serialised writes, live links plus every code ever used (so deleted codes are never reused).
+- `lib/validate.mjs` — URL/alias/expiry validation, HTML escaping, `Location` encoding, sliding-window rate limiter.
+- `lib/pages.mjs` — server-rendered pages.
+- `test/server.test.mjs` — spec-driven test suite (`npm test`).
+
+**Spec points worth calling out**
+- **Codes**: 7 chars from `A-Za-z0-9`, rejection-sampled from `crypto.randomBytes`, checked against all live and historical codes; aliases share the namespace, are case-sensitive for use but case-insensitive for the reserved words.
+- **Expiry**: strict RFC 3339 with a required zone, real-calendar-date checks (Feb 30, Jun 31 rejected), must be `> now` and `≤ now + 365 days` with sub-millisecond precision, stored/returned in UTC.
+- **Check order** on creation: 429 → 415 (Content-Type parameters ignored) → 413 (> 8192 bytes, stream drained so the connection stays usable) → 400 → 409.
+- **403 vs 401** on `DELETE` uses a constant-time token compare; the token is persisted (so it still works after restart) but only ever appears in the creation response.
+- **Redirects**: 302 with `Cache-Control: no-store` and the stored URL byte-for-byte except percent-encoding of non-ASCII (no WHATWG re-normalisation such as punycoding). 410 for expired, 404 otherwise; only 302s count clicks.
+- **Rate limit**: sliding 60 s window per IP over *successful* creations only, `Retry-After` rounded up.
+- **Errors/methods**: 404 JSON under `/api/`, HTML elsewhere; 405 with `Allow` for known paths (e.g. `POST /{code}` is 405 even if the code doesn't exist).
+- **Durability**: every create/click/delete is persisted before responding; concurrent clicks are all counted (verified with 300 parallel redirects plus interleaved creates/deletes, and across a restart).

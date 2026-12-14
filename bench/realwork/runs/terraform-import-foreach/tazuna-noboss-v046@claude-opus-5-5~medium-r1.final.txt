@@ -1,0 +1,14 @@
+I've fixed the bug: when several `import` blocks target different instances of the same `for_each` resource, all of them are now honored. The new regression test reproduces your exact symptom before the fix (the second instance was planned for **Create**) and passes after it.
+
+**Cause.** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`), which comes from the 1.16 change that allowed `import` blocks inside modules, groups import blocks by resource, such as `terraform_data.t`, not by instance, such as `terraform_data.t["b"]`. That grouping was only meant to let a parent module's block override a child module's block for the same resource. But it kept just one block per resource. So every later block in the same module targeting another instance of that resource was silently dropped, which is why the first-declared block won. Only resources with several import blocks are affected, so single-instance resources were fine. Nothing here is specific to `for_each`, so `count` resources with several import blocks would have hit the same bug.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of blocks per resource. All blocks from the same module are kept. Blocks from a parent module still override blocks in a child module that target the same resource, as before.
+- I also changed how the target address is built so that keeping several blocks can't have them accidentally share and overwrite the same underlying data.
+- `findImportTargets` in `internal/terraform/context_plan.go` now loops over every kept block.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go` is your configuration as a test. It checks that both instances are imported with the right IDs.
+- `TestFindImportStatements` (new `internal/refactoring/import_statement_test.go`, with fixture files under `testdata/import-statements/`) checks that both blocks are kept in declaration order and that the parent-overrides-child behavior still works.
+
+`go test ./internal/terraform/ ./internal/refactoring/ ./internal/backend/local/...` passes. In `./internal/command/...`, everything passes except `TestInit_providerLockFileReadonly`, which fails on a provider checksum mismatch, and one `e2etest` init test. I confirmed the first fails the same way without my change. I didn't re-run the `e2etest` one without the change; it's an `init` test, which doesn't involve import blocks.

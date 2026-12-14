@@ -1,0 +1,9 @@
+Both import blocks on a `for_each` resource are now honored.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource, ignoring the instance key. The second block for `terraform_data.t` found an entry already there and was skipped. That check was meant only to let a parent module's import override a child module's.
+
+**Fix:**
+- `FindImportStatements` now returns a slice. It skips a block only when an import for the same resource comes from a different module, so the parent-overrides-child rule still holds. Several blocks in the same module are all kept.
+- I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource`. It plans a `for_each` resource with two import blocks and checks that each instance gets its own import ID. I didn't run it against the old code, so I haven't seen it fail there. `go test ./internal/terraform ./internal/refactoring` passes. I didn't run your `terraform_data` configuration through the CLI.

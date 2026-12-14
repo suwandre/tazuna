@@ -1,0 +1,7 @@
+Section `slug` now works: a section's slug replaces its directory name in the URL for that section and for everything under it. I added `TestSectionSlug`, which builds your `help/` example and passes. I did not test taxonomy or term pages.
+
+In your example, the `es` pages come out at `es/ayuda/`, `es/ayuda/como-frobear/` and `es/ayuda/other/`. The `en` pages stay at `help/` and `help/how-to-frob/`.
+
+- **Change:** `sectionSlugsPath` in `hugolib/page__paths.go` builds the path with each ancestor section's slug (or its directory name if it has none). It only applies when no `[permalinks]` pattern or `url` front matter already sets the path.
+- **Taxonomy and term pages:** I coded the same ancestor walk for them, but a taxonomy or term slug is untested, so I can't say it behaves the same way.
+- **Tests:** `go test ./hugolib ./resources/page/...` passes except four `hugolib` tests that fail with or without my change: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They look network-related, but I didn't confirm that. I haven't run `./check.sh`.

@@ -1,0 +1,12 @@
+Implemented `sitegen` as a standard-library-only Python package:
+
+- `sitegen/__main__.py` — `python3 -m sitegen build SRC OUT`
+- `sitegen/core.py` — post parsing, validation, Markdown rendering, templates, lists, tag pages, Atom feed, static copying, and error handling
+
+Verified with:
+
+```bash
+python3 -m sitegen build example /tmp/example-out
+```
+
+Exit status was `0` with no stdout/stderr output. Invalid-site handling also preserves an existing `OUT` untouched and reports errors in the specified format.

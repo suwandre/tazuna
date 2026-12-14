@@ -1,0 +1,17 @@
+Implemented `sitegen` as a Python 3 standard-library package.
+
+**What’s included**
+- `python3 -m sitegen build SRC OUT` entry point (`sitegen/__main__.py`, `cli.py`, `build.py`)
+- `site.json` validation, trailing-slash normalization, and error collection
+- Post front-matter parsing: CRLF support, required/optional keys, date validation, tag normalization/deduplication, draft handling, slug derivation/validation, duplicate-slug detection with the exact spec message
+- Markdown block + inline renderer: fences, headings, lists, paragraphs, code spans, links, emphasis, HTML escaping
+- Template loading/validation and single-pass placeholder substitution with HTML-vs-text values
+- Home pages, post pages, tag pages, Atom feed with summaries, and static file copying
+- All validation happens before output is touched, so invalid sites never create or modify `OUT`
+- `tests/test_sitegen.py` with 23 tests covering builds, ordering, drafts, feed output, escaping, templates, and error behavior
+
+**Verification**
+- `python3 -m unittest discover` → 23 tests pass
+- `python3 -m sitegen build example /tmp/example-out` → exit 0; generated index, post pages, tag pages, feed, and copied static asset correctly
+- Manually verified duplicate-slug stderr is exactly:
+  `error: content/b.md: slug "hello" is already used by content/a.md`

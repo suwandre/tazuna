@@ -1,0 +1,14 @@
+Section, taxonomy and term pages now honour `slug`, and descendant pages and sections pick up the localized segment. The issue's example produces `/es/ayuda/` and `/es/ayuda/como-frobear/`, and the English URLs are unchanged.
+
+**The change** is in `hugolib/page__paths.go`. `createTargetPathDescriptor` now runs the page's path and its current section's path through a new helper, `pathInfoWithSectionSlugs`. The helper walks up the branch ancestors (sections, taxonomies, terms, and the node itself if it is a branch). For each one with a `slug`, it swaps that directory segment and re-parses the path. Paths with no slugged ancestor are returned untouched.
+
+**Tests** are in a new `hugolib/page__paths_test.go`:
+- `TestSectionSlugAppliesToDescendants` covers the issue example, including the old `es/help/` paths not existing.
+- `TestTaxonomySlugAppliesToTerms` covers a taxonomy `slug` that changes the term URLs (`/es/etiquetas/foo/`).
+
+Both pass. `go vet ./hugolib/` is clean and gofmt reports nothing. The rest of `hugolib`, `resources/page/...` and `common/paths` pass, except four git/module tests (`TestModulePrivateRepo`, `TestGitInfoFromGitModule*`). Those fail the same way on the untouched tree, so they look like an offline-environment issue.
+
+**Not done:**
+- `./check.sh` can't finish here because it tries to install staticcheck through the Go proxy, which is blocked offline. I ran gofmt and vet directly instead.
+- Permalink tokens such as `:sections` still use the logical directory names, not slugs. I left that alone because the request was about URLs for pages and sections.
+- I didn't update the docs or commit anything.

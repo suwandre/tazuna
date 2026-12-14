@@ -1,0 +1,20 @@
+The booking service is built in `booking/` with a `cmd/rooms` entry point. Every endpoint and rule in SPEC.md is implemented with the standard library only. `go vet` and gofmt are clean, and the test suite passes under `-race`. Nothing is committed.
+
+**Files**
+- `booking/handler.go`: `NewHandler(dataDir string) (http.Handler, error)`, the seven routes, validation, and availability.
+- `booking/store.go`: in-memory state, persistence, and locking.
+- `booking/handler_test.go`: tests for each rule, persistence across restarts, corrupt data, and 50 concurrent requests for one slot (exactly one succeeds).
+- `cmd/rooms/main.go`: serves on `:8080` with `./data`.
+
+**Choices I made where the spec was silent**
+- **Storage:** one `state.json` in the data folder, rewritten on every change via temp file, fsync and rename. A failed save leaves the in-memory state unchanged.
+- **Shared store per folder:** handlers opened on the same folder in one process share one store, so two live handlers cannot hand out the same id or double-book a slot. Across separate processes there is no file lock, so don't run two servers on one folder.
+- **Error precedence:** an unknown room returns 404 before body validation, which runs before 422 and then 409. Non-numeric or zero ids in paths return 404.
+- **Titles:** stored trimmed, like room names.
+- **Date filters:** a missing or invalid room returns 404 before a bad `date` returns 400.
+- **Bodies:** unknown JSON fields are ignored. Bodies over 1 MiB, trailing data, and non-JSON all return 400.
+- **Content-Type:** set on all JSON responses. The 204 from DELETE has no body and no Content-Type.
+- **Errors:** an unexpected storage failure returns 500 with `{"error": ...}`, and the cause is logged.
+
+**Not verified**
+I did not run the server live. Port 8080 is held by an unrelated process: PID 98546, a binary named `rooms` owned by your user, started from `/private/tmp/rooms-smoke`. It returns error messages this code doesn't produce, so it is not from this build. I did not kill it. If you want the live check, stop that process and run `go run ./cmd/rooms`.

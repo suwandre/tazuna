@@ -1,0 +1,14 @@
+I built the shortener to match SPEC.md. It's plain Node, no packages.
+
+**What changed**
+- **`server.mjs`** (new, single module):
+  - `createServer({ dataDir, now, baseUrl })` returns an unlistened `node:http` server; importing the file starts nothing.
+  - **Storage:** links and their click counts, delete tokens, used codes (including deleted ones) and expiry are kept in memory. Every change (new link, click, delete) is written atomically to `dataDir/state.json` (temp file, fsync, rename) before the response is sent. Writes are queued in order, so concurrent clicks are all counted and the file stays intact. A restart reloads exactly where the last one stopped.
+  - **Validation:** destination URLs (trimmed, kept as given, ≤2048 chars, http/https), aliases (3–32 of `A-Za-z0-9_-`, reserved words blocked case-insensitively, trimmed, shared namespace with 7-char crypto-random generated codes), and an RFC 3339 expiry parser that rejects out-of-range dates like Feb 30/Jun 31, missing times or zones, past times and anything over 365 days. Expiry is stored as UTC `toISOString()`, and a link expires when now ≥ `expires_at`.
+  - **Pages:** home form, `POST /shorten` (201 with short URL and one-time token; 400/409 re-showing the form with the error and submitted values), 302 redirects with non-ASCII characters percent-encoded and `Cache-Control: no-store`, 410 for expired, 404 pages, and a stats page with `<span id="clicks">`. All user data is HTML-escaped (`& < > " '`).
+  - **JSON API:** `POST /api/links`, `GET`/`DELETE /api/links/{code}` (Bearer check done in constant time: 404, then 401, then 403), JSON errors everywhere under `/api/`.
+  - **Checks in the specified order on creation:** rate limit (10 per IP per 60s, only successful creations count, `Retry-After` rounded up) → 415 content type → 413 body over 8 KiB → 400 input → 409 alias.
+  - **Routing:** 404 and 405 with `Allow` headers; `--port`, `--data`, `--base-url` flags; falls back to `http://` + the `Host` header when no `baseUrl` is given.
+- **`test/shorty.test.mjs`** (new): 16 `node:test` tests covering pages, API, aliases, URLs, expiry parsing and expiry behaviour, escaping, content types, size limit, deletion, routing errors, case sensitivity, restarts, concurrent clicks and rate limiting. `package.json` gained a `test` script.
+
+**Verification:** `npm test` passes (16/16). I also ran the CLI and checked with curl the full create → stats → redirect flow, 405 `Allow` headers, and a rejected `--port` value.

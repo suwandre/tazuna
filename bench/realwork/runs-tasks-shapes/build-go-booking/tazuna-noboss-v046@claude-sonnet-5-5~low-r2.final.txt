@@ -1,0 +1,11 @@
+The booking service is built as the spec describes. `go vet` is clean, and `go test -race ./...` passes with a few end-to-end tests I wrote.
+
+- **Code:** all the logic is in `booking/booking.go`, plus a `cmd/rooms/main.go` that serves it on `:8080` with `./data`. It uses the standard library only.
+- **Storage:** all state goes into a single `rooms.json` under the data folder. Every change is written to a temp file and renamed over it. If a write fails, the change is rolled back and the request gets a 500. Both id counters are saved, so ids are never reused after a delete. `NewHandler` returns an error if the file is corrupt.
+- **Concurrency:** one mutex covers each request, so the overlap check and the insert happen together. The test fires 30 simultaneous bookings for the same slot and exactly one succeeds.
+- **Ids:** an id that isn't a positive integer (for example `/rooms/abc`) returns 404.
+- **Bookings:** the room is checked first, then the body, then capacity, then overlap, in the spec's order. Times are converted to UTC, and a start or end with fractional seconds is rejected as not on a quarter hour.
+- **Dates:** a booking that crosses midnight appears on both days. A `?date=` that isn't zero-padded `YYYY-MM-DD` (like `2026-3-2`) returns 400.
+- **Unknown paths:** unknown paths and wrong methods come from Go's router, so their bodies are plain text rather than JSON. The spec allows any body there.
+
+The tests cover the main flow, including the 400/404/405/409/422 cases, overlap edges, availability output, and restarting the handler on the same folder. I did not test the room validation rules (name length and capacity), the date-filtered booking list, or `cmd/rooms/main.go`.

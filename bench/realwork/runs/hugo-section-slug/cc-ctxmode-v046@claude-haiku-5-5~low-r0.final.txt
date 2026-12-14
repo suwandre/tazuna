@@ -1,0 +1,15 @@
+Section, taxonomy and term pages now honour `slug` in the output URL. The `help/` example produces `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`. Nothing is committed.
+
+**What changed**
+- `hugolib/page__paths.go`: a new `sectionSlugDir` builds the section's directory with the slug of the section and each ancestor applied. It walks `Parent()` for slugs but keeps the raw names of implicit sections in between, since `Parent()` skips them.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets a `SectionDir` field. When it's set, it replaces the section part of the directory for section pages and for regular pages.
+- `hugolib/page_section_slug_test.go` (new): `TestSectionSlugLocalizesURLs` covers the `help/` example, and `TestSectionSlugAppliesToTaxonomyAndTerms` covers a taxonomy and term slug.
+
+**Choices I made**
+- The content tree and `.GetPage` lookups still use file paths, so `slug` changes only the output URL. This matches how page `slug` already works.
+- Taxonomy and term slugs go through the same mechanism, so I didn't add separate code for them.
+
+**Verification**
+- The new tests pass, and so do all of `hugolib/...`, `resources/...`, `common/...`, `tpl/...` and `markup/...`, except eight tests that also fail on the untouched baseline (module/git tests, remote-fetch tests, and `TestVimeoShortcode`). They fail for environment reasons (no network or git access).
+- `go vet` is clean on the changed packages and gofmt is clean.
+- `./check.sh` could not finish: it tries to install staticcheck from the network, which is unavailable here.

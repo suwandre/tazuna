@@ -1,0 +1,18 @@
+I wrote the 2025 station summary to `answers.json`, with all 12 questions in the memo's format.
+
+Headline figures:
+- **Complete days:** 355–360 per station.
+- **Longest heatwave:** ST04, starting 2025-08-14, 15 days.
+- **Coldest night:** ST03 on 2025-01-20, −21.83 °C.
+- **Wettest day:** ST04 on 2025-10-06, 83.5 mm.
+- **Duplicate rows dropped:** 235.
+
+How the data was handled, following the memo and changelog:
+- **ST03:** rows before 2025-04-15T09:00Z were Fahrenheit and were converted to Celsius.
+- **ST04:** its +05:30 offset means local hours fall on half-hours. I counted the 8,760 UTC hours whose local time is in 2025, starting at 19:00Z on 2024-12-31.
+- **Duplicates:** the first row per timestamp in each file is kept, and later ones are dropped.
+- **Missing values:** `-9999` is treated as missing in every field. JSONL precipitation is divided by 10 to get mm.
+
+Two things to be aware of:
+- The README came back from the first read as a short stub. I re-read the full file directly, and the rules I used are from the full memo.
+- I did not add tests to the repo. The computation lives in a scratch script outside the repo, and I checked the results by inspection (the Fahrenheit conversion, the ST04 window, and the seasonal patterns), not against an independent calculation.

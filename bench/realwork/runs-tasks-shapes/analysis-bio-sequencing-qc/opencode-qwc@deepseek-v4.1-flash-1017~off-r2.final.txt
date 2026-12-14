@@ -1,0 +1,25 @@
+Sum for included samples: 536+759+634+525+199+188+483+575 = 3899, matching my total. S03's low pass rate (70%) reflects the adapter-heavy reads in the swapped TTAGGCAT file, consistent with the correction.
+
+The QC is complete and written to `answers.json` (with the pipeline in `qc.py` for reproducibility).
+
+## Run 42 — read QC summary
+
+**Samples used:** S01–S07. S08 excluded (withdrawn per run notes); S03/S04 barcodes swapped per the correction, so the `TTAGGCAT` files are S03's reads; S05 pooled across lanes 1 & 2.
+
+| Sample | Reads in | Passing | % passing | Mean len | GC% | Dup% |
+|--------|---------:|--------:|----------:|---------:|----:|-----:|
+| S01 | 3600 | 3320 | 92.22 | 72.35 | 49.12 | 6.60 |
+| S02 | 3200 | 2902 | 90.69 | 72.07 | 44.33 | 5.69 |
+| S03 | 3400 | 2395 | **70.44** | 69.08 | 49.36 | 1.75 |
+| S04 | 3000 | 2749 | 91.63 | 71.85 | 50.98 | 6.07 |
+| S05 | 2550 | 2358 | 92.47 | 72.22 | 43.80 | 5.30 |
+| S06 | 3800 | 3494 | 91.95 | 71.93 | 48.02 | 4.98 |
+| S07 | 3500 | 3038 | 86.80 | 71.65 | 46.07 | 5.73 |
+
+- **Run-wide:** 87.88% passing (22,256 / 23,050 reads)
+- **Adapter-trimmed reads:** 3,899
+- **Discarded:** too_short 1,862 · too_many_n 298 · low_quality 634
+- **Top 6-mers:** control `GTCCAT`, treated `CTTGAC`
+- **Failing samples:** `["S03"]` — 70.44% passing (below the 85% threshold); pass count 2,395 is above 2,000
+
+**Note for the analysis group:** S03 is the only library that fails acceptance. Its ~1,200 adapter-bearing reads (consistent with the S03/S04 swap in the sample sheet) drive the short-read/low-pass rate. S07's adapter-dimer peak was handled by the protocol and it passes comfortably, so no action is needed there.

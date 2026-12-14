@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """2026-11-28: what each harness of the own-loop round sends Mistral at each level (off, high, max), one tiny task each.
+2026-12-12: SMOKE_ROUTE=qwc for Qwen Cloud's Token Plan (harnesses pi-qwc, omp-qwc, opencode-qwc, freehand-qwc,
+tazuna-ownqwc; its model id deepseek-v4.1-flash-1017).
 OpenCode, OMP and pi run through run.py's own -misv code path (relay, logged by BENCH_RELAY_LOG); tazuna (which calls
 api.mistral.ai itself in the round) through the same relay for this check only. Prints the logged effort fields per call
 and the reply's reasoning (thinking blocks / reasoning tokens) per run. No key is printed: the harnesses hold a dummy."""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
-HERE = Path.home() / "tazuna/bench/realwork"
+HERE = Path(__file__).resolve().parent
 LOG = Path(sys.argv[1])
 os.environ["BENCH_RELAY_LOG"] = str(LOG)
 sys.path.insert(0, str(HERE))
 import run  # noqa: E402
 
-M = "deepseek-v4-1-flash-1017"
+QWC = os.environ.get("SMOKE_ROUTE") == "qwc"
+M = "deepseek-v4.1-flash-1017" if QWC else "deepseek-v4-1-flash-1017"
 PROMPT = ("Do not use any tools and do not change any files. A train leaves at 9:47 and arrives at 13:18. "
           "How many minutes is the trip? Reply with the number only.")
 levels = sys.argv[2].split(",") if len(sys.argv) > 2 else ["off", "high", "max"]
-harnesses = sys.argv[3].split(",") if len(sys.argv) > 3 else ["pi-misv", "omp-misv", "opencode-misv", "tazuna-ownmisv"]
+harnesses = sys.argv[3].split(",") if len(sys.argv) > 3 else ([f"{h}-qwc" for h in ("pi", "omp", "opencode", "freehand")] + ["tazuna-ownqwc"] if QWC
+             else ["pi-misv", "omp-misv", "opencode-misv", "tazuna-ownmisv"])
 
 
 def reasoning_seen(text):
@@ -43,11 +47,12 @@ for lv in levels:
         mark = LOG.stat().st_size if LOG.exists() else 0
         t0 = time.time()
         try:
-            if hb == "tazuna-ownmisv":
-                url = run.relay("https://api.mistral.ai", os.environ["MISTRAL_VIBE_API_KEY"]) + "/v1"
+            if hb in ("tazuna-ownmisv", "tazuna-ownqwc"):
+                url = (run.relay("https://token-plan.maas.qwencloudapi.com", os.environ["QWENCLOUD_TOKEN_PLAN_API_KEY"]) + "/compatible-mode/v1" if QWC
+                       else run.relay("https://api.mistral.ai", os.environ["MISTRAL_VIBE_API_KEY"]) + "/v1")
                 pf = w.parent / (w.name + ".prompt")
                 pf.write_text(PROMPT)
-                env = {"PATH": os.environ["PATH"], "HOME": str(w), "RELAY_DUMMY": "relay", "TAZUNA_PRICE": "0.3,0.007,1.2"}
+                env = {"PATH": os.environ["PATH"], "HOME": str(w), "RELAY_DUMMY": "relay", "TAZUNA_PRICE": "0,0,0" if QWC else "0.3,0.007,1.2"}
                 r = subprocess.run([os.environ["HARNESS_BIN"], "--run", str(pf), "--model", M, "--effort", lv, "--data", "any",
                                     "--provider", url, "--key-env", "RELAY_DUMMY", "--no-escalate"], cwd=w, env=env,
                                    capture_output=True, text=True, timeout=600)

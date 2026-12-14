@@ -1,0 +1,17 @@
+I fixed the bug: all import blocks that target different instances of the same `for_each` or `count` resource are now honored, not just the first one declared. The new tests and the `terraform`, `refactoring` and `configs` test packages pass.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource (e.g. `terraform_data.t`), not the instance (`terraform_data.t["a"]`). Blocks are meant to be deduplicated so that a parent module's import block can override a child module's, but the check was written so that it was always true. So every later block for the same resource was dropped silently. That explains what you saw: the first block declared wins, single-instance resources work, and modules don't need to be involved.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of import blocks for each resource. All blocks for a resource from the same module are kept; two blocks with the same target in one module are already rejected when the config loads.
+- The parent-overrides-child rule still applies, and it works per resource, not per instance. If a parent module has any import block for a resource inside a child module, all of the child's import blocks for that resource are ignored, including ones for other instances. I left that as it was because the override was already documented at that level.
+- `findImportTargets` in `context_plan.go` (the only caller) now loops over the per-resource lists.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go` covers `for_each` with the blocks in reverse key order, plus `count`. Without the fix it fails the way the report describes: one instance of each resource is planned for creation instead of import. With the fix it passes.
+- `TestFindImportStatements` in a new `internal/refactoring/import_statement_test.go`, with fixtures in `testdata/import-statements/`, checks that multiple blocks in the root and in a child module are all kept, and that a parent block still overrides a child block.
+- `go vet` is clean.
+- In `./internal/command`, `TestInit_providerLockFileReadonly` failed once with a lock-file checksum error. On a re-run with the fix and a run on the base commit, `./internal/command` showed no failures, so that failure is flaky.
+- `./internal/command/e2etest` hit the 10-minute test timeout in `TestInitStateStoreUsingUnmanagedProvider`. That is in `init`, not the import code, and I didn't re-run it on the base commit to confirm it happens there too.
+
+I also added a changelog entry, `.changes/v1.17/BUG FIXES-20261213-120000.yaml`. It cites issue 39010 from your References as a placeholder, so please replace it with this issue's number.
