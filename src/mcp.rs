@@ -1,14 +1,15 @@
 //! `tazuna mcp`: the lean tool server (stdio MCP): bash/read/write/edit with terse schemas.
 //!
 //! A port of the Node server we benchmarked as cc-mid. Tool names, descriptions and schemas are byte-identical, so
-//! claude sees exactly the same tools. Differences: no Node, and a timed-out command takes its whole process group down
-//! (the Node version left the command's children running).
+//! claude sees exactly the same tools. Differences: no Node, and a timed-out or stopped command takes its whole process
+//! group down (the Node version left the command's children running).
 
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -26,16 +27,65 @@ fn builds_or_tests(command: &str) -> bool {
         .iter().any(|k| command.contains(k))
 }
 
+/// What the reader thread of `serve` has heard while a request runs.
+#[derive(Default)]
+struct Heard {
+    /// The request being answered (its JSON-RPC id, as JSON text).
+    current: Option<String>,
+    /// Requests claude gave up on (`notifications/cancelled`: the user stopped the turn).
+    cancelled: std::collections::HashSet<String>,
+    /// stdin closed: claude ended or was killed, and nobody reads an answer any more.
+    gone: bool,
+}
+
+impl Heard {
+    fn stops(&self) -> bool {
+        self.gone || self.current.as_ref().is_some_and(|id| self.cancelled.contains(id))
+    }
+}
+
 pub fn serve() -> anyhow::Result<()> {
-    let mut server = Server::new(std::env::current_dir()?);
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+    serve_in(Server::new(std::env::current_dir()?), std::io::BufReader::new(std::io::stdin()), std::io::stdout().lock())
+}
+
+fn serve_in(server: Server, input: impl BufRead + Send + 'static, mut out: impl Write) -> anyhow::Result<()> {
+    // Requests are read on a thread of their own, so a cancel, or claude going away, reaches a command while it runs. Until
+    // 0.4.10 they were read one at a time: a cancel was read only after the command had ended, then dropped, and esc (or
+    // quitting tazuna) left the command running to its end, past tazuna's exit (bench/PC.md, 2026-12-15).
+    let heard = Arc::new(Mutex::new(Heard::default()));
+    let stops = { let h = heard.clone(); move || h.lock().is_ok_and(|h| h.stops()) };
+    let mut server = server.with_stop(Arc::new(stops));
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    {
+        let heard = heard.clone();
+        std::thread::spawn(move || {
+            for line in input.lines().map_while(Result::ok) {
+                let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                if msg["method"] == "notifications/cancelled" {
+                    if let Ok(mut h) = heard.lock() {
+                        h.cancelled.insert(msg["params"]["requestId"].to_string());
+                    }
+                } else if tx.send(msg).is_err() {
+                    return;
+                }
+            }
+            if let Ok(mut h) = heard.lock() {
+                h.gone = true;
+            }
+        });
+    }
+    for msg in rx {
+        let id = msg.get("id").map(Value::to_string);
+        if let Ok(mut h) = heard.lock() {
+            h.current = id.clone();
         }
-        if let Some(reply) = server.handle(&line) {
+        let reply = server.handle_msg(&msg);
+        // a cancelled request gets no answer (MCP: the client ignores one anyway)
+        let cancelled = heard.lock().is_ok_and(|mut h| {
+            h.current = None;
+            id.as_ref().is_some_and(|id| h.cancelled.remove(id))
+        });
+        if let Some(reply) = reply.filter(|_| !cancelled) {
             writeln!(out, "{reply}")?;
             out.flush()?;
         }
@@ -84,7 +134,12 @@ pub(crate) struct Server {
     left: Vec<(u32, String)>,
     /// This server's file for `left` (one engine can run several servers).
     left_at: PathBuf,
+    /// Asked every 20 ms while a command runs: true stops it, with everything it started (the user's stop: esc, ctrl-c).
+    stop: Option<Stop>,
 }
+
+/// The stop a running command listens for (`Server::with_stop`).
+pub(crate) type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
 
 static SERVERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -165,12 +220,16 @@ impl Server {
     }
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()) }
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
+    #[cfg(test)]
     fn handle(&mut self, line: &str) -> Option<String> {
-        let msg: Value = serde_json::from_str(line).ok()?;
+        self.handle_msg(&serde_json::from_str(line).ok()?)
+    }
+
+    fn handle_msg(&mut self, msg: &Value) -> Option<String> {
         let id = msg.get("id").cloned();
         let method = msg["method"].as_str().unwrap_or_default();
         let result: Result<Value, (i64, String)> = match method {
@@ -246,6 +305,12 @@ impl Server {
         self
     }
 
+    /// A running command ends, with everything it started, once `stop` says so.
+    pub(crate) fn with_stop(mut self, stop: Stop) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
     /// No read seen yet, no call repeated yet (the own loop compacted its conversation: what they returned is no longer in it).
     pub(crate) fn forget_reads(&mut self) {
         if let Some(s) = self.seen.as_mut() {
@@ -307,10 +372,13 @@ impl Server {
         let t_out = { let b = b_out.clone(); std::thread::spawn(move || read_into(&mut so, &b)) };
         let t_err = { let b = b_err.clone(); std::thread::spawn(move || read_into(&mut se, &b)) };
         let t0 = Instant::now();
+        let stopped = || self.stop.as_ref().is_some_and(|s| s());
+        let mut by_user = false;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(st)) => break Some(st),
-                Ok(None) if t0.elapsed() >= timeout => {
+                Ok(None) if t0.elapsed() >= timeout || stopped() => {
+                    by_user = t0.elapsed() < timeout;
                     crate::platform::kill_tree(child.id());
                     let _ = child.wait();
                     break None;
@@ -347,6 +415,7 @@ impl Server {
         }
         let tail = match status {
             Some(st) => st.code().filter(|&c| c != 0).map(|c| format!("\n[exit {c}]")).unwrap_or_default(),
+            None if by_user => "\n[stopped by the user; the command and everything it started were killed]".to_string(),
             None => format!("\n[timed out after {}s; the command and everything it started were killed; give a larger timeout \
                              (up to {MAX_TIMEOUT} s) for a long run]", timeout.as_secs()),
         };
@@ -861,7 +930,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()) };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -922,7 +991,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()) };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -937,14 +1006,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()) };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()) };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print
@@ -990,6 +1059,87 @@ mod tests {
         assert_eq!(super::html_text("İİİ<main><p>ok</p></main>"), "ok");
         assert_eq!(super::html_text("<p>ä</p><div>İstanbul ✓</div>"), "ä\nİstanbul ✓");
         assert_eq!(super::page_title("<html><head><TITLE> Bitcoin  &amp; \"more\" </TITLE></head>").as_deref(), Some("Bitcoin & 'more'"));
+    }
+
+    /// A command that starts a long sleep in the background and waits for it, its pid in `pid` (unix: checked after).
+    #[cfg(unix)]
+    const WAITS: &str = "sleep 30 & echo $! > pid; wait";
+
+    #[cfg(unix)]
+    fn alive(dir: &Path) -> bool {
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success()
+    }
+
+    #[cfg(unix)]
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tazuna-mcp-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    /// The own loop's stop (esc, ctrl-c) ends a running command and what it started, not only the turn after it
+    /// (until 0.4.10 the command ran to its end, past tazuna's exit).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_kills_the_running_command() {
+        let dir = scratch("stop");
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f = flag.clone();
+        let mut s = Server::new(dir.clone()).with_stop(Arc::new(move || f.load(std::sync::atomic::Ordering::SeqCst)));
+        let f = flag.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let t0 = Instant::now();
+        let out = s.call(&json!({"name": "bash", "arguments": {"command": WAITS}})).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t0.elapsed() < Duration::from_secs(5), "stopped at once, not after the sleep: {:?}", t0.elapsed());
+        assert!(out.contains("stopped by the user") && !out.contains("timed out"), "{out}");
+        assert!(!alive(&dir), "what the command started is gone too");
+        // the next call runs as before
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        let out = s.call(&json!({"name": "bash", "arguments": {"command": "echo again"}})).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(out, "again\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The claude path: claude's `notifications/cancelled` reaches the command while it runs, the cancelled request gets
+    /// no answer, the next one does, and claude going away (stdin closed) ends a command too.
+    #[cfg(unix)]
+    #[test]
+    fn claude_cancelling_or_leaving_kills_the_running_command() {
+        let dir = scratch("cancel");
+        let (input, mut to_server) = std::io::pipe().unwrap();
+        let (mut from_server, output) = std::io::pipe().unwrap();
+        let served = {
+            let dir = dir.clone();
+            std::thread::spawn(move || serve_in(Server::new(dir), std::io::BufReader::new(input), output))
+        };
+        let send = |w: &mut std::io::PipeWriter, v: Value| writeln!(w, "{v}").unwrap();
+        let call = |id: u64, command: &str| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "bash", "arguments": {"command": command}}});
+        send(&mut to_server, call(1, WAITS));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(alive(&dir), "the command runs");
+        let t0 = Instant::now();
+        send(&mut to_server, json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
+        send(&mut to_server, call(2, "echo next"));
+        let mut lines = std::io::BufReader::new(&mut from_server).lines();
+        let reply: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], 2, "no answer to the cancelled request: {reply}");
+        assert_eq!(reply["result"]["content"][0]["text"], "next\n");
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        assert!(!alive(&dir), "the cancelled command and its sleep are gone");
+        // claude ends while a command runs
+        send(&mut to_server, call(3, WAITS));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(alive(&dir));
+        let t0 = Instant::now();
+        drop(to_server);
+        served.join().unwrap().unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        assert!(!alive(&dir), "stdin closed: the command is killed and the server ends");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

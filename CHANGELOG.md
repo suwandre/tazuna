@@ -16,6 +16,39 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.10 (2026-12-15): esc stops a running command
+
+- **Esc and ctrl-c stop a running shell command, with everything it started.** A stop ended the turn, but the command
+  kept running, outlived tazuna and ran to its end, on both paths (the PC benchmark's external-command check,
+  `bench/PC.md`). The lean tool server's bash now watches for the stop while the command runs and kills its process group,
+  as the timeout already did. The own loop's engine passes its stop through. On the Claude path the tool server reads
+  requests on a thread of its own and acts on claude's `notifications/cancelled`; it read one request at a time and
+  dropped notifications. The model gets the output so far and `[stopped by the user; the command and everything it
+  started were killed]`.
+- **Quitting mid-command no longer leaves the command running.** On the Claude path the tool server kills its command
+  once claude is gone (stdin closed). A busy own-loop engine is now stopped and given up to 500 ms to end before tazuna
+  kills it (ctrl-d during a run).
+
+One fixed script starts a 12-second sleep and waits for it; one Escape 250 ms after both processes are seen, then a
+follow-up prompt; three trials per setup on AC, M5 Pro, local simulator, Claude CLI 2.1.346
+(`bench/realwork/pc-edge-external-ac-0410-mac.jsonl`, 0.4.9 in `pc-edge-external-ac-049-mac.jsonl`):
+
+| | 0.4.9 | 0.4.10 | Claude Code |
+|---|---|---|---|
+| Command and its sleep stopped, own loop / Claude path | 0/3, 0/3 | 3/3, 3/3 | 3/3 |
+| Both gone after the Escape, own loop / Claude path | not within 4 s | 53-54 ms / 51-52 ms | 106-108 ms |
+| Follow-up answered | 3/3 | 3/3 | 3/3 |
+| Left after tazuna's exit | the command, which finished | nothing | nothing |
+| Exit time | 15-19 ms | 16-19 ms | 268-277 ms |
+
+Processes are sampled every 50 ms, so 51-54 ms is the first sample. Quitting with ctrl-d while the command ran (one
+trial per path): 0.4.9 left it running; 0.4.10 ended it 44 ms (own loop) and 80 ms (Claude path) after the key.
+
+Tier 0, without the Haiku probe (no prompt or tool schema changed, so input tokens cannot move), against 0.4.9 built the
+same way, four alternating rounds: binary 7,851,600 to 7,868,176 bytes (+16.6 KB); tool server memory after the
+handshake 2.3 to 2.5 MB (the reader thread); render 6 ms both; startup 6.4-7.1 against 5.0-6.8 ms and UI CPU while
+animating within noise (both drifted from about 1.8% to 3.6% over the rounds, and matched once the order was reversed).
+
 ## 0.4.9 (2026-12-14): lower idle CPU in the terminal
 
 The live terminal skips unchanged frames instead of redrawing about 60 times a second while idle. It still checks

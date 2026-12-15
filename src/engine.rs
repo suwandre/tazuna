@@ -477,7 +477,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         marks,
         max_out: CHAT_MAX_OUT.get().copied(),
         saved: history_file(&session),
-        server: crate::mcp::Server::new(cwd).with_read_dedupe(),
+        // esc and ctrl-c reach a command while it runs, not only once it has ended (0.4.10)
+        server: crate::mcp::Server::new(cwd).with_read_dedupe().with_stop(Arc::new(stop_pending)),
         hub,
         session,
         cost: 0.0,
@@ -2847,7 +2848,7 @@ impl Loop {
                     marks: vec![],
                     max_out,
                     saved: None,
-                    server: crate::mcp::Server::new(root).with_read_dedupe(),
+                    server: crate::mcp::Server::new(root).with_read_dedupe().with_stop(Arc::new(stop_pending)),
                     hub: None,
                     session,
                     cost,

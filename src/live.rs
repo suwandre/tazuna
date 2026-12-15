@@ -678,6 +678,8 @@ pub struct Live {
     generation: u64,
     /// When an interrupt was requested and its run has not ended yet.
     interrupting: Option<Instant>,
+    /// The agent process is tazuna's own engine, not claude.
+    own_engine: bool,
     /// When the window's Stop was clicked (Unix ms), taken by the next interrupt: its record says how long the click took
     /// to get here (`lag_ms`). A stop of 8.7 s (2026-12-12) left no trace of where the time went.
     pub clicked_w: Option<u64>,
@@ -892,6 +894,7 @@ impl Live {
             opened: std::time::SystemTime::now(),
             generation: 0,
             interrupting: None,
+            own_engine: false,
             clicked_w: None,
             cancel_queued: false,
             stop_wait: None,
@@ -3303,6 +3306,7 @@ impl Live {
         });
         self.stdin = child.stdin.take();
         self.child = Some(child);
+        self.own_engine = !claude;
         self.shell_dir = Some(self.cwd.clone());
         Ok(())
     }
@@ -3314,6 +3318,18 @@ impl Drop for Live {
             let _ = std::fs::remove_dir_all(d);
         }
         if let Some(mut c) = self.child.take() {
+            // quitting mid-run (ctrl-d): the engine's command runs in a process group of its own, which killing the engine
+            // does not reach. Stop the run first and close stdin, and give the engine a moment to kill the command and
+            // end. claude's tool server does it by itself once claude is gone (mcp.rs `serve_in`).
+            if self.own_engine && !self.runs.is_empty() && let Some(mut stdin) = self.stdin.take() {
+                let stop = json!({"type": "control_request", "request_id": "quit", "request": {"subtype": "interrupt"}});
+                let _ = writeln!(stdin, "{stop}").and_then(|_| stdin.flush());
+                drop(stdin);
+                let until = Instant::now() + std::time::Duration::from_millis(500);
+                while Instant::now() < until && matches!(c.try_wait(), Ok(None)) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
             let _ = c.kill();
             let _ = c.wait();
         }
