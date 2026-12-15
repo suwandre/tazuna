@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU, and tazuna wakes a sixth as often at rest
+## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU, tazuna wakes a sixth as often at rest, and a large repository no longer holds the screen
 
 Brings 0.4.10's fix too (not released on its own): Esc and ctrl-c stop a running shell command, with everything it started.
 
@@ -62,6 +62,29 @@ calls), five rounds each, alternating, on AC (`bench/realwork/pc-ac-idle-0411-ma
 | CPU | 0.120% | 0.086% | 0.324% |
 | RSS, ready after | 14.4 MiB, 55 ms | 14.4 MiB, 56 ms | 172.9 MiB |
 
+- **A large repository no longer holds the screen.** The work tree at the start of a conversation (git status) and the
+  files for `@` (git ls-files) are read on threads: at 100,000 files git status took 105 ms and the first frame waited for
+  it. A run waits for that snapshot before it starts, so what it changed is still counted from before it. At the end of a
+  turn git status ran three times on the screen's thread (what the turn changed, the run log's summary, the files panel):
+  now once, and the files panel's list comes from a thread.
+
+The PC benchmark's repository screen (`bench/pc_repo.py`'s generated repositories; `bench/pc_ab_repo.py` alternates the
+builds), five launches each, the time until a key typed at the first frame shows (`bench/realwork/pc-ab-repo-files-git-mac.jsonl`,
+`pc-ab-repo-small-git-mac.jsonl`):
+
+| Median of 5 | before | after |
+|---|---|---|
+| 100,000 tracked files | 187 ms (first frame 169) | **91 ms** (first frame 46) |
+| One file | 65 ms | **56 ms** |
+
+The first launch after copying the new binary took 155 ms (macOS checks a new binary); the other four 74-92 ms. Claude Code
+showed 107 and 104 ms in 0.4.9's round, on battery; these runs were on AC, so the two are not set side by side. Git on the
+screen's thread per turn, from a git shim's log in pc_ac's scripted session on the 100,000-file repository
+(`bench/pc_git_turns.py`, `pc-git-turns-files-before-mac.jsonl` and `-after-`): at the end of a turn 380 ms before, 195 ms
+after (one git status, the log's `diff --shortstat`). Still on it: the snapshot when a message is sent (about 125 ms
+there), which has to be taken before the agent can change a file. The session before the change failed the bench's answer
+check twice, its screen caught in that pause; after it, it passed twice.
+
 Tier 0, the free parts (nothing sent to a model changed: no Haiku probe), four alternating rounds with the rest wait in:
 
 | | 0.4.10 | 0.4.11 |
@@ -73,7 +96,8 @@ Tier 0, the free parts (nothing sent to a model changed: no Haiku probe), four a
 | UI memory, tool server memory | 7.8-7.9 MB, 2.5 MB | 7.7-7.9 MB, 2.5 MB |
 
 Startup is within what 0.4.10 itself showed across two sessions that day (5.6-6.6 ms); before the rest wait, 0.4.11 started
-in 6.1-6.3 ms against 6.0-6.6.
+in 6.1-6.3 ms against 6.0-6.6. With the large-repository change the binary is 7,901,280 bytes (+33.1 KB on 0.4.10); three
+more alternating rounds: startup 5.8-6.3 ms both, render 5-6 ms, UI CPU while animating 2.43-2.59% against 3.28-3.46%.
 
 ## 0.4.10 (2026-12-15): esc stops a running command
 
