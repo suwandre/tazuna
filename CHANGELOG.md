@@ -16,6 +16,44 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU
+
+- **Finished replies and your messages keep their rendered rows between frames.** Every frame parsed and wrapped the
+  markdown of the whole conversation again, so a frame cost more the longer the conversation ran: 1.90 ms at 60 turns,
+  now 0.52 ms (`frame_cost`; 0.95 → 0.30 ms at 30 turns, 0.34 → 0.15 ms at 10). A live reply, tools and spinners are
+  drawn fresh; the cache is keyed on everything the rows come from, and a test compares its rows with a fresh render.
+- **Streamed text, the spinner and clocks paint at most 30 times a second.** While a reply streamed, every 16 ms tick
+  painted, each piece twice (the piece, then the fields built before it came). Keys, the mouse and effects still paint
+  at once; text that arrives between paints waits for the next one.
+- **Fewer system calls a frame and a token.** The terminal's size is read with one ioctl on stdout (crossterm opened
+  /dev/tty for each of ratatui's asks, one a frame); the session log takes each event in one write (one per JSON piece
+  before); on a terminal without true colour (Terminal.app) a run of cells reuses the last colour fitted.
+
+Ten minutes of steady work, the PC benchmark's sustained protocol (60 turns 10 s apart, own loop, local simulator),
+0.4.10 / 0.4.11 / 0.4.11 / 0.4.10 on AC with the Mac otherwise idle, M5 Pro (`bench/realwork/pc-ab-sustained-0411-mac.jsonl`,
+`bench/pc_ab_sustained.py`). Claude Code from the same protocol the night before (`bench/PC.md`):
+
+| | 0.4.10 | 0.4.11 | Claude Code |
+|---|---|---|---|
+| CPU over ten minutes | 31.9 / 33.6 s | **11.4 / 11.2 s** | 11.5 s |
+| RSS at turn 60 | 28.9 / 28.9 MiB | 28.8 / 28.8 MiB | 233.8 MiB |
+| Wakeups a second | 57.1 / 57.0 | 59.1 / 59.1 | 43.3 |
+| Bytes to the terminal | 4.11 / 4.10 MB | 3.84 / 3.85 MB | |
+
+The wakeups rise because the loop's 16 ms poll comes round sooner when a pass paints nothing. The cache alone, measured
+earlier the same day with the Mac in use (0.4.10 / cache / cache / 0.4.10, `pc-ab-sustained-cache-mac.jsonl`): 30.6 /
+19.8 / 16.2 / 28.9 s.
+
+Tier 0, the free parts (nothing sent to a model changed: no Haiku probe), four alternating rounds:
+
+| | 0.4.10 | 0.4.11 |
+|---|---|---|
+| Binary | 7,868,176 bytes | 7,884,704 bytes (+16.5 KB) |
+| Replay render | 5 ms | 5 ms |
+| Startup | 6.0-6.6 ms | 6.1-6.3 ms |
+| UI CPU while animating | 2.92-3.37% | 2.47-2.59% |
+| UI memory, tool server memory | 7.8 MB, 2.5 MB | 7.8 MB, 2.5 MB |
+
 ## 0.4.10 (2026-12-15): esc stops a running command
 
 - **Esc and ctrl-c stop a running shell command, with everything it started.** A stop ended the turn, but the command
