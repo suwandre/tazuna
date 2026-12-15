@@ -18,6 +18,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// The colours, named as the desktop app's tokens (desktop/DESIGN.md) so both apps read as one. How they are used:
 /// `accent` for the live state or the thing to act on, `ok` and `err` for results only, `warn` for limits, risk and a
 /// question that waits for you; the text levels are `text`, `ink2` (names and labels), `dim` and `faint`.
+#[derive(Clone, PartialEq)]
 pub struct Theme {
     /// The background colours are mixed from, and the ink on the accent's tile.
     pub bg: Color,
@@ -2709,9 +2710,13 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
             owners.push(None);
         }
         let before = lines.len();
-        let body = if grouped { group_lines(&s.blocks[i..group_end], s, v, th, o, width) } else { block_lines(b, i, s, v, th, o, open, width) };
-        for (l, cont) in body {
-            lines.extend(wrap(l, width.max(10), &cont));
+        let rows = || {
+            let body = if grouped { group_lines(&s.blocks[i..group_end], s, v, th, o, width) } else { block_lines(b, i, s, v, th, o, open, width) };
+            body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>()
+        };
+        match steady(b, i, s, v, open).filter(|_| !grouped) {
+            Some(key) => lines.extend(kept_rows(i, key, th, width, s.blocks.len(), rows)),
+            None => lines.extend(rows()),
         }
         // your message on a band the column's width, so it stands out when you scroll back (design review 13)
         if matches!(b, Block::Prompt(_)) {
@@ -2760,6 +2765,47 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
         }
     }
     (lines, (last_rows, tail), owners)
+}
+
+/// The rows of the blocks that no longer change (a finished reply, your message), kept from frame to frame. Every frame
+/// parsed and wrapped the whole conversation's markdown again: 1.9 ms a frame at 60 turns, so the UI's CPU while a reply
+/// streamed grew with the conversation (0.4.10's profile). Each entry holds what its rows are made of; the theme and the
+/// width are the whole cache's.
+#[derive(Default)]
+struct Kept {
+    theme: Option<Theme>,
+    light: bool,
+    width: usize,
+    rows: Vec<Option<(u8, String, Vec<Line<'static>>)>>,
+}
+
+thread_local! { static KEPT_ROWS: std::cell::RefCell<Kept> = std::cell::RefCell::default(); }
+
+/// What a block's rows are made of when they stay put: flags for what changes them, and its words. None for a block that
+/// changes as it is drawn (a live reply, a tool, a spinner) or reads the clock or the session around it.
+fn steady<'a>(b: &'a Block, i: usize, s: &Session, v: &View, open: bool) -> Option<(u8, &'a str)> {
+    match b {
+        Block::Text { text, live: false } => Some((1 | (open as u8) << 1 | (s.check_split(i).is_some() as u8) << 2 | (s.hidden(i) as u8) << 3, text.as_str())),
+        Block::Prompt(p) => Some((16 | (open as u8) << 1 | (v.live as u8) << 2, p.as_str())),
+        _ => None,
+    }
+}
+
+/// Block `i`'s rows from the cache when they are made of the same things, else `make`'s, kept for the next frame.
+fn kept_rows(i: usize, (flags, words): (u8, &str), th: &Theme, width: usize, blocks: usize, make: impl FnOnce() -> Vec<Line<'static>>) -> Vec<Line<'static>> {
+    KEPT_ROWS.with_borrow_mut(|k| {
+        let light = LIGHT_ON.load(std::sync::atomic::Ordering::Relaxed);
+        if k.theme.as_ref() != Some(th) || k.light != light || k.width != width {
+            *k = Kept { theme: Some(th.clone()), light, width, rows: Vec::new() };
+        }
+        k.rows.resize_with(blocks, || None);
+        if let Some((f, w, rows)) = &k.rows[i] && *f == flags && w == words {
+            return rows.clone();
+        }
+        let rows = make();
+        k.rows[i] = Some((flags, words.to_string(), rows.clone()));
+        rows
+    })
 }
 
 /// A run is at work and nothing else speaks for it (a question, a retry's wait and a provider's keep-alive have words of
@@ -4826,6 +4872,76 @@ mod tests {
     /// A live cockpit view with nothing open.
     fn live_view() -> View {
         View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
+    }
+
+    /// Finished blocks' rows come from the cache only while they are made of the same things: an edited reply, a fold, a
+    /// new width, another session at the same place, a reply turning hidden, all draw as a fresh render does.
+    #[test]
+    fn kept_rows_draw_as_fresh_ones() {
+        let fresh = |s: &Session, v: &View, width: usize| {
+            KEPT_ROWS.with_borrow_mut(|k| *k = Kept::default());
+            transcript(s, v, Design::Zen.theme(), &zen::OPTS, width)
+        };
+        let text = |t: &(Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>)| t.0.iter().map(|l| format!("{l:?}")).collect::<Vec<_>>();
+        let mut s = Session::new("", "medium");
+        let long = "a line long enough to wrap at forty columns and then some more words\n".repeat(8);
+        s.blocks.push(Block::Prompt(long.clone()));
+        s.blocks.push(Block::Text { text: "## Result\n\nThe **check** passed, see `x`.\n\n- one\n- two".into(), live: false });
+        let mut v = live_view();
+        v.design = Design::Zen;
+        let draw = |s: &Session, v: &View, width: usize| transcript(s, v, Design::Zen.theme(), &zen::OPTS, width);
+        for width in [100, 40, 100] {
+            assert_eq!(text(&draw(&s, &v, width)), text(&fresh(&s, &v, width)));
+            assert_eq!(text(&draw(&s, &v, width)), text(&fresh(&s, &v, width)), "a second, cached frame");
+        }
+        v.open.insert(0);
+        assert_eq!(text(&draw(&s, &v, 100)), text(&fresh(&s, &v, 100)), "the message opened");
+        v.hover = Some(1);
+        let hovered = draw(&s, &v, 100);
+        assert_eq!(text(&hovered), text(&fresh(&s, &v, 100)));
+        v.hover = None;
+        assert_eq!(text(&draw(&s, &v, 100)), text(&fresh(&s, &v, 100)), "the shade went with the mouse");
+        s.blocks[1] = Block::Text { text: "Another reply, as long.\n\n- one\n- two".into(), live: false };
+        let other = draw(&s, &v, 100);
+        assert!(other.0.iter().any(|l| l.to_string().contains("Another reply")), "{:?}", text(&other));
+        assert_eq!(text(&other), text(&fresh(&s, &v, 100)), "an edited reply");
+        s.profile = "chat".into();
+        s.blocks[1] = Block::Text { text: format!("{}x", crate::live::HANDOFF), live: false };
+        assert_eq!(text(&draw(&s, &v, 100)), text(&fresh(&s, &v, 100)), "a reply hidden in a chat");
+        let mut t = Session::new("", "medium");
+        t.blocks.push(Block::Prompt("another session".into()));
+        t.blocks.push(Block::Text { text: "its own reply".into(), live: false });
+        assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "another session at the same places");
+    }
+
+    /// What a frame costs as the conversation grows (`cargo test --release -- --ignored --nocapture frame_cost`).
+    #[test]
+    #[ignore]
+    fn frame_cost() {
+        let reply = "## Result\n\nThe check passed. Here is what changed and why it matters for the **next** step:\n\n- the parser now keeps `offset` across calls\n- the cache is cleared on reload\n- errors carry the file name\n\n```rust\nfn main() {\n    let x = parse(\"input\");\n    println!(\"{x:?}\");\n}\n```\n\nRun `cargo test` to see it pass. Nothing else in the module needed to move, and the public API is unchanged.\n";
+        for turns in [10, 30, 60] {
+            let mut s = Session::new("", "medium");
+            for t in 0..turns {
+                s.blocks.push(Block::Prompt(format!("PC fixture: turn {t:03} of the steady session")));
+                s.blocks.push(Block::Text { text: format!("{reply}end-{t:03}"), live: false });
+            }
+            let mut v = live_view();
+            v.design = Design::Zen;
+            let th = Design::Zen.theme();
+            let n = 200;
+            let t0 = std::time::Instant::now();
+            for _ in 0..n {
+                std::hint::black_box(transcript(&s, &v, th, &zen::OPTS, 118));
+            }
+            let per_transcript = t0.elapsed().as_secs_f64() * 1e6 / n as f64;
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            let t0 = std::time::Instant::now();
+            for _ in 0..n {
+                term.draw(|f| { draw(f, &s, &v); }).unwrap();
+            }
+            let per_draw = t0.elapsed().as_secs_f64() * 1e6 / n as f64;
+            eprintln!("turns {turns:3}: transcript {per_transcript:8.1} µs, whole draw {per_draw:8.1} µs");
+        }
     }
 
     /// Under 110 columns the cockpit's header carries the cost, after the status: "ready   ≈$0", not "≈$0ready".
