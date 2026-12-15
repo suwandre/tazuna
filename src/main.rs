@@ -3537,10 +3537,23 @@ fn spinner_step(ms: f64) -> u64 {
 /// fields built before it came), 0.4.10: 60 frames a second, each costing more as the conversation grew.
 const PACE_MS: f64 = 33.0;
 
+/// How long a pass waits for input when nothing moves: no run, effect, background task, retry or list loading, and nothing
+/// owed to the screen. A key or the mouse wakes it at once; a background thread's message or a clock's next second waits
+/// up to this long. The 16 ms tick woke tazuna about 57 times a second at rest, Claude Code about 14 (PC benchmark, 0.4.9).
+/// 250 ms was tried on 0.4.8 and not kept, for the wait it puts on messages and animations: a run, an effect and every
+/// other moving thing keep 16 ms here.
+const REST_POLL_MS: u64 = 100;
+
 /// Whether this pass paints: at once for input (`urgent`) or a running effect, else when something is owed or due and the
 /// last paint is `PACE_MS` old.
 fn paints(urgent: bool, fx: &Fx, owed_or_due: bool, painted_ms: f64, now_ms: f64) -> bool {
     urgent || fx.boot || fx.mgr.is_running() || (owed_or_due && now_ms - painted_ms >= PACE_MS)
+}
+
+/// Nothing on screen moves by itself or waits to be shown: the loop may wait REST_POLL_MS for input.
+fn at_rest(s: &Session, v: &View, fx: &Fx, owed: bool, now_ms: f64) -> bool {
+    !owed && !busy(s) && !fx.boot && !fx.mgr.is_running() && v.bg_running == 0 && s.retry_in(now_ms).is_none()
+        && !v.list.as_ref().is_some_and(|p| p.pending)
 }
 
 fn busy(s: &Session) -> bool {
@@ -5032,6 +5045,8 @@ fn run_live(
         let now_ms = live.elapsed_ms();
         owed |= news;
         let paint = paints(redraw, &fx, owed || live_frame_due(drawn, &v, &fx, painted_ms, now_ms), painted_ms, now_ms);
+        // (after a paint, only this pass's news is still owed)
+        let rest = at_rest(drawn, &v, &fx, if paint { news } else { owed }, now_ms) && !busy(&s);
         v.clock_ms = now_ms;
         redraw = false;
         if paint {
@@ -5094,7 +5109,9 @@ fn run_live(
             }
         }
         let typed_ahead = ahead.take();
-        if typed_ahead.is_none() && !event::poll(Duration::from_millis(16))? {
+        // a drag at an edge scrolls every 40 ms; a redraw asked since the paint goes out on the next pass
+        let wait = if rest && !redraw && sel.as_ref().is_none_or(|x| x.edge == 0) { REST_POLL_MS } else { 16 };
+        if typed_ahead.is_none() && !event::poll(Duration::from_millis(wait))? {
             continue;
         }
         redraw = true; // any terminal event, including resize, paste and mouse movement
@@ -7802,6 +7819,24 @@ mod tests {
         assert!(!paints(false, &fx, true, 100.0, 116.0), "news 16 ms after a paint waits");
         assert!(paints(false, &fx, true, 100.0, 100.0 + PACE_MS), "and goes out at the pace");
         assert!(!paints(false, &fx, false, 100.0, 500.0), "nothing owed, nothing due");
+    }
+
+    /// At rest only when nothing moves or waits: a run, owed news, an effect or a background task keep the 16 ms tick.
+    #[test]
+    fn the_loop_rests_only_when_nothing_moves() {
+        use super::{Design, Fx, Session, at_rest, session::Activity, view};
+        let mut s = Session::new("", "medium");
+        let mut v = view(Design::Zen, true, 1.0);
+        let mut fx = Fx::new();
+        assert!(!at_rest(&s, &v, &fx, false, 0.0), "the first frames' effect");
+        fx.boot = false;
+        assert!(at_rest(&s, &v, &fx, false, 0.0));
+        assert!(!at_rest(&s, &v, &fx, true, 0.0), "news not on screen yet");
+        s.activity = Activity::Waiting;
+        assert!(!at_rest(&s, &v, &fx, false, 0.0), "a run");
+        s.activity = Activity::Done;
+        v.bg_running = 1;
+        assert!(!at_rest(&s, &v, &fx, false, 0.0), "a background task");
     }
 
     #[test]
