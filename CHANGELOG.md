@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Ten minutes of steady work on 0.4.12, both paths, 2026-12-15 (bench only)
+
+[Round and data](bench/PC.md#ten-minutes-of-steady-work-2026-12-15): the PC benchmark's sustained protocol (60 turns 10 s
+apart, local simulator, no model calls), on AC with the Mac idle, M5 Pro. 0.4.10 / 0.4.12 / 0.4.12 / 0.4.10 per path,
+then Claude Code 2.1.346 twice:
+
+| | 0.4.10 | 0.4.12 | Claude Code |
+|---|---|---|---|
+| Own loop CPU over ten minutes | 32.0 / 32.4 s | **10.5 / 11.7 s** | 11.4 / 11.7 s |
+| Claude path CPU | 38.6 / 40.9 s | **15.7 / 16.4 s** | |
+| Own loop wakeups a second | 58.4 | **33.3 / 33.6** | 43.5 / 44.2 |
+| Claude path wakeups a second | 68.6 / 67.1 | **43.6 / 44.2** | |
+| RSS at turn 60, own loop / Claude path | 28.7 / 203-242 MiB | 28.6-29.1 / 205-247 MiB | 233-236 MiB |
+
+The Claude path gains as much as the own loop from 0.4.11's screen work, which it shares. Its RSS is the `claude` process.
+The wakeups fall during work as well as at rest: the 100 ms rest wait covers the 10 s between turns.
+
 ## 0.4.12 (2026-12-15): a 1 MiB paste takes a third of the memory, and a long message folds to 24 rows
 
 - **The message box keeps where its rows break, not a cell per character.** Each frame the box laid the whole draft out

@@ -377,9 +377,28 @@ The own loop had the smallest working RSS, but sent 5.2× the bytes of stock Cla
 | 0.4.10 | 31.86, 33.57 | 28.9, 28.9 | 21.3, 21.2 | 57.1, 57.0 | 4.11, 4.10 |
 | 0.4.11 | **11.40, 11.20** | 28.8, 28.8 | 21.6, 21.7 | 59.1, 59.1 | 3.84, 3.85 |
 
-The own loop's CPU over ten minutes is now level with Claude Code's 11.51 s from the night before, at an eighth of its memory. Wakeups rose 3.5%: the loop's 16 ms poll comes round sooner when a pass paints nothing. The cache alone, run earlier with the Mac in use ([data](realwork/pc-ab-sustained-cache-mac.jsonl)): 30.6 and 28.9 s for 0.4.10, 19.8 and 16.2 s with the cache. The first try of the idle run stopped on the headroom check when another project's tests started; the script now waits for a quiet host and retries such a run (the stopped attempt is kept in the data). The Claude path was not re-measured: the same UI changes apply to it.
+The own loop's CPU over ten minutes is now level with Claude Code's 11.51 s from the night before, at an eighth of its memory. Wakeups rose 3.5%: the loop's 16 ms poll comes round sooner when a pass paints nothing. The cache alone, run earlier with the Mac in use ([data](realwork/pc-ab-sustained-cache-mac.jsonl)): 30.6 and 28.9 s for 0.4.10, 19.8 and 16.2 s with the cache. The first try of the idle run stopped on the headroom check when another project's tests started; the script now waits for a quiet host and retries such a run (the stopped attempt is kept in the data). The Claude path was measured in the round below.
 
 **Idle wakeups in 0.4.11.** At rest the UI woke about 57 times a second (Claude Code 13.8, Codex 1.9 in [0.4.9's idle round](realwork/pc-ac-idle-049-mac.jsonl)): its loop polled input every 16 ms whether or not anything moved. 0.4.11 waits up to 100 ms when nothing moves or is owed to the screen; input still wakes it at once. Same `pc_ac.py ... idle` protocol, five rounds per build alternating, on AC, host 0.4-0.8 busy cores ([without](realwork/pc-ac-idle-0411-mac.jsonl), [with](realwork/pc-ac-idle-rest-mac.jsonl)): wakeups 56.4 → **9.8** a second (every round within 0.1), package wakeups 38.6 → 6.4, CPU 0.120 → 0.086%, RSS 14.4 MiB and ready time 55-56 ms unchanged.
+
+**Released 0.4.12 against 0.4.10, both paths, and Claude Code** (2026-12-15 evening). Same protocol on AC, the Mac idle
+but for open apps, 0.4.10 / 0.4.12 / 0.4.12 / 0.4.10 per path, then Claude Code 2.1.346 twice
+([own loop](realwork/pc-ab-sustained-0412-ac-mac.jsonl), [Claude path and Claude Code](realwork/pc-ab-sustained-claude-0412-ac-mac.jsonl)).
+Host load 1.9-4.7 at the runs' ends. The data keeps two attempts that did not run: the charger was pulled once, and a
+review run in the desktop app tripped the headroom check once; both were run again.
+
+| Setup | CPU (s) | RSS turn 60 (MiB) | Wakeups/s | Terminal bytes (MB) |
+|---|---:|---:|---:|---:|
+| Own loop 0.4.10 | 32.0, 32.4 | 28.7, 28.7 | 58.4, 58.4 | 4.11 |
+| Own loop 0.4.12 | **10.5, 11.7** | 28.6, 29.1 | **33.3, 33.6** | 3.87, 3.86 |
+| Claude path 0.4.10 | 38.6, 40.9 | 203.0, 241.8 | 68.6, 67.1 | 4.43 |
+| Claude path 0.4.12 | **15.7, 16.4** | 204.8, 246.8 | **43.6, 44.2** | 4.20, 4.24 |
+| Claude Code | 11.4, 11.7 | 236.0, 233.2 | 43.5, 44.2 | 1.63 |
+
+The Claude path's CPU fell as much as the own loop's (about 60%): most of it was tazuna's screen, not `claude`. It still
+spends about 4.5 s more than Claude Code, about what its `claude` process adds. Wakeups during the work fell by 40%,
+from the rest wait between turns; the 0.4.11 A/B above ran before it. Its RSS at turn 60 stepped to 242-247 MiB in one
+run of each build, the `claude` process as before. Terminal bytes are still 2.4-2.6× Claude Code's: the next item.
 
 ## Reproduce
 
