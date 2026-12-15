@@ -327,42 +327,189 @@ fn osc11_colour(got: &[u8]) -> Option<(u8, u8, u8)> {
 
 /// The terminal: ratatui's crossterm backend, its size asked with one ioctl on stdout. crossterm opens /dev/tty for every
 /// ask and ratatui asks before every frame (8% of the UI's busy time while a reply streamed, 0.4.10's profile).
-pub struct Tty(ratatui::backend::CrosstermBackend<std::io::Stdout>);
+/// The terminal as tazuna draws to it: crossterm's, with the frame drawn here (`draw`) and the size read with one ioctl.
+pub struct Tty<W: std::io::Write = std::io::Stdout> {
+    inner: ratatui::backend::CrosstermBackend<W>,
+    /// What each cell on the terminal shows, as far as a space needs: drawn by this backend since the last clear.
+    shown: Shown,
+}
+
+/// The cells the terminal shows, by what makes a space look as it does: its background and its modifiers. A space whose
+/// text colour alone changed looks the same, and is not sent: streamed text fades in, and the spaces after the newest
+/// line went out again in each frame of the fade for a colour no one sees (half a frame's bytes, PC benchmark 0.4.12).
+#[derive(Default)]
+struct Shown {
+    width: usize,
+    cells: Vec<Option<Pen>>,
+}
+
+/// A space as the terminal shows it.
+#[derive(Clone, Copy, PartialEq)]
+struct Pen {
+    space: bool,
+    bg: ratatui::style::Color,
+    underline: ratatui::style::Color,
+    modifier: ratatui::style::Modifier,
+}
+
+impl Shown {
+    fn at(&mut self, x: u16, y: u16) -> Option<&mut Option<Pen>> {
+        let (x, y) = (x as usize, y as usize);
+        if x >= self.width {
+            // a wider frame than before: what was known goes (a resize clears the screen anyway)
+            self.width = x + 1;
+            self.cells.clear();
+        }
+        let i = y * self.width + x;
+        if i >= self.cells.len() {
+            self.cells.resize(i + 1, None);
+        }
+        self.cells.get_mut(i)
+    }
+
+    fn forget(&mut self) {
+        self.cells.clear();
+    }
+}
+
+/// The modifiers a space shows: an underline, a line through, or the colours swapped (the text colour as its ground).
+fn space_shows(m: ratatui::style::Modifier) -> bool {
+    use ratatui::style::Modifier;
+    m.intersects(Modifier::UNDERLINED | Modifier::CROSSED_OUT | Modifier::REVERSED)
+}
 
 pub type Term = ratatui::Terminal<Tty>;
 
 /// `ratatui::init` on that backend: raw mode, the alternate screen and the panic hook that restores them are ratatui's.
 pub fn init_term() -> Term {
     drop(ratatui::init());
-    ratatui::Terminal::new(Tty(ratatui::backend::CrosstermBackend::new(std::io::stdout()))).expect("failed to initialize terminal")
+    ratatui::Terminal::new(Tty::new(std::io::stdout())).expect("failed to initialize terminal")
 }
 
-impl ratatui::backend::Backend for Tty {
+impl<W: std::io::Write> Tty<W> {
+    pub fn new(writer: W) -> Self {
+        Tty { inner: ratatui::backend::CrosstermBackend::new(writer), shown: Shown::default() }
+    }
+}
+
+impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
     type Error = std::io::Error;
 
+    /// ratatui's crossterm `draw`, sending less for the same screen: a space that would look the same is not sent (a short
+    /// run of them before more text is, as spaces: a jump over it costs more); a space keeps the text colour in use, which it
+    /// does not show; a jump along the row is a relative move (ESC[5C, not ESC[35;87H) where the cursor's place is certain;
+    /// a colour change sends the colour that changed, not both; and the frame ends in one reset (ESC[0m) where it sent four
+    /// (20 bytes a frame).
     fn draw<'a, I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>>(&mut self, content: I) -> std::io::Result<()> {
-        self.0.draw(content)
+        use ratatui::crossterm::{cursor::{MoveRight, MoveTo}, queue, style::{Attribute, Colors, Print, SetAttribute, SetBackgroundColor, SetColors, SetForegroundColor, SetUnderlineColor}};
+        use ratatui::backend::IntoCrossterm;
+        use ratatui::style::{Color, Modifier};
+        let (mut fg, mut bg, mut underline, mut modifier) = (Color::Reset, Color::Reset, Color::Reset, Modifier::empty());
+        // where the next character prints, when certain (after a one-column character)
+        let mut cursor: Option<(u16, u16)> = None;
+        // spaces left out since the last character sent, in a row from it
+        let mut held: Vec<(u16, u16, &ratatui::buffer::Cell)> = Vec::new();
+        let w = self.inner.writer_mut();
+        let mut send = |x: u16, y: u16, cell: &ratatui::buffer::Cell, cursor: &mut Option<(u16, u16)>| -> std::io::Result<()> {
+            match *cursor {
+                Some((cx, cy)) if cy == y && cx == x => {}
+                Some((cx, cy)) if cy == y && cx < x => queue!(w, MoveRight(x - cx))?,
+                _ => queue!(w, MoveTo(x, y))?,
+            }
+            if cell.modifier != modifier {
+                // what goes off: all off, then what stays on comes back with the colours
+                if !(modifier - cell.modifier).is_empty() {
+                    queue!(w, SetAttribute(Attribute::Reset))?;
+                    (fg, bg, underline, modifier) = (Color::Reset, Color::Reset, Color::Reset, Modifier::empty());
+                }
+                for (m, a) in [(Modifier::BOLD, Attribute::Bold), (Modifier::DIM, Attribute::Dim), (Modifier::ITALIC, Attribute::Italic),
+                    (Modifier::UNDERLINED, Attribute::Underlined), (Modifier::SLOW_BLINK, Attribute::SlowBlink),
+                    (Modifier::RAPID_BLINK, Attribute::RapidBlink), (Modifier::REVERSED, Attribute::Reverse),
+                    (Modifier::HIDDEN, Attribute::Hidden), (Modifier::CROSSED_OUT, Attribute::CrossedOut)] {
+                    if cell.modifier.contains(m) && !modifier.contains(m) {
+                        queue!(w, SetAttribute(a))?;
+                    }
+                }
+                modifier = cell.modifier;
+            }
+            // a space shows no text colour: it keeps the one in use
+            let ink = if cell.symbol() == " " && !space_shows(cell.modifier) { fg } else { cell.fg };
+            // only the colour that changed (crossterm's SetColors sends both, and a fade changes the text colour alone)
+            match (ink != fg, cell.bg != bg) {
+                (true, true) => queue!(w, SetColors(Colors::new(ink.into_crossterm(), cell.bg.into_crossterm())))?,
+                (true, false) => queue!(w, SetForegroundColor(ink.into_crossterm()))?,
+                (false, true) => queue!(w, SetBackgroundColor(cell.bg.into_crossterm()))?,
+                (false, false) => {}
+            }
+            (fg, bg) = (ink, cell.bg);
+            if cell.underline_color != underline {
+                queue!(w, SetUnderlineColor(cell.underline_color.into_crossterm()))?;
+                underline = cell.underline_color;
+            }
+            queue!(w, Print(cell.symbol()))?;
+            // past a wide or unusual character the terminal may differ on the column: the next move is absolute
+            let one = cell.symbol().len() == 1 || unicode_width::UnicodeWidthStr::width(cell.symbol()) == 1 && cell.symbol().chars().count() == 1;
+            *cursor = (one && x + 1 < u16::MAX).then_some((x + 1, y));
+            Ok(())
+        };
+        for (x, y, cell) in content {
+            let pen = Pen { space: cell.symbol() == " ", bg: cell.bg, underline: cell.underline_color, modifier: cell.modifier };
+            let shown = self.shown.at(x, y);
+            if pen.space && !space_shows(cell.modifier) && shown.as_deref().is_some_and(|s| *s == Some(pen)) {
+                // left out, unless more is sent right after it
+                if held.last().map_or(cursor == Some((x, y)), |&(hx, hy, _)| hy == y && hx + 1 == x) {
+                    held.push((x, y, cell));
+                } else {
+                    held.clear();
+                }
+                continue;
+            }
+            if let Some(s) = shown {
+                *s = Some(pen);
+            }
+            // a wide character covers the cells after it: what they show is not known
+            for k in 1..unicode_width::UnicodeWidthStr::width(cell.symbol()) as u16 {
+                if let Some(s) = self.shown.at(x + k, y) {
+                    *s = None;
+                }
+            }
+            // the held spaces lead up to this one: as spaces they cost less than the move over them
+            if held.last().is_some_and(|&(hx, hy, _)| hy == y && hx + 1 == x) && held.len() <= 6 {
+                for (hx, hy, hc) in held.drain(..) {
+                    send(hx, hy, hc, &mut cursor)?;
+                }
+            }
+            held.clear();
+            send(x, y, cell, &mut cursor)?;
+        }
+        if (fg, bg, underline, modifier) != (Color::Reset, Color::Reset, Color::Reset, Modifier::empty()) {
+            queue!(w, SetAttribute(Attribute::Reset))?;
+        }
+        Ok(())
     }
     fn append_lines(&mut self, n: u16) -> std::io::Result<()> {
-        self.0.append_lines(n)
+        self.shown.forget();
+        self.inner.append_lines(n)
     }
     fn hide_cursor(&mut self) -> std::io::Result<()> {
-        self.0.hide_cursor()
+        self.inner.hide_cursor()
     }
     fn show_cursor(&mut self) -> std::io::Result<()> {
-        self.0.show_cursor()
+        self.inner.show_cursor()
     }
     fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
-        self.0.get_cursor_position()
+        self.inner.get_cursor_position()
     }
     fn set_cursor_position<P: Into<ratatui::layout::Position>>(&mut self, position: P) -> std::io::Result<()> {
-        self.0.set_cursor_position(position)
+        self.inner.set_cursor_position(position)
     }
     fn clear(&mut self) -> std::io::Result<()> {
-        self.0.clear()
+        self.shown.forget();
+        self.inner.clear()
     }
     fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> std::io::Result<()> {
-        self.0.clear_region(clear_type)
+        self.shown.forget();
+        self.inner.clear_region(clear_type)
     }
     fn size(&self) -> std::io::Result<ratatui::layout::Size> {
         #[cfg(unix)]
@@ -372,13 +519,13 @@ impl ratatui::backend::Backend for Tty {
                 return Ok(ratatui::layout::Size::new(ws.ws_col, ws.ws_row));
             }
         }
-        self.0.size()
+        self.inner.size()
     }
     fn window_size(&mut self) -> std::io::Result<ratatui::backend::WindowSize> {
-        self.0.window_size()
+        self.inner.window_size()
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        ratatui::backend::Backend::flush(&mut self.0)
+        ratatui::backend::Backend::flush(&mut self.inner)
     }
 }
 
@@ -6517,6 +6664,141 @@ mod tests {
         assert!(opened.contains("line 20") && !opened.contains("more lines"), "{opened}");
         let replay = prompt_lines(&p, th, false, 80, false).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(replay.contains("e to expand") && !replay.contains("click to show"), "{replay}");
+    }
+
+    /// A terminal as far as `Tty::draw` and `clear` drive one: moves, SGR, erase and text.
+    struct Vt {
+        w: usize,
+        cells: Vec<(String, Color, Color, Color, Modifier)>,
+        at: (usize, usize),
+        pen: (Color, Color, Color, Modifier),
+    }
+
+    impl Vt {
+        fn new(w: usize, h: usize) -> Vt {
+            Vt { w, cells: vec![(" ".into(), Color::Reset, Color::Reset, Color::Reset, Modifier::empty()); w * h], at: (0, 0), pen: (Color::Reset, Color::Reset, Color::Reset, Modifier::empty()) }
+        }
+        fn feed(&mut self, b: &[u8]) {
+            let t = std::str::from_utf8(b).unwrap();
+            let mut it = t.chars().peekable();
+            while let Some(c) = it.next() {
+                if c != '\x1b' {
+                    let cw = c.width().unwrap_or(0);
+                    let (x, y) = self.at;
+                    let (fg, bg, ul, m) = self.pen;
+                    // over half of a wide character: its other half goes blank, as terminals do
+                    let row = y * self.w;
+                    if self.cells[row + x].0.is_empty() && x > 0 {
+                        self.cells[row + x - 1].0 = " ".into();
+                    }
+                    if self.cells[row + x].0.width() > 1 && x + 1 < self.w {
+                        self.cells[row + x + 1].0 = " ".into();
+                    }
+                    self.cells[row + x] = (c.to_string(), fg, bg, ul, m);
+                    // the column a wide character also covers: blank, as a terminal shows it
+                    for k in 1..cw {
+                        if x + k < self.w {
+                            self.cells[y * self.w + x + k] = (String::new(), fg, bg, ul, m);
+                        }
+                    }
+                    self.at.0 = (x + cw).min(self.w - 1);
+                    continue;
+                }
+                assert_eq!(it.next(), Some('['), "only CSI");
+                let mut params = String::new();
+                let fin = loop {
+                    let c = it.next().unwrap();
+                    if c.is_ascii_digit() || c == ';' || c == '?' { params.push(c) } else { break c }
+                };
+                let n: Vec<u16> = params.split(';').filter(|p| !p.is_empty()).map(|p| p.parse().unwrap()).collect();
+                match fin {
+                    'H' => self.at = (n[1] as usize - 1, n[0] as usize - 1),
+                    'C' => self.at.0 = (self.at.0 + n.first().copied().unwrap_or(1) as usize).min(self.w - 1),
+                    'J' => {
+                        let bg = self.pen.1;
+                        self.cells.iter_mut().for_each(|c| *c = (" ".into(), Color::Reset, bg, Color::Reset, Modifier::empty()));
+                    }
+                    'm' => {
+                        let mut i = 0;
+                        let n = if n.is_empty() { vec![0] } else { n };
+                        while i < n.len() {
+                            let colour = |i: &mut usize| match n[*i + 1] {
+                                5 => { *i += 2; Color::Indexed(n[*i] as u8) }
+                                _ => { *i += 4; Color::Rgb(n[*i - 2] as u8, n[*i - 1] as u8, n[*i] as u8) }
+                            };
+                            let m = &mut self.pen.3;
+                            match n[i] {
+                                0 => self.pen = (Color::Reset, Color::Reset, Color::Reset, Modifier::empty()),
+                                1 => *m |= Modifier::BOLD, 2 => *m |= Modifier::DIM, 3 => *m |= Modifier::ITALIC, 4 => *m |= Modifier::UNDERLINED,
+                                5 => *m |= Modifier::SLOW_BLINK, 6 => *m |= Modifier::RAPID_BLINK, 7 => *m |= Modifier::REVERSED,
+                                8 => *m |= Modifier::HIDDEN, 9 => *m |= Modifier::CROSSED_OUT,
+                                38 => self.pen.0 = colour(&mut i), 48 => self.pen.1 = colour(&mut i), 58 => self.pen.2 = colour(&mut i),
+                                39 => self.pen.0 = Color::Reset, 49 => self.pen.1 = Color::Reset, 59 => self.pen.2 = Color::Reset,
+                                22 => m.remove(Modifier::BOLD | Modifier::DIM), 23 => m.remove(Modifier::ITALIC),
+                                24 => m.remove(Modifier::UNDERLINED), 25 => m.remove(Modifier::SLOW_BLINK | Modifier::RAPID_BLINK),
+                                27 => m.remove(Modifier::REVERSED), 28 => m.remove(Modifier::HIDDEN), 29 => m.remove(Modifier::CROSSED_OUT),
+                                x => panic!("SGR {x} not modelled"),
+                            }
+                            i += 1;
+                        }
+                    }
+                    f => panic!("CSI {f} not modelled"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_drawn_here_shows_what_the_buffer_holds() {
+        use ratatui::backend::Backend;
+        let (w, h) = (12u16, 4u16);
+        let area = Rect::new(0, 0, w, h);
+        // ratatui's own crossterm backend beside it, on the same frames: what the terminal shows must not differ
+        let mut tty = Tty::new(Vec::<u8>::new());
+        let mut theirs = ratatui::backend::CrosstermBackend::new(Vec::<u8>::new());
+        let (mut vt, mut was) = (Vt::new(w as usize, h as usize), Vt::new(w as usize, h as usize));
+        use ratatui::buffer::Buffer;
+        let mut prev = Buffer::empty(area);
+        let (mut seed, mut sent_bytes, mut skipped) = (11u64, 0, 0);
+        let mut rnd = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
+        let colours = [Color::Reset, Color::Indexed(233), Color::Indexed(247), Color::Rgb(10, 20, 30), Color::Red, Color::White];
+        let mods = [Modifier::empty(), Modifier::BOLD, Modifier::DIM, Modifier::REVERSED, Modifier::UNDERLINED, Modifier::BOLD | Modifier::ITALIC, Modifier::CROSSED_OUT];
+        for frame in 0..4000 {
+            let mut next = prev.clone();
+            for _ in 0..rnd(10) {
+                let (x, y) = (rnd(w as u64) as u16, rnd(h as u64) as u16);
+                let style = Style::new().fg(colours[rnd(6) as usize]).bg(colours[rnd(3) as usize]).add_modifier(mods[rnd(7) as usize]);
+                // mostly the fade: the same spaces in another text colour
+                let text = ["  ", " ", "a", "b ", "漢", "  "][rnd(6) as usize];
+                let style = if text.trim().is_empty() && rnd(2) == 0 { next[(x, y)].style().fg(colours[rnd(6) as usize]) } else { style };
+                next.set_string(x, y, text, style);
+            }
+            if frame % 700 == 0 {
+                tty.clear().unwrap();
+                theirs.clear().unwrap();
+                prev = Buffer::empty(area);
+            }
+            let diff = prev.diff(&next);
+            theirs.draw(diff.clone().into_iter()).unwrap();
+            tty.draw(diff.into_iter()).unwrap();
+            let (out, old) = (std::mem::take(tty.inner.writer_mut()), std::mem::take(theirs.writer_mut()));
+            (sent_bytes, skipped) = (sent_bytes + out.len(), skipped + old.len());
+            vt.feed(&out);
+            was.feed(&old);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) as usize;
+                    let ((sym, fg, bg, ul, m), (sym0, fg0, bg0, ul0, m0)) = (&vt.cells[i], &was.cells[i]);
+                    let at = format!("frame {frame} at {x},{y}: {:?} against ratatui's {:?}", vt.cells[i], was.cells[i]);
+                    assert_eq!((sym, bg, m), (sym0, bg0, m0), "{at}");
+                    if sym != " " || space_shows(*m) {
+                        assert_eq!((fg, ul), (fg0, ul0), "{at}");
+                    }
+                }
+            }
+            prev = next;
+        }
+        assert!(sent_bytes < skipped, "fewer bytes: {sent_bytes} against {skipped}");
     }
 
     #[test]
