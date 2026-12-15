@@ -325,6 +325,63 @@ fn osc11_colour(got: &[u8]) -> Option<(u8, u8, u8)> {
     Some((ch.next()??, ch.next()??, ch.next()??))
 }
 
+/// The terminal: ratatui's crossterm backend, its size asked with one ioctl on stdout. crossterm opens /dev/tty for every
+/// ask and ratatui asks before every frame (8% of the UI's busy time while a reply streamed, 0.4.10's profile).
+pub struct Tty(ratatui::backend::CrosstermBackend<std::io::Stdout>);
+
+pub type Term = ratatui::Terminal<Tty>;
+
+/// `ratatui::init` on that backend: raw mode, the alternate screen and the panic hook that restores them are ratatui's.
+pub fn init_term() -> Term {
+    drop(ratatui::init());
+    ratatui::Terminal::new(Tty(ratatui::backend::CrosstermBackend::new(std::io::stdout()))).expect("failed to initialize terminal")
+}
+
+impl ratatui::backend::Backend for Tty {
+    type Error = std::io::Error;
+
+    fn draw<'a, I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>>(&mut self, content: I) -> std::io::Result<()> {
+        self.0.draw(content)
+    }
+    fn append_lines(&mut self, n: u16) -> std::io::Result<()> {
+        self.0.append_lines(n)
+    }
+    fn hide_cursor(&mut self) -> std::io::Result<()> {
+        self.0.hide_cursor()
+    }
+    fn show_cursor(&mut self) -> std::io::Result<()> {
+        self.0.show_cursor()
+    }
+    fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
+        self.0.get_cursor_position()
+    }
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(&mut self, position: P) -> std::io::Result<()> {
+        self.0.set_cursor_position(position)
+    }
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.0.clear()
+    }
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> std::io::Result<()> {
+        self.0.clear_region(clear_type)
+    }
+    fn size(&self) -> std::io::Result<ratatui::layout::Size> {
+        #[cfg(unix)]
+        {
+            let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+            if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
+                return Ok(ratatui::layout::Size::new(ws.ws_col, ws.ws_row));
+            }
+        }
+        self.0.size()
+    }
+    fn window_size(&mut self) -> std::io::Result<ratatui::backend::WindowSize> {
+        self.0.window_size()
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        ratatui::backend::Backend::flush(&mut self.0)
+    }
+}
+
 /// The frame's colours as the nearest of the 256, where the terminal takes no more. On the drawn cells, not on the
 /// theme: the effects mix colours of their own.
 pub fn fit_colors(buf: &mut ratatui::buffer::Buffer) {

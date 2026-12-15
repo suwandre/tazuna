@@ -575,7 +575,7 @@ fn main() -> Result<()> {
         (Some(p), None) => {
             let mut replay = Replay::load(p, a.raw_timing)?;
             replay.speed = a.speed;
-            let mut term = ratatui::init();
+            let mut term = ui::init_term();
             execute!(std::io::stdout(), EnableMouseCapture)?;
             let r = run_replay(&mut term, replay, &a);
             let _ = execute!(std::io::stdout(), DisableMouseCapture);
@@ -671,7 +671,7 @@ fn main() -> Result<()> {
                 }
                 None => None,
             };
-            let mut term = ratatui::init();
+            let mut term = ui::init_term();
             // focus reports: a question asked while the terminal is in the background also says so as a notification
             execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange)?;
             // terminals with the kitty keyboard protocol report Shift-Enter apart from Enter; Ctrl-J works everywhere.
@@ -3222,7 +3222,7 @@ const QUIT_MS: u128 = 0; // the quit dissolve went in design review 10: tazuna e
 /// Ctrl-C's note after it cleared the box (it goes once the box holds text again).
 const QUIT_AGAIN: &str = "ctrl-c again quits";
 
-fn run_replay(term: &mut ratatui::DefaultTerminal, mut replay: Replay, a: &Args) -> Result<()> {
+fn run_replay(term: &mut ui::Term, mut replay: Replay, a: &Args) -> Result<()> {
     let mut s = Session::new(&replay.prompt, &replay.effort);
     let mut v = view(a.design, false, replay.speed);
     Design::settle();
@@ -4514,7 +4514,7 @@ fn live_frame_due(s: &Session, v: &View, fx: &Fx, now_ms: f64) -> bool {
 }
 
 fn run_live(
-    term: &mut ratatui::DefaultTerminal,
+    term: &mut ui::Term,
     live: &mut live::Live,
     a: &Args,
     route: (f64, serde_json::Value),
@@ -5978,7 +5978,7 @@ fn run_live(
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
                 ratatui::restore();
                 let edited = edit_in(&editor, &ed.text);
-                *term = ratatui::init();
+                *term = ui::init_term();
                 let _ = execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange);
                 if mouse {
                     let _ = execute!(std::io::stdout(), EnableMouseCapture);
