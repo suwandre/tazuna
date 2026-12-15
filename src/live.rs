@@ -2874,7 +2874,11 @@ impl Live {
         } else {
             json!({"t": t as u64, "e": e})
         };
-        let _ = writeln!(self.rec, "{line}");
+        // one write a line: `writeln!` with a Value wrote each of its pieces on its own, a syscall each, for every token
+        // streamed (7% of the UI's busy time while a reply streamed, 0.4.10's profile)
+        let mut bytes = serde_json::to_vec(&line).unwrap_or_default();
+        bytes.push(b'\n');
+        let _ = self.rec.write_all(&bytes);
         (t, e)
     }
 
