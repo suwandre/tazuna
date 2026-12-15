@@ -1,4 +1,5 @@
-"""The README's charts, as SVG in a light and a dark version (docs/img/). Run: python3 docs/charts.py
+"""Historical charts, as SVG in a light and a dark version (docs/img/). Run: python3 docs/charts.py
+The current README terminal comparison comes from the saved trials via python3 docs/pc_report.py.
 
 Every number comes from a measured round; the source is named next to it (CHANGELOG versions, ROADMAP). A new round
 changes the data here, then the script runs again. tazuna is the one series in color, everything it is compared with
@@ -368,18 +369,20 @@ def charts():
         25, (0, 5, 10, 15, 20, 25), lambda t: f"{t} min", "same-model")
     yield own_effort("own-loop")
     yield bars(
-        "Memory",
-        ["Peak RAM on the bench VM (Linux x86_64), tazuna 0.1.235 (2026-11-28). UI: bench/footprint.py; Claude Code's own UI",
-         "is the 2026-10-08 reading on an M5 Pro, not measured again. A whole agent run on one small fix (bench/agent_footprint.py,",
-         "two runs): DeepSeek V4.1 Flash on Mistral's API, except tazuna on the claude CLI 2.1.332 (Haiku 5.5 low)."],
-        [("tazuna", "hi"), ("others, and tazuna on the claude CLI", "lo")],
-        [("The terminal UI", [("Claude Code (2026-10-08)", 190, "lo", "190 MB"), ("tazuna", 10.6, "hi", "10.6 MB")]),
-         ("A whole agent run", [("OpenCode 2.4.2", 557, "lo", "508-557 MB"),
-                                ("OMP 19.2.1", 329, "lo", "302-329 MB"),
-                                ("tazuna on the claude CLI", 250, "lo", "246-250 MB"),
-                                ("pi 1.7.0", 116, "lo", "115-116 MB"),
-                                ("tazuna's own loop", 17.3, "hi", "17 MB")])],
-        600, (0, 100, 200, 300, 400, 500, 600), lambda t: f"{t} MB", "memory")
+        "Memory on the Mac",
+        ["Apple M5 Pro, median of three runs. Idle: process-tree RSS at 5–10 s, before a message, external connections blocked.",
+         "Active: sampled peak harness RSS on one tiny Python fix. Haiku 5.5 low on the Claude CLI; DeepSeek Flash 1017 high",
+         "on Qwen Cloud for the other active runs. Both workloads measured December 14 after updating the CLIs."],
+        [("tazuna", "hi"), ("others", "lo")],
+        [("Idle terminal · December 14", [(label, v, color, f"{v:g} MiB") for label, v, color in [
+            ("tazuna 0.4.8", 14.4, "hi"), ("Freehand 0.1.5", 55.7, "lo"), ("Codex 0.177.4", 102, "lo"),
+            ("pi 1.10.0", 139.7, "lo"), ("Claude Code 2.1.346", 171.7, "lo"), ("OpenCode 2.5.1", 559.8, "lo"),
+            ("OMP 19.6.1", 732.5, "lo")]]),
+         ("Peak during a fix · December 14", [(label, v, color, f"{v:g} MiB") for label, v, color in [
+            ("tazuna 0.4.8 own loop", 18.9, "hi"), ("Freehand 0.1.5", 56.7, "lo"), ("pi 1.10.0", 148.4, "lo"),
+            ("tazuna 0.4.8 on claude", 195.5, "hi"), ("Claude Code 2.1.346", 200.6, "lo"),
+            ("OpenCode 2.5.1", 464, "lo"), ("OMP 19.6.1", 693.1, "lo")]])],
+        800, (0, 200, 400, 600, 800), lambda t: f"{t} MiB", "memory")
 
 
 def main():

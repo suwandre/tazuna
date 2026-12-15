@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 207" width="760" height="207" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Ten minutes of steady work</title>
+<desc id="desc">Settled memory after 60 turns and CPU time over ten minutes. Three sessions on AC. Lower is better. tazuna own loop: RSS at turn 60 (MiB): 28.7, CPU time (s): 33.10; Claude Code: RSS at turn 60 (MiB): 233.8, CPU time (s): 11.51; tazuna via Claude CLI: RSS at turn 60 (MiB): 241.4, CPU time (s): 38.88</desc>
+<text x="16.0" y="25.0" font-size="17" font-weight="650" text-anchor="start" fill="#0b0b0b">Ten minutes of steady work</text>
+<text x="744.0" y="24.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">M5 Pro  /  v0.4.9</text>
+<text x="16.0" y="47.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">Settled memory after 60 turns and CPU time over ten minutes. Three sessions on AC. Lower is better</text>
+<text x="16.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">Terminal</text>
+<text x="192.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">RSS at turn 60 (MiB)</text>
+<text x="478.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">CPU time (s)</text>
+<rect x="4" y="90" width="752" height="32" rx="5" fill="#2a78d6" opacity="0.1"/>
+<text x="16.0" y="111.0" font-size="13" font-weight="650" text-anchor="start" fill="#0b0b0b">tazuna own loop</text>
+<rect x="192" y="100" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="100" width="22.0129" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="111.0" font-size="13" font-weight="650" text-anchor="end" fill="#0b0b0b">28.7</text>
+<rect x="478" y="100" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="100" width="157.5021" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="111.0" font-size="13" font-weight="650" text-anchor="end" fill="#0b0b0b">33.10</text>
+<text x="16.0" y="145.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Claude Code</text>
+<rect x="192" y="134" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="134" width="179.2275" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">233.8</text>
+<rect x="478" y="134" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="134" width="54.7495" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">11.51</text>
+<rect x="4" y="158" width="752" height="32" rx="5" fill="#2a78d6" opacity="0.1"/>
+<text x="16.0" y="179.0" font-size="13" font-weight="650" text-anchor="start" fill="#0b0b0b">tazuna via Claude CLI</text>
+<rect x="192" y="168" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="168" width="185.0000" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#0b0b0b">241.4</text>
+<rect x="478" y="168" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="168" width="185.0000" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#0b0b0b">38.88</text>
+</svg>

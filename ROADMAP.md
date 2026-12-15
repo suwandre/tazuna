@@ -21,6 +21,23 @@ flags, system prompt, tools, MCP, settings, hooks. Other providers get tazuna's 
 **Limits to keep in mind.** On Claude, the `claude` CLI underneath (~200 MB, ~1 s start) sets the floor for footprint;
 tazuna's own part is small (2.4 MB binary, ~7 MB RAM, ~1% CPU). Real footprint wins come with tazuna's own loop.
 
+## PC benchmark phases (2026-12-14, v0.4.9)
+
+**Resume here: Windows.** Mac edge cases done 2026-12-15. Keep the release binary fixed. [Benchmark notebook and commands](bench/PC.md)
+record the protocols, exclusions and raw data; the [generated report](docs/PC-BENCHMARKS.md) compares qualifying runs.
+A screen is a first comparison, not full validation of every CLI. Do not pool results across machines or power modes.
+
+| Phase | Status | Progress and remaining work |
+|---|---|---|
+| 0. Preparation | Done on Mac | Pinned v0.4.9, inventoried 22 harnesses, isolated profiles and local fixtures. Recheck versions before each round. |
+| 1. Footprint | Screened; partly validated | Install, startup, idle CPU/RAM, wakeups, disk and cleanup. Validated input on six CLIs and idle on nine. Cold starts, composer visibility, network activity, onboarding and detached helpers remain. |
+| 2. Working efficiency | Screened | Local Chat Completions, Responses and Messages simulator; working resources, typing, rendering, 100 turns, storage, resume and concurrency. Expand compatible clients and repetitions where needed. |
+| 3. Advanced tests | Done on Mac | Physical footprint, energy pilot, large workloads, streaming cancellation, a short scripted session, external-command cancellation and ten-minute steady sessions with retention (2026-12-15). Whole-Mac battery effect unresolved. Found: Escape does not stop a running shell command on either tazuna path, and the own loop used 2.9× Claude Code's CPU over ten minutes. See the [notebook](bench/PC.md#remaining). |
+| 4. Other machines | Not started | Windows x86-64 first, then a smaller Linux VM, including constrained-resource tests there. Record hardware, limits and VM contention. Freeze separate baselines for all three before tuning. |
+| 5. Reporting | Mac report built early | Raw-data generator, eight chart pairs, README and CI freshness check. Extend to Windows/Linux, version history and measured regression thresholds. A stale-output check is not a performance regression test. |
+| 6. Optimization | **Started on Mac** | Escape bug fixed in 0.4.10; 0.4.11: the own loop's ten minutes of steady work 32.7 → 11.3 s CPU, level with Claude Code, wakeups at rest 56.4 → 9.8 a second, and in a 100,000-file repo input after 187 → 91 ms and the UI thread's git per turn end 380 → 195 ms (released 2026-12-15; [results](bench/PC.md#ten-minutes-of-steady-work-2026-12-15), [repository](bench/PC.md#repository-size-2026-12-14)). 0.4.12 (released 2026-12-15): a 1 MiB paste's peak in the screen process 126.3 → 39.9 MiB ([paste](bench/PC.md#large-input-and-output-2026-12-14)). Next, A/B one change at a time: the Claude path's share (tonight, idle Mac), the snapshot at send, diff rendering and terminal traffic, recording size and startup. Preserve input latency, replay and correctness. |
+| 7. Model benchmarks | Later | Resume the separate same-model harness comparisons on both paths. The simulated PC workloads say nothing about model quality or token efficiency. |
+
 ## Where we stand (2026-10-12, v0.0.41)
 
 Two paths, chosen by where the code may go (`--data trusted|any`):
@@ -316,6 +333,15 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-15: the live loop waits up to 100 ms for input at rest (0.4.11), after 250 ms everywhere was not kept on 0.4.8.
+  The 250 ms test delayed messages and animations; this one keeps 16 ms whenever anything moves or is owed to the screen,
+  and input wakes it at once. Wakeups at rest 56.4 → 9.8 a second (Claude Code 13.8), CPU 0.120 → 0.086%.
+- 2026-12-15: start Phase 6 on the Mac before the Windows and Linux rounds (the user: only the Mac is at hand for now). The
+  v0.4.9 release binaries stay the reference for those machines, so their baselines can still be measured later and compared
+  with each change. First the Escape bug (a correctness fix, 0.4.10), then one tuning change at a time.
+- 2026-12-14: build the [PC report](docs/PC-BENCHMARKS.md) before porting the benchmarks, so the Mac measurements
+  and exclusions can be checked from raw rows now. Keep v0.4.9 as the reference for the other machines; reserve
+  deliberate memory pressure for a disposable VM rather than risking open work on the Mac.
 - 2026-12-14: the Claude path stops telling claude to run only the tests that cover its change (0.4.7; opt back in with
   TAZUNA_TEST_SCOPE_RULE). The 2026-12-12/13 grid against Claude Code at nine model x effort setups left tazuna level
   on the exercises and behind on the Go PRs (510 against 539 of 648 hidden tests), every loss a partial fix the model

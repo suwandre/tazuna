@@ -72,9 +72,13 @@ finished the Go fixes in half their time.
   <img alt="DeepSeek V4.1 Flash 1017 at high on Qwen Cloud, minutes for the set: six Go PRs, OpenCode 63.8 (56/72 tests), Freehand 61.2 (57/72), pi 53.3 (59/72), OMP 52.5 (58/72), tazuna 27.8 (56/72); eight exercises, Freehand 64.7 (407/408 checks), OMP 54.7 (408/408), OpenCode 53.6 (401/408), tazuna 43.9 (408/408), pi 42.5 (408/408)." src="docs/img/own-loop-qwen-light.svg">
 </picture>
 
+**[Terminal performance report](docs/PC-BENCHMARKS.md)**: memory, CPU, startup, typing, long sessions and energy
+on an M5 Pro Mac. The same local simulator feeds each terminal a scripted session. Tazuna's own loop had the lowest
+peak memory in this test; Claude Code used the least CPU time. The Claude path includes the official CLI.
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.svg">
-  <img alt="Peak memory, tazuna 0.1.235 on the bench VM: tazuna's UI 10.6 MB against Claude Code's own UI 190 MB (2026-10-08, not measured again); a whole agent run 17 MB on tazuna's own loop, 115-116 MB for pi 1.7.0, 246-250 MB for tazuna on the claude CLI 2.1.332, 302-329 MB for OMP 19.2.1, 508-557 MB for OpenCode 2.4.2" src="docs/img/memory-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-session-dark.svg">
+  <img alt="Peak memory and CPU time in the scripted session, comparing both tazuna paths with pi, Claude Code and OpenCode. The report includes the values and raw measurements." src="docs/img/pc-session-light.svg">
 </picture>
 
 ## What it does

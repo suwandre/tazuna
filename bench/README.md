@@ -1,8 +1,34 @@
 # Benchmarks
 
+## Terminal performance
+
+[Comparison and charts](../docs/PC-BENCHMARKS.md). [Methodology and how to repeat the measurements](PC.md).
+
+From the repo root, with Python 3.10+ and no extra packages:
+
+```sh
+python3 docs/pc_report.py          # regenerate the report and both SVG themes
+python3 docs/pc_report.py --check  # read-only; exits nonzero if an output is stale or missing
+python3 -m unittest discover -s docs -p 'test_pc_report.py'
+```
+
+The generator reads the pinned `bench/realwork/pc-*-049-mac.jsonl` data. It does not launch agents or call models.
+Keep different machines and protocols separate. For a new baseline, update the release, data suffix, machine,
+date and protocol/sample expectations in `docs/pc_report.py`, not the generated numbers.
+
+## Running benchmarks
+
 - `tier0.sh`: every change. Binary size, replay render time, tokens per turn, startup, UI CPU and memory.
+- `python3 bench/idle_footprint.py /path/to/tazuna [runs]`: offline macOS terminal comparison. Three launches per installed
+  CLI by default; fake keys, no external IP connections or prompts. The 120×40 PTY records time to first visible text;
+  `ps` samples the CLI and its descendants every 50 ms in the first two seconds, then every 250 ms. Reports sampled
+  peak RSS, and median RSS and CPU over seconds 5–10. Check `complete` and `screen_hint` before comparing: a setup
+  dialog is not the composer. Fresh config each launch, warm executable caches; not a cold boot or a live task.
 - `agent_footprint.py <binary> [flags]`: peak RAM and CPU of a whole headless agent run (tazuna plus the claude CLI or the
-  own loop's engine), on one small fix; compares the claude path with the own loop.
+  own loop's engine), on one small fix; compares the claude path with the own loop. To repeat the Mac comparison with
+  installed versions: `python3 bench/realwork/fp_current.py > fresh-round.jsonl` (15 Qwen-plan tasks, 6 Claude-plan tasks,
+  no judge). Verify the versions on PATH first. Requires the configured bench credentials and a fresh `guard.py` meter
+  event; stops on pause, overage, stale readings, timeouts or a failed fix rather than retrying.
 - `realwork/`: real-work tasks with hidden tests from the merged PR. `tasks/` (6 Go fixes), `tasks-hard/` (4), `tasks-oct/`
   (7 merged 1-10 October 2026, after DeepSeek V4.1's release). Each task: `prompt.txt`, `git.json` (repo and base commit,
   cloned at run time), `hidden/` tests, `solution.patch` (the reference fix).

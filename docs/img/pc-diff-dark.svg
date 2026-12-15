@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 343" width="760" height="343" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Rendering a large diff</title>
+<desc id="desc">CPU during the stream and terminal traffic through settling. Lower is better. Claude Code: Diff CPU (% of one core): 4.83, Diff terminal bytes: 13,641; Codex: Diff CPU (% of one core): 8.39, Diff terminal bytes: 71,790; Freehand: Diff CPU (% of one core): 11.11, Diff terminal bytes: 18,216; OpenCode: Diff CPU (% of one core): 17.69, Diff terminal bytes: 74,225; tazuna own loop: Diff CPU (% of one core): 18.26, Diff terminal bytes: 87,436; tazuna via Claude CLI: Diff CPU (% of one core): 18.93, Diff terminal bytes: 89,764; pi: Diff CPU (% of one core): 26.46, Diff terminal bytes: 524,766</desc>
+<text x="16.0" y="25.0" font-size="17" font-weight="650" text-anchor="start" fill="#f0efec">Rendering a large diff</text>
+<text x="744.0" y="24.0" font-size="12" font-weight="400" text-anchor="end" fill="#c3c2b7">M5 Pro  /  v0.4.9</text>
+<text x="16.0" y="47.0" font-size="12" font-weight="400" text-anchor="start" fill="#c3c2b7">CPU during the stream and terminal traffic through settling. Lower is better</text>
+<text x="16.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Terminal</text>
+<text x="192.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Diff CPU (% of one core)</text>
+<text x="478.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Diff terminal bytes</text>
+<text x="16.0" y="111.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Claude Code</text>
+<rect x="192" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="100" width="33.7753" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">4.83</text>
+<rect x="478" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="100" width="4.8090" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">13,641</text>
+<text x="16.0" y="145.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Codex</text>
+<rect x="192" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="134" width="58.6492" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">8.39</text>
+<rect x="478" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="134" width="25.3087" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">71,790</text>
+<text x="16.0" y="179.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Freehand</text>
+<rect x="192" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="168" width="77.6516" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="179.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">11.11</text>
+<rect x="478" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="168" width="6.4218" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="179.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">18,216</text>
+<text x="16.0" y="213.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">OpenCode</text>
+<rect x="192" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="202" width="123.6859" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">17.69</text>
+<rect x="478" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="202" width="26.1671" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">74,225</text>
+<rect x="4" y="226" width="752" height="32" rx="5" fill="#3987e5" opacity="0.2"/>
+<text x="16.0" y="247.0" font-size="13" font-weight="650" text-anchor="start" fill="#f0efec">tazuna own loop</text>
+<rect x="192" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="236" width="127.6196" height="12" rx="2" fill="#3987e5"/>
+<text x="458.0" y="247.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">18.26</text>
+<rect x="478" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="236" width="30.8245" height="12" rx="2" fill="#3987e5"/>
+<text x="744.0" y="247.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">87,436</text>
+<rect x="4" y="260" width="752" height="32" rx="5" fill="#3987e5" opacity="0.2"/>
+<text x="16.0" y="281.0" font-size="13" font-weight="650" text-anchor="start" fill="#f0efec">tazuna via Claude CLI</text>
+<rect x="192" y="270" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="270" width="132.3538" height="12" rx="2" fill="#3987e5"/>
+<text x="458.0" y="281.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">18.93</text>
+<rect x="478" y="270" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="270" width="31.6452" height="12" rx="2" fill="#3987e5"/>
+<text x="744.0" y="281.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">89,764</text>
+<text x="16.0" y="315.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">pi</text>
+<rect x="192" y="304" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="304" width="185.0000" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">26.46</text>
+<rect x="478" y="304" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="304" width="185.0000" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">524,766</text>
+</svg>

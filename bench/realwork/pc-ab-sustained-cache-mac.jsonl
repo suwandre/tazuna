@@ -1,0 +1,4 @@
+{"label": "A", "setup": "tazuna", "cpu_ms": 30596.16, "wakeups": 35875, "seconds": 599.97, "terminal_bytes": 4137234, "rss": [18.625, 25.438, 26.281, 27.453, 27.906, 28.672], "cleared": 21.938, "remaining": 0, "power": null}
+{"label": "B", "setup": "tazuna", "cpu_ms": 19768.66, "wakeups": 36526, "seconds": 599.99, "terminal_bytes": 4153400, "rss": [18.625, 25.391, 26.391, 27.281, 28.234, 28.984], "cleared": 21.578, "remaining": 0, "power": null}
+{"label": "B", "setup": "tazuna", "cpu_ms": 16183.85, "wakeups": 36716, "seconds": 599.98, "terminal_bytes": 4169585, "rss": [18.625, 25.078, 26.219, 27.047, 23.484, 24.656], "cleared": 18.234, "remaining": 0, "power": null}
+{"label": "A", "setup": "tazuna", "cpu_ms": 28924.41, "wakeups": 35966, "seconds": 599.97, "terminal_bytes": 4141370, "rss": [18.578, 25.281, 26.484, 27.516, 28.0, 28.766], "cleared": 21.141, "remaining": 0, "power": null}

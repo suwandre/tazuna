@@ -1,0 +1,22 @@
+{"setup": "tazuna", "entry_bytes": 7851584, "installed_bytes": 7851584, "external_runtime_bytes": 0, "archive_bytes": null, "version": "tazuna 0.4.9"}
+{"setup": "claude", "entry_bytes": 319535184, "installed_bytes": 319535184, "external_runtime_bytes": 0, "archive_bytes": null, "version": "2.1.346 (Claude Code)"}
+{"setup": "codex", "entry_bytes": 287628112, "installed_bytes": 439992348, "external_runtime_bytes": 0, "archive_bytes": null, "version": "codex-cli 0.177.4"}
+{"setup": "opencode", "entry_bytes": 237783808, "installed_bytes": 237790622, "external_runtime_bytes": 0, "archive_bytes": null, "version": "opencode v2.5.1"}
+{"setup": "pi", "entry_bytes": 160, "installed_bytes": 126278764, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "1.10.0"}
+{"setup": "omp", "entry_bytes": 302610736, "installed_bytes": 302610736, "external_runtime_bytes": 0, "archive_bytes": null, "version": "omp/19.6.1"}
+{"setup": "freehand", "entry_bytes": 338, "installed_bytes": 48195904, "external_runtime_bytes": 71571558, "archive_bytes": null, "version": "freehand 0.1.5"}
+{"setup": "vibe", "entry_bytes": 353, "installed_bytes": 285095584, "external_runtime_bytes": 69006525, "archive_bytes": null, "version": "vibe 3.2.3"}
+{"setup": "hermes", "entry_bytes": 111, "installed_bytes": 1944330882, "external_runtime_bytes": 0, "archive_bytes": null, "version": "Hermes Agent v1.0.3 (2026.9.24) · stable · local 0d1146454c1f"}
+{"setup": "maki", "entry_bytes": 127079104, "installed_bytes": 127079104, "external_runtime_bytes": 0, "archive_bytes": 34073745, "version": "maki 0.7.4"}
+{"setup": "dirge", "entry_bytes": 69139952, "installed_bytes": 69139952, "external_runtime_bytes": 0, "archive_bytes": 17540783, "version": "dirge 0.27.1"}
+{"setup": "kilo", "entry_bytes": 6307, "installed_bytes": 378019403, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "7.8.40"}
+{"setup": "cline", "entry_bytes": 5439, "installed_bytes": 302322277, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "3.0.76"}
+{"setup": "aider", "entry_bytes": 344, "installed_bytes": 646242581, "external_runtime_bytes": 69006525, "archive_bytes": null, "version": "aider 0.86.2"}
+{"setup": "crush", "entry_bytes": 108599300, "installed_bytes": 108599300, "external_runtime_bytes": 0, "archive_bytes": 31160512, "version": "crush version v1.0.0"}
+{"setup": "goose", "entry_bytes": 182795584, "installed_bytes": 182795584, "external_runtime_bytes": 0, "archive_bytes": 58084443, "version": "1.63.0"}
+{"setup": "gemini", "entry_bytes": 6068, "installed_bytes": 102611148, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "0.73.0"}
+{"setup": "copilot", "entry_bytes": 2354, "installed_bytes": 227928118, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "GitHub Copilot CLI 1.0.125."}
+{"setup": "cursor-agent", "entry_bytes": 1837, "installed_bytes": 574303702, "external_runtime_bytes": 0, "archive_bytes": 168854928, "version": "2026.12.10-bbb5732"}
+{"setup": "kimi", "entry_bytes": 26224819, "installed_bytes": 62274765, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "2.10.0"}
+{"setup": "dsh", "entry_bytes": 699, "installed_bytes": 1105188993, "external_runtime_bytes": 0, "archive_bytes": null, "version": "0.3.0-rc.2"}
+{"setup": "qwen", "entry_bytes": 18590, "installed_bytes": 263856914, "external_runtime_bytes": 146637120, "archive_bytes": null, "version": "0.30.0"}

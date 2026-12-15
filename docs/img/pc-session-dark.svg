@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 275" width="760" height="275" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">A scripted coding session</title>
+<desc id="desc">Three prompts, a file read and a diff. Median of three offline sessions on AC. Lower is better. tazuna own loop: Peak RSS (MiB): 33.08, CPU time (s): 1.130; pi: Peak RSS (MiB): 173.67, CPU time (s): 1.134; tazuna via Claude CLI: Peak RSS (MiB): 200.14, CPU time (s): 1.509; Claude Code: Peak RSS (MiB): 204.95, CPU time (s): 0.907; OpenCode: Peak RSS (MiB): 656.45, CPU time (s): 3.246</desc>
+<text x="16.0" y="25.0" font-size="17" font-weight="650" text-anchor="start" fill="#f0efec">A scripted coding session</text>
+<text x="744.0" y="24.0" font-size="12" font-weight="400" text-anchor="end" fill="#c3c2b7">M5 Pro  /  v0.4.9</text>
+<text x="16.0" y="47.0" font-size="12" font-weight="400" text-anchor="start" fill="#c3c2b7">Three prompts, a file read and a diff. Median of three offline sessions on AC. Lower is better</text>
+<text x="16.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Terminal</text>
+<text x="192.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Peak RSS (MiB)</text>
+<text x="478.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">CPU time (s)</text>
+<rect x="4" y="90" width="752" height="32" rx="5" fill="#3987e5" opacity="0.2"/>
+<text x="16.0" y="111.0" font-size="13" font-weight="650" text-anchor="start" fill="#f0efec">tazuna own loop</text>
+<rect x="192" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="100" width="9.3226" height="12" rx="2" fill="#3987e5"/>
+<text x="458.0" y="111.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">33.08</text>
+<rect x="478" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="100" width="64.3707" height="12" rx="2" fill="#3987e5"/>
+<text x="744.0" y="111.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">1.130</text>
+<text x="16.0" y="145.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">pi</text>
+<rect x="192" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="134" width="48.9435" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">173.67</text>
+<rect x="478" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="134" width="64.6499" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">1.134</text>
+<rect x="4" y="158" width="752" height="32" rx="5" fill="#3987e5" opacity="0.2"/>
+<text x="16.0" y="179.0" font-size="13" font-weight="650" text-anchor="start" fill="#f0efec">tazuna via Claude CLI</text>
+<rect x="192" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="168" width="56.4032" height="12" rx="2" fill="#3987e5"/>
+<text x="458.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">200.14</text>
+<rect x="478" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="168" width="86.0130" height="12" rx="2" fill="#3987e5"/>
+<text x="744.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">1.509</text>
+<text x="16.0" y="213.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Claude Code</text>
+<rect x="192" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="202" width="57.7588" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">204.95</text>
+<rect x="478" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="202" width="51.6701" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">0.907</text>
+<text x="16.0" y="247.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">OpenCode</text>
+<rect x="192" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="236" width="185.0000" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">656.45</text>
+<rect x="478" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="236" width="185.0000" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">3.246</text>
+</svg>

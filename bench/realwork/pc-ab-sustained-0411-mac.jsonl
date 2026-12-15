@@ -1,0 +1,5 @@
+{"label": "A", "setup": "tazuna", "error": "RuntimeError: stopping: host CPU busy", "attempt": 0, "waited_s": 35}
+{"label": "A", "setup": "tazuna", "cpu_ms": 31859.45, "wakeups": 34275, "seconds": 600.0, "terminal_bytes": 4110348, "rss": [18.625, 25.344, 26.234, 27.438, 28.062, 28.875], "cleared": 21.328, "remaining": 0, "load": [7.83, 1.27], "attempt": 1, "waited_s": 45}
+{"label": "C", "setup": "tazuna", "cpu_ms": 11401.6, "wakeups": 35443, "seconds": 599.99, "terminal_bytes": 3840113, "rss": [18.578, 25.328, 26.359, 27.188, 27.984, 28.812], "cleared": 21.609, "remaining": 0, "load": [1.4, 1.72], "attempt": 0, "waited_s": 20}
+{"label": "C", "setup": "tazuna", "cpu_ms": 11203.37, "wakeups": 35438, "seconds": 600.0, "terminal_bytes": 3847099, "rss": [18.656, 25.375, 26.344, 27.234, 27.984, 28.797], "cleared": 21.703, "remaining": 0, "load": [1.82, 1.69], "attempt": 0, "waited_s": 20}
+{"label": "A", "setup": "tazuna", "cpu_ms": 33566.79, "wakeups": 34171, "seconds": 600.0, "terminal_bytes": 4104670, "rss": [18.578, 24.984, 26.188, 27.094, 27.75, 28.859], "cleared": 21.203, "remaining": 0, "load": [1.57, 1.25], "attempt": 0, "waited_s": 20}

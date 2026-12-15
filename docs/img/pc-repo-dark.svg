@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 411" width="760" height="411" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Repository size and startup</title>
+<desc id="desc">Time to display typed input. One tracked file vs 100,000. Three launches on battery. Maki: Small repo (ms): 53.5, 100k files (ms): 53.0; Dirge: Small repo (ms): 67.0, 100k files (ms): 84.2; tazuna: Small repo (ms): 96.0, 100k files (ms): 223.9; Claude Code: Small repo (ms): 104.1, 100k files (ms): 106.7; Freehand: Small repo (ms): 144.9, 100k files (ms): 147.5; pi: Small repo (ms): 201.9, 100k files (ms): 199.3; Codex: Small repo (ms): 292.3, 100k files (ms): 291.4; OpenCode: Small repo (ms): 809.7, 100k files (ms): 846.7; OMP: Small repo (ms): 1,086.1, 100k files (ms): 1,108.2</desc>
+<text x="16.0" y="25.0" font-size="17" font-weight="650" text-anchor="start" fill="#f0efec">Repository size and startup</text>
+<text x="744.0" y="24.0" font-size="12" font-weight="400" text-anchor="end" fill="#c3c2b7">M5 Pro  /  v0.4.9</text>
+<text x="16.0" y="47.0" font-size="12" font-weight="400" text-anchor="start" fill="#c3c2b7">Time to display typed input. One tracked file vs 100,000. Three launches on battery</text>
+<text x="16.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Terminal</text>
+<text x="192.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">Small repo (ms)</text>
+<text x="478.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#c3c2b7">100k files (ms)</text>
+<text x="16.0" y="111.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Maki</text>
+<rect x="192" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="100" width="8.9311" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">53.5</text>
+<rect x="478" y="100" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="100" width="8.8477" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">53.0</text>
+<text x="16.0" y="145.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Dirge</text>
+<rect x="192" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="134" width="11.1848" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">67.0</text>
+<rect x="478" y="134" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="134" width="14.0561" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">84.2</text>
+<rect x="4" y="158" width="752" height="32" rx="5" fill="#3987e5" opacity="0.2"/>
+<text x="16.0" y="179.0" font-size="13" font-weight="650" text-anchor="start" fill="#f0efec">tazuna</text>
+<rect x="192" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="168" width="16.0260" height="12" rx="2" fill="#3987e5"/>
+<text x="458.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">96.0</text>
+<rect x="478" y="168" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="168" width="37.3773" height="12" rx="2" fill="#3987e5"/>
+<text x="744.0" y="179.0" font-size="13" font-weight="650" text-anchor="end" fill="#f0efec">223.9</text>
+<text x="16.0" y="213.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Claude Code</text>
+<rect x="192" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="202" width="17.3782" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">104.1</text>
+<rect x="478" y="202" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="202" width="17.8122" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">106.7</text>
+<text x="16.0" y="247.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Freehand</text>
+<rect x="192" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="236" width="24.1892" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">144.9</text>
+<rect x="478" y="236" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="236" width="24.6233" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">147.5</text>
+<text x="16.0" y="281.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">pi</text>
+<rect x="192" y="270" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="270" width="33.7047" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="281.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">201.9</text>
+<rect x="478" y="270" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="270" width="33.2706" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="281.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">199.3</text>
+<text x="16.0" y="315.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">Codex</text>
+<rect x="192" y="304" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="304" width="48.7958" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">292.3</text>
+<rect x="478" y="304" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="304" width="48.6456" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">291.4</text>
+<text x="16.0" y="349.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">OpenCode</text>
+<rect x="192" y="338" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="338" width="135.1692" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="349.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">809.7</text>
+<rect x="478" y="338" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="338" width="141.3459" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="349.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">846.7</text>
+<text x="16.0" y="383.0" font-size="13" font-weight="400" text-anchor="start" fill="#f0efec">OMP</text>
+<rect x="192" y="372" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="192" y="372" width="181.3107" height="12" rx="2" fill="#898781"/>
+<text x="458.0" y="383.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">1,086.1</text>
+<rect x="478" y="372" width="185" height="12" rx="2" fill="#2a2e35"/>
+<rect x="478" y="372" width="185.0000" height="12" rx="2" fill="#898781"/>
+<text x="744.0" y="383.0" font-size="13" font-weight="400" text-anchor="end" fill="#f0efec">1,108.2</text>
+</svg>

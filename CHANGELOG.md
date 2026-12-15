@@ -178,6 +178,67 @@ same way, four alternating rounds: binary 7,851,600 to 7,868,176 bytes (+16.6 KB
 handshake 2.3 to 2.5 MB (the reader thread); render 6 ms both; startup 6.4-7.1 against 5.0-6.8 ms and UI CPU while
 animating within noise (both drifted from about 1.8% to 3.6% over the rounds, and matched once the order was reversed).
 
+## Mac AC validation on 0.4.9, 2026-12-14 (bench only)
+
+[Methods and 129 rows](bench/PC.md#ac-validation-2026-12-14). M5 Pro, 10 idle windows of 30 seconds per CLI:
+tazuna 14.43 MiB RSS, 0.171% of a core and 57.12 interrupt wakeups/s; Claude Code 2.1.346 172.95 MiB, 0.324%,
+13.83/s. Both tazuna paths stopped a local stream and recovered before the original deadline in 3/3 trials each.
+Three scripted sessions per setup, about 41 seconds each: median working peak RSS 33.08 MiB own loop, 200.14 MiB
+via Claude, 204.95 MiB stock Claude Code; CPU time 1.130, 1.509 and 0.907 s respectively. No paid calls.
+
+## Mac quiet-window energy pilot on 0.4.9, 2026-12-14 (bench only)
+
+[Method and 51 rows](bench/PC.md#quiet-window-energy-pilot-2026-12-14), M5 Pro on battery. Three accepted windows per
+cell. macOS process-tree estimates: default tazuna idle 0.479 mW, Claude Code 2.1.346 0.825 mW, pi 0.015 mW. Median
+energy over a local five-second wait and five-second stream: own loop 163.94 mJ, tazuna via Claude 200.97 mJ, stock
+Claude Code 162.41 mJ. The own loop and stock were too close to call. A separate whole-Mac control vs tazuna idle
+comparison changed sign (−234, +77, +92 mW); no battery-life conclusion. No paid calls.
+
+## Mac large workloads, input and resume on 0.4.9, 2026-12-14 (bench only)
+
+[Screen and raw data](bench/PC.md#large-input-and-output-2026-12-14), M5 Pro on battery. The own loop used 11.47%
+of a core for a 1,000-line stream and 18.26% for a fenced 1,000-change diff (Claude Code 4.32% and 4.83%).
+A verified 1 MiB paste took 117 ms to echo the following marker, vs 82 ms on Claude Code. Both tazuna paths
+returned 2,491 of 10,000 records in one file read, all 10,000 in ten pages. Streaming key echo P95 over 300 keys
+per setup: 1.18 ms own loop, 1.36 via Claude, 3.24 stock. Median input after a fresh-process 100-turn resume:
+148/154/112 ms. Tazuna startup to displayed input: 96 ms on one file, 224 ms on 100,000, 98 ms on 10,000 commits.
+Only offline synthetic workloads; no paid calls.
+
+## Mac concurrency screening on 0.4.9, 2026-12-14 (bench only)
+
+[Simultaneous local streams](bench/PC.md#concurrent-interactive-sessions-2026-12-14), M5 Pro on battery, 84 groups,
+366 verified sessions. Median aggregate streaming RSS for 1/3/5/10 sessions: own loop 23.8/71.2/118.6/238.5 MiB,
+tazuna via Claude 185.7/558.9/932.8/1862.9, Claude Code 2.1.346 195.4/587.1/977.3/1958.8. At ten sessions,
+streaming CPU was 33.8/47.2/31.5% of one core respectively. Idle interrupt wakeups/s: 593/593/164, versus pi's 3.
+OMP and OpenCode stopped at three sessions under the memory budget. No paid calls.
+
+## Mac conversation growth on 0.4.9, 2026-12-14 (bench only)
+
+[100 turns in one live terminal](bench/PC.md#100-turn-interactive-sessions-2026-12-14), M5 Pro on battery, 3 sessions
+each, 1,800 verified synthetic turns in total. Median RSS after turn 1 → 100: tazuna own loop 24.1 → 29.5 MiB,
+tazuna via Claude CLI 187.8 → 200.7 MiB (one run ended at 237.1), Claude Code 2.1.346 198.4 → 224.3 MiB.
+Median home growth after exit: 1.73, 4.45 and 0.84 MiB respectively, vs pi 0.16 MiB. No paid calls.
+
+## Mac startup validation and simulated work on 0.4.9, 2026-12-14 (bench only)
+
+[Protocol and raw rows](bench/PC.md#single-input-validation-and-local-workloads-2026-12-14). M5 Pro, AC power.
+Single input probe, 20 launches each: tazuna median 106.8 ms to show input (p95 117.9), Claude Code 109.7 (116.4).
+48 headless trials, 3 per cell, local server only. Median peak RSS on the same streamed reply: own loop 20.3–21.4 MiB
+across three API formats, tazuna on the official Claude CLI 184.7, stock Claude Code 168.4. With a verified file read
+first: 21.3–21.5, 189.3 and 176.7 MiB. Live terminal pilot (18 complete, OMP's 3 extra-call runs excluded): own loop
+23.7 MiB median RSS while streaming, 5.06% of one core and 17,039 terminal bytes over two seconds; Claude path
+185.4 MiB, 7.09%, 17,035 bytes; stock Claude Code 195.8 MiB, 4.23%, 2,387 bytes. No paid model calls.
+
+## Mac footprint screening on 0.4.9, 2026-12-14 (bench only)
+
+[Methods, comparison and raw rows](bench/PC.md): M5 Pro, 48 GiB, macOS 26.6, normal use, 22 installations,
+19 interactive CLIs, five launches each and three 15-second idle windows. Tazuna: 7.49 MiB installed (312.22 MiB
+with Claude Code 2.1.346), median 77.6 ms to first text, 97.3 ms to display typed input, 137.3 MiB sampled peak
+through input, 14.4 MiB idle RSS, 0.176% of one core idle, 56.8 interrupt wakeups/s and 21.6 ms to exit. Lowest
+idle RSS in this screen (next: Dirge 33.5 MiB); not the lowest CPU or wakeups. No model requests. Preliminary:
+the Mac switched to battery during the round, and a shorter input retry changed four other CLIs' timings.
+A detached Hermes gateway from the pilot was not in its measured tree; exclude Hermes resource totals.
+
 ## 0.4.9 (2026-12-14): lower idle CPU in the terminal
 
 The live terminal skips unchanged frames instead of redrawing about 60 times a second while idle. It still checks
@@ -187,6 +248,87 @@ for input and model updates every 16 ms, animates during work, and refreshes the
 and first visible text took 102 vs 105 ms. Three launches each of 0.4.8 and the same build with this patch, alternating
 order, in an answering 120×40 terminal (seconds 5–10, no model calls, Claude CLI 2.1.346). Individual CPU readings:
 1.79/1.79/1.79% vs 0.00/0.20/0.20%; the sampler resolves about 0.20 percentage points in that window.
+
+## Footprint after updating the installed CLIs, 2026-12-14 (bench only)
+
+Rechecked the Mac's install channels: tazuna's release updater (the command on PATH was 0.1.267, earlier UI tests already
+used the tagged 0.4.8), the Claude, Codex and OMP updaters, pi's npm `latest`, Freehand's uv install, and the refreshed
+`anomalyco/tap/opencode-v2` formula. Reran both panels with the versions below. Same M5 Pro, 48 GiB, macOS 26.6; medians
+of three fresh launches or tasks per setup. No Windows or Linux measurements in this round.
+
+| Terminal | First text, ms | Launch peak RSS, MiB | Idle RSS, MiB | Idle CPU | Tiny-fix peak RSS, MiB | Tiny-fix CPU, s |
+|---|---:|---:|---:|---:|---:|---:|
+| tazuna 0.4.8 | 233 | 139.4 | 14.4 | 1.39% | 18.9 own loop / 195.5 Claude CLI | 0.1 / 0.2 |
+| Freehand 0.1.5 | 360 | 55.7 | 55.7 | 1.19% | 56.7 | 0.1 |
+| Codex 0.177.4 | 273 | 136.7 | 102.0 | 1.77% | — | — |
+| pi 1.10.0 | 149 | 139.7 | 139.7 | 0.00% | 148.4 | 0.3 |
+| Claude Code 2.1.346 | 90 | 176.8 | 171.7 | 0.39% | 200.6 | 0.3 |
+| OpenCode 2.5.1 | 1,254 | 559.8 | 559.8 | 0.99% | 464.0 | 1.2 |
+| OMP 19.6.1 | 1,357 | 732.5 | 732.5 | 0.99% | 693.1 | 1.0 |
+
+[Idle measurements](bench/realwork/idle-048-updated-mac.jsonl): same offline 120×40 PTY and seconds 5–10 as below.
+Claude Code went from 230.0 to 171.7 MiB idle and painted first; tazuna still settled at 14.4 MiB. First visible text
+is not time to a usable composer. Peaks are sampled and can miss short-lived helpers.
+
+[Active measurements](bench/realwork/fp-048-updated-mac.jsonl): same headless Python fix and model routes as December 11.
+All 21 runs made the fix: 6 Claude-plan runs (Haiku 5.5 low; guard reported no overage), 15 Qwen-plan runs (DeepSeek V4.1
+Flash 1017 high); no retries or judge. Codex was not in the active comparison. OpenCode's active peaks varied from 459.3
+to 652.0 MiB, so its median is not an upper bound. This measures harness memory, not memory for local model inference.
+
+### Why first visible text and idle CPU differ
+
+**First visible text (FVT): the original numbers are accurate for a terminal that doesn't answer capability queries.**
+Before its first draw, tazuna's default theme asks the terminal for its background and device attributes (OSC 11 and DA1;
+`ui::terminal_background`). On a local terminal it waits up to 150 ms. The original PTY only answered cursor-position
+requests. Thus the timeout counted as startup, even though tazuna was waiting rather than drawing. `claude auth status`
+can add to the launch memory peak, but the live UI refreshes login status on a background thread; the timing difference
+below does not require blaming that subprocess.
+
+Same installed releases and empty repo on the M5 Pro, three launches each. The [second PTY](bench/realwork/idle-048-updated-responsive-mac.jsonl)
+also answered the background, device-attribute and keyboard queries. Idle CPU is percent of **one core**, sampled over
+seconds 5–10 originally and 5–25 in the follow-up (longer to reduce rounding). Medians:
+
+| Terminal | First text: original → answering PTY | Idle CPU: original → answering PTY |
+|---|---:|---:|
+| tazuna 0.4.8 | 233 → 94 ms | 1.39 → 1.84% |
+| pi 1.10.0 | 149 → 148 ms | 0.00 → 0.00% |
+| Claude Code 2.1.346 | 90 → 91 ms | 0.39 → 0.30% |
+
+Answering the queries removed 139 ms from tazuna's median: it painted before pi and within 3 ms of Claude Code, not a
+meaningful lead for either on three launches. Neither scenario measures time to accept input or time to a model reply.
+
+**Idle CPU: yes, it was higher than five of the six peers in both rounds.** In `run_live` the screen is drawn, input is
+polled for 16 ms, and a timeout starts the loop again, *including the draw*, even with no input or model events. That's
+roughly 60 opportunities a second to rebuild and diff an unchanged frame. In a [one-line diagnostic A/B](bench/realwork/idle-048-poll-ab-mac.jsonl)
+on tag `v0.4.8`, changing only that poll timeout from 16 to 250 ms cut median idle CPU from **1.54% to 0.15%** (three
+launches per arm, alternating order, answering PTY, seconds 5–25). That identifies idle loop frequency as the main cost
+here, not model inference. pi's 0.00% means below sampling resolution, not literally zero. The slower poll was not
+shipped: it could delay model/status events and animations. Skipping unnecessary idle draws while waking promptly for
+work is the optimization worth testing.
+
+## Interactive terminal footprint, 2026-12-14 (bench only)
+
+Apple M5 Pro, 48 GiB, macOS 26.6. Three launches per installed CLI in rotating order, one at a time; tazuna from the
+0.4.8 release worktree. Same 120×40 terminal, empty repo, fresh config, no prompt, external connections blocked, no model
+spend. Trust/onboarding preconfigured; Codex `--no-daemon` and OpenCode `--standalone` keep their servers in the measured
+process tree. These are medians of three runs ([raw rows](bench/realwork/idle-048-mac.jsonl)). First text can be a splash,
+not necessarily a ready prompt. Peak is **sampled** tree RSS, not unique physical RAM; short-lived helpers can be missed.
+Idle is seconds 5–10 at the opening screen. CPU is percent of one core; 0 means below sampling resolution.
+
+| Terminal | First text, ms | Peak RSS, MiB | Idle RSS, MiB | Idle CPU |
+|---|---:|---:|---:|---:|
+| tazuna 0.4.8 | 235 | 98.3 | 14.4 | 1.98% |
+| Freehand 0.1.3 | 355 | 55.6 | 55.6 | 1.98% |
+| Codex 0.167.0 | 270 | 128.8 | 95.8 | 2.16% |
+| pi 1.7.0 | 149 | 140.7 | 140.7 | 0.00% |
+| Claude Code 2.1.332 | 162 | 230.0 | 230.0 | 0.98% |
+| OpenCode 2.4.3 | 1,350 | 652.6 | 652.6 | 1.96% |
+| OMP 19.4.0 | 1,415 | 759.8 | 759.8 | 0.98% |
+
+Tazuna settled at 14.3–14.4 MiB, about 1/16 of Claude Code, but was neither the fastest to paint nor the lightest at
+startup: its sampled peaks ranged from 90.6 to 127.4 MiB. A separate unscored trace saw `claude auth status` at launch.
+These are live terminal UIs before sending a message, not the headless replay first frame or the peak while **doing work**.
+This first round used the December 11 Mac measurements for the active comparison; the updated-CLI round above supersedes it.
 
 ## 0.4.8 (2026-12-14): the 0.4.7 release again (Windows test fix)
 
