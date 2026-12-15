@@ -3704,6 +3704,37 @@ fn apply_mode(live: &mut live::Live, s: &mut Session, mode: &str) {
     }
 }
 
+/// A value read on a thread: the first frame does not wait for it, and whoever needs it first waits for the rest.
+struct Later<T> {
+    handle: Option<std::thread::JoinHandle<T>>,
+    value: Option<T>,
+}
+
+impl<T: Default + Send + 'static> Later<T> {
+    fn spawn(f: impl FnOnce() -> T + Send + 'static) -> Self {
+        Later { handle: Some(std::thread::spawn(f)), value: None }
+    }
+
+    fn get(&mut self) -> &T {
+        if let Some(h) = self.handle.take() {
+            self.value = Some(h.join().unwrap_or_default());
+        }
+        self.value.get_or_insert_with(T::default)
+    }
+
+    /// The value if its thread is done, without waiting.
+    fn ready(&mut self) -> Option<&T> {
+        self.handle.as_ref().is_none_or(|h| h.is_finished()).then(|| self.get())
+    }
+}
+
+/// The work tree now (runlog::git_snapshot), read on a thread: `git status` of the whole repository took 105 ms at 100,000
+/// files and held the first frame (input at 224 ms there, 96 ms in a small repo; Claude Code 107, PC benchmark 0.4.9).
+fn snapshot_later() -> Later<Option<std::collections::BTreeMap<String, String>>> {
+    let dir = std::env::current_dir().unwrap_or_default();
+    Later::spawn(move || runlog::git_snapshot(&dir))
+}
+
 /// The latest session this repo ran (or the one whose id starts with `id`): claude's session id and tazuna's recording.
 /// The files changed since `start` (the work tree when the conversation began), with git's line counts against HEAD;
 /// a new, untracked file counts its lines as added.
@@ -4701,9 +4732,11 @@ fn run_live(
     let (mut top_line, mut edge_scrolled) = (0usize, Instant::now());
     let mut over_link = false;
     // the work tree when this conversation began: what it changed since is the files panel and /diff
-    let mut git_start = runlog::git_snapshot(&std::env::current_dir()?);
-    // the work tree when the project's hook last ran (hooks.rs): it runs again only after a turn changed something
-    let mut hook_mark = git_start.clone();
+    // (read on a thread: snapshot_later; a run waits for it before it starts)
+    let mut git_start = snapshot_later();
+    // the work tree when the project's hook last ran (hooks.rs): it runs again only after a turn changed something (None:
+    // not since the conversation began, so git_start)
+    let mut hook_mark: Option<Option<std::collections::BTreeMap<String, String>>> = None;
     // review mode: the question the reviewer has (its request id)
     let mut reviewing: Option<String> = None;
     let mut changed_at = Instant::now();
@@ -4756,13 +4789,21 @@ fn run_live(
     let vim_flag = labels::dir().map(|d| d.join("vim")).ok();
     let mut vim = vim_flag.as_ref().is_some_and(|f| f.exists());
     let (mut normal, mut vim_op) = (false, None::<char>);
-    // `@` completion: the repo's tracked files (ponytail: read once per session; new files show up next session)
-    let files: Vec<String> = std::process::Command::new("git")
-        .args(["ls-files"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().take(50_000).map(String::from).collect())
-        .unwrap_or_default();
+    // `@` completion: the repo's tracked files (ponytail: read once per session; new files show up next session), on a thread
+    let mut files: Later<Vec<String>> = {
+        let dir = std::env::current_dir().unwrap_or_default();
+        Later::spawn(move || {
+            std::process::Command::new("git").args(["ls-files"]).current_dir(dir).output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).lines().take(50_000).map(String::from).collect())
+                .unwrap_or_default()
+        })
+    };
     loop {
+        // a run may change the work tree: what it began from is read before it starts (not while the session only starts up:
+        // the first key waited for git status)
+        if !live.idle() {
+            git_start.get();
+        }
         // the question in front, by its id: another one (answered, cleared, the next behind it) starts its own clock
         let front_id = live.pending.front().map(|r| r["request_id"].clone());
         if front_id != asked_id {
@@ -4795,7 +4836,7 @@ fn run_live(
                 v.menu_sel = 0;
             }
             v.menu = menu;
-            v.hints = if v.menu.is_empty() { editor::suggest(token, start == 0, &s.commands, &files) } else { vec![] };
+            v.hints = if v.menu.is_empty() { editor::suggest(token, start == 0, &s.commands, files.ready().map_or(&[][..], |f| &f[..])) } else { vec![] };
         }
         // from the press on (an empty range until the drag moves): the cursor cell is not drawn, so nothing shifts
         (v.input, v.cursor, v.select) = (ed.text.clone(), ed.cursor, ed.anchor.map(|a| (a.min(ed.cursor), a.max(ed.cursor))));
@@ -4898,9 +4939,9 @@ fn run_live(
             }
             // the project's hook after a turn that changed files (hooks.rs): on a thread, at no token cost
             if e["type"] == "result" && let Ok(dir) = std::env::current_dir() && let Some(cmd) = hooks::after_turn(&dir)
-                && let Some(now) = runlog::git_snapshot(&dir) && hook_mark.as_ref().is_none_or(|m| !runlog::changed(m, &now).is_empty())
+                && let Some(now) = runlog::git_snapshot(&dir) && hook_mark.as_ref().unwrap_or_else(|| git_start.get()).as_ref().is_none_or(|m| !runlog::changed(m, &now).is_empty())
             {
-                hook_mark = Some(now);
+                hook_mark = Some(Some(now));
                 hooks::spawn(dir, cmd, status_tx.clone());
             }
             // what the conversation changed: after each run, after each edit's result (cockpit's files panel said "no file
@@ -4909,7 +4950,7 @@ fn run_live(
             let wrote = e["type"] == "user" && s.blocks.iter().rev().find_map(|b| match b { session::Block::Tool(t) if t.result.is_some() => Some(t), _ => None })
                 .is_some_and(|t| matches!(t.name.as_str(), "Edit" | "edit" | "MultiEdit" | "Write" | "write" | "NotebookEdit"));
             if e["type"] == "result" || (e["type"] == "user" && (wrote || changed_at.elapsed() > Duration::from_secs(5))) {
-                v.changed = conversation_changes(git_start.as_ref(), &s);
+                v.changed = conversation_changes(git_start.get().as_ref(), &s);
                 changed_at = Instant::now();
             }
             // a plan in TODO.md: say once that /loop can build it
@@ -4945,7 +4986,7 @@ fn run_live(
                 Some("tazuna_review") => review_done(live, &mut s, &e),
                 Some("tazuna_hook") => {
                     // what the hook changed (a formatter's work) does not count as a turn's change next time
-                    hook_mark = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                    hook_mark = Some(runlog::git_snapshot(&std::env::current_dir().unwrap_or_default()));
                     if e["ok"] != true {
                         s.apply(&note(e["text"].clone(), true), live.elapsed_ms());
                     }
@@ -5096,7 +5137,7 @@ fn run_live(
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
                 // git's files since the conversation began; the recap adds what its runs' tools wrote outside git
-                return Ok(ui::recap(&s, &changed_since(git_start.as_ref(), &std::env::current_dir().unwrap_or_default())));
+                return Ok(ui::recap(&s, &changed_since(git_start.get().as_ref(), &std::env::current_dir().unwrap_or_default())));
             }
             continue;
         }
@@ -5707,7 +5748,7 @@ fn run_live(
                         resume_gone.clear();
                         if let Some(e) = real_at.and_then(|k| list.get(k)) {
                             new_conversation(live, &mut s, &mut v, Some(e));
-                            git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                            git_start = snapshot_later();
                             v.changed.clear();
                             ctx_hint = 0;
                         }
@@ -5732,7 +5773,7 @@ fn run_live(
                     resume_gone.clear();
                     if let Some(e) = list.get(i) {
                         new_conversation(live, &mut s, &mut v, Some(e));
-                        git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                        git_start = snapshot_later();
                         v.changed.clear();
                         ctx_hint = 0;
                     }
@@ -5745,7 +5786,7 @@ fn run_live(
                     match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id)) {
                         Ok(r) => {
                             new_conversation(live, &mut s, &mut v, None);
-                            git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                            git_start = snapshot_later();
                             v.changed.clear();
                             ctx_hint = 0;
                             let n = r.text.chars().count().div_ceil(4) as u64;
@@ -6341,7 +6382,7 @@ fn run_live(
                         Ok((t, e)) => {
                             if fresh {
                                 new_conversation(live, &mut s, &mut v, None);
-                                git_start = runlog::git_snapshot(&std::env::current_dir()?);
+                                git_start = snapshot_later();
                                 v.changed.clear();
                                 ctx_hint = 0;
                             }
@@ -6487,7 +6528,7 @@ fn run_live(
                     continue;
                 }
                 if text == "/diff" {
-                    v.changed = conversation_changes(git_start.as_ref(), &s);
+                    v.changed = conversation_changes(git_start.get().as_ref(), &s);
                     let i0 = v.changed.iter().position(|c| !ui::is_generated(&c.path)).unwrap_or(0);
                     match v.changed.get(i0) {
                         Some(c) => v.diff = Some(ui::DiffPanel { selected: i0, diff: diff_of(c), scroll: 0, show_gen: false, wrap: true }),
@@ -6532,7 +6573,7 @@ fn run_live(
                         _ if let Some(why) = untrusted_in_use(live) => say(&mut s, why, live.elapsed_ms()),
                         ask => {
                             new_conversation(live, &mut s, &mut v, None);
-                            git_start = runlog::git_snapshot(&std::env::current_dir()?);
+                            git_start = snapshot_later();
                             v.changed.clear();
                             ctx_hint = 0;
                             creating = creation_start(live, &mut s, ask);
@@ -6542,7 +6583,7 @@ fn run_live(
                 }
                 if text == "/new" {
                     new_conversation(live, &mut s, &mut v, None);
-                    git_start = runlog::git_snapshot(&std::env::current_dir()?);
+                    git_start = snapshot_later();
                     v.changed.clear();
                     ctx_hint = 0;
                     continue;
@@ -6554,7 +6595,7 @@ fn run_live(
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
-                                git_start = runlog::git_snapshot(&std::env::current_dir().unwrap_or_default());
+                                git_start = snapshot_later();
                                 v.changed.clear();
                                 ctx_hint = 0;
                             }
@@ -7806,6 +7847,20 @@ mod tests {
         assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
         s.apply(&serde_json::json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 30s"}), 0.0);
         assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
+    }
+
+    /// A value read on a thread is there when asked for, however long the thread takes; a thread that failed gives the
+    /// default (no snapshot: the files panel stays empty, as outside git).
+    #[test]
+    fn a_later_value_waits_for_its_thread() {
+        use super::Later;
+        let mut slow = Later::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(50)); 7 });
+        assert_eq!(slow.ready(), None, "not done yet: no wait");
+        assert_eq!(*slow.get(), 7);
+        assert_eq!(slow.ready(), Some(&7));
+        assert_eq!(*slow.get(), 7);
+        let mut failed: Later<Option<u8>> = Later::spawn(|| panic!("git went away"));
+        assert_eq!(*failed.get(), None);
     }
 
     /// Input paints at once; streamed text and clocks wait for PACE_MS since the last paint, and are not dropped.
