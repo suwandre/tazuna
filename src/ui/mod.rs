@@ -2732,6 +2732,9 @@ type Prefixed = (Line<'static>, Vec<Span<'static>>);
 const BAR: &str = "▎ ";
 
 const PROMPT_LINES: usize = 8;
+/// A folded message's rows at most: a longer line is cut at a row's end. A paste of one 1 MiB line was kept whole, 14,000
+/// rows cached and copied into each frame (the UI at 67 MiB after sending it with the box's rows fixed, PC benchmark).
+const PROMPT_ROWS: usize = 24;
 const TOOL_LINES: usize = 10;
 
 /// Builds the wrapped transcript; also returns how many rows the newest block takes and how many rows under it are not
@@ -3523,13 +3526,11 @@ fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixe
 /// Your message, the same in both designs: an accent bar down its side and literal upright text in the second ink,
 /// on a band (`transcript`). Rendered literally (like Desktop's `UserMessage`) so pasted `# comments`, `---` rules,
 /// and ```` ```python ```` fences are never mangled or stripped (review 24, C5).
-fn prompt_lines(p: &str, th: &Theme, open: bool, _width: usize, live: bool) -> Vec<Prefixed> {
+fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Vec<Prefixed> {
     let raw_lines: Vec<&str> = if p.is_empty() { vec![""] } else { p.lines().collect() };
-    let keep = if open { raw_lines.len() } else { PROMPT_LINES };
-    let more = raw_lines.len().saturating_sub(keep);
     let fold_hint = if live { "click to show" } else { "e to expand" };
     let bar = || Span::styled(BAR, st(th.accent));
-    let mut out: Vec<Prefixed> = raw_lines.into_iter().take(keep).map(|line| {
+    let styled = |line: &str| {
         let mut spans = vec![bar()];
         // highlight single non-empty `inline code` spans gently without ever stripping `` or ``` fences
         let mut rest = line;
@@ -3550,10 +3551,44 @@ fn prompt_lines(p: &str, th: &Theme, open: bool, _width: usize, live: bool) -> V
                 break;
             }
         }
-        (Line::from(spans), vec![bar()])
-    }).collect();
-    if more > 0 {
-        out.push((Line::from(vec![bar(), Span::styled(format!("… {more} more lines, {fold_hint}"), st(th.faint))]), vec![bar()]));
+        Line::from(spans)
+    };
+    if open {
+        return raw_lines.into_iter().map(|line| (styled(line), vec![bar()])).collect();
+    }
+    // folded: the first lines, wrapped here to count their rows (the transcript's wrap leaves a row that fits as it is)
+    let (room, mut left, mut out) = (width.max(10), PROMPT_ROWS, Vec::new());
+    let (mut shown, mut cut) = (0, false);
+    for line in raw_lines.iter().take(PROMPT_LINES) {
+        if left == 0 {
+            break;
+        }
+        // as much of the line as could fill the rows left: a paste's megabyte is not wrapped only to be cut
+        let mut w = 0;
+        let most = line.char_indices().find(|(_, c)| { w += c.width().unwrap_or(0); w > (left + 1) * room }).map_or(line.len(), |(i, _)| i);
+        let mut rows = wrap(styled(&line[..most]), room, &[bar()]);
+        if rows.len() > left || most < line.len() {
+            rows.truncate(left);
+            cut = true;
+        }
+        left -= rows.len();
+        shown += 1;
+        out.extend(rows.into_iter().map(|r| (r, vec![bar()])));
+        if cut {
+            break;
+        }
+    }
+    let more = if cut {
+        // the characters past the cut: the message's less those drawn (the bar and the line ends aside)
+        let drawn: usize = out.iter().flat_map(|(l, _)| l.spans.iter().skip(1)).map(|s| s.content.chars().count()).sum();
+        let hidden = p.chars().count().saturating_sub(drawn + shown - 1);
+        format!("{} more characters", human(hidden as u64))
+    } else {
+        let n = raw_lines.len() - shown;
+        format!("{n} more {}", if n == 1 { "line" } else { "lines" })
+    };
+    if cut || shown < raw_lines.len() {
+        out.push((Line::from(vec![bar(), Span::styled(format!("… {more}, {fold_hint}"), st(th.faint))]), vec![bar()]));
     }
     out
 }
@@ -4571,11 +4606,13 @@ pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, wi
     COMPOSER_TOP.set((skip, max));
     let hints = hint_row(v, th, width);
     let sel = v.select;
-    let draft: Vec<Line<'static>> = rows.into_iter()
+    let at = cursor_at(v);
+    let draft: Vec<Line<'static>> = rows.iter()
         .enumerate()
         .skip(skip)
         .take(max)
-        .map(|(i, (cells, _))| {
+        .map(|(i, r)| {
+            let cells = row_cells(&v.input, at, r);
             let lead = if i == 0 { format!(" {glyph} ") } else { "   ".to_string() };
             let mut spans = vec![Span::styled(lead, st(th.accent).add_modifier(Modifier::BOLD))];
             // runs of one style: the text, the cursor, and a mouse selection shown reversed
@@ -4699,26 +4736,49 @@ fn reason(note: &str) -> String {
 /// The typed text as the composer draws it: wrapped rows of (char, its byte index in the input; None for the cursor),
 /// each with the index a click past its end lands on. Drawing and clicking share it, so a click lands where it looks.
 /// While text is selected the cursor is not drawn: its cell would shift the text under a drag.
-fn composer_layout(v: &View, room: usize) -> Vec<(Vec<(char, Option<usize>)>, usize)> {
+fn composer_layout(v: &View, room: usize) -> Vec<Row> {
     text_rows(&v.input, cursor_at(v), v.select.is_none(), room)
 }
 
+/// A drawn row of the draft: its characters are `input[from..to]`, the cursor's cell among them when `cursor`, and `end`
+/// is where a click past its end lands. Rows hold no cells: a 1 MiB paste made 24 bytes a character for the whole draft,
+/// twice, more than once a frame (the UI went from 19 to 124 MiB with it in the box, PC benchmark 0.4.11).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Row {
+    from: usize,
+    to: usize,
+    cursor: bool,
+    end: usize,
+}
+
+/// A row's cells: (char, its byte index in the input; None for the cursor).
+fn row_cells(input: &str, at: usize, r: &Row) -> Vec<(char, Option<usize>)> {
+    let mut cells: Vec<(char, Option<usize>)> = input[r.from..r.to].char_indices().map(|(i, c)| (c, Some(r.from + i))).collect();
+    if r.cursor {
+        let k = cells.iter().position(|(_, i)| *i == Some(at)).unwrap_or(cells.len());
+        cells.insert(k, (CURSOR, None));
+    }
+    cells
+}
+
 /// The wrapping itself: `cursor` draws the cursor's cell at `at` (it takes a column, so the rows after it shift by one).
-fn text_rows(input: &str, at: usize, cursor: bool, room: usize) -> Vec<(Vec<(char, Option<usize>)>, usize)> {
-    let mut cells: Vec<(char, Option<usize>)> = Vec::with_capacity(input.len() + 1);
-    for (i, c) in input.char_indices() {
-        if cursor && i == at {
-            cells.push((CURSOR, None));
-        }
-        cells.push((c, Some(i)));
-    }
-    if cursor && at == input.len() {
-        cells.push((CURSOR, None));
-    }
-    let (mut rows, mut row, mut w): (Vec<_>, Vec<(char, Option<usize>)>, usize) = (vec![], vec![], 0);
+fn text_rows(input: &str, at: usize, cursor: bool, room: usize) -> Vec<Row> {
+    // the row being filled as cells (at most a row's worth); a finished one is kept as its range
+    let done = |row: &[(char, Option<usize>)], end: usize| {
+        let first = row.iter().find_map(|(_, i)| *i);
+        let last = row.iter().rev().find_map(|(c, i)| i.map(|i| i + c.len_utf8()));
+        let has = row.iter().any(|(_, i)| i.is_none());
+        // a row of only the cursor, or of nothing (an empty line): an empty range where it stands
+        let from = first.unwrap_or(if has { at } else { end });
+        Row { from, to: last.unwrap_or(from), cursor: has, end }
+    };
+    let cells = input.char_indices().flat_map(|(i, c)| (cursor && i == at).then_some((CURSOR, None)).into_iter().chain([(c, Some(i))]))
+        .chain((cursor && at == input.len()).then_some((CURSOR, None)));
+    let (mut rows, mut row, mut w): (Vec<Row>, Vec<(char, Option<usize>)>, usize) = (vec![], vec![], 0);
     for (c, i) in cells {
         if let (Some(i), '\n') = (i, c) {
-            rows.push((std::mem::take(&mut row), i));
+            rows.push(done(&row, i));
+            row.clear();
             w = 0;
             continue;
         }
@@ -4732,13 +4792,13 @@ fn text_rows(input: &str, at: usize, cursor: bool, room: usize) -> Vec<(Vec<(cha
                 _ => vec![],
             };
             let end = carry.first().map_or(i, |&(_, j)| j).unwrap_or(at);
-            rows.push((std::mem::replace(&mut row, carry), end));
+            rows.push(done(&std::mem::replace(&mut row, carry), end));
             w = row.iter().map(|(x, _)| x.width().unwrap_or(0)).sum();
         }
         row.push((c, i));
         w += cw;
     }
-    rows.push((row, input.len()));
+    rows.push(done(&row, input.len()));
     rows
 }
 
@@ -4757,14 +4817,14 @@ thread_local! {
 
 /// The row the cursor is on: the one holding the cursor's cell, else the character at it, else the row it ends (the end of
 /// the text, a row before a newline). A full row's end is also the next row's start: the next row is the cursor's.
-fn cursor_row(rows: &[(Vec<(char, Option<usize>)>, usize)], at: usize) -> usize {
-    rows.iter().position(|(r, _)| r.iter().any(|(_, i)| i.is_none_or(|i| i == at)))
-        .or_else(|| rows.iter().position(|(_, end)| *end == at))
+fn cursor_row(rows: &[Row], at: usize) -> usize {
+    rows.iter().position(|r| r.cursor || (r.from..r.to).contains(&at))
+        .or_else(|| rows.iter().position(|r| r.end == at))
         .unwrap_or(rows.len().saturating_sub(1))
 }
 
 /// Rows scrolled off the top: the last frame's, moved only as far as keeps the cursor's row in view.
-fn composer_skip(rows: &[(Vec<(char, Option<usize>)>, usize)], at: usize, max: usize) -> usize {
+fn composer_skip(rows: &[Row], at: usize, max: usize) -> usize {
     let (max, row) = (max.max(1), cursor_row(rows, at));
     let top = COMPOSER_TOP.get().0.min(rows.len().saturating_sub(max));
     if row < top { row } else if row >= top + max { row + 1 - max } else { top }
@@ -4782,16 +4842,16 @@ pub fn composer_index(v: &View, width: u16, col: u16, row: i32) -> Option<usize>
     let skip = composer_skip(&rows, at, COMPOSER_TOP.get().1);
     // a row above or below the box (a drag past its edge) is a row scrolled away: the cursor goes there, and the box
     // follows it on the next frame (the box did not scroll under a drag, the transcript did)
-    let (cells, end) = &rows[(skip as i64 + i64::from(row)).clamp(0, rows.len() as i64 - 1) as usize];
+    let r = &rows[(skip as i64 + i64::from(row)).clamp(0, rows.len() as i64 - 1) as usize];
     // the text starts after the 3-column lead (" › ")
     let mut x = 3;
-    for (c, i) in cells {
+    for (c, i) in row_cells(&v.input, at, r) {
         x += c.width().unwrap_or(0);
         if (col as usize) < x {
             return Some(i.unwrap_or(at));
         }
     }
-    Some(*end)
+    Some(r.end)
 }
 
 /// Up or down a row of the draft as drawn (a long line wraps into several): the byte index under the cursor's column on
@@ -4804,17 +4864,17 @@ pub fn composer_step(v: &View, width: u16, down: bool) -> Option<usize> {
     let at = cursor_at(v);
     let rows = composer_layout(v, (width as usize).saturating_sub(4).max(1));
     let r = cursor_row(&rows, at);
-    let (cells, end) = rows.get(if down { r + 1 } else { r.checked_sub(1)? })?;
-    let col: usize = rows[r].0.iter().take_while(|(_, i)| i.is_some_and(|i| i < at)).map(|(c, _)| c.width().unwrap_or(0)).sum();
+    let next = rows.get(if down { r + 1 } else { r.checked_sub(1)? })?;
+    let col: usize = row_cells(&v.input, at, &rows[r]).iter().take_while(|(_, i)| i.is_some_and(|i| i < at)).map(|(c, _)| c.width().unwrap_or(0)).sum();
     let mut x = 0;
-    for (c, i) in cells {
+    for (c, i) in row_cells(&v.input, at, next) {
         let Some(i) = i else { continue };
         x += c.width().unwrap_or(0);
         if x > col {
-            return Some(*i);
+            return Some(i);
         }
     }
-    Some(*end)
+    Some(next.end)
 }
 
 /// The permission mode as a word in its colour, auto included: ok for auto, accent for the modes that ask, and full in the
@@ -5221,13 +5281,14 @@ mod tests {
         let typed = "this is a long message that will wrap onto a second line in the composer box and keep going";
         let v = View { input: typed.into(), cursor: typed.len(), ..live_view() };
         let rows = composer_layout(&v, 30);
-        let lines: Vec<String> = rows.iter().map(|(cells, _)| cells.iter().filter(|(_, i)| i.is_some()).map(|(c, _)| *c).collect()).collect();
+        let cells = |v: &View, r: &Row| row_cells(&v.input, cursor_at(v), r);
+        let lines: Vec<String> = rows.iter().map(|r| cells(&v, r).iter().filter(|(_, i)| i.is_some()).map(|(c, _)| *c).collect()).collect();
         assert!(lines.iter().all(|l| l.chars().count() <= 31), "{lines:#?}");
         let words: Vec<&str> = typed.split(' ').collect();
         assert!(lines.iter().all(|l| l.split_whitespace().all(|w| words.contains(&w))), "no word cut: {lines:#?}");
         assert_eq!(lines.concat(), typed, "every character once");
         for k in 0..rows.len() - 1 {
-            assert_eq!(rows[k].1, rows[k + 1].0.iter().find_map(|(_, i)| *i).unwrap(), "a click past a row's end lands on the next row's start");
+            assert_eq!(rows[k].end, cells(&v, &rows[k + 1]).iter().find_map(|(_, i)| *i).unwrap(), "a click past a row's end lands on the next row's start");
         }
         assert_eq!(composer_height(&v, 36) as usize, rows.len().min(COMPOSER_MAX_ROWS) + 2, "the box as tall as the rows drawn");
         // up and down from several places: a drawn row up or down, by the rows drawn with the cursor where it is
@@ -5235,7 +5296,7 @@ mod tests {
             for at in [typed.find(word).unwrap(), typed.find(word).unwrap() + 2] {
                 let here = View { input: typed.into(), cursor: at, ..live_view() };
                 let rows = composer_layout(&here, 30);
-                let row_of = |i: usize| rows.iter().position(|(cells, _)| cells.iter().any(|(_, j)| *j == Some(i))).unwrap_or(rows.len() - 1);
+                let row_of = |i: usize| rows.iter().position(|r| cells(&here, r).iter().any(|(_, j)| *j == Some(i))).unwrap_or(rows.len() - 1);
                 let r = cursor_row(&rows, at);
                 match composer_step(&here, 34, false) {
                     Some(up) => assert_eq!(row_of(up) + 1, r, "up from {at}"),
@@ -6456,6 +6517,30 @@ mod tests {
         assert!(opened.contains("line 20") && !opened.contains("more lines"), "{opened}");
         let replay = prompt_lines(&p, th, false, 80, false).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(replay.contains("e to expand") && !replay.contains("click to show"), "{replay}");
+    }
+
+    #[test]
+    fn a_pasted_megabyte_folds_to_rows() {
+        let th = Design::Cockpit.theme();
+        // one line of 1.1 million characters, as a paste with no newlines
+        let p: String = (0..100_000).map(|i| format!("word{i:06} ")).collect();
+        let closed = prompt_lines(&p, th, false, 80, true);
+        assert_eq!(closed.len(), PROMPT_ROWS + 1, "the rows and the hint");
+        let hint = closed.last().unwrap().0.to_string();
+        assert!(hint.contains("1.10M more characters, click to show"), "{hint}");
+        // drawn as the transcript wraps them: each row stays one row, the words whole
+        assert!(closed.iter().all(|(l, c)| wrap(l.clone(), 80, c).len() == 1), "rows fit");
+        let text: String = closed[..PROMPT_ROWS].iter().map(|(l, _)| l.to_string().replacen(BAR, "", 1)).collect();
+        assert!(p.starts_with(text.trim_end()) && text.split_whitespace().all(|w| w.len() == 10), "{text}");
+        // a message of a few long lines is cut where its rows run out, and lines past the eighth are counted as before
+        let paras = vec!["a few words more ".repeat(20); 8].join("\n");
+        assert!(prompt_lines(&paras, th, false, 80, true).last().unwrap().0.to_string().contains("more characters"));
+        let short: String = (1..=12).map(|i| format!("line {i}\n")).collect();
+        let folded = prompt_lines(&short, th, false, 80, true);
+        assert!(folded.len() == PROMPT_LINES + 1 && folded.last().unwrap().0.to_string().contains("4 more lines, click"), "{folded:?}");
+        assert_eq!(prompt_lines(&p, th, true, 80, true).len(), 1, "opened: the line whole, for the transcript to wrap");
+        let nine: String = (1..=9).map(|i| format!("line {i}\n")).collect();
+        assert!(prompt_lines(&nine, th, false, 80, true).last().unwrap().0.to_string().contains("… 1 more line, click"));
     }
 
     #[test]

@@ -16,6 +16,52 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.12 (2026-12-15): a 1 MiB paste takes a third of the memory, and a long message folds to 24 rows
+
+- **The message box keeps where its rows break, not a cell per character.** Each frame the box laid the whole draft out
+  as (character, index) cells, 24 bytes a character, then again as rows of those cells, and did so more than once a frame.
+  With 1 MiB pasted in, the screen's process went from 19 to 124 MiB. Rows are now ranges of the text, and only the rows
+  drawn, clicked or moved through with up and down get cells. A comparison of the old layout with the new over 4.0
+  million generated drafts (newlines, wide characters, spaces, every cursor position, widths 1-8) found the same cells,
+  ends and cursor rows. The comparison was used once and not kept.
+- **A folded message stops at 24 rows.** A message used to fold to its first 8 lines, so a paste of one long line was
+  drawn whole. 1 MiB made about 14,000 rows, kept between frames and copied into each one. Now a line is cut at the end
+  of the row where the folded message reaches 24 rows, and the fold says what is hidden ("… 1.10M more characters, click
+  to show"). A click (e in a replay) still shows the whole message. A message of a few lines looks as it did; one with
+  long paragraphs now folds where it passes 24 rows. "1 more lines" now reads "1 more line".
+
+The PC benchmark's paste screen ran five rounds of each build, alternating, on an M5 Pro on AC
+(`bench/realwork/pc-paste-mem-paste1024-mac.jsonl`, `-paste64-`). Each paste is pc_large's paste case: one line with no
+newlines, a typed marker, then enter, on the own loop and the local simulator. `bench/pc_paste_mem.py` sampled each
+tazuna process's RSS:
+
+| Median of 5 | 0.4.11 | 0.4.12 |
+|---|---|---|
+| 1 MiB, screen process with the paste in the box | 124.3 MiB | **29.5 MiB** |
+| 1 MiB, screen process at its peak (after sending) | 126.3 MiB | **39.9 MiB** |
+| 1 MiB, peak working set (pc_large) | 131.9 MiB | **52.2 MiB** |
+| 1 MiB, paste shown in the box | 117 ms | 101 ms |
+| 64 KiB, screen process at its peak | 24.5 MiB | 19.7 MiB |
+| 64 KiB, paste shown in the box | 7.3 ms | 8.0 ms (within noise: 6.7-8.5) |
+
+Both builds held 18.5 MiB before the paste. "In the box" is the last sample before the engine starts, which can fall
+during the send itself (0.4.12's five ranged 23.8-37.4 MiB). After sending, eight copies of the message stay live (the
+session's block, the last prompt, the history, the row cache's key and others), 11 MB of heap in all (macOS `heap`, one
+run). They are not shared yet. Replaying a recording whose message is that 1 MiB line (`--snapshot`, 80x40) peaked at
+24.7 MB RSS before and 7.5 MB after.
+
+Tier 0, the free parts (nothing sent to a model changed, so no Haiku probe), four alternating rounds:
+
+| | 0.4.11 | 0.4.12 |
+|---|---|---|
+| Binary | 7,901,280 bytes | 7,917,776 bytes (+16.5 KB) |
+| Replay render | 6 ms | 6 ms |
+| Startup | 5.6-6.8 ms | 5.2-6.4 ms |
+| UI CPU while animating | 1.44-2.63% | 1.60-2.73% |
+| UI memory, tool server memory | 7.8-7.9 MB, 2.5 MB | 7.8-7.9 MB, 2.5 MB |
+
+UI CPU followed the host's load in both, round by round.
+
 ## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU, tazuna wakes a sixth as often at rest, and a large repository no longer holds the screen
 
 Brings 0.4.10's fix too (not released on its own): Esc and ctrl-c stop a running shell command, with everything it started.
