@@ -16,7 +16,9 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU
+## 0.4.11 (2026-12-15): a streaming reply costs a third of the CPU, and tazuna wakes a sixth as often at rest
+
+Brings 0.4.10's fix too (not released on its own): Esc and ctrl-c stop a running shell command, with everything it started.
 
 - **Finished replies and your messages keep their rendered rows between frames.** Every frame parsed and wrapped the
   markdown of the whole conversation again, so a frame cost more the longer the conversation ran: 1.90 ms at 60 turns,
@@ -44,15 +46,34 @@ The wakeups rise because the loop's 16 ms poll comes round sooner when a pass pa
 earlier the same day with the Mac in use (0.4.10 / cache / cache / 0.4.10, `pc-ab-sustained-cache-mac.jsonl`): 30.6 /
 19.8 / 16.2 / 28.9 s.
 
-Tier 0, the free parts (nothing sent to a model changed: no Haiku probe), four alternating rounds:
+- **At rest the loop waits up to 100 ms for input, not 16.** Nothing moves then (no run, effect, background task, retry or
+  list loading, nothing owed to the screen): a key or the mouse still wakes it at once, and only a background thread's
+  message or a clock's next second waits up to 100 ms. The 16 ms tick woke tazuna about 57 times a second doing nothing.
+  250 ms everywhere was tried on 0.4.8 and not kept, for the wait it put on messages and animations; here anything that
+  moves keeps 16 ms.
+
+The PC benchmark's idle check (`bench/pc_ac.py ... idle`: 30 s at rest in a 120x40 terminal after 5 s to settle, no model
+calls), five rounds each, alternating, on AC (`bench/realwork/pc-ac-idle-0411-mac.jsonl`, `pc-ac-idle-rest-mac.jsonl`):
+
+| Median of 5 | 0.4.11 without | with the rest wait | Claude Code (0.4.9's round) |
+|---|---|---|---|
+| Wakeups a second | 56.4 | **9.8** | 13.8 |
+| Package wakeups a second | 38.6 | **6.4** | 3.7 |
+| CPU | 0.120% | 0.086% | 0.324% |
+| RSS, ready after | 14.4 MiB, 55 ms | 14.4 MiB, 56 ms | 172.9 MiB |
+
+Tier 0, the free parts (nothing sent to a model changed: no Haiku probe), four alternating rounds with the rest wait in:
 
 | | 0.4.10 | 0.4.11 |
 |---|---|---|
 | Binary | 7,868,176 bytes | 7,884,704 bytes (+16.5 KB) |
-| Replay render | 5 ms | 5 ms |
-| Startup | 6.0-6.6 ms | 6.1-6.3 ms |
-| UI CPU while animating | 2.92-3.37% | 2.47-2.59% |
-| UI memory, tool server memory | 7.8 MB, 2.5 MB | 7.8 MB, 2.5 MB |
+| Replay render | 5-6 ms | 5-7 ms (median 5) |
+| Startup | 5.6-6.3 ms | 6.3-6.7 ms |
+| UI CPU while animating | 2.59-3.46% | 2.10-2.52% |
+| UI memory, tool server memory | 7.8-7.9 MB, 2.5 MB | 7.7-7.9 MB, 2.5 MB |
+
+Startup is within what 0.4.10 itself showed across two sessions that day (5.6-6.6 ms); before the rest wait, 0.4.11 started
+in 6.1-6.3 ms against 6.0-6.6.
 
 ## 0.4.10 (2026-12-15): esc stops a running command
 
