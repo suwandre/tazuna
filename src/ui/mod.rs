@@ -406,8 +406,17 @@ fn fit_to_256(buf: &mut ratatui::buffer::Buffer, th: &Theme, light: bool) {
         (None, Color::Rgb(r, g, b)) => Color::Indexed(to_256(r, g, b)),
         _ => c,
     };
+    // a run of cells shares its colours: the last one fitted is kept, for the ink and for the ground (to_256 for every
+    // cell of every frame was 9% of the UI's busy time while a reply streamed, 0.4.10's profile)
+    let reset = (Color::Reset, fit(Color::Reset));
+    let (mut ink, mut ground) = (reset, reset);
     for cell in &mut buf.content {
-        (cell.fg, cell.bg) = (fit(cell.fg), fit(cell.bg));
+        for (c, last) in [(&mut cell.fg, &mut ink), (&mut cell.bg, &mut ground)] {
+            if *c != last.0 {
+                *last = (*c, fit(*c));
+            }
+            *c = last.1;
+        }
     }
 }
 
@@ -6843,6 +6852,29 @@ mod tests {
             let canvas = buf[(colours.len() as u16, 0)].bg;
             assert!(got.iter().all(|c| *c != canvas) && buf[(0, 0)].fg != Color::Rgb(0, 0, 0), "light {light}: each apart from the canvas {canvas:?}");
         }
+    }
+
+    /// Fitting the last colour again for a run of cells gives what fitting every cell did: runs, changes cell to cell,
+    /// Reset and indexed colours among them.
+    #[test]
+    fn a_run_of_cells_fits_as_each_cell_would() {
+        let th = &DARK;
+        let palette = [th.bg, th.text, th.surface, Color::Reset, Color::Rgb(1, 2, 3), Color::Indexed(7), lerp(th.bg, th.err, 0.16), Color::Rgb(250, 10, 90)];
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 40, 5));
+        for (k, cell) in buf.content.iter_mut().enumerate() {
+            (cell.fg, cell.bg) = (palette[(k / 3) % palette.len()], palette[(k * 7 / 5) % palette.len()]);
+        }
+        let mut want = buf.clone();
+        for cell in &mut want.content {
+            for c in [&mut cell.fg, &mut cell.bg] {
+                let mut one = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 1, 1));
+                one.content[0].bg = *c;
+                fit_to_256(&mut one, th, false);
+                *c = one.content[0].bg;
+            }
+        }
+        fit_to_256(&mut buf, th, false);
+        assert_eq!(buf.content, want.content);
     }
 
     /// Design review 14, D10: cockpit pins a question that waits over the stream while its step is out of view, the call
