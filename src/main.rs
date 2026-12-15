@@ -3777,7 +3777,18 @@ fn open_file(path: &str, line: u32) -> String {
 /// What this conversation changed: git's working tree against the snapshot at its start, then the files its edit
 /// tools wrote that git shows no change in now (committed meanwhile, or outside the repo), with the tools' own diff.
 fn conversation_changes(start: Option<&std::collections::BTreeMap<String, String>>, s: &Session) -> Vec<ui::Changed> {
-    let mut out = changed_since(start, &std::env::current_dir().unwrap_or_default());
+    with_tools(changed_since(start, &std::env::current_dir().unwrap_or_default()), s)
+}
+
+/// git's part of `conversation_changes`, on a thread: git status of the whole tree (110 ms at 100,000 files) froze the
+/// screen after every turn and edit.
+fn changes_later(start: Option<std::collections::BTreeMap<String, String>>) -> Later<Vec<ui::Changed>> {
+    let dir = std::env::current_dir().unwrap_or_default();
+    Later::spawn(move || changed_since(start.as_ref(), &dir))
+}
+
+/// The rest of `conversation_changes`: the files the edit tools wrote that git does not show, generated files last.
+fn with_tools(mut out: Vec<ui::Changed>, s: &Session) -> Vec<ui::Changed> {
     let git: Vec<String> = out.iter().map(|c| c.path.clone()).collect();
     out.extend(ui::written_by_tools(s, &git));
     // non-generated files first so `/diff` and Cockpit `files` open on real edited code instead of `.pyc` caches (review 24, C2)
@@ -4734,6 +4745,8 @@ fn run_live(
     // the work tree when this conversation began: what it changed since is the files panel and /diff
     // (read on a thread: snapshot_later; a run waits for it before it starts)
     let mut git_start = snapshot_later();
+    // the files panel's list being worked out (changes_later), and whether it is asked for again
+    let (mut changes, mut changes_again): (Option<Later<Vec<ui::Changed>>>, bool) = (None, false);
     // the work tree when the project's hook last ran (hooks.rs): it runs again only after a turn changed something (None:
     // not since the conversation began, so git_start)
     let mut hook_mark: Option<Option<std::collections::BTreeMap<String, String>>> = None;
@@ -4803,6 +4816,12 @@ fn run_live(
         // the first key waited for git status)
         if !live.idle() {
             git_start.get();
+        }
+        // the files panel's list is back from its thread
+        if let Some(list) = changes.as_mut().and_then(|c| c.ready()).cloned() {
+            v.changed = with_tools(list, &s);
+            changes = changes_again.then(|| changes_later(git_start.get().clone()));
+            (changes_again, redraw) = (false, true);
         }
         // the question in front, by its id: another one (answered, cleared, the next behind it) starts its own clock
         let front_id = live.pending.front().map(|r| r["request_id"].clone());
@@ -4950,7 +4969,12 @@ fn run_live(
             let wrote = e["type"] == "user" && s.blocks.iter().rev().find_map(|b| match b { session::Block::Tool(t) if t.result.is_some() => Some(t), _ => None })
                 .is_some_and(|t| matches!(t.name.as_str(), "Edit" | "edit" | "MultiEdit" | "Write" | "write" | "NotebookEdit"));
             if e["type"] == "result" || (e["type"] == "user" && (wrote || changed_at.elapsed() > Duration::from_secs(5))) {
-                v.changed = conversation_changes(git_start.get().as_ref(), &s);
+                // on a thread (changes_later); asked again when it is back if more came meanwhile
+                if changes.is_some() {
+                    changes_again = true;
+                } else {
+                    changes = Some(changes_later(git_start.get().clone()));
+                }
                 changed_at = Instant::now();
             }
             // a plan in TODO.md: say once that /loop can build it
@@ -5748,7 +5772,7 @@ fn run_live(
                         resume_gone.clear();
                         if let Some(e) = real_at.and_then(|k| list.get(k)) {
                             new_conversation(live, &mut s, &mut v, Some(e));
-                            git_start = snapshot_later();
+                            (git_start, changes, changes_again) = (snapshot_later(), None, false);
                             v.changed.clear();
                             ctx_hint = 0;
                         }
@@ -5773,7 +5797,7 @@ fn run_live(
                     resume_gone.clear();
                     if let Some(e) = list.get(i) {
                         new_conversation(live, &mut s, &mut v, Some(e));
-                        git_start = snapshot_later();
+                        (git_start, changes, changes_again) = (snapshot_later(), None, false);
                         v.changed.clear();
                         ctx_hint = 0;
                     }
@@ -5786,7 +5810,7 @@ fn run_live(
                     match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id)) {
                         Ok(r) => {
                             new_conversation(live, &mut s, &mut v, None);
-                            git_start = snapshot_later();
+                            (git_start, changes, changes_again) = (snapshot_later(), None, false);
                             v.changed.clear();
                             ctx_hint = 0;
                             let n = r.text.chars().count().div_ceil(4) as u64;
@@ -6382,7 +6406,7 @@ fn run_live(
                         Ok((t, e)) => {
                             if fresh {
                                 new_conversation(live, &mut s, &mut v, None);
-                                git_start = snapshot_later();
+                                (git_start, changes, changes_again) = (snapshot_later(), None, false);
                                 v.changed.clear();
                                 ctx_hint = 0;
                             }
@@ -6573,7 +6597,7 @@ fn run_live(
                         _ if let Some(why) = untrusted_in_use(live) => say(&mut s, why, live.elapsed_ms()),
                         ask => {
                             new_conversation(live, &mut s, &mut v, None);
-                            git_start = snapshot_later();
+                            (git_start, changes, changes_again) = (snapshot_later(), None, false);
                             v.changed.clear();
                             ctx_hint = 0;
                             creating = creation_start(live, &mut s, ask);
@@ -6583,7 +6607,7 @@ fn run_live(
                 }
                 if text == "/new" {
                     new_conversation(live, &mut s, &mut v, None);
-                    git_start = snapshot_later();
+                    (git_start, changes, changes_again) = (snapshot_later(), None, false);
                     v.changed.clear();
                     ctx_hint = 0;
                     continue;
@@ -6595,7 +6619,7 @@ fn run_live(
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
-                                git_start = snapshot_later();
+                                (git_start, changes, changes_again) = (snapshot_later(), None, false);
                                 v.changed.clear();
                                 ctx_hint = 0;
                             }

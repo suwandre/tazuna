@@ -22,6 +22,10 @@ pub struct Run {
     interrupted: bool,
     /// Content hashes of the files that differed from HEAD when the run started.
     pub git_before: Option<BTreeMap<String, String>>,
+    /// The work tree as `changed_files` last read it, and when: the end of a turn asked git status of the whole tree twice
+    /// within milliseconds (what changed, then the log's summary: 110 ms each at 100,000 files, on the screen's thread).
+    /// Kept for `FRESH`, and dropped on the run's next event.
+    after: std::cell::RefCell<Option<(std::time::Instant, BTreeMap<String, String>)>>,
     /// $ across all rounds (claude reports per process; the caller adds each result's share).
     cost: f64,
     verify_cmd: Option<String>,
@@ -51,6 +55,10 @@ pub struct Run {
     /// 2026-11-27), so benchmarks can see them.
     compactions: u32,
 }
+
+/// How long a turn's end may reuse the work tree it read (`Run::snapshot`): the checks after a reply follow each other
+/// within milliseconds; tests or a review in between take longer, and are read again.
+const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub type SharedBaseline = std::sync::Arc<std::sync::Mutex<Baseline>>;
 
@@ -96,6 +104,7 @@ impl Run {
             ids: BTreeMap::new(),
             interrupted: false,
             git_before,
+            after: Default::default(),
             cost: 0.0,
             verify_cmd: None,
             verify_none: None,
@@ -155,10 +164,19 @@ impl Run {
 
     /// Files this run has changed so far.
     pub fn changed_files(&self, cwd: &Path) -> Vec<String> {
-        match (&self.git_before, git_snapshot(cwd)) {
-            (Some(before), Some(after)) => changed(before, &after).into_iter().cloned().collect(),
-            _ => Vec::new(),
+        let Some(before) = &self.git_before else { return Vec::new() };
+        let Some(after) = self.snapshot(cwd) else { return Vec::new() };
+        changed(before, &after).into_iter().cloned().collect()
+    }
+
+    /// The work tree now: the one `changed_files` read if it is under FRESH old and nothing came from the run since.
+    fn snapshot(&self, cwd: &Path) -> Option<BTreeMap<String, String>> {
+        if let Some((_, snap)) = self.after.borrow().as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
+            return Some(snap.clone());
         }
+        let snap = git_snapshot(cwd)?;
+        *self.after.borrow_mut() = Some((std::time::Instant::now(), snap.clone()));
+        Some(snap)
     }
 
     pub fn interrupted(&mut self) {
@@ -167,6 +185,8 @@ impl Run {
 
     /// Feed every claude event that belongs to this run.
     pub fn observe(&mut self, e: &Value) {
+        // the run is at work again: the tree may change
+        *self.after.get_mut() = None;
         match e["type"].as_str() {
             Some("stream_event") if e["event"]["type"] == "message_delta" => {
                 let u = &e["event"]["usage"];
@@ -263,7 +283,7 @@ impl Run {
             "cache_misses": self.cache_misses(),
             "per_turn": self.turns,
             "tools": self.tools.iter().map(|(k, (c, f))| (k.clone(), json!({"calls": c, "failed": f}))).collect::<serde_json::Map<_, _>>(),
-            "git": git_changes(cwd, self.git_before.as_ref()),
+            "git": git_changes(cwd, self.git_before.as_ref(), self.snapshot(cwd)),
         });
         // the plan's share of `cost_usd`, where a plan's run moved on to a billed model: the usage page and the spend cap
         // leave it out of the paid money
@@ -305,8 +325,8 @@ pub(crate) fn changed<'a>(before: &'a BTreeMap<String, String>, after: &'a BTree
 }
 
 /// Files this run changed (compared with the snapshot at its start), plus the working tree's total diff against HEAD.
-fn git_changes(cwd: &Path, before: Option<&BTreeMap<String, String>>) -> Value {
-    let (Some(before), Some(after)) = (before, git_snapshot(cwd)) else { return Value::Null };
+fn git_changes(cwd: &Path, before: Option<&BTreeMap<String, String>>, after: Option<BTreeMap<String, String>>) -> Value {
+    let (Some(before), Some(after)) = (before, after) else { return Value::Null };
     let changed = changed(before, &after);
     let stat = git(cwd, &["diff", "--shortstat", "HEAD"]).unwrap_or_default();
     let num = |word: &str| stat.split(',').find(|p| p.contains(word)).and_then(|p| p.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
@@ -359,6 +379,28 @@ mod tests {
         let mut baseline = Baseline::Pending(std::thread::spawn(|| "known error".to_string()));
         assert_eq!(baseline.get().as_deref(), Some("known error"));
         assert_eq!(baseline.get().as_deref(), Some("known error"));
+    }
+
+    /// The end of a turn reads the work tree once: a second ask right after gets the same tree; after the run's next event,
+    /// or once FRESH has passed, git is asked again.
+    #[test]
+    fn a_turns_end_reads_the_work_tree_once() {
+        let repo = std::env::temp_dir().join(format!("tazuna-snapshot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&repo).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        let mut run = Run::new("task", 0.0, &repo);
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        assert_eq!(run.changed_files(&repo), ["a.txt"]);
+        std::fs::write(repo.join("b.txt"), "b").unwrap();
+        assert_eq!(run.changed_files(&repo), ["a.txt"], "the same turn end: the tree read a moment ago");
+        run.observe(&json!({"type": "assistant", "message": {"content": []}}));
+        assert_eq!(run.changed_files(&repo), ["a.txt", "b.txt"], "the run went on: read again");
+        std::fs::write(repo.join("c.txt"), "c").unwrap();
+        std::thread::sleep(FRESH);
+        assert_eq!(run.changed_files(&repo).len(), 3, "too old: read again");
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
