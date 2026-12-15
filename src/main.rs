@@ -3526,6 +3526,23 @@ fn copy_last_reply(s: &Session) -> Result<(usize, platform::Copied)> {
     Ok((text.chars().count(), platform::copy_text(&text)?))
 }
 
+/// The working row's spinner, pulse and lit letter move every 80 ms (ui::working_row): a frame between two steps, with
+/// nothing new, drew the same screen again.
+fn spinner_step(ms: f64) -> u64 {
+    (ms / 80.0) as u64
+}
+
+/// The least time between two paints of what comes by itself: streamed text, the spinner, clocks. A key, the mouse and an
+/// effect's frames paint at once. While a reply streamed every 16 ms tick painted, each piece twice (the piece, then the
+/// fields built before it came), 0.4.10: 60 frames a second, each costing more as the conversation grew.
+const PACE_MS: f64 = 33.0;
+
+/// Whether this pass paints: at once for input (`urgent`) or a running effect, else when something is owed or due and the
+/// last paint is `PACE_MS` old.
+fn paints(urgent: bool, fx: &Fx, owed_or_due: bool, painted_ms: f64, now_ms: f64) -> bool {
+    urgent || fx.boot || fx.mgr.is_running() || (owed_or_due && now_ms - painted_ms >= PACE_MS)
+}
+
 fn busy(s: &Session) -> bool {
     !matches!(s.activity, session::Activity::Ready | session::Activity::Done)
 }
@@ -4502,15 +4519,17 @@ fn edit_in(editor: &str, text: &str) -> Result<String> {
     }
 }
 
-/// Without input or messages, animate at the usual rate, but only redraw a settled screen
-/// on a new second (Cockpit's clock and the welcome's branch) or a cache countdown tick.
-fn live_frame_due(s: &Session, v: &View, fx: &Fx, now_ms: f64) -> bool {
+/// Without input or messages, whether the screen changed since the last paint (at `last_ms`): an effect, the spinner's
+/// next step during work, a retry's countdown, background tasks, a list loading, a new second (Cockpit's clock and the
+/// welcome's branch) or a cache countdown tick.
+fn live_frame_due(s: &Session, v: &View, fx: &Fx, last_ms: f64, now_ms: f64) -> bool {
     let second = |ms: f64| (ms / 1000.0) as u64;
     let cache = |ms| s.cache_left(ms).map(|left| (left > 0.0, second(left)));
-    fx.boot || fx.mgr.is_running() || busy(s) || s.retry_in(now_ms).is_some() || v.bg_running > 0
+    fx.boot || fx.mgr.is_running() || (busy(s) && spinner_step(last_ms) != spinner_step(now_ms)) || s.retry_in(now_ms).is_some()
+        || v.bg_running > 0
         || v.list.as_ref().is_some_and(|p| p.pending)
-        || second(v.clock_ms - v.since_ms) != second(now_ms - v.since_ms)
-        || cache(v.clock_ms) != cache(now_ms)
+        || second(last_ms - v.since_ms) != second(now_ms - v.since_ms)
+        || cache(last_ms) != cache(now_ms)
 }
 
 fn run_live(
@@ -4623,6 +4642,8 @@ fn run_live(
     let mut quit_at: Option<Instant> = None;
     let mut last = Instant::now();
     let mut redraw = true;
+    // news not on screen yet, or the paint after news that shows the fields built above the poll (PACE_MS)
+    let (mut owed, mut painted_ms) = (false, 0.0);
     // mouse capture scrolls the transcript but keeps the terminal from selecting text; ctrl-s hands the mouse back
     let mut mouse = true;
     let mut ed = editor::Editor::with_history(labels::dir()?.join("history.jsonl"));
@@ -5009,12 +5030,14 @@ fn run_live(
         news |= settle_mode(live, &mut s, &mut pending_mode, false);
         let drawn = viewing.as_ref().map_or(&s, |w| &w.2);
         let now_ms = live.elapsed_ms();
-        let paint = redraw || news || live_frame_due(drawn, &v, &fx, now_ms);
+        owed |= news;
+        let paint = paints(redraw, &fx, owed || live_frame_due(drawn, &v, &fx, painted_ms, now_ms), painted_ms, now_ms);
         v.clock_ms = now_ms;
-        // Events can change fields built above the poll (questions, tasks, a returned draft).
-        // Show the event now and refresh those fields on the next tick too.
-        redraw = news;
+        redraw = false;
         if paint {
+            // Events can change fields built above the poll (questions, tasks, a returned draft): a pass with news owes
+            // the next paint too, for those fields
+            (owed, painted_ms) = (news, now_ms);
             v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
             term.draw(|f| {
                 let areas = fx.frame(f, drawn, &v, dt);
@@ -7745,24 +7768,40 @@ mod tests {
         let mut v = view(Design::Zen, true, 1.0);
         let mut fx = Fx::new();
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        assert!(live_frame_due(&s, &v, &fx, 0.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 0.0));
         for ms in [16, 200] {
             term.draw(|f| { fx.frame(f, &s, &v, Duration::from_millis(ms)); }).unwrap();
-            assert_eq!(live_frame_due(&s, &v, &fx, 16.0), ms == 16);
+            assert_eq!(live_frame_due(&s, &v, &fx, v.clock_ms, 16.0), ms == 16);
         }
         s.activity = Activity::Thinking;
-        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        // during work, at the spinner's next step (80 ms), not every 16 ms tick: news and keys paint on their own
+        assert_eq!(v.clock_ms, 0.0);
+        assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 80.0));
         s.activity = Activity::Done;
-        assert!(!live_frame_due(&s, &v, &fx, 16.0));
+        assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
         v.bg_running = 1;
-        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
         v.bg_running = 0;
         v.list = Some(accounts_panel(None));
-        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
         v.list.as_mut().unwrap().pending = false;
-        assert!(!live_frame_due(&s, &v, &fx, 16.0));
+        assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
         s.apply(&serde_json::json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy, trying again in 30s"}), 0.0);
-        assert!(live_frame_due(&s, &v, &fx, 16.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 16.0));
+    }
+
+    /// Input paints at once; streamed text and clocks wait for PACE_MS since the last paint, and are not dropped.
+    #[test]
+    fn streamed_frames_are_paced_but_input_is_not() {
+        use super::{Fx, PACE_MS, paints};
+        let mut fx = Fx::new();
+        assert!(paints(false, &fx, false, 0.0, 1.0), "the first frames' effect");
+        fx.boot = false;
+        assert!(paints(true, &fx, false, 100.0, 101.0), "a key, 1 ms after a paint");
+        assert!(!paints(false, &fx, true, 100.0, 116.0), "news 16 ms after a paint waits");
+        assert!(paints(false, &fx, true, 100.0, 100.0 + PACE_MS), "and goes out at the pace");
+        assert!(!paints(false, &fx, false, 100.0, 500.0), "nothing owed, nothing due");
     }
 
     #[test]
@@ -7774,15 +7813,15 @@ mod tests {
         fx.boot = false;
         v.since_ms = 200.0;
         v.clock_ms = 1190.0;
-        assert!(!live_frame_due(&s, &v, &fx, 1199.0));
-        assert!(live_frame_due(&s, &v, &fx, 1200.0));
+        assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 1199.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 1200.0));
         (s.last_call_ms, s.cache_ttl_ms) = (Some(500.0), Some(300_000.0));
         v.clock_ms = 299_490.0;
-        assert!(live_frame_due(&s, &v, &fx, 299_506.0));
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 299_506.0));
         v.clock_ms = 300_490.0;
-        assert!(live_frame_due(&s, &v, &fx, 300_500.0), "cold even though both round to 00:00");
+        assert!(live_frame_due(&s, &v, &fx, v.clock_ms, 300_500.0), "cold even though both round to 00:00");
         v.clock_ms = 300_500.0;
-        assert!(!live_frame_due(&s, &v, &fx, 300_516.0));
+        assert!(!live_frame_due(&s, &v, &fx, v.clock_ms, 300_516.0));
     }
 
     #[test]
