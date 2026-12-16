@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.18 (2026-12-16): Surplus Intelligence's balance on the usage page
+
+- Surplus Intelligence is added as a model server, not a built-in provider, so its credit never showed under **Credit with
+  each provider**. A saved model server at `https://api.surplusintelligence.ai/...` with a key now gets a "Surplus
+  Intelligence" balance row, read from `GET /v1/buyer/me` with that server's own key (at most once a minute, like the
+  others), with the same low, out and over states. The desktop app and `/usage` show it too. Surplus in Settings → usage
+  sources, the local allowance and the cost breakdown would need it as a built-in provider, and are not part of this.
+
+Nothing sent to a model changed, and nothing runs without such a server saved; binary +16 bytes; no metric table.
+
 ## Bench: launch against five other CLIs on 0.4.17 (2026-12-16)
 
 The PC benchmark's launch round again (`pc_screen.py --startup`, 20 fresh launches per CLI in rotating order, AC,
