@@ -10,8 +10,10 @@ from statistics import median
 
 if __package__:
     from .charts import FONT, THEMES, W, text
+    from .pc_history import CHANGES
 else:
     from charts import FONT, THEMES, W, text
+    from pc_history import CHANGES
 
 
 DOCS = Path(__file__).resolve().parent
@@ -133,12 +135,12 @@ def fmt(value, digits):
     return f'{rounded:,.{digits}f}'
 
 
-def svg(title, subtitle, columns, rows, theme, same_scale=False):
+def svg(title, subtitle, columns, rows, theme, same_scale=False, head='Terminal', tag=None):
     """Two zero-based bars per row. Use separate scales for different units."""
     palette = THEMES[theme]
     height = 105 + len(rows) * 34
-    out = [text(16, 25, title, 17, weight=650), text(W-16, 24, f'M5 Pro  /  v{VERSION}', 12, 'ink2', 'end'),
-           text(16, 47, subtitle, 12, 'ink2'), text(16, 81, 'Terminal', 12, 'ink2', weight=600)]
+    out = [text(16, 25, title, 17, weight=650), text(W-16, 24, f'M5 Pro  /  {tag or "v" + VERSION}', 12, 'ink2', 'end'),
+           text(16, 47, subtitle, 12, 'ink2'), text(16, 81, head, 12, 'ink2', weight=600)]
     maxima = [max((v[j] for _, v in rows if v[j] is not None), default=0) for j in (0, 1)]
     if same_scale:
         maxima = [max(maxima)] * 2
@@ -147,8 +149,8 @@ def svg(title, subtitle, columns, rows, theme, same_scale=False):
         out.append(text(x, 81, columns[j][0], 12, 'ink2', weight=600))
     for i, (name, values) in enumerate(rows):
         y = 106 + i * 34
-        highlight = name.startswith('tazuna')
-        fill = 'hi' if highlight else 'lo'
+        highlight = name.startswith('tazuna') and head == 'Terminal'
+        fill = 'hi' if highlight or head != 'Terminal' else 'lo'
         weight = 650 if highlight else 400
         if highlight:
             out.append(f'<rect x="4" y="{y-16}" width="{W-8}" height="32" rx="5" fill="{{hi}}" opacity="{{band}}"/>')
@@ -192,7 +194,7 @@ class Report:
                       'Medians unless noted. RSS sums the resident memory of the process tree and can count shared pages more than once. '
                       'CPU percentages are relative to one logical core. A dash means no comparable result, never zero. '
                       'Bars start at zero. Paired measurements of the same metric share a scale.\n\n'
-                      'Sections: [Idle](#idle-resource-use), [Startup](#time-to-first-input), [Typing](#typing-and-resuming), '
+                      'Sections: [Changes since 0.4.9](#changes-since-049), [Idle](#idle-resource-use), [Startup](#time-to-first-input), [Typing](#typing-and-resuming), '
                       '[Long sessions](#after-100-turns), [Ten minutes](#ten-minutes-of-steady-work), [Concurrency](#concurrent-sessions), '
                       '[Rendering](#rendering-a-large-diff), [Commands](#stopping-an-external-command), [Energy](#energy-while-waiting-and-streaming), '
                       '[Versions](#installation-and-versions).']
@@ -233,8 +235,42 @@ class Report:
         self.lines.append(body)
         self.lines.append('Raw data: ' + ', '.join(f'[{key}](../bench/realwork/{filename(key)})' for key in cases))
 
+    def history(self):
+        # Everything below this section is the 0.4.9 round; this one is the A/B of each change since, from the raw files.
+        done = [(c, c.summary(self.data)) for c in CHANGES]
+        latest = max((c.version.split(' → ')[1] for c in CHANGES), key=lambda v: tuple(map(int, v.split('.'))))
+        rows = [(c.short, [100 * x['after'] / x['before'], 100 * x['limit'] / x['before']]) for c, x in done]
+        title = f'Changes since {VERSION}'
+        subtitle = 'tazuna after each change, and its regression limit, as a share of the build before. Lower is better'
+        for theme in THEMES:
+            self.files[f'img/pc-changes-{theme}.svg'] = svg(title, subtitle, [('After (% of before)', 0), ('Limit (% of before)', 0)], rows, theme,
+                                                            same_scale=True, head='Change', tag=f'v{VERSION} to v{latest}')
+        self.lines.extend([f'## {title}',
+                           f'The sections after this one are the {VERSION} round. Since then each change was measured '
+                           'against the build before it, alternating builds, on the same protocol. Not compared with other '
+                           'CLIs, and not pooled across power sources. 0.4.10 also fixed Escape leaving a running command '
+                           '([stopping an external command](#stopping-an-external-command) shows 0.4.9). **Limit** is the '
+                           'regression limit for a later run of the same bench: the shipped median plus the larger of 10% and '
+                           'twice the shipped samples\' spread; `bench/pc_regress.py` checks a run against it.',
+                           f'<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="img/pc-changes-dark.svg">\n'
+                           f'  <img alt="{title}. Values in the table below." src="img/pc-changes-light.svg">\n</picture>'])
+        table = ['| Change | Versions | Before | After | Limit | Samples | Power | Raw data |', '|---|---|---:|---:|---:|---:|---|---|']
+        notes = []
+        for c, x in done:
+            unit = c.unit if c.unit.startswith('/') else ' ' + c.unit
+            files = dict.fromkeys(stem for stem, _ in (c.before, c.after))
+            links = ', '.join(f'[{i + 1}](../bench/realwork/{stem}.jsonl)' for i, stem in enumerate(files))
+            name = c.metric + (f' ({len(notes) + 1})' if c.where else '')
+            if c.where:
+                notes.append(c.where)
+            table.append(f'| {name} | {c.version} | {fmt(x["before"], c.digits)}{unit} | **{fmt(x["after"], c.digits)}{unit}** | '
+                         f'{fmt(x["limit"], c.digits)}{unit} | {x["samples"][0]} / {x["samples"][1]} | {c.conditions} | {links} |')
+        self.lines.append('\n'.join(table))
+        self.lines.append('\n'.join(f'{i}. {n[0].upper() + n[1:]}.' for i, n in enumerate(notes, 1)))
+
     def build(self):
         ac, battery = 'AC Power', 'Battery Power'
+        self.history()
         session = groups(self.rows('ac-session'), protocol='ac-session-v1', power=ac)
         stats = {n: (med(g, 'peak_mib'), med(g, 'cpu_ms') / 1000, med(g, 'terminal_bytes'), med(g, 'wakeups'))
                  for n, g in session.items()}

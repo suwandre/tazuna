@@ -9,9 +9,15 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from . import pc_report as report
+    from . import pc_history as history, pc_report as report
 else:
+    import pc_history as history
     import pc_report as report
+import importlib.util
+_spec = importlib.util.spec_from_file_location('pc_regress', Path(__file__).resolve().parent.parent / 'bench/pc_regress.py')
+regress = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(regress)
+DATA = history.DATA
 
 
 class AggregationTests(unittest.TestCase):
@@ -166,6 +172,68 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding='utf-8'), self.files['img/pc-session-dark.svg'])
             with self.assertRaises(SystemExit):
                 report.main(['--invalid'])
+
+
+class HistoryTests(unittest.TestCase):
+    """The changes since the pinned round: medians, limits and the regression check."""
+
+    def change(self, **kw):
+        args = dict(value=lambda r: [r['ms']], conditions='AC', command='run it')
+        args.update(kw)
+        return history.Change('t', 'Test', 'A test metric', 'ms', 1, '1 → 2', ('ab', 'old'), ('ab', 'new'), **args)
+
+    def write(self, folder, rows):
+        (Path(folder) / 'ab.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+
+    def test_limit_is_the_median_plus_the_larger_of_ten_percent_and_twice_the_spread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = [dict(label='old', ms=v) for v in (100, 90, 110)]
+            rows += [dict(label='new', ms=v) for v in (10, 11, 9)] + [dict(label='new', ms=500, error='host busy')]
+            self.write(tmp, rows)
+            x = self.change().summary(Path(tmp))
+            self.assertEqual((x['before'], x['after'], x['samples']), (100, 10, (3, 3)))
+            self.assertAlmostEqual(x['margin'], .4)
+            self.assertAlmostEqual(x['limit'], 14)
+            self.write(tmp, rows[:3] + [dict(label='new', ms=10), dict(build='new', ms=10)])
+            self.assertAlmostEqual(self.change().summary(Path(tmp))['limit'], 11)
+
+    def test_too_few_or_invalid_samples_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(tmp, [dict(label='old', ms=1), dict(label='old', ms=2), dict(label='new', ms=1)])
+            with self.assertRaises(ValueError):
+                self.change().summary(Path(tmp))
+            self.write(tmp, [dict(label='old', ms=1), dict(label='old', ms=-2), dict(label='new', ms=1)])
+            with self.assertRaises(ValueError):
+                self.change().summary(Path(tmp))
+
+    def test_every_shipped_change_improved_and_its_limit_sits_between(self):
+        for c in history.CHANGES:
+            x = c.summary()
+            self.assertLess(x['after'], x['limit'], c.key)
+            self.assertLess(x['limit'], x['before'], c.key)
+            self.assertEqual(len(history.BY_KEY), len(history.CHANGES))
+
+    def test_the_check_passes_the_shipped_build_and_fails_the_one_before(self):
+        c = history.BY_KEY['turns-bytes']
+        stem = DATA / f'{c.after[0]}.jsonl'
+        self.assertEqual(regress.check('turns-bytes', stem, c.after[1])[0], 0)
+        code, message = regress.check('turns-bytes', stem, c.before[1])
+        self.assertEqual(code, 1)
+        self.assertIn('REGRESSION', message)
+        self.assertEqual(regress.check('turns-bytes', stem, 'missing')[0], 2)
+        self.assertEqual(regress.check('nope', stem)[0], 2)
+        self.assertEqual(regress.check('turns-bytes', DATA / 'absent.jsonl')[0], 2)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(regress.main(['--list']), 0)
+        self.assertEqual(out.getvalue().count('\n    '), len(history.CHANGES))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(regress.main([]), 2)
+
+    def test_the_report_lists_every_change(self):
+        page = report.Report(report.DATA).build()['PC-BENCHMARKS.md']
+        section = page.split('## Changes since')[1].split('\n## ')[0]
+        for c in history.CHANGES:
+            self.assertIn(c.metric, section)
 
 
 if __name__ == '__main__':

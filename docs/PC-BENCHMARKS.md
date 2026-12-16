@@ -7,7 +7,37 @@ These tests measure the terminal and its helpers, not model quality. The local s
 
 Medians unless noted. RSS sums the resident memory of the process tree and can count shared pages more than once. CPU percentages are relative to one logical core. A dash means no comparable result, never zero. Bars start at zero. Paired measurements of the same metric share a scale.
 
-Sections: [Idle](#idle-resource-use), [Startup](#time-to-first-input), [Typing](#typing-and-resuming), [Long sessions](#after-100-turns), [Ten minutes](#ten-minutes-of-steady-work), [Concurrency](#concurrent-sessions), [Rendering](#rendering-a-large-diff), [Commands](#stopping-an-external-command), [Energy](#energy-while-waiting-and-streaming), [Versions](#installation-and-versions).
+Sections: [Changes since 0.4.9](#changes-since-049), [Idle](#idle-resource-use), [Startup](#time-to-first-input), [Typing](#typing-and-resuming), [Long sessions](#after-100-turns), [Ten minutes](#ten-minutes-of-steady-work), [Concurrency](#concurrent-sessions), [Rendering](#rendering-a-large-diff), [Commands](#stopping-an-external-command), [Energy](#energy-while-waiting-and-streaming), [Versions](#installation-and-versions).
+
+## Changes since 0.4.9
+
+The sections after this one are the 0.4.9 round. Since then each change was measured against the build before it, alternating builds, on the same protocol. Not compared with other CLIs, and not pooled across power sources. 0.4.10 also fixed Escape leaving a running command ([stopping an external command](#stopping-an-external-command) shows 0.4.9). **Limit** is the regression limit for a later run of the same bench: the shipped median plus the larger of 10% and twice the shipped samples' spread; `bench/pc_regress.py` checks a run against it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/pc-changes-dark.svg">
+  <img alt="Changes since 0.4.9. Values in the table below." src="img/pc-changes-light.svg">
+</picture>
+
+| Change | Versions | Before | After | Limit | Samples | Power | Raw data |
+|---|---|---:|---:|---:|---:|---|---|
+| Ten minutes of steady work, own loop: CPU time | 0.4.10 → 0.4.12 | 32.2 s | **11.1 s** | 13.5 s | 2 / 2 | AC, Mac quiet | [1](../bench/realwork/pc-ab-sustained-0412-ac-mac.jsonl) |
+| Ten minutes of steady work, via Claude CLI: CPU time | 0.4.10 → 0.4.12 | 39.7 s | **16.1 s** | 17.7 s | 2 / 2 | AC, Mac quiet | [1](../bench/realwork/pc-ab-sustained-claude-0412-ac-mac.jsonl) |
+| Ten minutes of steady work, own loop: wakeups | 0.4.10 → 0.4.12 | 58.4/s | **33.5/s** | 36.8/s | 2 / 2 | AC, Mac quiet | [1](../bench/realwork/pc-ab-sustained-0412-ac-mac.jsonl) |
+| Ten minutes of steady work, own loop: terminal output | 0.4.12 → 0.4.13 | 3.85 MB | **2.70 MB** | 2.97 MB | 2 / 2 | AC, Mac quiet | [1](../bench/realwork/pc-ab-sustained-bytes-mac.jsonl) |
+| Ten streamed turns, own loop: terminal output | 0.4.15 → 0.4.16 | 439 KB | **224 KB** | 247 KB | 3 / 3 | AC, Mac quiet | [1](../bench/realwork/pc-scroll-bytes-mac.jsonl) |
+| Opening screen at rest: wakeups (1) | 0.4.10 → 0.4.11 | 56.4/s | **9.8/s** | 10.8/s | 5 / 5 | AC | [1](../bench/realwork/pc-ac-idle-0411-mac.jsonl), [2](../bench/realwork/pc-ac-idle-rest-mac.jsonl) |
+| 1 MiB paste: peak memory of the screen process | 0.4.11 → 0.4.12 | 126.3 MiB | **39.9 MiB** | 43.9 MiB | 5 / 5 | battery | [1](../bench/realwork/pc-paste-mem-paste1024-mac.jsonl) |
+| 100,000 files: a later message waits to leave the box (2) | 0.4.13 → 0.4.14 | 118.0 ms | **3.0 ms** | 8.6 ms | 10 / 10 | AC, Mac in use | [1](../bench/realwork/pc-send-held-files-mac.jsonl) |
+| 100,000 files: the first message waits to leave the box | 0.4.15 → 0.4.16 | 48.1 ms | **4.1 ms** | 7.7 ms | 4 / 5 | AC, Mac in use | [1](../bench/realwork/pc-send-held-first-mac.jsonl) |
+| 100,000 files: git per turn (3) | 0.4.15 → 0.4.16 | 600 ms | **280 ms** | 317 ms | 2 / 2 | AC | [1](../bench/realwork/pc-git-turns-files-0416-mac.jsonl) |
+| Launch in an empty repository: a typed key shows | 0.4.16 → 0.4.17 | 35.7 ms | **15.5 ms** | 20.3 ms | 5 / 5 | battery | [1](../bench/realwork/pc-start-ab-batt-mac.jsonl) |
+| Launch at 100,000 files: a typed key shows | 0.4.16 → 0.4.17 | 57.6 ms | **23.2 ms** | 35.6 ms | 3 / 3 | battery | [1](../bench/realwork/pc-start-ab-batt-mac.jsonl) |
+| Launch round: input ready (4) | 0.4.9 → 0.4.17 | 106.8 ms | **27.9 ms** | 32.5 ms | 20 / 20 | AC | [1](../bench/realwork/pc-startup-049-mac.jsonl), [2](../bench/realwork/pc-startup-0417-mac.jsonl) |
+
+1. The before build is 0.4.11 without the change, i.e. 0.4.10's loop.
+2. The two later messages of five sessions per build, pooled.
+3. Turns 1 and 2 of one session per build, every caller.
+4. Twenty fresh launches each, the other CLIs interleaved.
 
 ## A scripted coding session
 

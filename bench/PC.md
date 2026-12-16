@@ -486,6 +486,23 @@ For the large, typing, resume and repository runners, use separate files per wor
 - Rotate the starting CLI across five rounds. Answer terminal capability queries in a 120×40 PTY. Fresh empty Git repo and isolated settings, warm executable caches, Hermes's dedicated install home reused. Codex `--no-daemon`, OpenCode `--standalone`. Offline placeholders, not a signed-in account. With echo and canonical input off, send `zqv8` after first visible text, **without Enter**. Verify it remains on the rendered screen 400 ms later and review local previews for false positives before publishing. Delete the marker. Only share rows with `preview` removed.
 - On the first three rounds sample 15 s of idle starting at least 5 s after launch and at least 1 s after clearing input. Sample descendants via `libproc` every 25 ms during startup and 250 ms while idle. Calibrate Mach ticks against process CPU time. Keep cumulative counters for observed children even after they exit; sum RSS only for live processes. Short-lived children can be missed and RSS may double-count shared pages. The raw rows also include CPU ms, physical footprint, I/O, threads, descriptors, context switches and post-exit storage deltas. `home_delta` excludes preloaded config; `scratch_bytes` is what's still in the private temporary directory, not all files written on the machine.
 
+### Regression check (2026-12-16)
+
+Each change since 0.4.9 that moved a metric is listed in [`docs/pc_history.py`](../docs/pc_history.py) with its A/B files
+here; the report's [Changes since 0.4.9](../docs/PC-BENCHMARKS.md#changes-since-049) section is generated from it. A
+change's limit is the shipped median plus the larger of 10% and twice the spread of the shipped samples. To check a later
+build, run the change's bench again on this Mac and power source, then compare:
+
+```sh
+python3 bench/pc_regress.py --list          # keys, shipped medians, limits and the command for each
+python3 bench/pc_regress.py launch-input "$root/logs/startup.jsonl"
+python3 bench/pc_regress.py turns-bytes OUT.jsonl NEW   # rows labelled NEW by pc_ab_sustained
+```
+
+Exit 0 is within the limit, 1 a regression, 2 nothing comparable. Two samples per build (the ten-minute A/Bs) give a
+thin spread, which is why the floor is 10%; the git-per-turn limit rests on one session per build. Limits from this Mac
+do not apply to Windows or Linux: those get their own once their baselines exist.
+
 ## Remaining
 
 [Phase tracker in ROADMAP.md](../ROADMAP.md#pc-benchmark-phases-2026-12-14-v049). Mac edge cases done 2026-12-15. Next: **Windows**, then the Linux VM, then a frozen baseline per machine before any tuning.
@@ -507,4 +524,5 @@ Completed work and broader follow-ups:
 - [x] Initial large response, fenced diff, paging/resize, read coverage, paste, single-key distribution, resume and Git workspace screens.
 - [x] Quiet-window pilot: process energy while idle, waiting and streaming. Whole-machine idle differences were below background variation.
 - [x] Generated Mac report, light and dark charts and a CI check for stale output.
+- [x] Version history since 0.4.9 in the report, and regression limits with a check (`pc_regress.py`).
 - [ ] Validate large workloads across additional configurations. A rendered fenced diff is not a review of a tool's actual edits. Reserve memory-pressure tests for the disposable, resource-limited VM.

@@ -74,7 +74,9 @@ finished the Go fixes in half their time.
 
 **[Terminal performance report](docs/PC-BENCHMARKS.md)**: memory, CPU, startup, typing, long sessions and energy
 on an M5 Pro Mac. The same local simulator feeds each terminal a scripted session. Tazuna's own loop had the lowest
-peak memory in this test; Claude Code used the least CPU time. The Claude path includes the official CLI.
+peak memory in this test; Claude Code used the least CPU time. The Claude path includes the official CLI. That round
+was 0.4.9; [since then](docs/PC-BENCHMARKS.md#changes-since-049) the own loop's CPU over ten minutes of work fell to
+Claude Code's level, and input is ready at launch in 28 ms instead of 107.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-session-dark.svg">

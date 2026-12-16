@@ -4,6 +4,8 @@ on:
     paths: &report_paths
       - 'bench/realwork/pc-*.jsonl'
       - 'docs/pc_report.py'
+      - 'docs/pc_history.py'
+      - 'bench/pc_regress.py'
       - 'docs/test_pc_report.py'
       - 'docs/charts.py'
       - 'docs/PC-BENCHMARKS.md'

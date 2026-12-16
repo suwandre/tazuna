@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 547" width="760" height="547" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Changes since 0.4.9</title>
+<desc id="desc">tazuna after each change, and its regression limit, as a share of the build before. Lower is better. 10 min CPU, own: After (% of before): 34, Limit (% of before): 42; 10 min CPU, Claude: After (% of before): 40, Limit (% of before): 45; 10 min wakeups: After (% of before): 57, Limit (% of before): 63; 10 min output: After (% of before): 70, Limit (% of before): 77; 10 turns output: After (% of before): 51, Limit (% of before): 56; Wakeups at rest: After (% of before): 17, Limit (% of before): 19; 1 MiB paste peak: After (% of before): 32, Limit (% of before): 35; Later message wait: After (% of before): 3, Limit (% of before): 7; First message wait: After (% of before): 9, Limit (% of before): 16; Git per turn: After (% of before): 47, Limit (% of before): 53; Launch, empty repo: After (% of before): 43, Limit (% of before): 57; Launch, 100k files: After (% of before): 40, Limit (% of before): 62; Launch round input: After (% of before): 26, Limit (% of before): 30</desc>
+<text x="16.0" y="25.0" font-size="17" font-weight="650" text-anchor="start" fill="#0b0b0b">Changes since 0.4.9</text>
+<text x="744.0" y="24.0" font-size="12" font-weight="400" text-anchor="end" fill="#52514e">M5 Pro  /  v0.4.9 to v0.4.17</text>
+<text x="16.0" y="47.0" font-size="12" font-weight="400" text-anchor="start" fill="#52514e">tazuna after each change, and its regression limit, as a share of the build before. Lower is better</text>
+<text x="16.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">Change</text>
+<text x="192.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">After (% of before)</text>
+<text x="478.0" y="81.0" font-size="12" font-weight="600" text-anchor="start" fill="#52514e">Limit (% of before)</text>
+<text x="16.0" y="111.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">10 min CPU, own</text>
+<rect x="192" y="100" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="100" width="82.3286" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">34</text>
+<rect x="478" y="100" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="100" width="100.1688" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="111.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">42</text>
+<text x="16.0" y="145.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">10 min CPU, Claude</text>
+<rect x="192" y="134" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="134" width="96.8282" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">40</text>
+<rect x="478" y="134" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="134" width="106.5111" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="145.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">45</text>
+<text x="16.0" y="179.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">10 min wakeups</text>
+<rect x="192" y="168" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="168" width="137.1270" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="179.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">57</text>
+<rect x="478" y="168" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="168" width="150.8397" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="179.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">63</text>
+<text x="16.0" y="213.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">10 min output</text>
+<rect x="192" y="202" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="202" width="168.1818" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">70</text>
+<rect x="478" y="202" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="202" width="185.0000" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="213.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">77</text>
+<text x="16.0" y="247.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">10 turns output</text>
+<rect x="192" y="236" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="236" width="122.4805" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">51</text>
+<rect x="478" y="236" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="236" width="134.7285" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="247.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">56</text>
+<text x="16.0" y="281.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Wakeups at rest</text>
+<rect x="192" y="270" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="270" width="41.6771" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="281.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">17</text>
+<rect x="478" y="270" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="270" width="45.8449" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="281.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">19</text>
+<text x="16.0" y="315.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">1 MiB paste peak</text>
+<rect x="192" y="304" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="304" width="75.6014" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">32</text>
+<rect x="478" y="304" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="304" width="83.1616" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="315.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">35</text>
+<text x="16.0" y="349.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Later message wait</text>
+<rect x="192" y="338" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="338" width="6.0841" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="349.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">3</text>
+<rect x="478" y="338" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="338" width="17.4412" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="349.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">7</text>
+<text x="16.0" y="383.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">First message wait</text>
+<rect x="192" y="372" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="372" width="20.3985" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="383.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">9</text>
+<rect x="478" y="372" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="372" width="38.3095" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="383.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">16</text>
+<text x="16.0" y="417.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Git per turn</text>
+<rect x="192" y="406" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="406" width="111.5635" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="417.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">47</text>
+<rect x="478" y="406" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="406" width="126.4892" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="417.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">53</text>
+<text x="16.0" y="451.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Launch, empty repo</text>
+<rect x="192" y="440" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="440" width="103.9020" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="451.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">43</text>
+<rect x="478" y="440" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="440" width="136.0781" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="451.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">57</text>
+<text x="16.0" y="485.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Launch, 100k files</text>
+<rect x="192" y="474" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="474" width="96.3886" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="485.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">40</text>
+<rect x="478" y="474" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="474" width="147.9067" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="485.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">62</text>
+<text x="16.0" y="519.0" font-size="13" font-weight="400" text-anchor="start" fill="#0b0b0b">Launch round input</text>
+<rect x="192" y="508" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="192" y="508" width="62.4043" height="12" rx="2" fill="#2a78d6"/>
+<text x="458.0" y="519.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">26</text>
+<rect x="478" y="508" width="185" height="12" rx="2" fill="#e1e0d9"/>
+<rect x="478" y="508" width="72.7116" height="12" rx="2" fill="#2a78d6"/>
+<text x="744.0" y="519.0" font-size="13" font-weight="400" text-anchor="end" fill="#0b0b0b">30</text>
+</svg>
