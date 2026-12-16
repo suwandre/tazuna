@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.19 (not released yet): a launch fetches the model catalogs only when they are over an hour old
+
+- **The terminal fetched every public model catalog at each launch** (OpenRouter's list, kenari's, SubRouter's and
+  TokenRouter's prices: about 3.7 MB, each parsed whole), whatever the age of the copy it keeps. It now follows the
+  desktop app's rule: the catalogs when the kept copy is over an hour old, a keyed provider's list when they are or when
+  it has none yet. "Refresh the model list" still fetches at once.
+
+| Per launch, copies under an hour old (`pc_start_net.py`, battery, medians) | 0.4.18 | 0.4.19 |
+|---|---:|---:|
+| Downloaded | 3.86 MB | 4.9 KB |
+| CPU, first 15 s, process tree | 174 ms | 130 ms |
+| Peak memory, process tree | 44.1 MiB | 37.3 MiB |
+| Input ready | 27.5 ms | 28.2 ms |
+
+Tier 0 within noise: binary 7,967,472 bytes both, render 5-6 ms both, UI 8.1-8.3 MB against 8.4, startup 5.5-6.7 ms
+against 6.1.
+
 ## Bench: network at launch, onboarding and exit across eight CLIs (2026-12-17)
 
 `bench/pc_network.py` (`pc-network-mac.jsonl`): each CLI with its defaults, sandboxed to localhost, behind a proxy that

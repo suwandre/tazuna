@@ -473,6 +473,19 @@ it quit, in 199 launches across this round, the launch round and the cold round 
 sent; for runs with work see the checklist below). Slowest exit per CLI over those rounds: tazuna 24 ms, Maki 33, Codex 38, OpenCode 83, Dirge 123, Goose 272,
 Claude Code 283, pi 335.
 
+
+**Catalogs at launch (0.4.19 candidate, 2026-12-17).** Those six hosts were the screen's start thread: OpenRouter's
+model list, kenari's, SubRouter's and TokenRouter's prices, fetched at every launch whatever the age of the kept copy
+(models.dev and the update check already wait a day). The desktop app already fetched them only when the kept copy was
+over an hour old, and a keyed provider's list when stale or missing; the terminal now uses the same rule
+(`models::lists_to_refresh`). [`pc_start_net.py`](pc_start_net.py) launches each build through a proxy that forwards
+and counts bytes, in a home primed by one launch, 15 s per launch, six ABBA rounds on battery
+([data](realwork/pc-start-net-mac.jsonl)). Medians: downloaded per launch 3.86 MB → **4.9 KB** (what is left is the
+official `claude` CLI's own request to api.anthropic.com during tazuna's login check); the process tree's CPU in the
+first 15 s 174 → **130 ms**, and its peak 44.1 → **37.3 MiB** (seven and five launches in which the `claude` login check
+did not start within the window; in those where it did, 223 → 178 ms and 196 → 194 MiB). Input ready unchanged
+(27.5 and 28.2 ms).
+
 ```sh
 python3 bench/pc_network.py --rounds 3 "$root" "$root/logs/network.jsonl" tazuna claude goose maki dirge pi codex opencode
 ```

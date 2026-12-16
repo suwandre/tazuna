@@ -973,10 +973,19 @@ pub fn refresh_openrouter() {
 
 /// At start, for each provider whose list needs its key and has one set (Mortera, CheaperInference, the `Source::List`
 /// ones): its model list into the data folder, where `/model` reads it (a slow or absent answer leaves the last copy).
-pub fn refresh_mortera() {
-    refresh_omniroute();
-    refresh_lists(&[]);
-    crate::oauth::refresh_models();
+/// The lists to fetch at start, the same rule in the terminal and the desktop app: the public catalogs (OpenRouter, kenari,
+/// SubRouter's and TokenRouter's prices, the OAuth providers', OmniRoute's) only when the kept copy is over an hour old,
+/// and a keyed provider's list when they are, or when it has none yet (a newly configured provider). Before 0.4.19 the
+/// terminal fetched all of them at every start, about 3.7 MB, each parsed whole.
+pub(crate) fn lists_to_refresh(dir: Option<&Path>, has_key: impl Fn(&str) -> bool) -> (bool, Vec<&'static Login>) {
+    let stale = catalog_stale(dir);
+    (stale, configured_keyed_lists(dir, has_key).into_iter().filter_map(|(l, cached)| (stale || !cached).then_some(l)).collect())
+}
+
+/// No copy of OpenRouter's list, or one over an hour old.
+pub(crate) fn catalog_stale(dir: Option<&Path>) -> bool {
+    dir.and_then(|d| std::fs::metadata(d.join("openrouter-models.json")).and_then(|m| m.modified()).ok())
+        .is_none_or(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 3600))
 }
 
 fn keyed_lists() -> impl Iterator<Item = (&'static Login, String)> {
@@ -3234,6 +3243,25 @@ mod tests {
         assert!(configured_keyed_lists(Some(&dir), |_| false).is_empty());
         std::fs::write(dir.join("mortera-models.json"), r#"{"data":[{"id":"model"}]}"#).unwrap();
         assert_eq!(status(), [("Mortera", true)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_fetches_the_catalogs_only_when_over_an_hour_old() {
+        let dir = std::env::temp_dir().join(format!("tazuna-lists-at-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mortera = |var: &str| var == "MORTERA_API_KEY";
+        let names = |(stale, lists): (bool, Vec<&'static Login>)| (stale, lists.into_iter().map(|l| l.name).collect::<Vec<_>>());
+        assert_eq!(names(lists_to_refresh(None, mortera)), (true, vec!["Mortera"]), "no data folder: everything");
+        assert_eq!(names(lists_to_refresh(Some(&dir), mortera)), (true, vec!["Mortera"]), "no copy yet: everything");
+        let catalog = dir.join("openrouter-models.json");
+        std::fs::write(&catalog, r#"{"data":[]}"#).unwrap();
+        assert_eq!(names(lists_to_refresh(Some(&dir), mortera)), (false, vec!["Mortera"]), "a fresh catalog, a keyed list never loaded");
+        std::fs::write(dir.join("mortera-models.json"), r#"{"data":[{"id":"model"}]}"#).unwrap();
+        assert_eq!(names(lists_to_refresh(Some(&dir), mortera)), (false, vec![]), "both fresh: nothing");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3601);
+        std::fs::File::options().append(true).open(&catalog).unwrap().set_modified(old).unwrap();
+        assert_eq!(names(lists_to_refresh(Some(&dir), mortera)), (true, vec!["Mortera"]), "over an hour: everything again");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

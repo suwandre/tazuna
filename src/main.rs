@@ -1731,12 +1731,8 @@ fn app_server(a: &Args) -> Result<()> {
     fetch_balance(&tx, None);
     // Each desktop conversation has its own process: refresh a stale catalog once an hour, but don't let a fresh
     // public list hide a newly configured provider whose list has never loaded.
-    let dir = labels::dir().ok();
-    let stale = dir.as_ref().and_then(|d| std::fs::metadata(d.join("openrouter-models.json")).and_then(|m| m.modified()).ok())
-        .is_none_or(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 3600));
     let mut pending_lists = HashSet::new();
-    let lists = models::configured_keyed_lists(dir.as_deref(), |var| models::key(var).is_some()).into_iter()
-        .filter_map(|(l, cached)| (stale || !cached).then_some(l));
+    let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
     app_refresh_lists(lists, stale, &mut pending_lists, &tx);
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
     std::thread::spawn(models::refresh_local);
@@ -4670,11 +4666,20 @@ fn run_live(
             if let Some(ms) = models::key_models("SUBROUTER_API_KEY") {
                 let _ = tx.send(json!({"type": "tazuna_key_models", "var": "SUBROUTER_API_KEY", "models": ms}));
             }
-            // the model servers on this machine, then Mortera's and OpenRouter's lists and models.dev's catalog for /model,
-            // kept in the data folder
+            // the model servers on this machine, then the keyed providers' lists and the public catalogs for /model, kept in
+            // the data folder: only those over an hour old or missing (models::lists_to_refresh, as the desktop app does)
             models::refresh_local();
-            models::refresh_mortera();
-            models::refresh_openrouter();
+            let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
+            if stale {
+                models::refresh_omniroute();
+            }
+            for l in lists {
+                models::refresh_lists(l.vars);
+            }
+            if stale {
+                crate::oauth::refresh_models();
+                models::refresh_openrouter();
+            }
         }
     });
     // a newer release, said once a day (versions::update_notice); off the UI thread: it may ask GitHub
