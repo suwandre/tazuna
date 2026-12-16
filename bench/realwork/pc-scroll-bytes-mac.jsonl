@@ -1,0 +1,6 @@
+{"build": "0.4.15", "round": 1, "turns": 10, "cpu_ms": 767.54, "terminal_bytes": 442449}
+{"build": "0.4.16 candidate", "round": 1, "turns": 10, "cpu_ms": 773.5, "terminal_bytes": 228144}
+{"build": "0.4.15", "round": 2, "turns": 10, "cpu_ms": 803.72, "terminal_bytes": 438622}
+{"build": "0.4.16 candidate", "round": 2, "turns": 10, "cpu_ms": 778.57, "terminal_bytes": 224490}
+{"build": "0.4.15", "round": 3, "turns": 10, "cpu_ms": 815.62, "terminal_bytes": 435769}
+{"build": "0.4.16 candidate", "round": 3, "turns": 10, "cpu_ms": 793.09, "terminal_bytes": 224454}

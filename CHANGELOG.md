@@ -16,6 +16,47 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.16 (2026-12-16): half the bytes to the terminal while a reply streams, and a large repository no longer holds the first message or a turn's end
+
+- **The terminal moves the rows that moved.** Streamed text pushes the transcript up a row at a time, and every row of it
+  went out again: 97 frames of 1,962 carried 59% of a scripted session's bytes. The screen tazuna draws to is kept as
+  the terminal shows it (20 bytes a cell), and a frame whose changed rows are rows already on screen, a few rows higher
+  or lower, sets a scroll region and moves them with VT100's own line feed or reverse index; what still differs is
+  drawn. `TAZUNA_NO_SCROLL=1` draws them as before, for a terminal that gets scroll regions wrong.
+- **The first message no longer waits for git or a shell.** Starting the agent listed the repository's nested
+  CLAUDE.md and AGENTS.md files with `git ls-files` (24-32 ms at 100,000 files) and read the date with `sh -c date`
+  (about 8 ms), on the screen's thread. The list is now made on a thread as the session opens (one added to git before
+  that message is listed from the next start), and the date comes from the C library (Git Bash's `date` on Windows).
+- **A turn's end asks git about the changed files only.** The check for debugging leftovers ran `git status` and
+  `git diff HEAD` of the whole tree on the screen's thread at every turn's end, about 175 ms at 100,000 files, a turn
+  that changed no code included: it now asks about the changed code files, and nothing when there are none. The run
+  log's `diff --shortstat HEAD` asks about the files that differ from HEAD (a staged rename counts as its new file), and
+  the files panel takes the tree the turn's end just read instead of reading it again.
+
+The PC benchmark's scripted sessions on AC, local simulator, own loop:
+
+| | 0.4.15 | 0.4.16 |
+|---|---|---|
+| Ten turns of steady work: bytes to the terminal (3 runs each, alternating) | 436-442 KB | **224-228 KB** |
+| The same runs: tazuna's CPU | 0.77, 0.80, 0.82 s | 0.77, 0.78, 0.79 s |
+| 100,000 files: a session's first message leaves the box (median of 4 and 5) | 48.1 ms | **4.1 ms** |
+| 100,000 files: git per turn, turns 1 and 2 (every call logged) | 603, 596 ms | 289, 270 ms |
+
+Claude Code sends 222 KB for the same ten turns. At 100,000 files the screen's thread now runs about 130 ms of git at a
+turn's end (one `git status`, and the narrowed stat), where it ran about 360 (the 0.4.11 count of 195 left out the
+leftovers check, whose `git -C` calls the logging shim took for the agent's). Data: `pc-scroll-bytes-mac.jsonl`,
+`pc-send-held-first-mac.jsonl`, `pc-git-turns-files-0416-mac.jsonl`. A drawing benchmark in the tests
+(`cargo test --release draw_time -- --ignored --nocapture`, 3,000 frames of a streamed reply at 120x40) sends 687 →
+219 KB, the search for moved rows costing about 3 µs a frame.
+
+Storage, the steady-work protocol on the Claude path for 60 turns: the session's home grew 4.00 MB, against 4.97 MB
+on 0.4.13 (`pc-storage-claude-0416-mac.jsonl`): the first protocol measurement of 0.4.14's slimmer recordings.
+
+Tier 0, alternating against the same commit without the scrolling: binary 7,934,352 → 7,950,896 bytes; UI memory
+while animating 7.9-8.1 → 8.3-8.5 MB (8.1-8.2 with `TAZUNA_NO_SCROLL=1`: the kept screen and the frame's list of cells,
+the rest the search's copies of the rows a frame changes); startup and UI CPU within noise. Nothing sent to a model
+changed.
+
 ## 0.4.15 (2026-12-16): a model server's effort levels are also read from `reasoning.supported_efforts`
 
 - A model server that lists each model's effort levels under `reasoning.supported_efforts`, not the usual

@@ -330,35 +330,180 @@ fn osc11_colour(got: &[u8]) -> Option<(u8, u8, u8)> {
 /// The terminal as tazuna draws to it: crossterm's, with the frame drawn here (`draw`) and the size read with one ioctl.
 pub struct Tty<W: std::io::Write = std::io::Stdout> {
     inner: ratatui::backend::CrosstermBackend<W>,
-    /// What each cell on the terminal shows, as far as a space needs: drawn by this backend since the last clear.
+    /// What each cell on the terminal shows: drawn by this backend since the last clear.
     shown: Shown,
+    /// Rows that moved are moved by the terminal (`Shown::scroll`); TAZUNA_NO_SCROLL=1 draws them, for a terminal that
+    /// gets scroll margins wrong.
+    scroll: bool,
 }
 
-/// The cells the terminal shows, by what makes a space look as it does: its background and its modifiers. A space whose
-/// text colour alone changed looks the same, and is not sent: streamed text fades in, and the spaces after the newest
-/// line went out again in each frame of the fade for a colour no one sees (half a frame's bytes, PC benchmark 0.4.12).
+/// The cells the terminal shows (None: not known). A space whose text colour alone changed looks the same, and is not
+/// sent: streamed text fades in, and the spaces after the newest line went out again in each frame of the fade for a
+/// colour no one sees (half a frame's bytes, PC benchmark 0.4.12). Kept whole, so a frame that moves rows up or down
+/// can have the terminal move them (`scroll`).
 #[derive(Default)]
 struct Shown {
     width: usize,
-    cells: Vec<Option<Pen>>,
+    cells: Vec<Option<Seen>>,
+    /// Each row's key (`row_key`) as last worked out, None where the row changed since.
+    keys: Vec<Option<Option<u64>>>,
 }
 
-/// A space as the terminal shows it.
+/// A row's cells folded into one number, the same for rows that look the same; None with a cell not known.
+fn row_key(row: &[Option<Seen>]) -> Option<u64> {
+    row.iter().try_fold(0, |acc, c| c.map(|c| c.hash(acc)))
+}
+
+/// A cell as the terminal shows it: one character (a cell of more, an emoji with its variation, is not kept: not known),
+/// or TAIL, the right half of a wide one. 20 bytes, where ratatui's cell takes 48.
 #[derive(Clone, Copy, PartialEq)]
-struct Pen {
-    space: bool,
+struct Seen {
+    ch: char,
+    fg: ratatui::style::Color,
     bg: ratatui::style::Color,
     underline: ratatui::style::Color,
     modifier: ratatui::style::Modifier,
 }
 
+/// The column a wide character covers past its own.
+const TAIL: char = '\0';
+
+impl Seen {
+    fn of(c: &ratatui::buffer::Cell) -> Option<Seen> {
+        let mut chars = c.symbol().chars();
+        let ch = chars.next().filter(|&ch| ch != TAIL && chars.next().is_none())?;
+        Some(Seen { ch, fg: c.fg, bg: c.bg, underline: c.underline_color, modifier: c.modifier })
+    }
+
+    fn tail(c: &ratatui::buffer::Cell) -> Seen {
+        Seen { ch: TAIL, fg: c.fg, bg: c.bg, underline: c.underline_color, modifier: c.modifier }
+    }
+
+    /// A space shows no text colour.
+    fn plain_space(&self) -> bool {
+        self.ch == ' ' && !space_shows(self.modifier)
+    }
+
+    fn looks(&self, o: &Seen) -> bool {
+        self == o || self.plain_space() && o.plain_space() && (self.bg, self.underline, self.modifier) == (o.bg, o.underline, o.modifier)
+    }
+
+    /// The same for cells that `looks` the same (a row's, folded: `h` is the cells before). Not SipHash: rows are compared
+    /// after their keys match.
+    fn hash(&self, h: u64) -> u64 {
+        let fg = if self.plain_space() { ratatui::style::Color::Reset } else { self.fg };
+        let mix = |h: u64, n: u64| (h.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        let a = u64::from(self.ch) | u64::from(self.modifier.bits()) << 32 | (colour_bits(self.underline) as u64) << 48;
+        mix(mix(h, a), colour_bits(fg) | colour_bits(self.bg) << 32)
+    }
+
+    fn cell(&self) -> ratatui::buffer::Cell {
+        let mut c = ratatui::buffer::Cell::default();
+        c.set_char(self.ch);
+        (c.fg, c.bg, c.underline_color, c.modifier) = (self.fg, self.bg, self.underline, self.modifier);
+        c
+    }
+}
+
+/// A colour as one number, different for different colours (the underline's is cut to 16 bits: keys are compared, and
+/// the rows they match checked cell by cell).
+fn colour_bits(c: ratatui::style::Color) -> u64 {
+    use ratatui::style::Color::*;
+    match c {
+        Reset => 0,
+        Indexed(i) => 0x100 | u64::from(i),
+        Rgb(r, g, b) => 0x0100_0000 | u64::from(r) << 16 | u64::from(g) << 8 | u64::from(b),
+        Black => 1, Red => 2, Green => 3, Yellow => 4, Blue => 5, Magenta => 6, Cyan => 7, Gray => 8, DarkGray => 9,
+        LightRed => 10, LightGreen => 11, LightYellow => 12, LightBlue => 13, LightMagenta => 14, LightCyan => 15, White => 16,
+    }
+}
+
+/// Rows a frame moved: `top..=bottom` scrolled up `up` rows (down where negative).
+struct Scroll {
+    top: usize,
+    bottom: usize,
+    up: isize,
+}
+
 impl Shown {
-    fn at(&mut self, x: u16, y: u16) -> Option<&mut Option<Pen>> {
+    /// The rows that moved, where the terminal moving them (ESC[top;bottom r, ESC[n S) leaves fewer rows to draw: streamed
+    /// text pushes the transcript up a row at a time, and every row of it went out again (59% of a scripted session's
+    /// bytes, PC benchmark 0.4.15). `next`: the frame as it will show (`self` with `content`).
+    /// `touched`: the rows the frame draws in, as they will show (the others stay as they are). Their keys only are worked
+    /// out, and the rows' that changed since the last time: the whole screen's, copied and hashed for every frame of a
+    /// fade, cost a streamed session 8% more CPU.
+    fn scroll(&mut self, touched: &[(usize, Vec<Option<Seen>>)]) -> Option<Scroll> {
+        let w = self.width;
+        let h = if w == 0 { 0 } else { self.cells.len() / w };
+        if h < 4 || touched.len() < 3 {
+            return None;
+        }
+        self.keys.resize(h, None);
+        for r in 0..h {
+            if self.keys[r].is_none() {
+                self.keys[r] = Some(row_key(&self.cells[r * w..(r + 1) * w]));
+            }
+        }
+        let was: Vec<Option<u64>> = self.keys.iter().map(|k| k.flatten()).collect();
+        let (mut now, mut drawn) = (was.clone(), vec![None; h]);
+        for (n, (r, row)) in touched.iter().enumerate() {
+            (now[*r], drawn[*r]) = (row_key(row), Some(n));
+        }
+        let next = |r: usize| drawn[r].map_or(&self.cells[r * w..(r + 1) * w], |n: usize| &touched[n].1[..]);
+        let same = |a: usize, b: usize| now[a].is_some() && now[a] == was[b] && next(a).iter().zip(&self.cells[b * w..(b + 1) * w]).all(|(n, s)| n.zip(*s).is_some_and(|(n, s)| n.looks(&s)));
+        // the move that matches most rows that changed
+        let mut best: Option<(usize, isize)> = None;
+        for k in 1..h as isize {
+            for up in [k, -k] {
+                let n = (0..h).filter(|&r| now[r] != was[r] && (r as isize + up) >= 0 && ((r as isize + up) as usize) < h && same(r, (r as isize + up) as usize)).count();
+                if n >= 3 && best.is_none_or(|(b, _)| n > b) {
+                    best = Some((n, up));
+                }
+            }
+        }
+        let (_, up) = best?;
+        let moved: Vec<usize> = (0..h).filter(|&r| now[r] != was[r] && (r as isize + up) >= 0 && ((r as isize + up) as usize) < h && same(r, (r as isize + up) as usize)).collect();
+        let (first, last) = (*moved.first()?, *moved.last()?);
+        let (top, bottom) = if up > 0 { (first, last + up as usize) } else { ((first as isize + up) as usize, last) };
+        let plan = Scroll { top, bottom, up };
+        // rows to draw after the move against rows to draw without it; every row drawn after it must be known
+        let after = (top..=bottom).filter(|&r| plan.from(r).is_none_or(|b| !same(r, b))).collect::<Vec<_>>();
+        let before = (top..=bottom).filter(|&r| now[r] != was[r] || now[r].is_none()).count();
+        (after.len() + 2 <= before && after.iter().all(|&r| next(r).iter().all(Option::is_some))).then_some(plan)
+    }
+
+    /// Moves the rows as the terminal did; the rows it opened are not known.
+    fn shift(&mut self, s: &Scroll) {
+        let w = self.width;
+        let old = self.cells[s.top * w..(s.bottom + 1) * w].to_vec();
+        for r in s.top..=s.bottom {
+            let row = &mut self.cells[r * w..(r + 1) * w];
+            match s.from(r) {
+                Some(b) => row.copy_from_slice(&old[(b - s.top) * w..(b - s.top + 1) * w]),
+                None => row.fill(None),
+            }
+        }
+        // a moved row keeps its key
+        if self.keys.len() > s.bottom {
+            let keys = self.keys[s.top..=s.bottom].to_vec();
+            for r in s.top..=s.bottom {
+                self.keys[r] = s.from(r).and_then(|b| keys[b - s.top]);
+            }
+        }
+    }
+
+    fn stale(&mut self, r: usize) {
+        if let Some(k) = self.keys.get_mut(r) {
+            *k = None;
+        }
+    }
+
+    fn at(&mut self, x: u16, y: u16) -> Option<&mut Option<Seen>> {
         let (x, y) = (x as usize, y as usize);
         if x >= self.width {
             // a wider frame than before: what was known goes (a resize clears the screen anyway)
             self.width = x + 1;
-            self.cells.clear();
+            self.forget();
         }
         let i = y * self.width + x;
         if i >= self.cells.len() {
@@ -369,6 +514,37 @@ impl Shown {
 
     fn forget(&mut self) {
         self.cells.clear();
+        self.keys.clear();
+    }
+}
+
+/// `cells` (rows of `w`) once `cell` is drawn at `x`, `y`, as a terminal does it: over either half of a wide character the
+/// other half goes blank (in colours not known here), and a wide one covers the column after it.
+fn put(cells: &mut [Option<Seen>], w: usize, x: usize, y: usize, cell: &ratatui::buffer::Cell) {
+    let wide = unicode_width::UnicodeWidthStr::width(cell.symbol()).max(1);
+    let tail = |c: &Option<Seen>| c.is_some_and(|s| s.ch == TAIL);
+    let i = y * w + x;
+    if x > 0 && cells.get(i).is_some_and(tail) {
+        cells[i - 1] = None;
+    }
+    if x + wide < w && cells.get(i + wide).is_some_and(tail) {
+        cells[i + wide] = None;
+    }
+    if let Some(c) = cells.get_mut(i) {
+        *c = Seen::of(cell);
+    }
+    for k in 1..wide {
+        if x + k < w && let Some(c) = cells.get_mut(i + k) {
+            *c = Some(Seen::tail(cell));
+        }
+    }
+}
+
+impl Scroll {
+    /// The row that row `r` shows after the move, None for a row it opened.
+    fn from(&self, r: usize) -> Option<usize> {
+        let b = r as isize + self.up;
+        (b >= self.top as isize && b <= self.bottom as isize).then_some(b as usize)
     }
 }
 
@@ -383,12 +559,33 @@ pub type Term = ratatui::Terminal<Tty>;
 /// `ratatui::init` on that backend: raw mode, the alternate screen and the panic hook that restores them are ratatui's.
 pub fn init_term() -> Term {
     drop(ratatui::init());
-    ratatui::Terminal::new(Tty::new(std::io::stdout())).expect("failed to initialize terminal")
+    let mut tty = Tty::new(std::io::stdout());
+    tty.blank();
+    ratatui::Terminal::new(tty).expect("failed to initialize terminal")
 }
 
 impl<W: std::io::Write> Tty<W> {
+    /// The screen is blank (cleared, or the alternate screen just entered), in the colours of no style: its cells are known.
+    /// Where they were not, rows moved over the terminal's own background were never found the same (`--theme terminal`
+    /// draws no ground).
+    fn blank(&mut self) {
+        use ratatui::backend::Backend;
+        match self.size() {
+            Ok(size) => self.blank_at(size),
+            Err(_) => self.shown.forget(),
+        }
+    }
+
+    fn blank_at(&mut self, size: ratatui::layout::Size) {
+        use ratatui::style::{Color, Modifier};
+        self.shown.forget();
+        let blank = Seen { ch: ' ', fg: Color::Reset, bg: Color::Reset, underline: Color::Reset, modifier: Modifier::empty() };
+        self.shown.width = size.width as usize;
+        self.shown.cells = vec![Some(blank); size.width as usize * size.height as usize];
+    }
+
     pub fn new(writer: W) -> Self {
-        Tty { inner: ratatui::backend::CrosstermBackend::new(writer), shown: Shown::default() }
+        Tty { inner: ratatui::backend::CrosstermBackend::new(writer), shown: Shown::default(), scroll: std::env::var_os("TAZUNA_NO_SCROLL").is_none() }
     }
 }
 
@@ -407,6 +604,66 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         let (mut fg, mut bg, mut underline, mut modifier) = (Color::Reset, Color::Reset, Color::Reset, Modifier::empty());
         // where the next character prints, when certain (after a one-column character)
         let mut cursor: Option<(u16, u16)> = None;
+        // the cells to draw, as references (a list of the cells themselves took 300 KB for a full frame at 120x40)
+        let given: Vec<(u16, u16, &'a ratatui::buffer::Cell)> = content.collect();
+        // the cells a move leaves to draw that the frame did not give (they were the same where they were)
+        let mut made: Vec<ratatui::buffer::Cell> = Vec::new();
+        // rows that moved: the terminal moves them, and what still differs is drawn, in this order (Ok: one of `given`,
+        // Err: one of `made`)
+        let mut order: Option<Vec<(u16, u16, Result<usize, usize>)>> = None;
+        let width = self.shown.width;
+        let rows = if width == 0 { 0 } else { self.shown.cells.len() / width };
+        if self.scroll && given.len() >= 2 * width && width > 0 && given.iter().all(|(x, y, _)| (*x as usize) < width && (*y as usize) < rows)
+            && given.windows(2).all(|p| (p[0].1, p[0].0) < (p[1].1, p[1].0))
+        {
+            // the rows the frame draws in, as they will show, and where each of their cells is in `given`
+            let mut touched: Vec<(usize, Vec<Option<Seen>>)> = Vec::new();
+            let mut at: Vec<Vec<u32>> = Vec::new();
+            for (n, (x, y, c)) in given.iter().enumerate() {
+                let y = *y as usize;
+                if touched.last().is_none_or(|t| t.0 != y) {
+                    touched.push((y, self.shown.cells[y * width..(y + 1) * width].to_vec()));
+                    at.push(vec![u32::MAX; width]);
+                }
+                put(&mut touched.last_mut().expect("pushed").1, width, *x as usize, 0, c);
+                at.last_mut().expect("pushed")[*x as usize] = n as u32;
+            }
+            if let Some(s) = self.shown.scroll(&touched) {
+                // row by row: the rows above, the moved ones (what still differs once they moved, worked out before the move:
+                // the row it brings is still where it was), the rows below
+                let mut list: Vec<(u16, u16, Result<usize, usize>)> = (0..given.len()).filter(|&i| (given[i].1 as usize) < s.top).map(|i| (given[i].0, given[i].1, Ok(i))).collect();
+                for r in s.top..=s.bottom {
+                    let drawn = touched.iter().position(|t| t.0 == r);
+                    let row = drawn.map_or(&self.shown.cells[r * width..(r + 1) * width], |n| &touched[n].1[..]);
+                    for x in 0..width {
+                        let (shows, n) = (s.from(r).and_then(|b| self.shown.cells[b * width + x]), row[x]);
+                        if n.is_some_and(|n| n.ch == TAIL || shows.is_some_and(|s| s.looks(&n))) {
+                            continue;
+                        }
+                        match (drawn.map(|d| at[d][x]).filter(|&i| i != u32::MAX), n) {
+                            (Some(i), _) => list.push((x as u16, r as u16, Ok(i as usize))),
+                            (None, Some(n)) => {
+                                made.push(n.cell());
+                                list.push((x as u16, r as u16, Err(made.len() - 1)));
+                            }
+                            (None, None) => {}
+                        }
+                    }
+                }
+                list.extend((0..given.len()).filter(|&i| (given[i].1 as usize) > s.bottom).map(|i| (given[i].0, given[i].1, Ok(i))));
+                order = Some(list);
+                let w = self.inner.writer_mut();
+                // VT100's own: a line feed on the region's last row moves it up, a reverse index (ESC M) on its first down
+                // (ESC[n S is not in every terminal: pyte, the PC benchmark's, has no such thing)
+                let (edge, step) = if s.up > 0 { (s.bottom, "\n") } else { (s.top, "\x1bM") };
+                write!(w, "\x1b[{};{}r\x1b[{};1H{}\x1b[r", s.top + 1, s.bottom + 1, edge + 1, step.repeat(s.up.unsigned_abs()))?;
+                self.shown.shift(&s);
+            }
+        }
+        let content: Vec<(u16, u16, &ratatui::buffer::Cell)> = match order {
+            Some(o) => o.into_iter().map(|(x, y, c)| (x, y, match c { Ok(i) => given[i].2, Err(j) => &made[j] })).collect(),
+            None => given,
+        };
         // spaces left out since the last character sent, in a row from it
         let mut held: Vec<(u16, u16, &ratatui::buffer::Cell)> = Vec::new();
         let w = self.inner.writer_mut();
@@ -452,10 +709,9 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
             *cursor = (one && x + 1 < u16::MAX).then_some((x + 1, y));
             Ok(())
         };
-        for (x, y, cell) in content {
-            let pen = Pen { space: cell.symbol() == " ", bg: cell.bg, underline: cell.underline_color, modifier: cell.modifier };
-            let shown = self.shown.at(x, y);
-            if pen.space && !space_shows(cell.modifier) && shown.as_deref().is_some_and(|s| *s == Some(pen)) {
+        for &(x, y, cell) in &content {
+            let seen = Seen::of(cell);
+            if seen.is_some_and(|n| n.plain_space() && self.shown.at(x, y).as_deref().is_some_and(|s| s.is_some_and(|s| s.looks(&n)))) {
                 // left out, unless more is sent right after it
                 if held.last().map_or(cursor == Some((x, y)), |&(hx, hy, _)| hy == y && hx + 1 == x) {
                     held.push((x, y, cell));
@@ -464,14 +720,9 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
                 }
                 continue;
             }
-            if let Some(s) = shown {
-                *s = Some(pen);
-            }
-            // a wide character covers the cells after it: what they show is not known
-            for k in 1..unicode_width::UnicodeWidthStr::width(cell.symbol()) as u16 {
-                if let Some(s) = self.shown.at(x + k, y) {
-                    *s = None;
-                }
+            if self.shown.at(x, y).is_some() {
+                put(&mut self.shown.cells, self.shown.width, x as usize, y as usize, cell);
+                self.shown.stale(y as usize);
             }
             // the held spaces lead up to this one: as spaces they cost less than the move over them
             if held.last().is_some_and(|&(hx, hy, _)| hy == y && hx + 1 == x) && held.len() <= 6 {
@@ -504,8 +755,9 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         self.inner.set_cursor_position(position)
     }
     fn clear(&mut self) -> std::io::Result<()> {
-        self.shown.forget();
-        self.inner.clear()
+        self.inner.clear()?;
+        self.blank();
+        Ok(())
     }
     fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> std::io::Result<()> {
         self.shown.forget();
@@ -6672,16 +6924,35 @@ mod tests {
         cells: Vec<(String, Color, Color, Color, Modifier)>,
         at: (usize, usize),
         pen: (Color, Color, Color, Modifier),
+        /// the scrolling region's rows (ESC[t;b r)
+        margins: (usize, usize),
     }
 
     impl Vt {
         fn new(w: usize, h: usize) -> Vt {
-            Vt { w, cells: vec![(" ".into(), Color::Reset, Color::Reset, Color::Reset, Modifier::empty()); w * h], at: (0, 0), pen: (Color::Reset, Color::Reset, Color::Reset, Modifier::empty()) }
+            Vt { w, cells: vec![(" ".into(), Color::Reset, Color::Reset, Color::Reset, Modifier::empty()); w * h], at: (0, 0), pen: (Color::Reset, Color::Reset, Color::Reset, Modifier::empty()), margins: (0, h - 1) }
         }
+        /// The region moved `k` rows; the rows it opens blank, in the background in use (as xterm's).
+        fn scroll(&mut self, k: usize, up: bool) {
+            let (top, bottom) = self.margins;
+            let blank = (" ".to_string(), Color::Reset, self.pen.1, Color::Reset, Modifier::empty());
+            let rows: Vec<Vec<_>> = (top..=bottom).map(|r| self.cells[r * self.w..(r + 1) * self.w].to_vec()).collect();
+            for r in top..=bottom {
+                let from = if up { r + k } else { r.wrapping_sub(k) };
+                let row = if (top..=bottom).contains(&from) { rows[from - top].clone() } else { vec![blank.clone(); self.w] };
+                self.cells[r * self.w..(r + 1) * self.w].clone_from_slice(&row);
+            }
+        }
+
         fn feed(&mut self, b: &[u8]) {
             let t = std::str::from_utf8(b).unwrap();
             let mut it = t.chars().peekable();
             while let Some(c) = it.next() {
+                // a line feed moves down a row, and on the region's last moves the region up
+                if c == '\n' {
+                    if self.at.1 == self.margins.1 { self.scroll(1, true) } else { self.at.1 += 1 }
+                    continue;
+                }
                 if c != '\x1b' {
                     let cw = c.width().unwrap_or(0);
                     let (x, y) = self.at;
@@ -6694,6 +6965,12 @@ mod tests {
                     if self.cells[row + x].0.width() > 1 && x + 1 < self.w {
                         self.cells[row + x + 1].0 = " ".into();
                     }
+                    // the column a wide one also covers, the left half of another: that one's right half goes blank too
+                    for k in 1..cw {
+                        if x + k + 1 < self.w && self.cells[row + x + k].0.width() > 1 {
+                            self.cells[row + x + k + 1].0 = " ".into();
+                        }
+                    }
                     self.cells[row + x] = (c.to_string(), fg, bg, ul, m);
                     // the column a wide character also covers: blank, as a terminal shows it
                     for k in 1..cw {
@@ -6702,6 +6979,12 @@ mod tests {
                         }
                     }
                     self.at.0 = (x + cw).min(self.w - 1);
+                    continue;
+                }
+                // a reverse index: up a row, and on the region's first the region down
+                if it.peek() == Some(&'M') {
+                    it.next();
+                    if self.at.1 == self.margins.0 { self.scroll(1, false) } else { self.at.1 -= 1 }
                     continue;
                 }
                 assert_eq!(it.next(), Some('['), "only CSI");
@@ -6714,6 +6997,12 @@ mod tests {
                 match fin {
                     'H' => self.at = (n[1] as usize - 1, n[0] as usize - 1),
                     'C' => self.at.0 = (self.at.0 + n.first().copied().unwrap_or(1) as usize).min(self.w - 1),
+                    'r' => {
+                        let h = self.cells.len() / self.w;
+                        self.margins = if n.is_empty() { (0, h - 1) } else { (n[0] as usize - 1, n[1] as usize - 1) };
+                        self.at = (0, 0);
+                    }
+
                     'J' => {
                         let bg = self.pen.1;
                         self.cells.iter_mut().for_each(|c| *c = (" ".into(), Color::Reset, bg, Color::Reset, Modifier::empty()));
@@ -6751,7 +7040,7 @@ mod tests {
     #[test]
     fn a_frame_drawn_here_shows_what_the_buffer_holds() {
         use ratatui::backend::Backend;
-        let (w, h) = (12u16, 4u16);
+        let (w, h) = (12u16, 9u16);
         let area = Rect::new(0, 0, w, h);
         // ratatui's own crossterm backend beside it, on the same frames: what the terminal shows must not differ
         let mut tty = Tty::new(Vec::<u8>::new());
@@ -6759,12 +7048,24 @@ mod tests {
         let (mut vt, mut was) = (Vt::new(w as usize, h as usize), Vt::new(w as usize, h as usize));
         use ratatui::buffer::Buffer;
         let mut prev = Buffer::empty(area);
-        let (mut seed, mut sent_bytes, mut skipped) = (11u64, 0, 0);
+        let (mut seed, mut sent_bytes, mut skipped, mut scrolled) = (11u64, 0, 0, 0);
         let mut rnd = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
         let colours = [Color::Reset, Color::Indexed(233), Color::Indexed(247), Color::Rgb(10, 20, 30), Color::Red, Color::White];
         let mods = [Modifier::empty(), Modifier::BOLD, Modifier::DIM, Modifier::REVERSED, Modifier::UNDERLINED, Modifier::BOLD | Modifier::ITALIC, Modifier::CROSSED_OUT];
         for frame in 0..4000 {
             let mut next = prev.clone();
+            // a band of rows moved up or down, as a transcript scrolls: the rows it opens hold new text
+            if rnd(4) == 0 {
+                let (top, k) = (rnd(3) as u16, 1 + rnd(3) as u16);
+                let bottom = (top + 4 + rnd(4) as u16).min(h - 1);
+                let up = rnd(3) != 0;
+                for y in top..=bottom {
+                    let from = if up { y + k } else { y.wrapping_sub(k) };
+                    for x in 0..w {
+                        next[(x, y)] = if (top..=bottom).contains(&from) { prev[(x, from)].clone() } else { ratatui::buffer::Cell::new(["x", " ", "漢", "y"][rnd(4) as usize]) };
+                    }
+                }
+            }
             for _ in 0..rnd(10) {
                 let (x, y) = (rnd(w as u64) as u16, rnd(h as u64) as u16);
                 let style = Style::new().fg(colours[rnd(6) as usize]).bg(colours[rnd(3) as usize]).add_modifier(mods[rnd(7) as usize]);
@@ -6774,7 +7075,9 @@ mod tests {
                 next.set_string(x, y, text, style);
             }
             if frame % 700 == 0 {
-                tty.clear().unwrap();
+                // `clear`, at this frame's size (`size` is the terminal running the tests)
+                tty.inner.clear().unwrap();
+                tty.blank_at(ratatui::layout::Size::new(w, h));
                 theirs.clear().unwrap();
                 prev = Buffer::empty(area);
             }
@@ -6782,6 +7085,7 @@ mod tests {
             theirs.draw(diff.clone().into_iter()).unwrap();
             tty.draw(diff.into_iter()).unwrap();
             let (out, old) = (std::mem::take(tty.inner.writer_mut()), std::mem::take(theirs.writer_mut()));
+            scrolled += usize::from(out.windows(3).any(|b| b == b"\x1b[r"));
             (sent_bytes, skipped) = (sent_bytes + out.len(), skipped + old.len());
             vt.feed(&out);
             was.feed(&old);
@@ -6789,7 +7093,9 @@ mod tests {
                 for x in 0..w {
                     let i = (y * w + x) as usize;
                     let ((sym, fg, bg, ul, m), (sym0, fg0, bg0, ul0, m0)) = (&vt.cells[i], &was.cells[i]);
-                    let at = format!("frame {frame} at {x},{y}: {:?} against ratatui's {:?}", vt.cells[i], was.cells[i]);
+                    let row = |v: &Vt| v.cells[(y * w) as usize..((y + 1) * w) as usize].iter().map(|c| if c.0.is_empty() { "_".to_string() } else { c.0.clone() }).collect::<String>();
+                    let at = format!("frame {frame} at {x},{y}: {:?} against ratatui's {:?}\n ours   |{}|\n theirs |{}|\n prev   |{}|\n sent {:?}", vt.cells[i], was.cells[i], row(&vt), row(&was),
+                        (0..w).map(|x| prev[(x, y)].symbol().to_string()).collect::<String>(), String::from_utf8_lossy(&out));
                     assert_eq!((sym, bg, m), (sym0, bg0, m0), "{at}");
                     if sym != " " || space_shows(*m) {
                         assert_eq!((fg, ul), (fg0, ul0), "{at}");
@@ -6799,6 +7105,55 @@ mod tests {
             prev = next;
         }
         assert!(sent_bytes < skipped, "fewer bytes: {sent_bytes} against {skipped}");
+        assert!(scrolled > 100, "the terminal moved rows {scrolled} times");
+    }
+
+    /// The time a streamed reply's frames take to draw, with rows moved by the terminal and without, alternating:
+    /// `cargo test --release draw_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn draw_time() {
+        use ratatui::backend::Backend;
+        use ratatui::buffer::Buffer;
+        let (w, h) = (120u16, 40u16);
+        let area = Rect::new(0, 0, w, h);
+        // a transcript in rows 2..36 that a reply streams into: a few characters a frame, the newest fading in, a new line
+        // every 12 frames, the view following it
+        let frames: Vec<Buffer> = {
+            let (mut lines, mut out) = (vec![String::new()], Vec::new());
+            for f in 0..3000usize {
+                if f % 12 == 11 {
+                    lines.push(String::new());
+                }
+                lines.last_mut().unwrap().push_str(&format!("w{} ", f % 97));
+                let mut b = Buffer::empty(area);
+                b.set_style(area, Style::new().bg(Color::Indexed(233)));
+                let shown = &lines[lines.len().saturating_sub(34)..];
+                for (r, l) in shown.iter().enumerate() {
+                    let fade = if r + 1 == shown.len() { Color::Indexed(240 + (f % 12) as u8) } else { Color::Indexed(254) };
+                    b.set_string(2, 2 + r as u16, &l[..l.len().min(110)], Style::new().fg(fade).bg(Color::Indexed(233)));
+                }
+                b.set_string(2, 38, format!("working {}s", f / 30), Style::new().fg(Color::Indexed(110)));
+                out.push(b);
+            }
+            out
+        };
+        let mut time = [std::time::Duration::ZERO; 2];
+        let mut bytes = [0usize; 2];
+        for round in 0..6 {
+            let on = round % 2 == 1;
+            let mut tty = Tty::new(Vec::<u8>::new());
+            tty.scroll = on;
+            let mut prev = Buffer::empty(area);
+            let t = std::time::Instant::now();
+            for b in &frames {
+                tty.draw(prev.diff(b).into_iter()).unwrap();
+                bytes[on as usize] += std::mem::take(tty.inner.writer_mut()).len();
+                prev = b.clone();
+            }
+            time[on as usize] += t.elapsed();
+        }
+        println!("without moves: {:?} {} bytes; with: {:?} {} bytes (3 rounds each, {} frames)", time[0], bytes[0] / 3, time[1], bytes[1] / 3, frames.len());
     }
 
     #[test]

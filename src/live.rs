@@ -3482,7 +3482,8 @@ fn prompt_file(prompt: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub fn project_instructions(cwd: &Path, names: &[&str]) -> (String, usize, Vec<String>) {
+#[cfg(test)]
+fn project_instructions(cwd: &Path, names: &[&str]) -> (String, usize, Vec<String>) {
     project_instructions_from(cwd, names, None)
 }
 

@@ -217,6 +217,8 @@ RSS. It ran five rounds of each build, alternating, on AC ([1 MiB](realwork/pc-p
 The 64 KiB times are within noise (0.4.12's five: 6.7-8.5 ms). 0.4.12's work peak would be below every setup in the table
 above; that table is from 0.4.9's round on another day, so the two are not set in one table.
 
+**Terminal traffic and git in 0.4.16 (2026-12-16).** In 0.4.15's captured bytes, 97 of 1,962 frames carried 59% of ten turns' traffic: each was the transcript moved up a row and drawn again. 0.4.16 has the terminal move such rows (a scroll region and VT100's line feed or reverse index) and draws what still differs. Three alternating runs of the ten-turn capture on AC with the Mac quiet ([data](realwork/pc-scroll-bytes-mac.jsonl)): 436-442 → **224-228 KB** (Claude Code 222 KB), tazuna's CPU 0.77-0.82 → 0.77-0.79 s. The git shim on the 100,000-file repository ([data](realwork/pc-git-turns-files-0416-mac.jsonl)): the leftovers check's whole-tree `git -C` status and diff, which the 0.4.11 count had put down to the agent, are gone where no code changed, and the files panel no longer reads the tree again: git per turn 603 and 596 → 289 and 270 ms. A session's first message there: 48.1 → **4.1 ms** ([data](realwork/pc-send-held-first-mac.jsonl)). The cost: 0.3-0.4 MB more UI memory in Tier 0.
+
 **A message at once in 0.4.14 (2026-12-16).** In the 100,000-file repository git status ran on the screen's thread
 before each message went out. `pc_send_held.py` runs pc_ac's scripted session there and times Enter until the message
 leaves the box; five sessions per build, alternating, on AC with the Mac in use ([data](realwork/pc-send-held-files-mac.jsonl)):
