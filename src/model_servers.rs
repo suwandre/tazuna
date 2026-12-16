@@ -167,7 +167,9 @@ fn discover(url: &str, key: &str) -> Result<(Vec<String>, BTreeMap<String, Vec<S
     for m in list["data"].as_array().ok_or_else(invalid)? {
         let Some(id) = m["id"].as_str().filter(|id| valid_id(id) && seen.insert(*id)) else { continue };
         models.push(id.to_string());
-        if let Some(levels) = parse_efforts(&m[EFFORT_FIELD], false) {
+        // Surplus Intelligence names them under `reasoning.supported_efforts` instead (2026-12-16).
+        let advertised = if m[EFFORT_FIELD].is_null() { &m["reasoning"]["supported_efforts"] } else { &m[EFFORT_FIELD] };
+        if let Some(levels) = parse_efforts(advertised, false) {
             model_efforts.insert(id.to_string(), levels);
         }
         if models.len() == 300 { break; }
@@ -371,19 +373,24 @@ mod tests {
             {"id":"legacy"},
             {"id":"bad", "reasoning_effort_levels":["high", "surprise"]},
             {"id":"wrong-type", "reasoning_effort_levels":"high"},
+            {"id":"surplus", "reasoning":{"supported_efforts":["max", "xhigh", "high"], "default_effort":"high"}},
+            {"id":"both", "reasoning_effort_levels":["low"], "reasoning":{"supported_efforts":["max"]}},
+            {"id":"no-levels", "reasoning":{"mandatory":true}},
         ]})));
         let reply = list.clone();
         let (root, seen) = crate::oauth::tests::stand_in(move |_, _, _| (200, reply.lock().unwrap().to_string()));
         let url = format!("{root}/v1");
         let var = key_var(&url);
         let base = home();
-        assert_eq!(save(&base, &json!({"name":"Local", "url":url, "efforts":["medium"]})).unwrap(), 6);
+        assert_eq!(save(&base, &json!({"name":"Local", "url":url, "efforts":["medium"]})).unwrap(), 9);
         let server = || load(&base, &var).unwrap();
         let qwen = ["default", "none", "low", "high", "xhigh"];
         assert_eq!(server().effort_choices("qwen"), qwen);
         assert_eq!(server().effort_choices("toggle"), ["default", "off", "on"]);
         assert_eq!(server().effort_choices("plain"), ["default"], "an explicit empty list also wins over the fallback");
-        for id in ["legacy", "bad", "wrong-type"] { assert_eq!(server().effort_choices(id), ["default", "medium"], "{id}"); }
+        for id in ["legacy", "bad", "wrong-type", "no-levels"] { assert_eq!(server().effort_choices(id), ["default", "medium"], "{id}"); }
+        assert_eq!(server().effort_choices("surplus"), ["default", "high", "xhigh", "max"]);
+        assert_eq!(server().effort_choices("both"), ["default", "low"], "the standard field wins");
         assert!(server().check_effort("qwen", "medium").is_err());
         assert!(server().check_effort("toggle", "off").is_ok());
         assert!(!server().sends_effort("qwen", "default"));
