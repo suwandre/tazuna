@@ -2866,22 +2866,35 @@ impl Live {
         self.record(e)
     }
 
+    /// An event as the recording keeps it: a streamed piece without the ids claude repeats on each (its session, uuid and
+    /// message id, and the parent call when there is none). Nothing reads them from a stream event (the parent only when it
+    /// names a subagent's call), and they were most of each piece's line: over half of a Claude-path recording is pieces
+    /// (a tool call's arguments alone came in 69,501 pieces of about 334 bytes in one conversation).
+    fn recorded(e: &Value) -> std::borrow::Cow<'_, Value> {
+        let Some(o) = e.as_object().filter(|o| o.get("type").and_then(Value::as_str) == Some("stream_event")) else {
+            return std::borrow::Cow::Borrowed(e);
+        };
+        let o = o.iter().filter(|(k, v)| !matches!(k.as_str(), "session_id" | "uuid" | "api_message_id") && !(k.as_str() == "parent_tool_use_id" && v.is_null()));
+        std::borrow::Cow::Owned(Value::Object(o.map(|(k, v)| (k.clone(), v.clone())).collect()))
+    }
+
     fn record(&mut self, e: Value) -> (f64, Value) {
         self.heard(&e);
         let t = self.elapsed_ms();
         // a call's start carries the wall clock too (`w`, Unix ms): `t` is an Instant's, which stands still while the Mac
         // sleeps, so the file's stamp plus `t` lagged by every sleep since the process began (3 to 35 hours in real
         // recordings), and a reopened conversation read its warm cache as cold (main.rs last_call_in)
-        let line = if e["type"] == "stream_event" && e["event"]["type"] == "message_start" {
-            let w = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-            json!({"t": t as u64, "w": w, "e": e})
-        } else {
-            json!({"t": t as u64, "e": e})
-        };
+        let w = (e["type"] == "stream_event" && e["event"]["type"] == "message_start")
+            .then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
         // one write a line: `writeln!` with a Value wrote each of its pieces on its own, a syscall each, for every token
         // streamed (7% of the UI's busy time while a reply streamed, 0.4.10's profile)
-        let mut bytes = serde_json::to_vec(&line).unwrap_or_default();
-        bytes.push(b'\n');
+        let mut bytes = format!("{{\"t\":{}", t as u64).into_bytes();
+        if let Some(w) = w {
+            bytes.extend(format!(",\"w\":{w}").bytes());
+        }
+        bytes.extend(b",\"e\":");
+        let _ = serde_json::to_writer(&mut bytes, &Self::recorded(&e));
+        bytes.extend(b"}\n");
         let _ = self.rec.write_all(&bytes);
         (t, e)
     }
@@ -3545,6 +3558,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_recorded_piece_leaves_out_the_ids_it_repeats() {
+        let piece = json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"a\""}},
+            "session_id": "s-1", "parent_tool_use_id": null, "uuid": "u-1", "api_message_id": "msg_1"});
+        assert_eq!(*Live::recorded(&piece), json!({"type": "stream_event", "event": piece["event"]}), "the piece itself only");
+        // a subagent's piece keeps its parent: the transcript files it under that call (session.rs)
+        let mut sub = piece.clone();
+        sub["parent_tool_use_id"] = json!("toolu_9");
+        assert_eq!(Live::recorded(&sub)["parent_tool_use_id"], "toolu_9");
+        // other events as they came: the reply's uuid and session id are read (rewind, resume)
+        let reply = json!({"type": "assistant", "session_id": "s-1", "uuid": "u-2", "parent_tool_use_id": null, "message": {"content": []}});
+        assert_eq!(*Live::recorded(&reply), reply);
+    }
 
     #[test]
     fn attaches_named_images() {
