@@ -777,7 +777,7 @@ pub struct Live {
     /// The messages the user sent in this process's conversation, oldest first: what /rewind offers.
     pub checkpoints: Vec<Checkpoint>,
     /// The tree at the last run's start and the type check baseline taken there (`start_run`).
-    types_last: Option<(Option<std::collections::BTreeMap<String, String>>, crate::runlog::SharedBaseline)>,
+    types_last: Option<(crate::runlog::Before, crate::runlog::SharedBaseline)>,
     /// The uuid of claude's latest top-level reply.
     last_assistant: Option<String>,
     /// A conversation rewind waiting for the file rewind's answer: where to resume.
@@ -1326,12 +1326,16 @@ impl Live {
         // tree of the last run's start again (a question, not an edit): its baseline holds. One per message cost a
         // workspace repo 12 s and ~38 CPU-seconds each (2026-11-11). ponytail: the key is git's view of the tree, so an
         // `npm install` in between keeps the old baseline
-        run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| match &self.types_last {
-            Some((tree, b)) if run.git_before.is_some() && *tree == run.git_before => b.clone(),
-            _ => {
-                let cwd = self.cwd.clone();
-                std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || verify::run_raw(&cwd, &cmd).1))))
-            }
+        // the trees are compared on the check's thread: the one at this start is still being read
+        run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
+            let (cwd, tree, last) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone());
+            std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
+                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| t.is_some() && was.with(|w| w == t)));
+                if let Some((_, b)) = last.filter(|_| same) && let Some(out) = b.lock().unwrap_or_else(|e| e.into_inner()).get() {
+                    return out;
+                }
+                verify::run_raw(&cwd, &cmd).1
+            }))))
         });
         self.types_last = run.types_before.clone().map(|b| (run.git_before.clone(), b));
         // a new session after a switch: the conversation so far in front of its first message (`switch`), kept with its

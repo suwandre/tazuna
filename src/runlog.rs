@@ -21,7 +21,7 @@ pub struct Run {
     ids: BTreeMap<String, String>,
     interrupted: bool,
     /// Content hashes of the files that differed from HEAD when the run started.
-    pub git_before: Option<BTreeMap<String, String>>,
+    pub git_before: Before,
     /// The work tree as `changed_files` last read it, and when: the end of a turn asked git status of the whole tree twice
     /// within milliseconds (what changed, then the log's summary: 110 ms each at 100,000 files, on the screen's thread).
     /// Kept for `FRESH`, and dropped on the run's next event.
@@ -62,6 +62,44 @@ const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub type SharedBaseline = std::sync::Arc<std::sync::Mutex<Baseline>>;
 
+/// The work tree when a run starts (`git_snapshot`), read on a thread from just before the message goes out: at 100,000
+/// files git status held the screen 125 ms on each message (PC benchmark 0.4.11). A reader waits for it. The agent cannot
+/// edit before it has the message and answered with a tool call, longer than git takes; an edit that came first anyway
+/// would count as there before the run, as the type check's baseline already does.
+#[derive(Clone)]
+pub struct Before(std::sync::Arc<std::sync::Mutex<Snapshot>>);
+
+enum Snapshot {
+    Pending(std::thread::JoinHandle<Option<BTreeMap<String, String>>>),
+    Done(Option<BTreeMap<String, String>>),
+}
+
+impl Before {
+    /// The tree read now, on a thread.
+    pub fn read(cwd: &Path) -> Before {
+        let cwd = cwd.to_path_buf();
+        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Pending(std::thread::spawn(move || git_snapshot(&cwd))))))
+    }
+
+    /// One known already (none for a chat, or a test's).
+    pub fn known(tree: Option<BTreeMap<String, String>>) -> Before {
+        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Done(tree))))
+    }
+
+    /// `f` on the tree, once read (None: not a git work tree, or git failed).
+    pub fn with<R>(&self, f: impl FnOnce(Option<&BTreeMap<String, String>>) -> R) -> R {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Snapshot::Pending(_) = &*s {
+            let Snapshot::Pending(h) = std::mem::replace(&mut *s, Snapshot::Done(None)) else { unreachable!() };
+            *s = Snapshot::Done(h.join().ok().flatten());
+        }
+        match &*s {
+            Snapshot::Done(tree) => f(tree.as_ref()),
+            Snapshot::Pending(_) => unreachable!(),
+        }
+    }
+}
+
 /// Output of a command that started with the run: pending until the first verification needs it.
 pub enum Baseline {
     Pending(std::thread::JoinHandle<String>),
@@ -87,14 +125,14 @@ impl Run {
     }
 
     pub fn new(prompt: &str, at_ms: f64, cwd: &Path) -> Self {
-        Self::with_git(prompt, at_ms, git_snapshot(cwd))
+        Self::with_git(prompt, at_ms, Before::read(cwd))
     }
 
     pub fn chat(prompt: &str, at_ms: f64) -> Self {
-        Self::with_git(prompt, at_ms, None)
+        Self::with_git(prompt, at_ms, Before::known(None))
     }
 
-    fn with_git(prompt: &str, at_ms: f64, git_before: Option<BTreeMap<String, String>>) -> Self {
+    fn with_git(prompt: &str, at_ms: f64, git_before: Before) -> Self {
         Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
@@ -164,9 +202,10 @@ impl Run {
 
     /// Files this run has changed so far.
     pub fn changed_files(&self, cwd: &Path) -> Vec<String> {
-        let Some(before) = &self.git_before else { return Vec::new() };
-        let Some(after) = self.snapshot(cwd) else { return Vec::new() };
-        changed(before, &after).into_iter().cloned().collect()
+        self.git_before.with(|before| {
+            let (Some(before), Some(after)) = (before, self.snapshot(cwd)) else { return Vec::new() };
+            changed(before, &after).into_iter().cloned().collect()
+        })
     }
 
     /// The work tree now: the one `changed_files` read if it is under FRESH old and nothing came from the run since.
@@ -283,7 +322,7 @@ impl Run {
             "cache_misses": self.cache_misses(),
             "per_turn": self.turns,
             "tools": self.tools.iter().map(|(k, (c, f))| (k.clone(), json!({"calls": c, "failed": f}))).collect::<serde_json::Map<_, _>>(),
-            "git": git_changes(cwd, self.git_before.as_ref(), self.snapshot(cwd)),
+            "git": self.git_before.with(|before| git_changes(cwd, before, self.snapshot(cwd))),
         });
         // the plan's share of `cost_usd`, where a plan's run moved on to a billed model: the usage page and the spend cap
         // leave it out of the paid money
@@ -391,6 +430,8 @@ mod tests {
         let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&repo).output().unwrap().status.success());
         git(&["init", "-q"]);
         let mut run = Run::new("task", 0.0, &repo);
+        // the start's tree is read on a thread; an agent's first edit comes after it (it needs the message and a reply)
+        assert!(run.git_before.with(|t| t.is_some_and(|t| t.is_empty())), "a clean tree at the start");
         std::fs::write(repo.join("a.txt"), "a").unwrap();
         assert_eq!(run.changed_files(&repo), ["a.txt"]);
         std::fs::write(repo.join("b.txt"), "b").unwrap();
