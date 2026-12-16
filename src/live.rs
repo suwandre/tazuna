@@ -3544,7 +3544,7 @@ fn project_instructions_from(cwd: &Path, names: &[&str], listed: Option<&[String
 
 /// Live mode only runs where every change can be reviewed and undone.
 pub fn in_git_repo() -> bool {
-    Command::new("git").args(["rev-parse", "--is-inside-work-tree"]).output().is_ok_and(|o| o.status.success())
+    std::env::current_dir().is_ok_and(|d| crate::platform::repo(&d).is_some())
 }
 
 /// The own loop's first line: the model by name. A repo's CLAUDE.md ("This file provides guidance to Claude Code") made

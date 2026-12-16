@@ -16,6 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.17 (2026-12-16): the first frame four times sooner
+
+- **A session's start no longer waits for git.** Before its first frame tazuna started `git rev-parse` four times
+  (whether this is a repository, and where its top is, each asked twice) and `git ls-files` once (for the router's
+  "tiny repo" count): about 5 ms a process on a Mac, one after another. The repository is now found by looking for
+  `.git` upward, once per folder; git is still asked where that might not agree with it (GIT_DIR and its kin set, a
+  folder inside `.git`, a `.git` another user owns, and on Windows). The tracked files are counted from the index's
+  header; a count of 50 or fewer, where the router picks the smaller model, is checked with `git ls-files`, as before.
+
+Launch to screen, the new `bench/pc_start_ab.py`: 120x40 pseudo-terminal answering tazuna's terminal queries, a key
+typed at launch, builds alternating, on battery (`pc-start-ab-batt-mac.jsonl`; not to be pooled with the report's AC
+rows):
+
+| Median | 0.4.16 | 0.4.17 |
+|---|---|---|
+| Empty repository: first frame (5 launches each) | 21.0 ms | **4.9 ms** |
+| Empty repository: the key typed at launch shows | 35.7 ms | **15.5 ms** |
+| 100,000 files: first frame (3 each) | 35.3 ms | **5.0 ms** |
+| 100,000 files: the key shows | 57.6 ms | **23.2 ms** |
+
+The ranges do not overlap (first frame 20.5-23.4 against 4.8-5.3 ms in the empty repository). The PC benchmark's
+0.4.9 launches put tazuna's first text at 88 ms against 47-56 ms for the quickest CLIs, measured another way (from
+the screen runner's polling, on AC): a new round on AC compares them.
+
+Tier 0 on battery, alternating: binary 7,950,896 → 7,967,456 bytes; UI memory while animating 8.3-8.4 → 8.2-8.3 MB; UI
+CPU and the replay's render within noise (Tier 0's startup figure is a headless replay, no git). Nothing sent to a
+model changed.
+
 ## 0.4.16 (2026-12-16): half the bytes to the terminal while a reply streams, and a large repository no longer holds the first message or a turn's end
 
 - **The terminal moves the rows that moved.** Streamed text pushes the transcript up a row at a time, and every row of it

@@ -73,13 +73,7 @@ impl RepoConfig {
     /// for its "N other .claude entries" (review 12). Files directly in the home folder (a CLAUDE.md, .mcp.json) count.
     fn read_in(cwd: &Path, home: Option<&Path>) -> Self {
         let home = home.map(|h| h.canonicalize().unwrap_or_else(|_| h.to_path_buf()));
-        let top = Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(cwd)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+        let top = crate::platform::repo(cwd).map(|r| r.0);
         let start = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
         let mut c = RepoConfig::default();
         for dir in start.ancestors() {
@@ -162,8 +156,24 @@ pub fn profile_for(cwd: &Path) -> (Profile, String) {
 /// Repos with at most this many tracked files count as tiny.
 const TINY_FILES: usize = 50;
 
-/// The repo's tracked files (`git ls-files`); None outside a git repo.
+/// The repo's tracked files; None outside a git repo. Counted in the index's header (its entries; `git ls-files` listed
+/// them all, 18 ms at 100,000 files before the first frame); a count that says tiny is checked with git (a sparse
+/// index keeps whole folders as one entry, a split one most entries elsewhere).
 fn tracked(cwd: &Path) -> Option<usize> {
+    let (_, git) = crate::platform::repo(cwd)?;
+    let mut head = [0u8; 12];
+    let read = std::fs::File::open(git.join("index")).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head));
+    match read {
+        Ok(()) if &head[..4] == b"DIRC" => {
+            let n = u32::from_be_bytes([head[8], head[9], head[10], head[11]]) as usize;
+            if n > TINY_FILES {
+                return Some(n);
+            }
+        }
+        // no index: nothing added yet
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        _ => {}
+    }
     Command::new("git")
         .args(["ls-files"])
         .current_dir(cwd)
@@ -213,6 +223,25 @@ pub fn manual(cwd: &Path, model: &str, effort: &str) -> Lane {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_index_counts_what_git_lists() {
+        let repo = std::env::temp_dir().join(format!("tazuna-tracked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("d")).unwrap();
+        let git = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(&repo).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        assert_eq!(tracked(&repo), Some(0), "nothing added: no index yet");
+        for n in [3, 80] {
+            for i in 0..n {
+                std::fs::write(repo.join(format!("d/f{i}.txt")), "x").unwrap();
+            }
+            git(&["add", "-A"]);
+            let listed = String::from_utf8(Command::new("git").args(["ls-files"]).current_dir(&repo).output().unwrap().stdout).unwrap().lines().count();
+            assert_eq!(tracked(&repo), Some(listed), "{n} files");
+        }
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
     use super::*;
 
     #[test]

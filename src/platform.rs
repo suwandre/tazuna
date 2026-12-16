@@ -62,6 +62,64 @@ pub fn today() -> String {
     shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
+/// The work tree's top folder and its git folder above `cwd` (`git rev-parse --show-toplevel --absolute-git-dir`), worked
+/// out once per folder (that is one). Found by looking for `.git` upward where that is sure to agree with git; else git is asked. Each
+/// `git rev-parse` took about 5 ms, and a session's start asked four times before its first frame (2026-12-16).
+pub fn repo(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
+    static KEPT: std::sync::Mutex<Vec<(PathBuf, Option<(PathBuf, PathBuf)>)>> = std::sync::Mutex::new(Vec::new());
+    if let Some((_, r)) = KEPT.lock().ok()?.iter().find(|(c, _)| c == cwd) {
+        return r.clone();
+    }
+    let found = find_repo(cwd).unwrap_or_else(|| {
+        let out = Command::new("git").args(["rev-parse", "--show-toplevel", "--absolute-git-dir"]).current_dir(cwd).output().ok().filter(|o| o.status.success())?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut lines = text.lines().map(|l| PathBuf::from(l.trim()));
+        let (top, dir) = (lines.next()?, lines.next()?);
+        Some((top.canonicalize().unwrap_or(top), dir))
+    });
+    // a folder that is no repository yet may become one (`git init` from the session): asked again
+    if found.is_some() {
+        KEPT.lock().ok()?.push((cwd.to_path_buf(), found.clone()));
+    }
+    found
+}
+
+/// `repo` without git: Some(None) outside any repository, None where git has to say (its variables set, a folder
+/// inside `.git`, a `.git` git would not take as found or one another user owns, which git refuses without
+/// safe.directory, and Windows).
+fn find_repo(cwd: &Path) -> Option<Option<(PathBuf, PathBuf)>> {
+    const ASKS: [&str; 5] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_COMMON_DIR"];
+    if cfg!(windows) || ASKS.iter().any(|v| std::env::var_os(v).is_some()) {
+        return None;
+    }
+    let start = cwd.canonicalize().ok()?;
+    if start.components().any(|c| c.as_os_str() == ".git") {
+        return None;
+    }
+    #[cfg(unix)]
+    let mine = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::uid(m) == unsafe { libc::geteuid() };
+    #[cfg(not(unix))]
+    let mine = |_: &std::fs::Metadata| false;
+    for dir in start.ancestors() {
+        let dot = dir.join(".git");
+        let Ok(meta) = std::fs::symlink_metadata(&dot) else { continue };
+        if !mine(&meta) || !std::fs::metadata(dir).is_ok_and(|m| mine(&m)) {
+            return None;
+        }
+        // a worktree's or a submodule's: "gitdir: <path>"
+        let git = if meta.is_file() {
+            let text = std::fs::read_to_string(&dot).ok()?;
+            dir.join(text.strip_prefix("gitdir:")?.trim()).canonicalize().ok()?
+        } else if meta.is_dir() {
+            dot
+        } else {
+            return None;
+        };
+        return git.join("HEAD").is_file().then(|| Some((dir.to_path_buf(), git)));
+    }
+    Some(None)
+}
+
 /// `bash -lc`: the agent's commands, in a login shell like a terminal's.
 pub fn login_bash(cmd: &str) -> Command {
     #[cfg(windows)]
@@ -521,6 +579,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_repository_found_without_git_is_the_one_git_names() {
+        let base = std::env::temp_dir().join(format!("tazuna-repo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, plain) = (base.join("r"), base.join("plain"));
+        std::fs::create_dir_all(repo.join("sub/deep")).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let git = |dir: &Path, a: &[&str]| String::from_utf8(Command::new("git").args(a).current_dir(dir).output().unwrap().stdout).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&repo, &["worktree", "add", "-q", "../wt"]);
+        for dir in [repo.clone(), repo.join("sub/deep"), base.join("wt")] {
+            let said = git(&dir, &["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+            let mut l = said.lines().map(|l| PathBuf::from(l).canonicalize().unwrap());
+            let named = (l.next().unwrap(), l.next().unwrap());
+            if cfg!(unix) {
+                assert_eq!(find_repo(&dir), Some(Some(named.clone())), "{dir:?}");
+            }
+            let r = super::repo(&dir).unwrap();
+            assert_eq!((r.0, r.1.canonicalize().unwrap()), named, "{dir:?}");
+        }
+        assert_eq!(find_repo(&repo.join(".git")), None, "inside .git: git says");
+        // outside any repository (unless the temp folder is in one)
+        if git(&plain, &["rev-parse", "--show-toplevel"]).is_empty() {
+            assert_eq!(super::repo(&plain), None);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn today_is_the_local_date_date_prints() {

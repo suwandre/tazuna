@@ -1,0 +1,16 @@
+{"build": "0.4.16", "round": 1, "case": "empty", "first_text_ms": 23.4, "key_shown_ms": 37.8, "ac": false}
+{"build": "0.4.17 candidate", "round": 1, "case": "empty", "first_text_ms": 4.9, "key_shown_ms": 15.5, "ac": false}
+{"build": "0.4.16", "round": 2, "case": "empty", "first_text_ms": 21.1, "key_shown_ms": 35.7, "ac": false}
+{"build": "0.4.17 candidate", "round": 2, "case": "empty", "first_text_ms": 5.1, "key_shown_ms": 17.5, "ac": false}
+{"build": "0.4.16", "round": 3, "case": "empty", "first_text_ms": 20.6, "key_shown_ms": 34.9, "ac": false}
+{"build": "0.4.17 candidate", "round": 3, "case": "empty", "first_text_ms": 4.9, "key_shown_ms": 15.3, "ac": false}
+{"build": "0.4.16", "round": 4, "case": "empty", "first_text_ms": 21.0, "key_shown_ms": 35.4, "ac": false}
+{"build": "0.4.17 candidate", "round": 4, "case": "empty", "first_text_ms": 5.3, "key_shown_ms": 15.6, "ac": false}
+{"build": "0.4.16", "round": 5, "case": "empty", "first_text_ms": 20.5, "key_shown_ms": 36.8, "ac": false}
+{"build": "0.4.17 candidate", "round": 5, "case": "empty", "first_text_ms": 4.8, "key_shown_ms": 15.1, "ac": false}
+{"build": "0.4.16", "round": 1, "case": "files", "first_text_ms": 35.4, "key_shown_ms": 57.6, "ac": false}
+{"build": "0.4.17 candidate", "round": 1, "case": "files", "first_text_ms": 5.1, "key_shown_ms": 24.6, "ac": false}
+{"build": "0.4.16", "round": 2, "case": "files", "first_text_ms": 35.1, "key_shown_ms": 59.6, "ac": false}
+{"build": "0.4.17 candidate", "round": 2, "case": "files", "first_text_ms": 5.0, "key_shown_ms": 18.4, "ac": false}
+{"build": "0.4.16", "round": 3, "case": "files", "first_text_ms": 35.3, "key_shown_ms": 57.3, "ac": false}
+{"build": "0.4.17 candidate", "round": 3, "case": "files", "first_text_ms": 5.0, "key_shown_ms": 23.2, "ac": false}
