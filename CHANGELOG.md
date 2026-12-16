@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Bench: launch against five other CLIs on 0.4.17 (2026-12-16)
+
+The PC benchmark's launch round again (`pc_screen.py --startup`, 20 fresh launches per CLI in rotating order, AC,
+`pc-startup-0417-mac.jsonl`), the other CLIs at the versions of the 0.4.9 round. Medians, ms:
+
+| CLI | First text | Input | P95 input |
+|---|---:|---:|---:|
+| tazuna 0.4.9 (that round) | 88.1 | 106.8 | 117.9 |
+| **tazuna 0.4.17** | **9.8** | **27.9** | **28.5** |
+| Goose 1.63.0 | 43.7 | 45.5 | 72.5 |
+| Maki 0.7.4 | 53.9 | 54.2 | 55.6 |
+| Dirge 0.27.1 | 38.5 | 60.5 | 62.6 |
+| Claude Code 2.1.346 | 75.6 | 102.9 | 104.8 |
+| Pi 1.10.0 | 180.1 | 194.3 | 204.8 |
+
+The sampled peak through input, tazuna and what it starts: 120.4 → 133.5 MiB (Claude Code 176.0).
+
 ## 0.4.17 (2026-12-16): the first frame four times sooner
 
 - **A session's start no longer waits for git.** Before its first frame tazuna started `git rev-parse` four times
