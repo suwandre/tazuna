@@ -217,6 +217,12 @@ RSS. It ran five rounds of each build, alternating, on AC ([1 MiB](realwork/pc-p
 The 64 KiB times are within noise (0.4.12's five: 6.7-8.5 ms). 0.4.12's work peak would be below every setup in the table
 above; that table is from 0.4.9's round on another day, so the two are not set in one table.
 
+**A message at once in 0.4.14 (2026-12-16).** In the 100,000-file repository git status ran on the screen's thread
+before each message went out. `pc_send_held.py` runs pc_ac's scripted session there and times Enter until the message
+leaves the box; five sessions per build, alternating, on AC with the Mac in use ([data](realwork/pc-send-held-files-mac.jsonl)):
+a session's first message 144.9 → 48.9 ms, later ones 118.0 → **3.0 ms** (medians). The first still waits for the own
+loop's repository map.
+
 ### Single-key latency and session restore, 2026-12-14
 
 [5,400 qualifying keystrokes](realwork/pc-typing-049-mac.jsonl). Three runs per setup, each with 100 separate keys per phase, one approximately every 80 ms. Measure PTY write to the first capture with the updated draft suffix, echo disabled. The reply waits 12 s and streams 201 chunks over 12 s. This is not a measurement of the physical display. Nearest-rank percentiles, 300 observations per cell. Freehand did not show partial text at the stream check. OpenCode missed the echo check and OMP made unexpected requests; both retained as errors.

@@ -16,6 +16,40 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.14 (2026-12-16): a message goes out at once in a large repository, and recordings are up to a third smaller
+
+- **A message no longer waits for git status.** The work tree at a run's start (git status and the changed files'
+  hashes) was read on the screen's thread before the message went out. It is now read on a thread started just before,
+  and what reads it (what the run changed, the run log, whether the type check's baseline still holds) waits for it. The
+  agent needs the message and a reply with a tool call before it can edit, longer than git takes; an edit that came
+  first anyway would count as there before the run, as the type check's baseline already does.
+- **Recordings leave out the ids each streamed piece repeated.** Over half of a Claude-path recording is streamed pieces
+  (one conversation: 69,501 pieces of a tool call's arguments, about 334 bytes each), and most of each line was ids
+  claude repeats on every piece: its session, uuid and message id, and a null parent call. Nothing reads them from a
+  stream event (the parent only when it names a subagent's call), so the file keeps the piece without them; the event in
+  memory is unchanged. Recordings already written stay as they are.
+
+The PC benchmark's scripted session (own loop, local simulator, three messages) on the generated 100,000-file repository,
+five sessions per build, alternating, on AC with the Mac in use (`bench/pc_send_held.py`,
+`bench/realwork/pc-send-held-files-mac.jsonl`): the time from Enter until the message leaves the box.
+
+| Median of 5 | 0.4.13 | 0.4.14 |
+|---|---|---|
+| A session's first message | 144.9 ms | 48.9 ms |
+| Its later messages | 118.0 ms | **3.0 ms** |
+
+0.4.13 ranged 114-149 ms with one first message at 319 ms; 0.4.14's later messages 1.5-4.3 ms. What the first message
+still waits for is the own loop's repository map, built from the message on the screen's thread: the next item.
+
+Recordings: five of the user's recordings, stripped the same way, replayed to the same screen at six moments each
+(10% to the end, mid-reply included). The three with streamed pieces shrank 13-31% (50.9 → 35.3 MB, 6.5 → 5.6 MB,
+645 → 530 KB); two short ones had none. The steady-work protocol's storage was not measured again: the host stayed too
+busy for its headroom check, twice.
+
+Tier 0, the free parts (nothing sent to a model changed), three alternating rounds: binary 7,917,776 → 7,917,792 bytes,
+replay render 6 ms against 6-8, startup 5.9-6.6 ms against 5.1-6.0, UI CPU while animating 1.12-1.35% against
+1.20-1.28%, UI memory 7.9-8.1 MB against 7.9.
+
 ## 0.4.13 (2026-12-16): a third fewer bytes to the terminal for the same screen
 
 - **tazuna draws its frames itself.** ratatui's crossterm backend sent each changed cell as it found it. Streamed text
