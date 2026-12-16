@@ -171,7 +171,27 @@ pub fn credits(only: Option<&str>) -> Vec<Value> {
 
 fn credits_in(conf: &Value, only: Option<&str>) -> Vec<Value> {
     let base = crate::labels::dir().ok();
-    rows_of(&tracked_in(conf, only, &|v| crate::models::key(v)), conf, base.as_deref(), crate::session::unix_now(), reading)
+    let mut tracked = tracked_in(conf, only, &|v| crate::models::key(v));
+    let servers = base.as_deref().map(crate::model_servers::saved).unwrap_or_default();
+    tracked.extend(surplus_in(servers.iter().map(|s| (s.url.as_str(), s.key.as_str())), only));
+    rows_of(&tracked, conf, base.as_deref(), crate::session::unix_now(), reading)
+}
+
+/// Surplus Intelligence is no built-in provider: the user adds it as a model server (model_servers.rs). Its balance is read
+/// like a built-in's (`reading`, the shared reading), with the saved server's own key; one row, from the first server there
+/// with a key.
+static SURPLUS: crate::models::Login = crate::models::Login {
+    name: "Surplus Intelligence", vars: &[], url: "https://api.surplusintelligence.ai/v1", page: "https://www.surplusintelligence.ai/app",
+    place: "", example: "", source: crate::models::Source::List, api: "", note: "", plan: false, levels: "", price: None,
+};
+
+/// The saved model servers (URL, key) at Surplus's API, read as a tracked `api` provider: its row, or none.
+fn surplus_in<'a>(mut servers: impl Iterator<Item = (&'a str, &'a str)>, only: Option<&str>) -> Option<(&'static crate::models::Login, String, &'static str)> {
+    if only.is_some_and(|o| o != SURPLUS.name) {
+        return None;
+    }
+    let at = format!("{}/", SURPLUS.url);
+    servers.find(|(url, key)| (*url == SURPLUS.url || url.starts_with(&at)) && !key.trim().is_empty()).map(|(_, key)| (&SURPLUS, key.to_string(), "api"))
 }
 
 /// The providers to read: tracked on, with a key where their method needs one (console and local know it by name).
@@ -389,6 +409,7 @@ fn reading(l: &crate::models::Login, key: &str) -> Option<Reading> {
         // both: a key's own limit can run out before the account's credit, and the account's before the key's limit
         "OpenRouter" => openrouter(get("https://openrouter.ai/api/v1/key").as_ref(), get("https://openrouter.ai/api/v1/credits").as_ref()),
         "Mortera" => mortera(&get("https://mortera.cloud/v1/credits")?),
+        "Surplus Intelligence" => surplus(&get(&format!("{}/buyer/me", SURPLUS.url))?),
         "Cheaper Inference" => cheaper(fetch(&a, "https://api.cheaperinference.com/v1/account/balance", &format!("Bearer {}", key.trim()))?),
         "DeepSeek" => deepseek(&get("https://api.deepseek.com/user/balance")?),
         "Moonshot" => Some(money("USD", num(&get(&format!("{}/users/me/balance", l.url))?["data"]["available_balance"])?)),
@@ -500,6 +521,13 @@ fn mortera(v: &Value) -> Option<Reading> {
     let held = held_idr.map_or(String::new(), |h| format!(", {} of it held for calls under way", amount("IDR", h)));
     let r = money("IDR", avail);
     Some(Reading { left: format!("{}{held} (about {})", r.left, amount("USD", avail / crate::engine::IDR_PER_USD)), ..r })
+}
+
+/// Surplus's /v1/buyer/me: `credit_balance_usdc`, its Balance (card credit and deposited USDC, less what calls under way
+/// hold), a string of whole micro-dollars: "142180000" is "$142.18 left" (its docs, llms-full.txt, checked 2026-12-16).
+fn surplus(v: &Value) -> Option<Reading> {
+    let d = if v["data"].is_object() { &v["data"] } else { v };
+    Some(money("USD", num(&d["credit_balance_usdc"])? / 1_000_000.0))
 }
 
 /// Cheaper Inference's /v1/account/balance (`available_usd`, `reserved_usd`), which needs the key's account:read scope: a
@@ -1609,6 +1637,11 @@ mod tests {
         assert_eq!(shown(mortera(&json!({"balance_idr": 50000, "held_idr": 2000, "available_idr": 48000}))), sh("Rp 50,000 left, Rp 2,000 of it held for calls under way (about $3.07)", "Rp 50,000 left", "ok", Some(3.07)));
         // a reading while a call holds all of a small balance: what is there, not "Rp 0 left"
         assert_eq!(shown(mortera(&json!({"balance_idr": 490, "held_idr": 490, "available_idr": 0}))).1, "Rp 490 left");
+        // Surplus: micro-dollars as a string; negative card credit can take it past zero
+        assert_eq!(shown(surplus(&json!({"credit_balance_usdc": "142180000", "fiat_available_usdc": "120000000", "usdc_available_usdc": "22180000"}))), sh("$142.18 left", "$142.18 left", "ok", Some(142.18)));
+        assert_eq!(shown(surplus(&json!({"credit_balance_usdc": "1500000"}))).2, "low");
+        assert_eq!(shown(surplus(&json!({"credit_balance_usdc": "-250000"}))), sh("$0.25 over its credit", "$0.25 below zero", "over", Some(-0.25)));
+        assert!(surplus(&json!({"error": "unauthorized"})).is_none());
         // Cheaper Inference: a key without account:read is told so, and needs you
         assert_eq!(shown(cheaper((200, json!({"object": "account.balance", "currency": "USD", "balance_usd": 12.5, "available_usd": 12.0, "reserved_usd": 0.5})))), sh("$12.00 left, $0.50 reserved", "$12.00 left", "ok", Some(12.0)));
         assert_eq!(shown(cheaper((403, json!({"error": {"code": "insufficient_scope", "message": "requires account:read"}})))), sh("turn on account:read for this key", "needs account:read", "needs_scope", None));
@@ -1901,6 +1934,16 @@ mod tests {
         assert_eq!((api[0]["left"].as_str(), api[1]["left"].as_str(), api[1]["page"].as_str()), (Some("Rp 50,000 left"), None, Some(login("Mistral").page)), "admin_key: not read, its page");
         assert_eq!(untracked_in(&both, &keys), Vec::<&str>::new(), "Caffeine, the one keyed, is tracked");
         assert_eq!(untracked_in(&json!({}), &keys), ["Caffeine"]);
+        // Surplus from the saved model servers: the first at its API with a key; another host, or no key, is not it
+        let servers = [("http://127.0.0.1:8080/v1", "k0"), ("https://api.surplusintelligence.ai/v1", " "), ("https://api.surplusintelligence.ai.evil/v1", "k1"),
+            ("https://api.surplusintelligence.ai/v1", "inf_a"), ("https://api.surplusintelligence.ai/v1", "inf_b")];
+        let s = surplus_in(servers.into_iter(), None).unwrap();
+        assert_eq!((s.0.name, s.1.as_str(), s.2), ("Surplus Intelligence", "inf_a", "api"));
+        assert!(surplus_in(servers.into_iter(), Some("Surplus Intelligence")).is_some() && surplus_in(servers.into_iter(), Some("Mortera")).is_none());
+        assert!(surplus_in(servers[..3].iter().copied(), None).is_none());
+        let rows = rows_of(&[s], &both, Some(&dir), crate::session::unix_now(), |l, _| (l.name == "Surplus Intelligence").then(|| money("USD", 3.5)));
+        assert_eq!((rows[0]["provider"].as_str(), rows[0]["left"].as_str(), rows[0]["page"].as_str()),
+            (Some("Surplus Intelligence"), Some("$3.50 left"), Some("https://www.surplusintelligence.ai/app")));
         // why a method cannot read now
         let conf = usage_conf(Some(&f));
         let cli: Result<Option<String>, &str> = Err(CLI_MISSING);
