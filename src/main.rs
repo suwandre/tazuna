@@ -1200,7 +1200,7 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
     std::thread::spawn(move || {
         let id = worker.id;
         let done = || { let _ = tx.send(json!({"type": "tazuna_chat_end", "chat_id": id})); };
-        let date = platform::shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        let date = platform::today();
         let prompt = live::chat_prompt(&date, c.provider.as_ref().map(|(url, _)| (c.model.as_str(), url.as_str())));
         let mut cmd = match &c.provider {
             None => {
@@ -3738,8 +3738,10 @@ fn snapshot_later() -> Later<Option<std::collections::BTreeMap<String, String>>>
 /// The latest session this repo ran (or the one whose id starts with `id`): claude's session id and tazuna's recording.
 /// The files changed since `start` (the work tree when the conversation began), with git's line counts against HEAD;
 /// a new, untracked file counts its lines as added.
-fn changed_since(start: Option<&std::collections::BTreeMap<String, String>>, cwd: &std::path::Path) -> Vec<ui::Changed> {
-    let (Some(start), Some(now)) = (start, runlog::git_snapshot(cwd)) else { return vec![] };
+/// `now`: the tree read a moment ago, else read here.
+fn changed_since(start: Option<&std::collections::BTreeMap<String, String>>, cwd: &std::path::Path, now: Option<std::collections::BTreeMap<String, String>>) -> Vec<ui::Changed> {
+    let Some(start) = start else { return vec![] };
+    let Some(now) = now.or_else(|| runlog::git_snapshot(cwd)) else { return vec![] };
     let paths: Vec<String> = runlog::changed(start, &now).into_iter().cloned().collect();
     if paths.is_empty() {
         return vec![];
@@ -3777,14 +3779,14 @@ fn open_file(path: &str, line: u32) -> String {
 /// What this conversation changed: git's working tree against the snapshot at its start, then the files its edit
 /// tools wrote that git shows no change in now (committed meanwhile, or outside the repo), with the tools' own diff.
 fn conversation_changes(start: Option<&std::collections::BTreeMap<String, String>>, s: &Session) -> Vec<ui::Changed> {
-    with_tools(changed_since(start, &std::env::current_dir().unwrap_or_default()), s)
+    with_tools(changed_since(start, &std::env::current_dir().unwrap_or_default(), None), s)
 }
 
 /// git's part of `conversation_changes`, on a thread: git status of the whole tree (110 ms at 100,000 files) froze the
 /// screen after every turn and edit.
-fn changes_later(start: Option<std::collections::BTreeMap<String, String>>) -> Later<Vec<ui::Changed>> {
+fn changes_later(start: Option<std::collections::BTreeMap<String, String>>, now: Option<std::collections::BTreeMap<String, String>>) -> Later<Vec<ui::Changed>> {
     let dir = std::env::current_dir().unwrap_or_default();
-    Later::spawn(move || changed_since(start.as_ref(), &dir))
+    Later::spawn(move || changed_since(start.as_ref(), &dir, now))
 }
 
 /// The rest of `conversation_changes`: the files the edit tools wrote that git does not show, generated files last.
@@ -4820,7 +4822,7 @@ fn run_live(
         // the files panel's list is back from its thread
         if let Some(list) = changes.as_mut().and_then(|c| c.ready()).cloned() {
             v.changed = with_tools(list, &s);
-            changes = changes_again.then(|| changes_later(git_start.get().clone()));
+            changes = changes_again.then(|| changes_later(git_start.get().clone(), None));
             (changes_again, redraw) = (false, true);
         }
         // the question in front, by its id: another one (answered, cleared, the next behind it) starts its own clock
@@ -4970,10 +4972,12 @@ fn run_live(
                 .is_some_and(|t| matches!(t.name.as_str(), "Edit" | "edit" | "MultiEdit" | "Write" | "write" | "NotebookEdit"));
             if e["type"] == "result" || (e["type"] == "user" && (wrote || changed_at.elapsed() > Duration::from_secs(5))) {
                 // on a thread (changes_later); asked again when it is back if more came meanwhile
+                // a run's end: the tree it read as it ended (live.rs `tree_at_end`), not read again
+                let ended = live.tree_at_end.take().filter(|(at, _)| e["type"] == "result" && at.elapsed() < Duration::from_secs(1)).map(|(_, t)| t);
                 if changes.is_some() {
                     changes_again = true;
                 } else {
-                    changes = Some(changes_later(git_start.get().clone()));
+                    changes = Some(changes_later(git_start.get().clone(), ended));
                 }
                 changed_at = Instant::now();
             }
@@ -5161,7 +5165,7 @@ fn run_live(
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
                 // git's files since the conversation began; the recap adds what its runs' tools wrote outside git
-                return Ok(ui::recap(&s, &changed_since(git_start.get().as_ref(), &std::env::current_dir().unwrap_or_default())));
+                return Ok(ui::recap(&s, &changed_since(git_start.get().as_ref(), &std::env::current_dir().unwrap_or_default(), None)));
             }
             continue;
         }
@@ -8844,9 +8848,12 @@ not json"#;
         let start = crate::runlog::git_snapshot(&repo);
         std::fs::write(repo.join("a.txt"), "1\ntwo\n3\n4\n").unwrap();
         std::fs::write(repo.join("new.txt"), "x\ny\n").unwrap();
-        let c = super::changed_since(start.as_ref(), &repo);
+        let c = super::changed_since(start.as_ref(), &repo, None);
         let got: Vec<(&str, u64, u64)> = c.iter().map(|c| (c.path.as_str(), c.added, c.removed)).collect();
         assert_eq!(got, [("a.txt", 2, 1), ("new.txt", 2, 0)], "only what changed since the start, old.txt left out");
+        // the tree a run's end read, handed over: the same list without reading it again
+        let c = super::changed_since(start.as_ref(), &repo, crate::runlog::git_snapshot(&repo));
+        assert_eq!(c.iter().map(|c| (c.path.as_str(), c.added, c.removed)).collect::<Vec<_>>(), got);
         std::fs::remove_dir_all(&repo).ok();
     }
 

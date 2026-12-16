@@ -155,7 +155,7 @@ pub fn cli(args: &[String]) -> Result<()> {
     };
     let head = format!(
         "# What this repository's reviewers keep raising\n\nWritten by `tazuna lessons` on {} from {} review comments in the last {seen} merged pull requests{}. Edit freely; run it again to refresh.\n\n",
-        crate::platform::shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(),
+        crate::platform::today(),
         lines.len(),
         before.map(|d| format!(" merged before {d}")).unwrap_or_default()
     );

@@ -523,6 +523,14 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
     };
     let code = |p: &str| p.ends_with(".go") || p.ends_with(".py") || JS.iter().any(|e| p.ends_with(e));
     let mine = |p: &str| changed.iter().any(|c| c == p);
+    // git asked about the changed code files only, from the root as `changed` names them: status and diff of the whole
+    // tree held the screen at every turn's end, about 185 ms at 100,000 files, a turn that changed no code included
+    // (2026-12-16)
+    let only: Vec<String> = changed.iter().filter(|p| code(p)).map(|p| format!(":(top,literal){p}")).collect();
+    if only.is_empty() {
+        return vec![];
+    }
+    let git = |args: &[&str]| git(&[args, &["--"], &only.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
     let (mut out, mut files) = (vec![], std::collections::BTreeMap::<String, (Vec<String>, Vec<String>)>::new());
     // new files (untracked, or added to the index); an untracked one is not in `git diff HEAD`: every line of it is added
     for l in git(&["status", "--porcelain", "-uall"]).lines().filter(|l| l.starts_with("??") || l.starts_with('A')) {
@@ -686,6 +694,9 @@ mod tests {
             "web/x.ts: console.log(x);",
             "zz_dbg_test.go: a scratch test file",
         ]);
+        let others: Vec<String> = changed.iter().filter(|p| !p.starts_with('a') && !p.starts_with('b')).cloned().collect();
+        assert!(leftovers(&dir, &others).iter().all(|f| !f.starts_with("a.go") && !f.starts_with("b.go")), "asked about its own files only");
+        assert!(leftovers(&dir, &["README.md".to_string()]).is_empty(), "no code changed: nothing to look at");
         let note = leftovers_note(&found);
         assert!(note.contains("- b.go: println(\"here\")") && note.contains("Remove each one the task does not need"), "{note}");
         // cleaned up: nothing left

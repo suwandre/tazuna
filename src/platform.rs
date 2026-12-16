@@ -47,6 +47,21 @@ pub fn shell(cmd: &str, args: &[&OsStr]) -> Command {
     }
 }
 
+/// Today's local date, 2026-12-16: the C library's local time on unix (`sh -c date` took ~8 ms of a session's first
+/// message, 2026-12-16), `date` in Git Bash elsewhere.
+pub fn today() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: time and localtime_r write only into values that live here
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        if !unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
+            return format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+        }
+    }
+    shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
 /// `bash -lc`: the agent's commands, in a login shell like a terminal's.
 pub fn login_bash(cmd: &str) -> Command {
     #[cfg(windows)]
@@ -506,6 +521,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn today_is_the_local_date_date_prints() {
+        let date = || shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap();
+        let (before, ours, after) = (date(), today(), date());
+        assert!(ours == before || ours == after, "{ours} against {before}");
+        assert_eq!(ours.len(), 10);
+    }
 
     #[test]
     fn shell_args_stay_one_word_and_quoting_survives() {

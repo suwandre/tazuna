@@ -209,7 +209,7 @@ impl Run {
     }
 
     /// The work tree now: the one `changed_files` read if it is under FRESH old and nothing came from the run since.
-    fn snapshot(&self, cwd: &Path) -> Option<BTreeMap<String, String>> {
+    pub fn snapshot(&self, cwd: &Path) -> Option<BTreeMap<String, String>> {
         if let Some((_, snap)) = self.after.borrow().as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
             return Some(snap.clone());
         }
@@ -367,7 +367,17 @@ pub(crate) fn changed<'a>(before: &'a BTreeMap<String, String>, after: &'a BTree
 fn git_changes(cwd: &Path, before: Option<&BTreeMap<String, String>>, after: Option<BTreeMap<String, String>>) -> Value {
     let (Some(before), Some(after)) = (before, after) else { return Value::Null };
     let changed = changed(before, &after);
-    let stat = git(cwd, &["diff", "--shortstat", "HEAD"]).unwrap_or_default();
+    // only the files that differ from HEAD can be in the diff, and `after` names them all (none: no diff): the whole tree's
+    // stat took 70 ms of the screen at every turn's end at 100,000 files (2026-12-16). ponytail: a staged rename is counted
+    // as its new file, without the old one's lines
+    let stat = match after.len() {
+        0 => String::new(),
+        n if n > 500 => git(cwd, &["diff", "--shortstat", "HEAD"]).unwrap_or_default(),
+        _ => {
+            let only: Vec<String> = after.keys().map(|p| format!(":(top,literal){p}")).collect();
+            git(cwd, &[&["diff", "--shortstat", "HEAD", "--"][..], &only.iter().map(String::as_str).collect::<Vec<_>>()].concat()).unwrap_or_default()
+        }
+    };
     let num = |word: &str| stat.split(',').find(|p| p.contains(word)).and_then(|p| p.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
     json!({
         "files_changed": changed.len(),
@@ -441,6 +451,35 @@ mod tests {
         std::fs::write(repo.join("c.txt"), "c").unwrap();
         std::thread::sleep(FRESH);
         assert_eq!(run.changed_files(&repo).len(), 3, "too old: read again");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn the_logs_line_counts_match_the_whole_trees() {
+        let repo = std::env::temp_dir().join(format!("tazuna-shortstat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let git = |a: &[&str]| String::from_utf8(std::process::Command::new("git").args(a).current_dir(&repo).output().unwrap().stdout).unwrap();
+        for f in ["a.txt", "b.txt", "gone.txt", "sub/c.txt", "same.txt"] {
+            std::fs::write(repo.join(f), "1\n2\n3\n").unwrap();
+        }
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+        let before = git_snapshot(&repo).unwrap();
+        let worktree = |r: &Value| (r["worktree_vs_head"]["insertions"].as_u64().unwrap(), r["worktree_vs_head"]["deletions"].as_u64().unwrap());
+        assert_eq!(worktree(&git_changes(&repo, Some(&before), git_snapshot(&repo))), (0, 0), "a clean tree");
+        std::fs::write(repo.join("a.txt"), "1\ntwo\n3\n4\n").unwrap();
+        std::fs::write(repo.join("sub/c.txt"), "x\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "1\n2\n3\nstaged\n").unwrap();
+        git(&["add", "b.txt"]);
+        std::fs::remove_file(repo.join("gone.txt")).unwrap();
+        std::fs::write(repo.join("new.txt"), "untracked\n").unwrap();
+        let whole = git(&["diff", "--shortstat", "HEAD"]);
+        let num = |w: &str| whole.split(',').find(|p| p.contains(w)).and_then(|p| p.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
+        let line = git_changes(&repo, Some(&before), git_snapshot(&repo));
+        assert_eq!(worktree(&line), (num("insertion"), num("deletion")), "{whole}");
+        assert_eq!(worktree(&line), (4, 7));
         let _ = std::fs::remove_dir_all(&repo);
     }
 

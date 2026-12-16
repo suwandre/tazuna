@@ -1,0 +1,10 @@
+{"build": "0.4.15", "round": 1, "case": "files", "held_ms": [60.2, 1.5], "error": "RuntimeError: stopping: host CPU busy"}
+{"build": "0.4.16 candidate", "round": 1, "case": "files", "held_ms": [4.1, 1.7, 2.5], "error": null}
+{"build": "0.4.15", "round": 2, "case": "files", "held_ms": [46.5, 2.4, 5.8], "error": null}
+{"build": "0.4.16 candidate", "round": 2, "case": "files", "held_ms": [4.7, 2.7, 2.5], "error": null}
+{"build": "0.4.15", "round": 3, "case": "files", "held_ms": [49.7, 2.1, 2.8], "error": null}
+{"build": "0.4.16 candidate", "round": 3, "case": "files", "held_ms": [3.7, 1.9, 4.2], "error": null}
+{"build": "0.4.15", "round": 4, "case": "files", "held_ms": [65.8, 1.8, 3.6], "error": null}
+{"build": "0.4.16 candidate", "round": 4, "case": "files", "held_ms": [4.0, 1.7, 2.5], "error": null}
+{"build": "0.4.15", "round": 5, "case": "files", "held_ms": [45.0, 4.1, 4.5], "error": null}
+{"build": "0.4.16 candidate", "round": 5, "case": "files", "held_ms": [5.5, 2.7, 5.3], "error": null}

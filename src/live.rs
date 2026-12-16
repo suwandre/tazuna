@@ -804,6 +804,10 @@ pub struct Live {
     diag_dir: Option<PathBuf>,
     /// Add the repo's CLAUDE.md / AGENTS.md to the system prompt (lean profile; the repo profile lets Claude Code load them).
     pub project_instructions: bool,
+    /// The repo's nested instruction files, listed on a thread as the session opens: the first message started the agent
+    /// and waited for `git ls-files` (24-32 ms at 100,000 files, 2026-12-16). ponytail: one added to git before that
+    /// message is listed from its next start
+    instruction_files: Option<std::thread::JoinHandle<Vec<String>>>,
     pub profile: Profile,
     /// The profile before the last `/profile` or `/chat` switch: where `/chat` goes back to.
     pub prev_profile: Option<Profile>,
@@ -851,6 +855,9 @@ pub struct Live {
     /// claude's last result event and the last run-log line (headless mode reports them).
     pub last_result: Option<Value>,
     pub last_log: Option<Value>,
+    /// The work tree as the last run's end read it (runlog `snapshot`), for the files panel: it read it again a moment
+    /// later, 105 ms of `git status` at 100,000 files (2026-12-16)
+    pub tree_at_end: Option<(Instant, std::collections::BTreeMap<String, String>)>,
     /// Every run logged this session (headless sums them: claude may continue on its own after the first).
     pub logs: Vec<Value>,
     /// Router decision: lane name and why.
@@ -880,6 +887,10 @@ impl Live {
         // same header as recordings/record.py, so a live session replays like any recording
         writeln!(rec, "{}", json!({"t": 0, "prompt": "", "effort": effort, "model": model, "cwd": cwd}))?;
         let (tx, rx) = channel();
+        let listing = {
+            let cwd = cwd.clone();
+            std::thread::spawn(move || instruction_files(&cwd, &["*CLAUDE.md", "*AGENTS.md"]))
+        };
         Ok(Live {
             model: model.into(),
             effort: effort.into(),
@@ -954,6 +965,7 @@ impl Live {
             tasks_done: None,
             diag_dir: None,
             project_instructions: true,
+            instruction_files: Some(listing),
             profile: Profile::Lean,
             prev_profile: None,
             handoff: None,
@@ -975,6 +987,7 @@ impl Live {
             held: VecDeque::new(),
             last_result: None,
             last_log: None,
+            tree_at_end: None,
             logs: Vec::new(),
             lane: ("manual".into(), String::new()),
             last_run: None,
@@ -2724,6 +2737,8 @@ impl Live {
     /// Logs the front run, then sends any message typed while it was busy.
     fn finish_front(&mut self) -> Vec<(f64, Value)> {
         if let Some(run) = self.runs.pop_front() {
+            // read here, so the log's line below takes it from the run's cache
+            self.tree_at_end = run.git_before.with(|b| b.is_some()).then(|| run.snapshot(&self.cwd)).flatten().map(|t| (Instant::now(), t));
             let line = run.finish(self.last_result.as_ref(), self.elapsed_ms(), &self.meta(), &self.cwd);
             self.log(line);
         }
@@ -2918,7 +2933,13 @@ impl Live {
     }
 
     fn today(&self) -> String {
-        crate::platform::shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        crate::platform::today()
+    }
+
+    /// `project_instructions` with the nested files listed as the session opened, the first time.
+    fn instructions(&mut self, names: &[&str]) -> (String, usize, Vec<String>) {
+        let listed = self.instruction_files.take().and_then(|h| h.join().ok());
+        project_instructions_from(&self.cwd, names, listed.as_deref())
     }
 
     fn mid_prompt(&self) -> String {
@@ -3004,7 +3025,7 @@ impl Live {
             }
             // neither in a handed-over turn, whose fetch goes out without a question (nothing of the project goes with it)
             if self.project_instructions && self.handoff.is_none() {
-                let (text, bytes, sources) = project_instructions(&self.cwd, &["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]);
+                let (text, bytes, sources) = self.instructions(&["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]);
                 prompt.push_str(&text);
                 self.instructions_used = (bytes, sources);
             }
@@ -3177,7 +3198,7 @@ impl Live {
                 prompt.push_str(CHECK_RULES);
                 let imported = ["CLAUDE.md", ".claude/CLAUDE.md"].iter().any(|f| std::fs::read_to_string(self.cwd.join(f)).is_ok_and(|t| t.contains("@AGENTS.md")));
                 if self.project_instructions && !imported {
-                    let (text, bytes, sources) = project_instructions(&self.cwd, &["AGENTS.md"]);
+                    let (text, bytes, sources) = self.instructions(&["AGENTS.md"]);
                     prompt.push_str(&text);
                     self.instructions_used = (bytes, sources);
                 }
@@ -3194,7 +3215,7 @@ impl Live {
                 let mut prompt = self.mid_prompt();
                 // neither in a handed-over turn, whose fetch goes out without a question (nothing of the project goes with it)
                 if self.project_instructions && self.handoff.is_none() {
-                    let (text, bytes, sources) = project_instructions(&self.cwd, &["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]);
+                    let (text, bytes, sources) = self.instructions(&["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]);
                     prompt.push_str(&text);
                     self.instructions_used = (bytes, sources);
                 }
@@ -3462,6 +3483,23 @@ fn prompt_file(prompt: &str) -> Result<PathBuf> {
 }
 
 pub fn project_instructions(cwd: &Path, names: &[&str]) -> (String, usize, Vec<String>) {
+    project_instructions_from(cwd, names, None)
+}
+
+/// The tracked files matching `patterns` (`*CLAUDE.md`) below the root, `.claude/` left out (it is read whole).
+fn instruction_files(cwd: &Path, patterns: &[impl AsRef<std::ffi::OsStr>]) -> Vec<String> {
+    Command::new("git")
+        .args(["ls-files", "--"])
+        .args(patterns)
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.contains('/') && !l.starts_with(".claude/")).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// `listed`: `instruction_files` for `*CLAUDE.md` and `*AGENTS.md`, read earlier; None reads them now.
+fn project_instructions_from(cwd: &Path, names: &[&str], listed: Option<&[String]>) -> (String, usize, Vec<String>) {
     let mut body = String::new();
     let mut files = Vec::new();
     let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
@@ -3482,14 +3520,11 @@ pub fn project_instructions(cwd: &Path, names: &[&str]) -> (String, usize, Vec<S
     }
     let mut patterns: Vec<String> = names.iter().map(|n| format!("*{}", n.rsplit('/').next().unwrap_or(n))).collect();
     patterns.dedup();
-    let nested: Vec<String> = Command::new("git")
-        .args(["ls-files", "--"])
-        .args(&patterns)
-        .current_dir(cwd)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.contains('/') && !l.starts_with(".claude/")).take(30).map(String::from).collect())
-        .unwrap_or_default();
+    // a pathspec's `*` also matches `/`: `*AGENTS.md` is every path that ends so
+    let nested: Vec<String> = match listed {
+        Some(all) => all.iter().filter(|l| patterns.iter().any(|p| l.ends_with(&p[1..]))).take(30).cloned().collect(),
+        None => instruction_files(cwd, &patterns).into_iter().take(30).collect(),
+    };
     if files.is_empty() && nested.is_empty() {
         return (String::new(), 0, files);
     }
@@ -3910,6 +3945,28 @@ mod tests {
         let (text, _, files) = project_instructions(&dir, &["AGENTS.md"]);
         assert!(text.contains("agent rules") && !text.contains("claude rules"), "Claude Code loads CLAUDE.md itself");
         assert_eq!(files, vec!["AGENTS.md"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn nested_instructions_listed_early_read_the_same() {
+        let dir = std::env::temp_dir().join(format!("tazuna-nested-{}", std::process::id()));
+        for d in ["api", "web/app", ".claude"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for f in ["CLAUDE.md", "AGENTS.md", "api/CLAUDE.md", "web/app/AGENTS.md", "web/MYCLAUDE.md", ".claude/CLAUDE.md", "api/notes.md"] {
+            std::fs::write(dir.join(f), format!("rules in {f}")).unwrap();
+        }
+        let git = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(&dir).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        let listed = instruction_files(&dir, &["*CLAUDE.md", "*AGENTS.md"]);
+        for names in [ALL, &["AGENTS.md"][..]] {
+            let now = project_instructions(&dir, names);
+            assert_eq!(project_instructions_from(&dir, names, Some(&listed)), now, "{names:?}");
+            assert!(now.0.contains("web/app/AGENTS.md"));
+            assert_eq!(now.0.contains("api/CLAUDE.md"), names.len() == 3, "{names:?}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
