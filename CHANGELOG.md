@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Bench: network at launch, onboarding and exit across eight CLIs (2026-12-17)
+
+`bench/pc_network.py` (`pc-network-mac.jsonl`): each CLI with its defaults, sandboxed to localhost, behind a proxy that
+records hosts and refuses them. tazuna 0.4.17 asked for six hosts at every launch (its model catalogs, models.dev and
+GitHub), Claude Code two, Codex sixteen with retries, Dirge none through the proxy. Goose 1.63.0 opens on a usage-data
+consent screen before its input box. No CLI left a process after quitting, in 199 launches; tazuna exits in 24 ms at
+most, Claude Code 283, pi 335.
+
 ## Bench: cold launches against five other CLIs (2026-12-16)
 
 `bench/pc_cold.py`: each CLI's own files dropped from the file cache without root (`msync` with `MS_INVALIDATE`,

@@ -438,6 +438,45 @@ The cold cost follows what has to come off the disk: tazuna reads 4.8 MiB of its
 PC_TAZUNA=0.4.17 python3 bench/pc_cold.py --rounds 10 "$root" "$root/logs/cold.jsonl" tazuna claude goose maki dirge pi
 ```
 
+### Network at launch, onboarding and exit, 2026-12-17
+
+[`pc_network.py`](pc_network.py) launches each CLI in the screens' sandbox (outbound traffic only to localhost) with its
+defaults: the telemetry and update switches the other screens set are removed. HTTP(S)_PROXY points at a local proxy
+that records each host asked for and refuses it, so nothing leaves the Mac but DNS lookups. Sixty seconds from launch,
+no input, three rounds on battery, rotating order ([data](realwork/pc-network-mac.jsonl)). A CLI that ignores the
+proxy is refused by the sandbox without being seen here (macOS rate-limits its sandbox reports; a test with
+`curl --noproxy` left none), so an empty row means "nothing through the proxy", not "nothing". With no credentials each
+CLI is at its first run. Hosts asked for in each launch:
+
+| CLI | Requests | Hosts |
+|---|---:|---|
+| tazuna 0.4.17 | 6 | openrouter.ai, kenari.id, subrouter.ai, api.tokenrouter.com, models.dev, api.github.com |
+| Claude Code 2.1.346 | 2 | downloads.claude.ai, github.com |
+| Goose 1.63.0 | 1 | models.dev |
+| Maki 0.7.4 | 4 | api.github.com, api.anthropic.com, api.openai.com, models.dev |
+| Dirge 0.27.1 | 0 | none through the proxy |
+| pi 1.10.0 | 4 | pi.dev |
+| Codex 0.177.4 | 16 | chatgpt.com (11), api.github.com (2), raw.githubusercontent.com, github.com, ab.chatgpt.com |
+| OpenCode 2.5.1 | 4 | models.opencode.ai (3), opencode.ai |
+
+Every request came in the first two seconds, except Codex's retries (the last at 60 s). With every request refused,
+a CLI may ask again where a working network would have answered once; the counts are attempts. tazuna's six are its
+model catalogs, the update check and models.dev, all at every launch in 0.4.17.
+
+**Onboarding.** Seven of the eight reached their input box with defaults. Goose 1.63.0 first asks whether to share
+anonymous usage data ("Yes" preselected) and shows its input only after an answer; the other screens set
+`GOOSE_TELEMETRY_ENABLED=false`, so their Goose launch times are those of a user who has answered.
+
+**Composer and exit.** Input ready means a typed key showed in the CLI's input box, so the box was drawn: that now holds
+for eight CLIs (Codex and OpenCode at defaults here, the launch round's six). No process of any CLI was left 0.3 s after
+it quit, in 199 launches across this round, the launch round and the cold round (launch and quit only, no message
+sent). Slowest exit per CLI over those rounds: tazuna 24 ms, Maki 33, Codex 38, OpenCode 83, Dirge 123, Goose 272,
+Claude Code 283, pi 335.
+
+```sh
+python3 bench/pc_network.py --rounds 3 "$root" "$root/logs/network.jsonl" tazuna claude goose maki dirge pi codex opencode
+```
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
@@ -538,7 +577,8 @@ Completed work and broader follow-ups:
 - [x] Single-input startup validation on six CLIs and a first local headless and interactive comparison of both tazuna paths.
 - [x] AC validation: 90 idle windows, a one-Escape cancellation and recovery screen, and a short standardized developer session.
 - [x] Cold starts ([cold launches](#cold-launches-2026-12-16)): six CLIs, ten rounds on AC, files evicted without root.
-- [ ] Expand validation of composer visibility, unresolved onboarding, detached processes and outliers. Network activity needs a separate experiment (`pc_network.py`, written, not yet run).
+- [x] Network at launch, onboarding, composer visibility and processes left after exit ([network](#network-at-launch-onboarding-and-exit-2026-12-17)): eight CLIs, 2026-12-17.
+- [ ] Outliers, and helpers left after real work in other CLIs (only launch and quit were checked for them).
 - [x] Initial 100-turn interactive memory and storage comparison across six setups.
 - [x] Concurrent sessions, up to ten per setup within the workstation budget. OMP qualified with title generation disabled.
 - [x] Initial large response, fenced diff, paging/resize, read coverage, paste, single-key distribution, resume and Git workspace screens.
