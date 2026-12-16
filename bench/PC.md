@@ -470,7 +470,7 @@ anonymous usage data ("Yes" preselected) and shows its input only after an answe
 **Composer and exit.** Input ready means a typed key showed in the CLI's input box, so the box was drawn: that now holds
 for eight CLIs (Codex and OpenCode at defaults here, the launch round's six). No process of any CLI was left 0.3 s after
 it quit, in 199 launches across this round, the launch round and the cold round (launch and quit only, no message
-sent). Slowest exit per CLI over those rounds: tazuna 24 ms, Maki 33, Codex 38, OpenCode 83, Dirge 123, Goose 272,
+sent; for runs with work see the checklist below). Slowest exit per CLI over those rounds: tazuna 24 ms, Maki 33, Codex 38, OpenCode 83, Dirge 123, Goose 272,
 Claude Code 283, pi 335.
 
 ```sh
@@ -578,7 +578,8 @@ Completed work and broader follow-ups:
 - [x] AC validation: 90 idle windows, a one-Escape cancellation and recovery screen, and a short standardized developer session.
 - [x] Cold starts ([cold launches](#cold-launches-2026-12-16)): six CLIs, ten rounds on AC, files evicted without root.
 - [x] Network at launch, onboarding, composer visibility and processes left after exit ([network](#network-at-launch-onboarding-and-exit-2026-12-17)): eight CLIs, 2026-12-17.
-- [ ] Outliers, and helpers left after real work in other CLIs (only launch and quit were checked for them).
+- [x] Helpers left after real work: in the 0.4.9 round's 1,121 recorded runs of 20 setups (sessions, streams, pastes, concurrency) only tazuna left processes, the six command-stop trials of each path, the Escape bug fixed in 0.4.10.
+- [ ] Outliers.
 - [x] Initial 100-turn interactive memory and storage comparison across six setups.
 - [x] Concurrent sessions, up to ten per setup within the workstation budget. OMP qualified with title generation disabled.
 - [x] Initial large response, fenced diff, paging/resize, read coverage, paste, single-key distribution, resume and Git workspace screens.
