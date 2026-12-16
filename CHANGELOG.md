@@ -16,6 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.15 (2026-12-16): a model server's effort levels are also read from `reasoning.supported_efforts`
+
+- A model server that lists each model's effort levels under `reasoning.supported_efforts`, not the usual
+  `reasoning_effort_levels`, offered only "default" for every model. Discovery now reads that list when the usual field is
+  absent; when both are there, the usual one wins. Saved servers pick it up after "Refresh the model list". On one such
+  server's model list, 105 of the 300 models kept now get their own levels.
+
+Nothing sent to a model changed for the agents already measured; no metric table.
+
 ## 0.4.14 (2026-12-16): a message goes out at once in a large repository, and recordings are up to a third smaller
 
 - **A message no longer waits for git status.** The work tree at a run's start (git status and the changed files'
