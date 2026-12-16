@@ -419,6 +419,25 @@ only the changed colour is sent and a frame ends in one reset (440 KB for the sa
 3.84 → **2.70 and 2.70 MB**; CPU 10.5 and 11.9 → 11.8 and 11.9 s, following the host's load (1.3-1.8 in the first run,
 3.1-3.9 after); wakeups 33.1-33.2 a second and RSS 28.7-28.9 MiB both. Claude Code: 1.63 MB.
 
+### Cold launches, 2026-12-16
+
+`purge` needs root, so [`pc_cold.py`](pc_cold.py) drops each CLI's own files from the file cache instead: it maps every file of the CLI (the binary; for pi its package and the node runtime) read-only and calls `msync` with `MS_INVALIDATE`, then checks with `mincore` that none of it is left (at most 0.9% was). The installed files are launched, so macOS's first-run check of a new binary is not included: a fresh copy of tazuna took 233 ms where the installed binary takes 30, a cost paid once after each install or update, measured separately from this. Each round launches every CLI cold and warm, alternating which goes first, in rotating order, after 10 s with the Mac quiet; ten rounds on AC, the launch round's protocol otherwise (input ready = a typed key shows). System libraries stay in memory, so this is a first launch after the CLI's files left memory, not after a reboot. Medians of ten, ms ([data](realwork/pc-cold-0417-mac.jsonl)):
+
+| CLI | Cold: input | Cold: first text | Warm: input | Cold slower by | Read from disk, cold |
+|---|---:|---:|---:|---:|---:|
+| **tazuna 0.4.17** | **44.5** | **25.9** | **31.8** | **+12.7** | **4.8 MiB** |
+| Dirge 0.27.1 | 103.8 | 81.1 | 67.9 | +35.9 | 16.2 MiB |
+| Maki 0.7.4 | 117.1 | 116.5 | 62.2 | +54.9 | 28.8 MiB |
+| Goose 1.63.0 | 130.8 | 113.2 | 66.9 | +63.9 | 32.4 MiB |
+| pi 1.10.0 | 299.4 | 284.6 | 198.8 | +100.6 | 63.2 MiB |
+| Claude Code 2.1.346 | 455.9 | 432.8 | 99.3 | +356.6 | 148.4 MiB |
+
+The cold cost follows what has to come off the disk: tazuna reads 4.8 MiB of its 8 MiB binary, Claude Code 148 MiB of 305. The slowest cold launch of the ten per CLI: tazuna 46.2 ms, Claude Code 464.5. The Claude path starts `claude` only with the first message, so a cold `claude` delays that message, not the launch.
+
+```sh
+PC_TAZUNA=0.4.17 python3 bench/pc_cold.py --rounds 10 "$root" "$root/logs/cold.jsonl" tazuna claude goose maki dirge pi
+```
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
@@ -518,7 +537,8 @@ Completed work and broader follow-ups:
 
 - [x] Single-input startup validation on six CLIs and a first local headless and interactive comparison of both tazuna paths.
 - [x] AC validation: 90 idle windows, a one-Escape cancellation and recovery screen, and a short standardized developer session.
-- [ ] Expand validation of composer visibility, cold starts, unresolved onboarding, detached processes and outliers. Network activity needs a separate experiment.
+- [x] Cold starts ([cold launches](#cold-launches-2026-12-16)): six CLIs, ten rounds on AC, files evicted without root.
+- [ ] Expand validation of composer visibility, unresolved onboarding, detached processes and outliers. Network activity needs a separate experiment (`pc_network.py`, written, not yet run).
 - [x] Initial 100-turn interactive memory and storage comparison across six setups.
 - [x] Concurrent sessions, up to ten per setup within the workstation budget. OMP qualified with title generation disabled.
 - [x] Initial large response, fenced diff, paging/resize, read coverage, paste, single-key distribution, resume and Git workspace screens.

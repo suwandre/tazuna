@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Bench: cold launches against five other CLIs (2026-12-16)
+
+`bench/pc_cold.py`: each CLI's own files dropped from the file cache without root (`msync` with `MS_INVALIDATE`,
+checked with `mincore`), then launched; ten rounds on AC, cold and warm alternating (`pc-cold-0417-mac.jsonl`).
+Medians, ms to a typed key showing:
+
+| CLI | Cold | Warm | Read from disk, cold |
+|---|---:|---:|---:|
+| **tazuna 0.4.17** | **44.5** | **31.8** | **4.8 MiB** |
+| Dirge 0.27.1 | 103.8 | 67.9 | 16.2 MiB |
+| Maki 0.7.4 | 117.1 | 62.2 | 28.8 MiB |
+| Goose 1.63.0 | 130.8 | 66.9 | 32.4 MiB |
+| pi 1.10.0 | 299.4 | 198.8 | 63.2 MiB |
+| Claude Code 2.1.346 | 455.9 | 99.3 | 148.4 MiB |
+
 ## 0.4.18 (2026-12-16): Surplus Intelligence's balance on the usage page
 
 - Surplus Intelligence is added as a model server, not a built-in provider, so its credit never showed under **Credit with
