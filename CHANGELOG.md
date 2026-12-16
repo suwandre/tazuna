@@ -16,6 +16,36 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.13 (2026-12-16): a third fewer bytes to the terminal for the same screen
+
+- **tazuna draws its frames itself.** ratatui's crossterm backend sent each changed cell as it found it. Streamed text
+  fades in, so every frame rewrote the newest line in a new text colour, and with it the spaces after the line, whose
+  text colour does not show. Now a space that would look the same is not sent: a record of what the terminal shows says
+  so, and it is dropped whenever the screen is cleared. A short run of such spaces before more text still goes as
+  spaces, which costs less than a jump over it. A space keeps the text colour in use. A jump along a row is a relative
+  move (ESC[5C, not ESC[35;87H) where the cursor's column is certain. A colour change sends only the colour that
+  changed. The frame ends in one reset where it sent four (20 bytes a frame).
+- A test drives this backend and ratatui's own with the same 4,000 random frames (wide characters, modifiers, clears)
+  and checks, through a terminal model, that every visible cell is the same.
+
+Ten minutes of steady work, the PC benchmark's sustained protocol (60 turns 10 s apart, own loop, local simulator),
+0.4.12 / 0.4.13 / 0.4.13 / 0.4.12 on AC with the Mac idle overnight, M5 Pro (`bench/realwork/pc-ab-sustained-bytes-mac.jsonl`):
+
+| | 0.4.12 | 0.4.13 |
+|---|---|---|
+| Bytes to the terminal | 3.85 / 3.84 MB | **2.70 / 2.70 MB** |
+| CPU over ten minutes | 10.5 / 11.9 s | 11.8 / 11.9 s |
+| Wakeups a second | 33.2 / 33.1 | 33.1 / 33.1 |
+| RSS at turn 60 | 28.7 / 28.8 MiB | 28.9 / 28.7 MiB |
+
+CPU is within noise: it followed the host's load (1.3-1.8 in the first run, 3.1-3.9 in the others), not the build.
+Claude Code wrote 1.63 MB in the same protocol the evening before. In a capture of ten turns, most of what tazuna still
+sends is the streamed text itself, rewritten as it fades in.
+
+Tier 0, the free parts (nothing sent to a model changed), three alternating rounds before the version bump: binary
+7,917,776 bytes both (the code differs; the size is padding), replay render 5-6 ms against 6-8, startup 6.0-7.2 ms
+against 6.2-6.7, UI CPU while animating 2.14-2.34% against 2.16-2.31%, UI memory 7.9-8.0 MB against 7.8-7.9.
+
 ## Ten minutes of steady work on 0.4.12, both paths, 2026-12-15 (bench only)
 
 [Round and data](bench/PC.md#ten-minutes-of-steady-work-2026-12-15): the PC benchmark's sustained protocol (60 turns 10 s

@@ -400,6 +400,15 @@ spends about 4.5 s more than Claude Code, about what its `claude` process adds. 
 from the rest wait between turns; the 0.4.11 A/B above ran before it. Its RSS at turn 60 stepped to 242-247 MiB in one
 run of each build, the `claude` process as before. Terminal bytes are still 2.4-2.6× Claude Code's: the next item.
 
+**Terminal traffic in 0.4.13** (2026-12-16, committed). A capture of ten turns (own loop, 0.4.12: 664 KB) was 37% text,
+33% SGR and 28% cursor moves in frames of about 100 bytes: the streamed line was rewritten in each step of its fade with
+the spaces after it, whose text colour does not show. 0.4.13 draws frames in tazuna's backend: such spaces are not sent
+(a record of the terminal's cells, dropped with each clear), short gaps go as spaces, moves along a row are relative,
+only the changed colour is sent and a frame ends in one reset (440 KB for the same ten turns). Sustained A/B overnight,
+0.4.12 / 0.4.13 / 0.4.13 / 0.4.12, on AC ([data](realwork/pc-ab-sustained-bytes-mac.jsonl)): terminal bytes 3.85 and
+3.84 → **2.70 and 2.70 MB**; CPU 10.5 and 11.9 → 11.8 and 11.9 s, following the host's load (1.3-1.8 in the first run,
+3.1-3.9 after); wakeups 33.1-33.2 a second and RSS 28.7-28.9 MiB both. Claude Code: 1.63 MB.
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
