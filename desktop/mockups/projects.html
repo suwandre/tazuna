@@ -146,7 +146,7 @@ aside { position: relative; display: flex; flex-direction: column; gap: 2px; bac
         <ul>
           <li>A chat lives in one place: <b>Chats</b> (no folder) or a folder. A place holds chats and projects.</li>
           <li>A project belongs to one place and holds that place's chats. One project per chat.</li>
-          <li>Dragging a chat to another place moves where it runs: its next message works in that folder, with the whole conversation kept (<code>claude --resume</code> finds it from any folder). The drop says so, with Undo.</li>
+          <li>Dragging a chat to another place moves where it runs: its next message works in that folder, with the whole conversation kept (<code>claude --resume</code> finds it from any folder). The drop names where it went, with Undo.</li>
           <li>Dragging a project moves it with its chats. An emptied project stays until you delete it; deleting one never deletes chats, they stay in its place.</li>
           <li>Every drag has a menu twin: right-click, <b>Move to</b>.</li>
           <li>Nothing here reaches the model: a project is a name, stored in tazuna's data folder, never in the repo.</li>
@@ -304,9 +304,8 @@ function moveChat(id, to) {
   c.place = newPlace; c.project = newProject; S.fold[newPlace] = true; if (newProject) S.fold[newProject] = true;
   undo = before;
   const pn = place(newPlace).name;
-  say(moved
-    ? `<b>“${esc(c.title)}”</b> moved to ${esc(newProject ? `${pn} › ${project(newProject).name}` : pn)}. ${newPlace === "chats" ? "From its next message it is a plain chat again, in no folder." : `From its next message it works on ${esc(pn)}’s files, with the whole conversation kept.`}`
-    : newProject ? `<b>“${esc(c.title)}”</b> is in ${esc(project(newProject).name)} now.` : `<b>“${esc(c.title)}”</b> is in no project now.`);
+  const to2 = newProject ? `${pn} › ${project(newProject).name}` : pn;
+  say(newProject || moved ? `Moved <b>${esc(c.title)}</b> to ${esc(to2)}` : `Took <b>${esc(c.title)}</b> out of its project`);
   render();
 }
 function moveProject(id, to) {
@@ -317,16 +316,14 @@ function moveProject(id, to) {
   S.focus = `#list [data-project="${id}"]`;
   p.place = pid; list.forEach((c) => (c.place = pid)); S.fold[pid] = true;
   const pn = place(pid).name;
-  const one = list.length === 1, them = one ? "it works" : "they work", next = one ? "its next message" : "their next message";
-  say(!list.length ? `<b>${esc(p.name)}</b> moved to ${esc(pn)}.`
-    : `<b>${esc(p.name)}</b> moved to ${esc(pn)} with its ${one ? "chat" : `${list.length} chats`}. ${pid === "chats" ? `From ${next} ${one ? "it is a plain chat" : "they are plain chats"} again, in no folder.` : `From ${next} ${them} on ${esc(pn)}’s files.`}`);
+  say(`Moved <b>${esc(p.name)}</b> to ${esc(pn)}`);
   render();
 }
 function deleteProject(id) {
   const p = project(id), list = S.chats.filter((c) => c.project === id);
   undo = snap();
   list.forEach((c) => (c.project = null)); S.projects = S.projects.filter((x) => x.id !== id);
-  say(list.length ? `Deleted <b>${esc(p.name)}</b>. Its ${list.length === 1 ? "chat stays" : `${list.length} chats stay`} in ${esc(place(p.place).name)}.` : `Deleted <b>${esc(p.name)}</b>.`);
+  say(`Deleted <b>${esc(p.name)}</b>${list.length ? `, ${list.length === 1 ? "its chat kept" : `its ${list.length} chats kept`}` : ""}`);
   render();
 }
 function addProject(pl, name) {
@@ -334,7 +331,7 @@ function addProject(pl, name) {
   const id = `p${Date.now()}`;
   S.focus = `#list [data-project="${id}"]`;
   S.projects.push({ id, name, place: pl }); S.fold[id] = true; S.fold[pl] = true; S.adding = null;
-  say(`Made <b>${esc(name)}</b> in ${esc(place(pl).name)}. Drag chats onto it, or start one with its +.`, false);
+  say(`Made <b>${esc(name)}</b>`, false);
   render();
 }
 
@@ -418,9 +415,9 @@ const STEPS = [
   { cap: "Dropped. 123 lives in repo XYZ now: its next message works on XYZ’s files, with the whole conversation kept. <b>project ABC</b> under Chats is empty, and says so when unfolded.",
     go() { xyz(); moveChat("123", "place:xyz"); } },
   { cap: "The <b>+</b> on repo XYZ’s row makes a project there; name it <b>project ABC</b> and drag 123 onto it. (Or right-click 123, Move to.)",
-    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.focus = '#list [data-project="abc2"]'; S.toast = "<b>“123”</b> is in project ABC now."; } },
+    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.focus = '#list [data-project="abc2"]'; S.toast = "Moved <b>123</b> to repo XYZ › project ABC"; } },
   { cap: "Right-click the empty project ABC under Chats, <b>Delete project</b>. Done: <code>repo XYZ › project ABC › 123</code>.",
-    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.projects = S.projects.filter((p) => p.id !== "abc"); S.focus = '#list [data-project="abc2"]'; S.toast = "Deleted <b>project ABC</b>."; undo = null; } },
+    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.projects = S.projects.filter((p) => p.id !== "abc"); S.focus = '#list [data-project="abc2"]'; S.toast = "Deleted <b>project ABC</b>"; undo = null; } },
   { cap: "<b>Or in one move:</b> drag project ABC itself onto repo XYZ. It moves with its chats, so there is nothing to recreate or delete.",
     go() { xyz(); S.sim = { proj: "abc", to: "place:xyz" }; } },
   { cap: "Same result, one drag: <code>repo XYZ › project ABC › 123</code>. Now try it yourself: Start over, then drag.",
