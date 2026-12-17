@@ -16,6 +16,25 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.22 (not released yet): a chat's message shows at once, not after claude starts
+
+- **A message sent in a chat, or with an earlier conversation picked, showed only after that conversation's summary was
+  made and `claude` had started.** Until then the conversation held no message, and the desktop app drew an empty new
+  one: 14 s on Windows for the first message after the computer started, most likely the first start of `claude.exe`
+  (387 MB, scanned as it starts). It now shows at once, as a project's message already did; the summary and `claude`
+  follow. A message refused after it shows (its earlier conversation no longer found) goes back to the input box, as a
+  refused one did. A `/command`, and a message sent while a reply runs, are unchanged.
+
+| Send to the message in the view (`app-server`, a stand-in `claude`, Windows PC) | 0.4.21 | 0.4.22 |
+|---|---:|---:|
+| Chat, an earlier conversation picked (27 MB of recordings) | 0.66-1.42 s | 0.00 s |
+| Chat, a plain message | 0.41 s | 0.01 s |
+| `claude` 6 s to start | 6.25 s | 0.01 s |
+
+Nothing sent to a model changed (`claude` gets the same 15,923-character summary and message). Tier 0 on the Windows PC:
+binary 12,753,408 → 12,765,184 bytes, replay render 154-157 → 139 ms (the replay path is untouched); the terminal's
+footprint (needs a pty) and the token probe not run, neither path changed.
+
 ## Bench: outliers on the Mac (2026-12-17)
 
 Thirteen of fourteen slow launches across the Mac's rounds were each CLI's first launch in its round, a partly cold start

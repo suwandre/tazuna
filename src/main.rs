@@ -1859,7 +1859,6 @@ fn app_server(a: &Args) -> Result<()> {
                             // an earlier conversation picked for it (the window's `@` and "Continue from…"): its summary goes in
                             // front of it, to the agent (never a router's chat, which would not get it)
                             let picked = cmd["draft"]["earlier"]["id"].as_str().filter(|id| !id.is_empty());
-                            let recap = picked.map(|id| labels::dir().and_then(|b| recap_for(&b, &here_ids(&live), &cwd, id)));
                             let open = route_on && !forced && picked.is_none() && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
                             let follow = route::short_followup(text, !s.last_prompt.is_empty());
                             let accepted = if model_restore.is_some() {
@@ -1867,16 +1866,6 @@ fn app_server(a: &Args) -> Result<()> {
                             } else if let Some(why) = untrusted_in_use(&live) {
                                 info(&mut s, why);
                                 false
-                            } else if let Some(Err(e)) = &recap {
-                                info(&mut s, format!("not sent: {e:#}"));
-                                false
-                            } else if let Some(Ok(r)) = recap {
-                                live.recap = Some(r);
-                                let sent = agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, true);
-                                if !sent {
-                                    live.recap = None;
-                                }
-                                sent
                             } else if open && follow && chat_last.is_some() {
                                 // a short follow-up to a chat answer: a chat again, with the exchange before it
                                 s.apply(&json!({"type": "harness_user", "text": text}), at);
@@ -1893,14 +1882,38 @@ fn app_server(a: &Args) -> Result<()> {
                                     let _ = tx.send(json!({"op": "routed", "general": general, "text": msg, "draft": draft}));
                                 });
                                 true
-                            } else if forced && live.profile == route::Profile::Chat {
+                            } else if picked.is_none() && forced && live.profile == route::Profile::Chat {
                                 // "send to agent" and /agent in a chat-profile session: its lean agent (live.rs send_agent)
                                 match live.send_agent(text) {
                                     Ok((t, e)) => { s.apply(&e, t); true }
                                     Err(e) => { info(&mut s, format!("{e:#}")); false }
                                 }
                             } else {
-                                agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, true)
+                                // straight to the agent (a chat's message, one with signs of the code, one with an earlier
+                                // conversation's summary): with nothing running it shows now, as the router's do, before that
+                                // summary is made and claude starts. Shown after them, the window drew an empty new conversation
+                                // for 14 s, most likely claude's first start after the computer started (2026-12-17). A
+                                // command shows as the agent takes it (a skill's text), a message that waits as queued.
+                                let early = live.idle() && !text.starts_with('/');
+                                if early {
+                                    s.apply(&json!({"type": "harness_user", "text": text}), at);
+                                    emit(&s, &untrusted, &live, model_restore.as_ref());
+                                }
+                                match picked.map(|id| labels::dir().and_then(|b| recap_for(&b, &here_ids(&live), &cwd, id))) {
+                                    Some(Err(e)) => {
+                                        let why = format!("not sent: {e:#}");
+                                        s.apply(&if early { not_started(why) } else { note(why, true) }, at);
+                                        false
+                                    }
+                                    recap => {
+                                        live.recap = recap.and_then(Result::ok);
+                                        let sent = agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, !early);
+                                        if !sent {
+                                            live.recap = None;
+                                        }
+                                        sent
+                                    }
+                                }
                             };
                             if !accepted && let Some(event) = send_rejected(&cmd["draft"]).or_else(|| {
                                 let text = model_restore.as_ref().and(cmd["text"].as_str())?;
