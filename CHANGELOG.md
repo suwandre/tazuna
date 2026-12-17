@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Bench: outliers on the Mac (2026-12-17)
+
+Thirteen of fourteen slow launches across the Mac's rounds were each CLI's first launch in its round, a partly cold start
+(Maki, Goose, Dirge and Claude Code 28-46 ms slower; tazuna within 2 ms). No published median moves by more than 1.1 ms
+without them. The launch round now makes one unrecorded launch per CLI first (`single-marker-v2-startup`).
+
 ## 0.4.19 (2026-12-17): a launch fetches the model catalogs only when they are over an hour old
 
 - **The terminal fetched every public model catalog at each launch** (OpenRouter's list, kenari's, SubRouter's and

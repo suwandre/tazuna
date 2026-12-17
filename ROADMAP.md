@@ -23,14 +23,14 @@ tazuna's own part is small (2.4 MB binary, ~7 MB RAM, ~1% CPU). Real footprint w
 
 ## PC benchmark phases (2026-12-14, v0.4.9)
 
-**Resume here: the remaining Mac screening gaps (Phase 1); Windows and Linux wait for the machines.** Mac edge cases done 2026-12-15. Keep the release binary fixed. [Benchmark notebook and commands](bench/PC.md)
+**Resume here: Windows, then Linux, once the machines are at hand; the Mac's phases 1, 3 and 5 are done.** Mac edge cases done 2026-12-15. Keep the release binary fixed. [Benchmark notebook and commands](bench/PC.md)
 record the protocols, exclusions and raw data; the [generated report](docs/PC-BENCHMARKS.md) compares qualifying runs.
 A screen is a first comparison, not full validation of every CLI. Do not pool results across machines or power modes.
 
 | Phase | Status | Progress and remaining work |
 |---|---|---|
 | 0. Preparation | Done on Mac | Pinned v0.4.9, inventoried 22 harnesses, isolated profiles and local fixtures. Recheck versions before each round. |
-| 1. Footprint | Screened; partly validated | Install, startup, idle CPU/RAM, wakeups, disk and cleanup. Validated input on six CLIs and idle on nine. Cold starts done 2026-12-16 (tazuna 44.5 ms to input cold, Claude Code 455.9; [cold launches](bench/PC.md#cold-launches-2026-12-16)). Network at launch, onboarding, composer visibility and exit done 2026-12-17 ([network](bench/PC.md#network-at-launch-onboarding-and-exit-2026-12-17)); no CLI left helpers after real work in the 0.4.9 round. Outliers remain. |
+| 1. Footprint | Done on Mac | Install, startup, idle CPU/RAM, wakeups, disk and cleanup. Validated input on six CLIs and idle on nine. Cold starts done 2026-12-16 (tazuna 44.5 ms to input cold, Claude Code 455.9; [cold launches](bench/PC.md#cold-launches-2026-12-16)). Network at launch, onboarding, composer visibility and exit done 2026-12-17 ([network](bench/PC.md#network-at-launch-onboarding-and-exit-2026-12-17)); no CLI left helpers after real work in the 0.4.9 round; outliers were first launches ([outliers](bench/PC.md#outliers-2026-12-17)). Phase 1 done on the Mac. |
 | 2. Working efficiency | Screened | Local Chat Completions, Responses and Messages simulator; working resources, typing, rendering, 100 turns, storage, resume and concurrency. Expand compatible clients and repetitions where needed. |
 | 3. Advanced tests | Done on Mac | Physical footprint, energy pilot, large workloads, streaming cancellation, a short scripted session, external-command cancellation and ten-minute steady sessions with retention (2026-12-15). Whole-Mac battery effect unresolved. Found: Escape does not stop a running shell command on either tazuna path, and the own loop used 2.9× Claude Code's CPU over ten minutes. See the [notebook](bench/PC.md#remaining). |
 | 4. Other machines | Not started | Windows x86-64 first, then a smaller Linux VM, including constrained-resource tests there. Record hardware, limits and VM contention. Freeze separate baselines for all three before tuning. |

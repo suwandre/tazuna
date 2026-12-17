@@ -128,7 +128,11 @@ class ScreenTests(unittest.TestCase):
                     screen.main(['--startup', tmp])
                 (root / 'bin').mkdir()
                 screen.main(['--startup', tmp, str(root / 'launches'), 'tazuna'])
-                self.assertEqual(trial.call_count, 25)
+                self.assertEqual(trial.call_count, 26, 'one unrecorded warm-up launch, then twenty')
+                self.assertEqual(trial.call_args_list[5].args[2], 0)
+                self.assertEqual(json.loads((root / 'launches').read_text().splitlines()[0])['protocol'], 'single-marker-v2-startup')
+                screen.main(['--startup', tmp, str(root / 'launches'), 'tazuna'])
+                self.assertEqual(trial.call_count, 26, 'a resumed round does not warm up again')
                 self.assertTrue(trial.call_args.kwargs['startup_only'])
             version.return_value = 'tazuna 0.5.0'
             with self.assertRaises(ValueError):

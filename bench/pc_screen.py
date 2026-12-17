@@ -273,7 +273,10 @@ def check_staging(root):
 
 
 def run(root, output, names, *, startup_only=False):
-    protocol = PROTOCOL + ('-startup' if startup_only else '')
+    # v2 of the launch round (2026-12-17) launches each CLI once, unrecorded, before its first recorded launch: in v1 the
+    # first launch of a CLI was partly cold (Maki, Goose, Dirge and Claude Code 28-46 ms slower; PC.md, outliers).
+    # Cold launches are pc_cold.py's.
+    protocol = 'single-marker-v2-startup' if startup_only else PROTOCOL
     rounds = 20 if startup_only else 5
     if not names or len(set(names)) != len(names) or set(names) - (set(pc.CLIS) - {'cursor-agent', 'dsh'}):
         raise ValueError('expected distinct interactive CLI names; exclude login-only Cursor and headless dsh')
@@ -292,6 +295,14 @@ def run(root, output, names, *, startup_only=False):
             if row.get('protocol') != protocol or versions.get(row['setup']) != row['version']:
                 raise ValueError('changed protocol or CLI version: start a new output')
             done.add((row['setup'], row['run']))
+    if startup_only:
+        for name in names:
+            if not any(setup == name for setup, _ in done):
+                try:
+                    trial(root, name, 0, startup_only=True)
+                except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError, termios.error):
+                    pass
+                check_staging(root)
     with output.open('a') as stream:
         for number in range(1, rounds + 1):
             shift = (number - 1) % len(names) if rounds >= len(names) else (number - 1) * len(names) // rounds

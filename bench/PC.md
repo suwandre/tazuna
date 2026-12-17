@@ -490,6 +490,31 @@ did not start within the window; in those where it did, 223 → 178 ms and 196 �
 python3 bench/pc_network.py --rounds 3 "$root" "$root/logs/network.jsonl" tazuna claude goose maki dirge pi codex opencode
 ```
 
+### Outliers, 2026-12-17
+
+Every repeated group in every round on this Mac (`pc-*-mac.jsonl`), each timing, memory, CPU and byte count: 34 values
+lay over 1.5× their group's median. Thirteen of the fourteen slow launches among them were **run 1**, the CLI's first
+launch in its round, after its files had left memory since it last ran: a partly cold start. The fourteenth, Goose's run
+11 in the 0.4.17 launch round (72.5 ms against a median of 45.5), came with the host busier than in its other launches
+(2.25 busy cores against 0.49). First launch against the other nineteen, input ready, ms:
+
+| CLI | 0.4.9 round: run 1 / median of the rest | 0.4.17 round: run 1 / median of the rest |
+|---|---:|---:|
+| tazuna | 103.3 / 106.9 | 29.1 / 27.8 |
+| Claude Code | 101.7 / 110.8 | 135.7 / 102.6 |
+| Dirge | 95.0 / 67.2 | 88.9 / 60.4 |
+| Maki | 98.6 / 56.1 | 100.1 / 54.2 |
+| Goose | 87.7 / 48.4 | 87.9 / 45.5 |
+| pi | 197.2 / 208.1 | 211.9 / 194.2 |
+
+No published median moves by more than 1.1 ms without run 1, and a nearest-rank P95 of twenty is the 19th value, so one
+slow first launch never reaches it; Goose's 72.5 ms P95 in the 0.4.17 round is its busy run 11. The rest are single
+values in groups of three to five with no shared cause (an exit, a peak of a 0.4.9 build since changed, a stop time).
+The pattern matches the [cold launches](#cold-launches-2026-12-16): the CLIs that read more from disk lose more on a first
+launch, tazuna nothing measurable. From 2026-12-17 the launch round (`pc_screen.py --startup`, protocol
+`single-marker-v2-startup`) launches each CLI once, unrecorded, before its first recorded launch; cold launches are
+`pc_cold.py`'s.
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
@@ -592,7 +617,7 @@ Completed work and broader follow-ups:
 - [x] Cold starts ([cold launches](#cold-launches-2026-12-16)): six CLIs, ten rounds on AC, files evicted without root.
 - [x] Network at launch, onboarding, composer visibility and processes left after exit ([network](#network-at-launch-onboarding-and-exit-2026-12-17)): eight CLIs, 2026-12-17.
 - [x] Helpers left after real work: in the 0.4.9 round's 1,121 recorded runs of 20 setups (sessions, streams, pastes, concurrency) only tazuna left processes, the six command-stop trials of each path, the Escape bug fixed in 0.4.10.
-- [ ] Outliers.
+- [x] Outliers ([outliers](#outliers-2026-12-17)): the slow launches were first launches; the launch round now warms up.
 - [x] Initial 100-turn interactive memory and storage comparison across six setups.
 - [x] Concurrent sessions, up to ten per setup within the workstation budget. OMP qualified with title generation disabled.
 - [x] Initial large response, fenced diff, paging/resize, read coverage, paste, single-key distribution, resume and Git workspace screens.
