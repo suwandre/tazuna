@@ -2,8 +2,8 @@
 // numbered from where they start; "- [x]" task items with a drawn box), quotes, tables (aligned as their |:--:| line says),
 // rules (---), paragraphs (a single newline is a line break, as chat apps have it), `code`, **bold**, *italic*,
 // ~~struck~~, links, TeX between $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never
-// raw HTML, so a reply cannot inject markup; a link opens in the browser through the core's opener (http and https only),
-// never inside the window.
+// raw HTML, so a reply cannot inject markup. A web link opens in the browser through the core's opener (http and https
+// only), never inside the window; a link to a file here opens the read-only preview, or a page, PDF or picture its app.
 import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { math } from "./math";
@@ -22,9 +22,29 @@ const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "
 const TEX = String.raw`\$\$[^$\n\`]+?\$\$|\$(?![\s$])[^$\n\`]*?(?<![\s\\])\$(?!\w)`;
 // a URL one character (or one "(…)") at a time: as `(?:[^\s()]+|…)+` a link still streaming in, its ")" not yet there,
 // tried every split of its path, twice the time for each character more, and the window froze mid-reply (2026-12-12)
-const URL_MD = String.raw`https?:\/\/(?:[^\s()]|\([^\s()]*\))+`;
+// A link's target is any (a file's too), read the same way.
+const LINK_TARGET = String.raw`(?:[^\s()]|\([^\s()]*\))+`;
 const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
-const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]]|\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${URL_MD}\)|${URL_BARE})`);
+const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]]|\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
+
+/** A link to a file here (2026-12-17: `[Open the preview](file:///tmp/x/preview.html)` showed as its markdown): a path in
+ * the project, an absolute path or a file:/// URL, with a :line or #L line if any. Never another scheme (javascript:,
+ * data:), a host (//example.com, file://host/) or a step out with "..". */
+function localTarget(target: string): { path: string; line?: string; abs: boolean } | null {
+  let t = target;
+  if (/^file:/i.test(t)) {
+    if (!/^file:\/\/\//i.test(t)) return null;
+    try { t = decodeURIComponent(t.slice(7)); } catch { return null; }
+    if (/^\/[A-Za-z]:\//.test(t)) t = t.slice(1); // file:///C:/x is C:/x
+  }
+  const drive = /^[A-Za-z]:[\\/]/.test(t);
+  if (t.startsWith("//") || t.includes("..") || /[\0-\x1f]/.test(t) || (!drive && /^[A-Za-z][A-Za-z0-9+.-]*:/.test(t))) return null;
+  const m = /^(.+?\.[A-Za-z0-9]{1,8})(?:(?::|#L)(\d{1,6})(?:[-:]L?\d{1,6})?)?$/.exec(t.replace(/^\.\//, ""));
+  return m ? { path: m[1], line: m[2], abs: drive || m[1].startsWith("/") } : null;
+}
+/** What opens in its app rather than the preview: the browser for a page; never a program or a script (open_local). */
+const VIEWER = /\.(?:html?|pdf|png|jpe?g|gif|webp)$/i;
+const openLocal = (path: string) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } }));
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
@@ -32,6 +52,7 @@ const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map
 /** Inline code; hex colours (`#4282aa`) get a colour swatch, and project file references (`src/engine.rs:915`)
  * open Quick File Peek on click or Enter/Space only when inside a project folder (review 24 S1 + review 25 D6). */
 const FILE_REF = /^([A-Za-z0-9_./@-]+\.[A-Za-z0-9]{1,8})(?::(\d{1,6}))?$/;
+const peek = (path: string, line?: string) => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path, line: line ? Number(line) : undefined } }));
 function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) {
     return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
@@ -39,21 +60,21 @@ function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
   const f = canPeek && inTauri && !t.startsWith("http") && !t.includes("..") && FILE_REF.exec(t);
   // Require a path separator or explicit :line so bare prose tokens (`main.rs`, `obj.go`) don't become error-prone links.
   if (f && (f[1].includes("/") || (!!f[2] && !!langOf(f[1])))) {
-    const filePath = f[1], line = f[2] ? Number(f[2]) : undefined;
-    const go = () => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: filePath, line } }));
+    const go = () => peek(f[1], f[2]);
     return <code key={key} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }}
       title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
   }
   return <code key={key}>{t}</code>;
 }
 
-function inline(text: string, canPeek = false): ReactNode[] {
+// canPeek null: inside a link's words, which keep their marks but make no second link or file button
+function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
   // the split keeps what matched at the odd places: only those are read as marks (a sentence that began and ended with "$"
   // is text)
   return text.split(INLINE).map((p, i) => {
     if (i % 2 === 0) return breaks(p, i);
     if (p.length === 2 && p.startsWith("\\")) return p[1];
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i, canPeek);
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i, !!canPeek);
     if (p.startsWith("$$")) return math(p.slice(2, -2), "inline", i);
     if (p.startsWith("$")) return math(p.slice(1, -1), false, i);
     if (p.startsWith("~~")) return <del key={i}>{inline(p.slice(2, -2), canPeek)}</del>;
@@ -65,11 +86,21 @@ function inline(text: string, canPeek = false): ReactNode[] {
     // nothing loads from the network
     const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
     if (img) return <span key={i} className="text-muted">{img[1] || img[2]}</span>;
-    const md = p.match(new RegExp(String.raw`^\[([^\]]+)\]\((${URL_MD})\)$`));
-    const url = md ? md[2] : /^https?:\/\//.test(p) ? p : null;
+    if (canPeek === null) return p;
+    const md = p.match(/^\[([^\]]+)\]\((.+)\)$/);
+    const url = md ? md[2] : p;
     // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
-    if (url) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], canPeek) : p}</a>;
-    return p;
+    if (/^https?:\/\/./.test(url)) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], null) : p}</a>;
+    const file = md && localTarget(url);
+    if (!md || !file) return p;
+    const label = inline(md[1], null);
+    // an absolute path needs no project to open in its app; the core checks the file is one (open_local)
+    if (VIEWER.test(file.path) && (canPeek || (inTauri && file.abs))) {
+      return <button type="button" key={i} className="file-link" title={`Open ${file.path}`} onClick={() => openLocal(file.path)}>{label}</button>;
+    }
+    if (canPeek && !VIEWER.test(file.path)) return <button type="button" key={i} className="file-link" title={`Peek ${file.path}`} onClick={() => peek(file.path, file.line)}>{label}</button>;
+    // nothing here to open it with (a plain chat, a relative path): its words and where it points, not its markdown
+    return <Fragment key={i}>{label} (<code>{file.path}</code>)</Fragment>;
   });
 }
 
@@ -280,6 +311,31 @@ export async function demo() {
   if (!renderToStaticMarkup(<Markdown text={"$$\n\\frac{a}{b}\n$$"} />).includes('display="block"')) throw new Error("markdown: display TeX");
   // design review 12: struck text, rules, task items, line breaks, TeX by pandoc's rule, $$…$$ after $…$, table cells
   const md = (t: string) => renderToStaticMarkup(<Markdown text={t} />);
+  // links to files: the project's open the preview, a page, PDF or picture opens in its app, and outside a project (or
+  // with nothing to open it) the words and the path show, never the link's markdown (2026-12-17)
+  const project = (t: string) => renderToStaticMarkup(<MarkdownPeekCtx.Provider value={true}><Markdown text={t} /></MarkdownPeekCtx.Provider>);
+  const report = "[View the generated PC benchmark report →](docs/PC-BENCHMARKS.md)";
+  const links = project(`${report}\n\n| Chart | Metrics |\n|---|---|\n| [Idle resource usage](docs/img/pc-idle-light.svg) | Idle RAM |`);
+  if (!links.includes('title="Peek docs/PC-BENCHMARKS.md">View the generated PC benchmark report →</button>') ||
+      !links.includes('title="Peek docs/img/pc-idle-light.svg">Idle resource usage</button></td>') || links.includes("href=")) throw new Error(`markdown: project links ${links}`);
+  if (md(report).includes("<button") || !md(report).includes("View the generated PC benchmark report → (<code>docs/PC-BENCHMARKS.md</code>)")) throw new Error(`markdown: no dead links outside a project ${md(report)}`);
+  const mixed = project("[**read**](README.md) [`src/main.rs`](./src/main.rs#L15) [https://example.com](https://example.com)");
+  if (!mixed.includes('title="Peek README.md"><strong>read</strong></button>') || !mixed.includes('title="Peek src/main.rs"><code>src/main.rs</code></button>') || (mixed.match(/<a /g) ?? []).length !== 1) throw new Error(`markdown: link labels ${mixed}`);
+  const preview = "[Open the updated preview](file:///private/tmp/tz%20show/preview.html) — or refresh";
+  if (!project(preview).includes('title="Open /private/tmp/tz show/preview.html">Open the updated preview</button> — or refresh')) throw new Error(`markdown: a page opens in its app ${project(preview)}`);
+  if (!md(preview).includes("Open the updated preview (<code>/private/tmp/tz show/preview.html</code>)")) throw new Error(`markdown: a page outside the app ${md(preview)}`);
+  for (const [t, title] of [["[the lib](/Users/me/app/src/lib.rs:42)", "Peek /Users/me/app/src/lib.rs"], ["[chart](out/c.PNG)", "Open out/c.PNG"],
+    ["[spec](file:///C:/work/spec.pdf)", "Open C:/work/spec.pdf"], ["[x](src/a.rs#L10-L20)", "Peek src/a.rs"]]) {
+    if (!project(t).includes(`title="${title}"`)) throw new Error(`markdown: ${t} ${project(t)}`);
+  }
+  for (const path of ["../outside.md", "a/../../outside.md", "//example.com/x.md", "file://host/a.md", "javascript:alert(1)", "data:text/plain,a.md", "mailto:a@b.md", "j"]) {
+    const h = project(`[bad](${path})`);
+    if (/<button|<a /.test(h) || !h.includes(`[bad](${path})`)) throw new Error(`markdown: unexpected link to ${path} ${h}`);
+  }
+  for (const path of ["docs/", "https://example.com/", "file:///tmp/"]) {
+    const partial = `[still streaming](${path}${"long".repeat(100)}.md`;
+    if (!project(partial).includes("[still streaming](")) throw new Error("markdown: unfinished link");
+  }
   const cases: [string, (h: string) => boolean][] = [
     ["and ~~struck~~ text", (h) => h.includes("<del>struck</del>")],
     ["a\n\n---\n\nb\n\n* * *", (h) => (h.match(/<hr\/>/g) ?? []).length === 2 && !h.includes("<li")],

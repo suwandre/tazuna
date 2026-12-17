@@ -242,7 +242,8 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer ul, .prose-answer ol { margin: 0 0 10px; padding-left: 22px; }
 .prose-answer ul { list-style: disc; } .prose-answer ol { list-style: decimal; }
 .prose-answer li { margin: 2px 0; }
-.prose-answer a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prose-answer a, .prose-answer .file-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prose-answer .file-link { text-align: inherit; }
 .prose-answer blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
 /* a rule (---), struck text, and a task item's box in the bullet's place: drawn, not a form's checkbox */
 .prose-answer hr { margin: 16px 0; border: 0; border-top: 1px solid var(--line); }

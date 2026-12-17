@@ -507,6 +507,17 @@ export default function App() {
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
   useEffect(() => setPeek(null), [active]);
+  // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
+  const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
+  dirs.current = { folder, extra: view?.add_dirs ?? [] };
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { path } = (e as CustomEvent<{ path: string }>).detail;
+      if (inTauri) core.openLocal(path, dirs.current.folder, dirs.current.extra).catch((err) => toast(`Could not open ${path}: ${String(err).replace(/^Error:\s*/, "")}`, { kind: "error" }));
+    };
+    window.addEventListener("tazuna-open-local", on);
+    return () => window.removeEventListener("tazuna-open-local", on);
+  }, []);
   // Active Context Inspector data keyed per thread so switching projects never bleeds MCP/hooks/instructions (review 25, S1).
   type CtxInfo = { instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null };
   const [ctxBy, setCtxBy] = useState<Record<string, CtxInfo>>({});

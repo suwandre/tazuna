@@ -868,6 +868,34 @@ fn open_file(path: String, line: Option<u32>, app: String, cwd: Option<String>, 
     Ok(())
 }
 
+/// What a link in an answer may open in the system's app for it (the browser for a page): pages, PDFs and pictures, never
+/// a program, a script or anything `open` would run. Read from the file the path resolves to, so a link named x.html
+/// that leads to a script is refused.
+const VIEWABLE: [&str; 8] = ["html", "htm", "pdf", "png", "jpg", "jpeg", "gif", "webp"];
+fn viewable_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<std::path::PathBuf, String> {
+    let real = if std::path::Path::new(path).is_absolute() {
+        std::fs::canonicalize(path).map_err(|e| e.to_string())?
+    } else {
+        resolve_project_file(path, cwd, extra_dirs)?.1
+    };
+    if !real.is_file() { return Err("not a file".into()); }
+    let ext = real.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !VIEWABLE.contains(&ext.as_str()) { return Err("not a page, PDF or picture".into()); }
+    Ok(real)
+}
+
+/// A page, PDF or picture an answer links to (`[the preview](file:///tmp/x/preview.html)`), in its app: by an absolute
+/// path anywhere (a plain chat's files are anywhere), by a relative one only in the project.
+#[tauri::command]
+fn open_local(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(), String> {
+    let real = viewable_file(&path, cwd, extra_dirs)?;
+    let (prog, args) = open_in_command("files").ok_or("no app to open files with here")?;
+    let mut child = Command::new(prog).args(args).arg(&real).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
 /// Resolves the `tazuna` CLI binary to invoke from `open_cli`: user's PATH `tazuna` if installed, else the bundled
 /// sidecar (`tazuna_bin()`) so desktop-only installs work cleanly on every OS (review 25, X4).
 fn cli_bin_for_terminal() -> String {
@@ -2000,7 +2028,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2136,6 +2164,33 @@ mod tests {
             let (program, _) = super::open_in_command(a).unwrap();
             assert!(std::path::Path::new(&program).is_absolute(), "{a}: {program}");
         }
+    }
+
+    /// A link opens a page, PDF or picture that exists, by its absolute path or in the project, and nothing else: not a
+    /// script, a folder, a missing file, a relative path without a project, or a link named .html that leads to a script.
+    #[test]
+    fn a_link_opens_only_a_page_pdf_or_picture() {
+        let root = std::env::temp_dir().join(format!("tazuna-open-local-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("out.html")).unwrap();
+        for f in ["preview.html", "Chart.PNG", "run.command", "notes.md"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let at = |f: &str| root.join(f).to_string_lossy().into_owned();
+        let here = Some(root.to_string_lossy().into_owned());
+        let ok = |p: &str, cwd: Option<String>| super::viewable_file(p, cwd, None);
+        assert!(ok(&at("preview.html"), None).is_ok());
+        assert!(ok("Chart.PNG", here.clone()).is_ok());
+        assert!(ok("preview.html", None).is_err(), "a relative path needs a project");
+        assert!(ok("../preview.html", here.clone()).is_err(), "outside the project");
+        for bad in ["run.command", "notes.md", "out.html", "missing.html"] {
+            assert!(ok(&at(bad), None).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("run.command"), root.join("trap.html")).unwrap();
+            assert!(ok(&at("trap.html"), None).is_err(), "named .html, leads to a script");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The header's branch: from the nearest .git up the folders, a worktree's .git file followed, none when detached, none

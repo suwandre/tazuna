@@ -50,6 +50,9 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
     }
   }, [data, req.line]);
 
+  // A link to a chart should show the chart, not just its XML. Use the project-checked text as an image, never inline markup.
+  const chart = useMemo(() => data && !req.line && /\.svg$/i.test(data.path)
+    ? `data:image/svg+xml,${encodeURIComponent(data.text)}` : null, [data, req.line]);
   const lines = useMemo(() => (data ? data.text.split("\n") : []), [data]);
   // Window around target line when a file exceeds MAX_ROWS so lines > 1,000 always render and highlight (review 25, D3).
   const startIdx = useMemo(() => {
@@ -88,6 +91,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
         <div data-peek-find-root="" className="min-h-0 flex-1 overflow-auto bg-card py-2 font-mono text-[12px] leading-[1.55] select-text">
           {!data && !err && <div className="px-4 py-2 text-faint">Reading file…</div>}
           {err && <div className="px-4 py-2 text-muted">Couldn’t preview <span className="font-mono text-ink-2">{req.path}</span>: {err}.</div>}
+          {chart && <img src={chart} alt={req.path} className="mx-auto mb-3 max-h-full max-w-full object-contain" />}
           {data && startIdx > 0 && <div className="px-4 py-0.5 font-sans text-[11px] text-faint select-none">… {startIdx} earlier line{startIdx === 1 ? "" : "s"}</div>}
           {data && shown.map((l, i) => {
             const ln = startIdx + i + 1, hit = req.line === ln;

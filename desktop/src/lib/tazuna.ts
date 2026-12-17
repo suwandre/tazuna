@@ -388,6 +388,8 @@ export const core = {
   },
   /** a link in an answer, in the browser (http and https only) */
   openLink: (url: string) => invoke("open_link", { url }),
+  /** a page, PDF or picture an answer links to, in the app the system opens it with: by its absolute path, or in the project */
+  openLocal: (path: string, cwd?: string | null, extraDirs?: string[]) => invoke("open_local", { path, cwd: cwd ?? undefined, extraDirs }),
   /** a project's folder in the file manager ("files"), a terminal or an editor; without an app, the ids of those here */
   openIn: (path?: string, app?: string) => invoke<string[]>("open_in", { path, app }),
   /** open this conversation in the user's terminal CLI (`tazuna --resume <id>`; review 24, S6) */
