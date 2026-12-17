@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.4.19 (not released yet): a launch fetches the model catalogs only when they are over an hour old
+## 0.4.19 (2026-12-17): a launch fetches the model catalogs only when they are over an hour old
 
 - **The terminal fetched every public model catalog at each launch** (OpenRouter's list, kenari's, SubRouter's and
   TokenRouter's prices: about 3.7 MB, each parsed whole), whatever the age of the copy it keeps. It now follows the

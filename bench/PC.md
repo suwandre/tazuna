@@ -474,7 +474,7 @@ sent; for runs with work see the checklist below). Slowest exit per CLI over tho
 Claude Code 283, pi 335.
 
 
-**Catalogs at launch (0.4.19 candidate, 2026-12-17).** Those six hosts were the screen's start thread: OpenRouter's
+**Catalogs at launch in 0.4.19 (2026-12-17).** Those six hosts were the screen's start thread: OpenRouter's
 model list, kenari's, SubRouter's and TokenRouter's prices, fetched at every launch whatever the age of the kept copy
 (models.dev and the update check already wait a day). The desktop app already fetched them only when the kept copy was
 over an hour old, and a keyed provider's list when stale or missing; the terminal now uses the same rule
