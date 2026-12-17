@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>tazuna: projects inside Chats and folders (mockup)</title>
+<!-- Mockup for the sidebar's projects (2026-12-17): a chat lives in one place (Chats, or a folder), optionally in one of
+     that place's projects; dragging it to another place moves where it runs (claude --resume works from another folder,
+     checked on 2.1.346). Interactive: step through the scenario, or drag chats and projects yourself. -->
+<style>
+:root {
+  --canvas: #f6f4ef; --main: #fbfaf7; --sidebar: #f3f0e9; --card: #fffefb; --field: #efebe3; --hover: #e7e3db; --selected: #e0e7e9;
+  --ink: #23221e; --ink-2: #3f3c35; --muted: #5b574f; --faint: #69655d;
+  --line: #e3ded3; --line-soft: #ece8df; --line-strong: #d8d2c5;
+  --accent: #1d5f86; --accent-ink: #174b6b; --accent-soft: #e7eced; --on-accent: #ffffff; --live: #1d5f86;
+  --ok: #347045; --bad: #aa4236; --warn: #8c5811; --desk: #efebe3; --pop: #fffefb;
+  --shadow-pop: 0 2px 6px #2321190f, 0 14px 36px #23211924; --term: #fffefb;
+}
+[data-theme=dark] {
+  --canvas: #171613; --main: #211f1b; --sidebar: #151411; --card: #282622; --field: #302e29; --hover: #37342e; --selected: #303638;
+  --ink: #ece8df; --ink-2: #d2cdc2; --muted: #afaa9e; --faint: #a29d95;
+  --line: #35322c; --line-soft: #2b2925; --line-strong: #423e37;
+  --accent: #7fb0d0; --accent-ink: #a3c8e0; --accent-soft: #2a2e2d; --on-accent: #0e1820; --live: #7fb0d0;
+  --ok: #7cc08f; --bad: #e08b7f; --warn: #e0b46a; --desk: #121110; --pop: #2e2c27;
+  --shadow-pop: 0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --term: #1a1916;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.s { width: 14px; height: 14px; }
+.page { max-width: 1180px; margin: 0 auto; padding: 28px 24px 60px; }
+.top { display: flex; align-items: baseline; gap: 16px; margin-bottom: 18px; }
+.top h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+.top p { margin: 0; color: var(--muted); flex: 1; }
+.pill { border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 10px; color: var(--muted); }
+.pill:hover { background: var(--hover); color: var(--ink); }
+
+/* the window: sidebar + the scenario where the conversation would be */
+.win { display: grid; grid-template-columns: 286px 1fr; height: 800px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--main); box-shadow: var(--shadow-pop); }
+aside { position: relative; display: flex; flex-direction: column; gap: 2px; background: var(--desk); padding: 0 10px 14px; overflow: hidden; border-right: 1px solid var(--line-soft); }
+.brand { display: flex; align-items: center; gap: 8px; height: 46px; padding-left: 82px; font-weight: 600; letter-spacing: -0.01em; flex: none; position: relative; }
+.lights { position: absolute; left: 14px; top: 17px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #ec6a5e; } .lights i:nth-child(2) { background: #f4bf4f; } .lights i:nth-child(3) { background: #61c554; }
+.mark { width: 20px; height: 20px; border: 1.5px solid var(--ink-2); border-radius: 5px; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; color: var(--muted); margin-bottom: 4px; flex: none; }
+.search kbd { margin-left: auto; font: 11px/1 -apple-system, system-ui; color: var(--faint); }
+.act { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 6px; color: var(--ink); flex: none; }
+.act:hover { background: var(--hover); }
+.list { position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding-bottom: 60px; }
+.head { display: flex; align-items: center; gap: 6px; padding: 14px 9px 4px; font-size: 11.5px; font-weight: 500; color: var(--faint); border-radius: 6px; }
+.head .add { margin-left: auto; }
+.row { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 6px; color: var(--ink-2); cursor: default; user-select: none; }
+.row:hover { background: var(--hover); }
+.row.two { padding: 5px 9px; }
+.row .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row.two .t { color: var(--ink); }
+.row .sub2 { display: flex; gap: 8px; font-size: 11.5px; color: var(--faint); }
+.row .sub2 span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row .when { margin-left: auto; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+.row.active { background: var(--selected); color: var(--ink); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+.chev { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--faint); flex: none; margin: -3px 0 -3px -6px; }
+.chev:hover { background: var(--hover); color: var(--ink); }
+.chev svg { transition: transform .15s; } .chev.open svg { transform: rotate(90deg); }
+.chev.none { visibility: hidden; }
+.count { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.proj .pi { color: var(--faint); }
+.hoverbtn { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 4px; color: var(--faint); opacity: 0; }
+.row:hover .hoverbtn, .head:hover .hoverbtn { opacity: 1; }
+.hoverbtn:hover { background: var(--field); color: var(--ink); }
+.empty { padding: 3px 9px; font-size: 12px; color: var(--faint); font-style: italic; }
+[data-drop].over { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink); }
+.row.dragging { opacity: .45; }
+.fresh { font-size: 10.5px; color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px; padding: 0 6px; line-height: 16px; }
+.ghost { position: absolute; z-index: 5; pointer-events: none; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: var(--pop); box-shadow: var(--shadow-pop); color: var(--ink); font-size: 12.5px; transform: rotate(-1.5deg); }
+.ghost small { color: var(--accent-ink); }
+.input { width: 100%; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--accent); border-radius: 5px; padding: 2px 6px; outline: none; }
+
+/* toast and menus */
+.toast { position: absolute; left: 10px; right: 10px; bottom: 12px; z-index: 6; display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border-radius: 8px; background: var(--pop); box-shadow: var(--shadow-pop); font-size: 12.5px; line-height: 1.45; }
+.toast b { font-weight: 600; }
+.toast button { color: var(--accent-ink); font-weight: 600; flex: none; }
+.menu { position: fixed; z-index: 20; min-width: 210px; padding: 4px 0; border-radius: 8px; background: var(--pop); box-shadow: var(--shadow-pop); font-size: 13px; }
+.menu .mh { padding: 4px 12px 2px; font-size: 11.5px; color: var(--faint); }
+.menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 12px; text-align: left; color: var(--ink); }
+.menu button:hover:not(:disabled) { background: var(--hover); }
+.menu button:disabled { color: var(--faint); cursor: default; }
+.menu button.in { padding-left: 30px; }
+.menu button.bad { color: var(--bad); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+/* the right side: the scenario */
+.main { display: flex; flex-direction: column; padding: 34px 40px; gap: 18px; overflow-y: auto; }
+.step { font-size: 11.5px; color: var(--faint); font-weight: 500; letter-spacing: .02em; text-transform: uppercase; }
+.cap { font-family: "Source Serif 4", Georgia, serif; font-size: 18px; line-height: 1.55; max-width: 560px; min-height: 120px; }
+.cap code, .notes code { font: 12.5px "Geist Mono", ui-monospace, monospace; background: var(--field); padding: 1px 5px; border-radius: 4px; }
+.nav { display: flex; gap: 8px; align-items: center; }
+.btn { border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 12px; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn:disabled { opacity: .4; cursor: default; }
+.dots { display: flex; gap: 6px; margin-left: 8px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); cursor: pointer; }
+.dots i.on { background: var(--accent); }
+.notes { border-top: 1px solid var(--line); padding-top: 16px; color: var(--ink-2); max-width: 600px; }
+.notes h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.notes ul { margin: 0; padding-left: 18px; } .notes li { margin: 3px 0; }
+
+/* the terminal */
+.cli { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.cli h2 { grid-column: 1 / -1; margin: 0; font-size: 15px; font-weight: 600; }
+.term { background: var(--term); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font: 12.5px/1.6 "Geist Mono", ui-monospace, Menlo, monospace; white-space: pre; overflow-x: auto; color: var(--ink-2); }
+.term .f { color: var(--faint); } .term .a { color: var(--accent-ink); } .term .k { color: var(--ink); font-weight: 600; } .term .sel { background: var(--selected); color: var(--ink); }
+.term .ok { color: var(--ok); }
+.tbox { position: relative; background: var(--term); border: 1px solid var(--line-strong); border-radius: 6px; padding: 16px 14px 18px; font: 12.5px/1.65 "Geist Mono", ui-monospace, Menlo, monospace; color: var(--ink-2); }
+.tbox .ttl, .tbox .tcount, .tbox .tkeys { position: absolute; background: var(--term); padding: 0 6px; }
+.tbox .ttl { top: -10px; left: 10px; color: var(--ink); font-weight: 600; }
+.tbox .tcount { top: -10px; right: 10px; color: var(--faint); }
+.tbox .tkeys { bottom: -10px; left: 10px; color: var(--faint); white-space: nowrap; }
+.tbox .tl { display: flex; gap: 12px; white-space: pre; } .tbox .tl .r { margin-left: auto; }
+.tbox .f { color: var(--faint); white-space: normal; } .tbox .a { color: var(--accent-ink); } .tbox .sel { background: var(--selected); color: var(--ink); }
+.cap2 { font-size: 12.5px; color: var(--muted); margin: 18px 2px 0; white-space: normal; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <h1>Projects inside Chats and folders</h1>
+    <p>Mockup. Step through the scenario on the right, or try it yourself: drag chats and projects, right-click a row for its menu, hover a heading for +.</p>
+    <button class="pill" id="theme">Light</button>
+  </div>
+
+  <div class="win">
+    <aside id="side"></aside>
+    <section class="main">
+      <div class="step" id="stepno"></div>
+      <div class="cap" id="cap"></div>
+      <div class="nav">
+        <button class="btn" id="back">Back</button>
+        <button class="btn primary" id="next">Next</button>
+        <div class="dots" id="dots"></div>
+        <button class="btn" id="reset" style="margin-left:auto">Start over</button>
+      </div>
+      <div class="notes">
+        <h3>The rules</h3>
+        <ul>
+          <li>A chat lives in one place: <b>Chats</b> (no folder) or a folder. A place holds chats and projects.</li>
+          <li>A project belongs to one place and holds that place's chats. One project per chat.</li>
+          <li>Dragging a chat to another place moves where it runs: its next message works in that folder, with the whole conversation kept (<code>claude --resume</code> finds it from any folder). The drop says so, with Undo.</li>
+          <li>Dragging a project moves it with its chats. An emptied project stays until you delete it; deleting one never deletes chats, they stay in its place.</li>
+          <li>Every drag has a menu twin: right-click, <b>Move to</b>.</li>
+          <li>Nothing here reaches the model: a project is a name, stored in tazuna's data folder, never in the repo.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="cli">
+    <h2>In the terminal</h2>
+    <div>
+      <div class="tbox"><span class="ttl">resume a conversation</span><span class="tcount">1/4</span>
+        <div class="tl f">This folder's conversations by project, newest first; each opens where it ended.</div>
+        <div class="tl">&nbsp;</div>
+        <div class="tl a">project ABC</div>
+        <div class="tl sel"><span>› 123</span><span class="r">now&nbsp;&nbsp;&nbsp;3 msgs</span></div>
+        <div class="tl"><span>&nbsp; fix the login form</span><span class="r">1h&nbsp;&nbsp;&nbsp;&nbsp;8 msgs</span></div>
+        <div class="tl a">not in a project</div>
+        <div class="tl"><span>&nbsp; readme typo</span><span class="r">Tue&nbsp;&nbsp;&nbsp;2 msgs</span></div>
+        <div class="tl"><span>&nbsp; bump the deps</span><span class="r">Mon&nbsp;&nbsp;&nbsp;5 msgs</span></div>
+        <span class="tkeys">↑↓ move &nbsp; / search &nbsp; enter opens &nbsp; m moves &nbsp; r renames &nbsp; esc closes</span></div>
+      <p class="cap2"><code>tazuna</code> in repo XYZ, <code>/resume</code>: the folder's chats under their projects. <code>/</code> also matches project names.</p>
+    </div>
+    <div>
+      <div class="tbox"><span class="ttl">move “readme typo” to</span>
+        <div class="tl sel"><span>› project ABC</span></div>
+        <div class="tl"><span>&nbsp; not in a project</span><span class="r f">here now</span></div>
+        <div class="tl"><span>&nbsp; new project…</span></div>
+        <span class="tkeys">↑↓ move &nbsp; enter moves it &nbsp; esc keeps it</span></div>
+      <div class="term" style="margin-top:14px"><span class="f">›</span> /project ABC
+<span class="ok">✓</span> <span class="f">this conversation is in project ABC</span>
+
+<span class="f">repo XYZ › project ABC   main   opus 5.5 high</span></div>
+      <p class="cap2"><code>m</code> in <code>/resume</code> files the selected chat; <code>/project NAME</code> files the current one (<code>/project none</code> takes it out); the status row names the project only when there is one. Moving between folders stays a desktop drag: the terminal works in the folder it was started in.</p>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+const I = {
+  chev: '<path d="m9 18 6-6-6-6"/>', plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  folder: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  move: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', pen: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+};
+const svg = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24">${I[n]}</svg>`;
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// --- the model -------------------------------------------------------------------------------------------------------
+const base = () => ({
+  places: [{ id: "chats", name: "Chats" }, { id: "application", name: "application" }, { id: "tazuna", name: "tazuna" }],
+  projects: [{ id: "abc", name: "project ABC", place: "chats" }, { id: "uiux", name: "UI/UX", place: "tazuna" }, { id: "crochet", name: "Crochet", place: "chats" }],
+  chats: [
+    { id: "123", title: "123", place: "chats", project: "abc", at: 0 },
+    { id: "links", title: "The rendering of links still looks broken", place: "tazuna", project: "uiux", at: 2 },
+    { id: "art", title: "Claude artifact", place: "application", at: 3 },
+    { id: "pr", title: "Application PR #1696", place: "application", at: 13 },
+    { id: "ctx", title: "You have context to tazuna’s benchmarks", place: "tazuna", at: 19 },
+    { id: "crypto", title: "Analyze the crypto markets for this week", place: "chats", at: 60 },
+    { id: "croc", title: "I am a crochet artist", place: "chats", project: "crochet", at: 3000 },
+    { id: "fian", title: "My fiancée, as you know, is a crochet…", place: "chats", project: "crochet", at: 3100 },
+  ],
+  fold: { chats: true, abc: true, uiux: true, tazuna: false, application: false, crochet: false },
+  active: "123", sim: null, toast: null, adding: null,
+});
+let S = base(), undo = null;
+const place = (id) => S.places.find((p) => p.id === id);
+const project = (id) => S.projects.find((p) => p.id === id);
+const when = (m) => (m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : "Tue");
+const where = (c) => [c.place === "chats" ? "chat" : place(c.place).name, c.project && project(c.project).name].filter(Boolean).join(" › ");
+
+// --- the sidebar -----------------------------------------------------------------------------------------------------
+function chatRow(c, depth, twoLines) {
+  const pad = twoLines ? "" : `style="padding-left:${9 + depth * 16}px"`;
+  const body = twoLines
+    ? `<span style="flex:1;min-width:0"><span class="t" style="display:block">${esc(c.title)}</span><span class="sub2"><span>${esc(where(c))}</span><span class="when">${when(c.at)}</span></span></span>`
+    : `<span class="dot"></span><span class="t">${esc(c.title)}</span>`;
+  return `<div class="row ${twoLines ? "two" : ""} ${S.active === c.id ? "active" : ""}" ${pad} draggable="true" data-chat="${c.id}">${body}</div>`;
+}
+function projectRows(p, depth) {
+  const list = S.chats.filter((c) => c.project === p.id).sort((a, b) => a.at - b.at);
+  const open = S.fold[p.id] ?? true;
+  let h = `<div class="row proj" style="padding-left:${9 + depth * 16}px" draggable="true" data-project="${p.id}" data-drop="project:${p.id}">
+    <button class="chev ${open ? "open" : ""}" data-fold="${p.id}">${svg("chev", "i s")}</button>
+    <span class="pi">${svg("layers", "i s")}</span><span class="t">${esc(p.name)}</span>
+    <span class="count">${list.length || ""}</span><button class="hoverbtn" data-menu-project="${p.id}" title="More">${svg("more", "i s")}</button></div>`;
+  if (open) h += list.length ? list.map((c) => chatRow(c, depth + 1.6)).join("") : `<div class="empty" style="padding-left:${9 + (depth + 1.6) * 16}px">No chats yet</div>`;
+  return h;
+}
+function adder(pid, depth) {
+  return S.adding === pid ? `<div class="row" style="padding-left:${9 + depth * 16}px"><span class="pi">${svg("layers", "i s")}</span><input class="input" id="newname" placeholder="Project name" /></div>` : "";
+}
+function render() {
+  const recent = [...S.chats].sort((a, b) => a.at - b.at).slice(0, 4);
+  let h = `<div class="brand"><span class="lights"><i></i><i></i><i></i></span><span class="mark">手</span>tazuna</div>
+    <div class="search">${svg("search")}<span>Search</span><kbd>⌘K</kbd></div>
+    <div class="act">${svg("plus")}New chat</div><div class="act">${svg("folder")}Open folder</div>
+    <div class="list" id="list"><div class="head">Today</div>${recent.map((c) => chatRow(c, 0, true)).join("")}`;
+  // Chats: its projects (its loose chats are in the lists by day, as now)
+  const cp = S.projects.filter((p) => p.place === "chats");
+  h += `<div class="head" data-drop="place:chats"><span>Chats</span><button class="hoverbtn add" data-add="chats" title="New project in Chats">${svg("plus", "i s")}</button></div>`;
+  h += cp.map((p) => projectRows(p, 0)).join("") + adder("chats", 0);
+  h += `<div class="head">Folders</div>`;
+  for (const pl of S.places.filter((p) => p.id !== "chats")) {
+    const open = S.fold[pl.id] ?? false;
+    const ps = S.projects.filter((p) => p.place === pl.id), loose = S.chats.filter((c) => c.place === pl.id && !c.project);
+    const any = ps.length + loose.length > 0 || S.adding === pl.id;
+    h += `<div class="row" data-drop="place:${pl.id}" style="padding-left:9px">
+      <button class="chev ${open ? "open" : ""} ${any ? "" : "none"}" data-fold="${pl.id}">${svg("chev", "i s")}</button>
+      <span class="t">${esc(pl.name)}</span>${pl.fresh ? '<span class="fresh">new</span>' : ""}
+      <button class="hoverbtn" data-add="${pl.id}" title="New project in ${esc(pl.name)}">${svg("plus", "i s")}</button></div>`;
+    if (open) h += ps.map((p) => projectRows(p, 1)).join("") + adder(pl.id, 1) + loose.map((c) => chatRow(c, 1)).join("");
+  }
+  h += `</div>`;
+  if (S.toast) h += `<div class="toast"><span style="flex:1">${S.toast}</span>${undo ? '<button id="undo">Undo</button>' : ""}</div>`;
+  side.innerHTML = h;
+  if (S.sim) simulate(S.sim);
+  else if (S.focus) centre(document.querySelector(S.focus));
+  const n = document.getElementById("newname");
+  if (n) { n.focus(); n.onkeydown = (e) => { if (e.key === "Enter" && n.value.trim()) addProject(S.adding, n.value.trim()); if (e.key === "Escape") { S.adding = null; render(); } }; }
+}
+
+// the sidebar's list scrolls to a row, the page stays where it is
+function centre(el) { const list = document.getElementById("list"); if (el && list) list.scrollTop = el.offsetTop - list.clientHeight / 2; }
+// a frozen drag for the storyboard: the row lifted, its target lit, a label under the pointer
+function simulate({ chat, proj, to }) {
+  const list = document.getElementById("list");
+  const from = list.querySelector(chat ? `[data-chat="${chat}"]:not(.two)` : `[data-project="${proj}"]`), target = list.querySelector(`[data-drop="${to}"]`);
+  if (!from || !target) return;
+  centre(target);
+  from.classList.add("dragging"); target.classList.add("over");
+  const g = document.createElement("div"), t = target.getBoundingClientRect(), b = list.getBoundingClientRect();
+  const name = chat ? S.chats.find((c) => c.id === chat).title : project(proj).name;
+  const dest = to.startsWith("place:") ? place(to.slice(6)).name : project(to.slice(8)).name;
+  g.className = "ghost"; g.innerHTML = `${esc(name)} <small>→ ${esc(dest)}</small>`;
+  g.style.left = `${t.left - b.left + 70}px`; g.style.top = `${t.top - b.top + list.scrollTop + 22}px`;
+  list.appendChild(g);
+}
+
+// --- what a drop does ----------------------------------------------------------------------------------------------------
+const snap = () => JSON.parse(JSON.stringify(S));
+function say(text, withUndo = true) { S.toast = text; if (!withUndo) undo = null; }
+function moveChat(id, to) {
+  const c = S.chats.find((x) => x.id === id), before = snap();
+  const [kind, tid] = to.split(":");
+  const newPlace = kind === "place" ? tid : project(tid).place, newProject = kind === "project" ? tid : null;
+  if (c.place === newPlace && (c.project ?? null) === newProject) return;
+  const moved = c.place !== newPlace;
+  S.focus = `#list [data-chat="${id}"]:not(.two)`;
+  c.place = newPlace; c.project = newProject; S.fold[newPlace] = true; if (newProject) S.fold[newProject] = true;
+  undo = before;
+  const pn = place(newPlace).name;
+  say(moved
+    ? `<b>“${esc(c.title)}”</b> moved to ${esc(newProject ? `${pn} › ${project(newProject).name}` : pn)}. ${newPlace === "chats" ? "From its next message it is a plain chat again, in no folder." : `From its next message it works on ${esc(pn)}’s files, with the whole conversation kept.`}`
+    : newProject ? `<b>“${esc(c.title)}”</b> is in ${esc(project(newProject).name)} now.` : `<b>“${esc(c.title)}”</b> is in no project now.`);
+  render();
+}
+function moveProject(id, to) {
+  const p = project(id), [kind, pid] = to.split(":");
+  if (kind !== "place" || p.place === pid) return;
+  undo = snap();
+  const list = S.chats.filter((c) => c.project === id);
+  S.focus = `#list [data-project="${id}"]`;
+  p.place = pid; list.forEach((c) => (c.place = pid)); S.fold[pid] = true;
+  const pn = place(pid).name;
+  const one = list.length === 1, them = one ? "it works" : "they work", next = one ? "its next message" : "their next message";
+  say(!list.length ? `<b>${esc(p.name)}</b> moved to ${esc(pn)}.`
+    : `<b>${esc(p.name)}</b> moved to ${esc(pn)} with its ${one ? "chat" : `${list.length} chats`}. ${pid === "chats" ? `From ${next} ${one ? "it is a plain chat" : "they are plain chats"} again, in no folder.` : `From ${next} ${them} on ${esc(pn)}’s files.`}`);
+  render();
+}
+function deleteProject(id) {
+  const p = project(id), list = S.chats.filter((c) => c.project === id);
+  undo = snap();
+  list.forEach((c) => (c.project = null)); S.projects = S.projects.filter((x) => x.id !== id);
+  say(list.length ? `Deleted <b>${esc(p.name)}</b>. Its ${list.length === 1 ? "chat stays" : `${list.length} chats stay`} in ${esc(place(p.place).name)}.` : `Deleted <b>${esc(p.name)}</b>.`);
+  render();
+}
+function addProject(pl, name) {
+  undo = snap();
+  const id = `p${Date.now()}`;
+  S.focus = `#list [data-project="${id}"]`;
+  S.projects.push({ id, name, place: pl }); S.fold[id] = true; S.fold[pl] = true; S.adding = null;
+  say(`Made <b>${esc(name)}</b> in ${esc(place(pl).name)}. Drag chats onto it, or start one with its +.`, false);
+  render();
+}
+
+// --- drag and drop, menus ----------------------------------------------------------------------------------------------
+let dragging = null;
+side.addEventListener("dragstart", (e) => {
+  const r = e.target.closest("[data-chat],[data-project]");
+  if (!r) return;
+  dragging = r.dataset.chat ? { chat: r.dataset.chat } : { proj: r.dataset.project };
+  e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "x");
+  requestAnimationFrame(() => r.classList.add("dragging"));
+  S.sim = null; S.toast = null;
+});
+side.addEventListener("dragend", () => { dragging = null; side.querySelectorAll(".dragging,.over").forEach((x) => x.classList.remove("dragging", "over")); });
+side.addEventListener("dragover", (e) => {
+  const t = e.target.closest("[data-drop]");
+  side.querySelectorAll(".over").forEach((x) => x !== t && x.classList.remove("over"));
+  if (!t || !dragging || (dragging.proj && !t.dataset.drop.startsWith("place:"))) return;
+  e.preventDefault(); t.classList.add("over");
+});
+side.addEventListener("drop", (e) => {
+  const t = e.target.closest("[data-drop]");
+  if (!t || !dragging) return;
+  e.preventDefault();
+  dragging.chat ? moveChat(dragging.chat, t.dataset.drop) : moveProject(dragging.proj, t.dataset.drop);
+});
+side.addEventListener("click", (e) => {
+  const f = e.target.closest("[data-fold]"), a = e.target.closest("[data-add]"), m = e.target.closest("[data-menu-project]"), c = e.target.closest("[data-chat]");
+  if (e.target.closest("#undo")) { S = undo; undo = null; S.toast = null; S.sim = null; render(); return; }
+  if (f) { const k = f.dataset.fold; S.fold[k] = !(S.fold[k] ?? !!project(k)); S.sim = null; render(); return; }
+  if (a) { S.adding = a.dataset.add; S.fold[a.dataset.add] = true; S.sim = null; render(); return; }
+  if (m) { projectMenu(m.dataset.menuProject, e); return; }
+  if (c) { S.active = c.dataset.chat; S.sim = null; render(); }
+});
+side.addEventListener("contextmenu", (e) => {
+  const c = e.target.closest("[data-chat]"), p = e.target.closest("[data-project]");
+  if (c) { e.preventDefault(); chatMenu(c.dataset.chat, e); } else if (p) { e.preventDefault(); projectMenu(p.dataset.project, e); }
+});
+let menu = null;
+function openMenu(html, e, on) {
+  closeMenu();
+  menu = document.createElement("div"); menu.className = "menu"; menu.innerHTML = html; document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(e.clientX, innerWidth - r.width - 8)}px`; menu.style.top = `${Math.min(e.clientY, innerHeight - r.height - 8)}px`;
+  menu.onclick = (ev) => { const b = ev.target.closest("button[data-do]"); if (b && !b.disabled) { closeMenu(); on(b.dataset.do); } };
+}
+function closeMenu() { menu?.remove(); menu = null; }
+addEventListener("click", (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+function destinations(here, forProject) {
+  let h = '<div class="mh">Move to</div>';
+  for (const pl of S.places) {
+    const at = here.place === pl.id && (forProject || !here.project);
+    h += `<button data-do="place:${pl.id}" ${at ? "disabled" : ""}>${svg(pl.id === "chats" ? "msg" : "folder", "i s")}${esc(pl.name)}${at ? " (here)" : ""}</button>`;
+    if (!forProject) for (const p of S.projects.filter((x) => x.place === pl.id)) {
+      const atp = here.project === p.id;
+      h += `<button class="in" data-do="project:${p.id}" ${atp ? "disabled" : ""}>${svg("layers", "i s")}${esc(p.name)}${atp ? " (here)" : ""}</button>`;
+    }
+  }
+  return h;
+}
+function chatMenu(id, e) {
+  const c = S.chats.find((x) => x.id === id);
+  openMenu(`<button data-do="x" disabled>${svg("pen", "i s")}Rename</button><hr>${destinations(c, false)}`, e, (to) => moveChat(id, to));
+}
+function projectMenu(id, e) {
+  const p = project(id);
+  openMenu(`<button data-do="new" disabled>${svg("plus", "i s")}New chat here</button><button data-do="x" disabled>${svg("pen", "i s")}Rename</button><hr>${destinations(p, true)}<hr><button class="bad" data-do="delete">${svg("trash", "i s")}Delete project</button>`,
+    e, (d) => (d === "delete" ? deleteProject(id) : moveProject(id, d)));
+}
+
+// --- the scenario ------------------------------------------------------------------------------------------------------
+const xyz = () => { if (!place("xyz")) S.places.push({ id: "xyz", name: "repo XYZ", fresh: true }); S.fold.xyz = true; };
+const STEPS = [
+  { cap: "Chat <b>123</b> is a plain chat, filed in <b>project ABC</b> under Chats. Its row under Today says where it lives: <code>chat › project ABC</code>.",
+    go() {} },
+  { cap: "You open <b>repo XYZ</b> (Open folder). It appears under Folders, empty for now.",
+    go() { xyz(); } },
+  { cap: "Drag <b>123</b> onto <b>repo XYZ</b>. The folder lights up as the target.",
+    go() { xyz(); S.sim = { chat: "123", to: "place:xyz" }; } },
+  { cap: "Dropped. 123 lives in repo XYZ now: its next message works on XYZ’s files, with the whole conversation kept. <b>project ABC</b> under Chats is empty, and says so when unfolded.",
+    go() { xyz(); moveChat("123", "place:xyz"); } },
+  { cap: "The <b>+</b> on repo XYZ’s row makes a project there; name it <b>project ABC</b> and drag 123 onto it. (Or right-click 123, Move to.)",
+    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.focus = '#list [data-project="abc2"]'; S.toast = "<b>“123”</b> is in project ABC now."; } },
+  { cap: "Right-click the empty project ABC under Chats, <b>Delete project</b>. Done: <code>repo XYZ › project ABC › 123</code>.",
+    go() { xyz(); const c = S.chats.find((x) => x.id === "123"); c.place = "xyz"; S.projects.push({ id: "abc2", name: "project ABC", place: "xyz" }); c.project = "abc2"; S.fold.abc2 = true; S.projects = S.projects.filter((p) => p.id !== "abc"); S.focus = '#list [data-project="abc2"]'; S.toast = "Deleted <b>project ABC</b>."; undo = null; } },
+  { cap: "<b>Or in one move:</b> drag project ABC itself onto repo XYZ. It moves with its chats, so there is nothing to recreate or delete.",
+    go() { xyz(); S.sim = { proj: "abc", to: "place:xyz" }; } },
+  { cap: "Same result, one drag: <code>repo XYZ › project ABC › 123</code>. Now try it yourself: Start over, then drag.",
+    go() { xyz(); moveProject("abc", "place:xyz"); } },
+];
+let step = 0;
+function show(n) {
+  step = Math.max(0, Math.min(STEPS.length - 1, n));
+  S = base(); undo = null; STEPS[step].go();
+  document.getElementById("list")?.scrollTo(0, 0);
+  document.getElementById("stepno").textContent = `Step ${step + 1} of ${STEPS.length}`;
+  document.getElementById("cap").innerHTML = STEPS[step].cap;
+  back.disabled = step === 0; next.disabled = step === STEPS.length - 1;
+  dots.innerHTML = STEPS.map((_, i) => `<i class="${i === step ? "on" : ""}" data-step="${i}"></i>`).join("");
+  render();
+}
+back.onclick = () => show(step - 1); next.onclick = () => show(step + 1); reset.onclick = () => show(0);
+dots.onclick = (e) => { const d = e.target.closest("[data-step]"); if (d) show(+d.dataset.step); };
+theme.onclick = () => { const dark = document.documentElement.dataset.theme === "dark"; document.documentElement.dataset.theme = dark ? "light" : "dark"; theme.textContent = dark ? "Dark" : "Light"; };
+show(0);
+</script>
+</body>
+</html>
