@@ -621,7 +621,9 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             label: id.to_string(),
             route: Some(("https://mortera.cloud/v1".into(), "MORTERA_API_KEY".into(), route_price(input, output, usd("cache")))),
             place: "Mortera".into(),
-            efforts: claude_efforts(id).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
+            // each model's own under `reasoning_efforts` where Mortera lists them (54 of 133, 2026-12-16)
+            efforts: claude_efforts(id).or_else(|| model_servers::parse_efforts(&m["reasoning_efforts"], false))
+                .unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
             price: format!("{} / {}", per_m(input), per_m(output)),
             note: "not checked yet: prices from Mortera's list; effort levels, cache and quality not measured".into(),
             stale: false,
@@ -655,7 +657,8 @@ fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> boo
         let per_m_usd = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).map(|p| p * 1e6);
         let (input, output) = (per_m_usd("prompt")?, per_m_usd("completion")?);
         let free = input == 0.0 && output == 0.0;
-        let efforts = claude_efforts(id).unwrap_or_else(|| if params.iter().any(|p| *p == "reasoning" || *p == "reasoning_effort") { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] });
+        // each model's own under `reasoning.supported_efforts` where OpenRouter lists them (257 of 473, 2026-12-16)
+        let efforts = claude_efforts(id).or_else(|| model_servers::parse_efforts(&m["reasoning"]["supported_efforts"], false)).unwrap_or_else(|| if params.iter().any(|p| *p == "reasoning" || *p == "reasoning_effort") { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] });
         Some((free, m["created"].as_i64().unwrap_or(0), Choice {
             model: id.to_string(),
             label: id.to_string(),
@@ -3219,6 +3222,23 @@ mod tests {
     }
 
     #[test]
+    fn openrouter_rows_take_each_models_listed_effort_levels() {
+        let m = |id: &str, reasoning: serde_json::Value| serde_json::json!({"id": id, "pricing": {"prompt": "0.000001", "completion": "0.000001"},
+            "supported_parameters": ["tools", "reasoning"], "reasoning": reasoning});
+        let list = serde_json::json!({"data": [
+            m("deepseek/deepseek-v4.1-flash", serde_json::json!({"supported_efforts": ["max", "high", "low", "none"], "default_effort": "high"})),
+            m("z-ai/glm-5.3", serde_json::json!({"supported_efforts": ["high", "low", "max", "high"]})),
+            m("odd/unknown-level", serde_json::json!({"supported_efforts": ["high", "turbo"]})),
+            m("plain/reasoner", serde_json::json!(null))]});
+        let rows = openrouter_choices(&list, &serde_json::json!({}), &|h: &str| h == "openrouter.ai");
+        let efforts = |id: &str| rows.iter().find(|c| c.model == id).unwrap().efforts.clone();
+        assert_eq!(efforts("deepseek/deepseek-v4.1-flash"), ["none", "low", "high", "max"], "lowest first, `none` kept");
+        assert_eq!(efforts("z-ai/glm-5.3"), ["low", "high", "max"], "no duplicates");
+        assert_eq!(efforts("odd/unknown-level"), LEVELS, "a level we do not know: all five, as before");
+        assert_eq!(efforts("plain/reasoner"), LEVELS, "no list: all five, as before");
+    }
+
+    #[test]
     fn subrouter_price_list_gives_cheapest_prices_and_chat_models() {
         let list = serde_json::json!({"data": [
             {"model_name": "kimi-k4", "supported_endpoint_types": ["openai"], "provider_prices": [
@@ -3285,6 +3305,22 @@ mod tests {
         assert!(rows[1].note.starts_with("not checked yet"));
         // both names of the price field (renamed 2026-11-21: every model had left /model)
         assert!(rows[2].price.contains('/'), "a row priced from `price_per_1m_idr`");
+    }
+
+    #[test]
+    fn mortera_rows_take_each_models_listed_effort_levels() {
+        let m = |id: &str, efforts: serde_json::Value| serde_json::json!({"id": id, "pricing": {"payg_per_1m_idr": {"in": 1, "out": 1}}, "reasoning_efforts": efforts});
+        let list = serde_json::json!({"data": [
+            m("deepseek-v4.1-flash", serde_json::json!(["none", "low", "high", "max"])),
+            m("deepseek-v4.1-flash-ultrafast", serde_json::json!(["max", "low", "high"])),
+            m("claude-opus-5-5", serde_json::json!(["high"])),
+            m("unlisted", serde_json::json!(null))]});
+        let rows = mortera_choices(&list, &serde_json::json!({}), &|h: &str| h == "mortera.cloud");
+        let efforts = |id: &str| rows.iter().find(|c| c.model == id).unwrap().efforts.clone();
+        assert_eq!(efforts("deepseek-v4.1-flash"), ["none", "low", "high", "max"]);
+        assert_eq!(efforts("deepseek-v4.1-flash-ultrafast"), ["low", "high", "max"], "each version its own, lowest first");
+        assert_eq!(efforts("claude-opus-5-5"), LEVELS, "Claude keeps Claude's levels");
+        assert_eq!(efforts("unlisted"), LEVELS, "no list: all five, as before");
     }
 
     #[test]

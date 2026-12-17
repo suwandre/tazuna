@@ -125,7 +125,7 @@ pub(crate) fn summaries(base: &Path) -> Vec<Value> {
 }
 
 /// Advertised values are wire values, so only manual input is trimmed or folded to lowercase.
-fn parse_efforts(value: &Value, manual: bool) -> Option<Vec<String>> {
+pub(crate) fn parse_efforts(value: &Value, manual: bool) -> Option<Vec<String>> {
     let mut picked = [false; EFFORTS.len()];
     for v in value.as_array()? {
         let e = v.as_str()?;
