@@ -305,7 +305,8 @@ function moveChat(id, to) {
   undo = before;
   const pn = place(newPlace).name;
   const to2 = newProject ? `${pn} › ${project(newProject).name}` : pn;
-  say(newProject || moved ? `Moved <b>${esc(c.title)}</b> to ${esc(to2)}` : `Took <b>${esc(c.title)}</b> out of its project`);
+  const name = c.title.length > 26 ? `${c.title.slice(0, 25).trimEnd()}…` : c.title;
+  say(newProject || moved ? `Moved <b>${esc(name)}</b> to ${esc(to2)}` : `Took <b>${esc(name)}</b> out of its project`);
   render();
 }
 function moveProject(id, to) {
