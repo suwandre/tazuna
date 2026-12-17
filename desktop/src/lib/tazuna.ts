@@ -205,7 +205,7 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   project?: string | null };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
  * `projects`: each folder's projects (core 0.4.20 on) */
-export type Sessions = { dirs: { dir: string; list: SessionRow[]; projects?: string[] }[]; removed?: boolean };
+export type Sessions = { dirs: { dir: string; list: SessionRow[]; projects?: string[]; counts?: Record<string, number> }[]; removed?: boolean };
 
 /** A row of the catalog. One that can be picked (`why_not` null) has every field; one that cannot is compact (core 0.1.196
  * on, ~3000 rows): its model, provider, price and why_not, its label and bench only when they say something, and `no_key`
@@ -434,7 +434,8 @@ export const core = {
   /** a folder's project made, renamed (`dest` its new name), deleted (its conversations stay) or moved (`dest` a folder) */
   project: (action: "add" | "rename" | "delete" | "move", dir: string, name: string, dest = "") => done({ op: "project", action, dir, name, to: dest }),
   /** the folders' conversations; `removed`: the ones taken off the lists instead (the answer says `removed` too) */
-  sessions: (dirs: string[], removed?: boolean) => to("op", { msg: removed ? { op: "sessions", dirs, removed } : { op: "sessions", dirs } }),
+  /** `full`: the places whose whole history the sidebar shows (the rest come with their newest 30). */
+  sessions: (dirs: string[], removed?: boolean, full: string[] = []) => to("op", { msg: removed ? { op: "sessions", dirs, removed } : full.length ? { op: "sessions", dirs, full } : { op: "sessions", dirs } }),
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),
   onSessions: (cb: (s: Sessions) => void) => on<Sessions>("sessions", cb),
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts

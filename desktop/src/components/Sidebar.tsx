@@ -292,6 +292,10 @@ type Props = {
   onGroup?: (action: "add" | "rename" | "delete" | "move", dir: string, name: string, to?: string) => void;
   /** a new conversation in a folder's project */
   onNewChatIn?: (dir: string, group: string) => void;
+  /** Each place's number of conversations by project ("" for none; the core sends its newest 30), and asking for a place's
+   * whole history. */
+  totals?: Record<string, Record<string, number>>;
+  onMore?: (dir: string) => void;
 };
 
 /** Where a conversation can go: a folder (the home folder for Chats), and a project of it. */
@@ -305,7 +309,7 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onOpenCli, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore, chatGroups = [], onMove, onGroup, onNewChatIn }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onOpenCli, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore, chatGroups = [], onMove, onGroup, onNewChatIn, totals = {}, onMore }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -394,13 +398,25 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const row = (t: Thread, p?: Project, indent?: number) => <ThreadRow key={t.id} t={t} active={t.id === active} sub indent={indent} onClick={onOpenThread && (() => onOpenThread(t, p))}
     onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal}
     onGrab={grab(chatGrab(t))} onMoveMenu={onMove && ((at) => setDest({ at, item: chatGrab(t) }))} dragged={drag?.item.kind === "chat" && drag.item.t.id === t.id} />;
+  // a list in a place or a project: its newest 15, then "Show more" (the rest, and the place's older ones the core holds back)
+  const [more, setMore] = useState<Record<string, boolean>>({});
+  const listed = (key: string, dir: string, rows: Thread[], indent: number, p?: Project, group = "") => {
+    const older = Math.max(0, (totals[dir]?.[group] ?? rows.length) - rows.length), all = more[key];
+    const hidden = all ? older : Math.max(0, rows.length - 15) + older;
+    return <>
+      {(all ? rows : rows.slice(0, 15)).map((t) => row(t, p, indent))}
+      {hidden > 0 && <button key="more" onClick={() => { setMore((m) => ({ ...m, [key]: true })); if (older > 0) onMore?.(dir); }}
+        style={{ paddingLeft: indent + 6 }} className="rounded-md py-1 text-left text-[12px] text-faint hover:bg-hover hover:text-ink">
+        Show {hidden} more</button>}
+    </>;
+  };
   // a project's name typed: Enter keeps it, Esc or leaving the box drops it
   const nameInput = (init: string, indent: number, done: (name: string | null) => void) => <input key="name" autoFocus defaultValue={init} placeholder="Project name" maxLength={60}
     onBlur={() => done(null)} onKeyDown={(e) => { if (e.key === "Enter") done(e.currentTarget.value.trim() || null); if (e.key === "Escape") { e.preventDefault(); done(null); } }}
     style={{ marginLeft: indent + 2 }} className="mr-[2px] rounded-md border border-line-strong bg-card px-[7px] py-1 text-ink outline-none" />;
   // a project: its row (a drop target, dragged to another folder, its own menu) and, unfolded, its conversations
   const groupBlock = (dir: string, name: string, threads: Thread[], indent: number, p?: Project) => {
-    const key = `g\u0000${dir}\u0000${name}`, shown = fold[key] ?? true, sp = { dir, group: name };
+    const key = `g\u0000${dir}\u0000${name}`, shown = fold[key] ?? true, sp = { dir, group: name }, count = totals[dir]?.[name] ?? threads.length;
     if (renaming?.dir === dir && renaming.name === name) return <div key={key}>{nameInput(name, indent, (v) => { setRenaming(null); if (v && v !== name) onGroup?.("rename", dir, name, v); })}</div>;
     const menuHere = (e: React.MouseEvent | React.KeyboardEvent) => { const at = onGroup ? menuAt(e) : null; if (at) { e.preventDefault(); setGroupMenu({ at, dir, name }); } };
     return (
@@ -413,11 +429,11 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           </button>
           <Layers size={13} strokeWidth={1.5} aria-hidden="true" className="ml-1 flex-none text-faint" />
           <span className="min-w-0 flex-1 truncate py-1.5 pl-2">{name}</span>
-          {threads.length > 0 && <span className="mr-2 text-[11px] tabular-nums text-faint group-hover:hidden">{threads.length}</span>}
+          {count > 0 && <span className="mr-2 text-[11px] tabular-nums text-faint group-hover:hidden">{count}</span>}
           {onGroup && <button title="More" aria-label={`${name}: more`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setGroupMenu({ at: { x: r.left, y: r.bottom }, dir, name }); }}
             className="mr-1 hidden size-6 flex-none place-items-center rounded text-faint hover:bg-field hover:text-ink focus-visible:grid group-hover:grid"><Ellipsis size={14} strokeWidth={1.5} /></button>}
         </div>
-        {shown && (threads.length ? threads.slice(0, 15).map((t) => row(t, p, indent + 28)) : <div className="py-1 text-[12px] italic text-faint" style={{ paddingLeft: indent + 34 }}>No chats yet</div>)}
+        {shown && (count ? listed(key, dir, threads, indent + 28, p, name) : <div className="py-1 text-[12px] italic text-faint" style={{ paddingLeft: indent + 34 }}>No chats yet</div>)}
       </div>
     );
   };
@@ -464,17 +480,26 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           })}
         </div>;
       })}
-      {/* the plain chats' projects (their loose chats are in the lists by day); the heading takes a dropped conversation back to
-          Chats, its + makes a project */}
-      {home && onGroup && <>
-        <div data-drop={spotKey({ dir: home })} className={`${groupHead} group rounded-md ${dropCls({ dir: home })}`}>
-          <span className="flex-1">Chats</span>
-          <button title="New project in Chats" aria-label="New project in Chats" onClick={() => setAdding(home)}
-            className="-my-1 grid size-6 place-items-center rounded text-faint opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Plus size={14} strokeWidth={1.5} /></button>
-        </div>
-        {chatGroups.map((g) => groupBlock(home, g, chats.filter((t) => t.group === g), 0))}
-        {adding === home && nameInput("", 0, (v) => { setAdding(null); if (v) onGroup("add", home, v); })}
-      </>}
+      {/* the plain chats, folded as a folder is: their projects, then the chats in none, all of them by "Show more" (until
+          2026-12-17 only the projects: the heading looked empty). The heading takes a dropped conversation back to Chats, its
+          + makes a project */}
+      {home && onGroup && (() => {
+        const shown = fold["\u0000chats"] ?? false, n = Object.values(totals[home] ?? {}).reduce((a, b) => a + b, 0) || chats.length;
+        return <>
+          <div data-drop={spotKey({ dir: home })} className={`${groupHead} group flex items-center rounded-md ${dropCls({ dir: home })}`}>
+            <button onClick={() => setFold((f) => ({ ...f, "\u0000chats": !shown }))} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} the chats`}
+              className="-my-1 -ml-1 flex flex-1 items-center gap-1 rounded text-left hover:text-ink">
+              <ChevronRight size={13} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />Chats
+            </button>
+            {n > 0 && <span className="tabular-nums group-hover:hidden">{n}</span>}
+            <button title="New project in Chats" aria-label="New project in Chats" onClick={() => { setAdding(home); setFold((f) => ({ ...f, "\u0000chats": true })); }}
+              className="-my-1 hidden size-6 place-items-center rounded text-faint hover:bg-hover hover:text-ink focus-visible:grid group-hover:grid"><Plus size={14} strokeWidth={1.5} /></button>
+          </div>
+          {shown && chatGroups.map((g) => groupBlock(home, g, chats.filter((t) => t.group === g), 0))}
+          {shown && adding === home && nameInput("", 0, (v) => { setAdding(null); if (v) onGroup("add", home, v); })}
+          {shown && listed("\u0000chats", home, chats.filter((t) => !t.group), 0)}
+        </>;
+      })()}
       {/* the folders (until 2026-12-17 "Projects"): each holds its projects, then its conversations in none */}
       {projects.length > 0 && <div className={groupHead}>Folders</div>}
       {projects.map((p) => {
@@ -503,7 +528,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           </div>
           {shown && p.path && groups.map((g) => groupBlock(p.path!, g, p.threads.filter((t) => t.group === g), 16, p))}
           {shown && p.path && adding === p.path && nameInput("", 16, (v) => { setAdding(null); if (v && onGroup) onGroup("add", p.path!, v); })}
-          {shown && loose.slice(0, 15).map((t) => row(t, p))}
+          {shown && listed(key, p.path ?? key, loose, 0, p)}
         </div>
         );
       })}

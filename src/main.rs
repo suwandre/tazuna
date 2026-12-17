@@ -1959,26 +1959,12 @@ fn app_server(a: &Args) -> Result<()> {
                                 Some(ds) => ds.iter().filter_map(|d| d.as_str().map(PathBuf::from)).take(20).collect(),
                                 None => vec![cwd.clone()],
                             };
-                            let folders: Vec<_> = dirs.iter().map(|d| session_folder(d)).collect();
                             // `removed`: the ones taken off the lists, for the window's Removed group (review 18: a removed
                             // conversation could not be put back); the reply says which list it is
                             let removed = cmd["removed"] == true;
-                            let lists = sessions_by_folder(&base, &folders, removed);
-                            let found: Vec<serde_json::Value> = dirs.iter().zip(&folders).map(|(d, folder)| {
-                                let list = &lists[folder.as_path()];
-                                // the folder's projects, an empty one too, and any a conversation is in that the list lost
-                                let mut projects = folder_projects(&base, folder);
-                                for p in list.iter().filter_map(|e| e.project.clone()) {
-                                    if !projects.contains(&p) { projects.push(p); }
-                                }
-                                json!({"dir": d, "projects": projects, "list": list.iter().take(30).map(|e| json!({
-                                    "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
-                                    // its latest run's model: the desktop's sidebar marks each conversation with its provider
-                                    "model": e.model,
-                                    "named": e.named,
-                                    "project": e.project,
-                                })).collect::<Vec<_>>()})
-                            }).collect();
+                            // `full`: the places whose whole history the window shows ("Show more"); the rest send their newest
+                            let full: Vec<&str> = cmd["full"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).collect()).unwrap_or_default();
+                            let found = sessions_reply(&base, &dirs, removed, &full);
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found}) });
                             let _ = o.flush();
@@ -4253,6 +4239,31 @@ fn edit_projects(base: &Path, folder: &Path, f: impl FnOnce(&mut Vec<String>)) -
 /// A project's name as kept: trimmed, one line, 60 characters.
 fn project_name(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+}
+
+/** The window's lists, one per place: its projects, how many conversations each project holds ("" for none), and its newest
+ * 30 conversations, or all of them for a place in `full`. */
+fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -> Vec<serde_json::Value> {
+    let folders: Vec<_> = dirs.iter().map(|d| session_folder(d)).collect();
+    let lists = sessions_by_folder(base, &folders, removed);
+    dirs.iter().zip(&folders).map(|(d, folder)| {
+        let list = &lists[folder.as_path()];
+        // the folder's projects, an empty one too, and any a conversation is in that the list lost
+        let mut projects = folder_projects(base, folder);
+        for p in list.iter().filter_map(|e| e.project.clone()) {
+            if !projects.contains(&p) { projects.push(p); }
+        }
+        let keep = if full.contains(&d.to_string_lossy().as_ref()) { usize::MAX } else { 30 };
+        let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+        for e in list.iter() { *counts.entry(e.project.as_deref().unwrap_or("")).or_default() += 1; }
+        json!({"dir": d, "projects": projects, "counts": counts, "list": list.iter().take(keep).map(|e| json!({
+            "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+            // its latest run's model: the desktop's sidebar marks each conversation with its provider
+            "model": e.model,
+            "named": e.named,
+            "project": e.project,
+        })).collect::<Vec<_>>()})
+    }).collect()
 }
 
 /// A conversation moved: listed under `to` from now on, its next message working there (claude --resume finds a session
@@ -9266,6 +9277,26 @@ not json"#;
         project_op(&base, "delete", &home, "ABC", "").unwrap();
         assert_eq!((ids(&home), folder_projects(&base, &home)), (vec![pair("other", ""), pair("c2", "")], vec!["Empty".to_string()]));
         assert!(project_op(&base, "add", &home, "   ", "").is_err() && project_op(&base, "explode", &home, "x", "").is_err());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// The window's lists: the newest 30 of a place, all of them when asked ("Show more"), and how many each project holds.
+    #[test]
+    fn a_place_lists_its_newest_and_counts_each_project() {
+        let base = std::env::temp_dir().join(format!("tazuna-lists-{}", std::process::id()));
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let runs: Vec<String> = (0..40).map(|i| json!({"prompt": format!("chat {i}"), "meta": {"cwd": &home, "session_id": format!("s{i}")}}).to_string()).collect();
+        std::fs::write(base.join("runs.jsonl"), runs.join("\n")).unwrap();
+        move_conversation(&base, "s0", &home, &home, Some("Old")).unwrap();
+        let dirs = [home.clone()];
+        let newest = sessions_reply(&base, &dirs, false, &[]);
+        assert_eq!(newest[0]["list"].as_array().unwrap().len(), 30);
+        assert_eq!(newest[0]["counts"], json!({"": 39, "Old": 1}), "the one in Old is too old for the list but counted");
+        assert_eq!(newest[0]["projects"], json!(["Old"]));
+        let all = sessions_reply(&base, &dirs, false, &[home.to_str().unwrap()]);
+        assert_eq!(all[0]["list"].as_array().unwrap().len(), 40);
+        assert!(all[0]["list"].as_array().unwrap().iter().any(|r| r["project"] == "Old"));
         std::fs::remove_dir_all(&base).ok();
     }
 

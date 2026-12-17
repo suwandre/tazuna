@@ -120,6 +120,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [removed, setRemoved] = useState<Record<string, SessionRow[]>>({});
   // each folder's projects (the home folder's are the Chats' ones), as the core lists them with its conversations
   const [groups, setGroups] = useState<Record<string, string[]>>({});
+  // each place's number of conversations by project ("" for none), and the places whose whole history was asked for ("Show more")
+  const [totals, setTotals] = useState<Record<string, Record<string, number>>>({});
+  const [full, setFull] = useState<string[]>([]);
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
@@ -328,6 +331,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       core.onSessions((s) => {
         (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }));
         if (!s.removed) setGroups((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.projects ?? []])) }));
+        if (!s.removed) setTotals((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.counts ?? {}])) }));
       }),
     ];
     Promise.all(offs).then(() => open(null)).catch(() => {});
@@ -358,11 +362,11 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const turns = endedKey(Object.values(threads));
   const refreshSessions = () => {
     const dirs = [home, ...projects].filter((d): d is string => !!d);
-    if (inTauri && dirs.length) core.sessions(dirs).catch(() => {});
+    if (inTauri && dirs.length) core.sessions(dirs, false, full).catch(() => {});
   };
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76)
-  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view]);
+  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
   // reply, as the lists: nothing else changes them)
   const refreshRemoved = () => {
@@ -412,7 +416,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, pick, models, sessions, groups, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
+  return { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -503,7 +507,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, pick, models, sessions, groups, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
+  const { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -1403,6 +1407,7 @@ export default function App() {
   const sidebar = <Sidebar home={home} active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     chats={inTauri ? rowsOf(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
     onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
+    totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
     onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
     projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: rowsOf(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p), groups: groups[p] ?? [] })) : demo.projects}
     onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
