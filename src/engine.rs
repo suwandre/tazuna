@@ -1503,9 +1503,10 @@ impl Loop {
         for note in groups().drain() {
             (self.out)(&json!({"type": "system", "subtype": "group_switch", "message": note}));
         }
-        // the billed cost when the provider reports it (CheaperInference, OpenRouter), else the price list; a cache write
-        // costs 1.25x input (Anthropic, 5 minutes). No usage at all: not known, so null on the receipt (it read "$0").
-        // On a plan the reference price always: what the plan's API reports is its own figure, not the API price
+        // the billed cost when the provider reports it (CheaperInference, OpenRouter, Antseed's as `antseed_cost` puts it),
+        // else the price list; a cache write costs 1.25x input (Anthropic, 5 minutes). No usage at all: not known, so null
+        // on the receipt (it read "$0"). On a plan the reference price always: what the plan's API reports is its own
+        // figure, not the API price
         let reported = u["cost"].is_number() || prompt + out > 0;
         let charged = u["cost"].as_f64().filter(|_| !self.plan).unwrap_or((prompt - cached) as f64 * self.price.0 + written as f64 * self.price.0 * 0.25
             + cached as f64 * self.price.1 + out as f64 * self.price.2);
@@ -3334,7 +3335,17 @@ fn emit(e: &Value) {
 /// network outage ended a 38-minute run when the tries spanned only 40 s, and a free model "at capacity" (HTTP 429) ended
 /// all seven runs of a benchmark when they spanned 4 minutes.
 fn chat(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value) -> Result<Value> {
-    chat_in(http, url, key, api, body, groups(), None, false)
+    chat_in(http, url, key, api, body, groups(), None, false).map(|r| antseed_cost(url, r))
+}
+
+/// Antseed's figure for a call as the cost a provider reports (`usage.cost`, which the loop bills): its node writes
+/// `estimated_cost` from the price of the seller that served the call, having removed any the seller's own upstream sent
+/// (its source, 2026-12-18). Another provider's `estimated_cost` is left alone: its units are its own.
+fn antseed_cost(url: &str, mut r: Value) -> Value {
+    if url.trim_end_matches('/') == crate::models::ANTSEED && let Some(c) = r["usage"]["estimated_cost"].as_f64() {
+        r["usage"]["cost"] = json!(c);
+    }
+    r
 }
 
 fn chat_saved(http: &ureq::Agent, url: &str, key: &str, body: &Value) -> Result<Value> {
@@ -3444,6 +3455,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             _ if key.is_empty() => req,
             _ => req.header("Authorization", format!("Bearer {key}")),
         };
+        // Antseed's gateway keeps a conversation on one seller only with a session key (a header or `prompt_cache_key`),
+        // without one each call draws a seller by weight; each seller has its own cache (its source, 2026-12-18). The run's
+        // id: the run stays where its cache is, and the gateway still moves it when that seller fails
+        let req = if url.trim_end_matches('/') == crate::models::ANTSEED { req.header("x-session-affinity", session_id()) } else { req };
         // one extra header for every call, e.g. `X-Group: <group>` to pin an UnoRouter group per run (its automatic routing
         // picked groups whose long reasoning calls never returned)
         let extra = (!saved_server).then(|| std::env::var("TAZUNA_HEADER").ok()).flatten();
@@ -6689,6 +6704,61 @@ session: "s".into(),
         let r: Vec<f64> = events.iter().filter(|e| e["type"] == "result").map(|e| e["total_cost_usd"].as_f64().unwrap()).collect();
         assert_eq!(r, [2.0, 4.0], "at the reference price, not the plan's $0");
         assert!(events.iter().filter(|e| e["event"]["type"] == "message_delta").all(|e| e["event"]["tazuna_cost"] == 2.0));
+    }
+
+    #[test]
+    fn antseeds_estimated_cost_is_what_a_call_costs() {
+        // Antseed bills each call at the price of the seller that served it and says so as `usage.estimated_cost`: a paid
+        // seller's figure counts, and a free seller's $0 stays $0 though the route holds the cheapest paid seller's price.
+        // Another provider's `estimated_cost` is not read as a cost
+        let ant = crate::models::ANTSEED;
+        let reply = |c: f64| json!({"choices": [{"message": {"content": "done"}}], "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "estimated_cost": c}});
+        assert!(antseed_cost("https://api.example.com/v1", reply(0.5))["usage"]["cost"].is_null());
+        assert_eq!((antseed_cost(&format!("{ant}/"), reply(0.5))["usage"]["cost"].as_f64(), antseed_cost(ant, json!({"usage": {}}))["usage"].get("cost")), (Some(0.5), None));
+        let replies = Rc::new(RefCell::new(VecDeque::from([antseed_cost(ant, reply(0.0123)), antseed_cost(ant, reply(0.0))])));
+        let events = Rc::new(RefCell::new(vec![]));
+        let (r, ev) = (replies.clone(), events.clone());
+        let mut l = Loop {
+            call: Box::new(move |_: &Value| Ok(r.borrow_mut().pop_front().expect("a reply"))),
+            api: Api::Chat,
+            system: String::new(),
+            model: "deepseek-v4.1-flash".into(),
+            effort: None,
+            price: (2e-6, 7e-9, 1.2e-6),
+            tools: vec![],
+            msgs: vec![],
+            marks: vec![],
+            max_out: None,
+            saved: None,
+            server: crate::mcp::Server::new(std::env::temp_dir()),
+            hub: None,
+            session: "s".into(),
+            cost: 0.0,
+            task: (std::time::Instant::now(), 0.0),
+            queued: VecDeque::new(),
+            mode: "bypassPermissions".into(),
+            asked: 0,
+            send_reasoning: false,
+            as_text: AsText::default(),
+            mistral: false,
+            cache_key: true,
+            drop_images: false,
+            routes: VecDeque::new(),
+            plan: false,
+            route_calls: vec![],
+            connector: connect_key,
+            spawn: None,
+            comp: Compaction::default(),
+            out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
+        };
+        let (_tx, rx) = std::sync::mpsc::channel();
+        l.run(&json!("task"), false, &rx);
+        l.run(&json!("again"), true, &rx);
+        let events = events.borrow();
+        let totals: Vec<f64> = events.iter().filter(|e| e["type"] == "result").map(|e| e["total_cost_usd"].as_f64().unwrap()).collect();
+        assert_eq!(totals, [0.0123, 0.0123], "Antseed's figure, not 1M tokens at the route's $2");
+        let rows: Vec<f64> = events.iter().filter(|e| e["event"]["type"] == "message_delta").map(|e| e["event"]["tazuna_cost"].as_f64().unwrap()).collect();
+        assert_eq!(rows, [0.0123, 0.0]);
     }
 
     #[test]

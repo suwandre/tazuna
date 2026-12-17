@@ -1378,8 +1378,9 @@ fn check_data(url: &str, any: bool) -> Result<()> {
     if any || models::local_server(url) || model_servers::at(url).is_some() {
         return Ok(());
     }
-    let host = host_of(url);
-    if !trusted_host(&host) {
+    // who sees the code: the host, or where a gateway here sends it on (Antseed's sellers, as antseed.com)
+    let host = models::seen_by(url);
+    if !trusted_host(host) {
         let file = platform::home().unwrap_or_default().join(".config/tazuna/trusted-providers");
         bail!("{host} is not on the trusted list ({}): it may store or use your code. Add it there, or run with --data any", file.display());
     }
@@ -1535,15 +1536,15 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
             p = models::save_key(var, typed)?;
         }
         said.push(format!("logged in to {}: key saved in {} (readable by you only)", l.name, p.display()));
-        if matches!(l.host(), "mortera.cloud" | "api.cheaperinference.com" | "localhost") || l.source == models::Source::List {
+        if matches!(l.host(), "mortera.cloud" | "api.cheaperinference.com") || models::gateway_here(l) || l.source == models::Source::List {
             // their models come from their lists, which need the key: this provider's, in the background (every keyed list
             // was fetched on the UI thread, up to 15 s each, review 11); the picker reads it when it is there
-            if window && l.host() != "localhost" {
+            if window && !models::gateway_here(l) {
                 let _ = tx.send(json!({"type": "tazuna_fetch_list", "provider": l.name}));
             } else {
                 let tx = tx.clone();
                 std::thread::spawn(move || {
-                    if l.host() == "localhost" { models::refresh_omniroute() } else { models::refresh_lists(l.vars) }
+                    if models::gateway_here(l) { models::refresh_gateways() } else { models::refresh_lists(l.vars) }
                     let _ = tx.send(json!({"type": "tazuna_lists"}));
                 });
             }
@@ -1632,10 +1633,6 @@ fn app_model_server(cmd: serde_json::Value, tx: std::sync::mpsc::Sender<serde_js
             let _ = tx.send(json!({"type": "tazuna_lists"}));
         }
     });
-}
-
-fn host_of(url: &str) -> String {
-    url.split("://").nth(1).unwrap_or(url).split(['/', ':']).next().unwrap_or_default().to_string()
 }
 
 /// A switch to the repo or repo-lean profile mid-session (/profile, the app's profile command): those load the repo's
@@ -2420,7 +2417,7 @@ fn app_server(a: &Args) -> Result<()> {
                                         pending_lists.remove(name);
                                     }
                                 }
-                                _ => models::refresh_omniroute(),
+                                _ => models::refresh_gateways(),
                             }
                             // claude signed in or out since: read off this thread, the rows again when it changed
                             if cmd["op"] == "models" {
@@ -4834,7 +4831,7 @@ fn run_live(
             models::refresh_local();
             let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
             if stale {
-                models::refresh_omniroute();
+                models::refresh_gateways();
             }
             for l in lists {
                 models::refresh_lists(l.vars);
@@ -7379,7 +7376,7 @@ fn app_refresh_lists(providers: impl IntoIterator<Item = &'static models::Login>
     if !refresh_public && lists.is_empty() { return; }
     let tx = tx.clone();
     std::thread::spawn(move || {
-        if refresh_public { models::refresh_omniroute(); }
+        if refresh_public { models::refresh_gateways(); }
         for l in lists {
             models::refresh_lists(l.vars);
             let _ = tx.send(json!({"type": "tazuna_list_finished", "provider": l.name}));
@@ -7751,7 +7748,8 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
 }
 
 fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
-    models::refresh_omniroute(); // on this machine: its list as it is now (it follows the accounts logged in there)
+    // on this machine: OmniRoute's list as it is now (it follows the accounts logged in there), Antseed's every 5 minutes
+    models::refresh_gateways();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let cs = models::catalog(&labels::dir()?.join("routes.json"), trusted_host, keys, now);
     let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live)).collect();
@@ -9121,9 +9119,11 @@ not json"#;
 
     #[test]
     fn provider_host_for_the_trusted_list() {
-        assert_eq!(super::host_of("https://api.cheaperinference.com/v1"), "api.cheaperinference.com");
-        assert_eq!(super::host_of("http://localhost:8080/v1"), "localhost");
-        assert_eq!(super::host_of("api.example.com"), "api.example.com");
+        assert_eq!(models::seen_by("https://api.cheaperinference.com/v1"), "api.cheaperinference.com");
+        assert_eq!(models::seen_by("http://localhost:8080/v1"), "localhost");
+        assert_eq!(models::seen_by("api.example.com"), "api.example.com");
+        // a gateway here that sends the code on: who it goes to, not this machine
+        assert_eq!(models::seen_by("http://localhost:8379/v1"), "antseed.com");
     }
 
     use super::*;

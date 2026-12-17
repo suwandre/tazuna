@@ -260,7 +260,7 @@ pub fn why_not(c: &Choice) -> Option<String> {
     let Some((url, var, _)) = c.route.as_ref() else {
         return (c.state == State::NoKey).then(|| if crate::accounts::claude_installed() { CLAUDE_SIGNED_OUT } else { CLAUDE_NOT_INSTALLED }.to_string());
     };
-    let host = host_of(url);
+    let host = seen_by(url);
     match c.state {
         State::NoKey if host == "subrouter.ai" => Some(format!("no SubRouter key. Two ways: `tazuna subrouter --manage` makes \
             one in your account with tested providers for each model (needs your account's access token); or bring your own \
@@ -286,9 +286,18 @@ pub fn why_not(c: &Choice) -> Option<String> {
 }
 
 /// Who a turn on this API is paid to, for its receipt: the provider's name, or None where a turn pays nobody per token (a
-/// machine of the user's, or OmniRoute's accounts, which are subscriptions).
+/// machine of the user's, or OmniRoute's accounts, which are subscriptions). Antseed's gateway is on this machine, but each
+/// call pays its seller.
 pub fn paid_to(url: &str, var: &str) -> Option<String> {
-    (url != OMNIROUTE && !model_servers::is_key(var) && !own_machine(host_of(url))).then(|| provider_name(url, var))
+    let antseed = url.trim_end_matches('/') == ANTSEED;
+    (url != OMNIROUTE && !model_servers::is_key(var) && (antseed || !own_machine(host_of(url)))).then(|| provider_name(url, var))
+}
+
+/// Who sees the code a call to `url` sends, as the trusted list names it: the provider's `sees` where a gateway on this
+/// machine sends it on (Antseed: "antseed.com"), else the URL's host.
+pub fn seen_by(url: &str) -> &str {
+    let at = url.trim_end_matches('/');
+    LOGINS.iter().find(|l| l.url == at && !l.sees.is_empty()).map_or_else(|| host_of(url), |l| l.sees)
 }
 
 /// The own loop on a plan's key (Mistral Vibe, Kimi Code, the coding plans): nothing billed per token; its calls are
@@ -562,6 +571,11 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     let dir = routes.parent();
     let md = modelsdev_tsv(dir);
     out.extend(modelsdev_choices(&md, &file, &trusted));
+    // Antseed's (2026-12-18), from the trimmed copy `refresh_antseed` keeps: its ids matched to models.dev's. Without a key
+    // nothing, as OmniRoute's: a gateway on this machine is set up there first (/login names it)
+    if let Some(list) = dir.and_then(|d| std::fs::read_to_string(d.join(ANTSEED_FILE)).ok()) {
+        out.extend(antseed_choices(&serde_json::from_str(&list).unwrap_or_default(), &md, &file, &trusted));
+    }
     for l in LOGINS.iter().filter(|l| l.source == Source::List) {
         match dir.and_then(|d| std::fs::read_to_string(d.join(list_file(l))).ok()) {
             Some(list) => {
@@ -754,6 +768,161 @@ pub fn refresh_omniroute() {
             let _ = std::fs::rename(&tmp, dir.join("omniroute-models.json"));
         }
     }
+}
+
+/// Antseed's gateway (docs: antseed.com/skill.md), as Antseed Desktop and `antseed gateway start` run it.
+pub(crate) const ANTSEED: &str = "http://localhost:8379/v1";
+const ANTSEED_FILE: &str = "antseed-models.json";
+
+/// The model lists of the gateways on this machine (OmniRoute's, Antseed's), where the picker opens and at start.
+pub fn refresh_gateways() {
+    refresh_omniroute();
+    refresh_antseed();
+}
+
+/// A provider whose gateway runs on this machine: its list is read from there (`refresh_gateways`), not fetched as a keyed one.
+pub fn gateway_here(l: &Login) -> bool {
+    l.url == OMNIROUTE || l.url == ANTSEED
+}
+
+/// Antseed's model list into the data folder, trimmed (`trim_antseed`), at most every 5 minutes: Antseed itself refreshes
+/// its sellers that often (`peerRefreshIntervalMs`), and the whole list is 2.8 MB (0.1 s from the gateway, 2026-12-18), too
+/// much to read at every picker open. No key, or no gateway running: nothing, at once.
+pub fn refresh_antseed() {
+    let Some(k) = key("ANTSEED_API_KEY") else { return };
+    let Ok(dir) = crate::labels::dir() else { return };
+    let fresh = std::fs::metadata(dir.join(ANTSEED_FILE)).and_then(|m| m.modified()).ok()
+        .is_some_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 300));
+    if fresh {
+        return;
+    }
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).build().into();
+    let Ok(mut r) = http.get(&format!("{ANTSEED}/models")).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
+    let Ok(body) = r.body_mut().with_config().limit(40 << 20).read_to_string() else { return };
+    let Some(list) = serde_json::from_str::<Value>(&body).ok().as_ref().and_then(trim_antseed) else { return };
+    let tmp = dir.join(format!("{ANTSEED_FILE}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, list.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(ANTSEED_FILE));
+    }
+}
+
+/// Antseed's /models as tazuna keeps it: the text models on Chat Completions that may take tools (most sellers state no
+/// capabilities: a model is left out only where every seller that does says it takes none; none of Claude Fable 5.2's
+/// sellers state any), each with its aliases, its sellers' prices, trust score, speed and health, whether a seller says it
+/// reasons, Antseed's reference price where it has one (input, output), and a window: the smallest a seller states (the
+/// gateway may send a call to any of them), else the model's own. Image, video, speech and routing services stay out:
+/// 505 of 934 models kept, 2.8 MB to 645 KB (2026-12-18). None: no model left.
+fn trim_antseed(v: &Value) -> Option<Value> {
+    const PEER: [&str; 7] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance"];
+    let models: Vec<Value> = v["data"].as_array()?.iter().filter_map(|m| {
+        let peers = m["peers"].as_array().filter(|p| !p.is_empty())?;
+        let chat = m["supported_protocols"].as_array().is_some_and(|p| p.iter().any(|x| x == "openai-chat-completions"));
+        let tools: Vec<bool> = peers.iter().filter_map(|p| p["capabilities"]["toolUse"].as_bool()).collect();
+        if m["type"] != "text" || !chat || (!tools.is_empty() && !tools.contains(&true)) {
+            return None;
+        }
+        let window = peers.iter().filter_map(|p| p["capabilities"]["contextWindow"].as_u64()).filter(|w| *w > 0).min()
+            .or(m["context_length"].as_u64().filter(|w| *w > 0));
+        let reasoning = peers.iter().any(|p| p["capabilities"]["reasoning"] == true);
+        let peers: Vec<Value> = peers.iter().map(|p| {
+            let mut o: serde_json::Map<String, Value> = PEER.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
+            if let Some(s) = p["health"]["status"].as_str() {
+                o.insert("health".into(), Value::String(s.into()));
+            }
+            Value::Object(o)
+        }).collect();
+        let r = &m["reference_price"];
+        let reference = r["input_usd_per_million"].as_f64().zip(r["output_usd_per_million"].as_f64()).map(|(i, o)| [i, o]);
+        Some(serde_json::json!({"id": m["id"], "aliases": m["aliases"], "context_length": window, "reasoning": reasoning,
+            "reference_price": reference, "peers": peers}))
+    }).collect();
+    (!models.is_empty()).then(|| serde_json::json!({"data": models}))
+}
+
+/// Each model id models.dev lists, with its effort levels (the trimmed catalog's fifth column: empty, "*" or the levels),
+/// the first section's that names any.
+fn modelsdev_levels(md: &str) -> std::collections::HashMap<&str, &str> {
+    let mut out = std::collections::HashMap::new();
+    for f in md.lines().filter(|l| !l.starts_with('=') && !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>()) {
+        let (Some(id), levels) = (f.first().copied(), f.get(4).copied().unwrap_or_default()) else { continue };
+        let at = out.entry(id).or_insert(levels);
+        if at.is_empty() {
+            *at = levels;
+        }
+    }
+    out
+}
+
+/// Antseed's models as picker rows (`trim_antseed`'s list), one a model, each run as the id models.dev knows among its
+/// aliases where one is (27 of 505 on 2026-12-18; Antseed's own ids spell versions with dashes, deepseek-v4-1-flash), so its
+/// window, effort levels and scores are found. The gateway picks the seller of each call (the conversation's last one first: engine.rs
+/// sends the session as its affinity key) and Antseed bills each call at its seller's price, which tazuna reads from the
+/// reply (`usage.estimated_cost`). Shown: "free" where a seller is free, else the cheapest seller's price (by input, the
+/// larger part of an agent's tokens); the route keeps the cheapest paid seller's, so a model with paid sellers is not taken
+/// for a free one.
+fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
+    let l = LOGINS.iter().find(|l| l.url == ANTSEED).expect("Antseed is a provider");
+    let known = modelsdev_levels(md);
+    let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
+        let id = m["id"].as_str()?;
+        let model = std::iter::once(id).chain(m["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str))
+            .find(|a| known.contains_key(a)).unwrap_or(id);
+        let peers = m["peers"].as_array()?;
+        let price = |p: &Value| Some((p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?, p["outputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?,
+                                      p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))));
+        let prices: Vec<(f64, f64, Option<f64>)> = peers.iter().filter_map(price).collect();
+        let cheapest = |ps: &mut dyn Iterator<Item = &(f64, f64, Option<f64>)>| ps.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).copied();
+        let free = prices.iter().filter(|p| p.0 == 0.0 && p.1 == 0.0).count();
+        let shown = cheapest(&mut prices.iter())?;
+        let (i, o, c) = cheapest(&mut prices.iter().filter(|p| p.0 > 0.0 || p.1 > 0.0)).unwrap_or(shown);
+        let n = peers.len();
+        let sellers = if n == 1 { "1 seller".to_string() } else { format!("{n} sellers") };
+        let how = match free {
+            0 => format!("the gateway picks one of {sellers} a call, billed at that seller's price (shown: the cheapest)"),
+            f if f == n => "free (free sellers limit requests)".to_string(),
+            f => format!("{f} of {sellers} free (they limit requests); a call to a paid one is billed at its price"),
+        };
+        // a paid seller far under Antseed's own reference price may not serve the model it names: Claude Opus 5.5's
+        // cheapest asked 2.5% of its reference, GPT-6.1 Sol's 0.4% (2026-12-18)
+        let doubt = m["reference_price"][0].as_f64().filter(|r| *r > 0.0 && free < n && i < r / 4.0).map(|r| {
+            format!("its cheapest paid seller asks {}% of Antseed's reference price ({} / {}): it may serve another model than it names",
+                    per_m(i / r * 100.0), per_m(r), per_m(m["reference_price"][1].as_f64().unwrap_or(0.0)))
+        }).unwrap_or_default();
+        let efforts = claude_efforts(model).unwrap_or_else(|| match known.get(model) {
+            Some(&"*") => LEVELS.iter().map(|e| e.to_string()).collect(),
+            Some(ls) => ls.split_whitespace().map(String::from).collect(),
+            None if m["reasoning"] == true => LEVELS.iter().map(|e| e.to_string()).collect(),
+            None => vec![],
+        });
+        Some(Choice {
+            model: model.to_string(),
+            label: model.to_string(),
+            route: Some((ANTSEED.into(), l.vars[0].into(), route_price(i, o, c))),
+            place: format!("Antseed ({sellers})"),
+            efforts,
+            price: if free > 0 { "free".into() } else { format!("{} / {}", per_m(shown.0), per_m(shown.1)) },
+            note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not checked yet: effort levels, cache and quality not measured"]),
+            stale: false,
+            state: if key(l.vars[0]).is_none() {
+                State::NoKey
+            } else if !trusted(l.host()) {
+                State::Untrusted
+            } else {
+                State::Ready
+            },
+            bench: scores(file, model).0,
+            aa: scores(file, model).1,
+            pins: vec![],
+        })
+    }).collect();
+    rows.sort_by(|a, b| a.label.cmp(&b.label));
+    rows
+}
+
+/// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
+fn antseed_window(list: &Value, model: &str) -> Option<(u64, bool)> {
+    list["data"].as_array()?.iter().find(|m| m["id"] == model || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == model)))
+        .and_then(listed_window)
 }
 
 /// Effort levels as OmniRoute spells them at the end of a model's id (agy/gemini-4-argon-high), lowest first.
@@ -1497,7 +1666,8 @@ fn list_choices(l: &Login, list: &Value, md: &str, file: &Value, trusted: &impl 
 pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
     let url = url.trim_end_matches('/');
     let host = url.split("://").nth(1).unwrap_or(url);
-    if local_server(url) || ["localhost", "127.", "[::1]", "0.0.0.0"].iter().any(|h| host.starts_with(h)) {
+    // Antseed's gateway is here, but its models are the sellers': their windows, from its list or models.dev
+    if url != ANTSEED && (local_server(url) || ["localhost", "127.", "[::1]", "0.0.0.0"].iter().any(|h| host.starts_with(h))) {
         return None;
     }
     let dir = crate::labels::dir().ok();
@@ -1505,6 +1675,9 @@ pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
     let (mine, largest) = window_in(&modelsdev_tsv(dir.as_deref()), own, model);
     let kept = || {
         let list: Value = serde_json::from_str(&std::fs::read_to_string(dir.as_ref()?.join(kept_list(url)?)).ok()?).ok()?;
+        if url == ANTSEED {
+            return antseed_window(&list, model);
+        }
         list["data"].as_array()?.iter().find(|m| m["id"] == model).and_then(listed_window)
     };
     // a sign-in whose list names each model's window (Devin's): that, before models.dev knows its ids
@@ -1551,7 +1724,7 @@ fn kept_list(url: &str) -> Option<String> {
     if let Some((_, name)) = keyed_lists().find(|(l, _)| l.url == url) {
         return Some(name);
     }
-    [("https://openrouter.ai/api/v1", "openrouter-models.json"), ("https://kenari.id/v1", "kenari-models.json"), (OMNIROUTE, "omniroute-models.json")]
+    [("https://openrouter.ai/api/v1", "openrouter-models.json"), ("https://kenari.id/v1", "kenari-models.json"), (OMNIROUTE, "omniroute-models.json"), (ANTSEED, ANTSEED_FILE)]
         .iter().find(|(u, _)| *u == url).map(|(_, n)| n.to_string())
 }
 
@@ -1908,6 +2081,10 @@ pub struct Login {
     /// What every model there costs (USD per million: input, output, cached input), for a `Source::List` provider whose
     /// /models lists none and whose page states one price for all (Caffeine). None: no price, as before.
     pub price: Option<(f64, f64, Option<f64>)>,
+    /// Who sees the code where that is not the API's host, as the trusted list names it: a gateway on this machine that
+    /// sends each call on to someone else (Antseed's sellers: "antseed.com"), so trusting it is not trusting this machine
+    /// (OmniRoute, a local server) and the reverse. Empty: the API's host.
+    pub sees: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1930,9 +2107,9 @@ impl Login {
         if let Source::SignIn(id) = self.source { id } else { "" }
     }
 
-    /// The host that sees the code.
+    /// The host that sees the code: the API's, or the one a gateway here sends it on to (`sees`).
     pub fn host(&self) -> &'static str {
-        host_of(self.url)
+        if self.sees.is_empty() { host_of(self.url) } else { self.sees }
     }
 
     /// Its note says the account (or the plan, the key) may be at risk, or that the provider may refuse tazuna: shown in the
@@ -1942,7 +2119,7 @@ impl Login {
     }
 }
 
-const P: Login = Login { name: "", vars: &[], url: "", page: "", place: "its dashboard (API keys)", example: "", source: Source::List, api: "chat", note: "", plan: false, levels: "", price: None };
+const P: Login = Login { name: "", vars: &[], url: "", page: "", place: "its dashboard (API keys)", example: "", source: Source::List, api: "chat", note: "", plan: false, levels: "", price: None, sees: "" };
 const OWN: Login = Login { source: Source::Own, api: "", ..P };
 use Source::ModelsDev as Md;
 
@@ -1980,6 +2157,12 @@ pub const LOGINS: &[Login] = &[
     // a gateway on this machine (2026-11-17): the accounts and keys connected there behind one endpoint
     Login { name: "OmniRoute", vars: &["OMNIROUTE_API_KEY"], url: OMNIROUTE, page: "http://localhost:20128",
             place: "your OmniRoute dashboard (Endpoints)", ..OWN },
+    // Antseed's gateway on this machine (2026-12-18): a peer-to-peer market whose sellers each serve some models; each call
+    // goes to the seller its routing picks, and that seller sees the code, so it is trusted as antseed.com. Chat Completions
+    // for every model: the gateway refuses the x-api-key header tazuna's Messages calls carry (its docs, 2026-12-18)
+    Login { name: "Antseed", vars: &["ANTSEED_API_KEY"], url: ANTSEED, page: "http://localhost:8379/console",
+            place: "Antseed Desktop (API keys) or its gateway's console (Keys)", example: "antseed_...", api: "chat", sees: "antseed.com",
+            note: "each call goes to a seller on the Antseed network, who sees the code: anyone can sell there (trust scores rate them)", ..OWN },
     // the model makers' own APIs. Anthropic's on an API key, billed per token (2026-11-30); the subscription stays on the
     // claude CLI
     Login { name: "Anthropic", vars: &["ANTHROPIC_API_KEY"], url: "https://api.anthropic.com/v1", page: "https://console.anthropic.com/settings/keys",
@@ -3387,5 +3570,66 @@ mod tests {
         assert_eq!((s.price.as_str(), s.route.as_ref().unwrap().2.as_str(), s.state), ("0.05 / 0.25", "0.05,0.005,0.25", State::NoKey));
         assert_eq!(pinned(&c[4], 1).label, c[4].label, "no pins: the route as it is");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn antseed_rows_come_from_its_sellers_and_its_code_goes_to_them_not_to_this_machine() {
+        // its /models as the gateway answers it (2026-12-18), cut down: sellers state capabilities or not
+        let raw = serde_json::json!({"data": [
+            {"id": "deepseek-v4-1-flash", "type": "text", "aliases": ["deepseek-v4-1-flash", "deepseek-v4.1-flash"], "supported_protocols": ["openai-chat-completions"],
+             "reference_price": {"input_usd_per_million": 0.05, "output_usd_per_million": 0.48, "cached_input_usd_per_million": 0.018}, "peers": [
+                {"peerId": "aa", "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4,
+                 "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {}},
+                 "capabilities": {"contextWindow": 1048576, "toolUse": true, "reasoning": true}},
+                {"peerId": "bb", "displayName": "Best", "inputUsdPerMillion": 0.0029, "outputUsdPerMillion": 0.0177, "cachedInputUsdPerMillion": 0.0007, "capabilities": {"contextWindow": 1000000}},
+                {"peerId": "cc", "displayName": "Cent", "inputUsdPerMillion": 0.015, "outputUsdPerMillion": 0.06, "capabilities": null}]},
+            {"id": "claude-fable-5-2", "type": "text", "aliases": ["claude-fable-5-2"], "supported_protocols": ["anthropic-messages", "openai-chat-completions"], "peers": [
+                {"peerId": "dd", "displayName": "Fab", "inputUsdPerMillion": 2, "outputUsdPerMillion": 10, "capabilities": null},
+                {"peerId": "ee", "displayName": "Fab2", "inputUsdPerMillion": 1.5, "outputUsdPerMillion": 12}]},
+            {"id": "no-tools-llm", "type": "text", "supported_protocols": ["openai-chat-completions"], "peers": [{"peerId": "ff", "inputUsdPerMillion": 1, "outputUsdPerMillion": 1, "capabilities": {"toolUse": false}}]},
+            {"id": "messages-only", "type": "text", "supported_protocols": ["anthropic-messages"], "peers": [{"peerId": "gg", "inputUsdPerMillion": 1, "outputUsdPerMillion": 1}]},
+            {"id": "flux-image", "type": "image", "supported_protocols": ["openai-images"], "peers": [{"peerId": "hh"}]},
+            {"id": "nobody-sells", "type": "text", "supported_protocols": ["openai-chat-completions"], "peers": []}]});
+        // kept: text models on Chat Completions that may take tools, the window the smallest a seller states
+        let kept = trim_antseed(&raw).unwrap();
+        let ms = kept["data"].as_array().unwrap();
+        assert_eq!(ms.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["deepseek-v4-1-flash", "claude-fable-5-2"],
+            "no image model, none that only speaks Messages, none whose sellers say no tools, none without a seller; unstated is kept");
+        assert_eq!((ms[0]["context_length"].as_u64(), ms[0]["reasoning"].as_bool(), ms[1]["context_length"].is_null()), (Some(1_000_000), Some(true), true));
+        assert_eq!((&ms[0]["reference_price"], &ms[1]["reference_price"]), (&serde_json::json!([0.05, 0.48]), &Value::Null));
+        assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": "aa", "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
+            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": "healthy"}));
+        assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
+        assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
+                   (Some((1_000_000, false)), Some((1_000_000, false)), None), "by its id or an alias");
+        // rows: the id models.dev knows, its levels; "free" shown where a seller is, the route on the cheapest paid one
+        let md = "=deepseek\ndeepseek-v4.1-flash\t0.05\t0.48\t0.018\thigh max\t1000000\n";
+        ENV_AT.set(Some(vec![("ANTSEED_API_KEY".into(), "antseed_test".into())]));
+        KEYS_AT.set(Some(std::env::temp_dir().join("tazuna-antseed-no-keys-file.json")));
+        let rows = antseed_choices(&kept, md, &serde_json::json!({}), &|h: &str| h == "antseed.com");
+        let ds = &rows[1];
+        assert_eq!((ds.model.as_str(), ds.efforts.join(" "), ds.price.as_str(), ds.place.as_str()), ("deepseek-v4.1-flash", "high max".into(), "free", "Antseed (3 sellers)"));
+        assert_eq!(ds.route, Some((ANTSEED.to_string(), "ANTSEED_API_KEY".to_string(), "0.0029,0.0007,0.0177".to_string())), "never taken for a free model");
+        assert!(ds.note.contains("1 of 3 sellers free") && ds.note.contains("who sees the code") && ds.state == State::Ready, "{}", ds.note);
+        assert!(ds.note.contains("its cheapest paid seller asks 5.8% of Antseed's reference price (0.05 / 0.48): it may serve another model"), "{}", ds.note);
+        let fable = &rows[0];
+        assert_eq!((fable.model.as_str(), fable.price.clone(), fable.route.as_ref().unwrap().2.as_str()), ("claude-fable-5-2", format!("{} / {}", per_m(1.5), per_m(12.0)), "1.5,0.15,12"),
+                   "not in models.dev: its own id; the cheapest seller by input");
+        assert_eq!(fable.efforts, claude_efforts("claude-fable-5-2").unwrap_or_default());
+        assert!(fable.note.contains("one of 2 sellers a call") && !fable.note.contains("reference price"), "no reference, no doubt: {}", fable.note);
+        // trusting this machine is not trusting Antseed's sellers, and no key is no key
+        assert!(antseed_choices(&kept, md, &serde_json::json!({}), &|h: &str| h == "localhost").iter().all(|c| c.state == State::Untrusted));
+        ENV_AT.set(Some(vec![]));
+        assert!(antseed_choices(&kept, md, &serde_json::json!({}), &|_: &str| true).iter().all(|c| c.state == State::NoKey));
+        ENV_AT.set(None);
+        KEYS_AT.set(None);
+        // its code goes to the sellers (trusted as antseed.com), each call pays one, on Chat Completions
+        let l = LOGINS.iter().find(|l| l.name == "Antseed").unwrap();
+        assert_eq!((l.host(), seen_by(ANTSEED), seen_by(&format!("{ANTSEED}/")), seen_by(OMNIROUTE), seen_by("https://api.example.com/v1")),
+                   ("antseed.com", "antseed.com", "antseed.com", "localhost", "api.example.com"));
+        assert_eq!((paid_to(ANTSEED, "ANTSEED_API_KEY").as_deref(), paid_to(OMNIROUTE, ""), provider_name(ANTSEED, "ANTSEED_API_KEY").as_str()), (Some("Antseed"), None, "Antseed"));
+        assert_eq!((api_of(ANTSEED), kept_list(ANTSEED).as_deref(), gateway_here(l)), (Some("chat"), Some(ANTSEED_FILE), true));
+        assert_eq!(modelsdev_levels("=a\nm\t1\t2\t\t\t9\n=b\nm\t1\t2\t\thigh max\t9\nn\t1\t2\t\t*\t9\n").into_iter().collect::<std::collections::BTreeMap<_, _>>(),
+                   [("m", "high max"), ("n", "*")].into_iter().collect(), "the first section that names levels");
     }
 }

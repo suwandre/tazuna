@@ -182,7 +182,7 @@ fn credits_in(conf: &Value, only: Option<&str>) -> Vec<Value> {
 /// with a key.
 static SURPLUS: crate::models::Login = crate::models::Login {
     name: "Surplus Intelligence", vars: &[], url: "https://api.surplusintelligence.ai/v1", page: "https://www.surplusintelligence.ai/app",
-    place: "", example: "", source: crate::models::Source::List, api: "", note: "", plan: false, levels: "", price: None,
+    place: "", example: "", source: crate::models::Source::List, api: "", note: "", plan: false, levels: "", price: None, sees: "",
 };
 
 /// The saved model servers (URL, key) at Surplus's API, read as a tracked `api` provider: its row, or none.
