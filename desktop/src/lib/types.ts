@@ -1,6 +1,8 @@
 import type { Sub } from "./tazuna";
 // What the window shows. Today filled from demo data; next from tazuna's app server (the same events the CLI renders).
 export type Thread = { id: string; title: string; project?: string; running?: boolean;
+  /** the project of its folder it is filed in (core 0.4.20 on; `project` is the folder's path) */
+  group?: string;
   /** where it ran (a project's name, or "chat") and when it last did (seconds since 1970): the row's second line */
   place?: string; at?: number;
   /** the model it ran on (no longer on the row since desktop 0.1.94: in the conversation and the palette) */
@@ -11,7 +13,9 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
   twin?: string };
-export type Project = { name: string; path?: string; open: boolean; pending?: number; threads: Thread[] };
+export type Project = { name: string; path?: string; open: boolean; pending?: number; threads: Thread[];
+  /** the folder's projects, in the order they were made, an empty one too (core 0.4.20 on) */
+  groups?: string[] };
 /** One step before the answer: a tool call (with what it was given and what came back), a stretch of thinking, or what
  * the model said between steps (`said`: its `text`, a quiet line in the fold; only prose after the last step is the answer). */
 export type ToolStep = {

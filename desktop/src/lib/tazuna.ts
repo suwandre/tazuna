@@ -18,6 +18,19 @@ const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => inv
 type Tagged<T> = { tid: string; msg: T & { type?: string } };
 const on = <T,>(type: string, cb: (m: T, tid: string) => void) =>
   listen<Tagged<T>>("tazuna-view", (e) => { if (e.payload.msg.type === type) cb(e.payload.msg, e.payload.tid); });
+/** An op whose core answers `moved` (a move, a project's change): resolves when it is done, throws with what went wrong. */
+const done = async (msg: Record<string, unknown>) => {
+  const tid = current;
+  let answer: (m: { ok: boolean; error?: string | null }) => void = () => {};
+  const reply = new Promise<{ ok: boolean; error?: string | null }>((res) => (answer = res));
+  // listening before it is sent: a quick answer is not missed
+  const off = await on<{ ok: boolean; error?: string | null }>("moved", (m, from) => { if (from === tid) answer(m); });
+  try {
+    await to("op", { msg });
+    const m = await reply;
+    if (!m.ok) throw new Error(m.error ?? "not done");
+  } finally { off(); }
+};
 /** The newest `seq` applied per thread and kind of usage reply (usage_sources, accounts_credits: the core numbers each op's
  * replies); a thread's core started again counts from the start. */
 const seqs = new Map<string, number>();
@@ -187,9 +200,12 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   /** its latest run's model (core 0.1.178 on; empty for an older core) */
   model?: string;
   /** `first` is a name the user gave it (core 0.1.189 on): shown as it is */
-  named?: boolean };
-/** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group */
-export type Sessions = { dirs: { dir: string; list: SessionRow[] }[]; removed?: boolean };
+  named?: boolean;
+  /** the project of its folder it is filed in (core 0.4.20 on) */
+  project?: string | null };
+/** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
+ * `projects`: each folder's projects (core 0.4.20 on) */
+export type Sessions = { dirs: { dir: string; list: SessionRow[]; projects?: string[] }[]; removed?: boolean };
 
 /** A row of the catalog. One that can be picked (`why_not` null) has every field; one that cannot is compact (core 0.1.196
  * on, ~3000 rows): its model, provider, price and why_not, its label and bench only when they say something, and `no_key`
@@ -413,6 +429,10 @@ export const core = {
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),
   /** a removed conversation listed again (Undo after Remove, Put back in the Removed group) */
   unhide: (id: string) => to("op", { msg: { op: "hide", id, hidden: false } }),
+  /** a conversation moved to another folder (`from` the one it is listed in) and filed in one of its projects, or in none */
+  move: (id: string, from: string, dest: string, project: string | null) => done({ op: "move", id, from, to: dest, project }),
+  /** a folder's project made, renamed (`dest` its new name), deleted (its conversations stay) or moved (`dest` a folder) */
+  project: (action: "add" | "rename" | "delete" | "move", dir: string, name: string, dest = "") => done({ op: "project", action, dir, name, to: dest }),
   /** the folders' conversations; `removed`: the ones taken off the lists instead (the answer says `removed` too) */
   sessions: (dirs: string[], removed?: boolean) => to("op", { msg: removed ? { op: "sessions", dirs, removed } : { op: "sessions", dirs } }),
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),

@@ -1,5 +1,5 @@
-import { ArchiveRestore, ChevronRight, Copy, FolderOpen, LoaderCircle, MessageSquarePlus, Pencil, Plus, Search, Settings, SquareTerminal, Trash2, X } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, Pencil, Plus, Search, Settings, SquareTerminal, Trash2, X } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
 import { Mark } from "./Mark";
@@ -95,8 +95,14 @@ function FolderItems({ path, onReveal, close }: { path: string; onReveal?: (path
   </>;
 }
 
-function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOpenCli, opened, onClose, noPlace, onReveal }: {
+function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOpenCli, opened, onClose, noPlace, onReveal, indent, onGrab, onMoveMenu, dragged }: {
   t: Thread; active: boolean; sub?: boolean; onClick?: () => void; onRename?: (title: string) => void; onHide?: () => void;
+  /** a row in a project: further in than a folder's own (px) */
+  indent?: number;
+  /** the pointer pressed on it: it may be dragged to another folder or project; and the same from its menu */
+  onGrab?: (e: React.PointerEvent) => void; onMoveMenu?: (at: At) => void;
+  /** being dragged now: faded where it was */
+  dragged?: boolean;
   /** a new conversation that starts with a summary of this one (core recap.rs) */
   onContinue?: () => void;
   /** open this conversation in the terminal CLI (`tazuna --resume <id>`; review 24, S6) */
@@ -146,7 +152,8 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
   return (
     <>
     <a ref={row} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""}`}>
+      onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />}
       {twoLines ? (
         <span className="min-w-0 flex-1">
@@ -165,6 +172,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
       {onContinue && <button role="menuitem" onClick={() => { setMenu(null); onContinue(); }} title="A new conversation; a summary of this one goes in front of your first message there" className={menuItem}><MessageSquarePlus size={14} strokeWidth={1.5} className="text-muted" />Continue in a new conversation</button>}
       {onOpenCli && <button role="menuitem" onClick={() => { setMenu(null); onOpenCli(); }} title="Resume this conversation in your terminal CLI" className={menuItem}><SquareTerminal size={14} strokeWidth={1.5} className="text-muted" />Open in CLI</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setTitle(t.title); setMode("rename"); }} className={menuItem}><Pencil size={14} strokeWidth={1.5} className="text-muted" />Rename</button>
+      {onMoveMenu && <button role="menuitem" onClick={() => { const at = menu; setMenu(null); if (at) onMoveMenu(at); }} title="To Chats, another folder or a project (or drag the row there)" className={menuItem}><FolderInput size={14} strokeWidth={1.5} className="text-muted" />Move to…</button>}
       {opened && onClose && <button role="menuitem" onClick={() => { setMenu(null); onClose(); }} className={menuItem}><X size={14} strokeWidth={1.5} className="text-muted" />Close</button>}
       <button role="menuitem" onClick={() => { setMenu(null); setMode("hide"); }} className={menuItem}><Trash2 size={14} strokeWidth={1.5} className="text-muted" />Remove from the list</button>
       {t.project && <><MenuRule /><FolderItems path={t.project} onReveal={onReveal} close={() => setMenu(null)} /></>}
@@ -276,7 +284,19 @@ type Props = {
   /** the conversations taken off the lists, newest first, and putting one back (opened, or listed only) */
   removed?: Thread[];
   onRestore?: (t: Thread, open: boolean) => void;
+  /** the projects of the plain chats (the home folder's), in the order they were made */
+  chatGroups?: string[];
+  /** a conversation moved to another folder (`dir`; the home folder: Chats) or into one of its projects */
+  onMove?: (t: Thread, to: Spot) => void;
+  /** a folder's project made, renamed (`to` its new name), deleted or moved (`to` a folder) */
+  onGroup?: (action: "add" | "rename" | "delete" | "move", dir: string, name: string, to?: string) => void;
+  /** a new conversation in a folder's project */
+  onNewChatIn?: (dir: string, group: string) => void;
 };
+
+/** Where a conversation can go: a folder (the home folder for Chats), and a project of it. */
+export type Spot = { dir: string; group?: string };
+type Grabbed = { kind: "chat"; t: Thread; from: string } | { kind: "group"; dir: string; name: string };
 
 const STATE: Record<string, [string, string]> = {
   working: ["bg-live shadow-[0_0_0_3px_var(--live-soft)]", "working"],
@@ -285,12 +305,61 @@ const STATE: Record<string, [string, string]> = {
   stopped: ["bg-bad", "stopped"],
 };
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onOpenCli, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onRename, onHide, onContinue, onOpenCli, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], onRestore, chatGroups = [], onMove, onGroup, onNewChatIn }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
   // a click opened it and nothing folded it again); the name opens the project
   const [fold, setFold] = useState<Record<string, boolean>>({});
+  // a conversation or a project dragged to another folder or project (2026-12-17, mockups/projects.html). Pointer events,
+  // not the webview's drag events, which the window's own file drop takes on Windows; a press that moves under 6 px is a click
+  const [drag, setDrag] = useState<{ item: Grabbed; x: number; y: number; over: string | null } | null>(null);
+  const overRef = useRef<string | null>(null);
+  const spotKey = (sp: Spot) => JSON.stringify([sp.dir, sp.group ?? ""]);
+  const spotOf = (key: string): Spot => { const [dir, group] = JSON.parse(key) as [string, string]; return { dir, group: group || undefined }; };
+  const fits = (item: Grabbed, sp: Spot) => item.kind === "chat" ? !(sp.dir === item.from && (sp.group ?? "") === (item.t.group ?? "")) : !sp.group && sp.dir !== item.dir;
+  const drop = (item: Grabbed, sp: Spot) => item.kind === "chat" ? onMove?.(item.t, sp) : onGroup?.("move", item.dir, item.name, sp.dir);
+  const grab = (item: Grabbed) => (e: React.PointerEvent) => {
+    if (e.button !== 0 || !(item.kind === "chat" ? onMove : onGroup) || (e.target as Element).closest("button, input")) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    let live = false;
+    const stop = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("keydown", esc, true);
+      overRef.current = null; setDrag(null);
+    };
+    const move = (ev: PointerEvent) => {
+      if (!live && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      live = true;
+      const key = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-drop]")?.dataset.drop ?? null;
+      overRef.current = key && fits(item, spotOf(key)) ? key : null;
+      setDrag({ item, x: ev.clientX, y: ev.clientY, over: overRef.current });
+    };
+    const up = () => {
+      const key = overRef.current, was = live;
+      stop();
+      if (!was) return;
+      // the click that ends a drag is not the row's
+      const eat = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); };
+      window.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
+      if (key) drop(item, spotOf(key));
+    };
+    // Esc puts it back where it was
+    const esc = (k: KeyboardEvent) => { if (k.key === "Escape" && live) { k.preventDefault(); k.stopPropagation(); live = false; stop(); } };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("keydown", esc, true);
+  };
+  const dropCls = (sp: Spot) => (drag?.over === spotKey(sp) ? "tz-drop" : "");
+  const placeName = (dir: string) => dir === home ? "Chats" : projects.find((p) => p.path === dir)?.name ?? dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+  const spotName = (sp: Spot) => (sp.group ? `${placeName(sp.dir)} › ${sp.group}` : placeName(sp.dir));
+  // a conversation's folder: a project's, or the home folder's for a chat
+  const fromOf = (t: Thread) => t.project ?? home ?? "";
+  const chatGrab = (t: Thread): Grabbed => ({ kind: "chat", t, from: fromOf(t) });
+  // the Move to menu (a row's, a project's), a project's own menu, a project being named or renamed
+  const [dest, setDest] = useState<{ at: At; item: Grabbed } | null>(null);
+  const [groupMenu, setGroupMenu] = useState<{ at: At; dir: string; name: string } | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ dir: string; name: string } | null>(null);
+  const places = [...(home ? [{ dir: home, name: "Chats", groups: chatGroups }] : []), ...projects.filter((p) => p.path && p.path !== home).map((p) => ({ dir: p.path!, name: p.name, groups: p.groups ?? [] }))];
   const needs = open.filter((o) => o.state === "asking"), working = open.filter((o) => o.state === "working");
   // only what needs you or works lifts a conversation out of its day; one open with nothing to do stays under its day, marked
   // by a dot (design review 10: the row you clicked jumped into an "Open" group). A conversation in a group above shows
@@ -321,6 +390,37 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     }
     tops.current = next;
   }, [flipKey]);
+  // a conversation in a folder's or project's list
+  const row = (t: Thread, p?: Project, indent?: number) => <ThreadRow key={t.id} t={t} active={t.id === active} sub indent={indent} onClick={onOpenThread && (() => onOpenThread(t, p))}
+    onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal}
+    onGrab={grab(chatGrab(t))} onMoveMenu={onMove && ((at) => setDest({ at, item: chatGrab(t) }))} dragged={drag?.item.kind === "chat" && drag.item.t.id === t.id} />;
+  // a project's name typed: Enter keeps it, Esc or leaving the box drops it
+  const nameInput = (init: string, indent: number, done: (name: string | null) => void) => <input key="name" autoFocus defaultValue={init} placeholder="Project name" maxLength={60}
+    onBlur={() => done(null)} onKeyDown={(e) => { if (e.key === "Enter") done(e.currentTarget.value.trim() || null); if (e.key === "Escape") { e.preventDefault(); done(null); } }}
+    style={{ marginLeft: indent + 2 }} className="mr-[2px] rounded-md border border-line-strong bg-card px-[7px] py-1 text-ink outline-none" />;
+  // a project: its row (a drop target, dragged to another folder, its own menu) and, unfolded, its conversations
+  const groupBlock = (dir: string, name: string, threads: Thread[], indent: number, p?: Project) => {
+    const key = `g\u0000${dir}\u0000${name}`, shown = fold[key] ?? true, sp = { dir, group: name };
+    if (renaming?.dir === dir && renaming.name === name) return <div key={key}>{nameInput(name, indent, (v) => { setRenaming(null); if (v && v !== name) onGroup?.("rename", dir, name, v); })}</div>;
+    const menuHere = (e: React.MouseEvent | React.KeyboardEvent) => { const at = onGroup ? menuAt(e) : null; if (at) { e.preventDefault(); setGroupMenu({ at, dir, name }); } };
+    return (
+      <div key={key}>
+        <div data-drop={spotKey(sp)} onPointerDown={grab({ kind: "group", dir, name })} onContextMenu={menuHere} onKeyDownCapture={menuHere} style={indent ? { paddingLeft: indent } : undefined}
+          className={`group flex items-center rounded-md text-ink-2 hover:bg-hover ${dropCls(sp)} ${drag?.item.kind === "group" && drag.item.dir === dir && drag.item.name === name ? "opacity-45" : ""}`}>
+          <button onClick={() => setFold((f) => ({ ...f, [key]: !shown }))} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} ${name}'s conversations`}
+            className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink">
+            <ChevronRight size={14} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
+          </button>
+          <Layers size={13} strokeWidth={1.5} aria-hidden="true" className="ml-1 flex-none text-faint" />
+          <span className="min-w-0 flex-1 truncate py-1.5 pl-2">{name}</span>
+          {threads.length > 0 && <span className="mr-2 text-[11px] tabular-nums text-faint group-hover:hidden">{threads.length}</span>}
+          {onGroup && <button title="More" aria-label={`${name}: more`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setGroupMenu({ at: { x: r.left, y: r.bottom }, dir, name }); }}
+            className="mr-1 hidden size-6 flex-none place-items-center rounded text-faint hover:bg-field hover:text-ink focus-visible:grid group-hover:grid"><Ellipsis size={14} strokeWidth={1.5} /></button>}
+        </div>
+        {shown && (threads.length ? threads.slice(0, 15).map((t) => row(t, p, indent + 28)) : <div className="py-1 text-[12px] italic text-faint" style={{ paddingLeft: indent + 34 }}>No chats yet</div>)}
+      </div>
+    );
+  };
   return (
     // the column's whole width, whatever its rows: with a short list it shrank to them and left a strip of the window's
     // background between it and the conversation (desktop 0.1.75)
@@ -359,21 +459,35 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
             const o = idleOpen.get(t.id);
             return <ThreadRow key={t.id} t={t} active={o ? o.tid === activeTid : t.id === active} noPlace={samePlace} opened={!!o && open.length > 1}
               onClick={o ? () => onSwitch?.(o.tid) : onOpenThread && (() => onOpenThread(t, p))} onClose={o && (() => onClose?.(o.tid))}
-              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onOpenCli={onOpenCli && (() => onOpenCli(t, p))} onReveal={onReveal} />;
+              onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onOpenCli={onOpenCli && (() => onOpenCli(t, p))} onReveal={onReveal}
+              onGrab={grab(chatGrab(t))} onMoveMenu={onMove && ((at) => setDest({ at, item: chatGrab(t) }))} dragged={drag?.item.kind === "chat" && drag.item.t.id === t.id} />;
           })}
         </div>;
       })}
-      {projects.length > 0 && <div className={groupHead}>Projects</div>}
+      {/* the plain chats' projects (their loose chats are in the lists by day); the heading takes a dropped conversation back to
+          Chats, its + makes a project */}
+      {home && onGroup && <>
+        <div data-drop={spotKey({ dir: home })} className={`${groupHead} group rounded-md ${dropCls({ dir: home })}`}>
+          <span className="flex-1">Chats</span>
+          <button title="New project in Chats" aria-label="New project in Chats" onClick={() => setAdding(home)}
+            className="-my-1 grid size-6 place-items-center rounded text-faint opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Plus size={14} strokeWidth={1.5} /></button>
+        </div>
+        {chatGroups.map((g) => groupBlock(home, g, chats.filter((t) => t.group === g), 0))}
+        {adding === home && nameInput("", 0, (v) => { setAdding(null); if (v) onGroup("add", home, v); })}
+      </>}
+      {/* the folders (until 2026-12-17 "Projects"): each holds its projects, then its conversations in none */}
+      {projects.length > 0 && <div className={groupHead}>Folders</div>}
       {projects.map((p) => {
         // folded until unfolded by hand: its conversations are in Recent too (unfolded on open, desktop 0.1.76 listed each twice)
-        const key = p.path ?? p.name, shown = fold[key] ?? false;
+        const key = p.path ?? p.name, shown = fold[key] ?? false, groups = p.groups ?? [];
+        const loose = p.threads.filter((t) => !t.group), sp = p.path ? { dir: p.path } : null;
         return (
         <div key={key}>
-          <div onContextMenu={(e) => { const at = p.path && onOpenProject ? menuAt(e) : null; if (at) { e.preventDefault(); setProjectMenu({ p, at }); } }}
+          <div data-drop={sp ? spotKey(sp) : undefined} onContextMenu={(e) => { const at = p.path && onOpenProject ? menuAt(e) : null; if (at) { e.preventDefault(); setProjectMenu({ p, at }); } }}
             onKeyDownCapture={(e) => { const at = p.path && onOpenProject ? menuAt(e) : null; if (at) { e.preventDefault(); setProjectMenu({ p, at }); } }}
-            className={`flex items-center rounded-md text-ink-2 ${p.path && p.path === active ? "bg-selected text-ink" : ""}`}>
+            className={`group flex items-center rounded-md text-ink-2 ${p.path && p.path === active ? "bg-selected text-ink" : ""} ${sp ? dropCls(sp) : ""}`}>
             {/* the chevron's stroke on the other rows' text edge (it sat 4 px in from it, design review 14) */}
-            {p.threads.length > 0 ? (
+            {p.threads.length > 0 || groups.length > 0 || adding === p.path ? (
               <button onClick={() => setFold((f) => ({ ...f, [key]: !shown }))} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} ${p.name}'s conversations`}
                 className="grid size-6 place-items-center rounded text-faint hover:bg-hover hover:text-ink">
                 <ChevronRight size={14} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
@@ -384,19 +498,44 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
               <span className="flex-1 truncate">{p.name}</span>
               {p.pending ? <span className="rounded-full bg-live px-1.5 text-[10.5px] font-semibold leading-[17px] text-on-accent">{p.pending}</span> : null}
             </button>
+            {onGroup && p.path && <button title={`New project in ${p.name}`} aria-label={`New project in ${p.name}`} onClick={() => { setAdding(p.path!); setFold((f) => ({ ...f, [key]: true })); }}
+              className="mr-1 grid size-6 flex-none place-items-center rounded text-faint opacity-0 hover:bg-field hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Plus size={14} strokeWidth={1.5} /></button>}
           </div>
-          {shown && p.threads.slice(0, 15).map((t) => <ThreadRow key={t.id} t={t} active={t.id === active} sub onClick={onOpenThread && (() => onOpenThread(t, p))}
-            onRename={onRename && ((title) => onRename(t, title))} onHide={onHide && (() => onHide(t))} onContinue={onContinue && (() => onContinue(t, p))} onReveal={onReveal} />)}
+          {shown && p.path && groups.map((g) => groupBlock(p.path!, g, p.threads.filter((t) => t.group === g), 16, p))}
+          {shown && p.path && adding === p.path && nameInput("", 16, (v) => { setAdding(null); if (v && onGroup) onGroup("add", p.path!, v); })}
+          {shown && loose.slice(0, 15).map((t) => row(t, p))}
         </div>
         );
       })}
       {projectMenu && <PopMenu at={projectMenu.at} label={projectMenu.p.name} onClose={() => setProjectMenu(null)}>
         <button role="menuitem" onClick={() => { setProjectMenu(null); onOpenProject?.(projectMenu.p); }} className={menuItem}><Plus size={14} strokeWidth={1.5} className="text-muted" />New chat here</button>
+        {onGroup && <button role="menuitem" onClick={() => { const pp = projectMenu.p; setProjectMenu(null); setAdding(pp.path!); setFold((f) => ({ ...f, [pp.path!]: true })); }} className={menuItem}><Layers size={14} strokeWidth={1.5} className="text-muted" />New project here</button>}
         <MenuRule /><FolderItems path={projectMenu.p.path!} onReveal={onReveal} close={() => setProjectMenu(null)} />
+      </PopMenu>}
+      {groupMenu && <PopMenu at={groupMenu.at} label={groupMenu.name} onClose={() => setGroupMenu(null)}>
+        {onNewChatIn && <button role="menuitem" onClick={() => { const g = groupMenu; setGroupMenu(null); onNewChatIn(g.dir, g.name); }} className={menuItem}><Plus size={14} strokeWidth={1.5} className="text-muted" />New chat here</button>}
+        <button role="menuitem" onClick={() => { const g = groupMenu; setGroupMenu(null); setRenaming({ dir: g.dir, name: g.name }); }} className={menuItem}><Pencil size={14} strokeWidth={1.5} className="text-muted" />Rename</button>
+        <button role="menuitem" onClick={() => { const g = groupMenu; setGroupMenu(null); setDest({ at: g.at, item: { kind: "group", dir: g.dir, name: g.name } }); }} className={menuItem}><FolderInput size={14} strokeWidth={1.5} className="text-muted" />Move to…</button>
+        <MenuRule />
+        <button role="menuitem" onClick={() => { const g = groupMenu; setGroupMenu(null); onGroup?.("delete", g.dir, g.name); }} title="Its conversations stay in the folder" className={`${menuItem} !text-bad`}><Trash2 size={14} strokeWidth={1.5} />Delete project</button>
+      </PopMenu>}
+      {dest && <PopMenu at={dest.at} label="Move to" onClose={() => setDest(null)}>
+        <div className="px-3 pb-0.5 pt-1 text-[11.5px] text-faint">Move to</div>
+        {places.map((pl) => <Fragment key={pl.dir}>
+          <button role="menuitem" disabled={!fits(dest.item, { dir: pl.dir })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir }); }} className={`${menuItem} disabled:cursor-default disabled:!text-faint`}>
+            {pl.dir === home ? <MessageSquare size={14} strokeWidth={1.5} className="text-muted" /> : <FolderOpen size={14} strokeWidth={1.5} className="text-muted" />}{pl.name}</button>
+          {dest.item.kind === "chat" && pl.groups.map((g) => <button key={g} role="menuitem" disabled={!fits(dest.item, { dir: pl.dir, group: g })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir, group: g }); }}
+            style={{ paddingLeft: 30 }} className={`${menuItem} disabled:cursor-default disabled:!text-faint`}><Layers size={14} strokeWidth={1.5} className="text-muted" />{g}</button>)}
+        </Fragment>)}
       </PopMenu>}
       {removed.length > 0 && <RemovedGroup rows={removed} onRestore={onRestore} />}
       </div>
       <div className="mt-auto"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
+      {/* what is dragged, and where it goes when let go */}
+      {drag && <div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
+        <span className="truncate">{drag.item.kind === "chat" ? drag.item.t.title : drag.item.name}</span>
+        {drag.over && <span className="flex-none text-accent-ink">→ {spotName(spotOf(drag.over))}</span>}
+      </div>}
       </SidebarCtx.Provider>
     </aside>
   );

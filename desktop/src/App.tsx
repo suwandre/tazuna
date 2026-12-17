@@ -28,7 +28,7 @@ import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./com
 import { Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay } from "./components/Sidebar";
+import { Sidebar, age, copyPath, macOverlay, type Spot } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers } from "./components/Stats";
@@ -36,7 +36,7 @@ import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
 import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
-import { modelLabel, shortTitle, titleFrom, type Usage } from "./lib/types";
+import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { isFree } from "./components/ModelPicker";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
@@ -118,6 +118,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [sessions, setSessions] = useState<Record<string, SessionRow[]>>({});
   // the ones taken off the lists, per folder: the sidebar's Removed group, to put one back (review 18)
   const [removed, setRemoved] = useState<Record<string, SessionRow[]>>({});
+  // each folder's projects (the home folder's are the Chats' ones), as the core lists them with its conversations
+  const [groups, setGroups] = useState<Record<string, string[]>>({});
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
@@ -323,7 +325,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
       core.onModels((m, tid) => { modelsBy.current[tid] = m; if (tid === activeRef.current) setModels(m); }),
       core.onDiff(setDiff),
-      core.onSessions((s) => (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }))),
+      core.onSessions((s) => {
+        (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }));
+        if (!s.removed) setGroups((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.projects ?? []])) }));
+      }),
     ];
     Promise.all(offs).then(() => open(null)).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
@@ -407,7 +412,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, pick, models, sessions, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
+  return { view, error, folder, projects, open, pick, models, sessions, groups, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -498,7 +503,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, pick, models, sessions, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
+  const { view, error, folder, projects, open, pick, models, sessions, groups, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -1344,9 +1349,62 @@ export default function App() {
   // that cannot be said (a title without the polite opening repeated the whole message, design review 12)
   const said = title.replace(/…$/, "").toLowerCase(), at = given ? -1 : firstAsked.toLowerCase().indexOf(said);
   const more = at < 0 ? "" : firstAsked.slice(at + said.length).replace(/^[\s.?!,;:]+/, "");
+  // the sidebar's moves (2026-12-17, mockups/projects.html): a conversation to another folder or project, a folder's projects
+  // made, renamed, moved and deleted. Each says where it went, with Undo; one open in its old folder opens in its new one
+  const placeOf = (sp: Spot) => `${sp.dir === home ? "Chats" : base(sp.dir)}${sp.group ? ` › ${sp.group}` : ""}`;
+  const cut = (t: string) => (t.length > 26 ? `${t.slice(0, 25).trimEnd()}…` : t);
+  const couldNot = (what: string) => (e: unknown) => toast(`Could not ${what}: ${String(e).replace(/^Error:\s*/, "")}`, { kind: "error" });
+  /** The open conversations among `ids` closed where they ran, the one on screen opened again in `dir` (a core works in the
+   * folder it started in); false when one is still replying. */
+  const rehome = (ids: string[], dir: string, check = false) => {
+    const open_ = threads.filter((x) => { const id = listedId(x); return !!id && ids.includes(id); });
+    if (check) return !open_.some((x) => busyView(x.view));
+    for (const x of open_) { const was = x.tid === active, id = listedId(x)!; close(x.tid); if (was) open(dir === home ? null : dir, id); }
+    return true;
+  };
+  const moveChat = (t: ListRow, to: Spot) => {
+    const from = t.project ?? home;
+    if (!from) return;
+    if (to.dir !== from && !rehome([t.id], to.dir, true)) { toast(`“${cut(t.title)}” is replying: move it once it is done`, { kind: "error" }); return; }
+    core.move(t.id, from, to.dir, to.group ?? null).then(() => {
+      if (to.dir !== from) rehome([t.id], to.dir);
+      refreshSessions();
+      toast(`Moved “${cut(t.title)}” to ${placeOf(to)}`, { key: "moved", action: { label: "Undo", run: () => {
+        core.move(t.id, to.dir, from, t.group ?? null).then(() => { if (to.dir !== from) rehome([t.id], from); refreshSessions(); }).catch(couldNot("undo"));
+      } } });
+    }).catch(couldNot("move it"));
+  };
+  const groupOp = (action: "add" | "rename" | "delete" | "move", dir: string, name: string, dest = "") => {
+    const members = (sessions[dir] ?? []).filter((r) => r.project === name).map((r) => r.id);
+    if (action === "move" && !rehome(members, dest, true)) { toast(`A conversation in “${cut(name)}” is replying: move it once it is done`, { kind: "error" }); return; }
+    core.project(action, dir, name, dest).then(() => {
+      if (action === "move") rehome(members, dest);
+      refreshSessions();
+      if (action === "add") toast(`Made “${cut(name)}”`, { kind: "ok", key: "moved" });
+      if (action === "move") toast(`Moved “${cut(name)}” to ${placeOf({ dir: dest })}`, { key: "moved", action: { label: "Undo", run: () => {
+        core.project("move", dest, name, dir).then(() => { rehome(members, dir); refreshSessions(); }).catch(couldNot("undo"));
+      } } });
+      if (action === "delete") toast(`Deleted “${cut(name)}”${members.length ? `, its ${members.length === 1 ? "chat" : `${members.length} chats`} kept` : ""}`, { key: "moved", action: { label: "Undo", run: () => {
+        core.project("add", dir, name).then(() => Promise.all(members.map((id) => core.move(id, dir, dir, name)))).then(refreshSessions).catch(couldNot("undo"));
+      } } });
+    }).catch(couldNot(action === "add" ? "make the project" : `${action} “${cut(name)}”`));
+  };
+  // a new conversation started from a project's menu: filed there once its first reply is saved (it has no id before)
+  const fileLater = useRef<Record<string, Spot>>({});
+  useEffect(() => {
+    for (const [tid, sp] of Object.entries(fileLater.current)) {
+      const t = threads.find((x) => x.tid === tid), id = t && listedId(t);
+      if (!t) { delete fileLater.current[tid]; continue; }
+      if (!id || !(sessions[sp.dir] ?? []).some((r) => r.id === id)) continue;
+      delete fileLater.current[tid];
+      core.move(id, sp.dir, sp.dir, sp.group ?? null).then(refreshSessions).catch(couldNot("file it"));
+    }
+  }, [sessions]);
   const sidebar = <Sidebar home={home} active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
-    chats={inTauri ? rowsOf(home ? sessions[home] : undefined) : demo.chats}
-    projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: rowsOf(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p) })) : demo.projects}
+    chats={inTauri ? rowsOf(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
+    onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
+    onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
+    projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: rowsOf(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p), groups: groups[p] ?? [] })) : demo.projects}
     onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
     onOpenThread={inTauri ? (t, p) => open(p?.path ?? null, t.id) : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
     open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? base(t.folder) : "chat",
@@ -1641,7 +1699,9 @@ const base = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 /** One of tazuna's worktrees (src/worktree.rs: <data>/worktrees/<repository>/wt-<name>). */
 const isWorktree = (path: string) => /[\\/]worktrees[\\/][^\\/]+[\\/]wt-[a-z0-9]+$/.test(path);
 
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first), place, project, at: r.last_at, model: r.model, messages: r.messages }));
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+  // its project after its folder: "tazuna › UI/UX"
+  place: r.project ? `${place} › ${r.project}` : place, group: r.project ?? undefined, project, at: r.last_at, model: r.model, messages: r.messages }));
 
 /** An open conversation's name: its first message, else a new one's. */
 const titleOf = (first?: string) => shortTitle(first) || "New conversation";

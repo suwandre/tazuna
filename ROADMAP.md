@@ -957,3 +957,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 - 2026-10-09: earlier compaction ruled out from the run log (313 runs): peak context p50 58k, p90 155k; 8.8% of read
   tokens above 80k, so ~3-5% net after the summary's cost, inside noise. Cheap `claude` levers (Next 2) done.
 - 2026-10-09: Fable 5.1 xhigh reviewer gauge (T-872, 0.0.27): same judge at 3.4× cost; full run skipped, stays opt-in.
+- 2026-12-17: projects inside places. The sidebar's "Projects" (folders) is now "Folders"; a user-made project lives in
+  one place (Chats or a folder), and a chat belongs to at most one. Dragging a chat to another place moves where it runs
+  (`claude --resume` from another folder keeps the session, checked on 2.1.346). Projects aren't global, so one name
+  never means two folders. The CLI gets /project, and /resume grouped by project with m to move.

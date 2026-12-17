@@ -171,6 +171,8 @@ button.bg-accent:not(:disabled):hover { background-color: var(--accent-ink); }
 /* a list that scrolls inside a popover fades out at its lower edge, so a row cut there reads as "more below" */
 .tz-scrollfade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); padding-bottom: 14px; }
 /* a list fades at its two ends, so a row the scroll cuts reads as "more", never as a sliced one (design review 10) */
+/* where a dragged conversation or project goes (Sidebar.tsx) */
+.tz-drop { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink); }
 .tz-edges { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); }
 /* the transcript fades under the header and over the message box (design review 11: both cut rows in half); its own
    padding is as tall as the fades, so nothing is faded at its top or its end. Two gradients in the sheet's colour over
