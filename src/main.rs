@@ -1745,7 +1745,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 63] = ["send", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 65] = ["send", "move", "project", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -1964,12 +1964,21 @@ fn app_server(a: &Args) -> Result<()> {
                             // conversation could not be put back); the reply says which list it is
                             let removed = cmd["removed"] == true;
                             let lists = sessions_by_folder(&base, &folders, removed);
-                            let found: Vec<serde_json::Value> = dirs.iter().zip(&folders).map(|(d, folder)| json!({"dir": d, "list": lists[folder.as_path()].iter().take(30).map(|e| json!({
-                                "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
-                                // its latest run's model: the desktop's sidebar marks each conversation with its provider
-                                "model": e.model,
-                                "named": e.named,
-                            })).collect::<Vec<_>>()})).collect();
+                            let found: Vec<serde_json::Value> = dirs.iter().zip(&folders).map(|(d, folder)| {
+                                let list = &lists[folder.as_path()];
+                                // the folder's projects, an empty one too, and any a conversation is in that the list lost
+                                let mut projects = folder_projects(&base, folder);
+                                for p in list.iter().filter_map(|e| e.project.clone()) {
+                                    if !projects.contains(&p) { projects.push(p); }
+                                }
+                                json!({"dir": d, "projects": projects, "list": list.iter().take(30).map(|e| json!({
+                                    "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+                                    // its latest run's model: the desktop's sidebar marks each conversation with its provider
+                                    "model": e.model,
+                                    "named": e.named,
+                                    "project": e.project,
+                                })).collect::<Vec<_>>()})
+                            }).collect();
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found}) });
                             let _ = o.flush();
@@ -1993,6 +2002,19 @@ fn app_server(a: &Args) -> Result<()> {
                             } else if let Err(e) = labels::dir().and_then(|b| name_conversation(&b, id, field, value)) {
                                 info(&mut s, format!("{e:#}"));
                             }
+                        }
+                        // a conversation moved to another folder or project, and a folder's projects made, renamed, deleted
+                        // or moved (the sidebar's drags and menus; the CLI's /project and m)
+                        Some("move") | Some("project") => {
+                            let s_ = |k: &str| cmd[k].as_str().unwrap_or_default().to_string();
+                            let done = labels::dir().and_then(|b| if cmd["op"] == "move" {
+                                move_conversation(&b, &s_("id"), Path::new(&s_("from")), Path::new(&s_("to")), cmd["project"].as_str())
+                            } else {
+                                project_op(&b, &s_("action"), Path::new(&s_("dir")), &s_("name"), &s_("to"))
+                            });
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", json!({"type": "moved", "ok": done.is_ok(), "error": done.err().map(|e| format!("{e:#}"))}));
+                            let _ = o.flush();
                         }
                         // an earlier conversation of this folder, continued (claude only, as /resume)
                         Some("resume") => {
@@ -3891,7 +3913,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     // shorter than the menu's descriptions: an 80-column terminal gives the overlay 72 columns of text
     for (c, what) in [
         ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("usage", "Plan use and API balance; track a provider"),
-        ("resume", "Continue an earlier conversation"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
+        ("resume", "Continue an earlier conversation"), ("project", "File this conversation in a project (none: out of it)"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
         ("copy", "Copy last reply (or /copy code)"), ("desktop", "Open or focus tazuna Desktop"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
@@ -4001,6 +4023,8 @@ struct Earlier {
     recordings: Vec<std::path::PathBuf>,
     /// `first` is a name the user gave it (the desktop's rename): the window shows it as it is, not shortened
     named: bool,
+    /// the project of its folder it is filed in (conversations.json "project", projects.json), none when not in one
+    project: Option<String>,
 }
 
 impl Earlier {
@@ -4013,6 +4037,22 @@ impl Earlier {
         let model = if self.model.is_empty() { String::new() } else { ui::model_short(&self.model) };
         format!("{when}\t{cnt}\t{title}\t{model}")
     }
+}
+
+impl Earlier {
+    /// The `/` search: its row or its project
+    fn matches(&self, q: &str) -> bool {
+        q.is_empty() || self.row().to_ascii_lowercase().contains(q) || self.project.as_deref().is_some_and(|p| p.to_ascii_lowercase().contains(q))
+    }
+}
+
+/// `/resume` by project: the folder's projects in the order they were made (one it lost after them, by name), then the ones in
+/// none; newest first within each (a stable sort of a newest-first list).
+fn by_project(list: &mut [Earlier], order: &[String]) {
+    list.sort_by_key(|e| match &e.project {
+        Some(p) => (0, order.iter().position(|o| o == p).unwrap_or(order.len()), if order.contains(p) { String::new() } else { p.clone() }),
+        None => (1, 0, String::new()),
+    });
 }
 
 impl Earlier {
@@ -4077,15 +4117,17 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) ->
         return HashMap::new();
     }
     let mut paths = HashMap::new();
+    let names = conversation_names(base);
     for (n, r) in std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).enumerate() {
         let m = &r["meta"];
         let (Some(sid), Some(cwd)) = (m["session_id"].as_str(), m["cwd"].as_str()) else { continue };
-        let folder = paths.entry(cwd.to_string()).or_insert_with(|| session_folder(Path::new(cwd)));
+        // a conversation moved to another folder (the window's drag) is listed there, its earlier runs too
+        let at = names[sid]["folder"].as_str().unwrap_or(cwd);
+        let folder = paths.entry(at.to_string()).or_insert_with(|| session_folder(Path::new(at)));
         if let Some(list) = lists.get_mut(folder.as_path()) {
             list.push(n, sid, &r);
         }
     }
-    let names = conversation_names(base);
     lists.into_iter().map(|(d, list)| (d, list.finish(&names, removed))).collect()
 }
 
@@ -4106,7 +4148,7 @@ impl SessionList {
             continues.insert(sid.to_string(), c.to_string());
         }
         let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None });
             last_line.push(0);
             out.len() - 1
         });
@@ -4150,6 +4192,8 @@ impl SessionList {
                 e.first = t.to_string();
                 e.named = true;
             }
+            // "" on a later session: taken out of its project
+            e.project = e.ids.iter().rev().find_map(|id| names[id]["project"].as_str()).filter(|p| !p.is_empty()).map(String::from);
             e
         }).collect()
     }
@@ -4162,17 +4206,112 @@ fn conversation_names(base: &std::path::Path) -> serde_json::Value {
 
 /// A conversation renamed (`title`) or taken off the lists (`hidden`); the recording and the run log stay as they are.
 fn name_conversation(base: &std::path::Path, id: &str, field: &str, value: serde_json::Value) -> Result<()> {
+    name_conversations(base, &[id.to_string()], &[(field, value)])
+}
+
+/// Fields of several sessions in one write: a move sets the folder and project of every session a conversation is.
+fn name_conversations(base: &std::path::Path, ids: &[String], fields: &[(&str, serde_json::Value)]) -> Result<()> {
     let mut all = conversation_names(base);
     if !all.is_object() {
         all = json!({});
     }
-    all[id][field] = value;
-    // whole or not at all (a temporary file renamed over it). ponytail: two cores writing at once, the last one wins and the
-    // other's change is lost; a lock file if renames and undos from two windows at once show up
-    let tmp = base.join(format!("conversations.json.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&all)?)?;
-    std::fs::rename(&tmp, base.join("conversations.json"))?;
+    for id in ids {
+        for (field, value) in fields {
+            all[id.as_str()][*field] = value.clone();
+        }
+    }
+    write_whole(base, "conversations.json", &all)
+}
+
+/// Whole or not at all (a temporary file renamed over it). ponytail: two cores writing at once, the last one wins and the
+/// other's change is lost; a lock file if renames and undos from two windows at once show up
+fn write_whole(base: &std::path::Path, name: &str, v: &serde_json::Value) -> Result<()> {
+    let tmp = base.join(format!("{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string_pretty(v)?)?;
+    std::fs::rename(&tmp, base.join(name))?;
     Ok(())
+}
+
+/// projects.json in tazuna's data folder: each folder's projects, in the order they were made ({"<folder>": ["UI/UX"]}; the
+/// window's Chats are the home folder's). A project is a name only: nothing of it reaches a model.
+fn folder_projects(base: &Path, folder: &Path) -> Vec<String> {
+    let all: serde_json::Value = std::fs::read_to_string(base.join("projects.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    all[session_folder(folder).to_string_lossy().as_ref()].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+fn edit_projects(base: &Path, folder: &Path, f: impl FnOnce(&mut Vec<String>)) -> Result<()> {
+    let mut all: serde_json::Value = std::fs::read_to_string(base.join("projects.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    if !all.is_object() {
+        all = json!({});
+    }
+    let mut list = folder_projects(base, folder);
+    f(&mut list);
+    all[session_folder(folder).to_string_lossy().as_ref()] = json!(list);
+    write_whole(base, "projects.json", &all)
+}
+
+/// A project's name as kept: trimmed, one line, 60 characters.
+fn project_name(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+}
+
+/// A conversation moved: listed under `to` from now on, its next message working there (claude --resume finds a session
+/// from any folder), and filed in `project` of that folder (none: in no project). `from` is the folder it is listed in now.
+fn move_conversation(base: &Path, id: &str, from: &Path, to: &Path, project: Option<&str>) -> Result<()> {
+    let from = session_folder(from);
+    let lists = sessions_by_folder(base, std::slice::from_ref(&from), false);
+    let e = lists[from.as_path()].iter().find(|e| e.ids.iter().any(|i| i == id)).context("no such conversation in that folder")?;
+    let to = session_folder(to);
+    anyhow::ensure!(to.is_dir(), "no such folder: {}", to.display());
+    let project = project.map(project_name).filter(|p| !p.is_empty());
+    if let Some(p) = &project {
+        edit_projects(base, &to, |l| if !l.contains(p) { l.push(p.clone()) })?;
+    }
+    name_conversations(base, &e.ids, &[("folder", json!(to.to_string_lossy())), ("project", json!(project.unwrap_or_default()))])
+}
+
+/// A folder's project made, renamed, deleted (its conversations stay in the folder, in no project) or moved to another folder
+/// with its conversations.
+fn project_op(base: &Path, action: &str, dir: &Path, name: &str, to: &str) -> Result<()> {
+    let (name, dir) = (project_name(name), session_folder(dir));
+    anyhow::ensure!(!name.is_empty(), "a project needs a name");
+    let members = || -> Vec<Vec<String>> {
+        sessions_by_folder(base, std::slice::from_ref(&dir), false).remove(dir.as_path()).unwrap_or_default().into_iter()
+            .filter(|e| e.project.as_deref() == Some(name.as_str())).map(|e| e.ids).collect()
+    };
+    match action {
+        "add" => edit_projects(base, &dir, |l| if !l.contains(&name) { l.push(name.clone()) }),
+        "rename" => {
+            let new = project_name(to);
+            anyhow::ensure!(!new.is_empty(), "a project needs a name");
+            for ids in members() {
+                name_conversations(base, &ids, &[("project", json!(new))])?;
+            }
+            edit_projects(base, &dir, |l| {
+                l.retain(|p| *p != new);
+                match l.iter().position(|p| *p == name) { Some(i) => l[i] = new.clone(), None => l.push(new.clone()) }
+            })
+        }
+        "delete" => {
+            for ids in members() {
+                name_conversations(base, &ids, &[("project", json!(""))])?;
+            }
+            edit_projects(base, &dir, |l| l.retain(|p| *p != name))
+        }
+        "move" => {
+            let target = session_folder(Path::new(to));
+            anyhow::ensure!(target.is_dir(), "no such folder: {to}");
+            if target == dir {
+                return Ok(());
+            }
+            for ids in members() {
+                name_conversations(base, &ids, &[("folder", json!(target.to_string_lossy())), ("project", json!(name))])?;
+            }
+            edit_projects(base, &target, |l| if !l.contains(&name) { l.push(name.clone()) })?;
+            edit_projects(base, &dir, |l| l.retain(|p| *p != name))
+        }
+        _ => anyhow::bail!("not a project action: {action}"),
+    }
 }
 
 /// A turn's changes undone (its tree after: session::Change), kept with the conversation (conversations.json, "undone"): a
@@ -4779,6 +4918,8 @@ fn run_live(
     // ones removed (d) while it is open, with where they stood, for u
     let mut resume_pick: Option<(Vec<Earlier>, usize)> = None;
     let mut resume_name: Option<String> = None;
+    // a project being typed for the selected one (m): "" takes it out of its project
+    let mut resume_file: Option<String> = None;
     let mut resume_filter: Option<String> = None;
     let mut resume_gone: Vec<(usize, Earlier)> = vec![];
     // what /login and /model last drew from: their rows are built again only when it changes (each frame, some 3,000 rows
@@ -4917,8 +5058,9 @@ fn run_live(
         v.vim = if !vim { "" } else if normal { "NORMAL" } else { "INSERT" };
         v.sessions = resume_pick.as_ref().map(|(l, i)| {
             let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
-            let shown: Vec<String> = l.iter().filter(|e| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).map(Earlier::row).collect();
-            ui::SessionsPanel { rows: shown, selected: *i, rename: resume_name.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len() }
+            let shown: Vec<&Earlier> = l.iter().filter(|e| e.matches(&q)).collect();
+            ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(), selected: *i,
+                rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len() }
         });
         v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
         let login_now = login.as_ref().map(|lp| (lp.sel, lp.form.clone(), lp.opened, lp.filter.clone()));
@@ -5735,7 +5877,7 @@ fn run_live(
         if let (Some((list, i)), false) = (resume_pick.as_mut(), stop_key) {
             let filtered_idx = |list: &[Earlier], filter: &Option<String>| -> Vec<usize> {
                 let q = filter.as_deref().unwrap_or_default().to_ascii_lowercase();
-                list.iter().enumerate().filter(|(_, e)| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).map(|(k, _)| k).collect()
+                list.iter().enumerate().filter(|(_, e)| e.matches(&q)).map(|(k, _)| k).collect()
             };
             let matches = filtered_idx(list, &resume_filter);
             let real_at = matches.get(*i).copied();
@@ -5752,6 +5894,37 @@ fn run_live(
                         }
                     }
                     KeyCode::Esc => resume_name = None,
+                    KeyCode::Backspace => _ = name.pop(),
+                    KeyCode::Char('u') if ctrl => name.clear(),
+                    KeyCode::Char(c) if !ctrl && !alt => name.push(c),
+                    _ => {}
+                }
+                continue;
+            }
+            // a project being typed (m): enter files it there ("" takes it out), esc keeps it where it is
+            if let Some(name) = resume_file.as_mut() {
+                match key.code {
+                    KeyCode::Enter => {
+                        let name = project_name(&resume_file.take().unwrap_or_default());
+                        let here = std::env::current_dir().unwrap_or_default();
+                        if let Some(k) = real_at.filter(|&k| k < list.len()) {
+                            let id = list[k].id.clone();
+                            match labels::dir().and_then(|b| move_conversation(&b, &id, &here, &here, Some(&name)).map(|()| b)) {
+                                Ok(b) => {
+                                    let title = session::shown(list[k].first.lines().next().unwrap_or_default(), 40);
+                                    list[k].project = Some(name.clone()).filter(|n| !n.is_empty());
+                                    by_project(list, &folder_projects(&b, &here));
+                                    // the selection follows it to its group (not filtered: the panel shows all of them then)
+                                    if resume_filter.is_none() {
+                                        *i = list.iter().position(|e| e.id == id).unwrap_or(0);
+                                    }
+                                    v.toast = Some((if name.is_empty() { format!("took “{title}” out of its project") } else { format!("moved “{title}” to {name}") }, Instant::now()));
+                                }
+                                Err(err) => v.toast = Some((format!("not moved: {err:#}"), Instant::now())),
+                            }
+                        }
+                    }
+                    KeyCode::Esc => resume_file = None,
                     KeyCode::Backspace => _ = name.pop(),
                     KeyCode::Char('u') if ctrl => name.clear(),
                     KeyCode::Char(c) if !ctrl && !alt => name.push(c),
@@ -5830,6 +6003,7 @@ fn run_live(
                     }
                 }
                 KeyCode::Char('r') if !ctrl && *i < list.len() => resume_name = Some(if list[*i].named { list[*i].first.clone() } else { String::new() }),
+                KeyCode::Char('m') if !ctrl && *i < list.len() => resume_file = Some(list[*i].project.clone().unwrap_or_default()),
                 KeyCode::Char('d') | KeyCode::Delete if !ctrl && *i < list.len() => {
                     let e = list.remove(*i);
                     match labels::dir().and_then(|b| name_conversation(&b, &e.id, "hidden", json!(true))) {
@@ -6621,10 +6795,35 @@ fn run_live(
                     ctx_hint = 0;
                     continue;
                 }
+                // this conversation filed in a project of this folder (the window's sidebar shows it there), "none" takes it out,
+                // none named says which it is in
+                if text == "/project" || text.starts_with("/project ") {
+                    let arg = text["/project".len()..].trim();
+                    let here = std::env::current_dir()?;
+                    let msg = match (live.conversation_id().map(String::from), labels::dir()) {
+                        (None, _) => "send a message first: a conversation is filed once it has one".to_string(),
+                        (_, Err(e)) => format!("{e:#}"),
+                        (Some(id), Ok(b)) if arg.is_empty() => match sessions_of(&b, &here).into_iter().find(|e| e.ids.contains(&id)).and_then(|e| e.project) {
+                            Some(p) => format!("this conversation is in {p} (/project none takes it out)"),
+                            None => "this conversation is in no project: /project NAME files it in one".to_string(),
+                        },
+                        (Some(id), Ok(b)) => match move_conversation(&b, &id, &here, &here, (arg != "none").then_some(arg)) {
+                            Ok(()) if arg == "none" => "this conversation is in no project now".to_string(),
+                            Ok(()) => format!("this conversation is in {}", project_name(arg)),
+                            Err(e) => format!("not filed: {e:#}"),
+                        },
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
+                    continue;
+                }
                 if text == "/resume" || text.starts_with("/resume ") {
                     let list = sessions_of(&labels::dir()?, &std::env::current_dir()?);
                     match text["/resume".len()..].trim() {
-                        "" => (resume_pick, resume_name, resume_filter, resume_gone) = (Some((list, 0)), None, None, vec![]),
+                        "" => {
+                            let mut list = list;
+                            by_project(&mut list, &labels::dir().map(|b| folder_projects(&b, &std::env::current_dir().unwrap_or_default())).unwrap_or_default());
+                            (resume_pick, resume_name, resume_file, resume_filter, resume_gone) = (Some((list, 0)), None, None, None, vec![]);
+                        }
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
@@ -7294,7 +7493,7 @@ fn resume_on(sid: &str, e: &Earlier, cs: &[models::Choice]) -> Result<Option<mod
         return Ok(None);
     }
     match resume_in(cs, &Earlier { id: sid.to_string(), ids: e.ids.clone(), model: e.model.clone(), provider: e.provider.clone(), key_env: e.key_env.clone(),
-        first: String::new(), last_at: 0, messages: 0, recordings: vec![], named: false }) {
+        first: String::new(), last_at: 0, messages: 0, recordings: vec![], named: false, project: None }) {
         Some(c) => Ok(Some(c)),
         None => bail!("this conversation ran on {} ({}): /resume shows it, and /model picks a model to go on with", ui::model_short(&e.model), unavailable_because(&e.model)),
     }
@@ -8055,7 +8254,7 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.0}), 1.0);
         let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
-            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false };
+            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
         this_sitting(&mut s);
@@ -8105,7 +8304,7 @@ mod tests {
         let mut live = live::Live::new("", "").unwrap();
         for (id, warm_until) in [("conv-a", stamp as f64 * 1000.0 + 301_000.0), ("conv-b", b_wall + 300_000.0)] {
             let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
-                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false };
+                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
             let mut s = Session::new("", "medium");
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
             let got = s.view()["cache"]["warm_until"].as_f64();
@@ -8135,7 +8334,7 @@ mod tests {
         let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
         std::fs::write(&rec, lines.join("\n")).unwrap();
         let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
-            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false };
+            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
         let mut live = live::Live::new("", "").unwrap();
         let mut reopened = Session::new("", "medium");
         super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
@@ -8498,7 +8697,7 @@ mod tests {
         let row = |state| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         assert!(super::resume_on("5f0c-claude", &e, &[row(models::State::Ready)]).unwrap().is_none(), "its claude session stays on claude");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::Unchecked)]).unwrap().is_some(), "an unchecked route as /model takes it");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::NoKey)]).is_err(), "no way back: the start says why, not claude --resume own-…");
@@ -8509,7 +8708,7 @@ mod tests {
         let row = |url: &str, var: &str| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some((url.into(), var.into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [row("https://api.z.ai/api/paas/v4", "ZAI_API_KEY")];
-        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false };
+        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         // it ran on the Coding Plan, which is gone here: shown, not continued on pay-as-you-go Z.ai, which lists the same id
         assert!(super::resume_in(&cs, &e("Z.ai Coding Plan")).is_none());
         assert_eq!(super::resume_in(&cs, &e("Z.ai")).and_then(|c| c.route).map(|r| r.0).as_deref(), Some("https://api.z.ai/api/paas/v4"));
@@ -8566,7 +8765,7 @@ mod tests {
         let row = |var: &str| models::Choice { model: "codestral-2508".into(), label: "codestral-2508".into(), route: Some(("https://api.mistral.ai/v1".into(), var.into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         let both = [row("MISTRAL_API_KEY"), row("MISTRAL_VIBE_API_KEY")];
         let var = |c: Option<models::Choice>| c.and_then(|c| c.route).map(|r| r.1);
         assert_eq!(var(super::resume_in(&both, &e("Mistral", "MISTRAL_API_KEY"))).as_deref(), Some("MISTRAL_API_KEY"));
@@ -9037,6 +9236,39 @@ not json"#;
         std::fs::remove_dir_all(&base).ok();
     }
 
+    /// A conversation moved to another folder is listed there with all its sessions, filed in a project; a folder's projects
+    /// are made, renamed, moved with their conversations and deleted (the conversations stay), as the sidebar's drags do.
+    #[test]
+    fn conversations_move_between_folders_and_projects() {
+        let base = std::env::temp_dir().join(format!("tazuna-move-{}", std::process::id()));
+        let (home, repo) = (base.join("home"), base.join("repo"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let run = |folder: &Path, sid: &str, continues: Option<&str>| json!({"prompt": sid, "meta": {"cwd": folder, "session_id": sid, "continues": continues}}).to_string();
+        std::fs::write(base.join("runs.jsonl"), [run(&home, "c1", None), run(&home, "c2", Some("c1")), run(&home, "other", None)].join("\n")).unwrap();
+        let ids = |d: &Path| sessions_by_folder(&base, &[session_folder(d)], false).remove(session_folder(d).as_path()).unwrap().into_iter()
+            .map(|e| (e.id, e.project.unwrap_or_default())).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // known by an earlier session's id; both sessions move
+        move_conversation(&base, "c1", &home, &repo, Some("  project  ABC ")).unwrap();
+        assert_eq!(ids(&repo), [pair("c2", "project ABC")]);
+        assert_eq!(ids(&home), [pair("other", "")]);
+        assert_eq!(folder_projects(&base, &repo), ["project ABC"]);
+        assert!(move_conversation(&base, "c2", &home, &repo, None).is_err(), "not listed in home any more");
+        assert!(move_conversation(&base, "c2", &repo, &base.join("missing"), None).is_err(), "no such folder");
+        // renamed, then moved back to home with its conversation, then deleted: the conversation stays, in no project
+        project_op(&base, "rename", &repo, "project ABC", "ABC").unwrap();
+        assert_eq!((ids(&repo), folder_projects(&base, &repo)), (vec![pair("c2", "ABC")], vec!["ABC".to_string()]));
+        project_op(&base, "move", &repo, "ABC", home.to_str().unwrap()).unwrap();
+        assert!(ids(&repo).is_empty() && folder_projects(&base, &repo).is_empty());
+        assert_eq!(ids(&home), [pair("other", ""), pair("c2", "ABC")]);
+        project_op(&base, "add", &home, "Empty", "").unwrap();
+        project_op(&base, "delete", &home, "ABC", "").unwrap();
+        assert_eq!((ids(&home), folder_projects(&base, &home)), (vec![pair("other", ""), pair("c2", "")], vec!["Empty".to_string()]));
+        assert!(project_op(&base, "add", &home, "   ", "").is_err() && project_op(&base, "explode", &home, "x", "").is_err());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
     /// An earlier conversation as a summary for a message (recap.rs): from its recording, by any of its ids, in this
     /// folder only; never the conversation it would go into.
     #[test]
@@ -9275,7 +9507,7 @@ not json"#;
         std::fs::write(&recording, lines).unwrap();
         let earlier = Earlier {
             id: "earlier".into(), ids: vec!["earlier".into()], model: live.model.clone(), provider: String::new(),
-            key_env: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false,
+            key_env: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None,
         };
         let mut s = Session::new("", "high");
         for (mode, permission_mode, shown) in [("auto", "auto", "auto"), ("review", "acceptEdits", "review")] {

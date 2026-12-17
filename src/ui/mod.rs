@@ -1049,9 +1049,13 @@ pub struct LoginForm {
 #[derive(Default)]
 pub struct SessionsPanel {
     pub rows: Vec<String>,
+    /// each row's project ("" none): a heading starts each group when any row is in one
+    pub groups: Vec<String>,
     pub selected: usize,
     /// a new name being typed for the selected one (r)
     pub rename: Option<String>,
+    /// a project being typed for the selected one (m)
+    pub filing: Option<String>,
     /// how many were removed (d) while it is open: u puts the last one back
     pub gone: usize,
     /// active `/` search filter (Some("") when search box is open)
@@ -2009,20 +2013,28 @@ pub fn files_n(n: usize) -> String {
 }
 
 fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
-    let about = wrap_words("This folder's conversations, newest first; each opens where it ended, on the model it last ran on. c starts a new one with a summary of it in front of your next message.", (band.width as usize).saturating_sub(3).max(10));
+    // by project once any is in one: a heading where each group starts (the rows come grouped, main.rs by_project)
+    let grouped = p.groups.iter().any(|g| !g.is_empty());
+    let starts = |i: usize, first: usize| grouped && (i == first || p.groups.get(i) != p.groups.get(i.wrapping_sub(1)));
+    let heads = (0..p.rows.len()).filter(|&i| starts(i, 0)).count();
+    let about = wrap_words(if grouped { "This folder's conversations by project, newest first; each opens where it ended, on the model it last ran on. c starts a new one with a summary of it in front of your next message." }
+        else { "This folder's conversations, newest first; each opens where it ended, on the model it last ran on. c starts a new one with a summary of it in front of your next message." }, (band.width as usize).saturating_sub(3).max(10));
     let search_h = usize::from(p.filter.is_some());
-    let area = overlay_area(band, p.rows.len().max(1) + about.len() + 1 + search_h, false);
+    let area = overlay_area(band, p.rows.len().max(1) + heads + about.len() + 1 + search_h, false);
     let count = if p.rows.is_empty() { String::new() } else if p.total > p.rows.len() { format!("{}/{} ({})", p.selected.min(p.rows.len() - 1) + 1, p.rows.len(), p.total) } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
     let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
+        _ if p.filing.is_some() => "enter files it in that project (none: out of its project)   esc keeps it",
         (Some(_), ..) => "enter saves the name   esc keeps the old one",
         (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search",
         (None, None, true, true) => "u puts it back   esc closes",
         (None, None, true, false) => "esc closes",
-        (None, None, false, true) => "↑↓ move   / search   enter opens   c new from it   u puts it back   r renames   d removes   esc closes",
-        (None, None, false, false) => "↑↓ move   / search   enter opens   c new from it   r renames   d removes   esc closes",
+        (None, None, false, true) => "↑↓ move   / search   enter opens   c new from it   u puts it back   r renames   m moves   d removes   esc closes",
+        (None, None, false, false) => "↑↓ move   / search   enter opens   c new from it   r renames   m moves   d removes   esc closes",
     };
     let inner = overlay(f, th, area, "resume a conversation", &count, keys);
-    let room = inner.height.saturating_sub(about.len() as u16 + 1 + search_h as u16) as usize;
+    let lines_room = inner.height.saturating_sub(about.len() as u16 + 1 + search_h as u16) as usize;
+    // the headings take lines of their own: fewer rows fit (at most half the room goes to them)
+    let room = lines_room.saturating_sub(heads.min(lines_room / 2)).max(1);
     let first = stable_first(2, p.selected, p.rows.len(), room);
     let mut lines: Vec<Line<'static>> = about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
     if let Some(q) = &p.filter {
@@ -2035,9 +2047,21 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
     }
     let iw = (inner.width as usize).saturating_sub(2);
     for (i, row) in p.rows.iter().enumerate().skip(first).take(room) {
+        if starts(i, first) {
+            let g = &p.groups[i];
+            lines.push(Line::from(Span::styled(format!(" {}", if g.is_empty() { "not in a project".to_string() } else { ellipsis(g, iw) }), st(if g.is_empty() { th.faint } else { th.accent }))));
+        }
         let on = i == p.selected;
         let mark = if on { "›" } else { " " };
         let style = if on { picked(th) } else { st(th.text) };
+        if let Some(name) = &p.filing && on {
+            let w = iw.saturating_sub(14);
+            let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
+            let text = ellipsis(&format!("{mark} project: {tail}▍"), iw);
+            let pad = " ".repeat(iw.saturating_sub(text.width()));
+            lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{text}{pad}"), style)]));
+            continue;
+        }
         if let Some(name) = &p.rename && on {
             let w = iw.saturating_sub(14);
             let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
@@ -6183,13 +6207,25 @@ mod tests {
         };
         let text = screen(&mut term, &v);
         assert!(text.contains("╭ resume a conversation ─") && text.contains(" 2/2 ─╮") && text.contains("  8m ago   2 messages   review PR 1370") && text.contains("› 2h ago   5 messages   fix the login")
-            && text.contains("↑↓ move   / search   enter opens   c new from it   r renames   d removes   esc closes"), "{text}");
+            && text.contains("↑↓ move   / search   enter opens   c new from it   r renames   m moves"), "{text}");
         // the line about the list wraps where it is cut otherwise (review 18: "…on the model it last r…" at 100 columns)
         assert!(text.contains("│ last ran on. c starts") && !text.contains("last r…"), "{text}");
         // a removal, then: u is offered right after the way in
         v.sessions.as_mut().unwrap().gone = 1;
         assert!(screen(&mut term, &v).contains("↑↓ move   / search   enter opens   c new from it   u puts it back"), "{}", screen(&mut term, &v));
+        // filed in projects (main.rs by_project groups them): a heading where each group starts, m types a project
+        v.sessions = Some(SessionsPanel { rows: vec!["now\t3 msg\t123\topus".into(), "1h\t8 msg\tfix the login\topus".into(), "Tue\t2 msg\treadme typo\topus".into()],
+            groups: vec!["project ABC".into(), "project ABC".into(), String::new()], selected: 2, ..Default::default() });
+        let text = screen(&mut term, &v);
+        assert!(text.contains("by project") && text.contains("│ project ABC") && text.contains("│ not in a project") && text.matches("project ABC").count() == 1, "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let at = |w: &str| lines.iter().position(|l| l.contains(w)).unwrap();
+        assert!(at("project ABC") < at("123") && at("fix the login") < at("not in a project") && at("not in a project") < at("readme typo"), "{text}");
+        v.sessions.as_mut().unwrap().filing = Some("UI".into());
+        let text = screen(&mut term, &v);
+        assert!(text.contains("› project: UI▍") && text.contains("enter files it in that project"), "{text}");
         // a new name being typed: in the selected row, with unified ▍ cursor
+        v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1, gone: 1, ..Default::default() });
         v.sessions.as_mut().unwrap().rename = Some("Login fix".into());
         let text = screen(&mut term, &v);
         assert!(text.contains("› new name: Login fix▍") && text.contains("enter saves the name   esc keeps the old one") && text.contains("  8m ago"), "{text}");

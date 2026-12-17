@@ -560,6 +560,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "preset" => "A preset's settings for the rest of the session",
         "profile" => "How much of the repo's setup loads (repo, lean, chat)",
         "resume" => "Continue an earlier conversation of this folder",
+        "project" => "File this conversation in a project of this folder (none takes it out)",
         "review" => "A review of each finished change (on, off, a model)",
         "route" => "Whether general questions may go to a chat (on, off)",
         "verify" => "Tests and type checks after edits (on, off)",
