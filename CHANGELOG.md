@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.4.22 (not released yet): a chat's message shows at once, not after claude starts
+## 0.4.22 (2026-12-17): a chat's message shows at once, not after claude starts
 
 - **A message sent in a chat, or with an earlier conversation picked, showed only after that conversation's summary was
   made and `claude` had started.** Until then the conversation held no message, and the desktop app drew an empty new
