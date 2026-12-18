@@ -344,7 +344,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   asked 2.5% of it). A seller can be pinned, as Antseed Desktop's "Pin a seller": its id `<peerId>@model` on the same key
   (the gateway takes the model's id or an alias after the peer, and then routes nothing), priced at that seller's price;
   Tab in the terminal picker, a seller pill beside the model in the window, each seller with Antseed's price, success
-  rate, first token, tok/s and trust. Next: the full probe before any Antseed seller is benchmarked or made a default.
+  rate, first token, tok/s and trust. Probed free (bench/antseedprobe.py): Open Forge's DeepSeek V4.1 Flash counts text
+  as OpenRouter's providers do (26 template tokens fewer on every text: the same tokenizer), keeps the whole earlier
+  prompt cached each turn (87% on a conversation growing 4.7K tokens a turn), calls tools, streams usage with Antseed's
+  cost; low and high think alike, xhigh and max about three times more (one sample). Antseed reserves $0.30 a request
+  (payments.maxPerRequestUsdc) until it is charged, minutes later even for a free seller, so a key capped at $1 refuses
+  the fourth quick call: a key for agent work needs a cap well above $0.30 x the calls of a few minutes. Paid sellers
+  refused the workspace (insufficient deposits), so billing is not checked yet.
 - 2026-12-15: the live loop waits up to 100 ms for input at rest (0.4.11), after 250 ms everywhere was not kept on 0.4.8.
   The 250 ms test delayed messages and animations; this one keeps 16 ms whenever anything moves or is owed to the screen,
   and input wakes it at once. Wakeups at rest 56.4 → 9.8 a second (Claude Code 13.8), CPU 0.120 → 0.086%.
