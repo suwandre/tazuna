@@ -23,7 +23,11 @@ import pyte
 
 import idle_footprint as idle
 import pc_preflight as pc
-from pc_mac import Tree, check_clock
+if sys.platform == 'linux':
+    from pc_linux import Tree, check_clock
+    import pc_linux
+else:
+    from pc_mac import Tree, check_clock
 from pc_storage import size
 
 
@@ -253,10 +257,14 @@ def trial(root, name, number, probe_delay=0, *, startup_only=False):
 
 
 def pressure():
+    if sys.platform == 'linux':
+        return pc_linux.pressure()
     return int(subprocess.check_output(['sysctl', '-n', 'kern.memorystatus_vm_pressure_level']))
 
 
 def power_source():
+    if sys.platform == 'linux':
+        return pc_linux.power_source()
     status = subprocess.check_output(['pmset', '-g', 'batt'], text=True).splitlines()[0]
     for source in ('AC Power', 'Battery Power', 'UPS Power'):
         if source in status:
@@ -265,11 +273,29 @@ def power_source():
 
 
 def check_staging(root):
-    # A daemon can reparent between two samples. Fail closed for staged executables,
-    # never signal an unrelated process by name, and never record the user's processes.
-    commands = subprocess.check_output(['ps', '-axo', 'comm='], text=True)
-    if any(cmd.strip().startswith(str(root) + '/') for cmd in commands.splitlines()):
-        raise RuntimeError('staged process still running; inspect before continuing this round')
+    """A daemon can reparent between two samples. On the Mac fail closed for staged executables, never signal an
+    unrelated process by name, and never record the user's processes. On Linux (a bench machine and user of its own)
+    a staged process left running is ended and returned, so the row records it: omp leaves `__omp_worker_daemon`
+    there (2026-12-18). Only the bench user's processes started from the stage (or a script in it) are touched."""
+    if sys.platform != 'linux':
+        commands = subprocess.check_output(['ps', '-axo', 'comm='], text=True)
+        if any(cmd.strip().startswith(str(root) + '/') for cmd in commands.splitlines()):
+            raise RuntimeError('staged process still running; inspect before continuing this round')
+        return []
+    pc_linux.check_network()
+    left = []
+    for line in subprocess.check_output(['ps', '-o', 'pid=,args=', '-u', str(os.getuid())], text=True).splitlines():
+        pid, _, args = line.strip().partition(' ')
+        if int(pid) != os.getpid() and any(w.startswith(str(root) + '/') for w in args.split()[:2]):
+            left.append(args[:200])
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    if left:
+        print('ended staged processes left running: ' + '; '.join(left), file=sys.stderr, flush=True)
+        time.sleep(.5)
+    return left
 
 
 def run(root, output, names, *, startup_only=False):
@@ -320,7 +346,8 @@ def run(root, output, names, *, startup_only=False):
                         row['error'] = 'power source changed during trial'
                 except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError, termios.error) as e:
                     row['error'] = str(e)
-                check_staging(root)
+                if left := check_staging(root):
+                    row['left_running'] = left
                 print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
                 if 'error' in row:
                     print(name, number, row['error'], flush=True)
@@ -330,7 +357,7 @@ def main(args):
     startup = args[:1] == ['--startup']
     if startup:
         args = args[1:]
-    if sys.platform != 'darwin' or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], startup_only=startup)
 

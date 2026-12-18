@@ -7,7 +7,7 @@ one JSON row per launch; screen_hint is diagnostic, not proof that a composer ac
 import fcntl, json, os, platform, pty, re, select, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
-SANDBOX = ['sandbox-exec', '-p', '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))']
+SANDBOX = ['env', '-u', 'TZ_BENCH_UNSET'] if sys.platform == 'linux' else ['sandbox-exec', '-p', '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))']
 # Strip terminal control strings including incomplete sequences at the end of the buffer. A cursor query is not a frame.
 CONTROL = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[P_^].*?(?:\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]?|\x1b[()][A-Z0-9]?|\x1b.|[\x00-\x1f\x7f]', re.S)
 

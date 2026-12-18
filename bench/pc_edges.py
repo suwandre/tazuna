@@ -263,7 +263,7 @@ def main(args):
     parser.add_argument('--smoke', action='store_true', help='short functional checks only, including on battery')
     parser.add_argument('--max-new', type=int, choices=range(1, 10), help='stop after this many new rows')
     opts = parser.parse_args(args)
-    if sys.platform != 'darwin' or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
         parser.error('requires a Mac with staged CLIs')
     if not opts.smoke and screen.power_source() != 'AC Power':
         parser.error('AC required; plug in before running')

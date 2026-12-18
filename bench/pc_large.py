@@ -278,7 +278,7 @@ def trial(root, setup, case):
 
 
 def main(args):
-    if sys.platform != 'darwin' or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
+    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
         sys.exit(__doc__)
     root, path, case = Path(args[0]).resolve(), Path(args[1]), args[2]
     supported = READERS if case in READS else concurrent.SETUPS

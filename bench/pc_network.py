@@ -82,6 +82,8 @@ class Proxy:
 
 def blocked(since, until, pids):
     """Sandbox network denials logged between since and until by the given processes: [process, port, count]."""
+    if sys.platform == 'linux':
+        return None  # the firewall's rejects carry no process: on Linux only the proxy's record counts
     fmt = '%Y-%m-%d %H:%M:%S'
     out = subprocess.run(['/usr/bin/log', 'show', '--style', 'compact', '--start', since.strftime(fmt), '--end',
                           (until + timedelta(seconds=2)).strftime(fmt), '--predicate',
@@ -167,7 +169,7 @@ def main(args):
         else:
             seconds = int(args[1])
         args = args[2:]
-    if sys.platform != 'darwin' or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], rounds, seconds)
 

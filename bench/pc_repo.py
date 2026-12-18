@@ -90,7 +90,7 @@ def isolated_trial(root, cli, repo, env):
 
 
 def main(args):
-    if sys.platform != 'darwin' or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
+    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
         sys.exit(__doc__)
     root, output, case = Path(args[0]).resolve(), Path(args[1]), args[2]
     names = args[3:] or list(CLIS)

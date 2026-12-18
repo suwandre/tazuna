@@ -82,6 +82,13 @@ def evict(path):
     if not size:
         return
     fd = os.open(path, os.O_RDONLY)
+    if sys.platform == 'linux':
+        # Linux drops a file's clean, unmapped pages on POSIX_FADV_DONTNEED; msync(MS_INVALIDATE) does not.
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+        return
     try:
         addr = libc.mmap(None, size, 1, 1, fd, 0)
         if addr in (None, ctypes.c_void_p(-1).value):
@@ -167,7 +174,7 @@ def main(args):
     rounds = 8
     if args[:1] == ['--rounds']:
         rounds, args = int(args[1]), args[2:]
-    if sys.platform != 'darwin' or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or not 1 <= rounds <= 20:
+    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or not 1 <= rounds <= 20:
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], rounds)
 

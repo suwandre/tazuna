@@ -107,7 +107,7 @@ def trial(root, setup):
 
 
 def main(args):
-    if sys.platform != 'darwin' or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     root = Path(args[0]).resolve()
     setups = args[2:] or list(concurrent.SETUPS)

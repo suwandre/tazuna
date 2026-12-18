@@ -249,7 +249,7 @@ def main(args):
     parser.add_argument('setups', nargs='*')
     parser.add_argument('--rounds', type=int, choices=(1, 2, 3), default=3)
     opts = parser.parse_args(args)
-    if sys.platform != 'darwin' or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
         parser.error('requires macOS and a staging directory with bin/')
     run(opts.stage.resolve(), opts.output, opts.setups or list(SETUPS), rounds=opts.rounds)
 

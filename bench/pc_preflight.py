@@ -31,6 +31,9 @@ def busy_cores(before, after, cores):
 
 
 def host_clock():
+    if sys.platform == 'linux':
+        import pc_linux
+        return pc_linux.host_clock()
     lib = ctypes.CDLL(None)
     host = lib.mach_host_self()
 
@@ -156,7 +159,7 @@ def check(name, exe, home, work, env):
 
 
 def main():
-    if sys.platform != 'darwin' or len(sys.argv) != 2:
+    if sys.platform not in ('darwin', 'linux') or len(sys.argv) != 2:
         sys.exit(__doc__)
     root = Path(sys.argv[1]).resolve()
     if not (root / 'bin').is_dir():

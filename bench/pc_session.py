@@ -113,6 +113,6 @@ def run(root, output, setups):
 
 
 if __name__ == '__main__':
-    if sys.platform != 'darwin' or len(sys.argv) < 3 or not (Path(sys.argv[1]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or len(sys.argv) < 3 or not (Path(sys.argv[1]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), sys.argv[3:] or list(SETUPS))

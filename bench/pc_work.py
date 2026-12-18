@@ -78,6 +78,8 @@ def command(setup, fixture, exe, home, work, env, interactive=False):
         raise ValueError('unknown setup')
     port = int(fixture.url.removeprefix('http://127.0.0.1:'))
     policy = f'(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:{port}"))'
+    if sys.platform == 'linux':
+        return [*pc.idle.SANDBOX, str(exe), *args]
     return ['sandbox-exec', '-p', policy, str(exe), *args]
 
 
@@ -329,7 +331,7 @@ def main(args):
     interactive = args[:1] == ['--ui']
     if interactive:
         args = args[1:]
-    if sys.platform != 'darwin' or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     defaults = INTERACTIVE if interactive else SETUPS
     run(Path(args[0]).resolve(), Path(args[1]), args[2:] or list(defaults), interactive=interactive)

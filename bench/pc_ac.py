@@ -201,7 +201,7 @@ def main(args):
     opts = parser.parse_args(args)
     supported = {'idle': IDLE, 'cancel': concurrent.SETUPS, 'session': READERS}[opts.case]
     names = opts.setups or list(supported)
-    if sys.platform != 'darwin' or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
         parser.error('requires macOS and a staged bin/')
     if len(set(names)) != len(names) or set(names) - set(supported):
         parser.error('choose distinct supported setups: ' + ', '.join(supported))
