@@ -429,7 +429,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
 export function Menu({ children, onClose, width = 240 }: { children: React.ReactNode; onClose: () => void; width?: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box);
+  const place = usePlace(box, 420, width);
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
   useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
