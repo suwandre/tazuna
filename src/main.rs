@@ -2448,7 +2448,7 @@ fn app_server(a: &Args) -> Result<()> {
                             if cmd["restore"] == true {
                                 model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &pending_lists);
                             } else if let Some(c) = app_model_choice(&cs, &cmd) {
-                                match app_pick_model(&mut live, &mut s, c, &cmd) {
+                                match app_pick_model(&mut live, &mut s, &c, &cmd) {
                                     Ok(()) => model_restore = None,
                                     Err(e) => info(&mut s, format!("{e:#}")),
                                 }
@@ -7412,14 +7412,26 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
         }
         let why = models::why_not(c).filter(|_| !live.data_any || c.state != models::State::Untrusted);
         let Some(why) = why else {
-            return json!({
+            let current = has_model && models::runs_on(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
+            let mut row = json!({
                 "model": c.model, "label": c.label, "place": c.place, "provider": provider,
                 "url": c.route.as_ref().map(|r| &r.0), "key_env": c.route.as_ref().map(|r| &r.1),
                 "efforts": c.efforts, "effort": c.efforts.get(picker_effort(c, live)),
                 "price": c.price, "bench": c.bench, "why_not": null,
                 "model_server": c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)),
-                "current": has_model && models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)),
+                "current": current,
             });
+            // the model in use's Antseed sellers, for the window's seller menu (only its row's: a list of 46 a model)
+            if current && c.pins.first().is_some_and(|p| p.seller.is_some()) {
+                row["sellers"] = c.pins.iter().map(|p| {
+                    let s = p.seller.clone().unwrap_or_default();
+                    json!({"model": p.model, "name": p.provider, "price": models::pinned(c, models::pin_of(c, &p.model).unwrap_or(0)).price,
+                           "trust": s.trust.map(f64::round), "success": s.success, "first_token_ms": s.first_token_ms, "tps": s.tps.map(f64::round),
+                           "health": s.health})
+                }).collect();
+                row["seller"] = json!(c.pins.iter().find(|p| p.model == live.model).map(|p| &p.provider));
+            }
+            return row;
         };
         let mut row = json!({"model": c.model, "provider": provider, "price": c.price});
         if c.route.is_none() && c.state == models::State::NoKey && !accounts::claude_installed() {
@@ -7626,10 +7638,18 @@ fn app_catalog() -> Result<Vec<models::Choice>> {
     Ok(models::catalog(&labels::dir()?.join("routes.json"), trusted_host, &models::KeyModels::new(), now))
 }
 
-fn app_model_choice<'a>(cs: &'a [models::Choice], cmd: &serde_json::Value) -> Option<&'a models::Choice> {
+/// The row the window picked: by its model id on its provider; an Antseed seller's id (`<peerId>@<model>`, the window's
+/// seller menu) is its model's row pinned to that seller (`models::pinned`). None: no such row, or no such seller now.
+fn app_model_choice(cs: &[models::Choice], cmd: &serde_json::Value) -> Option<models::Choice> {
     let want = (cmd["url"].as_str(), cmd["key_env"].as_str());
-    cs.iter().find(|c| c.model == cmd["model"].as_str().unwrap_or_default()
-        && (c.route.as_ref().map(|r| r.0.as_str()), c.route.as_ref().map(|r| r.1.as_str())) == want)
+    let model = cmd["model"].as_str().unwrap_or_default();
+    let on = |c: &&models::Choice| (c.route.as_ref().map(|r| r.0.as_str()), c.route.as_ref().map(|r| r.1.as_str())) == want;
+    if let Some(c) = cs.iter().filter(on).find(|c| c.model == model) {
+        return Some(c.clone());
+    }
+    let base = models::unpinned(model);
+    (base != model).then(|| cs.iter().filter(on).find(|c| c.model == base)).flatten()
+        .and_then(|c| models::pin_of(c, model).map(|i| models::pinned(c, i)))
 }
 
 fn app_pick_model(live: &mut live::Live, s: &mut Session, c: &models::Choice, cmd: &serde_json::Value) -> Result<()> {
@@ -7656,7 +7676,7 @@ impl SavedModelRestore {
 fn restore_saved_model(live: &mut live::Live, s: &mut Session, cs: &[models::Choice], request: serde_json::Value,
                        pending_lists: &HashSet<&'static str>) -> Option<SavedModelRestore> {
     let waiting_for = match app_model_choice(cs, &request) {
-        Some(c) if app_pick_model(live, s, c, &request).is_ok() => return None,
+        Some(c) if app_pick_model(live, s, &c, &request).is_ok() => return None,
         Some(_) => None,
         None => models::LOGINS.iter().find(|l| pending_lists.contains(l.name)
             && request["url"] == l.url && request["key_env"].as_str().is_some_and(|k| l.vars.contains(&k))).map(|l| l.name),
@@ -7753,17 +7773,21 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let cs = models::catalog(&labels::dir()?.join("routes.json"), trusted_host, keys, now);
     let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live)).collect();
-    // a session on a pinned provider's key opens with that provider pinned
+    // a session on a pinned provider's key opens with that provider pinned; on a pinned Antseed seller (its model id, on
+    // the one key all its sellers share), with that seller
     let key = live.provider.as_ref().map(|p| p.1.as_str());
-    let prov: Vec<usize> = cs.iter().map(|c| c.pins.iter().position(|p| Some(p.key_env.as_str()) == key).map_or(0, |i| i + 1)).collect();
+    let prov: Vec<usize> = cs.iter().map(|c| match c.pins.first() {
+        Some(p) if !p.model.is_empty() => models::pin_of(c, &live.model).unwrap_or(0),
+        _ => c.pins.iter().position(|p| Some(p.key_env.as_str()) == key).map_or(0, |i| i + 1),
+    }).collect();
     // it opens on the providers, the current one selected and its models beside it, the current model marked
     // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
     let index = PickerIndex::build(&cs);
-    let here = |c: &models::Choice| models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
+    let here = |c: &models::Choice| models::runs_on(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
     let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| index.providers[i].clone());
     let psel = index.groups.iter().position(|(n, ..)| Some(n) == current.as_ref()).unwrap_or(0);
     let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
-    p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == live.model).unwrap_or(0);
+    p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == models::unpinned(&live.model)).unwrap_or(0);
     Ok(p)
 }
 
@@ -8597,6 +8621,40 @@ mod tests {
         assert!(!rows[1]["why_not"].as_str().unwrap().contains("/login"), "no terminal command in the window");
         // the provider's terms once, warning: the account may be at risk
         assert_eq!((cautions.len(), cautions["Z.ai Coding Plan"]["warn"].as_bool()), (1, Some(true)));
+    }
+
+    #[test]
+    fn an_antseed_seller_is_picked_by_its_id_and_its_row_offers_the_sellers() {
+        let ant = models::ANTSEED;
+        let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
+        let seller = |peer: &str, name: &str, price: (f64, f64)| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price, state: models::State::Ready,
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: Some(80.6), success: Some(0.97), first_token_ms: Some(900), tps: Some(41.2), health: "healthy".into() }) };
+        let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
+            place: "Antseed (2 sellers)".into(), efforts: vec![], price: "free".into(), note: String::new(), stale: false, state: models::State::Ready,
+            bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge", (0.0, 0.0)), seller(&b, "Cent", (0.1, 0.4))] };
+        let cs = [row.clone()];
+        // the window's seller menu sends the seller's id on the row's provider: the row pinned to it; Auto, the row
+        let pick = |model: &str| super::app_model_choice(&cs, &json!({"model": model, "url": ant, "key_env": "ANTSEED_API_KEY"}));
+        let cent = pick(&format!("{b}@glm-5.3-flash")).unwrap();
+        assert_eq!((cent.model.clone(), cent.route.as_ref().unwrap().2.as_str(), cent.price.as_str()), (format!("{b}@glm-5.3-flash"), "0.1,0.01,0.4", "0.1 / 0.4"));
+        assert_eq!(pick("glm-5.3-flash").unwrap().model, "glm-5.3-flash");
+        assert!(pick(&format!("{}@glm-5.3-flash", "c".repeat(40))).is_none(), "a seller gone from the list");
+        assert!(super::app_model_choice(&cs, &json!({"model": format!("{b}@glm-5.3-flash"), "url": "https://api.example.com/v1", "key_env": "ANTSEED_API_KEY"})).is_none());
+        // a session on a pinned seller: its model's row is current, with the sellers and which one is pinned
+        let mut live = crate::live::Live::new("claude-opus-5-5", "medium").unwrap();
+        live.model = cent.model.clone();
+        live.provider = Some((ant.into(), "ANTSEED_API_KEY".into()));
+        let (rows, _) = super::app_models(&cs, &live, true);
+        assert_eq!((rows[0]["current"].as_bool(), rows[0]["seller"].as_str()), (Some(true), Some("Cent")), "{}", rows[0]);
+        assert_eq!(rows[0]["sellers"][0], json!({"model": format!("{a}@glm-5.3-flash"), "name": "Forge", "price": "free", "trust": 81.0, "success": 0.97,
+                                                  "first_token_ms": 900, "tps": 41.0, "health": "healthy"}));
+        assert_eq!(rows[0]["sellers"][1]["price"], "0.1 / 0.4");
+        live.model = "glm-5.3-flash".into();
+        let (rows, _) = super::app_models(&cs, &live, true);
+        assert!(rows[0]["seller"].is_null() && rows[0]["sellers"].as_array().unwrap().len() == 2, "Auto: no seller pinned");
+        // another seller, or none, is a switch, not the model in use
+        assert!(!models::same_model(&cent, "glm-5.3-flash") && models::runs_on(&row, &cent.model) && !models::runs_on(&row, "glm-5.3"));
+        assert_eq!(ui::model_short(&cent.model), ui::model_short("glm-5.3-flash"), "the header names the model, not the peer");
     }
 
     #[test]

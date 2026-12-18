@@ -4203,15 +4203,21 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     }
     let mut r = http.get(format!("{url}/models")).header("Authorization", format!("Bearer {key}")).call()?;
     let list: Value = serde_json::from_str(&r.body_mut().with_config().limit(50 << 20).read_to_string()?)?;
-    let m = listed(&list, url, model)?;
-    // Antseed prices each seller, not the model: its row's price, its sellers' window
+    // Antseed prices each seller, not the model: its row's price (or the pinned seller's), its sellers' window. Its rows
+    // may run a model by an alias, a pinned one as <peerId>@<model>
     if url.trim_end_matches('/') == crate::models::ANTSEED {
-        let ((i, c, o), window) = crate::models::antseed_listed(m).ok_or_else(|| missing_price(url, model))?;
+        let base = crate::models::unpinned(model);
+        let m = list["data"].as_array().into_iter().flatten()
+            .find(|m| m["id"] == base || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == base)))
+            .ok_or_else(|| ListError(format!("{} does not list {base}: pick another model with /model.", host(url))))?;
+        let peer = model.strip_suffix(base).and_then(|p| p.strip_suffix('@'));
+        let ((i, c, o), window) = crate::models::antseed_listed(m, peer).ok_or_else(|| missing_price(url, model))?;
         if let Some(n) = window {
             let _ = LISTED_WINDOW.set(n);
         }
         return Ok(((i / 1e6, c / 1e6, o / 1e6), Api::Chat));
     }
+    let m = listed(&list, url, model)?;
     if let Some(n) = listed_max_out(m) {
         let _ = CHAT_MAX_OUT.set(n);
     }

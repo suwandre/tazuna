@@ -2873,7 +2873,9 @@ pub fn tool_arg<'a>(t: &'a Tool, key: &str) -> &'a str {
 }
 
 pub fn model_short(m: &str) -> String {
-    // OmniRoute's ids carry their level (agy/gemini-4-argon-high), which the effort beside the name already says
+    // OmniRoute's ids carry their level (agy/gemini-4-argon-high), which the effort beside the name already says; a
+    // pinned Antseed seller's its peer id (<peerId>@deepseek-v4.1-flash), which the model picker names
+    let m = crate::models::unpinned(m);
     let m = if m.contains('/') { crate::models::tier_of(m).map_or(m, |(base, _)| base) } else { m };
     if m.is_empty() {
         return "connecting…".into();

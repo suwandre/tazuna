@@ -214,7 +214,11 @@ export type ModelChoice = {
   model: string; provider: string; price: string; why_not: string | null;
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
   no_key?: boolean; model_server?: boolean;
+  /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
+  sellers?: Seller[]; seller?: string | null;
 };
+/** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
+export type Seller = { model: string; name: string; price: string; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {

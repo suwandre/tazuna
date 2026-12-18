@@ -1,14 +1,14 @@
-import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { composed, type Earlier, type ModelChoice, type Models, type SendDraft, type View } from "../lib/tazuna";
+import { composed, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { useDialog } from "../lib/dialog";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
 import { Slot } from "../lib/slots";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
-import { Sep } from "./Sep";
+import { Parts, Sep } from "./Sep";
 import { accentButton, quietButton } from "./Controls";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
@@ -617,6 +617,52 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && (() => { setOpen(false); c.onBestOf!(); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
         efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} />}
+    </span>
+  );
+}
+
+/** What Antseed says of a seller, in words: "97% success | 0.9 s first token | 41 tok/s | trust 81", and its health
+ * where it is not healthy. */
+const sellerSaid = (s: Seller) => [
+  s.success != null && `${Math.round(s.success * 100)}% success`,
+  s.first_token_ms != null && `${(s.first_token_ms / 1000).toFixed(1)} s first token`,
+  s.tps != null && `${s.tps} tok/s`,
+  s.trust != null && `trust ${s.trust}`,
+  s.health && s.health !== "healthy" && s.health,
+];
+
+/** An Antseed model's seller: any (its gateway picks one a call, at that seller's price) or one pinned, as Antseed
+ * Desktop's "Pin a seller". Shown only on an Antseed model; picking switches the model to the seller's id. */
+export function SellerPill({ composer: c }: { composer: ComposerBag }) {
+  const [open, setOpen] = useState(false);
+  const current = c.models?.choices.find((m) => m.current);
+  if (!current?.sellers?.length || c.sendBlocked) return null;
+  const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); };
+  const radio = "flex w-full items-start gap-2 px-3 py-[6px] text-left hover:bg-hover";
+  return (
+    <span className="relative">
+      <button disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={pill}>
+        <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
+      </button>
+      {open && (
+        <Menu onClose={() => setOpen(false)} width={380}>
+          <button role="menuitemradio" aria-checked={!current.seller} onClick={() => pick(current.model)} className={radio}>
+            <span className="mt-0.5 w-3.5 flex-none text-accent">{!current.seller && <Check size={14} strokeWidth={1.75} />}</span>
+            <span><span className="block text-ink">Any seller</span><span className="block text-[11.5px] text-faint">The gateway picks one a call, billed at that seller's price</span></span>
+          </button>
+          <div className="max-h-[50vh] overflow-y-auto border-t border-line-soft">
+            {current.sellers.map((s) => (
+              <button key={s.model} role="menuitemradio" aria-checked={s.name === current.seller} onClick={() => pick(s.model)} className={radio}>
+                <span className="mt-0.5 w-3.5 flex-none text-accent">{s.name === current.seller && <Check size={14} strokeWidth={1.75} />}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex gap-2"><span className="flex-1 truncate text-ink">{s.name}</span><span className="flex-none tabular-nums text-muted">{s.price}</span></span>
+                  <Parts className="block text-[11.5px] text-faint" items={sellerSaid(s)} />
+                </span>
+              </button>
+            ))}
+          </div>
+        </Menu>
+      )}
     </span>
   );
 }

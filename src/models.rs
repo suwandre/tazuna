@@ -83,6 +83,53 @@ pub struct Pin {
     /// Input and output, USD per M tokens.
     pub price: (f64, f64),
     pub state: State,
+    /// Cached input, USD per M tokens, where the provider names it (else a tenth of input).
+    pub cached: Option<f64>,
+    /// The id that pins it on the same key, where a pin is a model id and not a key of its own: an Antseed seller is
+    /// `<peerId>@<model>` on its gateway (antseed.com/skill.md). Empty: the key pins it (SubRouter's).
+    pub model: String,
+    /// What Antseed says of the seller (its gateway's /models); None for a SubRouter provider.
+    pub seller: Option<Seller>,
+}
+
+/// An Antseed seller as its gateway reports it: trust score (0-100), success rate (0-1), median time to the first token,
+/// median tokens a second, health ("healthy", "degraded"...). None where it reports none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seller {
+    pub peer: String,
+    pub trust: Option<f64>,
+    pub success: Option<f64>,
+    pub first_token_ms: Option<u64>,
+    pub tps: Option<f64>,
+    pub health: String,
+}
+
+impl Seller {
+    /// In words, what is known: "98% success, 0.8 s first token, 178 tok/s, trust 81".
+    pub fn said(&self) -> String {
+        let parts = [
+            self.success.map(|s| format!("{}% success", (s * 100.0).round())),
+            self.first_token_ms.map(|t| format!("{:.1} s first token", t as f64 / 1000.0)),
+            self.tps.map(|t| format!("{} tok/s", t.round())),
+            self.trust.map(|t| format!("trust {}", t.round())),
+            (!self.health.is_empty() && self.health != "healthy").then(|| self.health.clone()),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// An Antseed model id without its seller: `<peerId>@deepseek-v4.1-flash` is deepseek-v4.1-flash (a peer id is 40 hex
+/// digits); any other id as it is.
+pub fn unpinned(model: &str) -> &str {
+    match model.split_once('@') {
+        Some((peer, rest)) if peer.len() == 40 && peer.chars().all(|c| c.is_ascii_hexdigit()) => rest,
+        _ => model,
+    }
+}
+
+/// The pin (1..) of the row `c` whose model id is `model` (an Antseed seller's), for a session already pinned to it.
+pub fn pin_of(c: &Choice, model: &str) -> Option<usize> {
+    c.pins.iter().position(|p| !p.model.is_empty() && p.model == model).map(|i| i + 1)
 }
 
 /// The cached-input price is not in the provider list: a tenth of input, the usual discount.
@@ -92,24 +139,31 @@ fn route_price(input: f64, output: f64, cached: Option<f64>) -> String {
     format!("{input},{},{output}", cached.unwrap_or((input / 10.0 * 1e6).round() / 1e6))
 }
 
-/// The choice with its route pinned to its `i`-th checked provider (1..): that provider's key, price and state. 0: the
-/// route as it is, SubRouter picking among the checked providers call by call.
+/// The choice with its route pinned to its `i`-th checked provider (1..): that provider's key (or, for an Antseed seller,
+/// its model id on the same key), price and state. 0: the route as it is, SubRouter or Antseed's gateway picking call by call.
 pub fn pinned(c: &Choice, i: usize) -> Choice {
     let mut c = c.clone();
     let Some(p) = i.checked_sub(1).and_then(|i| c.pins.get(i)).cloned() else {
         if !c.pins.is_empty() {
-            c.place.push_str(", tab pins one");
+            c.place.push_str(if c.pins[0].model.is_empty() { ", tab pins one" } else { ", tab pins a seller" });
         }
         return c;
     };
     if let Some(r) = c.route.as_mut() {
         r.1 = p.key_env.clone();
-        r.2 = route_price(p.price.0, p.price.1, None);
+        r.2 = route_price(p.price.0, p.price.1, p.cached);
     }
     c.label = format!("{} ({})", c.label, p.provider);
-    c.place = format!("SubRouter, {} only (pinned; tab: next)", p.provider);
-    c.price = format!("{} / {}", per_m(p.price.0), per_m(p.price.1));
+    c.price = if p.price == (0.0, 0.0) { "free".into() } else { format!("{} / {}", per_m(p.price.0), per_m(p.price.1)) };
     c.state = p.state;
+    match &p.seller {
+        Some(s) => {
+            c.model = p.model.clone();
+            let said = s.said();
+            c.place = format!("Antseed, {} only ({}{}pinned; tab: next)", p.provider, said, if said.is_empty() { "" } else { "; " });
+        }
+        None => c.place = format!("SubRouter, {} only (pinned; tab: next)", p.provider),
+    }
     c
 }
 
@@ -441,6 +495,9 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             key_env: p["key_env"].as_str()?.to_string(),
             price: (p["price"][0].as_f64()?, p["price"][1].as_f64()?),
             state: state_of(p["key_env"].as_str()?),
+            cached: None,
+            model: String::new(),
+            seller: None,
         })).collect();
         pins.sort_by(|a, b| a.price.0.total_cmp(&b.price.0).then(a.provider.cmp(&b.provider)));
         out.push(Choice {
@@ -888,6 +945,37 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
             None if m["reasoning"] == true => LEVELS.iter().map(|e| e.to_string()).collect(),
             None => vec![],
         });
+        let state = if key(l.vars[0]).is_none() {
+            State::NoKey
+        } else if !trusted(l.host()) {
+            State::Untrusted
+        } else {
+            State::Ready
+        };
+        let mut pins: Vec<Pin> = peers.iter().filter_map(|p| {
+            let peer = p["peerId"].as_str().filter(|s| s.len() == 40)?;
+            let price = (p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?, p["outputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?);
+            let perf = &p["performance"];
+            Some(Pin {
+                provider: p["displayName"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).unwrap_or_else(|| peer[..8].to_string()),
+                key_env: l.vars[0].into(),
+                price,
+                state,
+                cached: p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x)),
+                model: format!("{peer}@{model}"),
+                seller: Some(Seller {
+                    peer: peer.into(),
+                    trust: p["effectiveReputationScore"].as_f64(),
+                    success: perf["successRate"].as_f64(),
+                    first_token_ms: perf["firstTokenMsP50"].as_f64().map(|t| t.round() as u64),
+                    tps: perf["tokensPerSecondP50"].as_f64(),
+                    health: p["health"].as_str().unwrap_or_default().into(),
+                }),
+            })
+        }).collect();
+        // cheapest first; at one price, the more trusted
+        pins.sort_by(|a, b| a.price.0.total_cmp(&b.price.0).then(a.price.1.total_cmp(&b.price.1))
+            .then(b.seller.as_ref().and_then(|s| s.trust).unwrap_or(0.0).total_cmp(&a.seller.as_ref().and_then(|s| s.trust).unwrap_or(0.0))));
         Some(Choice {
             model: model.to_string(),
             label: model.to_string(),
@@ -897,16 +985,10 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
             price: if free > 0 { "free".into() } else { format!("{} / {}", per_m(shown.0), per_m(shown.1)) },
             note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not checked yet: effort levels, cache and quality not measured"]),
             stale: false,
-            state: if key(l.vars[0]).is_none() {
-                State::NoKey
-            } else if !trusted(l.host()) {
-                State::Untrusted
-            } else {
-                State::Ready
-            },
+            state,
             bench: scores(file, model).0,
             aa: scores(file, model).1,
-            pins: vec![],
+            pins,
         })
     }).collect();
     rows.sort_by(|a, b| a.label.cmp(&b.label));
@@ -928,15 +1010,19 @@ fn antseed_prices(peers: &[Value]) -> Option<(SellerPrice, SellerPrice, usize)> 
 
 /// A run on an Antseed model given by `--provider` (an entry of its gateway's /models): the price its row's route has, the
 /// cheapest paid seller's (input, cached, output; cached a tenth of input where unstated), and the window its sellers state
-/// (`trim_antseed`). Each call is billed at Antseed's own figure anyway (engine.rs `antseed_cost`). None: no priced seller.
-pub(crate) fn antseed_listed(m: &Value) -> Option<((f64, f64, f64), Option<(u64, bool)>)> {
-    let (_, (i, o, c), _) = antseed_prices(m["peers"].as_array()?)?;
+/// (`trim_antseed`); with `peer`, that seller's price. Each call is billed at Antseed's own figure anyway (engine.rs
+/// `antseed_cost`). None: no priced seller (or no such seller).
+pub(crate) fn antseed_listed(m: &Value, peer: Option<&str>) -> Option<((f64, f64, f64), Option<(u64, bool)>)> {
+    let peers = m["peers"].as_array()?;
+    let peers: Vec<Value> = peers.iter().filter(|p| peer.is_none_or(|id| p["peerId"] == id)).cloned().collect();
+    let (_, (i, o, c), _) = antseed_prices(&peers)?;
     let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| listed_window(&t["data"][0]));
     Some(((i, c.unwrap_or(i / 10.0), o), window))
 }
 
 /// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
 fn antseed_window(list: &Value, model: &str) -> Option<(u64, bool)> {
+    let model = unpinned(model);
     list["data"].as_array()?.iter().find(|m| m["id"] == model || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == model)))
         .and_then(listed_window)
 }
@@ -963,6 +1049,12 @@ pub fn resolve(c: &Choice, effort: &str) -> String {
 /// Whether `model` (what the session runs) is this row: its id, or one of its levels' ids on OmniRoute.
 pub fn same_model(c: &Choice, model: &str) -> bool {
     c.model == model || (on_omniroute(c) && tier_of(model).is_some_and(|(base, t)| base == c.model && c.efforts.iter().any(|e| e == t)))
+}
+
+/// Whether the session's `model` runs on this row: `same_model`, or one of the row's Antseed sellers pinned (`pins`). For
+/// marking the row in the pickers; a pick compares `same_model`, so picking another seller or none switches.
+pub fn runs_on(c: &Choice, model: &str) -> bool {
+    same_model(c, model) || (c.route.as_ref().is_some_and(|r| r.0 == ANTSEED) && unpinned(model) != model && c.model == unpinned(model))
 }
 
 /// A model's name from its id: claude-opus-5-5 → Claude Opus 5.5, gemini-4-argon → Gemini 4 Argon, gpt-oss-120b →
@@ -3591,17 +3683,18 @@ mod tests {
     #[test]
     fn antseed_rows_come_from_its_sellers_and_its_code_goes_to_them_not_to_this_machine() {
         // its /models as the gateway answers it (2026-12-18), cut down: sellers state capabilities or not
+        let [aa, bb, cc, dd, ee] = ['a', 'b', 'c', 'd', 'e'].map(|c| c.to_string().repeat(40));
         let raw = serde_json::json!({"data": [
             {"id": "deepseek-v4-1-flash", "type": "text", "aliases": ["deepseek-v4-1-flash", "deepseek-v4.1-flash"], "supported_protocols": ["openai-chat-completions"],
              "reference_price": {"input_usd_per_million": 0.05, "output_usd_per_million": 0.48, "cached_input_usd_per_million": 0.018}, "peers": [
-                {"peerId": "aa", "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4,
+                {"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4,
                  "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {}},
                  "capabilities": {"contextWindow": 1048576, "toolUse": true, "reasoning": true}},
-                {"peerId": "bb", "displayName": "Best", "inputUsdPerMillion": 0.0029, "outputUsdPerMillion": 0.0177, "cachedInputUsdPerMillion": 0.0007, "capabilities": {"contextWindow": 1000000}},
-                {"peerId": "cc", "displayName": "Cent", "inputUsdPerMillion": 0.015, "outputUsdPerMillion": 0.06, "capabilities": null}]},
+                {"peerId": bb, "displayName": "Best", "inputUsdPerMillion": 0.0029, "outputUsdPerMillion": 0.0177, "cachedInputUsdPerMillion": 0.0007, "capabilities": {"contextWindow": 1000000}},
+                {"peerId": cc, "displayName": "Cent", "inputUsdPerMillion": 0.015, "outputUsdPerMillion": 0.06, "capabilities": null}]},
             {"id": "claude-fable-5-2", "type": "text", "aliases": ["claude-fable-5-2"], "supported_protocols": ["anthropic-messages", "openai-chat-completions"], "peers": [
-                {"peerId": "dd", "displayName": "Fab", "inputUsdPerMillion": 2, "outputUsdPerMillion": 10, "capabilities": null},
-                {"peerId": "ee", "displayName": "Fab2", "inputUsdPerMillion": 1.5, "outputUsdPerMillion": 12}]},
+                {"peerId": dd, "displayName": "Fab", "inputUsdPerMillion": 2, "outputUsdPerMillion": 10, "capabilities": null},
+                {"peerId": ee, "displayName": "Fab2", "inputUsdPerMillion": 1.5, "outputUsdPerMillion": 12}]},
             {"id": "no-tools-llm", "type": "text", "supported_protocols": ["openai-chat-completions"], "peers": [{"peerId": "ff", "inputUsdPerMillion": 1, "outputUsdPerMillion": 1, "capabilities": {"toolUse": false}}]},
             {"id": "messages-only", "type": "text", "supported_protocols": ["anthropic-messages"], "peers": [{"peerId": "gg", "inputUsdPerMillion": 1, "outputUsdPerMillion": 1}]},
             {"id": "flux-image", "type": "image", "supported_protocols": ["openai-images"], "peers": [{"peerId": "hh"}]},
@@ -3613,15 +3706,22 @@ mod tests {
             "no image model, none that only speaks Messages, none whose sellers say no tools, none without a seller; unstated is kept");
         assert_eq!((ms[0]["context_length"].as_u64(), ms[0]["reasoning"].as_bool(), ms[1]["context_length"].is_null()), (Some(1_000_000), Some(true), true));
         assert_eq!((&ms[0]["reference_price"], &ms[1]["reference_price"]), (&serde_json::json!([0.05, 0.48]), &Value::Null));
-        assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": "aa", "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
+        assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
             "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": "healthy"}));
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
         // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
-        assert_eq!(antseed_listed(&raw["data"][0]), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
-        assert_eq!(antseed_listed(&raw["data"][1]), Some(((1.5, 0.15, 12.0), None)), "cached a tenth of input where unstated");
-        assert_eq!(antseed_listed(&raw["data"][5]), None);
+        assert_eq!(antseed_listed(&raw["data"][0], None), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
+        assert_eq!(antseed_listed(&raw["data"][1], None), Some(((1.5, 0.15, 12.0), None)), "cached a tenth of input where unstated");
+        assert_eq!(antseed_listed(&raw["data"][5], None), None);
+        // a pinned seller: its own price, free where it is; none for a seller the model does not have
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&cc)), Some(((0.015, 0.0015, 0.06), Some((1_000_000, false)))));
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)).map(|p| p.0), Some((0.0, 0.0, 0.0)));
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&dd)), None);
         assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
                    (Some((1_000_000, false)), Some((1_000_000, false)), None), "by its id or an alias");
+        assert_eq!(antseed_window(&kept, &format!("{bb}@deepseek-v4.1-flash")), Some((1_000_000, false)), "pinned: the model's window");
+        assert_eq!((unpinned(&format!("{bb}@deepseek-v4.1-flash")), unpinned("deepseek-v4.1-flash-1017@fast"), unpinned("x@y")),
+                   ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017@fast", "x@y"), "only a 40-digit peer id is a seller");
         // rows: the id models.dev knows, its levels; "free" shown where a seller is, the route on the cheapest paid one
         let md = "=deepseek\ndeepseek-v4.1-flash\t0.05\t0.48\t0.018\thigh max\t1000000\n";
         ENV_AT.set(Some(vec![("ANTSEED_API_KEY".into(), "antseed_test".into())]));
@@ -3632,6 +3732,20 @@ mod tests {
         assert_eq!(ds.route, Some((ANTSEED.to_string(), "ANTSEED_API_KEY".to_string(), "0.0029,0.0007,0.0177".to_string())), "never taken for a free model");
         assert!(ds.note.contains("1 of 3 sellers free") && ds.note.contains("who sees the code") && ds.state == State::Ready, "{}", ds.note);
         assert!(ds.note.contains("its cheapest paid seller asks 5.8% of Antseed's reference price (0.05 / 0.48): it may serve another model"), "{}", ds.note);
+        // its sellers, each pinned by its id on the same key: free first, then by price; what Antseed says of each
+        assert_eq!(ds.pins.iter().map(|p| (p.provider.as_str(), p.model.clone())).collect::<Vec<_>>(),
+                   [("Forge", format!("{aa}@deepseek-v4.1-flash")), ("Best", format!("{bb}@deepseek-v4.1-flash")), ("Cent", format!("{cc}@deepseek-v4.1-flash"))]);
+        assert!(ds.pins.iter().all(|p| p.key_env == "ANTSEED_API_KEY" && p.state == State::Ready));
+        let auto = pinned(ds, 0);
+        assert!(auto.place.ends_with("tab pins a seller") && auto.model == ds.model && auto.route == ds.route);
+        let forge = pinned(ds, 1);
+        assert_eq!((forge.model.clone(), forge.label.as_str(), forge.price.as_str(), forge.route.as_ref().unwrap().2.as_str()),
+                   (format!("{aa}@deepseek-v4.1-flash"), "deepseek-v4.1-flash (Forge)", "free", "0,0,0"));
+        assert_eq!(forge.place, "Antseed, Forge only (100% success, 180 tok/s, trust 81; pinned; tab: next)");
+        let cent = pinned(ds, 3);
+        assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.06", "0.015,0.0015,0.06", "Antseed, Cent only (pinned; tab: next)"));
+        assert_eq!((pin_of(ds, &cent.model), pin_of(ds, &ds.model), pin_of(ds, "")), (Some(3), None, None));
+        assert_eq!(Seller { first_token_ms: Some(840), health: "degraded".into(), ..Seller::default() }.said(), "0.8 s first token, degraded");
         let fable = &rows[0];
         assert_eq!((fable.model.as_str(), fable.price.clone(), fable.route.as_ref().unwrap().2.as_str()), ("claude-fable-5-2", format!("{} / {}", per_m(1.5), per_m(12.0)), "1.5,0.15,12"),
                    "not in models.dev: its own id; the cheapest seller by input");

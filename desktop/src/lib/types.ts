@@ -147,7 +147,8 @@ const HYPHENED = new Set(["GPT", "GLM"]);
  * pretty_model); until desktop 0.1.78 every model but Claude's showed its id (design review 6). */
 export function modelLabel(id?: string | null): string {
   if (!id) return "";
-  let m = id.trim().split(/\s/)[0];
+  // a pinned Antseed seller's id carries its peer ("<40 hex>@deepseek-v4.1-flash"): the seller pill names it
+  let m = id.trim().split(/\s/)[0].replace(/^[0-9a-f]{40}@/i, "");
   // an OpenRouter alias ("~anthropic/claude-opus-latest"): the family, and that it follows the latest ("Claude Opus (latest)")
   const alias = m.match(/^~[\w.-]+\/(.+?)(-latest)?$/);
   if (alias) return `${modelLabel(alias[1])}${alias[2] ? " (latest)" : ""}`;

@@ -341,8 +341,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   cache, so tazuna sends the run's id as `x-session-affinity` (the conversation's last seller first, by its source); two
   free calls on one seller cached 99% on the second. Chat Completions for every model: its gateway refuses the x-api-key
   header tazuna's Messages calls carry. A row names a paid seller far under Antseed's reference price (Opus 5.5's cheapest
-  asked 2.5% of it). Next: a seller picker (a pin is `<peerId>@model`), and the full probe before any Antseed seller is
-  benchmarked or made a default.
+  asked 2.5% of it). A seller can be pinned, as Antseed Desktop's "Pin a seller": its id `<peerId>@model` on the same key
+  (the gateway takes the model's id or an alias after the peer, and then routes nothing), priced at that seller's price;
+  Tab in the terminal picker, a seller pill beside the model in the window, each seller with Antseed's price, success
+  rate, first token, tok/s and trust. Next: the full probe before any Antseed seller is benchmarked or made a default.
 - 2026-12-15: the live loop waits up to 100 ms for input at rest (0.4.11), after 250 ms everywhere was not kept on 0.4.8.
   The 250 ms test delayed messages and animations; this one keeps 16 ms whenever anything moves or is owed to the screen,
   and input wakes it at once. Wakeups at rest 56.4 → 9.8 a second (Claude Code 13.8), CPU 0.120 → 0.086%.
