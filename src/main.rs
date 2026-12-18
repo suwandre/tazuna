@@ -4579,7 +4579,8 @@ fn resume_choice(live: &live::Live, e: &Earlier) -> Option<models::Choice> {
 }
 
 fn on_earlier_route(live: &live::Live, e: &Earlier) -> bool {
-    live.model == e.model && live.provider.as_ref().is_some_and(|(_, var)| {
+    // an Antseed seller pinned or not is the same model on the same key: one gateway, one history
+    models::unpinned(&live.model) == models::unpinned(&e.model) && live.provider.as_ref().is_some_and(|(_, var)| {
         (!model_servers::is_key(var) && !model_servers::is_key(&e.key_env)) || *var == e.key_env
     })
 }
@@ -4596,7 +4597,11 @@ fn resume_in(cs: &[models::Choice], e: &Earlier) -> Option<models::Choice> {
     // key only, never moved to per-token billing unsaid; a run that logged its key's variable, on that variable
     let (provider, var) = if e.key_env.is_empty() && e.provider == "Mistral" { ("Mistral Vibe", "") } else { (e.provider.as_str(), e.key_env.as_str()) };
     let named = |c: &models::Choice| c.route.as_ref().is_some_and(|r| models::provider_name(&r.0, &r.1) == provider && (var.is_empty() || r.1 == var));
-    let same = |c: &&models::Choice| c.model == e.model && (!own || c.route.as_ref().is_some_and(|(_, var, _)| {
+    // a pinned Antseed seller (`<peer>@model`) is no row of its own: its model's row, pinned to it again (as the window's
+    // seller menu picks it, app_model_choice), or Any seller once that seller has left the list. Until 0.4.24 such a
+    // conversation opened on the default model, "no longer in the model list" (the user, 2026-12-18)
+    let base = models::unpinned(&e.model);
+    let same = |c: &&models::Choice| c.model == base && (!own || c.route.as_ref().is_some_and(|(_, var, _)| {
         if model_servers::is_key(var) || model_servers::is_key(&e.key_env) {
             *var == e.key_env // stable if the user renames the server, distinct even with identical model IDs
         } else if models::login_of(c).is_some_and(|l| !l.sign_in().is_empty()) {
@@ -4605,7 +4610,11 @@ fn resume_in(cs: &[models::Choice], e: &Earlier) -> Option<models::Choice> {
             e.provider.is_empty() || named(c)
         }
     }));
-    cs.iter().filter(fits).find(same).or_else(|| if own { None } else { cs.iter().find(fits) }).cloned()
+    let found = cs.iter().filter(fits).find(same);
+    if let Some(c) = found.filter(|_| base != e.model) {
+        return Some(models::pin_of(c, &e.model).map_or_else(|| c.clone(), |i| models::pinned(c, i)));
+    }
+    found.or_else(|| if own { None } else { cs.iter().find(fits) }).cloned()
 }
 
 /// Why `model` cannot run here now, in a few words ("no SubRouter key", "not trusted"), from the picker's reasons.
@@ -8655,6 +8664,37 @@ mod tests {
         // another seller, or none, is a switch, not the model in use
         assert!(!models::same_model(&cent, "glm-5.3-flash") && models::runs_on(&row, &cent.model) && !models::runs_on(&row, "glm-5.3"));
         assert_eq!(ui::model_short(&cent.model), ui::model_short("glm-5.3-flash"), "the header names the model, not the peer");
+    }
+
+    #[test]
+    fn a_conversation_on_a_pinned_antseed_seller_resumes_on_it() {
+        let ant = models::ANTSEED;
+        let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
+        let seller = |peer: &str, name: &str| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price: (0.1, 0.4), state: models::State::Ready,
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: None, success: None, first_token_ms: None, tps: None, health: "healthy".into() }) };
+        let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
+            place: "Antseed (2 sellers)".into(), efforts: vec![], price: "0.1 / 0.4".into(), note: String::new(), stale: false, state: models::State::Ready,
+            bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge"), seller(&b, "Cent")] };
+        let opus = models::Choice { model: "claude-opus-5-5".into(), label: "Claude Opus 5.5".into(), route: None, place: String::new(), efforts: vec![], price: String::new(),
+            note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
+        let cs = [opus, row];
+        let earlier = |model: &str| super::Earlier { id: "own-1-2".into(), ids: vec!["own-1-2".into()], model: model.into(), provider: "Antseed".into(),
+            key_env: "ANTSEED_API_KEY".into(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None };
+        // the seller it ran on, pinned again
+        let pinned = format!("{b}@glm-5.3-flash");
+        let c = super::resume_in(&cs, &earlier(&pinned)).expect("its model's row");
+        assert_eq!(c.model, pinned);
+        // that seller gone from the list: the same model on Any seller, still continued (not "no longer in the model list")
+        let gone = format!("{}@glm-5.3-flash", "c".repeat(40));
+        let c = super::resume_in(&cs, &earlier(&gone)).expect("Any seller");
+        assert_eq!(c.model, "glm-5.3-flash");
+        let mut live = crate::live::Live::new("glm-5.3-flash", "medium").unwrap();
+        live.provider = Some((ant.into(), "ANTSEED_API_KEY".into()));
+        assert!(super::on_earlier_route(&live, &earlier(&gone)), "another seller of the model is its route");
+        // unpinned as before
+        assert_eq!(super::resume_in(&cs, &earlier("glm-5.3-flash")).unwrap().model, "glm-5.3-flash");
+        // another model is not
+        assert!(super::resume_in(&cs, &earlier(&format!("{b}@glm-5.2"))).is_none());
     }
 
     #[test]
