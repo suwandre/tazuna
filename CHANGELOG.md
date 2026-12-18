@@ -16,6 +16,30 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.25 (2026-12-18): Antseed's gateway can run elsewhere than this machine
+
+- **Antseed's gateway can run on a server of the user's**, so each device pays from one wallet and Antseed's web console
+  keeps one history. Its address goes with its key, each user's own: on Antseed's page in /login (its address, then the
+  key), with Change on Antseed's row in the window's Settings, or as `ANTSEED_BASE_URL` (over the one saved). Unset, it is
+  this machine's (`http://localhost:8379`) as before. Billing at the serving seller's price, the spending cap, a run kept
+  on one seller, pinned sellers and the window's chats hold wherever it runs; a conversation or pick saved on this
+  machine's gateway goes on at the one set.
+- **A gateway off the user's machines is trusted with its host as well as antseed.com**: it sees the code too, as may the
+  proxy in front of it (boxd's ends the HTTPS connection). Saving its address trusts its host. Plain `http://` is refused
+  for it, as the key goes with each call; this machine and the user's network may use it.
+- **Its model list (2.8 MB) gets 30 s from a remote gateway**, read off the screen's thread, so the picker does not wait
+  on it (3 s, as before, from this machine's).
+- **A key the provider refuses** showed as "does not list <model>". It now says the model list was refused (HTTP 401)
+  and to check the key, for every provider.
+
+Checked on a gateway on a boxd VM: a session saved on this machine's gateway went on at it and, with a stand-in key, got
+the refused-key message (the gateway's keys are its own: Antseed Desktop's is refused). A chat through it is not yet run
+(it needs a key from that gateway's console). Tests cover the address as typed, trust, sessions saved before, Antseed's
+page in /login at 80×24 and the refused-key message.
+
+Nothing changes without a gateway set. Tier 0 on the Mac: binary 8,099,712 → 8,132,784 bytes (+0.4%); replay render 5-6
+ms on both; the footprint and token probe not run (the launch and the Claude path are unchanged).
+
 ## 0.4.24 (2026-12-18): a conversation on a pinned Antseed seller opens on it again
 
 - **A conversation on a pinned Antseed seller** opened on the default model (Claude Opus 5.5) when it was opened again,
