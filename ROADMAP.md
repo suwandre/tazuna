@@ -333,6 +333,16 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-18: Antseed's gateway may run elsewhere than this machine (the user's request: one gateway on a server of theirs,
+  so each device pays from one wallet and Antseed's web console keeps one history). Set per user with the key it goes
+  with: `ANTSEED_BASE_URL`, or its address on Antseed's page in /login and a gateway field on its row in the window's
+  Settings; unset, this machine's as before. Not as a model server: that is counted as the user's own machine (free, so
+  past the $1 cap), without sellers, trusted as the server's host. Antseed is known by `is_antseed` (the gateway set, or
+  this machine's: a session or pick saved before goes on at the one set), so billing, seller affinity, trust and Chat
+  Completions hold wherever it runs. A gateway off the user's machines sees the code too (and so may its host's proxy:
+  boxd's ends the HTTPS connection), so its host is trusted as well as antseed.com; plain http only to the user's own
+  machines, as the key goes with each call. Its 2.8 MB list gets 30 s from afar, read off the screen's thread. Its keys
+  are its own (Antseed Desktop's was refused): a refused model list now says so (HTTP 401) instead of "does not list".
 - 2026-12-18: Antseed joins the providers (the user's request): a peer-to-peer market whose gateway runs on the user's
   machine, one row a model, the gateway picking each call's seller. Three things a gateway on localhost meant until now do
   not hold for it: the sellers see the code (trusted as antseed.com through a provider's new `sees`, so trusting OmniRoute

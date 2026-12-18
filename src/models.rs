@@ -331,8 +331,11 @@ pub fn why_not(c: &Choice) -> Option<String> {
             "MISTRAL_VIBE_API_KEY" => " (the Vibe API key at chat.mistral.ai/code/extensions, under Advanced >)",
             _ => "",
         })),
-        State::Untrusted => Some(format!("not trusted: the code would go to {host}; /login allows it, or add the line {host} to {}",
-            crate::platform::home().unwrap_or_default().join(".config/tazuna/trusted-providers").display())),
+        State::Untrusted => {
+            let hosts = std::iter::once(host.to_string()).chain(gateway_host(url)).collect::<Vec<_>>();
+            Some(format!("not trusted: the code would go to {}; /login allows it, or add the line{} {} to {}", hosts.join(" and "),
+                if hosts.len() > 1 { "s" } else { "" }, hosts.join(" and "), crate::platform::home().unwrap_or_default().join(".config/tazuna/trusted-providers").display()))
+        }
         State::NotOnKey => Some(format!("not on your key: SubRouter does not let {var} use {} (the key's models: \
             https://subrouter.ai/console/keys)", c.model)),
         State::Ready | State::Unchecked => None,
@@ -343,14 +346,14 @@ pub fn why_not(c: &Choice) -> Option<String> {
 /// machine of the user's, or OmniRoute's accounts, which are subscriptions). Antseed's gateway is on this machine, but each
 /// call pays its seller.
 pub fn paid_to(url: &str, var: &str) -> Option<String> {
-    let antseed = url.trim_end_matches('/') == ANTSEED;
+    let antseed = is_antseed(url);
     (url != OMNIROUTE && !model_servers::is_key(var) && (antseed || !own_machine(host_of(url)))).then(|| provider_name(url, var))
 }
 
 /// Who sees the code a call to `url` sends, as the trusted list names it: the provider's `sees` where a gateway on this
-/// machine sends it on (Antseed: "antseed.com"), else the URL's host.
+/// machine sends it on (Antseed: "antseed.com"), else the URL's host. A gateway elsewhere sees it too: `gateway_host`.
 pub fn seen_by(url: &str) -> &str {
-    let at = url.trim_end_matches('/');
+    let at = listed(url);
     LOGINS.iter().find(|l| l.url == at && !l.sees.is_empty()).map_or_else(|| host_of(url), |l| l.sees)
 }
 
@@ -827,24 +830,151 @@ pub fn refresh_omniroute() {
     }
 }
 
-/// Antseed's gateway (docs: antseed.com/skill.md), as Antseed Desktop and `antseed gateway start` run it.
+/// Antseed's gateway (docs: antseed.com/skill.md), as Antseed Desktop and `antseed gateway start` run it on this machine:
+/// the provider's own URL in `LOGINS`, and the one used unless another is set (`antseed_url`).
 pub(crate) const ANTSEED: &str = "http://localhost:8379/v1";
 const ANTSEED_FILE: &str = "antseed-models.json";
 
-/// The model lists of the gateways on this machine (OmniRoute's, Antseed's), where the picker opens and at start.
-pub fn refresh_gateways() {
-    refresh_omniroute();
-    refresh_antseed();
+/// The variable, and keys.json's entry (`/login`, the desktop's Settings), naming an Antseed gateway elsewhere: one the user
+/// runs on a server of theirs (`antseed gateway start --public-url`), so each device uses one wallet and Antseed's web
+/// console keeps one history (the user, 2026-12-18). Each user's own: it goes with their key. Unset: `ANTSEED`.
+pub const ANTSEED_URL_VAR: &str = "ANTSEED_BASE_URL";
+
+/// keys.json's gateway as read (`ANTSEED_READ`): the file, its time then, the entry.
+type GatewayRead = (Option<std::path::PathBuf>, Option<std::time::SystemTime>, Option<String>);
+
+thread_local! {
+    /// The gateway keys.json names, with the file and its time when read: `antseed_url` is asked for each of thousands of
+    /// rows (`provider_of`), and the desktop's Settings may change it while a terminal runs.
+    static ANTSEED_READ: std::cell::RefCell<Option<GatewayRead>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A provider whose gateway runs on this machine: its list is read from there (`refresh_gateways`), not fetched as a keyed one.
+/// Antseed's gateway in use, its API's URL: `ANTSEED_URL_VAR` from the environment, else the one saved, else this
+/// machine's (`ANTSEED`). One that does not parse (`antseed_api`) is not used.
+pub fn antseed_url() -> String {
+    let saved = || {
+        if let Some(s) = SAVED.with_borrow(|s| s.as_ref().map(|v| v[ANTSEED_URL_VAR].as_str().map(String::from))) {
+            return s;
+        }
+        let p = keys_file();
+        let at = p.as_ref().and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        if let Some(u) = ANTSEED_READ.with_borrow(|r| r.as_ref().filter(|r| r.0 == p && r.1 == at).map(|r| r.2.clone())) {
+            return u;
+        }
+        let u = saved_key(ANTSEED_URL_VAR);
+        ANTSEED_READ.set(Some((p, at, u.clone())));
+        u
+    };
+    env_key(ANTSEED_URL_VAR).or_else(saved).and_then(|u| antseed_api(&u).ok()).unwrap_or_else(|| ANTSEED.into())
+}
+
+/// Whether `url` is Antseed's gateway: the one set, or this machine's. A session or a pick saved before the user set
+/// another stays Antseed's (billed per call, sent on to sellers, never a free server of the user's), and runs on the one
+/// set (`antseed_now`).
+pub fn is_antseed(url: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    url == ANTSEED || url == antseed_url()
+}
+
+/// The URL a run on `url` calls: the gateway set where `url` is Antseed's, else `url`.
+pub fn antseed_now(url: &str) -> String {
+    if is_antseed(url) { antseed_url() } else { url.to_string() }
+}
+
+/// `url` as `LOGINS` lists it: Antseed's own (`ANTSEED`) for its gateway wherever that runs, else `url` without a
+/// trailing slash.
+fn listed(url: &str) -> &str {
+    if is_antseed(url) { ANTSEED } else { url.trim_end_matches('/') }
+}
+
+/// The host of Antseed's gateway where it is not one of the user's machines: the gateway reads each call before a seller
+/// does, and so may the service in front of it (boxd's proxy ends the HTTPS connection), so it is trusted as well as
+/// antseed.com. None: `url` is not Antseed's, or its gateway is the user's own (this machine, their network, Tailscale).
+pub fn gateway_host(url: &str) -> Option<String> {
+    let gw = antseed_url();
+    (is_antseed(url) && !own_machine(host_of(&gw))).then(|| host_of(&gw).to_string())
+}
+
+/// The hosts that see the code of a provider's sessions, for the trusted list: its own (`Login::host`), and for Antseed a
+/// gateway elsewhere (`gateway_host`).
+pub fn login_hosts(l: &Login) -> Vec<String> {
+    let gw = if l.url == ANTSEED { gateway_host(ANTSEED) } else { None };
+    std::iter::once(l.host().to_string()).chain(gw).collect()
+}
+
+/// Where a provider's keys are made: its page, or for Antseed the console of the gateway set.
+pub fn login_page(l: &Login) -> String {
+    if l.url == ANTSEED { format!("{}/console", antseed_url().trim_end_matches("/v1")) } else { l.page.into() }
+}
+
+/// An Antseed gateway's address as typed (its API's or its console's, with or without the scheme) as its API's URL:
+/// https:// where none is typed. Refused: another scheme, a query, or plain http to a host that is not the user's own
+/// (the key goes with every call).
+pub fn antseed_api(typed: &str) -> anyhow::Result<String> {
+    let t = typed.trim();
+    let t = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    let (scheme, rest) = t.split_once("://").unwrap_or_default();
+    let host = host_of(&t);
+    if !matches!(scheme, "http" | "https") || host.is_empty() || t.contains(['?', '#', ' ', '@']) {
+        anyhow::bail!("not a gateway address: type its URL, as https://gateway.example.com");
+    }
+    if scheme == "http" && !own_machine(host) {
+        anyhow::bail!("{host} is not on your machine or network: use https://, as your key goes with every call");
+    }
+    let base = rest.split("/console").next().unwrap_or(rest).trim_end_matches('/');
+    let base = base.strip_suffix("/v1/models").or_else(|| base.strip_suffix("/v1")).unwrap_or(base).trim_end_matches('/');
+    Ok(format!("{scheme}://{base}/v1"))
+}
+
+/// Saves the Antseed gateway typed (`antseed_api`); nothing typed, or this machine's, takes the entry out. The URL now in
+/// use.
+pub fn save_antseed_url(typed: &str) -> anyhow::Result<String> {
+    let url = if typed.trim().is_empty() { None } else { Some(antseed_api(typed)?).filter(|u| u != ANTSEED) };
+    put_saved(ANTSEED_URL_VAR, url.map(Value::String))?;
+    Ok(antseed_url())
+}
+
+/// Antseed's kept list taken out (its gateway changed): the next refresh reads the one set, so the picker shows what that
+/// gateway lists, and nothing where it does not answer.
+pub fn forget_antseed_list(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(ANTSEED_FILE));
+}
+
+/// The model lists of the gateways (OmniRoute's, Antseed's), where the picker opens and at start. `wait`: on a thread
+/// that may wait, not the screen's; else a gateway elsewhere is read on a thread of its own (the internet may take seconds
+/// where this machine answers in 0.1 s) and the picker shows the list kept from before.
+pub fn refresh_gateways(wait: bool) {
+    refresh_omniroute();
+    if wait || antseed_on_this_machine() {
+        refresh_antseed();
+    } else if !ANTSEED_FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            refresh_antseed();
+            ANTSEED_FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+}
+
+/// A read of Antseed's list from a gateway elsewhere under way (`refresh_gateways`): one at a time.
+static ANTSEED_FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether Antseed's gateway set is on this machine (a loopback address), where it answers at once.
+fn antseed_on_this_machine() -> bool {
+    let gw = antseed_url();
+    let h = host_of(&gw);
+    h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
+/// A provider whose list comes from its gateway (`refresh_gateways`), not fetched as a keyed one: OmniRoute on this
+/// machine, Antseed wherever its gateway runs.
 pub fn gateway_here(l: &Login) -> bool {
     l.url == OMNIROUTE || l.url == ANTSEED
 }
 
 /// Antseed's model list into the data folder, trimmed (`trim_antseed`), at most every 5 minutes: Antseed itself refreshes
 /// its sellers that often (`peerRefreshIntervalMs`), and the whole list is 2.8 MB (0.1 s from the gateway, 2026-12-18), too
-/// much to read at every picker open. No key, or no gateway running: nothing, at once.
+/// much to read at every picker open. No key, or no gateway running: nothing (at once on this machine; a gateway elsewhere
+/// gets 30 s for the 2.8 MB).
 pub fn refresh_antseed() {
     let Some(k) = key("ANTSEED_API_KEY") else { return };
     let Ok(dir) = crate::labels::dir() else { return };
@@ -853,8 +983,9 @@ pub fn refresh_antseed() {
     if fresh {
         return;
     }
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).build().into();
-    let Ok(mut r) = http.get(&format!("{ANTSEED}/models")).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
+    let wait = if antseed_on_this_machine() { 3 } else { 30 };
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(wait))).build().into();
+    let Ok(mut r) = http.get(&format!("{}/models", antseed_url())).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
     let Ok(body) = r.body_mut().with_config().limit(40 << 20).read_to_string() else { return };
     let Some(list) = serde_json::from_str::<Value>(&body).ok().as_ref().and_then(trim_antseed) else { return };
     let tmp = dir.join(format!("{ANTSEED_FILE}.{}.tmp", std::process::id()));
@@ -919,6 +1050,8 @@ fn modelsdev_levels(md: &str) -> std::collections::HashMap<&str, &str> {
 /// for a free one.
 fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let l = LOGINS.iter().find(|l| l.url == ANTSEED).expect("Antseed is a provider");
+    // the gateway set, and who must be trusted: antseed.com for the sellers, and a gateway elsewhere's host
+    let (url, hosts) = (antseed_url(), login_hosts(l));
     let known = modelsdev_levels(md);
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
@@ -947,7 +1080,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
         });
         let state = if key(l.vars[0]).is_none() {
             State::NoKey
-        } else if !trusted(l.host()) {
+        } else if !hosts.iter().all(|h| trusted(h)) {
             State::Untrusted
         } else {
             State::Ready
@@ -979,7 +1112,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
         Some(Choice {
             model: model.to_string(),
             label: model.to_string(),
-            route: Some((ANTSEED.into(), l.vars[0].into(), route_price(i, o, c))),
+            route: Some((url.clone(), l.vars[0].into(), route_price(i, o, c))),
             place: format!("Antseed ({sellers})"),
             efforts,
             price: if free > 0 { "free".into() } else { format!("{} / {}", per_m(shown.0), per_m(shown.1)) },
@@ -1054,7 +1187,7 @@ pub fn same_model(c: &Choice, model: &str) -> bool {
 /// Whether the session's `model` runs on this row: `same_model`, or one of the row's Antseed sellers pinned (`pins`). For
 /// marking the row in the pickers; a pick compares `same_model`, so picking another seller or none switches.
 pub fn runs_on(c: &Choice, model: &str) -> bool {
-    same_model(c, model) || (c.route.as_ref().is_some_and(|r| r.0 == ANTSEED) && unpinned(model) != model && c.model == unpinned(model))
+    same_model(c, model) || (unpinned(model) != model && c.model == unpinned(model) && c.route.as_ref().is_some_and(|r| is_antseed(&r.0)))
 }
 
 /// A model's name from its id: claude-opus-5-5 → Claude Opus 5.5, gemini-4-argon → Gemini 4 Argon, gpt-oss-120b →
@@ -1775,7 +1908,7 @@ pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
     let url = url.trim_end_matches('/');
     let host = url.split("://").nth(1).unwrap_or(url);
     // Antseed's gateway is here, but its models are the sellers': their windows, from its list or models.dev
-    if url != ANTSEED && (local_server(url) || ["localhost", "127.", "[::1]", "0.0.0.0"].iter().any(|h| host.starts_with(h))) {
+    if !is_antseed(url) && (local_server(url) || ["localhost", "127.", "[::1]", "0.0.0.0"].iter().any(|h| host.starts_with(h))) {
         return None;
     }
     let dir = crate::labels::dir().ok();
@@ -1783,7 +1916,7 @@ pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
     let (mine, largest) = window_in(&modelsdev_tsv(dir.as_deref()), own, model);
     let kept = || {
         let list: Value = serde_json::from_str(&std::fs::read_to_string(dir.as_ref()?.join(kept_list(url)?)).ok()?).ok()?;
-        if url == ANTSEED {
+        if is_antseed(url) {
             return antseed_window(&list, model);
         }
         list["data"].as_array()?.iter().find(|m| m["id"] == model).and_then(listed_window)
@@ -1829,6 +1962,7 @@ pub fn listed_window(m: &Value) -> Option<(u64, bool)> {
 /// Where tazuna keeps the model list of the provider at `url` in the data folder (`refresh_openrouter`,
 /// `refresh_omniroute`, `refresh_lists`); None for one it keeps none of.
 fn kept_list(url: &str) -> Option<String> {
+    let url = listed(url);
     if let Some((_, name)) = keyed_lists().find(|(l, _)| l.url == url) {
         return Some(name);
     }
@@ -1838,7 +1972,7 @@ fn kept_list(url: &str) -> Option<String> {
 
 /// The API a provider's models all take ("chat", "responses", "messages"), by its URL; None: by the model's name.
 pub fn api_of(url: &str) -> Option<&'static str> {
-    let url = url.trim_end_matches('/');
+    let url = listed(url);
     if local_server(url) {
         return Some("chat");
     }
@@ -1863,7 +1997,7 @@ pub fn plan_pays_at(url: &str) -> bool {
 }
 
 fn login_at(url: &str, var: &str) -> Option<&'static Login> {
-    let url = url.trim_end_matches('/');
+    let url = listed(url);
     LOGINS.iter().find(|l| l.url == url && l.vars.contains(&var)).or_else(|| LOGINS.iter().find(|l| l.url == url))
 }
 
@@ -1971,6 +2105,7 @@ fn put_saved(var: &str, value: Option<Value>) -> anyhow::Result<std::path::PathB
     };
     crate::mcpc::write_private(&p, &v)?;
     SAVED.set(None);
+    ANTSEED_READ.set(None);
     Ok(p)
 }
 
@@ -2265,9 +2400,10 @@ pub const LOGINS: &[Login] = &[
     // a gateway on this machine (2026-11-17): the accounts and keys connected there behind one endpoint
     Login { name: "OmniRoute", vars: &["OMNIROUTE_API_KEY"], url: OMNIROUTE, page: "http://localhost:20128",
             place: "your OmniRoute dashboard (Endpoints)", ..OWN },
-    // Antseed's gateway on this machine (2026-12-18): a peer-to-peer market whose sellers each serve some models; each call
-    // goes to the seller its routing picks, and that seller sees the code, so it is trusted as antseed.com. Chat Completions
-    // for every model: the gateway refuses the x-api-key header tazuna's Messages calls carry (its docs, 2026-12-18)
+    // Antseed's gateway on this machine, or one the user runs elsewhere (`antseed_url`; 2026-12-18): a peer-to-peer market
+    // whose sellers each serve some models; each call goes to the seller its routing picks, and that seller sees the code,
+    // so it is trusted as antseed.com. Chat Completions for every model: the gateway refuses the x-api-key header tazuna's
+    // Messages calls carry (its docs, 2026-12-18)
     Login { name: "Antseed", vars: &["ANTSEED_API_KEY"], url: ANTSEED, page: "http://localhost:8379/console",
             place: "Antseed Desktop (API keys) or its gateway's console (Keys)", example: "antseed_...", api: "chat", sees: "antseed.com",
             note: "each call goes to a seller on the Antseed network, who sees the code: anyone can sell there (trust scores rate them)", ..OWN },
@@ -3765,5 +3901,64 @@ mod tests {
         assert_eq!((api_of(ANTSEED), kept_list(ANTSEED).as_deref(), gateway_here(l)), (Some("chat"), Some(ANTSEED_FILE), true));
         assert_eq!(modelsdev_levels("=a\nm\t1\t2\t\t\t9\n=b\nm\t1\t2\t\thigh max\t9\nn\t1\t2\t\t*\t9\n").into_iter().collect::<std::collections::BTreeMap<_, _>>(),
                    [("m", "high max"), ("n", "*")].into_iter().collect(), "the first section that names levels");
+    }
+
+    #[test]
+    fn an_antseed_gateway_elsewhere_is_antseed_and_its_host_must_be_trusted_too() {
+        const GW: &str = "https://gw.example.com/v1";
+        // the address as typed: its API's or its console's, with or without the scheme
+        for t in ["https://gw.example.com", "gw.example.com", " https://gw.example.com/ ", "https://gw.example.com/console",
+                  "https://gw.example.com/console/keys", "https://gw.example.com/v1/", "https://gw.example.com/v1/models"] {
+            assert_eq!(antseed_api(t).unwrap(), GW, "{t}");
+        }
+        // plain http only to the user's own machines (the key goes with every call)
+        assert_eq!((antseed_api("http://192.168.1.20:8379").unwrap(), antseed_api("http://pc.tail1234.ts.net:8379/").unwrap()),
+                   ("http://192.168.1.20:8379/v1".to_string(), "http://pc.tail1234.ts.net:8379/v1".to_string()));
+        for bad in ["http://gw.example.com", "ftp://gw.example.com", "https://", "https://u:p@gw.example.com", "https://gw.example.com/?a=1"] {
+            assert!(antseed_api(bad).is_err(), "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("tazuna-antseed-gw-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+        std::fs::create_dir_all(&dir).unwrap();
+        KEYS_AT.set(Some(dir.join("keys.json")));
+        ENV_AT.set(Some(vec![("ANTSEED_API_KEY".into(), "antseed_test".into())]));
+        // none set: this machine's, which needs no trust of its own
+        assert_eq!((antseed_url(), gateway_host(ANTSEED)), (ANTSEED.to_string(), None));
+        assert_eq!(save_antseed_url("gw.example.com/console").unwrap(), GW);
+        // set: Antseed's wherever it runs, and this machine's address too (a session from before goes on at the one set)
+        for url in [GW, &format!("{GW}/"), ANTSEED] {
+            assert!(is_antseed(url), "{url}");
+            assert_eq!((antseed_now(url), seen_by(url), gateway_host(url).as_deref()), (GW.to_string(), "antseed.com", Some("gw.example.com")), "{url}");
+            assert_eq!((paid_to(url, "ANTSEED_API_KEY").as_deref(), provider_name(url, "ANTSEED_API_KEY").as_str(), api_of(url), kept_list(url).as_deref()),
+                       (Some("Antseed"), "Antseed", Some("chat"), Some(ANTSEED_FILE)), "{url}");
+        }
+        assert!(!is_antseed("https://api.example.com/v1") && gateway_host("https://api.example.com/v1").is_none());
+        assert_eq!(antseed_now("https://api.example.com/v1"), "https://api.example.com/v1");
+        let l = LOGINS.iter().find(|l| l.name == "Antseed").unwrap();
+        assert_eq!((login_hosts(l), login_page(l)), (vec!["antseed.com".to_string(), "gw.example.com".into()], "https://gw.example.com/console".to_string()));
+        // its rows call it, and are ready only once both hosts are trusted; why not says both
+        let kept = serde_json::json!({"data": [{"id": "glm-5.3-flash", "aliases": [], "context_length": 200000, "reasoning": false, "reference_price": null,
+            "peers": [{"peerId": "a".repeat(40), "displayName": "Forge", "inputUsdPerMillion": 0.1, "outputUsdPerMillion": 0.4}]}]});
+        let rows = antseed_choices(&kept, "", &serde_json::json!({}), &|h: &str| h == "antseed.com");
+        assert_eq!((rows[0].route.as_ref().map(|r| r.0.as_str()), rows[0].state), (Some(GW), State::Untrusted));
+        assert!(why_not(&rows[0]).unwrap().contains("the code would go to antseed.com and gw.example.com"), "{:?}", why_not(&rows[0]));
+        let rows = antseed_choices(&kept, "", &serde_json::json!({}), &|h: &str| ["antseed.com", "gw.example.com"].contains(&h));
+        assert_eq!(rows[0].state, State::Ready);
+        assert!(runs_on(&rows[0], &format!("{}@glm-5.3-flash", "a".repeat(40))));
+        // the environment's wins over the one saved; one that does not parse is not used
+        ENV_AT.set(Some(vec![(ANTSEED_URL_VAR.into(), "http://10.0.0.5:8379".into())]));
+        assert_eq!((antseed_url(), gateway_host(ANTSEED)), ("http://10.0.0.5:8379/v1".to_string(), None), "on the user's network: nothing more to trust");
+        ENV_AT.set(Some(vec![(ANTSEED_URL_VAR.into(), "http://gw.example.com".into())]));
+        assert_eq!(antseed_url(), ANTSEED);
+        ENV_AT.set(Some(vec![]));
+        // this machine's again (nothing typed, or its address): the entry goes
+        assert_eq!(save_antseed_url("http://localhost:8379").unwrap(), ANTSEED);
+        assert!(saved_keys().get(ANTSEED_URL_VAR).is_none());
+        assert!(!is_antseed(GW), "no longer the gateway");
+        save_antseed_url(GW).unwrap();
+        assert_eq!((save_antseed_url("").unwrap(), antseed_url()), (ANTSEED.to_string(), ANTSEED.to_string()));
+        assert!(save_antseed_url("http://gw.example.com").is_err() && antseed_url() == ANTSEED, "refused: nothing saved");
+        ENV_AT.set(None);
+        KEYS_AT.set(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

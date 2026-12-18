@@ -1378,11 +1378,13 @@ fn check_data(url: &str, any: bool) -> Result<()> {
     if any || models::local_server(url) || model_servers::at(url).is_some() {
         return Ok(());
     }
-    // who sees the code: the host, or where a gateway here sends it on (Antseed's sellers, as antseed.com)
-    let host = models::seen_by(url);
-    if !trusted_host(host) {
-        let file = platform::home().unwrap_or_default().join(".config/tazuna/trusted-providers");
-        bail!("{host} is not on the trusted list ({}): it may store or use your code. Add it there, or run with --data any", file.display());
+    // who sees the code: the host, or where a gateway sends it on (Antseed's sellers, as antseed.com), and a gateway
+    // elsewhere than the user's machines
+    for host in std::iter::once(models::seen_by(url).to_string()).chain(models::gateway_host(url)) {
+        if !trusted_host(&host) {
+            let file = platform::home().unwrap_or_default().join(".config/tazuna/trusted-providers");
+            bail!("{host} is not on the trusted list ({}): it may store or use your code. Add it there, or run with --data any", file.display());
+        }
     }
     Ok(())
 }
@@ -1521,6 +1523,11 @@ struct LoginPick {
 /// no terminal command).
 #[inline(never)]
 fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Sender<serde_json::Value>, window: bool) -> Result<String> {
+    // Antseed's gateway elsewhere: its address first, then (the page stays open) its key, which its own console makes
+    if gateway_typed(l, typed) {
+        let keep = if models::key(l.vars[0]).is_some() { ", or esc keeps the key saved" } else { "" };
+        return Ok(format!("{}; now paste its key (its console: {}, Keys){keep}", gateway_save(l, typed, tx)?, models::login_page(l)));
+    }
     let mut said = vec![];
     // Mistral's two keys (one key under both until 0.1.198): what is unsure, and what this save says about it
     let (unsure, kind) = (models::mistral_other(l).and_then(|_| models::mistral_unsure()), models::mistral_typed(l, typed));
@@ -1544,7 +1551,7 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
             } else {
                 let tx = tx.clone();
                 std::thread::spawn(move || {
-                    if models::gateway_here(l) { models::refresh_gateways() } else { models::refresh_lists(l.vars) }
+                    if models::gateway_here(l) { models::refresh_gateways(true) } else { models::refresh_lists(l.vars) }
                     let _ = tx.send(json!({"type": "tazuna_lists"}));
                 });
             }
@@ -1553,10 +1560,7 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
         bail!("no key typed");
     }
     said.extend(models::settle_mistral(l, unsure, kind)?);
-    if !trusted_host(l.host()) {
-        trust_host(l.host())?;
-        said.push(format!("{} may see the code now (trusted-providers)", l.host()));
-    }
+    said.extend(trust_login(l)?);
     if from_env.is_some() {
         said.push("this terminal's key, now saved for tazuna in every folder".into());
     }
@@ -1565,6 +1569,57 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
     } else {
         String::new()
     }));
+    Ok(said.join("; "))
+}
+
+/// The hosts that see a provider's code put on the trusted list (`models::login_hosts`: Antseed's gateway elsewhere too),
+/// as a saved key or a sign-in does: what was added, for the message line.
+fn trust_login(l: &models::Login) -> Result<Option<String>> {
+    let new: Vec<String> = models::login_hosts(l).into_iter().filter(|h| !trusted_host(h)).collect();
+    for h in &new {
+        trust_host(h)?;
+    }
+    Ok((!new.is_empty()).then(|| format!("{} may see the code now (trusted-providers)", new.join(" and "))))
+}
+
+/// An Antseed gateway's address typed on its page in `/login` (https://…), not a key: one the user runs elsewhere.
+fn gateway_typed(l: &models::Login, typed: &str) -> bool {
+    let t = typed.trim();
+    l.url == models::ANTSEED && (t.starts_with("https://") || t.starts_with("http://"))
+}
+
+/// Antseed's gateway set (`/login`: its address typed; the window's Settings: its gateway field; nothing typed: this
+/// machine's): saved, its hosts trusted as a key's save trusts them, its list read from there. What it did.
+fn gateway_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> Result<String> {
+    let url = models::save_antseed_url(typed)?;
+    if let Ok(dir) = labels::dir() {
+        models::forget_antseed_list(&dir);
+    }
+    let mut said = vec![if models::env_value(&[models::ANTSEED_URL_VAR]).is_some() {
+        format!("saved, but {} in your environment wins over it: Antseed's gateway stays {url}", models::ANTSEED_URL_VAR)
+    } else {
+        format!("Antseed's gateway is {url} now")
+    }];
+    said.extend(trust_login(l)?);
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        models::refresh_gateways(true);
+        let _ = tx.send(json!({"type": "tazuna_lists"}));
+    });
+    Ok(said.join("; "))
+}
+
+/// The window's Antseed row: its gateway field (sent each time: a change saves it) and the key typed (none: the one saved).
+fn antseed_login(l: &'static models::Login, cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> Result<String> {
+    let (typed, key) = (cmd["url"].as_str().unwrap_or_default(), cmd["key"].as_str().unwrap_or_default());
+    let to = if typed.trim().is_empty() { models::ANTSEED.to_string() } else { models::antseed_api(typed)? };
+    let mut said = vec![];
+    if to != models::antseed_url() {
+        said.push(gateway_save(l, typed, tx)?);
+    }
+    if !key.trim().is_empty() || said.is_empty() {
+        said.push(login_save(l, key, tx, true)?);
+    }
     Ok(said.join("; "))
 }
 
@@ -1599,6 +1654,7 @@ fn app_key_login(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_jso
     let name = cmd["provider"].as_str().unwrap_or_default();
     let out = match models::LOGINS.iter().find(|l| l.name == name) {
         Some(l) if cmd["remove"] == true && models::mistral_other(l).is_some() && l.plan => models::remove_old_vibe().map(|()| "the key from before is removed".to_string()),
+        Some(l) if l.url == models::ANTSEED && cmd["url"].is_string() => antseed_login(l, cmd, tx),
         Some(l) => login_save(l, cmd["key"].as_str().unwrap_or_default(), tx, true),
         None => Err(anyhow::anyhow!("no provider {name}")),
     };
@@ -2417,7 +2473,7 @@ fn app_server(a: &Args) -> Result<()> {
                                         pending_lists.remove(name);
                                     }
                                 }
-                                _ => models::refresh_gateways(),
+                                _ => models::refresh_gateways(false),
                             }
                             // claude signed in or out since: read off this thread, the rows again when it changed
                             if cmd["op"] == "models" {
@@ -2603,8 +2659,8 @@ fn app_server(a: &Args) -> Result<()> {
                         // line
                         Some("settings") => {
                             let mut providers: Vec<serde_json::Value> = models::LOGINS.iter().map(|l| json!({
-                                "name": l.name, "host": l.host(), "page": l.page, "place": l.place, "example": l.example,
-                                "key": models::key_source(l.vars), "trusted": trusted_host(l.host()), "note": l.note, "warn": l.warns(),
+                                "name": l.name, "host": l.host(), "page": models::login_page(l), "place": l.place, "example": l.example,
+                                "key": models::key_source(l.vars), "trusted": models::login_hosts(l).iter().all(|h| trusted_host(h)), "note": l.note, "warn": l.warns(),
                                 "sign_in": l.sign_in(), "confirmed": !l.sign_in().is_empty() && oauth::confirmed(l),
                                 "plan_off": !l.sign_in().is_empty() && oauth::plan_declined(l),
                                 // a Gemini CLI account that needs its Google Cloud project: the row asks for it
@@ -2612,6 +2668,8 @@ fn app_server(a: &Args) -> Result<()> {
                                 // the same key saved for Mistral and Mistral Vibe: the row asks which it is
                                 "unsure": models::mistral_other(l).and_then(|_| models::mistral_unsure()).map(|u| if u == models::MistralUnsure::Pair { "pair" } else { "old_vibe" }),
                                 "hint": models::key_hint(l),
+                                // Antseed: the gateway in use, which its row can change (null: not a gateway's)
+                                "gateway": (l.url == models::ANTSEED).then(models::antseed_url),
                             })).collect();
                             // the model servers found running on this machine: theirs without a key
                             providers.extend(models::local_running().into_iter().map(|name| json!({
@@ -4840,7 +4898,7 @@ fn run_live(
             models::refresh_local();
             let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
             if stale {
-                models::refresh_gateways();
+                models::refresh_gateways(true);
             }
             for l in lists {
                 models::refresh_lists(l.vars);
@@ -5681,6 +5739,11 @@ fn run_live(
                 (Some(typed), KeyCode::Enter) => {
                     let l = &models::LOGINS[lp.sel - 1];
                     match login_save(l, typed, &status_tx, false) {
+                        // Antseed's gateway saved: the page stays for its key
+                        Ok(text) if gateway_typed(l, typed) => {
+                            s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
+                            typed.clear();
+                        }
                         Ok(text) => {
                             s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
                             login = None;
@@ -5727,7 +5790,7 @@ fn run_live(
                     // the page where keys are made opens in the browser, and the page here asks for the key (a sign-in's
                     // page says what signing in does first)
                     let l = &models::LOGINS[lp.sel - 1];
-                    lp.opened = l.sign_in().is_empty() && platform::open_url(l.page).is_ok();
+                    lp.opened = l.sign_in().is_empty() && platform::open_url(&models::login_page(l)).is_ok();
                     lp.shown = Some(Instant::now());
                     lp.form = Some(String::new());
                 }
@@ -7385,7 +7448,7 @@ fn app_refresh_lists(providers: impl IntoIterator<Item = &'static models::Login>
     if !refresh_public && lists.is_empty() { return; }
     let tx = tx.clone();
     std::thread::spawn(move || {
-        if refresh_public { models::refresh_gateways(); }
+        if refresh_public { models::refresh_gateways(true); }
         for l in lists {
             models::refresh_lists(l.vars);
             let _ = tx.send(json!({"type": "tazuna_list_finished", "provider": l.name}));
@@ -7652,7 +7715,12 @@ fn app_catalog() -> Result<Vec<models::Choice>> {
 fn app_model_choice(cs: &[models::Choice], cmd: &serde_json::Value) -> Option<models::Choice> {
     let want = (cmd["url"].as_str(), cmd["key_env"].as_str());
     let model = cmd["model"].as_str().unwrap_or_default();
-    let on = |c: &&models::Choice| (c.route.as_ref().map(|r| r.0.as_str()), c.route.as_ref().map(|r| r.1.as_str())) == want;
+    // a pick saved on Antseed's gateway before another was set: its rows, at the one set
+    let antseed = want.0.is_some_and(models::is_antseed) && !want.1.is_some_and(model_servers::is_key);
+    let on = |c: &&models::Choice| {
+        let (url, var) = (c.route.as_ref().map(|r| r.0.as_str()), c.route.as_ref().map(|r| r.1.as_str()));
+        var == want.1 && (url == want.0 || antseed && url.is_some_and(models::is_antseed))
+    };
     if let Some(c) = cs.iter().filter(on).find(|c| c.model == model) {
         return Some(c.clone());
     }
@@ -7778,7 +7846,8 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
 
 fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     // on this machine: OmniRoute's list as it is now (it follows the accounts logged in there), Antseed's every 5 minutes
-    models::refresh_gateways();
+    // (a gateway elsewhere off this thread: the list kept from before meanwhile)
+    models::refresh_gateways(false);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let cs = models::catalog(&labels::dir()?.join("routes.json"), trusted_host, keys, now);
     let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live)).collect();
@@ -7931,7 +8000,7 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
             .chain(models::LOGINS.iter().map(|l| {
                 let src = models::key_source(l.vars);
                 // its host is on the provider's page: the line fits 80 columns beside the longest name
-                let state = match (src.is_empty(), trusted_host(l.host())) {
+                let state = match (src.is_empty(), models::login_hosts(l).iter().all(|h| trusted_host(h))) {
                     (true, _) if !l.sign_in().is_empty() => "not signed in".to_string(),
                     (true, _) => "not logged in".to_string(),
                     (false, true) => src.to_string(),
@@ -7957,10 +8026,13 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                 "windsurf" => "Enter opens Windsurf's sign-in in your browser: sign in there with your Windsurf (Enterprise) account.".into(),
                 _ => format!("Enter shows a code to type on {}'s page, which opens in your browser.", l.name),
             };
-            Some(ui::LoginForm { name: l.name.into(), page: l.page.into(), opened: lp.opened, place: l.place.into(),
-                example: l.example.into(), typed: typed.chars().count(), host: l.host().into(), var: l.vars.join(" / "), note: models::key_hint(l).unwrap_or(l.note).into(),
+            Some(ui::LoginForm { name: l.name.into(), page: models::login_page(l), opened: lp.opened, place: l.place.into(),
+                example: l.example.into(), typed: typed.chars().count(), host: models::login_hosts(l).join(" and "), var: l.vars.join(" / "), note: models::key_hint(l).unwrap_or(l.note).into(),
                 has: models::key_source(l.vars).to_string(), confirm: l.warns() && !how.is_empty() && !oauth::confirmed(l), sign_in: how,
-                other: l.sign_in() == "chatgpt" })
+                other: l.sign_in() == "chatgpt", gateway: (l.url == models::ANTSEED).then(models::antseed_url),
+                // a gateway's address being typed shows as typed: it is no secret, and a typo in it should be seen
+                address: (l.url == models::ANTSEED && !typed.is_empty() && ["https://", "http://"].iter().any(|s| s.starts_with(typed.as_str()) || typed.starts_with(s)))
+                    .then(|| typed.clone()) })
         }),
     }
 }
@@ -9213,6 +9285,36 @@ not json"#;
         assert_eq!(super::escalation(true, None, true), None);
         assert_eq!(super::escalation(false, None, false), None); // claude alone: no default hand-over
         assert_eq!(super::escalation(false, mine.clone(), false), mine);
+    }
+
+    #[test]
+    fn a_hosted_antseed_gateway_takes_picks_saved_on_this_machines_and_needs_its_host_trusted() {
+        models::ENV_AT.set(Some(vec![(models::ANTSEED_URL_VAR.into(), "https://gw.example.com".into())]));
+        let gw = models::antseed_url();
+        assert_eq!(gw, "https://gw.example.com/v1");
+        let row = |url: Option<&str>| models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(),
+            route: url.map(|u| (u.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())), place: "Antseed (1 seller)".into(), efforts: vec![],
+            price: "0.1 / 0.4".into(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
+        let cs = [row(Some(&gw))];
+        // the window's pick saved while the gateway was this machine's: the row at the one set
+        let pick = |url: &str, var: &str| super::app_model_choice(&cs, &json!({"model": "glm-5.3-flash", "url": url, "key_env": var}));
+        assert_eq!(pick(models::ANTSEED, "ANTSEED_API_KEY").and_then(|c| c.route).map(|r| r.0), Some(gw.clone()));
+        assert!(pick("https://api.example.com/v1", "ANTSEED_API_KEY").is_none() && pick(models::ANTSEED, "OTHER_KEY").is_none());
+        // a row without a route (Claude's) still answers a pick that names none
+        let claude = [row(None)];
+        assert!(super::app_model_choice(&claude, &json!({"model": "glm-5.3-flash"})).is_some());
+        // the code goes to the gateway's host as well as to the sellers: both trusted, on either address
+        super::trust_host("antseed.com").unwrap();
+        let e = format!("{:#}", super::check_data(models::ANTSEED, false).unwrap_err());
+        assert!(e.starts_with("gw.example.com is not on the trusted list"), "{e}");
+        super::trust_host("gw.example.com").unwrap();
+        assert!(super::check_data(models::ANTSEED, false).is_ok() && super::check_data(&gw, false).is_ok());
+        // /login: an address typed on Antseed's page is its gateway, not a key; on another provider's page, a key
+        let login = |n: &str| models::LOGINS.iter().find(|l| l.name == n).unwrap();
+        assert!(super::gateway_typed(login("Antseed"), " https://gw.example.com") && super::gateway_typed(login("Antseed"), "http://10.0.0.5:8379"));
+        assert!(!super::gateway_typed(login("Antseed"), "antseed_abc") && !super::gateway_typed(login("Mortera"), "https://gw.example.com"));
+        let _ = std::fs::remove_file(super::trusted_file().unwrap());
+        models::ENV_AT.set(None);
     }
 
     #[test]

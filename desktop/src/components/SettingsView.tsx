@@ -97,6 +97,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [find, setFind] = useState("");
   const dialog = useDialog();
   const [keys, setKeys] = useState<Record<string, string>>({});
+  // Antseed's gateway as typed on its row while its key field is open (absent: the one in use, unchanged)
+  const [gateways, setGateways] = useState<Record<string, string>>({});
   const [askAny, setAskAny] = useState(false);
   const [keysNow, setKeysNow] = useState(() => localStorage.getItem(HOTKEY) ?? defaultHotkey);
   const [hotkeyNote, setHotkeyNote] = useState("");
@@ -236,12 +238,16 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   // back as a `signin` line for the row
   const save = async (name: string, key = keys[name] ?? "") => {
     setSigning((all) => { const { [name]: _, ...rest } = all; return rest; });
-    await core.login(name, key);
+    // a gateway's row sends its gateway field too: the core saves it when it changed
+    const gw = st?.providers.find((p) => p.name === name)?.gateway;
+    await core.login(name, key, gw != null ? gateways[name] ?? gw : undefined);
     closeKey(name);
     refresh(); core.models().catch(() => {});
   };
   // a key field closed (Cancel, Escape, saved): what was typed in it goes, so nothing abandoned is sent later
-  const closeKey = (name: string) => { setKeys((k) => ({ ...k, [name]: "" })); setKeyFor(null); };
+  const closeKey = (name: string) => { setKeys((k) => ({ ...k, [name]: "" })); setGateways(({ [name]: _, ...rest }) => rest); setKeyFor(null); };
+  // something to save on a row: a key typed, or (Antseed) its gateway changed
+  const savable = (p: Provider) => !!keys[p.name] || (p.gateway != null && gateways[p.name] != null && gateways[p.name].trim() !== p.gateway);
   // a Gemini CLI account's Google Cloud project, typed on its row when its sign-in said it needs one
   const [projects, setProjects] = useState<Record<string, string>>({});
   const input = "rounded-md border border-line-strong bg-card px-2 py-1 font-mono text-[12px] text-ink outline-none focus:border-accent placeholder:font-sans placeholder:text-faint";
@@ -273,6 +279,8 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
         className={`block truncate ${p.plan_off || p.unsure ? "text-warn" : p.key ? "text-ok" : "font-mono text-[11.5px] text-faint"}`}>{p.key ? capital(keyState(p.key)) : p.host}</span>
       {/* its terms, quiet; in the warning colour only where the account may be at risk or it may refuse tazuna */}
       {p.note && <span className={`block ${p.warn ? "text-warn" : "text-faint"}`}>{p.note}</span>}
+      {/* Antseed: the gateway its key is for (this machine's, or one the user runs elsewhere) */}
+      {p.gateway != null && <span title={p.gateway} className="block truncate font-mono text-[11.5px] text-faint">Gateway: {p.gateway}</span>}
       {/* a key the core cannot price for sure (Mistral's MISTRAL_API_KEY from the environment) */}
       {p.hint && <span className="block text-warn">{p.hint}</span>}
       {/* Mistral's key kept from before under Mistral Vibe: asked on both rows */}
@@ -305,10 +313,14 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
       </>}
       {!p.local && !p.sign_in && <>
         {keyFor === p.name ? <>
+          {/* Antseed's gateway: this machine's, or the address of one the user runs elsewhere (its key comes from its console) */}
+          {p.gateway != null && <input value={gateways[p.name] ?? p.gateway} onChange={(e) => setGateways((g) => ({ ...g, [p.name]: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === "Enter" && savable(p)) save(p.name); }} aria-label={`${p.name} gateway`} title="The gateway's address, as https://gateway.example.com; empty: this machine's"
+            placeholder="Gateway (empty: this machine's)" autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />}
           <input autoFocus type="password" value={keys[p.name] ?? ""} onChange={(e) => setKeys((k) => ({ ...k, [p.name]: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === "Enter" && keys[p.name]) save(p.name); if (e.key === "Escape") { e.stopPropagation(); closeKey(p.name); } }} aria-label={`${p.name} key`}
-            placeholder={p.key ? "Paste a new key" : `Paste a key${p.example ? ` (${p.example})` : ""}`} autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />
-          <button disabled={!keys[p.name]} onClick={() => save(p.name)} className={button}>Save</button>
+            onKeyDown={(e) => { if (e.key === "Enter" && savable(p)) save(p.name); if (e.key === "Escape") { e.stopPropagation(); closeKey(p.name); } }} aria-label={`${p.name} key`}
+            placeholder={p.key ? (p.gateway != null ? "Paste a new key (empty: keep it)" : "Paste a new key") : `Paste a key${p.example ? ` (${p.example})` : ""}`} autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />
+          <button disabled={!savable(p)} onClick={() => save(p.name)} className={button}>Save</button>
           <button onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
         </> : <>
           {/* the same key on Mistral and Mistral Vibe: the row's line asks which it is; yes keeps it here (nothing typed is sent)
@@ -320,7 +332,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           </>}
           {/* nothing typed saves the key the environment has (core: a login with no key and the key only there) */}
           {p.key === ENV_ONLY && <button onClick={() => save(p.name, "")} title="Keep this key for every start, readable by you only" className={button}>Save it</button>}
-          <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? "Replace key" : "Add key"}</button>
+          <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? (p.gateway != null ? "Change" : "Replace key") : "Add key"}</button>
         </>}
         <button onClick={() => core.openKeyPage(p.page).catch((e) => toast(`Could not open ${p.place}: ${e}`, { kind: "error" }))} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}

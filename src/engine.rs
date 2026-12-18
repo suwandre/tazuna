@@ -350,6 +350,8 @@ pub fn serve(args: &[String]) -> Result<()> {
     let flag = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let url = flag("--url").context("--url")?.trim_end_matches('/').to_string();
     let key_env = flag("--key-env").context("--key-env")?;
+    // a session on Antseed's gateway from before another was set goes on at the one set
+    let url = if crate::model_servers::is_key(&key_env) { url } else { crate::models::antseed_now(&url) };
     let model = flag("--model").context("--model")?;
     // empty: a model without effort levels, which gets no effort field (OpenAI refuses one)
     let effort = flag("--effort").filter(|e| !e.is_empty());
@@ -2638,6 +2640,7 @@ pub fn explore_serve(args: &[String]) -> Result<()> {
     let flag = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let url = flag("--url").context("--url")?.trim_end_matches('/').to_string();
     let key_env = flag("--key-env").context("--key-env")?;
+    let url = if crate::model_servers::is_key(&key_env) { url } else { crate::models::antseed_now(&url) };
     let model = flag("--model").context("--model")?;
     let effort = flag("--effort").or(Some("max".into()));
     let (call, api, price) = connect(&url, &key_env, &model)?;
@@ -3345,7 +3348,7 @@ fn chat(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value) -> Res
 /// `estimated_cost` from the price of the seller that served the call, having removed any the seller's own upstream sent
 /// (its source, 2026-12-18). Another provider's `estimated_cost` is left alone: its units are its own.
 fn antseed_cost(url: &str, mut r: Value) -> Value {
-    if url.trim_end_matches('/') == crate::models::ANTSEED && let Some(c) = r["usage"]["estimated_cost"].as_f64() {
+    if crate::models::is_antseed(url) && let Some(c) = r["usage"]["estimated_cost"].as_f64() {
         r["usage"]["cost"] = json!(c);
     }
     r
@@ -3461,7 +3464,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         // Antseed's gateway keeps a conversation on one seller only with a session key (a header or `prompt_cache_key`),
         // without one each call draws a seller by weight; each seller has its own cache (its source, 2026-12-18). The run's
         // id: the run stays where its cache is, and the gateway still moves it when that seller fails
-        let req = if url.trim_end_matches('/') == crate::models::ANTSEED { req.header("x-session-affinity", session_id()) } else { req };
+        let req = if crate::models::is_antseed(url) { req.header("x-session-affinity", session_id()) } else { req };
         // one extra header for every call, e.g. `X-Group: <group>` to pin an UnoRouter group per run (its automatic routing
         // picked groups whose long reasoning calls never returned)
         let extra = (!saved_server).then(|| std::env::var("TAZUNA_HEADER").ok()).flatten();
@@ -4205,10 +4208,14 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
         return Ok((price_override(&v)?, api(model.starts_with("gpt-"))));
     }
     let mut r = http.get(format!("{url}/models")).header("Authorization", format!("Bearer {key}")).call()?;
+    let status = r.status().as_u16();
     let list: Value = serde_json::from_str(&r.body_mut().with_config().limit(50 << 20).read_to_string()?)?;
+    if let Some(e) = list_refused(url, status, &list) {
+        return Err(e.into());
+    }
     // Antseed prices each seller, not the model: its row's price (or the pinned seller's), its sellers' window. Its rows
     // may run a model by an alias, a pinned one as <peerId>@<model>
-    if url.trim_end_matches('/') == crate::models::ANTSEED {
+    if crate::models::is_antseed(url) {
         let base = crate::models::unpinned(model);
         let m = list["data"].as_array().into_iter().flatten()
             .find(|m| m["id"] == base || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == base)))
@@ -4257,6 +4264,15 @@ fn host(url: &str) -> &str {
 }
 
 /// The model's entry in a provider's model list.
+/// A model list refused with an error instead of a list, said as such: a key the provider does not take read as "does not
+/// list" the model (an Antseed gateway on a server, given the key Antseed Desktop made, 2026-12-18; each gateway makes its
+/// own keys).
+fn list_refused(url: &str, status: u16, list: &Value) -> Option<ListError> {
+    let why = list["error"]["message"].as_str().or(list["error"].as_str()).filter(|_| !list["data"].is_array())?;
+    let key = if matches!(status, 401 | 403) { ": check its key with /login (the window: Settings › Providers)" } else { "" };
+    Some(ListError(format!("{} refused the model list (HTTP {status}: {why}){key}", host(url))))
+}
+
 fn listed<'a>(list: &'a Value, url: &str, model: &str) -> Result<&'a Value> {
     list["data"].as_array().into_iter().flatten().find(|m| m["id"] == model)
         .ok_or_else(|| ListError(format!("{} does not list {model}: pick another model with /model.", host(url))).into())
@@ -6721,6 +6737,19 @@ session: "s".into(),
         let r: Vec<f64> = events.iter().filter(|e| e["type"] == "result").map(|e| e["total_cost_usd"].as_f64().unwrap()).collect();
         assert_eq!(r, [2.0, 4.0], "at the reference price, not the plan's $0");
         assert!(events.iter().filter(|e| e["event"]["type"] == "message_delta").all(|e| e["event"]["tazuna_cost"] == 2.0));
+    }
+
+    #[test]
+    fn a_refused_model_list_says_the_key_not_a_missing_model() {
+        // the hosted gateway's answer to a key it did not make (2026-12-18)
+        let refused = json!({"error": {"message": "Invalid API key", "type": "authentication_error", "code": "invalid_api_key"}});
+        assert_eq!(list_refused("https://gw.example.com/v1", 401, &refused).map(|e| e.0).as_deref(),
+                   Some("gw.example.com refused the model list (HTTP 401: Invalid API key): check its key with /login (the window: Settings › Providers)"));
+        assert_eq!(list_refused("https://api.example.com/v1", 500, &json!({"error": "busy"})).map(|e| e.0).as_deref(),
+                   Some("api.example.com refused the model list (HTTP 500: busy)"));
+        // a list is a list, whatever else it carries; nothing said: not a refusal
+        assert!(list_refused("https://api.example.com/v1", 200, &json!({"data": [], "error": {"message": "partial"}})).is_none());
+        assert!(list_refused("https://api.example.com/v1", 200, &json!({"object": "list"})).is_none());
     }
 
     #[test]

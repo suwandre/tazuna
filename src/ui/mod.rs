@@ -1043,6 +1043,10 @@ pub struct LoginForm {
     pub confirm: bool,
     /// Another account can take its place (ChatGPT): `a`.
     pub other: bool,
+    /// Antseed: the gateway in use, which an address typed here changes (None: not a gateway's page).
+    pub gateway: Option<String>,
+    /// What is typed, shown as it is: a gateway's address, not a key (None: masked).
+    pub address: Option<String>,
 }
 
 /// `/resume`: this repo's earlier sessions, newest first ("8m ago · 2 messages · fix the login"), and the one selected.
@@ -2145,8 +2149,16 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             if !fm.note.is_empty() {
                 lines.extend(wrapped(&fm.note, th.warn));
             }
-            lines.push(Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled("•".repeat(fm.typed.min(iw.saturating_sub(3))), st(th.text)),
-                                       Span::styled("▍", st(th.accent))]));
+            // Antseed: the gateway the key is for, and how to use one elsewhere
+            if let Some(gw) = &fm.gateway {
+                lines.extend(wrapped(&format!("Gateway: {gw}. A gateway on another machine: type its address (https://…) and enter first, \
+                    then its key; http://localhost:8379 goes back to this machine's."), th.faint));
+            }
+            let typed = match &fm.address {
+                Some(a) => a.chars().rev().take(iw.saturating_sub(3)).collect::<Vec<_>>().into_iter().rev().collect(),
+                None => "•".repeat(fm.typed.min(iw.saturating_sub(3))),
+            };
+            lines.push(Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(typed, st(th.text)), Span::styled("▍", st(th.accent))]));
             // Mistral's unsure key: said where enter's meaning is, so it fits the page at 80x24
             if fm.has.starts_with("same key as") {
                 lines.extend(wrapped("The same key is saved for Mistral and Mistral Vibe: tazuna cannot tell whether it bills per token or the \
@@ -5911,7 +5923,7 @@ mod tests {
         assert!(draw(&wide, 80).join("\n").contains("xxx…"), "longer still: cut with …");
         p.form = Some(LoginForm { name: "Mortera".into(), page: "https://mortera.cloud".into(), opened: true, place: "your Mortera dashboard".into(),
             example: String::new(), typed: 5, host: "mortera.cloud".into(), var: "MORTERA_API_KEY".into(), has: String::new(), note: String::new(),
-            sign_in: String::new(), confirm: false, other: false });
+            sign_in: String::new(), confirm: false, other: false, gateway: None, address: None });
         // 60 columns: nothing cut, the long lines wrap
         for w in [60u16, 100] {
             let page = draw(&p, w).join("\n");
@@ -5924,7 +5936,7 @@ mod tests {
         // Vibe's warning as it is written, on the page of the row it is on, at 80x24 where the page is tightest: whole
         let vibe = crate::models::LOGINS.iter().find(|l| l.name == "Mistral Vibe").unwrap();
         p.form = Some(LoginForm { name: vibe.name.into(), page: vibe.page.into(), opened: true, place: vibe.place.into(), example: vibe.example.into(),
-            typed: 5, host: vibe.host().into(), var: vibe.vars.join(" / "), has: String::new(), note: vibe.note.into(), sign_in: String::new(), confirm: false, other: false });
+            typed: 5, host: vibe.host().into(), var: vibe.vars.join(" / "), has: String::new(), note: vibe.note.into(), sign_in: String::new(), confirm: false, other: false, gateway: None, address: None });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         term.draw(|f| draw_login(f, &p, Design::Cockpit.theme(), f.area())).unwrap();
         let b = term.backend().buffer().clone();
@@ -5933,13 +5945,31 @@ mod tests {
         for want in ["Since 2026-12-01", "other clients' calls as API use", "may break its terms", "Paste your Mistral Vibe API key", "esc cancels"] {
             assert!(page.contains(want), "{want}\n{page}");
         }
+        // Antseed's page: the gateway the key is for; an address typed shows as typed (a key stays masked), whole at 80x24
+        let ant = crate::models::LOGINS.iter().find(|l| l.name == "Antseed").unwrap();
+        let shown = |typed: usize, address: Option<&str>| {
+            let form = LoginForm { name: ant.name.into(), page: "http://localhost:8379/console".into(), opened: true, place: ant.place.into(),
+                example: ant.example.into(), typed, host: ant.host().into(), var: ant.vars.join(" / "), has: String::new(), note: ant.note.into(),
+                sign_in: String::new(), confirm: false, other: false, gateway: Some("http://localhost:8379/v1".into()), address: address.map(String::from) };
+            let p = LoginPanel { filter: String::new(), rows: vec![], selected: 1, form: Some(form) };
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| draw_login(f, &p, Design::Cockpit.theme(), f.area())).unwrap();
+            let b = term.backend().buffer().clone();
+            (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+                .replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let page = shown(26, Some("https://gw.example.com"));
+        for want in ["Gateway: http://localhost:8379/v1", "type its address (https://…)", "› https://gw.example.com▍", "esc cancels"] {
+            assert!(page.contains(want), "{want}\n{page}");
+        }
+        assert!(shown(5, None).contains("› •••••▍"));
     }
 
     #[test]
     fn a_sign_in_page_says_its_warning_how_it_goes_and_where_the_tokens_stay() {
         let mut p = LoginPanel { filter: String::new(), rows: vec![], selected: 1, form: Some(LoginForm { name: "SuperGrok".into(), page: "https://grok.com".into(), opened: false,
             place: String::new(), example: String::new(), typed: 0, host: "api.x.ai".into(), var: String::new(), has: String::new(),
-            note: "tazuna signs in as xAI's Grok CLI. Use at your own risk.".into(), sign_in: "Enter shows a code to type on SuperGrok's page.".into(), confirm: true, other: false }) };
+            note: "tazuna signs in as xAI's Grok CLI. Use at your own risk.".into(), sign_in: "Enter shows a code to type on SuperGrok's page.".into(), confirm: true, other: false, gateway: None, address: None }) };
         let draw = |p: &LoginPanel| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
             term.draw(|f| draw_login(f, p, Design::Cockpit.theme(), f.area())).unwrap();

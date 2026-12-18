@@ -171,7 +171,10 @@ export type Provider = { name: string; host: string; page: string; place: string
   /** a line on what the key may be (MISTRAL_API_KEY in the environment may be a Vibe key) */
   hint?: string | null;
   /** a Gemini CLI account needs its Google Cloud project (its last sign-in said so): the one given so far ("" none) */
-  needs_project?: string | null };
+  needs_project?: string | null;
+  /** Antseed: the gateway in use, its API's URL (this machine's, or one the user runs elsewhere); null or absent: not a
+   * gateway's row (or an older core) */
+  gateway?: string | null };
 /** A sign-in's progress (`ok` null: still going; its text says what to do: a code to type, the browser tab) and then its
  * outcome. `first`: the first sign-in on the ChatGPT plan, whose welcome shows once. */
 export type SignIn = { provider: string; ok?: boolean | null; text: string; first?: boolean };
@@ -340,7 +343,8 @@ export const core = {
     return got;
   },
   settings: () => to("op", { msg: { op: "settings" } }),
-  login: (provider: string, key: string) => to("op", { msg: { op: "login", provider, key } }),
+  /** `url`: Antseed's gateway as typed on its row (empty: this machine's); the core saves it when it changed */
+  login: (provider: string, key: string, url?: string) => to("op", { msg: { op: "login", provider, key, ...(url != null ? { url } : {}) } }),
   /** a sign-in (the core opens the browser and waits for it); `confirm`: the user confirmed the provider's warning */
   signIn: (provider: string, confirm = false, project?: string) => to("op", { msg: { op: "login", provider, confirm, ...(project != null ? { project } : {}) } }),
   /** Mistral Vibe's key kept from before (unsure "old_vibe"): taken out */
