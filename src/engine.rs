@@ -1490,7 +1490,9 @@ impl Loop {
                 a.as_u64().or(b.as_u64()).unwrap_or(0)
             };
             let prompt = n(&u["prompt_tokens"], &u["input_tokens"]);
-            (prompt, n(&u["completion_tokens"], &u["output_tokens"]), n(&u["prompt_tokens_details"]["cached_tokens"], &u["input_tokens_details"]["cached_tokens"]).min(prompt), 0)
+            // DeepSeek's own name for cache hits too: some of Antseed's sellers send only it (2026-12-18)
+            let cached = n(&u["prompt_tokens_details"]["cached_tokens"], &u["input_tokens_details"]["cached_tokens"]).max(u["prompt_cache_hit_tokens"].as_u64().unwrap_or(0));
+            (prompt, n(&u["completion_tokens"], &u["output_tokens"]), cached.min(prompt), 0)
         };
         if !summary {
             if !in_subagent() {
@@ -2337,7 +2339,8 @@ pub fn ask(url: &str, key: &str, model: &str, effort: &str, system: &str, prompt
     let text = reply_text(&r, api);
     let u = &r["usage"];
     let n = |a: &Value, b: &Value| a.as_u64().or(b.as_u64()).unwrap_or(0);
-    let cached = n(&u["input_tokens_details"]["cached_tokens"], &u["prompt_tokens_details"]["cached_tokens"]) + u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+    let cached = n(&u["input_tokens_details"]["cached_tokens"], &u["prompt_tokens_details"]["cached_tokens"]).max(u["prompt_cache_hit_tokens"].as_u64().unwrap_or(0))
+        + u["cache_read_input_tokens"].as_u64().unwrap_or(0);
     let input = n(&u["input_tokens"], &u["prompt_tokens"]) + if api == Api::Messages { cached } else { 0 };
     Ok((text, (input, cached.min(input), n(&u["output_tokens"], &u["completion_tokens"]))))
 }
@@ -6729,7 +6732,10 @@ session: "s".into(),
         let reply = |c: f64| json!({"choices": [{"message": {"content": "done"}}], "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "estimated_cost": c}});
         assert!(antseed_cost("https://api.example.com/v1", reply(0.5))["usage"]["cost"].is_null());
         assert_eq!((antseed_cost(&format!("{ant}/"), reply(0.5))["usage"]["cost"].as_f64(), antseed_cost(ant, json!({"usage": {}}))["usage"].get("cost")), (Some(0.5), None));
-        let replies = Rc::new(RefCell::new(VecDeque::from([antseed_cost(ant, reply(0.0123)), antseed_cost(ant, reply(0.0))])));
+        // a seller that names its cache hits only as DeepSeek does ("Best", 2026-12-18): they count as cache reads
+        let mut hits = reply(0.0);
+        hits["usage"]["prompt_cache_hit_tokens"] = json!(800_000);
+        let replies = Rc::new(RefCell::new(VecDeque::from([antseed_cost(ant, reply(0.0123)), antseed_cost(ant, hits)])));
         let events = Rc::new(RefCell::new(vec![]));
         let (r, ev) = (replies.clone(), events.clone());
         let mut l = Loop {
@@ -6773,6 +6779,8 @@ session: "s".into(),
         assert_eq!(totals, [0.0123, 0.0123], "Antseed's figure, not 1M tokens at the route's $2");
         let rows: Vec<f64> = events.iter().filter(|e| e["event"]["type"] == "message_delta").map(|e| e["event"]["tazuna_cost"].as_f64().unwrap()).collect();
         assert_eq!(rows, [0.0123, 0.0]);
+        let cached: Vec<u64> = events.iter().filter(|e| e["type"] == "result").map(|e| e["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0)).collect();
+        assert_eq!(cached, [0, 800_000], "{events:?}");
     }
 
     #[test]
