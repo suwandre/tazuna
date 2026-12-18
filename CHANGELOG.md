@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.24 (2026-12-18): a conversation on a pinned Antseed seller opens on it again
+
+- **A conversation on a pinned Antseed seller** opened on the default model (Claude Opus 5.5) when it was opened again,
+  as "no longer in the model list", its messages shown and a message from there starting a new conversation. In the
+  desktop app that was every switch away and back: an idle conversation's core closes, and coming back resumes it. A
+  pinned seller's id (`<peer>@model`) is no row of the model list but a seller of its model's row: it now goes on that row
+  with the same seller pinned, and on Any seller once that seller has left the list.
+
+No measurable metric changes (the fix is in resuming a conversation, not in a run). Checked on the user's conversations:
+the Antseed one resumes on its pinned seller, two on other providers as before; a test covers a pinned seller, a seller
+gone, an unpinned model and another model.
+
 ## 0.4.23 (2026-12-18): Antseed as a provider, with a seller picker
 
 - **Antseed** (a peer-to-peer market of AI sellers; Antseed Desktop runs its gateway on this machine) is a provider: a
