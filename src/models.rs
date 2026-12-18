@@ -868,13 +868,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
         let model = std::iter::once(id).chain(m["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str))
             .find(|a| known.contains_key(a)).unwrap_or(id);
         let peers = m["peers"].as_array()?;
-        let price = |p: &Value| Some((p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?, p["outputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?,
-                                      p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))));
-        let prices: Vec<(f64, f64, Option<f64>)> = peers.iter().filter_map(price).collect();
-        let cheapest = |ps: &mut dyn Iterator<Item = &(f64, f64, Option<f64>)>| ps.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).copied();
-        let free = prices.iter().filter(|p| p.0 == 0.0 && p.1 == 0.0).count();
-        let shown = cheapest(&mut prices.iter())?;
-        let (i, o, c) = cheapest(&mut prices.iter().filter(|p| p.0 > 0.0 || p.1 > 0.0)).unwrap_or(shown);
+        let (shown, (i, o, c), free) = antseed_prices(peers)?;
         let n = peers.len();
         let sellers = if n == 1 { "1 seller".to_string() } else { format!("{n} sellers") };
         let how = match free {
@@ -917,6 +911,28 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
     }).collect();
     rows.sort_by(|a, b| a.label.cmp(&b.label));
     rows
+}
+
+/// An Antseed model's sellers' prices (USD per million: input, output, cached): the cheapest (by input, the larger part of
+/// an agent's tokens), the cheapest paid one (the cheapest where all are free), and how many are free. None: no priced seller.
+type SellerPrice = (f64, f64, Option<f64>);
+fn antseed_prices(peers: &[Value]) -> Option<(SellerPrice, SellerPrice, usize)> {
+    let price = |p: &Value| Some((p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?, p["outputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?,
+                                  p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))));
+    let prices: Vec<SellerPrice> = peers.iter().filter_map(price).collect();
+    let cheapest = |ps: &mut dyn Iterator<Item = &SellerPrice>| ps.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).copied();
+    let shown = cheapest(&mut prices.iter())?;
+    let paid = cheapest(&mut prices.iter().filter(|p| p.0 > 0.0 || p.1 > 0.0)).unwrap_or(shown);
+    Some((shown, paid, prices.iter().filter(|p| p.0 == 0.0 && p.1 == 0.0).count()))
+}
+
+/// A run on an Antseed model given by `--provider` (an entry of its gateway's /models): the price its row's route has, the
+/// cheapest paid seller's (input, cached, output; cached a tenth of input where unstated), and the window its sellers state
+/// (`trim_antseed`). Each call is billed at Antseed's own figure anyway (engine.rs `antseed_cost`). None: no priced seller.
+pub(crate) fn antseed_listed(m: &Value) -> Option<((f64, f64, f64), Option<(u64, bool)>)> {
+    let (_, (i, o, c), _) = antseed_prices(m["peers"].as_array()?)?;
+    let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| listed_window(&t["data"][0]));
+    Some(((i, c.unwrap_or(i / 10.0), o), window))
 }
 
 /// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
@@ -3600,6 +3616,10 @@ mod tests {
         assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": "aa", "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
             "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": "healthy"}));
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
+        // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
+        assert_eq!(antseed_listed(&raw["data"][0]), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
+        assert_eq!(antseed_listed(&raw["data"][1]), Some(((1.5, 0.15, 12.0), None)), "cached a tenth of input where unstated");
+        assert_eq!(antseed_listed(&raw["data"][5]), None);
         assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
                    (Some((1_000_000, false)), Some((1_000_000, false)), None), "by its id or an alias");
         // rows: the id models.dev knows, its levels; "free" shown where a seller is, the route on the cheapest paid one
