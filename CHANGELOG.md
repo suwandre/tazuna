@@ -16,6 +16,33 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.23 (2026-12-18): Antseed as a provider, with a seller picker
+
+- **Antseed** (a peer-to-peer market of AI sellers; Antseed Desktop runs its gateway on this machine) is a provider: a
+  key from its gateway (Antseed Desktop, API keys) gives one row a model in /model and the desktop picker, the gateway
+  picking each call's seller. Its sellers see the code, so it is trusted as antseed.com, not as this machine: trusting
+  OmniRoute or a local server does not trust them. Each call is billed at the price of the seller that served it, as
+  Antseed reports it (`estimated_cost`). A row warns when its cheapest paid seller asks under a quarter of Antseed's own
+  reference price (Opus 5.5's cheapest asked 2.5%): it may serve another model than it names.
+- **A seller can be pinned**, as in Antseed Desktop's "Pin a seller": Tab in the terminal's picker, a seller pill beside
+  the model in the desktop app. Each seller shows its price, success rate, time to the first token, tokens a second and
+  trust score; "Any seller" lets the gateway pick again.
+- **Cache hits that a provider names only as DeepSeek does** (`prompt_cache_hit_tokens`) count as cache reads. Some
+  Antseed sellers send only that: a run on one recorded no cache reads where the gateway logged 3,200 (its cost was right).
+- An Antseed key needs a spending cap well above $0.30 for each call made within a minute: Antseed holds $0.30 a request
+  against the key's cap until about a minute after it ends, so a key capped at $1 refuses the fourth quick call.
+
+Checked before release (bench/antseedprobe.py, DeepSeek V4.1 Flash, under $0.002 in all). A free seller (Open Forge) and
+the cheapest paid one with a record ("Best"): the same tokenizer as OpenRouter's DeepSeek providers, the whole earlier
+prompt cached at each turn (87% on a conversation growing 4,700 tokens a turn), tool calls, streamed usage. On the paid
+seller, Antseed's cost for each of 14 calls was the seller's price times its tokens, cache reads at its cached price, and
+its payment channel signed the same. A real 4-turn run there cost $0.000012 by tazuna's count, $0.000011 by Antseed's
+ledger.
+
+Nothing changes for other providers. Tier 0 on the Mac: binary 8,033,568 → 8,099,712 bytes (+0.8%); replay render 5-7 ms
+on both; the footprint and token probe not run (the launch and the Claude path are unchanged). A picker open reads
+Antseed's list from its gateway at most every 5 minutes (0.1 s for its 2.8 MB), only with an Antseed key set.
+
 ## 0.4.22 (2026-12-17): a chat's message shows at once, not after claude starts
 
 - **A message sent in a chat, or with an earlier conversation picked, showed only after that conversation's summary was
