@@ -114,7 +114,7 @@ export const saveDraftFiles = (key: string, files: string[]) => {
   if (files.length) localStorage.setItem(DRAFT_FILES + key, JSON.stringify(files)); else localStorage.removeItem(DRAFT_FILES + key);
 };
 const draftFrom = (key: string): Earlier | null => { try { const v = JSON.parse(localStorage.getItem(DRAFT_FROM + key) ?? "null"); return v?.id && v?.title ? v : null; } catch { return null; } };
-const saveDraftFrom = (key: string, from: Earlier | null) => {
+export const saveDraftFrom = (key: string, from: Earlier | null) => {
   if (from) localStorage.setItem(DRAFT_FROM + key, JSON.stringify(from)); else localStorage.removeItem(DRAFT_FROM + key);
 };
 

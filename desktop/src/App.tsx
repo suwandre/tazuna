@@ -2,7 +2,7 @@ import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, 
 import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
-import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, type Completions } from "./components/Composer";
+import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, saveDraftFrom, type Completions } from "./components/Composer";
 import { DiffView } from "./components/DiffView";
 import { FilePeek, PEEK_FILE, type PeekRequest } from "./components/FilePeek";
 import { ReviewView } from "./components/ReviewView";
@@ -154,6 +154,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const kept = localStorage.getItem(DRAFT + key) ?? "";
     if (draft.text && !kept.trimEnd().endsWith(draft.text.trimEnd())) localStorage.setItem(DRAFT + key, [kept, draft.text].filter(Boolean).join("\n\n"));
     if (draft.files?.length) saveDraftFiles(key, [...new Set([...draftFiles(key), ...draft.files])]);
+    // the earlier conversation it continues from too (a refused send's chip, Continue in a new conversation's)
+    if (draft.earlier) saveDraftFrom(key, draft.earlier);
     if (tid === activeRef.current) onDraftRejected(draft);
   };
   // a send the core refused (send_rejected: claude not found, an untrusted folder), its words put back in the box: its
@@ -1423,8 +1425,10 @@ export default function App() {
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
     onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
-    // a new conversation in its folder (null for a plain chat, never home), holding the earlier one as a chip
-    onContinue={inTauri ? (t, p) => open(p?.path ?? null, undefined, { then: () => setDraft({ text: "", append: true, earlier: { id: t.id, title: t.title }, n: Date.now() }) }) : undefined}
+    // a new conversation in its folder (null for a plain chat, never home), holding the earlier one as a chip. Kept under
+    // its key, not only handed to the box on screen: an empty one already open is shown in the same render, and its box
+    // mounts with the draft already there and takes it for an old one (the chip went missing, 2026-12-18)
+    onContinue={inTauri ? (t, p) => open(p?.path ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
     onOpenCli={inTauri ? (t, p) => { core.openCli(p?.path ?? t.project ?? null, t.id).catch((e) => toast(`Could not open CLI: ${e}`, { kind: "error" })); } : undefined}
     onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
