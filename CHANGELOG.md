@@ -16,6 +16,27 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased: a lighter launch
+
+- **The run log is read a line at a time.** At each start tazuna labels this repo's older runs from git, and it parsed the
+  whole run log for that (11 MB on the bench Mac) into JSON values: the launch peaked at 124 MiB and kept 44 MiB. It now
+  reads only the four fields it uses, one line at a time.
+- **A recent signed-in reading spares starting claude at launch.** `claude auth status` starts the whole Claude Code
+  CLI (~100-120 MiB resident, 60 ms of CPU) at every launch. A signed-in reading from the last 12 hours now stands; a
+  login lost since shows on the first send, with tazuna's sign-in message, and the next launch asks claude again.
+
+Bench Mac (M5 Pro, AC), tazuna in the user's own home (5,828 sessions, an 11 MB run log), a repo with nothing to
+label, five warm launches each, physical footprint 5 s after start:
+
+| | 0.4.26 | Unreleased |
+|---|---:|---:|
+| Footprint, peak | 124 MiB (123.6-125.3) | 7 MiB (6.6-6.9) |
+| Footprint, after launch | 44 MiB | 7 MiB |
+| Peaks of tazuna and the processes it starts, summed | ~330 MiB | ~20 MiB |
+
+The PC bench's launch rounds start each CLI in a fresh home, where neither shows: no run log yet, and a first start
+still asks claude. tazuna's own peak there was ~33 MiB; most of its 133 MiB (Mac, 0.4.24) is those two claude calls.
+
 ## 0.4.26 (2026-12-19): a session ends with its terminal, also when started under nohup
 
 - **A screen session whose terminal closes now ends**, as any program in that terminal does, also when its launcher
