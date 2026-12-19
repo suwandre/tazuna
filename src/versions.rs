@@ -517,7 +517,8 @@ pub fn update_notice(data: &Path, now: u64) -> Option<String> {
     let newest = match cached["at"].as_u64() {
         Some(at) if now.saturating_sub(at) < 24 * 3600 => cached["latest"].as_str().map(String::from),
         _ => {
-            let found = latest(github_token().as_deref()).ok();
+            // no token: one call a day is far inside GitHub's 60 an hour, and a launch then starts no `gh` (2026-12-19)
+            let found = latest(None).ok();
             let _ = std::fs::write(&file, serde_json::json!({"at": now, "latest": found}).to_string());
             found
         }
