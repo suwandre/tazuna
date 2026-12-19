@@ -16,6 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.4.26 (2026-12-19): a session ends with its terminal, also when started under nohup
+
+- **A screen session whose terminal closes now ends**, as any program in that terminal does, also when its launcher
+  left the hangup signal ignored (`nohup`, a script started with it). Before, such a session kept running without its
+  terminal and spun a CPU core at 100% until killed: crossterm's reader retries a read that only returns end-of-file.
+  Seen on the bench Mac (a session orphaned by a stopped bench runner ran for 10 hours); reproduced with a reply
+  streaming and the terminal closed under `nohup`, and gone with the fix. A headless run (`--run`) keeps what its
+  launcher chose, so `nohup tazuna --run ...` still outlives its terminal.
+
 ## 0.4.25 (2026-12-18): Antseed's gateway can run elsewhere than this machine
 
 - **Antseed's gateway can run on a server of the user's**, so each device pays from one wallet and Antseed's web console
