@@ -16,6 +16,19 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.5.0 (2026-12-19): a full conversation's side chat runs its commands
+
+What changes for you: a side chat of a conversation in full now runs its commands as one in auto does, asking only before
+a destructive one; it asked before every command. It still changes no files (plan mode). In auto nothing changes, and in
+ask or edits it still asks.
+
+- 0.1.268's rule held for auto only. The window names the conversation's mode in its own words ("full"), and the `fork`
+  op compared it with claude's name for it ("bypassPermissions"), which the window never sends. It now reads the mode as
+  the `mode` op does (`side_trusted`).
+
+The version is a minor because more runs without asking: a full conversation's side chat runs commands that 0.4.27 asked
+about. The desktop app is 0.5.0 too, with this core. No prompt, tool or routing change: no token metric moves.
+
 ## 0.4.27 (2026-12-19): a lighter launch
 
 - **The run log is read a line at a time.** At each start tazuna labels this repo's older runs from git, and it parsed the
