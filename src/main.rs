@@ -2165,7 +2165,7 @@ fn app_server(a: &Args) -> Result<()> {
                             // a separate step from the window, a failed fork left it in the folder's usual mode)
                             let (mt, me) = live.set_mode("plan");
                             // its commands as the conversation's own in auto or full (live.rs `side_trust`)
-                            live.side_trust = matches!(cmd["mode"].as_str(), Some("auto" | "bypassPermissions"));
+                            live.side_trust = side_trusted(cmd["mode"].as_str());
                             if !word(id) {
                                 s.apply(&me, mt);
                                 info(&mut s, "no such conversation".into());
@@ -4535,6 +4535,13 @@ fn radix36(mut n: u64) -> String {
     }
     out.reverse();
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// A side chat whose conversation runs in auto or full runs its commands (live.rs `side_trust`). The window names the mode
+/// as its view does, in tazuna's words, as the `mode` op takes it: "full" was read as claude's "bypassPermissions", which
+/// the window never sends, and a full conversation's side chat asked before every command (the user, 2026-12-19).
+fn side_trusted(mode: Option<&str>) -> bool {
+    matches!(mode.and_then(session::mode_from), Some("auto" | "bypassPermissions"))
 }
 
 /// A value the window may put after a claude flag (a session id, a model, an effort): one plain word, never a flag.
@@ -9154,6 +9161,20 @@ not json"#;
         for bad in ["", "--dangerously-skip-permissions", "-x", "a b", "a;b", "a/b", &"x".repeat(81)] {
             assert!(!super::arg_word(bad), "{bad}");
         }
+    }
+
+    /// The side chat's trust from the mode as the window sends it, its view's word (session::mode_name): full's side chat
+    /// asked before every command, as "full" was read as claude's "bypassPermissions" (the user, 2026-12-19).
+    #[test]
+    fn a_side_chat_of_an_auto_or_full_conversation_runs_its_commands() {
+        fn view(claude: &str) -> Option<&str> {
+            Some(crate::session::mode_name(claude))
+        }
+        assert!(super::side_trusted(view("bypassPermissions")) && super::side_trusted(view("auto")), "full and auto");
+        for m in ["default", "acceptEdits", "plan", "review"] {
+            assert!(!super::side_trusted(view(m)), "{m}");
+        }
+        assert!(!super::side_trusted(None) && !super::side_trusted(Some("")) && !super::side_trusted(Some("bypassPermissions")));
     }
 
     #[test]
