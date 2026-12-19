@@ -553,7 +553,8 @@ Work and sessions (median per setup; `tazuna-claude` is tazuna on the Claude CLI
   Linux (15.4 s against Claude Code's 14.5 s, three sessions each): within the VM's spread, to recheck on a quiet host.
 - At launch tazuna still asks the same six hosts as in 0.4.17 (model catalogs and the update check); Codex 16 (Mac) and
   31 (Linux) requests, Dirge none.
-- Cline and Qwen Code showed no input box within the timeout on either system: excluded, to investigate.
+- Cline and Qwen Code showed no input box within the timeout on either system: left out of later rounds (not
+  used here; still in `pc_preflight.py`'s inventory).
 - Mac caveats: the first idle round overlapped the user's input; the clean rerun (`ac-idle-2`, 90 windows) matches it
   within 2%, and only the rerun is reported. One sustained trial was cut by a stop and rerun; an orphaned tazuna from
   that stop spun a core for 10 hours (an ignored SIGHUP under `nohup`), fixed in 0.4.26.

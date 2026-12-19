@@ -17,7 +17,8 @@ step() {
   ~/py "$@" >> $L/$name.out 2>> $L/$name.err
   log "end $name rc=$? $(( $(date +%s) - t0 ))s"
 }
-CLIS=(tazuna claude codex opencode pi omp freehand vibe maki dirge kilo cline aider crush goose gemini copilot qwen)
+# Cline and Qwen Code left out (2026-12-19): never showed an input box on either system, and not used here
+CLIS=(tazuna claude codex opencode pi omp freehand vibe maki dirge kilo aider crush goose gemini copilot)
 ~/py bench/pc_storage.py $S > $L/storage.jsonl 2> $L/storage.err
 step screen bench/pc_screen.py $S $L/screen.jsonl "${CLIS[@]}"
 step startup bench/pc_screen.py --startup $S $L/startup.jsonl tazuna claude dirge maki goose pi

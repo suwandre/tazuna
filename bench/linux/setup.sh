@@ -51,10 +51,8 @@ install() {
     npmi codex @openai/codex@0.177.4 codex
     npmi pi @earendil-works/pi-coding-agent@1.10.0 pi
     npmi kilo @kilocode/cli@7.8.40 kilo
-    npmi cline cline@3.0.76 cline
     npmi gemini-cli @google/gemini-cli@0.73.0 gemini
     npmi copilot @github/copilot@1.0.125 copilot
-    npmi qwen-code @qwen-code/qwen-code@0.30.0 qwen
     # Python CLIs
     export UV_TOOL_DIR=$S/tools/uv UV_TOOL_BIN_DIR=$S/tools/uv/bin
     uv tool install -q aider-chat==0.86.2 --python 3.12 && ln -sf ../tools/uv/bin/aider bin/aider
