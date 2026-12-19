@@ -1,0 +1,6 @@
+{"setup": "tazuna", "entry_bytes": 9749224, "installed_bytes": 9749224, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "claude", "entry_bytes": 305488744, "installed_bytes": 305488744, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "codex", "entry_bytes": 9290, "installed_bytes": 13706, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "opencode", "entry_bytes": 274344112, "installed_bytes": 274344112, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "pi", "entry_bytes": 160, "installed_bytes": 25424320, "external_runtime_bytes": 149367008, "archive_bytes": null}
+{"setup": "omp", "entry_bytes": 326432944, "installed_bytes": 326432944, "external_runtime_bytes": 0, "archive_bytes": null}

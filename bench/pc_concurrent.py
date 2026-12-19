@@ -29,6 +29,8 @@ PROTOCOL = 'concurrent-v1'
 LIMIT_MIB = 3072
 
 
+BUSY_LIMIT = float(os.environ.get('PC_BUSY_LIMIT', .6))
+
 class Headroom:
     def __init__(self):
         self.ticks = pc.host_clock()
@@ -48,7 +50,8 @@ class Headroom:
             busy = pc.busy_cores(self.before, after, os.cpu_count())
             self.load.append(busy)
             self.last, self.before = now, after
-            if busy >= .6 * os.cpu_count():
+            # 60% of the Mac's 18 cores is a busy host; on a small VM the test alone can pass it (PC_BUSY_LIMIT)
+            if busy >= BUSY_LIMIT * os.cpu_count():
                 raise RuntimeError('stopping: host CPU busy')
         elif not force:
             return
@@ -191,7 +194,8 @@ def trial(root, setup, count):
                 raise ValueError('shutdown timeout')
     time.sleep(.3)
     result['remaining'] = sum(tree.remaining() for _, tree, _, _ in clients)
-    if result['remaining']:
+    # Linux: recorded, and the next check_staging ends it (omp's worker, Cline's hub); the Mac stops
+    if result['remaining'] and sys.platform != 'linux':
         raise RuntimeError('stopping: observed a surviving process')
     result.update(sampled_peak_mib=round(budget.peak, 2), busiest_cores=max(budget.load, default=None))
     return result

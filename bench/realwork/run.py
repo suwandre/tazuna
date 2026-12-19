@@ -15,6 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# a boxd VM's /tmp is a RAM disk of half the memory: six Go runs' caches filled 16 GB (2026-12-18). On Linux the work trees
+# and caches go to ~/benchtmp when it exists; the jail hides the home folder as it hides /tmp, so runs stay apart
+if sys.platform == "linux" and (Path.home() / "benchtmp").is_dir():
+    tempfile.tempdir = str(Path.home() / "benchtmp")
 # BENCH_SET=tasks-hard: a separate task set with its own runs and results
 SET = os.environ.get("BENCH_SET", "tasks")
 TASKS, RUNS, RESULTS = HERE / SET, HERE / ("runs" if SET == "tasks" else f"runs-{SET}"), HERE / ("results.jsonl" if SET == "tasks" else f"results-{SET}.jsonl")
@@ -543,8 +547,9 @@ def setup_workdir(task, w):
         # (ours, not the agent's: outside the jail on macOS, whose sandbox-exec profile has no way out to the module proxy,
         # 2026-12-08; the Linux jail reaches it through its bridge)
         senv = {**os.environ, **cur_go_env(), "GOPROXY": os.environ.get("GOPROXY", "https://proxy.golang.org,direct")}
-        if sys.platform == "darwin":
-            senv.pop("BENCH_JAIL", None)
+        # on Linux too: the jail's own network has only loopback and the agents' proxy, no route to the module proxy
+        # (a fresh boxd VM, 2026-12-18)
+        senv.pop("BENCH_JAIL", None)
         r = sh(g["setup"], w, shell=True, env=senv)
         if not r.returncode:
             break
@@ -827,7 +832,7 @@ def parse_pi_events(stdout, stderr, rc):
 
 
 # pi's own catalog entry for each SubRouter model: (catalog file, id there)
-PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "nemotron-3-ultra-550b-a55b": ("deepseek", "deepseek-flash"), "hy4-flash": ("deepseek", "deepseek-flash"), "gpt-oss-120b": ("deepseek", "deepseek-flash"), "mortera-cloud": ("deepseek", "deepseek-flash"), "mortera-cloud-fast": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
+PI_CATALOG = {"deepseek-v4.1-flash-1017": ("deepseek", "deepseek-flash"), "deepseek-v4.1-flash-1214": ("deepseek", "deepseek-flash"), "deepseek-v4-1-flash-1017": ("mistral", "deepseek-v4-1-flash-1017"), "zai-glm-5-3-flash": ("mistral", "zai-glm-5-3-flash"), "mistral-small-2603": ("mistral", "mistral-small-2603"), "deepseek-v4.1-flash:free": ("deepseek", "deepseek-flash"), "router": ("deepseek", "deepseek-flash"), "nemotron-3-ultra-550b-a55b": ("deepseek", "deepseek-flash"), "hy4-flash": ("deepseek", "deepseek-flash"), "gpt-oss-120b": ("deepseek", "deepseek-flash"), "mortera-cloud": ("deepseek", "deepseek-flash"), "mortera-cloud-fast": ("deepseek", "deepseek-flash"), "gpt-6.1-sol": ("openai", "gpt-6.1-sol"),
               "glm-5.3": ("zai", "glm-5.3"), "minimax-m3.1-flash": ("minimax", "MiniMax-M3.1-Flash"),
               "gpt-6-astra": ("openai", "gpt-6-astra")}
 

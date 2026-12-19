@@ -112,6 +112,12 @@ class Tree:
         self.seen = {}
         self.tids = {}
 
+    def usage(self, pid):
+        """pc_mac's liveness probe (pc_edges): an object with the start the seen keys use, or None when gone."""
+        from types import SimpleNamespace
+        s = stat(pid)
+        return SimpleNamespace(start=s[0]) if s else None
+
     def remaining(self):
         return sum(1 for pid, start in self.seen if (s := stat(pid)) and s[0] == start)
 

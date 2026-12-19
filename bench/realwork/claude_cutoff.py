@@ -9,7 +9,7 @@ guard's state file) every 60 s; no calls of its own. Ends when the grid's script
 
   nohup python3 claude_cutoff.py ../STOP-CLAUDE &
 """
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from datetime import datetime
 from pathlib import Path
 
@@ -38,7 +38,7 @@ while True:
         STOP.touch()
         log(f"STOP: 5-hour window at {five}% after the weekly reset; {STOP.name} set, no new Claude runs from now on")
         break
-    if subprocess.run(["pgrep", "-f", "claude-grid.sh"], capture_output=True).returncode != 0:
+    if subprocess.run(["pgrep", "-f", os.environ.get("GRID_SCRIPT", "claude-grid.sh")], capture_output=True).returncode != 0:
         log("the grid's script is gone; the watcher ends")
         break
     time.sleep(60)

@@ -4,7 +4,11 @@
 # Each step resumes its own output; the log is ~/logs/round.log. The energy screens are Mac-only.
 S=$HOME/stage
 L=$HOME/logs
-mkdir -p $L
+mkdir -p $L $HOME/tmp
+# /tmp is a RAM disk on the boxd VM (7.9 GB): the repository screen needs 10 GiB on disk
+export TMPDIR=$HOME/tmp
+# 60% of 4 cores is reached by a CLI's own start-up burst: stop only when the host is nearly full
+export PC_BUSY_LIMIT=${PC_BUSY_LIMIT:-.9}
 log() { echo "$(date '+%F %T') $*" >> $L/round.log; }
 step() {
   local name=$1; shift

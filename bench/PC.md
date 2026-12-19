@@ -515,6 +515,50 @@ launch, tazuna nothing measurable. From 2026-12-17 the launch round (`pc_screen.
 `single-marker-v2-startup`) launches each CLI once, unrecorded, before its first recorded launch; cold launches are
 `pc_cold.py`'s.
 
+## 0.4.24 round, Mac and Linux, 2026-12-18 to 12-19
+
+The full round again on tazuna 0.4.24, the other CLIs at the 0.4.9 round's versions (Claude Code 2.1.346, Dirge 0.27.1,
+Goose 1.63.0, Maki 0.7.4, pi 1.10.0, ...). **Mac:** the M5 Pro on AC, unattended, the same sandbox. **Linux:** a boxd VM
+(4 vCPU AMD EPYC, 16 GiB, Frankfurt) behind the loopback-only firewall ([Linux](#linux)). Never pooled: the tables are
+separate, and Linux "wakes" are voluntary context switches. Rows without screen previews:
+[Mac](realwork/pc-0424-mac/), [Linux](realwork/pc-0424-linux/). Medians; times in ms, memory in MiB, CPU in ms.
+
+| CLI | Mac: input | Mac: cold input | Mac: idle footprint | Mac: idle CPU / 60 s | Linux: input | Linux: cold input | Linux: idle footprint | Linux: idle CPU / 60 s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **tazuna 0.4.24** | **10.3** | **20.6** | **4.4** | **28.7** | **14.2** | **17.2** | **1.3** | **31.9** |
+| Dirge | 38.7 | 62.8 | 16.8 | 472.0 | 122.8 | 122.8 | 12.1 | 655.7 |
+| Goose | 45.8 | 101.1 | | | 138.2 | 189.4 | | |
+| Maki | 54.3 | 88.7 | 37.5 | 1018.8 | 192.1 | 198.1 | 29.0 | 1235.7 |
+| Claude Code | 76.4 | 256.3 | 42.8 | 102.8 | 188.4 | 229.5 | 27.1 | 136.3 |
+| pi | 180.4 | 225.8 | 98.3 | 1.1 | 411.0 | 438.6 | 74.8 | 1.2 |
+| Codex | | | 38.9 | 114.8 | | | 28.7 | 179.0 |
+| Freehand | | | 42.1 | 836.1 | | | 33.7 | 955.0 |
+| OMP | | | 164.3 | 520.5 | | | 201.9 | 573.1 |
+| OpenCode | | | 281.8 | 665.4 | | | 248.7 | 703.4 |
+
+Work and sessions (median per setup; `tazuna-claude` is tazuna on the Claude CLI path):
+
+| Setup | Mac: work CPU | Mac: work peak | Mac: 100-turn peak | Mac: 10-min CPU | Mac: 10-min peak | Linux: work CPU | Linux: 100-turn peak | Linux: 10-min CPU | Linux: 10-min peak |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **tazuna** | **38.7** | **14.5** | **58.1** | **11,885** | **58.6** | **50.2** | **29.7** | **15,384** | **24.9** |
+| tazuna-claude | 186.6 | 182.1 | 131.8 | 17,937 | 132.2 | 294.8 | 68.9 | 21,930 | 84.0 |
+| Claude Code | 143.5 | 168.7 | 178.8 | 13,113 | 178.6 | 260.3 | 145.6 | 14,518 | 149.3 |
+| Codex | 125.4 | 117.9 | 49.6 | | | 349.2 | 72.9 | | |
+| Freehand | 141.8 | 53.5 | 55.2 | | | 286.9 | 47.4 | | |
+| pi | 324.3 | 151.7 | 149.1 | | | 709.3 | 125.9 | | |
+| OMP | 939.4 | 674.2 | | | | 2,389.6 | | | |
+
+- tazuna is first at launch on both systems (cold and warm) and has the smallest idle footprint; pi idles at the
+  least CPU (it sleeps), tazuna next. The ten-minute session is the one place tazuna's own loop is not the lowest CPU on
+  Linux (15.4 s against Claude Code's 14.5 s, three sessions each): within the VM's spread, to recheck on a quiet host.
+- At launch tazuna still asks the same six hosts as in 0.4.17 (model catalogs and the update check); Codex 16 (Mac) and
+  31 (Linux) requests, Dirge none.
+- Cline and Qwen Code showed no input box within the timeout on either system: excluded, to investigate.
+- Mac caveats: the first idle round overlapped the user's input; the clean rerun (`ac-idle-2`, 90 windows) matches it
+  within 2%, and only the rerun is reported. One sustained trial was cut by a stop and rerun; an orphaned tazuna from
+  that stop spun a core for 10 hours (an ignored SIGHUP under `nohup`), fixed in 0.4.26.
+- Linux: the leftover processes the round ended are in the rows' `left_running` (omp's worker daemon, Cline's hub).
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
@@ -619,7 +663,7 @@ do not apply to Windows or Linux: those get their own once their baselines exist
 
 ## Remaining
 
-[Phase tracker in ROADMAP.md](../ROADMAP.md#pc-benchmark-phases-2026-12-14-v049). Mac edge cases done 2026-12-15. Next: **Windows**, then the Linux VM, then a frozen baseline per machine before any tuning.
+[Phase tracker in ROADMAP.md](../ROADMAP.md#pc-benchmark-phases-2026-12-14-v049). Mac edge cases done 2026-12-15. Linux VM round done (0.4.24, 2026-12-19). Next: **Windows**, then a frozen baseline per machine before any tuning.
 
 Mac edge cases, run on AC with the local simulator only: tazuna own loop, tazuna via the official Claude CLI, and stock Claude Code.
 
