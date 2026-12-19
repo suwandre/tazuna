@@ -8727,7 +8727,7 @@ mod tests {
         // the window's seller menu sends the seller's id on the row's provider: the row pinned to it; Auto, the row
         let pick = |model: &str| super::app_model_choice(&cs, &json!({"model": model, "url": ant, "key_env": "ANTSEED_API_KEY"}));
         let cent = pick(&format!("{b}@glm-5.3-flash")).unwrap();
-        assert_eq!((cent.model.clone(), cent.route.as_ref().unwrap().2.as_str(), cent.price.as_str()), (format!("{b}@glm-5.3-flash"), "0.1,0.01,0.4", "0.1 / 0.4"));
+        assert_eq!((cent.model.clone(), cent.route.as_ref().unwrap().2.as_str(), cent.price.as_str()), (format!("{b}@glm-5.3-flash"), "0.1,0.01,0.4", "0.1 / – / 0.4"));
         assert_eq!(pick("glm-5.3-flash").unwrap().model, "glm-5.3-flash");
         assert!(pick(&format!("{}@glm-5.3-flash", "c".repeat(40))).is_none(), "a seller gone from the list");
         assert!(super::app_model_choice(&cs, &json!({"model": format!("{b}@glm-5.3-flash"), "url": "https://api.example.com/v1", "key_env": "ANTSEED_API_KEY"})).is_none());
@@ -8739,7 +8739,7 @@ mod tests {
         assert_eq!((rows[0]["current"].as_bool(), rows[0]["seller"].as_str()), (Some(true), Some("Cent")), "{}", rows[0]);
         assert_eq!(rows[0]["sellers"][0], json!({"model": format!("{a}@glm-5.3-flash"), "name": "Forge", "price": "free", "trust": 81.0, "success": 0.97,
                                                   "first_token_ms": 900, "tps": 41.0, "health": "healthy"}));
-        assert_eq!(rows[0]["sellers"][1]["price"], "0.1 / 0.4");
+        assert_eq!(rows[0]["sellers"][1]["price"], "0.1 / – / 0.4");
         live.model = "glm-5.3-flash".into();
         let (rows, _) = super::app_models(&cs, &live, true);
         assert!(rows[0]["seller"].is_null() && rows[0]["sellers"].as_array().unwrap().len() == 2, "Auto: no seller pinned");

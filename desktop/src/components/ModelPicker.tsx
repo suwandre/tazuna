@@ -65,12 +65,16 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?:
   return p.down ? { style: { ...style, marginTop: p.lift + 8 }, side: "top-full origin-top" } : { style: { ...style, marginBottom: p.lift + 8 }, side: "bottom-full origin-bottom" };
 }
 
-/** "$ per M in / out" said evenly: "0.021 / 0.064" for "0.0213 / 0.0639", "1.4 / 4.4", "free" for "0 / 0". */
+/** "$ per M in / cached / out" said evenly: "0.069 / 0.0046 / 0.4" for "0.0693 / 0.0046 / 0.396", "0.3 / – / 0.9" (no
+ * cached price listed), "free" for "0 / – / 0"; a pair "in / out" too. */
 export function price(p: string): string {
-  const n = p.split("/").map((x) => Number(x.trim()));
-  if (n.length !== 2 || n.some(Number.isNaN)) return p;
-  if (n.every((x) => x === 0)) return "free";
-  return n.map((x) => (x === 0 ? "0" : x >= 1 ? String(+x.toFixed(2)) : String(+x.toPrecision(2)))).join(" / ");
+  const parts = p.split("/").map((x) => x.trim());
+  const n = parts.map(Number);
+  const cachedGap = parts.length === 3 && parts[1] === "–";
+  if (parts.length < 2 || parts.length > 3 || n.some((x, i) => Number.isNaN(x) && !(cachedGap && i === 1))) return p;
+  const [input, output] = [n[0], n[n.length - 1]];
+  if (input === 0 && output === 0) return "free";
+  return parts.map((_, i) => (cachedGap && i === 1 ? "–" : n[i] === 0 ? "0" : n[i] >= 1 ? String(+n[i].toFixed(2)) : String(+n[i].toPrecision(2)))).join(" / ");
 }
 
 /** A model priced at nothing ("0 / 0", "free", or a free promotion "free until …"; review 24, D8). */
@@ -338,7 +342,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             padding + spacer match the row button (pr-2) + pin column (w-6 mr-1.5) so header, enabled, and disabled rows align 0 px */}
         {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] pb-0.5 pl-3 pr-0 pt-1.5 text-[11px] text-faint">
           <span className="flex-1" />{scored && <span className="w-[64px] flex-none text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
-          <span className="w-[136px] flex-none pr-2 text-right" title="dollars per million tokens: input / output">$ per M, in / out</span>
+          <span className="w-[168px] flex-none pr-2 text-right" title="dollars per million tokens: input / cached input / output (– where the provider lists no cached price)">$ per M, in / cached / out</span>
           <span className="mr-1.5 w-6 flex-none" aria-hidden="true" /></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && (query || prov !== "All") && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
@@ -360,7 +364,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
               const channel = dup ? (c.model.includes("/") ? c.model.split("/")[0] : c.label && c.label !== baseName ? c.label : c.model) : "";
               // one unified calm tooltip per row (avoids 3 nested competing tooltips flickering horizontally)
               const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]
-                : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price)} per M tokens` : ""].filter(Boolean).join(", ");
+                : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price).replaceAll(" / ", " / $").replace("$–", "–")} per M tokens (${c.price.split("/").length === 3 ? "in / cached / out" : "in / out"})` : ""].filter(Boolean).join(", ");
               return (
               <div key={`${key}|${ck}`} className="group flex items-center hover:bg-hover">
                 <button data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : pick(c))} title={rowTip}
@@ -372,7 +376,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                     {key === FREE && <span className="block truncate text-[11.5px] text-faint">{unDot(c.provider)}</span>}
                   </span>
                   {scored && <span className="w-[64px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums text-faint">{c.bench}</span>}
-                  <span className={`w-[136px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${isFree(c) && !c.why_not ? "text-ok" : "text-muted"}`}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
+                  <span className={`w-[168px] flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${isFree(c) && !c.why_not ? "text-ok" : "text-muted"}`}>{c.model_server ? "model server" : c.price === "plan" ? (c.why_not ? shortWhy(c.why_not) : "on your plan") : price(c.price)}</span>
                 </button>
                 {!c.why_not ? (
                   <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${baseName}` : `Pin ${baseName}`} title={isPin ? "Unpin" : "Pin to top"}

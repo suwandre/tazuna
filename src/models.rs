@@ -154,7 +154,7 @@ pub fn pinned(c: &Choice, i: usize) -> Choice {
         r.2 = route_price(p.price.0, p.price.1, p.cached);
     }
     c.label = format!("{} ({})", c.label, p.provider);
-    c.price = if p.price == (0.0, 0.0) { "free".into() } else { format!("{} / {}", per_m(p.price.0), per_m(p.price.1)) };
+    c.price = if p.price == (0.0, 0.0) { "free".into() } else { price_text(p.price.0, p.price.1, p.cached) };
     c.state = p.state;
     match &p.seller {
         Some(s) => {
@@ -184,6 +184,13 @@ fn per_m(x: f64) -> String {
     }
     let s = format!("{x:.*}", (2 - x.log10().floor() as i32).max(0) as usize);
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+
+/// The price column's text, USD per M: "input / cached input / output", "–" for a cached price the list does not state
+/// (the route still counts a tenth of input then: `route_price`). Agents send mostly cached input, so a seller's cache
+/// discount can matter more than its input price (the user, 2026-12-20).
+fn price_text(input: f64, output: f64, cached: Option<f64>) -> String {
+    format!("{} / {} / {}", per_m(input), cached.map_or("–".into(), per_m), per_m(output))
 }
 
 /// The list built into tazuna (bench/routes.py ship): what a user gets when there is no routes.json from our bench. The
@@ -511,7 +518,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             place: if host != "subrouter.ai" { host.to_string() } else if providers.is_empty() { "SubRouter".into() } else { format!("SubRouter ({})", providers.join(", ")) },
             // only the levels that differ (DeepSeek: off, high, max); a route that names none offers them all
             efforts: if distinct.is_empty() { LEVELS.iter().map(|e| e.to_string()).collect() } else { distinct.iter().map(|e| e.to_string()).collect() },
-            price: if plan { "plan".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
+            price: if plan { "plan".into() } else { price_text(input, output, r["price"][2].as_f64()) },
             // a route added without our checks (Mortera's models, 2026-11-09) says so instead of a cache share and a date
             note: if r["unchecked"] == true {
                 format!("not checked yet: prices from {}'s list; effort levels, cache and quality not measured", r["via"].as_str().unwrap_or(host))
@@ -609,7 +616,7 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
             route: Some(("https://subrouter.ai/v1".into(), key.into(), route_price(input, output, None))),
             place: format!("SubRouter, {} providers", c["providers"].as_u64().unwrap_or(0)),
             efforts: claude_efforts(model).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
-            price: format!("{} / {}", per_m(input), per_m(output)),
+            price: price_text(input, output, None),
             note: "unchecked: SubRouter picks the provider (the price is the cheapest one's)".into(),
             stale: false,
             state: if self::key(key).is_none() {
@@ -698,7 +705,7 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             // each model's own under `reasoning_efforts` where Mortera lists them (54 of 133, 2026-12-16)
             efforts: claude_efforts(id).or_else(|| model_servers::parse_efforts(&m["reasoning_efforts"], false))
                 .unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
-            price: format!("{} / {}", per_m(input), per_m(output)),
+            price: price_text(input, output, usd("cache")),
             note: "not checked yet: prices from Mortera's list; effort levels, cache and quality not measured".into(),
             stale: false,
             state: if key("MORTERA_API_KEY").is_none() {
@@ -739,7 +746,7 @@ fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> boo
             route: Some(("https://openrouter.ai/api/v1".into(), "OPENROUTER_API_KEY".into(), route_price(input, output, per_m_usd("input_cache_read")))),
             place: "OpenRouter".into(),
             efforts,
-            price: format!("{} / {}", per_m(input), per_m(output)),
+            price: price_text(input, output, per_m_usd("input_cache_read")),
             note: if free {
                 "free on OpenRouter: rate-limited (a few dozen calls a minute and a daily cap, which one agent task can use up), and its providers may keep or train on your prompts".into()
             } else {
@@ -786,7 +793,7 @@ fn kenari_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -
             route: Some(("https://kenari.id/v1".into(), "KENARI_API_KEY".into(), route_price(input, output, usd("cache_read")))),
             place: "Kenari".into(),
             efforts,
-            price: if free { "free".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
+            price: if free { "free".into() } else { price_text(input, output, usd("cache_read")) },
             note: if free {
                 "free on kenari: 5 calls a minute and 50 a day without a top-up (one agent task can use that up), 1,000 a day after a Rp 10,000 top-up".into()
             } else {
@@ -1041,28 +1048,44 @@ fn modelsdev_levels(md: &str) -> std::collections::HashMap<&str, &str> {
     out
 }
 
+/// How many of models.dev's providers list each model id: the maker's own spelling is the common one (gpt-6.3-astra: OpenAI
+/// and opencode, openai-gpt-63-astra: Venice alone, 2026-12-20).
+fn modelsdev_counts(md: &str) -> std::collections::HashMap<&str, usize> {
+    let mut out = std::collections::HashMap::new();
+    for id in md.lines().filter(|l| !l.starts_with('=') && !l.starts_with('#')).filter_map(|l| l.split('\t').next()) {
+        *out.entry(id).or_insert(0) += 1;
+    }
+    out
+}
+
 /// Antseed's models as picker rows (`trim_antseed`'s list), one a model, each run as the id models.dev knows among its
 /// aliases where one is (27 of 505 on 2026-12-18; Antseed's own ids spell versions with dashes, deepseek-v4-1-flash), so its
 /// window, effort levels and scores are found. The gateway picks the seller of each call (the conversation's last one first: engine.rs
 /// sends the session as its affinity key) and Antseed bills each call at its seller's price, which tazuna reads from the
-/// reply (`usage.estimated_cost`). Shown: "free" where a seller is free, else the cheapest seller's price (by input, the
-/// larger part of an agent's tokens); the route keeps the cheapest paid seller's, so a model with paid sellers is not taken
+/// reply (`usage.estimated_cost`). Shown: "free" where a seller is free, else the cheapest seller's price for an agent's
+/// call (`per_call`: mostly cached input), as input / cached / output; the route keeps the cheapest paid seller's, so a model with paid sellers is not taken
 /// for a free one.
 fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let l = LOGINS.iter().find(|l| l.url == ANTSEED).expect("Antseed is a provider");
     // the gateway set, and who must be trusted: antseed.com for the sellers, and a gateway elsewhere's host
     let (url, hosts) = (antseed_url(), login_hosts(l));
-    let known = modelsdev_levels(md);
+    let (known, listed) = (modelsdev_levels(md), modelsdev_counts(md));
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
+        // of its names models.dev knows, the one most of its providers list (the id first on a tie): Antseed's id may be
+        // one provider's own spelling, openai-gpt-63-astra (Venice's) for gpt-6.3-astra
         let model = std::iter::once(id).chain(m["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str))
-            .find(|a| known.contains_key(a)).unwrap_or(id);
+            .filter(|a| known.contains_key(a))
+            .fold(None, |best: Option<&str>, a| match best {
+                Some(b) if listed.get(b) >= listed.get(a) => Some(b),
+                _ => Some(a),
+            }).unwrap_or(id);
         let peers = m["peers"].as_array()?;
         let (shown, (i, o, c), free) = antseed_prices(peers)?;
         let n = peers.len();
         let sellers = if n == 1 { "1 seller".to_string() } else { format!("{n} sellers") };
         let how = match free {
-            0 => format!("the gateway picks one of {sellers} a call, billed at that seller's price (shown: the cheapest)"),
+            0 => format!("the gateway picks one of {sellers} a call, billed at that seller's price (shown: the cheapest for an agent's call, mostly cached input)"),
             f if f == n => "free (free sellers limit requests)".to_string(),
             f => format!("{f} of {sellers} free (they limit requests); a call to a paid one is billed at its price"),
         };
@@ -1094,7 +1117,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
                 key_env: l.vars[0].into(),
                 price,
                 state,
-                cached: p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x)),
+                cached: antseed_cached(p),
                 model: format!("{peer}@{model}"),
                 seller: Some(Seller {
                     peer: peer.into(),
@@ -1106,8 +1129,9 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
                 }),
             })
         }).collect();
-        // cheapest first; at one price, the more trusted
-        pins.sort_by(|a, b| a.price.0.total_cmp(&b.price.0).then(a.price.1.total_cmp(&b.price.1))
+        // cheapest for an agent's call first (`per_call`: mostly cached input); at one price, the more trusted
+        let cost = |p: &Pin| per_call(p.price.0, p.price.1, p.cached.unwrap_or(p.price.0));
+        pins.sort_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.price.0.total_cmp(&b.price.0))
             .then(b.seller.as_ref().and_then(|s| s.trust).unwrap_or(0.0).total_cmp(&a.seller.as_ref().and_then(|s| s.trust).unwrap_or(0.0))));
         Some(Choice {
             model: model.to_string(),
@@ -1115,7 +1139,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
             route: Some((url.clone(), l.vars[0].into(), route_price(i, o, c))),
             place: format!("Antseed ({sellers})"),
             efforts,
-            price: if free > 0 { "free".into() } else { format!("{} / {}", per_m(shown.0), per_m(shown.1)) },
+            price: if free > 0 { "free".into() } else { price_text(shown.0, shown.1, shown.2) },
             note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not checked yet: effort levels, cache and quality not measured"]),
             stale: false,
             state,
@@ -1128,21 +1152,38 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
     rows
 }
 
-/// An Antseed model's sellers' prices (USD per million: input, output, cached): the cheapest (by input, the larger part of
-/// an agent's tokens), the cheapest paid one (the cheapest where all are free), and how many are free. None: no priced seller.
+/// An Antseed seller's cached-input price (USD per M): the one it states, else its input price, as Antseed bills it
+/// (`cachedInputUsdPerMillion ?? inputUsdPerMillion`, @antseed/node seller-request-handler.js, 2026-12-20). None: no
+/// input price either.
+fn antseed_cached(p: &Value) -> Option<f64> {
+    p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x)).or(p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x)))
+}
+
+/// What an agent's call costs at a price (USD per M: input, output, cached input), per million input tokens: of tazuna's
+/// runs here, 98% of the input was read from the cache and output was 0.35% of the input (6,403 runs, 2026-12-20), so
+/// the cached price weighs most. For ranking sellers: the cheapest by input alone can barely discount the cache
+/// (GPT 6.3 Astra: Apicalypse 0.07 in, 0.059 cached; Universal AI Models 0.0693 in, 0.0046 cached).
+fn per_call(input: f64, output: f64, cached: f64) -> f64 {
+    0.02 * input + 0.98 * cached + 0.0035 * output
+}
+
+/// An Antseed model's sellers' prices (USD per million: input, output, cached; cached as billed, `antseed_cached`): the
+/// cheapest for an agent's call (`per_call`), the cheapest paid one (the cheapest where all are free), and how many are
+/// free. None: no priced seller.
 type SellerPrice = (f64, f64, Option<f64>);
 fn antseed_prices(peers: &[Value]) -> Option<(SellerPrice, SellerPrice, usize)> {
     let price = |p: &Value| Some((p["inputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?, p["outputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))?,
-                                  p["cachedInputUsdPerMillion"].as_f64().filter(|x| price_ok(*x))));
+                                  antseed_cached(p)));
     let prices: Vec<SellerPrice> = peers.iter().filter_map(price).collect();
-    let cheapest = |ps: &mut dyn Iterator<Item = &SellerPrice>| ps.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).copied();
+    let cost = |p: &SellerPrice| per_call(p.0, p.1, p.2.unwrap_or(p.0));
+    let cheapest = |ps: &mut dyn Iterator<Item = &SellerPrice>| ps.min_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.0.total_cmp(&b.0))).copied();
     let shown = cheapest(&mut prices.iter())?;
     let paid = cheapest(&mut prices.iter().filter(|p| p.0 > 0.0 || p.1 > 0.0)).unwrap_or(shown);
     Some((shown, paid, prices.iter().filter(|p| p.0 == 0.0 && p.1 == 0.0).count()))
 }
 
 /// A run on an Antseed model given by `--provider` (an entry of its gateway's /models): the price its row's route has, the
-/// cheapest paid seller's (input, cached, output; cached a tenth of input where unstated), and the window its sellers state
+/// cheapest paid seller's (input, cached, output; cached as Antseed bills it, `antseed_cached`), and the window its sellers state
 /// (`trim_antseed`); with `peer`, that seller's price. Each call is billed at Antseed's own figure anyway (engine.rs
 /// `antseed_cost`). None: no priced seller (or no such seller).
 pub(crate) fn antseed_listed(m: &Value, peer: Option<&str>) -> Option<((f64, f64, f64), Option<(u64, bool)>)> {
@@ -1150,7 +1191,7 @@ pub(crate) fn antseed_listed(m: &Value, peer: Option<&str>) -> Option<((f64, f64
     let peers: Vec<Value> = peers.iter().filter(|p| peer.is_none_or(|id| p["peerId"] == id)).cloned().collect();
     let (_, (i, o, c), _) = antseed_prices(&peers)?;
     let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| listed_window(&t["data"][0]));
-    Some(((i, c.unwrap_or(i / 10.0), o), window))
+    Some(((i, c.unwrap_or(i), o), window))
 }
 
 /// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
@@ -1343,7 +1384,7 @@ fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
             route: Some(("https://api.cheaperinference.com/v1".into(), "CHEAPER_INFERENCE_API_KEY".into(), route_price(input, output, usd("cache_read_input_per_million")))),
             place: m["provider"].as_str().filter(|p| !p.is_empty()).map_or("Cheaper Inference".into(), |p| format!("Cheaper Inference ({p})")),
             efforts: claude_efforts(id).unwrap_or_else(|| if m["capabilities"]["reasoning"] == true { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] }),
-            price: if free { "free".into() } else { format!("{} / {}", per_m(input), per_m(output)) },
+            price: if free { "free".into() } else { price_text(input, output, usd("cache_read_input_per_million")) },
             note: "not checked yet: prices from Cheaper Inference's list; effort levels, cache and quality not measured".into(),
             stale: false,
             state: if key("CHEAPER_INFERENCE_API_KEY").is_none() {
@@ -1803,7 +1844,7 @@ pub fn signed_listed(var: &str, model: &str) -> Option<(f64, f64, f64)> {
 /// are what is billed, and effort levels at one price differ only in it (Opus 5.5 Low 35x, Max 150x, both $4 / $20).
 fn priced_by_list(mut c: Choice, m: &Value, listed: Option<(f64, f64, f64)>, now: u64) -> Choice {
     match listed {
-        Some((i, _, o)) if i > 0.0 || o > 0.0 => c.price = format!("{} / {}", per_m(i), per_m(o)),
+        Some((i, cached, o)) if i > 0.0 || o > 0.0 => c.price = price_text(i, o, Some(cached)),
         Some(_) => c.price = m["free_until"].as_i64().map_or_else(|| "free".into(), |end| crate::accounts::free_end(end, now as i64)),
         None => if let Some(x) = m["credits"].as_f64().filter(|x| *x > 0.0 && *x != 1.0 && c.price == "plan") {
             c.label = format!("{} ({x}x credits)", c.label);
@@ -1820,7 +1861,7 @@ fn login_row(l: &Login, id: &str, price: Option<(f64, f64, Option<f64>)>, effort
     let var = l.vars.iter().copied().find(|v| key(v).is_some()).unwrap_or(l.vars[0]);
     let (route, shown, what) = match price {
         _ if l.plan => (price.map_or(route_price(0.0, 0.0, None), |(i, o, c)| route_price(i, o, c)), "plan".to_string(), format!("on your {} subscription", l.name)),
-        Some((i, o, c)) => (route_price(i, o, c), if i == 0.0 && o == 0.0 { "free".into() } else { format!("{} / {}", per_m(i), per_m(o)) }, String::new()),
+        Some((i, o, c)) => (route_price(i, o, c), if i == 0.0 && o == 0.0 { "free".into() } else { price_text(i, o, c) }, String::new()),
         None => (String::new(), String::new(), "no price listed: --price IN,CACHED,OUT (USD per M) sets one for the spend cap".into()),
     };
     let from = if matches!(l.source, Source::ModelsDev(_)) { "models.dev" } else { "its list" };
@@ -2974,7 +3015,7 @@ mod tests {
         let ds: Vec<&Choice> = rows.iter().filter(|c| c.place == "DeepSeek").collect();
         assert_eq!(ds.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["absurd", "deepseek-flash", "minus", "no-price", "thinker", "thinker:free"]);
         let (f, r) = (ds[1], ds[1].route.as_ref().unwrap());
-        assert_eq!((r.0.as_str(), r.1.as_str(), r.2.as_str(), f.price.as_str()), ("https://api.deepseek.com", "DEEPSEEK_API_KEY", "0.15,0.003,0.6", "0.15 / 0.6"));
+        assert_eq!((r.0.as_str(), r.1.as_str(), r.2.as_str(), f.price.as_str()), ("https://api.deepseek.com", "DEEPSEEK_API_KEY", "0.15,0.003,0.6", "0.15 / 0.003 / 0.6"));
         assert_eq!((f.efforts.join(","), ds[3].efforts.len(), ds[4].efforts.len()), ("low,high,max".into(), 0, 5), "levels as listed; reasoning alone: all five");
         // no price listed (none, below 0, above $1,000, or 0 / 0 on a model not marked free: a router's price is the model it
         // picks): the list's, else --price, and the caps apply; a model marked free is free
@@ -2987,7 +3028,7 @@ mod tests {
         assert!(old.len() == 2 && old.iter().all(|c| c.price.is_empty() && c.route.as_ref().unwrap().2.is_empty()), "{old:?}");
         let vercel: Vec<&Choice> = rows.iter().filter(|c| c.place == "Vercel AI Gateway").collect();
         let fable = vercel.iter().find(|c| c.model == "anthropic/claude-fable-5-2").expect("Claude on a gateway");
-        assert_eq!((fable.price.as_str(), fable.route.as_ref().unwrap().2.as_str(), fable.efforts.len(), provider_of(fable).as_str()), ("5 / 25", "5,0.5,25", 5, "Vercel AI Gateway"));
+        assert_eq!((fable.price.as_str(), fable.route.as_ref().unwrap().2.as_str(), fable.efforts.len(), provider_of(fable).as_str()), ("5 / – / 25", "5,0.5,25", 5, "Vercel AI Gateway"));
         assert_eq!(fable.efforts[start_effort(fable, "", "")], "high", "Anthropic's default for Fable");
         assert!(vercel.iter().find(|c| c.model == "anthropic/claude-sonnet-4-5").unwrap().efforts.is_empty(), "no effort before adaptive thinking (4.6)");
         let zen: Vec<&str> = rows.iter().filter(|c| c.place == "OpenCode Zen").map(|c| c.model.as_str()).collect();
@@ -3162,8 +3203,8 @@ mod tests {
         save_key("MISTRAL_API_KEY", "k-api").unwrap();
         save_key("MISTRAL_VIBE_API_KEY", "k-vibe").unwrap();
         let cs = catalog(&routes, |_| true, &KeyModels::new(), u64::MAX / 2);
-        assert_eq!(rows(&cs, "MISTRAL_API_KEY"), [("codestral-2508".to_string(), "0.3 / 0.9".to_string(), "0.3,0.03,0.9".to_string(), State::Ready),
-            ("glm-5.3".to_string(), "1.4 / 4.4".to_string(), "1.4,0.14,4.4".to_string(), State::Ready)]);
+        assert_eq!(rows(&cs, "MISTRAL_API_KEY"), [("codestral-2508".to_string(), "0.3 / – / 0.9".to_string(), "0.3,0.03,0.9".to_string(), State::Ready),
+            ("glm-5.3".to_string(), "1.4 / – / 4.4".to_string(), "1.4,0.14,4.4".to_string(), State::Ready)]);
         assert_eq!(rows(&cs, "MISTRAL_VIBE_API_KEY"), [("glm-5.3".to_string(), "plan".to_string(), "1.4,0.14,4.4".to_string(), State::Ready),
             ("codestral-2508".to_string(), "plan".to_string(), "0.3,0.03,0.9".to_string(), State::Ready)]);
         let names: Vec<String> = providers(&cs).into_iter().map(|p| p.0).collect();
@@ -3258,7 +3299,7 @@ mod tests {
         let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
         assert_eq!(rows.iter().map(|m| row(m, now)).collect::<Vec<_>>(), [
             s("SWE-2.1", "free until Dec 9, 07:59 UTC", "0,0,0"),
-            s("SWE-2.1 Ultrafast Low", "5 / 25", "5,0.5,25"),
+            s("SWE-2.1 Ultrafast Low", "5 / 0.5 / 25", "5,0.5,25"),
             s("Always", "free", "0,0,0"),
             s("Credits only (6x credits)", "plan", "0,0,0"),
             s("One", "plan", "0,0,0")]);
@@ -3485,6 +3526,41 @@ mod tests {
     }
 
     #[test]
+    fn the_price_column_names_the_cached_price() {
+        assert_eq!(price_text(0.0693, 0.396, Some(0.0046)), "0.0693 / 0.0046 / 0.396");
+        assert_eq!(price_text(5.0, 25.0, None), "5 / – / 25", "not listed: no made-up price");
+    }
+
+    /// Antseed's sellers ranked by what an agent's call costs (mostly cached input), not by input alone: GPT 6.3 Astra's
+    /// sellers on 2026-12-20, where the cheapest by input barely discounts the cache. A seller that states no cached price
+    /// is billed its input price for it (Antseed's own default) and ranks so.
+    #[test]
+    fn antseed_sellers_rank_by_an_agents_call_not_input_alone() {
+        let peer = |id: char, name: &str, i: f64, o: f64, c: Option<f64>| {
+            let mut p = serde_json::json!({"peerId": id.to_string().repeat(40), "displayName": name, "inputUsdPerMillion": i, "outputUsdPerMillion": o});
+            if let Some(c) = c {
+                p["cachedInputUsdPerMillion"] = c.into();
+            }
+            p
+        };
+        let peers = [peer('a', "Apicalypse", 0.07, 0.40, Some(0.059)), peer('b', "Universal AI Models", 0.0693, 0.396, Some(0.0046)),
+                     peer('c', "sunshine", 0.08, 0.45, Some(0.01)), peer('d', "Unstated", 0.05, 0.30, None)];
+        let (shown, paid, free) = antseed_prices(&peers).unwrap();
+        assert_eq!((shown, paid, free), ((0.0693, 0.396, Some(0.0046)), (0.0693, 0.396, Some(0.0046)), 0),
+                   "Universal AI Models, not Unstated (cheapest input, cache at 0.05) nor Apicalypse (cache at 0.059)");
+        let list = serde_json::json!({"data": [{"id": "gpt-6.3-astra", "aliases": [], "peers": peers}]});
+        ENV_AT.set(Some(vec![("ANTSEED_API_KEY".into(), "antseed_test".into())]));
+        KEYS_AT.set(Some(std::env::temp_dir().join("tazuna-antseed-no-keys-file.json")));
+        let rows = antseed_choices(&list, "", &serde_json::json!({}), &|h: &str| h == "antseed.com");
+        ENV_AT.set(None);
+        assert_eq!(rows[0].price, "0.0693 / 0.0046 / 0.396");
+        assert_eq!(rows[0].route.as_ref().unwrap().2, "0.0693,0.0046,0.396");
+        assert_eq!(rows[0].pins.iter().map(|p| p.provider.as_str()).collect::<Vec<_>>(), ["Universal AI Models", "sunshine", "Unstated", "Apicalypse"]);
+        assert_eq!(rows[0].pins[2].cached, Some(0.05), "unstated: billed at its input price");
+        assert_eq!(pinned(&rows[0], 3).price, "0.05 / 0.05 / 0.3");
+    }
+
+    #[test]
     fn without_routes_json_the_built_in_routes_use_the_one_key() {
         let cs = catalog(Path::new("/nonexistent/routes.json"), |_| true, &KeyModels::new(), u64::MAX / 2);
         let ds = cs.iter().find(|c| c.model == "deepseek-v4.1-flash-1017").expect("DeepSeek is built in");
@@ -3533,7 +3609,7 @@ mod tests {
         // a `claude-` id would reach only on Chat Completions (it goes on Messages)
         assert_eq!(cs.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["gpt-x", "claude-opus-5.5", "deepseek-v4-flash-0731", "glm-5.3", "claude-haiku-5.5"]);
         let opus = &cs[1];
-        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter, 3 providers", "5 / 25", 5, "SubRouter"));
+        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter, 3 providers", "5 / – / 25", 5, "SubRouter"));
         assert_eq!(opus.efforts[start_effort(opus, "claude-opus-5-5", "high")], "medium", "the subscription's Opus is another row");
         assert_eq!(cs[0].state, State::Ready, "a key not looked up is not held against a model");
         let keys = |ms: &[&str]| KeyModels::from([("PATH".to_string(), ms.iter().map(|m| m.to_string()).collect())]);
@@ -3611,7 +3687,7 @@ mod tests {
         assert_eq!((r.place.as_str(), r.efforts.len(), rows[2].price.as_str(), rows[2].efforts.len()), ("Cheaper Inference (DeepSeek)", 5, "free", 0));
         // Claude on its key: its price, Claude's levels where the list names none, its place
         let c = &rows[0];
-        assert_eq!((c.route.as_ref().unwrap().2.as_str(), c.price.as_str(), c.efforts.len(), provider_of(c).as_str()), ("5,0.5,25", "5 / 25", 5, "Cheaper Inference"));
+        assert_eq!((c.route.as_ref().unwrap().2.as_str(), c.price.as_str(), c.efforts.len(), provider_of(c).as_str()), ("5,0.5,25", "5 / – / 25", 5, "Cheaper Inference"));
     }
 
     #[test]
@@ -3641,10 +3717,10 @@ mod tests {
         let rows = openrouter_choices(&list, &serde_json::json!({}), &|h: &str| h == "openrouter.ai");
         assert_eq!(rows.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["new/free:free", "old/free:free", "anthropic/claude-fable-5.2", "new/paid", "old/paid"],
                    "free first, newest first within each; Claude too, no batch copies, no model without tools");
-        assert_eq!((rows[3].price.as_str(), rows[3].efforts.len(), rows[4].efforts.len()), ("2 / 2", 5, 0));
+        assert_eq!((rows[3].price.as_str(), rows[3].efforts.len(), rows[4].efforts.len()), ("2 / – / 2", 5, 0));
         assert!(rows[0].note.contains("rate-limited") && rows[3].note.starts_with("not checked yet"));
         // Claude on OpenRouter's key: its price, Claude's levels (the list names none here), placed as OpenRouter's
-        assert_eq!((rows[2].price.as_str(), rows[2].efforts.len(), rows[2].place.as_str()), ("8 / 8", 5, "OpenRouter"));
+        assert_eq!((rows[2].price.as_str(), rows[2].efforts.len(), rows[2].place.as_str()), ("8 / – / 8", 5, "OpenRouter"));
         assert_eq!(provider_of(&rows[0]), "OpenRouter");
     }
 
@@ -3726,7 +3802,7 @@ mod tests {
         // Claude on Mortera's key is Mortera's row (2026-11-30), after the subscription's in /model's providers
         let order: Vec<String> = providers(&[rows[0].clone(), catalog_claude_row()]).into_iter().map(|(n, _)| n).collect();
         assert_eq!(order, ["Claude", "Mortera"], "Claude first in /model's providers");
-        assert_eq!((rows[0].place.as_str(), rows[0].price.as_str(), rows[0].efforts.len()), ("Mortera", "0.0000613 / 0.0000613", 5));
+        assert_eq!((rows[0].place.as_str(), rows[0].price.as_str(), rows[0].efforts.len()), ("Mortera", "0.0000613 / – / 0.0000613", 5));
         let r = rows[2].route.as_ref().unwrap();
         assert_eq!((r.0.as_str(), r.1.as_str(), r.2.as_str()), ("https://mortera.cloud/v1", "MORTERA_API_KEY", "0.1,0.01,0.2"), "rupiah at 16,300 to the dollar");
         assert!(rows[1].note.starts_with("not checked yet"));
@@ -3790,8 +3866,8 @@ mod tests {
         assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
                    ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 (fast)", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
                    "routed models once; then every chat model, scored ones first (no image or video model)");
-        assert_eq!((c[6].bench.as_str(), c[6].aa.as_str(), c[6].price.as_str()), ("6.6 (51)", "54", "0.0387 / 0.194"));
-        assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "0.1 / 0.4"));
+        assert_eq!((c[6].bench.as_str(), c[6].aa.as_str(), c[6].price.as_str()), ("6.6 (51)", "54", "0.0387 / – / 0.194"));
+        assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "0.1 / – / 0.4"));
         assert_eq!([0.01296, 0.02206, 1.17647, 0.003, 12.5, 120.0].map(per_m), ["0.013", "0.0221", "1.18", "0.003", "12.5", "120"]);
         let c: Vec<Choice> = c.into_iter().filter(|c| c.label != "glm-5.3").collect();
         assert_eq!((c[5].model.as_str(), c[5].place.as_str()), ("deepseek-v4.1-flash-1017", "SubRouter (lingai)"));
@@ -3811,7 +3887,7 @@ mod tests {
         let k = pinned(&c[5], 1);
         assert_eq!((k.label.as_str(), k.route.as_ref().unwrap().1.as_str(), k.state), ("gpt-6.1-sol (kriora)", SET, State::Ready));
         let s = pinned(&c[5], 2);
-        assert_eq!((s.price.as_str(), s.route.as_ref().unwrap().2.as_str(), s.state), ("0.05 / 0.25", "0.05,0.005,0.25", State::NoKey));
+        assert_eq!((s.price.as_str(), s.route.as_ref().unwrap().2.as_str(), s.state), ("0.05 / – / 0.25", "0.05,0.005,0.25", State::NoKey));
         assert_eq!(pinned(&c[4], 1).label, c[4].label, "no pins: the route as it is");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3847,10 +3923,10 @@ mod tests {
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
         // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
         assert_eq!(antseed_listed(&raw["data"][0], None), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
-        assert_eq!(antseed_listed(&raw["data"][1], None), Some(((1.5, 0.15, 12.0), None)), "cached a tenth of input where unstated");
+        assert_eq!(antseed_listed(&raw["data"][1], None), Some(((1.5, 1.5, 12.0), None)), "cached at the input price where unstated, as Antseed bills it");
         assert_eq!(antseed_listed(&raw["data"][5], None), None);
         // a pinned seller: its own price, free where it is; none for a seller the model does not have
-        assert_eq!(antseed_listed(&raw["data"][0], Some(&cc)), Some(((0.015, 0.0015, 0.06), Some((1_000_000, false)))));
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&cc)), Some(((0.015, 0.015, 0.06), Some((1_000_000, false)))));
         assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)).map(|p| p.0), Some((0.0, 0.0, 0.0)));
         assert_eq!(antseed_listed(&raw["data"][0], Some(&dd)), None);
         assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
@@ -3879,12 +3955,12 @@ mod tests {
                    (format!("{aa}@deepseek-v4.1-flash"), "deepseek-v4.1-flash (Forge)", "free", "0,0,0"));
         assert_eq!(forge.place, "Antseed, Forge only (100% success, 180 tok/s, trust 81; pinned; tab: next)");
         let cent = pinned(ds, 3);
-        assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.06", "0.015,0.0015,0.06", "Antseed, Cent only (pinned; tab: next)"));
+        assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.015 / 0.06", "0.015,0.015,0.06", "Antseed, Cent only (pinned; tab: next)"));
         assert_eq!((pin_of(ds, &cent.model), pin_of(ds, &ds.model), pin_of(ds, "")), (Some(3), None, None));
         assert_eq!(Seller { first_token_ms: Some(840), health: "degraded".into(), ..Seller::default() }.said(), "0.8 s first token, degraded");
         let fable = &rows[0];
-        assert_eq!((fable.model.as_str(), fable.price.clone(), fable.route.as_ref().unwrap().2.as_str()), ("claude-fable-5-2", format!("{} / {}", per_m(1.5), per_m(12.0)), "1.5,0.15,12"),
-                   "not in models.dev: its own id; the cheapest seller by input");
+        assert_eq!((fable.model.as_str(), fable.price.clone(), fable.route.as_ref().unwrap().2.as_str()), ("claude-fable-5-2", "1.5 / 1.5 / 12".to_string(), "1.5,1.5,12"),
+                   "not in models.dev: its own id; a cached price unstated is the input price, as Antseed bills it");
         assert_eq!(fable.efforts, claude_efforts("claude-fable-5-2").unwrap_or_default());
         assert!(fable.note.contains("one of 2 sellers a call") && !fable.note.contains("reference price"), "no reference, no doubt: {}", fable.note);
         // trusting this machine is not trusting Antseed's sellers, and no key is no key
@@ -3901,6 +3977,27 @@ mod tests {
         assert_eq!((api_of(ANTSEED), kept_list(ANTSEED).as_deref(), gateway_here(l)), (Some("chat"), Some(ANTSEED_FILE), true));
         assert_eq!(modelsdev_levels("=a\nm\t1\t2\t\t\t9\n=b\nm\t1\t2\t\thigh max\t9\nn\t1\t2\t\t*\t9\n").into_iter().collect::<std::collections::BTreeMap<_, _>>(),
                    [("m", "high max"), ("n", "*")].into_iter().collect(), "the first section that names levels");
+    }
+
+    #[test]
+    fn an_antseed_row_runs_as_the_name_most_of_models_dev_lists_not_one_providers_spelling() {
+        // Antseed's id is Venice's spelling (2026-12-20); its alias is OpenAI's, which more providers list
+        let peer = serde_json::json!([{"peerId": "a".repeat(40), "displayName": "Forge", "inputUsdPerMillion": 1, "outputUsdPerMillion": 8}]);
+        let kept = serde_json::json!({"data": [
+            {"id": "openai-gpt-63-astra", "aliases": ["openai-gpt-63-astra", "gpt-6.3-astra"], "peers": peer},
+            {"id": "glm-5-3", "aliases": ["glm-5.3", "zai/glm-5.3"], "peers": peer},
+            {"id": "kimi-k3", "aliases": ["kimi-k3"], "peers": peer}]});
+        let md = "=openai\ngpt-6.3-astra\t1\t8\t\t\t9\n=opencode\ngpt-6.3-astra\t1\t8\t\t\t9\nglm-5.3\t1\t2\t\t\t9\n\
+                  =venice\nopenai-gpt-63-astra\t1\t8\t\t\t9\nzai/glm-5.3\t1\t2\t\t\t9\n";
+        KEYS_AT.set(Some(std::env::temp_dir().join("tazuna-antseed-no-keys-file.json")));
+        ENV_AT.set(Some(vec![]));
+        let rows = antseed_choices(&kept, md, &serde_json::json!({}), &|_: &str| true);
+        assert_eq!(rows.iter().map(|r| r.model.as_str()).collect::<Vec<_>>(), ["glm-5.3", "gpt-6.3-astra", "kimi-k3"],
+                   "the most listed of its known names; on a tie the first (the id, then the aliases in order); none known: its id");
+        assert_eq!(rows[1].pins[0].model, format!("{}@gpt-6.3-astra", "a".repeat(40)));
+        assert_eq!(modelsdev_counts(md).get("gpt-6.3-astra"), Some(&2));
+        ENV_AT.set(None);
+        KEYS_AT.set(None);
     }
 
     #[test]

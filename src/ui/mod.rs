@@ -2300,6 +2300,9 @@ fn model_cells(rows: &[(&str, &str)], lw: usize) -> Vec<(String, String)> {
 /// provider (the code would go there) in the warning colour, a route checked long ago marked stale. The columns fit the
 /// panel's width: the label gives way first (cut in the middle, so "fast" stays), then the scores go; the price always
 /// shows. The selected row in full (provider, price, cache, age, the reason it cannot be picked) wraps below the list.
+/// The models list's price heading: USD per million tokens, input / cached input / output.
+const PRICE_HEAD: &str = "$/M in/cached/out";
+
 fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     // OMP's layout: the providers on the left, the selected one's models on the right; a narrow screen keeps the models
     let two = band.width >= 70 && !p.groups.is_empty();
@@ -2311,7 +2314,9 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let score = |b: &str| b.split(" (").next().unwrap_or_default().to_string();
     // column widths: as wide as their header or longest entry
     let width = |head: &str, f: &dyn Fn(&ModelRow) -> usize| p.rows.iter().map(f).chain([head.chars().count()]).max().unwrap_or(0);
-    let pw = width("$/M in / out", &|r| r.price.chars().count());
+    // three prices tight in the column ("0.039/0.0039/0.19"), spaced in the details: the names keep their room at 80
+    let tight = |p: &str| if p.matches(" / ").count() == 2 { p.replace(" / ", "/") } else { p.to_string() };
+    let pw = width(PRICE_HEAD, &|r| tight(&r.price).chars().count());
     let bw = width("bench", &|r| score(&r.bench).chars().count());
     let aw = width("AA", &|r| r.aa.chars().count());
     let longest = width("model", &|r| r.label.width() + if r.provider.is_empty() { 0 } else { r.provider.width() + 1 });
@@ -2377,8 +2382,9 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
             .flat_map(|(t, c)| t.split('\n').flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
     } else {
         p.rows.get(p.selected).map(|r| {
-            // "free", "free until Dec 9", "via OmniRoute" as they are; only a price pair in dollars
-            let price = match r.price.as_str() { "plan" => "on the plan".to_string(), p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
+            // "free", "free until Dec 9", "via OmniRoute" as they are; only prices in dollars
+            let price = match r.price.as_str() { "plan" => "on the plan".to_string(), p if p.matches(" / ").count() == 2 => format!("${} per M tokens (in / cached / out)", p.replace(" / ", " / $").replace("$–", "–")),
+                p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
             let scores = [(!r.bench.is_empty()).then(|| format!("bench {}", r.bench)), (!r.aa.is_empty()).then(|| format!("AA {}", r.aa))];
             let why = match r.state {
                 1 | 2 | 4 if !r.why.is_empty() => r.why.clone(),
@@ -2451,7 +2457,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         f.render_widget(Paragraph::new(lines), right);
         return;
     }
-    let mut lines: Vec<Line<'static>> = vec![search, cols(" ", "model", "", "$/M in / out", "bench", "AA", st(th.faint), false)];
+    let mut lines: Vec<Line<'static>> = vec![search, cols(" ", "model", "", PRICE_HEAD, "bench", "AA", st(th.faint), false)];
     // a label from before 0.3.7 ("deepseek-v4.1-flash-1017 · fast") with a comma for its dot
     let labels: Vec<String> = p.rows.iter().skip(first).take(room).map(|r| commas(&r.label)).collect();
     let shown: Vec<(&str, &str)> = p.rows.iter().skip(first).take(room).zip(&labels).map(|(r, l)| (l.as_str(), r.provider.as_str())).collect();
@@ -2460,7 +2466,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         let mark = if on { "›" } else if r.current { "•" } else { " " };
         let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, 3 => th.dim, _ if r.stale => th.warn, _ => th.text };
         // the selected row as every list's: the accent fill (it was the row's own ink reversed)
-        lines.push(cols(mark, &name, &prov, &r.price, &score(&r.bench), &r.aa, if on { picked(th) } else { st(color) }, on));
+        lines.push(cols(mark, &name, &prov, &tight(&r.price), &score(&r.bench), &r.aa, if on { picked(th) } else { st(color) }, on));
     }
     if p.rows.is_empty() {
         lines.push(Line::from(Span::styled(" no model matches", st(th.faint))));
@@ -2990,10 +2996,16 @@ pub fn pretty_label(label: &str) -> String {
     if rest.is_empty() { n } else { format!("{n} ({rest})") }
 }
 
-/// "$ per M in / out" said evenly, as the desktop's picker: "0.017 / 0.068" for "0.0169 / 0.0677", "free" for "0 / 0".
+/// "$ per M in / cached / out" said evenly, as the desktop's picker: "0.017 / 0.0017 / 0.068" for "0.0169 / 0.00169 /
+/// 0.0677", "free" for "0 / – / 0" (nothing in or out); "–" (a cached price not listed) stays. A pair "in / out" too.
 pub fn even_price(p: &str) -> String {
-    let n: Vec<Option<f64>> = p.split('/').map(|x| x.trim().parse::<f64>().ok()).collect();
-    let [Some(a), Some(b)] = n[..] else { return p.to_string() };
+    let parts: Vec<&str> = p.split('/').map(str::trim).collect();
+    let n: Vec<Option<f64>> = parts.iter().map(|x| x.parse::<f64>().ok()).collect();
+    let (a, b, cached) = match (&n[..], &parts[..]) {
+        ([Some(a), Some(b)], _) => (*a, *b, None),
+        ([Some(a), c, Some(b)], [_, s, _]) if c.is_some() || *s == "–" => (*a, *b, Some(*c)),
+        _ => return p.to_string(),
+    };
     if a == 0.0 && b == 0.0 {
         return "free".into();
     }
@@ -3007,7 +3019,10 @@ pub fn even_price(p: &str) -> String {
             format!("{x:.digits$}").trim_end_matches('0').trim_end_matches('.').to_string()
         }
     };
-    format!("{} / {}", one(a), one(b))
+    match cached {
+        None => format!("{} / {}", one(a), one(b)),
+        Some(c) => format!("{} / {} / {}", one(a), c.map_or("–".into(), one), one(b)),
+    }
 }
 
 /// session::CLAUDE_NOT_SIGNED_IN as the terminal says it: no Settings page, no Retry button.
@@ -5568,6 +5583,9 @@ mod tests {
         assert_eq!(super::pretty_label("Opus 5.5"), "Opus 5.5");
         assert_eq!([super::even_price("0.0169 / 0.0677"), super::even_price("0 / 0"), super::even_price("1.4 / 4.4"), super::even_price("0.15 / 0.6"), super::even_price("plan")],
             ["0.017 / 0.068", "free", "1.4 / 4.4", "0.15 / 0.6", "plan"].map(String::from));
+        // with the cached price between: evened too, "–" where the list states none, free on nothing in or out
+        assert_eq!([super::even_price("0.0693 / 0.00462 / 0.396"), super::even_price("0.3 / – / 0.9"), super::even_price("0 / – / 0"), super::even_price("0 / 0 / 0"), super::even_price("1 / x / 2")],
+            ["0.069 / 0.0046 / 0.4", "0.3 / – / 0.9", "free", "free", "1 / x / 2"].map(String::from));
     }
 
     #[test]
@@ -5786,7 +5804,7 @@ mod tests {
     #[test]
     fn model_picker_shows_rows_effort_and_why_not() {
         let row = |label: &str, state: u8, stale: bool| ModelRow { label: label.into(), provider: String::new(), place: "SubRouter (kriora, shared-openai-pro-50, shared-openai-pro-52)".into(),
-            price: "0.0387 / 0.194".into(), note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(),
+            price: even_price("0.0387 / 0.0039 / 0.194"), note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(),
             state, why: match state {
                 1 => "no key: set the environment variable SUBROUTER_API_KEY before starting tazuna".into(),
                 2 => "not trusted: the code would go to subrouter.ai; add the line subrouter.ai to ~/.config/tazuna/trusted-providers".into(),
@@ -5804,13 +5822,13 @@ mod tests {
         // in one column; "fast" survives a cut label
         for w in [50u16, 78, 120] {
             let lines = draw(&p, w);
-            let rows: Vec<&String> = lines.iter().filter(|l| l.contains("0.0387 / 0.194")).collect();
+            let rows: Vec<&String> = lines.iter().filter(|l| l.contains("0.039/0.0039/0.19")).collect();
             assert_eq!(rows.len(), 4, "{w}: {lines:#?}");
-            let at: Vec<usize> = rows.iter().map(|l| l[..l.find("0.0387 / 0.194").unwrap_or_else(|| panic!("{w}: price cut: {l}"))].chars().count()).collect();
+            let at: Vec<usize> = rows.iter().map(|l| l[..l.find("0.039/0.0039/0.19").unwrap_or_else(|| panic!("{w}: price cut: {l}"))].chars().count()).collect();
             assert!(at.windows(2).all(|x| x[0] == x[1]), "{w}: {rows:?}");
-            assert!(rows[1].contains("(fast)"), "{w}: {}", rows[1]);
+            assert!(rows[1].contains("fast)"), "{w}: {}", rows[1]);
             // the judge's score and AA's index as two numbers to the right, under their own heads; the runs are in the details
-            let head = lines.iter().find(|l| l.contains("$/M in / out")).unwrap();
+            let head = lines.iter().find(|l| l.contains(PRICE_HEAD)).unwrap();
             assert!(head.contains("bench") && head.trim_end_matches(['│', ' ']).ends_with("AA"), "{w}: {head}");
             assert!(rows[1].contains("  6.8  ") && !rows[1].contains("(308)"), "{w}: {}", rows[1]);
             let text = lines.concat();
@@ -5830,7 +5848,7 @@ mod tests {
             group: 0, in_models: true, effort: None };
         (two.rows[1].provider, two.rows[2].provider) = ("OpenRouter".into(), "DeepSeek".into());
         let lines = draw(&two, 80);
-        let rows: Vec<String> = lines.iter().filter(|l| l.contains("0.0387 / 0.194")).map(|l| l[..l.find("0.0387").unwrap()].to_string()).collect();
+        let rows: Vec<String> = lines.iter().filter(|l| l.contains("0.039/0.0039/0.19")).map(|l| l[..l.find("0.039/").unwrap()].to_string()).collect();
         assert!(rows.len() == 3 && rows[1].contains(" OpenRouter") && rows[2].contains(" DeepSeek") && rows[1].contains('…'), "{lines:#?}");
         assert!(rows[0] != rows[1] && rows[1] != rows[2] && rows[0] != rows[2], "{rows:#?}");
         // some 70 providers with long names (0.1.196): at 80 columns the models' names keep the room they had (the pane took
