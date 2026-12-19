@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: a lighter launch
+## 0.4.27 (2026-12-19): a lighter launch
 
 - **The run log is read a line at a time.** At each start tazuna labels this repo's older runs from git, and it parsed the
   whole run log for that (11 MB on the bench Mac) into JSON values: the launch peaked at 124 MiB and kept 44 MiB. It now
@@ -28,7 +28,7 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 Bench Mac (M5 Pro, AC), tazuna in the user's own home (5,828 sessions, an 11 MB run log), a repo with nothing to
 label, five warm launches each, physical footprint 5 s after start:
 
-| | 0.4.26 | Unreleased |
+| | 0.4.26 | 0.4.27 |
 |---|---:|---:|
 | Footprint, peak | 124 MiB (123.6-125.3) | 7 MiB (6.6-6.9) |
 | Footprint, after launch | 44 MiB | 7 MiB |
