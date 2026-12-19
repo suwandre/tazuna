@@ -523,7 +523,7 @@ Goose 1.63.0, Maki 0.7.4, pi 1.10.0, ...). **Mac:** the M5 Pro on AC, unattended
 separate, and Linux "wakes" are voluntary context switches. Rows without screen previews:
 [Mac](realwork/pc-0424-mac/), [Linux](realwork/pc-0424-linux/). Medians; times in ms, memory in MiB, CPU in ms.
 
-| CLI | Mac: input | Mac: cold input | Mac: idle footprint | Mac: idle CPU / 60 s | Linux: input | Linux: cold input | Linux: idle footprint | Linux: idle CPU / 60 s |
+| CLI | Mac: input | Mac: cold input | Mac: idle footprint | Mac: idle CPU / 30 s | Linux: input | Linux: cold input | Linux: idle footprint | Linux: idle CPU / 30 s |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **tazuna 0.4.24** | **10.3** | **20.6** | **4.4** | **28.7** | **14.2** | **17.2** | **1.3** | **31.9** |
 | Dirge | 38.7 | 62.8 | 16.8 | 472.0 | 122.8 | 122.8 | 12.1 | 655.7 |

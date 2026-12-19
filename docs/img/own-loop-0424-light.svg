@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 620" width="760" height="620" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="own-loop-0424">
+<defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b9ef0"/><stop offset="1" stop-color="#2a78d6"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bcc1c7"/><stop offset="1" stop-color="#a3a9b1"/></linearGradient></defs>
+<text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#1f2328">The own loop against other harnesses, one cheap model</text>
+<text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">DeepSeek V4.1 Flash through Qwen Cloud's coding plan, every harness at high and at low effort, three runs a</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">task (2026-12-19). tazuna alone passed every work-shape test at both efforts; on the Go PRs all five are level.</text>
+<rect x="660.0" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
+<text x="677.0" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">the others</text>
+<rect x="591.6" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>
+<text x="608.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">tazuna</text>
+<rect x="2.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Shape tasks, high effort</text>
+<rect x="222.2" y="106" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="288.6" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="20.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10; hidden tests passed of 408 below</text>
+<line x1="20.0" x2="355.0" y1="270.2" y2="270.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="242.3" y2="242.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="214.5" y2="214.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="186.7" y2="186.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M30.5,298.0 V207.8 Q30.5,203.8 34.5,203.8 H72.5 Q76.5,203.8 76.5,207.8 V298.0 Z" fill="url(#g-hi)"/>
+<text x="53.5" y="196.8" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">8.46</text>
+<text x="53.5" y="316.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<text x="53.5" y="330.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">408/408</text>
+<path d="M97.5,298.0 V209.3 Q97.5,205.3 101.5,205.3 H139.5 Q143.5,205.3 143.5,209.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="120.5" y="198.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">8.33</text>
+<text x="120.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+<text x="120.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">408/408</text>
+<path d="M164.5,298.0 V209.7 Q164.5,205.7 168.5,205.7 H206.5 Q210.5,205.7 210.5,209.7 V298.0 Z" fill="url(#g-lo)"/>
+<text x="187.5" y="198.7" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">8.29</text>
+<text x="187.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OpenCode</text>
+<text x="187.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">408/408</text>
+<path d="M231.5,298.0 V214.3 Q231.5,210.3 235.5,210.3 H273.5 Q277.5,210.3 277.5,214.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="254.5" y="203.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">7.88</text>
+<text x="254.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<text x="254.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">399/408</text>
+<path d="M298.5,298.0 V215.7 Q298.5,211.7 302.5,211.7 H340.5 Q344.5,211.7 344.5,215.7 V298.0 Z" fill="url(#g-lo)"/>
+<text x="321.5" y="204.7" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">7.75</text>
+<text x="321.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<text x="321.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">402/408</text>
+<rect x="387.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="405.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Shape tasks, low effort</text>
+<rect x="607.2" y="106" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="673.6" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="405.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10; hidden tests passed of 408 below</text>
+<line x1="405.0" x2="740.0" y1="270.2" y2="270.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="242.3" y2="242.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="214.5" y2="214.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="186.7" y2="186.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M415.5,298.0 V206.5 Q415.5,202.5 419.5,202.5 H457.5 Q461.5,202.5 461.5,206.5 V298.0 Z" fill="url(#g-hi)"/>
+<text x="438.5" y="195.5" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">8.58</text>
+<text x="438.5" y="316.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<text x="438.5" y="330.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">408/408</text>
+<path d="M482.5,298.0 V219.4 Q482.5,215.4 486.5,215.4 H524.5 Q528.5,215.4 528.5,219.4 V298.0 Z" fill="url(#g-lo)"/>
+<text x="505.5" y="208.4" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">7.42</text>
+<text x="505.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+<text x="505.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">390/408</text>
+<path d="M549.5,298.0 V212.1 Q549.5,208.1 553.5,208.1 H591.5 Q595.5,208.1 595.5,212.1 V298.0 Z" fill="url(#g-lo)"/>
+<text x="572.5" y="201.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">8.08</text>
+<text x="572.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OpenCode</text>
+<text x="572.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">400/408</text>
+<path d="M616.5,298.0 V209.1 Q616.5,205.1 620.5,205.1 H658.5 Q662.5,205.1 662.5,209.1 V298.0 Z" fill="url(#g-lo)"/>
+<text x="639.5" y="198.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">8.35</text>
+<text x="639.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<text x="639.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">407/408</text>
+<path d="M683.5,298.0 V217.4 Q683.5,213.4 687.5,213.4 H725.5 Q729.5,213.4 729.5,217.4 V298.0 Z" fill="url(#g-lo)"/>
+<text x="706.5" y="206.4" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">7.60</text>
+<text x="706.5" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<text x="706.5" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">400/408</text>
+<rect x="2.0" y="356" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="384.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Go PRs, high effort</text>
+<rect x="222.2" y="370" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="288.6" y="384.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="20.0" y="403.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10; hidden tests passed of 72 below</text>
+<line x1="20.0" x2="355.0" y1="534.2" y2="534.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="506.3" y2="506.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="478.5" y2="478.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="450.7" y2="450.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="562.0" y2="562.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M30.5,562.0 V495.5 Q30.5,491.5 34.5,491.5 H72.5 Q76.5,491.5 76.5,495.5 V562.0 Z" fill="url(#g-hi)"/>
+<text x="53.5" y="484.5" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">6.33</text>
+<text x="53.5" y="580.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<text x="53.5" y="594.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">58/72</text>
+<path d="M97.5,562.0 V495.2 Q97.5,491.2 101.5,491.2 H139.5 Q143.5,491.2 143.5,495.2 V562.0 Z" fill="url(#g-lo)"/>
+<text x="120.5" y="484.2" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.36</text>
+<text x="120.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+<text x="120.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">60/72</text>
+<path d="M164.5,562.0 V500.1 Q164.5,496.1 168.5,496.1 H206.5 Q210.5,496.1 210.5,500.1 V562.0 Z" fill="url(#g-lo)"/>
+<text x="187.5" y="489.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">5.92</text>
+<text x="187.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OpenCode</text>
+<text x="187.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">56/72</text>
+<path d="M231.5,562.0 V494.0 Q231.5,490.0 235.5,490.0 H273.5 Q277.5,490.0 277.5,494.0 V562.0 Z" fill="url(#g-lo)"/>
+<text x="254.5" y="483.0" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.47</text>
+<text x="254.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<text x="254.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">57/72</text>
+<path d="M298.5,562.0 V501.1 Q298.5,497.1 302.5,497.1 H340.5 Q344.5,497.1 344.5,501.1 V562.0 Z" fill="url(#g-lo)"/>
+<text x="321.5" y="490.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">5.83</text>
+<text x="321.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<text x="321.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">57/72</text>
+<rect x="387.0" y="356" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="405.0" y="384.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Go PRs, low effort</text>
+<rect x="607.2" y="370" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="673.6" y="384.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="405.0" y="403.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10; hidden tests passed of 72 below</text>
+<line x1="405.0" x2="740.0" y1="534.2" y2="534.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="506.3" y2="506.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="478.5" y2="478.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="450.7" y2="450.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="405.0" x2="740.0" y1="562.0" y2="562.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M415.5,562.0 V496.8 Q415.5,492.8 419.5,492.8 H457.5 Q461.5,492.8 461.5,496.8 V562.0 Z" fill="url(#g-hi)"/>
+<text x="438.5" y="485.8" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">6.22</text>
+<text x="438.5" y="580.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<text x="438.5" y="594.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">55/72</text>
+<path d="M482.5,562.0 V495.5 Q482.5,491.5 486.5,491.5 H524.5 Q528.5,491.5 528.5,495.5 V562.0 Z" fill="url(#g-lo)"/>
+<text x="505.5" y="484.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.33</text>
+<text x="505.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+<text x="505.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">58/72</text>
+<path d="M549.5,562.0 V494.9 Q549.5,490.9 553.5,490.9 H591.5 Q595.5,490.9 595.5,494.9 V562.0 Z" fill="url(#g-lo)"/>
+<text x="572.5" y="483.9" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.39</text>
+<text x="572.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OpenCode</text>
+<text x="572.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">55/72</text>
+<path d="M616.5,562.0 V498.3 Q616.5,494.3 620.5,494.3 H658.5 Q662.5,494.3 662.5,498.3 V562.0 Z" fill="url(#g-lo)"/>
+<text x="639.5" y="487.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.08</text>
+<text x="639.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<text x="639.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">52/72</text>
+<path d="M683.5,562.0 V497.1 Q683.5,493.1 687.5,493.1 H725.5 Q729.5,493.1 729.5,497.1 V562.0 Z" fill="url(#g-lo)"/>
+<text x="706.5" y="486.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">6.19</text>
+<text x="706.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<text x="706.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">57/72</text>
+</svg>

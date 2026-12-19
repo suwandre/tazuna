@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 620" width="760" height="620" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="claude-grid-0424">
+<defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b9ef0"/><stop offset="1" stop-color="#2a78d6"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bcc1c7"/><stop offset="1" stop-color="#a3a9b1"/></linearGradient></defs>
+<text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#1f2328">The Claude path against Claude Code</text>
+<text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">tazuna 0.4.24 and Claude Code on the same model and effort, three runs a task and side (2026-12-18/19):</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">eight work-shape tasks and six merged Go PRs. Same quality, lower cost; all 408 shape tests passed on both sides.</text>
+<rect x="652.6" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
+<text x="669.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">Claude Code</text>
+<rect x="584.2" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>
+<text x="601.2" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">tazuna</text>
+<rect x="2.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Shape tasks: quality</text>
+<rect x="222.2" y="106" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="288.6" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="20.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10 (under 0.75 apart: level)</text>
+<line x1="20.0" x2="355.0" y1="270.2" y2="270.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="242.3" y2="242.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="214.5" y2="214.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="186.7" y2="186.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M30.4,298.0 V201.8 Q30.4,197.8 34.4,197.8 H56.4 Q60.4,197.8 60.4,201.8 V298.0 Z" fill="url(#g-hi)"/>
+<text x="45.4" y="190.8" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">9.00</text>
+<path d="M63.4,298.0 V201.4 Q63.4,197.4 67.4,197.4 H89.4 Q93.4,197.4 93.4,201.4 V298.0 Z" fill="url(#g-lo)"/>
+<text x="78.4" y="190.4" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">9.04</text>
+<text x="61.9" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="61.9" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+<path d="M114.1,298.0 V206.7 Q114.1,202.7 118.1,202.7 H140.1 Q144.1,202.7 144.1,206.7 V298.0 Z" fill="url(#g-hi)"/>
+<text x="129.1" y="195.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">8.56</text>
+<path d="M147.1,298.0 V208.3 Q147.1,204.3 151.1,204.3 H173.1 Q177.1,204.3 177.1,208.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="162.1" y="197.3" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">8.42</text>
+<text x="145.6" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="145.6" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">medium</text>
+<path d="M197.9,298.0 V207.8 Q197.9,203.8 201.9,203.8 H223.9 Q227.9,203.8 227.9,207.8 V298.0 Z" fill="url(#g-hi)"/>
+<text x="212.9" y="196.8" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">8.46</text>
+<path d="M230.9,298.0 V210.6 Q230.9,206.6 234.9,206.6 H256.9 Q260.9,206.6 260.9,210.6 V298.0 Z" fill="url(#g-lo)"/>
+<text x="245.9" y="199.6" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">8.21</text>
+<text x="229.4" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="229.4" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">low</text>
+<path d="M281.6,298.0 V205.1 Q281.6,201.1 285.6,201.1 H307.6 Q311.6,201.1 311.6,205.1 V298.0 Z" fill="url(#g-hi)"/>
+<text x="296.6" y="194.1" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">8.71</text>
+<path d="M314.6,298.0 V204.4 Q314.6,200.4 318.6,200.4 H340.6 Q344.6,200.4 344.6,204.4 V298.0 Z" fill="url(#g-lo)"/>
+<text x="329.6" y="193.4" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">8.77</text>
+<text x="313.1" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Sonnet</text>
+<text x="313.1" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+<rect x="387.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="405.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Shape tasks: cost</text>
+<rect x="613.8" y="106" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="676.9" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="405.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">the set's runs at API prices</text>
+<line x1="405.0" x2="740.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M415.4,298.0 V217.5 Q415.4,213.5 419.4,213.5 H441.4 Q445.4,213.5 445.4,217.5 V298.0 Z" fill="url(#g-hi)"/>
+<text x="430.4" y="206.5" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$16.51</text>
+<path d="M448.4,298.0 V193.2 Q448.4,189.2 452.4,189.2 H474.4 Q478.4,189.2 478.4,193.2 V298.0 Z" fill="url(#g-lo)"/>
+<text x="463.4" y="182.2" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$21.25</text>
+<text x="446.9" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="446.9" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+<path d="M499.1,298.0 V249.1 Q499.1,245.1 503.1,245.1 H525.1 Q529.1,245.1 529.1,249.1 V298.0 Z" fill="url(#g-hi)"/>
+<text x="514.1" y="238.1" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$10.34</text>
+<path d="M532.1,298.0 V232.3 Q532.1,228.3 536.1,228.3 H558.1 Q562.1,228.3 562.1,232.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="547.1" y="221.3" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$13.62</text>
+<text x="530.6" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="530.6" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">medium</text>
+<path d="M582.9,298.0 V274.5 Q582.9,270.5 586.9,270.5 H608.9 Q612.9,270.5 612.9,274.5 V298.0 Z" fill="url(#g-hi)"/>
+<text x="597.9" y="263.5" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$5.37</text>
+<path d="M615.9,298.0 V264.2 Q615.9,260.2 619.9,260.2 H641.9 Q645.9,260.2 645.9,264.2 V298.0 Z" fill="url(#g-lo)"/>
+<text x="630.9" y="253.2" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$7.39</text>
+<text x="614.4" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="614.4" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">low</text>
+<path d="M666.6,298.0 V271.5 Q666.6,267.5 670.6,267.5 H692.6 Q696.6,267.5 696.6,271.5 V298.0 Z" fill="url(#g-hi)"/>
+<text x="681.6" y="260.5" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$5.95</text>
+<path d="M699.6,298.0 V265.0 Q699.6,261.0 703.6,261.0 H725.6 Q729.6,261.0 729.6,265.0 V298.0 Z" fill="url(#g-lo)"/>
+<text x="714.6" y="254.0" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$7.23</text>
+<text x="698.1" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Sonnet</text>
+<text x="698.1" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+<rect x="2.0" y="356" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="384.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Go PRs: quality</text>
+<rect x="222.2" y="370" width="132.8" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="288.6" y="384.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↑ higher is better</text>
+<text x="20.0" y="403.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">judge score, 1-10 (under 0.75 apart: level)</text>
+<line x1="20.0" x2="355.0" y1="534.2" y2="534.2" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="506.3" y2="506.3" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="478.5" y2="478.5" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="450.7" y2="450.7" stroke="#e3e8ee" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="20.0" x2="355.0" y1="562.0" y2="562.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M44.3,562.0 V489.0 Q44.3,485.0 48.3,485.0 H70.3 Q74.3,485.0 74.3,489.0 V562.0 Z" fill="url(#g-hi)"/>
+<text x="59.3" y="478.0" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">6.92</text>
+<path d="M77.3,562.0 V488.8 Q77.3,484.8 81.3,484.8 H103.3 Q107.3,484.8 107.3,488.8 V562.0 Z" fill="url(#g-lo)"/>
+<text x="92.3" y="477.8" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">6.94</text>
+<text x="75.8" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="75.8" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">medium</text>
+<path d="M156.0,562.0 V494.5 Q156.0,490.5 160.0,490.5 H182.0 Q186.0,490.5 186.0,494.5 V562.0 Z" fill="url(#g-hi)"/>
+<text x="171.0" y="483.5" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">6.42</text>
+<path d="M189.0,562.0 V494.9 Q189.0,490.9 193.0,490.9 H215.0 Q219.0,490.9 219.0,494.9 V562.0 Z" fill="url(#g-lo)"/>
+<text x="204.0" y="483.9" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">6.39</text>
+<text x="187.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="187.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">low</text>
+<path d="M267.7,562.0 V484.4 Q267.7,480.4 271.7,480.4 H293.7 Q297.7,480.4 297.7,484.4 V562.0 Z" fill="url(#g-hi)"/>
+<text x="282.7" y="473.4" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">7.33</text>
+<path d="M300.7,562.0 V485.3 Q300.7,481.3 304.7,481.3 H326.7 Q330.7,481.3 330.7,485.3 V562.0 Z" fill="url(#g-lo)"/>
+<text x="315.7" y="474.3" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">7.25</text>
+<text x="299.2" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Sonnet</text>
+<text x="299.2" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+<rect x="387.0" y="356" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="405.0" y="384.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Go PRs: cost</text>
+<rect x="613.8" y="370" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="676.9" y="384.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="405.0" y="403.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">the set's runs at API prices</text>
+<line x1="405.0" x2="740.0" y1="562.0" y2="562.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M429.3,562.0 V467.1 Q429.3,463.1 433.3,463.1 H455.3 Q459.3,463.1 459.3,467.1 V562.0 Z" fill="url(#g-hi)"/>
+<text x="444.3" y="456.1" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$15.84</text>
+<path d="M462.3,562.0 V457.0 Q462.3,453.0 466.3,453.0 H488.3 Q492.3,453.0 492.3,457.0 V562.0 Z" fill="url(#g-lo)"/>
+<text x="477.3" y="446.0" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$17.46</text>
+<text x="460.8" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="460.8" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">medium</text>
+<path d="M541.0,562.0 V519.2 Q541.0,515.2 545.0,515.2 H567.0 Q571.0,515.2 571.0,519.2 V562.0 Z" fill="url(#g-hi)"/>
+<text x="556.0" y="508.2" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$7.49</text>
+<path d="M574.0,562.0 V510.6 Q574.0,506.6 578.0,506.6 H600.0 Q604.0,506.6 604.0,510.6 V562.0 Z" fill="url(#g-lo)"/>
+<text x="589.0" y="499.6" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$8.88</text>
+<text x="572.5" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Opus</text>
+<text x="572.5" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">low</text>
+<path d="M652.7,562.0 V547.7 Q652.7,543.7 656.7,543.7 H678.7 Q682.7,543.7 682.7,547.7 V562.0 Z" fill="url(#g-hi)"/>
+<text x="667.7" y="536.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1f2328">$2.93</text>
+<path d="M685.7,562.0 V547.0 Q685.7,543.0 689.7,543.0 H711.7 Q715.7,543.0 715.7,547.0 V562.0 Z" fill="url(#g-lo)"/>
+<text x="700.7" y="536.0" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">$3.04</text>
+<text x="684.2" y="580.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Sonnet</text>
+<text x="684.2" y="594.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">high</text>
+</svg>

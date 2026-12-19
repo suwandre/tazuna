@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 580" width="760" height="580" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="pc0424-reply">
+<defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b9ef0"/><stop offset="1" stop-color="#2a78d6"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bcc1c7"/><stop offset="1" stop-color="#a3a9b1"/></linearGradient></defs>
+<text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#1f2328">CPU while answering</text>
+<text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">A headless prompt answered by a streamed reply of 101 chunks, with and without one file read; CPU time of the</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">process tree, median of six runs (three for Codex, Freehand).</text>
+<rect x="660.0" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
+<text x="677.0" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">the others</text>
+<rect x="591.6" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>
+<text x="608.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">tazuna</text>
+<rect x="2.0" y="92" width="756.0" height="230" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Mac</text>
+<rect x="613.8" y="106" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="676.9" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="20.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">M5 Pro, 18 cores, AC</text>
+<line x1="20.0" x2="740.0" y1="278.0" y2="278.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M48.4,278.0 V278.0 Q48.4,274.2 52.2,274.2 H90.7 Q94.4,274.2 94.4,278.0 V278.0 Z" fill="url(#g-hi)"/>
+<text x="71.4" y="267.2" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">39 ms</text>
+<text x="71.4" y="296.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<path d="M151.3,278.0 V269.8 Q151.3,265.8 155.3,265.8 H193.3 Q197.3,265.8 197.3,269.8 V278.0 Z" fill="url(#g-lo)"/>
+<text x="174.3" y="258.8" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">125 ms</text>
+<text x="174.3" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Codex</text>
+<path d="M254.1,278.0 V268.2 Q254.1,264.2 258.1,264.2 H296.1 Q300.1,264.2 300.1,268.2 V278.0 Z" fill="url(#g-lo)"/>
+<text x="277.1" y="257.2" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">142 ms</text>
+<text x="277.1" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<path d="M357.0,278.0 V268.0 Q357.0,264.0 361.0,264.0 H399.0 Q403.0,264.0 403.0,268.0 V278.0 Z" fill="url(#g-lo)"/>
+<text x="380.0" y="257.0" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">144 ms</text>
+<text x="380.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Claude</text>
+<text x="380.0" y="310.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Code</text>
+<path d="M459.9,278.0 V263.8 Q459.9,259.8 463.9,259.8 H501.9 Q505.9,259.8 505.9,263.8 V278.0 Z" fill="url(#g-hi)"/>
+<text x="482.9" y="252.8" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">187 ms</text>
+<text x="482.9" y="296.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna on</text>
+<text x="482.9" y="310.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">Claude CLI</text>
+<path d="M562.7,278.0 V250.4 Q562.7,246.4 566.7,246.4 H604.7 Q608.7,246.4 608.7,250.4 V278.0 Z" fill="url(#g-lo)"/>
+<text x="585.7" y="239.4" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">324 ms</text>
+<text x="585.7" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<path d="M665.6,278.0 V190.5 Q665.6,186.5 669.6,186.5 H707.6 Q711.6,186.5 711.6,190.5 V278.0 Z" fill="url(#g-lo)"/>
+<text x="688.6" y="179.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">939 ms</text>
+<text x="688.6" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+<rect x="2.0" y="336" width="756.0" height="230" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="364.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Linux VM</text>
+<rect x="613.8" y="350" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="676.9" y="364.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="20.0" y="383.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">4 vCPU AMD EPYC, 16 GiB</text>
+<line x1="20.0" x2="740.0" y1="522.0" y2="522.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M48.4,522.0 V522.0 Q48.4,520.1 50.4,520.1 H92.5 Q94.4,520.1 94.4,522.0 V522.0 Z" fill="url(#g-hi)"/>
+<text x="71.4" y="513.1" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">50 ms</text>
+<text x="71.4" y="540.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<path d="M151.3,522.0 V516.0 Q151.3,512.0 155.3,512.0 H193.3 Q197.3,512.0 197.3,516.0 V522.0 Z" fill="url(#g-lo)"/>
+<text x="174.3" y="505.0" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">260 ms</text>
+<text x="174.3" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Claude</text>
+<text x="174.3" y="554.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Code</text>
+<path d="M254.1,522.0 V515.0 Q254.1,511.0 258.1,511.0 H296.1 Q300.1,511.0 300.1,515.0 V522.0 Z" fill="url(#g-lo)"/>
+<text x="277.1" y="504.0" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">287 ms</text>
+<text x="277.1" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Freehand</text>
+<path d="M357.0,522.0 V514.7 Q357.0,510.7 361.0,510.7 H399.0 Q403.0,510.7 403.0,514.7 V522.0 Z" fill="url(#g-hi)"/>
+<text x="380.0" y="503.7" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">295 ms</text>
+<text x="380.0" y="540.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna on</text>
+<text x="380.0" y="554.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">Claude CLI</text>
+<path d="M459.9,522.0 V512.6 Q459.9,508.6 463.9,508.6 H501.9 Q505.9,508.6 505.9,512.6 V522.0 Z" fill="url(#g-lo)"/>
+<text x="482.9" y="501.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">349 ms</text>
+<text x="482.9" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Codex</text>
+<path d="M562.7,522.0 V498.8 Q562.7,494.8 566.7,494.8 H604.7 Q608.7,494.8 608.7,498.8 V522.0 Z" fill="url(#g-lo)"/>
+<text x="585.7" y="487.8" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">709 ms</text>
+<text x="585.7" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<path d="M665.6,522.0 V434.5 Q665.6,430.5 669.6,430.5 H707.6 Q711.6,430.5 711.6,434.5 V522.0 Z" fill="url(#g-lo)"/>
+<text x="688.6" y="423.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">2,390 ms</text>
+<text x="688.6" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">OMP</text>
+</svg>

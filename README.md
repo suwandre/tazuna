@@ -53,35 +53,39 @@ tools, `/keys` lists every key and command.
 
 ## Results
 
-Quality and cost against other harnesses are being measured again. A bench leak (2026-11-28 to 30; the changelog's
-"Bench leak found") let runs read reference fixes, and the clean rounds since show the own loop's standing depends on
-the model it runs. The comparison returns here once the own loop holds up on every model we can test; until then the
-measurements stay in the [changelog](CHANGELOG.md) and the kit in [bench/](bench/README.md). The latest rounds
-(2026-12-12 to 14, the changelog's 0.4.7 and the section after it): on the Claude path tazuna cost less than Claude Code
-in 8 of 9 model and effort setups, and 0.4.7 narrowed its gap on the Go fixes to 4 of 288 hidden tests (from 13.5) over
-the four setups measured; on DeepSeek V4.1 Flash its own loop matched pi, OMP, OpenCode and Freehand on quality and
-finished the Go fixes in half their time.
+**Agent loop** (2026-12-18/19, tazuna 0.4.24, a blind judge, GPT-6.3 Astra, scoring every run 1-10;
+[details](CHANGELOG.md)). On the Claude path tazuna and Claude Code scored the same in every model and effort setup
+(all within noise), and tazuna cost 18-27% less on eight work-shape tasks and 4-16% less on six Go PRs. On one cheap
+model, DeepSeek V4.1 Flash, tazuna's own loop was the one harness of five to pass every hidden test on the work-shape
+tasks at both efforts, and it scored highest there; on the Go PRs all five were level.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/claude-grid-dark.svg">
-  <img alt="The Claude path against Claude Code 2.1.332 on six merged Go PRs, three runs per side, hidden tests passed of 72, tazuna then Claude Code: Opus high 62 and 65, Opus medium 61 and 63 (0.4.7: 64), Opus low 60 and 61, Sonnet high 60 and 63, Sonnet medium 57 and 56, Sonnet low 51 and 57 (0.4.7: 54.5), Haiku high 58 and 57, Haiku medium 52 and 60 (0.4.7: 53), Haiku low 49 and 57 (0.4.7: 56). tazuna's cost against Claude Code's: -6%, -11%, -16%, -10%, -6%, -5%, +36%, -6%, -8%." src="docs/img/claude-grid-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/claude-grid-0424-dark.svg">
+  <img alt="tazuna 0.4.24 against Claude Code, judge score tazuna then Claude Code and tazuna's cost difference. Eight work-shape tasks: Opus high 9.00 and 9.04, -22%; Opus medium 8.56 and 8.42, -24%; Opus low 8.46 and 8.21, -27%; Sonnet high 8.71 and 8.77, -18%. Six Go PRs: Opus medium 6.92 and 6.94, -9%; Opus low 6.42 and 6.39, -16%; Sonnet high 7.33 and 7.25, -4%." src="docs/img/claude-grid-0424-light.svg">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-qwen-dark.svg">
-  <img alt="DeepSeek V4.1 Flash 1017 at high on Qwen Cloud, minutes for the set: six Go PRs, OpenCode 63.8 (56/72 tests), Freehand 61.2 (57/72), pi 53.3 (59/72), OMP 52.5 (58/72), tazuna 27.8 (56/72); eight exercises, Freehand 64.7 (407/408 checks), OMP 54.7 (408/408), OpenCode 53.6 (401/408), tazuna 43.9 (408/408), pi 42.5 (408/408)." src="docs/img/own-loop-qwen-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-0424-dark.svg">
+  <img alt="DeepSeek V4.1 Flash, judge score at high and low effort, hidden tests at high/low. Work-shape tasks: tazuna 8.46 and 8.58 (408/408), OMP 8.33 and 7.42 (408/390), OpenCode 8.29 and 8.08 (408/400), pi 7.88 and 8.35 (399/407), Freehand 7.75 and 7.60 (402/400). Go PRs: tazuna 6.33 and 6.22 (58/55), OMP 6.36 and 6.33 (60/58), OpenCode 5.92 and 6.39 (56/55), pi 6.47 and 6.08 (57/52), Freehand 5.83 and 6.19 (57/57)." src="docs/img/own-loop-0424-light.svg">
 </picture>
 
-**[Terminal performance report](docs/PC-BENCHMARKS.md)**: memory, CPU, startup, typing, long sessions and energy
-on an M5 Pro Mac. The same local simulator feeds each terminal a scripted session. Tazuna's own loop had the lowest
-peak memory in this test; Claude Code used the least CPU time. The Claude path includes the official CLI. That round
-was 0.4.9; [since then](docs/PC-BENCHMARKS.md#changes-since-049) the own loop's CPU over ten minutes of work fell to
-Claude Code's level, and input is ready at launch in 28 ms instead of 107.
+**Terminal** ([report](docs/PC-0424.md)): the same scripted session fed to each CLI by a local simulator, no model
+calls, on an M5 Pro Mac and on a Linux VM, measured apart. tazuna had a usable input box in 10 ms on the Mac and 14 ms
+on Linux (the next CLI 39 and 123 ms), held the least memory while idle (4.4 and 1.3 MiB, the next 16.8 and 12.1), and
+used the least CPU and memory answering a reply.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-session-dark.svg">
-  <img alt="Peak memory and CPU time in the scripted session, comparing both tazuna paths with pi, Claude Code and OpenCode. The report includes the values and raw measurements." src="docs/img/pc-session-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc0424-launch-dark.svg">
+  <img alt="Time to a usable input box, median of 20 warm launches. Mac: tazuna 10.3 ms, Dirge 38.7, Goose 45.8, Maki 54.3, Claude Code 76.4, pi 180.4. Linux VM: tazuna 14.2 ms, Dirge 122.8, Goose 138.2, Claude Code 188.4, Maki 192.1, pi 411.0." src="docs/img/pc0424-launch-light.svg">
 </picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc0424-idle-dark.svg">
+  <img alt="Memory while idle, median of 10 windows. Mac: tazuna 4.4 MiB, Dirge 16.8, Maki 37.5, Codex 38.9, Freehand 42.1, Claude Code 42.8, pi 98.3, OMP 164.3, OpenCode 281.8. Linux VM: tazuna 1.3 MiB, Dirge 12.1, Claude Code 27.1, Codex 28.7, Maki 29.0, Freehand 33.7, pi 74.8, OMP 201.9, OpenCode 248.7." src="docs/img/pc0424-idle-light.svg">
+</picture>
+
+Earlier rounds, the bench leak of 2026-11-28 and every measurement since are in the [changelog](CHANGELOG.md); the kit
+is in [bench/](bench/README.md).
 
 ## What it does
 

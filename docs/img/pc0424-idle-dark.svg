@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 580" width="760" height="580" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="pc0424-idle">
+<defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6aa8f5"/><stop offset="1" stop-color="#3987e5"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#656d79"/><stop offset="1" stop-color="#545d68"/></linearGradient></defs>
+<text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#f0f6fc">Memory while idle</text>
+<text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#9198a1">Memory the process tree holds of its own in a 30-second idle window before any message, median of 10 windows</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#9198a1">per CLI. Mac: physical footprint; Linux: anonymous plus shared memory.</text>
+<rect x="660.0" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
+<text x="677.0" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#9198a1">the others</text>
+<rect x="591.6" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>
+<text x="608.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#9198a1">tazuna</text>
+<rect x="2.0" y="92" width="756.0" height="230" rx="12" fill="#151b23" stroke="#2a313c" stroke-width="1"/>
+<text x="20.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#f0f6fc">Mac</text>
+<rect x="613.8" y="106" width="126.2" height="21" rx="10.5" fill="#212830"/>
+<text x="676.9" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#9198a1">↓ lower is better</text>
+<text x="20.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#9198a1">M5 Pro, 18 cores, AC</text>
+<line x1="20.0" x2="740.0" y1="278.0" y2="278.0" stroke="#2a313c" stroke-width="1"/>
+<path d="M37.0,278.0 V278.0 Q37.0,276.6 38.4,276.6 H81.6 Q83.0,276.6 83.0,278.0 V278.0 Z" fill="url(#g-hi)"/>
+<text x="60.0" y="269.6" font-size="11.5" font-weight="700" text-anchor="middle" fill="#f0f6fc">4.4 MiB</text>
+<text x="60.0" y="296.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#f0f6fc">tazuna</text>
+<path d="M117.0,278.0 V276.6 Q117.0,272.6 121.0,272.6 H159.0 Q163.0,272.6 163.0,276.6 V278.0 Z" fill="url(#g-lo)"/>
+<text x="140.0" y="265.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">16.8 MiB</text>
+<text x="140.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Dirge</text>
+<path d="M197.0,278.0 V269.8 Q197.0,265.8 201.0,265.8 H239.0 Q243.0,265.8 243.0,269.8 V278.0 Z" fill="url(#g-lo)"/>
+<text x="220.0" y="258.8" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">37.5 MiB</text>
+<text x="220.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Maki</text>
+<path d="M277.0,278.0 V269.4 Q277.0,265.4 281.0,265.4 H319.0 Q323.0,265.4 323.0,269.4 V278.0 Z" fill="url(#g-lo)"/>
+<text x="300.0" y="258.4" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">38.9 MiB</text>
+<text x="300.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Codex</text>
+<path d="M357.0,278.0 V268.3 Q357.0,264.3 361.0,264.3 H399.0 Q403.0,264.3 403.0,268.3 V278.0 Z" fill="url(#g-lo)"/>
+<text x="380.0" y="257.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">42.1 MiB</text>
+<text x="380.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Freehand</text>
+<path d="M437.0,278.0 V268.1 Q437.0,264.1 441.0,264.1 H479.0 Q483.0,264.1 483.0,268.1 V278.0 Z" fill="url(#g-lo)"/>
+<text x="460.0" y="257.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">42.8 MiB</text>
+<text x="460.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Claude</text>
+<text x="460.0" y="310.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Code</text>
+<path d="M517.0,278.0 V250.1 Q517.0,246.1 521.0,246.1 H559.0 Q563.0,246.1 563.0,250.1 V278.0 Z" fill="url(#g-lo)"/>
+<text x="540.0" y="239.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">98.3 MiB</text>
+<text x="540.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">pi</text>
+<path d="M597.0,278.0 V228.6 Q597.0,224.6 601.0,224.6 H639.0 Q643.0,224.6 643.0,228.6 V278.0 Z" fill="url(#g-lo)"/>
+<text x="620.0" y="217.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">164.3 MiB</text>
+<text x="620.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">OMP</text>
+<path d="M677.0,278.0 V190.5 Q677.0,186.5 681.0,186.5 H719.0 Q723.0,186.5 723.0,190.5 V278.0 Z" fill="url(#g-lo)"/>
+<text x="700.0" y="179.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">281.8 MiB</text>
+<text x="700.0" y="296.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">OpenCode</text>
+<rect x="2.0" y="336" width="756.0" height="230" rx="12" fill="#151b23" stroke="#2a313c" stroke-width="1"/>
+<text x="20.0" y="364.0" font-size="14" font-weight="650" text-anchor="start" fill="#f0f6fc">Linux VM</text>
+<rect x="613.8" y="350" width="126.2" height="21" rx="10.5" fill="#212830"/>
+<text x="676.9" y="364.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#9198a1">↓ lower is better</text>
+<text x="20.0" y="383.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#9198a1">4 vCPU AMD EPYC, 16 GiB</text>
+<line x1="20.0" x2="740.0" y1="522.0" y2="522.0" stroke="#2a313c" stroke-width="1"/>
+<path d="M37.0,522.0 V522.0 Q37.0,521.5 37.5,521.5 H82.5 Q83.0,521.5 83.0,522.0 V522.0 Z" fill="url(#g-hi)"/>
+<text x="60.0" y="514.5" font-size="11.5" font-weight="700" text-anchor="middle" fill="#f0f6fc">1.3 MiB</text>
+<text x="60.0" y="540.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#f0f6fc">tazuna</text>
+<path d="M117.0,522.0 V521.6 Q117.0,517.6 121.0,517.6 H159.0 Q163.0,517.6 163.0,521.6 V522.0 Z" fill="url(#g-lo)"/>
+<text x="140.0" y="510.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">12.1 MiB</text>
+<text x="140.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Dirge</text>
+<path d="M197.0,522.0 V516.0 Q197.0,512.0 201.0,512.0 H239.0 Q243.0,512.0 243.0,516.0 V522.0 Z" fill="url(#g-lo)"/>
+<text x="220.0" y="505.0" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">27.1 MiB</text>
+<text x="220.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Claude</text>
+<text x="220.0" y="554.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Code</text>
+<path d="M277.0,522.0 V515.5 Q277.0,511.5 281.0,511.5 H319.0 Q323.0,511.5 323.0,515.5 V522.0 Z" fill="url(#g-lo)"/>
+<text x="300.0" y="504.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">28.7 MiB</text>
+<text x="300.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Codex</text>
+<path d="M357.0,522.0 V515.3 Q357.0,511.3 361.0,511.3 H399.0 Q403.0,511.3 403.0,515.3 V522.0 Z" fill="url(#g-lo)"/>
+<text x="380.0" y="504.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">29.0 MiB</text>
+<text x="380.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Maki</text>
+<path d="M437.0,522.0 V513.6 Q437.0,509.6 441.0,509.6 H479.0 Q483.0,509.6 483.0,513.6 V522.0 Z" fill="url(#g-lo)"/>
+<text x="460.0" y="502.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">33.7 MiB</text>
+<text x="460.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">Freehand</text>
+<path d="M517.0,522.0 V498.5 Q517.0,494.5 521.0,494.5 H559.0 Q563.0,494.5 563.0,498.5 V522.0 Z" fill="url(#g-lo)"/>
+<text x="540.0" y="487.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">74.8 MiB</text>
+<text x="540.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">pi</text>
+<path d="M597.0,522.0 V451.7 Q597.0,447.7 601.0,447.7 H639.0 Q643.0,447.7 643.0,451.7 V522.0 Z" fill="url(#g-lo)"/>
+<text x="620.0" y="440.7" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">201.9 MiB</text>
+<text x="620.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">OMP</text>
+<path d="M677.0,522.0 V434.5 Q677.0,430.5 681.0,430.5 H719.0 Q723.0,430.5 723.0,434.5 V522.0 Z" fill="url(#g-lo)"/>
+<text x="700.0" y="423.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#9198a1">248.7 MiB</text>
+<text x="700.0" y="540.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#9198a1">OpenCode</text>
+</svg>

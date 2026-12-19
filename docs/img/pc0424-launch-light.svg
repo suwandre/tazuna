@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 356" width="760" height="356" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="pc0424-launch">
+<defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b9ef0"/><stop offset="1" stop-color="#2a78d6"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bcc1c7"/><stop offset="1" stop-color="#a3a9b1"/></linearGradient></defs>
+<text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#1f2328">Time to a usable input box</text>
+<text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">Launch to a typed marker showing in the composer, median of 20 warm launches per CLI (tazuna 0.4.24,</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#59636e">2026-12-18/19). The Mac and the Linux VM are measured apart and never pooled.</text>
+<rect x="660.0" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
+<text x="677.0" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">the others</text>
+<rect x="591.6" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>
+<text x="608.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#59636e">tazuna</text>
+<rect x="2.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Mac</text>
+<rect x="228.8" y="106" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="291.9" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="20.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">M5 Pro, 18 cores, AC</text>
+<line x1="20.0" x2="355.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M27.0,298.0 V295.8 Q27.0,291.8 31.0,291.8 H64.8 Q68.8,291.8 68.8,295.8 V298.0 Z" fill="url(#g-hi)"/>
+<text x="47.9" y="284.8" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">10.3 ms</text>
+<text x="47.9" y="316.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<path d="M82.8,298.0 V278.8 Q82.8,274.8 86.8,274.8 H120.7 Q124.7,274.8 124.7,278.8 V298.0 Z" fill="url(#g-lo)"/>
+<text x="103.8" y="267.8" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">38.7 ms</text>
+<text x="103.8" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Dirge</text>
+<path d="M138.7,298.0 V274.5 Q138.7,270.5 142.7,270.5 H176.5 Q180.5,270.5 180.5,274.5 V298.0 Z" fill="url(#g-lo)"/>
+<text x="159.6" y="263.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">45.8 ms</text>
+<text x="159.6" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Goose</text>
+<path d="M194.5,298.0 V269.3 Q194.5,265.3 198.5,265.3 H232.3 Q236.3,265.3 236.3,269.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="215.4" y="258.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">54.3 ms</text>
+<text x="215.4" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Maki</text>
+<path d="M250.3,298.0 V256.1 Q250.3,252.1 254.3,252.1 H288.2 Q292.2,252.1 292.2,256.1 V298.0 Z" fill="url(#g-lo)"/>
+<text x="271.2" y="245.1" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">76.4 ms</text>
+<text x="271.2" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Claude</text>
+<text x="271.2" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Code</text>
+<path d="M306.2,298.0 V193.5 Q306.2,189.5 310.2,189.5 H344.0 Q348.0,189.5 348.0,193.5 V298.0 Z" fill="url(#g-lo)"/>
+<text x="327.1" y="182.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">180 ms</text>
+<text x="327.1" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+<rect x="387.0" y="92" width="371.0" height="250" rx="12" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="405.0" y="120.0" font-size="14" font-weight="650" text-anchor="start" fill="#1f2328">Linux VM</text>
+<rect x="613.8" y="106" width="126.2" height="21" rx="10.5" fill="#eaeef2"/>
+<text x="676.9" y="120.5" font-size="10.5" font-weight="500" text-anchor="middle" fill="#59636e">↓ lower is better</text>
+<text x="405.0" y="139.0" font-size="11.5" font-weight="400" text-anchor="start" fill="#59636e">4 vCPU AMD EPYC, 16 GiB</text>
+<line x1="405.0" x2="740.0" y1="298.0" y2="298.0" stroke="#d1d9e0" stroke-width="1"/>
+<path d="M412.0,298.0 V298.0 Q412.0,294.3 415.7,294.3 H450.1 Q453.8,294.3 453.8,298.0 V298.0 Z" fill="url(#g-hi)"/>
+<text x="432.9" y="287.3" font-size="11.5" font-weight="700" text-anchor="middle" fill="#1f2328">14.2 ms</text>
+<text x="432.9" y="316.0" font-size="11.5" font-weight="650" text-anchor="middle" fill="#1f2328">tazuna</text>
+<path d="M467.8,298.0 V269.6 Q467.8,265.6 471.8,265.6 H505.7 Q509.7,265.6 509.7,269.6 V298.0 Z" fill="url(#g-lo)"/>
+<text x="488.8" y="258.6" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">123 ms</text>
+<text x="488.8" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Dirge</text>
+<path d="M523.7,298.0 V265.5 Q523.7,261.5 527.7,261.5 H561.5 Q565.5,261.5 565.5,265.5 V298.0 Z" fill="url(#g-lo)"/>
+<text x="544.6" y="254.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">138 ms</text>
+<text x="544.6" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Goose</text>
+<path d="M579.5,298.0 V252.3 Q579.5,248.3 583.5,248.3 H617.3 Q621.3,248.3 621.3,252.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="600.4" y="241.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">188 ms</text>
+<text x="600.4" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Claude</text>
+<text x="600.4" y="330.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Code</text>
+<path d="M635.3,298.0 V251.3 Q635.3,247.3 639.3,247.3 H673.2 Q677.2,247.3 677.2,251.3 V298.0 Z" fill="url(#g-lo)"/>
+<text x="656.2" y="240.3" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">192 ms</text>
+<text x="656.2" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">Maki</text>
+<path d="M691.2,298.0 V193.5 Q691.2,189.5 695.2,189.5 H729.0 Q733.0,189.5 733.0,193.5 V298.0 Z" fill="url(#g-lo)"/>
+<text x="712.1" y="182.5" font-size="11.5" font-weight="500" text-anchor="middle" fill="#59636e">411 ms</text>
+<text x="712.1" y="316.0" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">pi</text>
+</svg>

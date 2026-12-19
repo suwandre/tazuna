@@ -338,6 +338,47 @@ def grid(name):
     return name, bottom + 48, out
 
 
+def card_charts():
+    """The 0.4.24 round's loop charts, as model-release style column cards (docs/cards.py)."""
+    import cards
+    # The 2026-12-18/19 grid (CHANGELOG, "tazuna 0.4.24 against Claude Code on the Claude plan"): judge = blind GPT-6.3
+    # Astra xhigh, two passes, mean over the runs (bench/realwork/round-0424/judge.grid0424-*.astra.jsonl); cost = the
+    # set's runs at API prices. Opus high on Go stopped at 2-3 runs: left out.
+    shapes = [("Opus\nhigh", 9.00, 9.04, 16.51, 21.25), ("Opus\nmedium", 8.56, 8.42, 10.34, 13.62),
+              ("Opus\nlow", 8.46, 8.21, 5.37, 7.39), ("Sonnet\nhigh", 8.71, 8.77, 5.95, 7.23)]
+    go = [("Opus\nmedium", 6.92, 6.94, 15.84, 17.46), ("Opus\nlow", 6.42, 6.39, 7.49, 8.88),
+          ("Sonnet\nhigh", 7.33, 7.25, 2.93, 3.04)]
+    def judge(rows, title):
+        return dict(title=title, sub="judge score, 1-10 (under 0.75 apart: level)", better="higher", top=11.5,
+                    ticks=(2.5, 5, 7.5, 10), groups=[(l, [(a, "hi", f"{a:.2f}"), (b, "lo", f"{b:.2f}")]) for l, a, b, _, _ in rows])
+    def cost(rows, title, top):
+        return dict(title=title, sub="the set's runs at API prices", better="lower", top=top,
+                    groups=[(l, [(c, "hi", f"${c:.2f}"), (d, "lo", f"${d:.2f}")]) for l, _, _, c, d in rows])
+    yield cards.figure(
+        "claude-grid-0424", "The Claude path against Claude Code",
+        ["tazuna 0.4.24 and Claude Code on the same model and effort, three runs a task and side (2026-12-18/19):",
+         "eight work-shape tasks and six merged Go PRs. Same quality, lower cost; all 408 shape tests passed on both sides."],
+        [judge(shapes, "Shape tasks: quality"), cost(shapes, "Shape tasks: cost", 25),
+         judge(go, "Go PRs: quality"), cost(go, "Go PRs: cost", 20.5)],
+        2, 250, legend=(("tazuna", "hi"), ("Claude Code", "lo")))
+    # The 2026-12-19 own-loop round (CHANGELOG): DeepSeek V4.1 Flash 1214 on Qwen Cloud's coding plan; judge as above
+    # (judge.own1214-*.astra.jsonl), one pool of all five per task and level; hidden tests from the same runs.
+    rows = [("tazuna", 8.46, 8.58, 408, 408, 6.33, 6.22, 58, 55), ("OMP", 8.33, 7.42, 408, 390, 6.36, 6.33, 60, 58),
+            ("OpenCode", 8.29, 8.08, 408, 400, 5.92, 6.39, 56, 55), ("pi", 7.88, 8.35, 399, 407, 6.47, 6.08, 57, 52),
+            ("Freehand", 7.75, 7.60, 402, 400, 5.83, 6.19, 57, 57)]
+    def own(title, k, tk, of):
+        return dict(title=title, sub=f"judge score, 1-10; hidden tests passed of {of} below", better="higher", top=11.5,
+                    ticks=(2.5, 5, 7.5, 10),
+                    groups=[(f"{r[0]}\n{r[tk]}/{of}", [(r[k], "hi" if r[0] == "tazuna" else "lo", f"{r[k]:.2f}")]) for r in rows])
+    yield cards.figure(
+        "own-loop-0424", "The own loop against other harnesses, one cheap model",
+        ["DeepSeek V4.1 Flash through Qwen Cloud's coding plan, every harness at high and at low effort, three runs a",
+         "task (2026-12-19). tazuna alone passed every work-shape test at both efforts; on the Go PRs all five are level."],
+        [own("Shape tasks, high effort", 1, 3, 408), own("Shape tasks, low effort", 2, 4, 408),
+         own("Go PRs, high effort", 5, 7, 72), own("Go PRs, low effort", 6, 8, 72)],
+        2, 250)
+
+
 def charts():
     yield grid("claude-grid")
     yield bars(
@@ -397,6 +438,12 @@ def main():
                    f'font-family="{FONT}" role="img" aria-label="{escape(name)}">\n{body}\n</svg>\n')
             with open(os.path.join(out_dir, f"{name}-{theme}.svg"), "w") as f:
                 f.write(svg)
+            print(f"docs/img/{name}-{theme}.svg")
+    import cards
+    for name, height, parts in card_charts():
+        for theme in cards.THEMES:
+            with open(os.path.join(out_dir, f"{name}-{theme}.svg"), "w") as f:
+                f.write(cards.render(name, height, parts, theme))
             print(f"docs/img/{name}-{theme}.svg")
 
 
