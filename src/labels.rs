@@ -67,15 +67,27 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 /// in one repo. Returns (kept, discarded).
 // ponytail: exact content match only; a run whose output you edited before committing stays unlabelled
 pub fn label_git(base: &Path, only: Option<&Path>) -> Result<(usize, usize)> {
+    use std::io::BufRead;
+    // only the fields used, a line at a time: the whole log as JSON values (11 MB of runs, 2026-12-19) took the launch to a
+    // 122 MiB peak and left 43 MiB held, where tazuna is ~8 MiB without it
+    #[derive(serde::Deserialize)]
+    struct Row { id: Option<Value>, ts: Option<Value>, meta: Option<Meta>, git: Option<Git> }
+    #[derive(serde::Deserialize)]
+    struct Meta { cwd: Option<Value> }
+    #[derive(serde::Deserialize)]
+    struct Git { after: Option<Value> }
     let labelled = load(base);
     let (mut kept, mut discarded) = (0, 0);
-    for r in runs(base) {
-        let (Some(id), Some(cwd), Some(after)) = (r["id"].as_str(), r["meta"]["cwd"].as_str(), r["git"]["after"].as_object()) else { continue };
-        let cwd = Path::new(cwd);
+    let Ok(file) = std::fs::File::open(base.join("runs.jsonl")) else { return Ok((0, 0)) };
+    for line in std::io::BufReader::new(file).lines().map_while(std::result::Result::ok) {
+        let Ok(r) = serde_json::from_str::<Row>(&line) else { continue };
+        let (Some(Value::String(id)), Some(Value::String(cwd)), Some(Value::Object(after))) =
+            (&r.id, r.meta.as_ref().and_then(|m| m.cwd.as_ref()), r.git.as_ref().and_then(|g| g.after.as_ref())) else { continue };
+        let (id, cwd) = (id.as_str(), Path::new(cwd));
         if labelled.contains_key(id) || after.is_empty() || only.is_some_and(|o| o != cwd) || !cwd.is_dir() {
             continue;
         }
-        let ts = r["ts"].as_u64().unwrap_or(0);
+        let ts = r.ts.as_ref().and_then(Value::as_u64).unwrap_or(0);
         let files: Vec<(&String, &str)> = after.iter().filter_map(|(p, h)| h.as_str().filter(|h| *h != "deleted").map(|h| (p, h))).collect();
         let committed = files.iter().any(|(path, hash)| {
             let commits = git(cwd, &["log", "--all", &format!("--since=@{ts}"), "--format=%H", "--", path]).unwrap_or_default();

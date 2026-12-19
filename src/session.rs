@@ -2162,7 +2162,9 @@ impl Session {
                     if let Some(why) = e["result"].as_str().filter(|r| !r.trim().is_empty()) {
                         // claude's own login: tazuna's words for it, on claude only (a gateway's "OAuth token has expired" is not
                         // claude's)
-                        let said = if !self.own_loop(e["tazuna_paid"] == true) && claude_login_error(why) { CLAUDE_NOT_SIGNED_IN.to_string() } else { failure_reason(why) };
+                        let signed_out = !self.own_loop(e["tazuna_paid"] == true) && claude_login_error(why);
+                        if signed_out { crate::accounts::claude_signed_out_seen(); }
+                        let said = if signed_out { CLAUDE_NOT_SIGNED_IN.to_string() } else { failure_reason(why) };
                         // the call that was being tried again failed for good: its block says so, not a second one
                         match self.retry.and_then(|i| self.blocks.get_mut(i)) {
                             Some(Block::Retry(r)) => (r.why, r.raw, r.tries, r.gave_up) = (said, shown(why, 4000), r.tries + 1, true),

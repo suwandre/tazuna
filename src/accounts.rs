@@ -47,7 +47,47 @@ pub fn refresh_claude_login() -> Option<bool> {
     // tests never start the user's claude
     let now = if cfg!(test) { None } else { read() };
     *CLAUDE_LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+    if let Some(mark) = login_mark() {
+        match now {
+            Some(true) => { let _ = mark.parent().map(std::fs::create_dir_all); let _ = std::fs::write(&mark, ""); }
+            Some(false) => { let _ = std::fs::remove_file(&mark); }
+            None => {}
+        }
+    }
     now
+}
+
+/// How long a signed-in reading is trusted at launch (`launch_claude_login`).
+const LOGIN_TRUSTED_SECS: u64 = 12 * 3600;
+
+/// Where the last signed-in reading is kept: an empty file whose time is the reading's (none when signed out).
+fn login_mark() -> Option<std::path::PathBuf> {
+    if cfg!(test) { return None }
+    crate::labels::dir().ok().map(|d| d.join("claude-signed-in"))
+}
+
+/// A signed-in reading under `LOGIN_TRUSTED_SECS` old at `path`.
+fn login_trusted(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() < LOGIN_TRUSTED_SECS)
+}
+
+/// claude's login at launch: a signed-in reading from the last 12 hours stands, without starting claude (`claude auth
+/// status` starts the whole CLI: ~120 MiB resident and 60 ms of CPU at every launch, most of tazuna's launch peak, 2026-12-19);
+/// otherwise it is read as `refresh_claude_login`. A login lost since shows on the first send (`claude_signed_out_seen`).
+#[inline(never)]
+pub fn launch_claude_login() -> Option<bool> {
+    if login_mark().is_some_and(|m| login_trusted(&m)) {
+        *CLAUDE_LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(true));
+        return Some(true);
+    }
+    refresh_claude_login()
+}
+
+/// claude said it is not signed in (a turn's error): the process and the next launch know it.
+pub fn claude_signed_out_seen() {
+    *CLAUDE_LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(false));
+    if let Some(mark) = login_mark() { let _ = std::fs::remove_file(mark); }
 }
 
 /// What a CLI prints as JSON, run from the home folder with no shell and no input; None when it is not there, prints nothing
@@ -1557,6 +1597,21 @@ pub fn lines(v: &Value) -> Vec<(String, crate::ui::Tone, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A signed-in reading is trusted at launch while it is under 12 hours old; none, or an older one, means asking claude.
+    #[test]
+    fn a_recent_signed_in_reading_spares_starting_claude_at_launch() {
+        let dir = std::env::temp_dir().join(format!("tz-login-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = dir.join("claude-signed-in");
+        assert!(!login_trusted(&mark), "no reading");
+        std::fs::write(&mark, "").unwrap();
+        assert!(login_trusted(&mark), "a fresh reading");
+        let old = std::time::SystemTime::now() - Duration::from_secs(LOGIN_TRUSTED_SECS + 60);
+        std::fs::File::options().write(true).open(&mark).unwrap().set_modified(old).unwrap();
+        assert!(!login_trusted(&mark), "an old one");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn claude_usage_page_reads_as_windows_and_notes() {

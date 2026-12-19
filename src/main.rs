@@ -1794,7 +1794,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(models::refresh_local);
     // claude signed out, found now: a session that has sent nothing goes on a model that can run (`signed_out_start`)
     let login_tx = tx.clone();
-    std::thread::spawn(move || if accounts::refresh_claude_login() == Some(false) {
+    std::thread::spawn(move || if accounts::launch_claude_login() == Some(false) {
         models::refresh_local();
         let _ = login_tx.send(json!({"type": "tazuna_signed_out"}));
     });
@@ -4882,7 +4882,7 @@ fn run_live(
     // API keys) after the first message
     if live.provider.is_none() {
         let tx = status_tx.clone();
-        std::thread::spawn(move || if accounts::refresh_claude_login() == Some(false) {
+        std::thread::spawn(move || if accounts::launch_claude_login() == Some(false) {
             models::refresh_local(); // for the start pick it may make (`signed_out_start`)
             let _ = tx.send(json!({"type": "tazuna_update", "text": "Claude isn't signed in: run `claude auth login` in a terminal, or /model for another model",
                 "signed_out": true}));
