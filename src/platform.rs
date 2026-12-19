@@ -153,6 +153,18 @@ pub fn plain(p: &Path) -> String {
     s
 }
 
+/// A closed terminal ends a screen session, as it ends any program in it: the hangup's default action back where a
+/// launcher (`nohup`, a bench runner under it) left SIGHUP ignored. Without it the session outlived its terminal and
+/// spun a core for hours (2026-12-19): crossterm's reader retries a read that only returns EOF or EIO, inside its poll.
+/// Only for a screen; a headless run under `nohup` keeps the launcher's choice. Windows: nothing to do.
+pub fn end_with_terminal() {
+    #[cfg(unix)]
+    // SAFETY: restores the default action of one signal; tazuna installs no handler of its own for it
+    unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_DFL);
+    }
+}
+
 /// In a session of its own, without the terminal: nothing it starts can open /dev/tty and print over tazuna's screen.
 /// An agent's command woke a helper (OrbStack's, through `du` and `docker`) that wrote "live again" into the middle of
 /// the transcript, where it stayed (2026-11-12); a password prompt would have done the same and waited there. Also a
@@ -576,6 +588,20 @@ mod tests {
         let out = super::detach(&mut std::process::Command::new("sh").args(["-c", "(echo x > /dev/tty) 2>/dev/null && echo reached || echo none"]))
             .output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "none");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_screen_ends_with_its_terminal_even_under_nohup() {
+        // nohup's ignored SIGHUP, as a launcher hands it down; the test process ends with the default it started with
+        // SAFETY: sets and reads one signal's action; nothing in the tests handles SIGHUP
+        unsafe {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            super::end_with_terminal();
+            let mut now: libc::sigaction = std::mem::zeroed();
+            assert_eq!(libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now), 0);
+            assert_eq!(now.sa_sigaction, libc::SIG_DFL, "a hangup would leave the session spinning without its terminal");
+        }
     }
 
     use super::*;

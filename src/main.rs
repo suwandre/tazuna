@@ -564,6 +564,9 @@ fn main() -> Result<()> {
     }
     // the terminal's background, asked only where a live session opens: a replay has no filter for a late answer, which
     // drove its keys (design review 13), and --run and --snapshot draw no screen. The palette follows it.
+    if a.run.is_none() && a.snapshot.is_none() {
+        platform::end_with_terminal(); // before the first read of the terminal, the background probe's
+    }
     let asks = a.path.is_none() && a.run.is_none() && matches!(a.theme.as_str(), "auto" | "terminal");
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
     if probe.quit {
