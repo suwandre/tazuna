@@ -25,6 +25,54 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
   streaming and the terminal closed under `nohup`, and gone with the fix. A headless run (`--run`) keeps what its
   launcher chose, so `nohup tazuna --run ...` still outlives its terminal.
 
+## tazuna 0.4.24 against Claude Code on the Claude plan, and five own loops on DeepSeek V4.1 Flash, 2026-12-18 to 12-19 (bench only)
+
+Two rounds on boxd VMs (8 vCPU, 32 GiB, Frankfurt; 6 runs at once), in the bubblewrap jail, rows and judge files in
+[`bench/realwork/round-0424/`](bench/realwork/round-0424/). Tasks: the eight work-shape tasks (`tasks-shapes`, three runs
+each, 17 hidden tests a run) and the six Go tasks (`tasks`, three runs each). Cost is at API prices from each run's
+tokens; the Claude runs used plan usage, the own loops the Qwen Cloud coding plan.
+
+**Claude path** (tazuna 0.4.24 without boss against Claude Code, the same model and effort; the grid ran from
+the most expensive setup down and stopped at the night's 99% rule, so Sonnet high has 6 Go runs and Opus high 2-3):
+
+| Setup | Tasks | Hidden tests (tazuna / CC) | Input tokens | Cost | Judge, Astra (tazuna / CC) | Judge, Sol |
+|---|---|---|---|---|---|---|
+| Opus high | shapes | 408 / 408 of 408 | 7.9 M / 13.3 M (-40%) | $16.51 / $21.25 (-22%) | 9.00 / 9.04 | 8.69 / 8.79 |
+| Opus medium | shapes | 408 / 408 | 4.7 M / 8.0 M (-42%) | $10.34 / $13.62 (-24%) | 8.56 / 8.42 | 8.65 / 8.29 |
+| Opus low | shapes | 408 / 408 | 1.8 M / 3.2 M (-45%) | $5.37 / $7.39 (-27%) | 8.46 / 8.21 | 8.56 / 8.40 |
+| Sonnet high | shapes | 408 / 408 | 4.6 M / 6.6 M (-30%) | $5.95 / $7.23 (-18%) | 8.71 / 8.77 | 8.52 / 8.44 |
+| Opus medium | Go | 63 / 66 of 72 | 24.5 M / 24.6 M | $15.84 / $17.46 (-9%) | 6.92 / 6.94 | 6.56 / 6.31 |
+| Opus low | Go | 63 / 64 of 72 | 11.4 M / 11.1 M | $7.49 / $8.88 (-16%) | 6.42 / 6.39 | 6.33 / 6.42 |
+| Sonnet high | Go, 6 runs | 25 / 25 of 26 | 9.5 M / 7.9 M | $2.93 / $3.04 | 7.33 / 7.25 | 7.08 / 7.08 |
+
+- Every judge difference is inside the ±0.75 noise threshold under both judges (and under Fable on the shape pools it
+  judged: Opus low 8.46 / 8.23, medium 8.58 / 8.46, high 8.90 / 8.71): the same quality at 18-27% less cost on the
+  shape tasks and 9-16% less on Go, where the input is level.
+- Hidden tests within noise on Go (tazuna 1-3 fewer of 72), all passed on the shape tasks.
+
+**Own loop on DeepSeek V4.1 Flash (1214) through the Qwen Cloud coding plan**, high then low, five harnesses:
+
+| Harness | Hidden tests, shapes (high / low) | Go (high / low) | Judge Astra, shapes (high / low) | Go (high / low) | Judge Sol, shapes | Go |
+|---|---|---|---|---|---|---|
+| tazuna 0.4.24 | 408 / 408 | 58 / 55 | **8.46 / 8.58** | 6.33 / 6.22 | 8.38 / 8.06 | 6.00 / 5.94 |
+| OMP | 408 / 390 | 60 / 58 | 8.33 / 7.42 | 6.36 / 6.33 | 8.19 / 7.58 | 5.36 / 6.33 |
+| OpenCode | 408 / 400 | 56 / 55 | 8.29 / 8.08 | 5.92 / 6.39 | 8.00 / 8.10 | 5.83 / 6.25 |
+| pi | 399 / 407 | 57 / 52 | 7.88 / 8.35 | 6.47 / 6.08 | 7.79 / 8.29 | 5.97 / 6.03 |
+| Freehand | 402 / 400 | 57 / 57 | 7.75 / 7.60 | 5.83 / 6.19 | 7.67 / 7.65 | 5.94 / 5.86 |
+
+- tazuna is the one harness with every shape-task test passed at both levels; the judges put it first on the shape tasks
+  at high (both) and at low (Astra; Sol has pi and OpenCode 0.23 and 0.04 ahead). On Go all five are within 0.65 under either judge:
+  noise.
+- OpenCode's token counts (0.5-1.7 M input against 4.6-64 M for the others) look under-reported and are not compared.
+- An effort probe on the same model (six questions): none 3.6k tokens and 2 of 6 right, low 8.5k and 6 of 6, high 10k
+  and 6 of 6.
+
+**Judges.** Fable 5.2 (high, two passes) took 65% of a five-hour plan window for 28 calls, so the rest went to Mortera:
+GPT-6.2 Sol xhigh and GPT-6.3 Astra xhigh, two passes each, about 56,500 IDR for both over every pool (Sol's own-loop
+pools rerun after an upstream outage). Against Fable on the shape pools it judged (168 answers, 188 pairs Fable tells
+apart): Astra orders 72% the same way (r 0.93), Sol 63% (r 0.91); Fable agrees with itself on 76%. **Astra judges from
+now on**, Sol beside it while the comparison grows. Scores compare within a judge only.
+
 ## 0.4.25 (2026-12-18): Antseed's gateway can run elsewhere than this machine
 
 - **Antseed's gateway can run on a server of the user's**, so each device pays from one wallet and Antseed's web console
