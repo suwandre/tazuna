@@ -1,0 +1,11 @@
+I fixed the bug: every `import` block that targets a different instance of the same resource is now honored again, not just the first one declared.
+
+**Cause:** In `internal/refactoring/import_statement.go`, `FindImportStatements` stored import blocks in a map keyed by the resource (`terraform_data.t`), not the instance (`terraform_data.t["b"]`). For each resource it kept the first block it found and silently skipped the rest. That code was meant to let a parent module's import override a child module's import for the same target. But it also caught blocks in the same module that point at different instances. That explains what you saw: the first-declared block wins, single-instance resources are fine, and modules aren't needed to trigger it. It fits your guess that #38352 introduced it, though I didn't check the git history to confirm. The same thing would affect `count` resources.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of blocks per resource. Blocks from the same module are all kept. A parent module's blocks still override a child module's.
+- `findImportTargets` in `internal/terraform/context_plan.go` now goes through each resource's list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource`, based on your reproduction. It has a `for_each` resource with two import blocks and checks that both instances are planned as imports with the right IDs (`aaa`, `bbb`). It fails without the fix and passes with it. `go test` passes for `internal/terraform` and `internal/refactoring`.
+
+I didn't add a test for the parent-overrides-child case, so that's only covered by whatever tests already existed.

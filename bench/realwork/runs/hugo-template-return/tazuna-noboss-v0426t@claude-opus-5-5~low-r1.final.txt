@@ -1,0 +1,24 @@
+`return` now works anywhere in any template and can be called more than once. It's built on the sentinel-error idea you suggested, and the patch to the Go template fork is small (about 35 lines). The new tests pass and the existing `return` tests still pass. I couldn't run `./check.sh` to the end because it couldn't install staticcheck offline; gofmt and `go vet` are clean.
+
+**How it works**
+- The `return` template func now returns a `*texttemplate.ReturnError` carrying the optional value. More than one argument is an error.
+- **Changes in the fork:**
+  - `evalCall` re-panics a `ReturnError` without wrapping it.
+  - `executeWithState` recovers it and returns it as the error.
+  - The recovery inside `try` passes it through instead of turning it into a `TryValue`.
+  - `walkTemplate` recovers it, so a `return` inside `{{ template "x" }}` only stops that sub-template.
+  - Nothing else in the fork changed, so it should stay easy to maintain.
+- `TemplateStore.ExecuteWithContext` treats the return as a normal success. `ExecuteWithContextAndKey`, which partials use, passes it on so the partial can read the value.
+- **Partials:**
+  - A partial that contains `return <value>` gives back that value, or nil if no such return runs.
+  - A bare `{{ return }}` stops the partial and gives back whatever it had rendered up to that point.
+  - The `contextWrapper` and the template-rewriting wrapper are gone.
+- **Transform:** it now only does two things. It marks partials that contain `return <value>`, and it turns `return add . 42` into `return (add . 42)` so that existing templates keep working.
+
+**One behaviour change:** in `TestPartialReturnPanicIssue13600`, `{{ return (delimit . ", ") | string }}` now returns the `delimit` result before the `| string` step runs. I changed that test's expected error message to match.
+
+**Tests:** I added `TestReturnEarly`, which covers early return in a regular template, inside `range`, and inside `define`/`template`. It also covers partials with conditional returns, nil, piped values, `partialCached`, and a bare return in an output partial. I also added `TestReturnTooManyArgs`, which uses `{{ 2 | return 1 }}`; plain `return 1 2` now fails earlier because it becomes `return (1 2)`.
+
+The other failures in `go test ./tpl/... ./hugolib/... ./resources/...` were in tests that need network or git access: `TestVimeoShortcode`, `TestModulePrivateRepo`, the `TestGitInfoFromGitModule*` tests and the `GetRemote` tests. The Vimeo, module and git ones also fail without my changes. The `GetRemote` ones fail because the remote request is blocked, which has nothing to do with templates.
+
+Nothing is committed yet.

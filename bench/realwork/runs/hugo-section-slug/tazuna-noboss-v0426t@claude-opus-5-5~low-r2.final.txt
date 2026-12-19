@@ -1,0 +1,11 @@
+I've added `slug` support for sections, taxonomies and terms. A slug replaces that directory's name in the URL of the page and of every page below it. Your example now gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test passes. Four other tests in `./hugolib/` fail (`TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`). They also fail with my change stashed, and they need git module or network access, so they look unrelated to this change. The rest of `./hugolib/...` and `./resources/page/...` passes. I haven't run `./check.sh`.
+
+**How it works:**
+- `TargetPathDescriptor` has a new `SectionDir` field in `resources/page/page_paths.go`. When it's set, it's used in place of the section's directory (for section, taxonomy and term pages) or the parent directory (for regular pages).
+- `sluggedSectionDir` in `hugolib/page__paths.go` builds that directory. It walks from the current section up to the home page and puts each section's slug in place of its directory name. If no section on the way has a slug, it returns nothing and URLs are built exactly as before.
+- Pages in a folder without an `_index.md` file get their parent sections' slugs too, e.g. `es/ayuda/nosection/p2/`.
+- If a permalink pattern is configured for the section, or the page sets `url`, those still take priority and section slugs are ignored.
+
+The test is `TestSlugInSectionTaxonomyAndTermPages` in `hugolib/page_slug_section_test.go`. It covers your example plus a nested section, a page in a folder without an `_index.md`, a taxonomy and a term.

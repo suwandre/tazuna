@@ -1,0 +1,19 @@
+I added `--once` to `k6 run`, `k6 cloud run` (with or without `--local-execution`), `k6 archive` and `k6 cloud upload`. The new tests pass. Some tests in the existing suite fail, but they fail the same way on the base commit without my change.
+
+**What it does**
+- **No scenarios:** builds a `default` scenario that runs with 1 VU and 1 iteration.
+- **One scenario:** keeps the name, `exec`, `env`, `tags` and browser/scenario `options`. It switches the executor to `shared-iterations` with 1 VU and 1 iteration, and drops `vus`, `iterations`, `duration` and `stages`.
+- **Two or more scenarios:** fails with `--once can run a single scenario only` and exit code `InvalidConfig`.
+- **With `--vus`, `--duration`, `--iterations` or `--stage`:** fails with `--once cannot be combined with --<flag>`. Only command-line flags count here. Values set through environment variables like `K6_VUS`/`K6_ITERATIONS` are silently replaced instead, and a test covers that.
+- **`setup()`/`teardown()`:** still run as normal.
+
+**Where:** the logic is in `internal/cmd/once.go`, and the flag is registered in `options.go`. It runs in `consolidateDeriveAndValidateConfig` (`test_load.go`), after the config layers are merged and before scenarios are derived from the shortcut flags. It changes the merged config, so archives and cloud uploads carry the rewritten scenario too.
+
+**Tests**
+- `tests/cmd_run_once_test.go` runs the CLI end to end: a single scenario (checks that `exec`, `env` and tags are kept and setup/teardown run, using thresholds on counts), a `default`-only script, the environment-variable case, multiple scenarios, and each of the four conflicting flags.
+- `TestArchiveOnce` in `archive_test.go` checks the scenario written into the archive's metadata.
+- I didn't add a dedicated test for `k6 cloud run`. It goes through the same code path, but it hasn't been exercised directly.
+
+**Failures that also happen without this change:** `TestRunTags`, `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEARelative` and `TestSSLKEYLOGFILEAbsolute`. I left them alone.
+
+Nothing is committed yet.

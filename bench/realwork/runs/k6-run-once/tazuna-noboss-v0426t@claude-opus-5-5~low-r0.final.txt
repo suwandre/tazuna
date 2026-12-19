@@ -1,0 +1,13 @@
+I've added the `--once` flag. Its unit tests and the existing config tests in `./internal/cmd` pass, and a manual run with a built binary behaved as expected. The full `./internal/cmd` package has one failing test, `TestStdLogOutputIsSet`. It fails the same way with my changes stashed, so it was already broken.
+
+**How it works:** the flag is registered in `internal/cmd/options.go`, so `k6 run`, `k6 cloud run` (with or without `--local-execution`), `k6 archive` and `k6 cloud upload` all accept it. Upload wasn't in your list; it gets the flag because it shares the same set of options. The rewrite happens in `internal/cmd/once.go`, called from `consolidateDeriveAndValidateConfig` in `internal/cmd/test_load.go` right after config consolidation and before shortcuts are turned into scenarios. Archive and cloud both go through that path, so they store the rewritten config.
+
+**Behaviour:**
+- **No scenarios:** you get one `default` scenario using the `shared-iterations` executor with 1 VU and 1 iteration. Any `vus`, `iterations`, `duration` or `stages` from the script, env vars or config are dropped.
+- **One scenario:** it keeps its name, `exec`, `env`, `tags` and `options` (including browser options) and is switched to `shared-iterations` with 1/1. Everything else, including `startTime` and `gracefulStop`, is dropped.
+- **More than one scenario:** fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with `--once cannot be combined with --<flag>`. Both errors use the invalid-config exit code.
+
+**Manual run:** a script with a `constant-vus` scenario (5 VUs, 30s, `exec: 'f'`, `env: {X: 'y'}`) ran exactly once on VU 1 and still saw `X=y`. With `--once -i 3` it failed with the expected error. In that case k6 first prints its usual "cli level configuration overrode scenarios" warning, because that warning is printed before my check runs. It's harmless but slightly noisy.
+
+**Tests:** `internal/cmd/once_test.go` covers the flag being unset, no scenarios, a single scenario keeping its fields, multiple scenarios, and each of the four conflicting flags. There's no end-to-end test in `internal/cmd/tests/` yet.

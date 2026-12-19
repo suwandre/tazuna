@@ -1,0 +1,19 @@
+`return` now works anywhere in any template, and the template-rewriting machinery is gone. The tests in `tpl/...` and `hugolib` pass except `TestVimeoShortcode` and four module/GitInfo tests in `hugolib`. Those fail with network errors (403 on the proxy), and `TestVimeoShortcode` fails the same way on the original code; I didn't rerun the four module tests there. `./check.sh` got through gofmt but stopped at the staticcheck install, which also needs network, so its later checks never ran.
+
+**How it works**
+- **The function:** `return` is now a real template function (`Namespace.Return` in `tpl/partials/partials.go`). It returns a `*ReturnError` sentinel with an optional value.
+- **Trapping it:** in our fork of Go's template package, about 40 lines in `hugo_template.go` plus one in `exec.go`:
+  - When a function call returns a `*ReturnError`, execution stops by panicking with it.
+  - `{{ template "x" }}` catches it, so a `return` inside a defined template only ends that template, like a function.
+  - `try` doesn't catch it; it passes it on.
+  - At the top level, a `return` with no value just ends the template normally. A `return` with a value is passed back up as the error.
+- **Partials:** the template store passes that error through unchanged for partials, and `doInclude` uses its value as the partial's result.
+- **Removed:** the wrapper template, the `contextWrapper` struct, `collectReturnNode` and `ParseInfo.HasReturn`.
+
+**Behaviour you should know about**
+- **Old syntax still works:** `{{ return add . 42 }}` and `{{ return $x | f }}` mean something different to a plain function call. I added a small parse rewrite (`wrapReturnArgs`) that turns them into `return (add . 42)` and `return ($x | f)`, so existing templates behave as before.
+- **`return` with no value in a partial:** it stops the partial and the partial gives back whatever it has rendered so far. Before, `{{ return }}` with no value did nothing.
+- **A value outside a partial is an error:** `{{ return "foo" }}` in a regular template fails with "return with a value is only supported in partials".
+- **One existing test changed:** `TestPartialReturnPanicIssue13600` used to get "wrong number of args for string". `delimit` now actually runs on the page, so the error is "error calling delimit". It still fails cleanly without a panic, which is what that test is for.
+
+**Tests:** I added `TestReturnEarly` and `TestReturnValueOutsidePartial` to `tpl/partials/partials_integration_test.go`. They cover early returns from partials, inside `range` loops, falsy values, `return` with no value, `try`, `partialCached`, a defined sub-template, and an early return at the top level.

@@ -1,0 +1,14 @@
+Quoted `"{"` and `"}"` are now treated as ordinary text when Caddy parses a Caddyfile, so the example in the issue works. `caddy adapt` on it now produces `"body":"{"` instead of failing.
+
+**What changed:**
+- **`lexer.go`**: two new helpers decide whether a token is a real brace. A token only counts as `{` or `}` if it was written without quotes; backticks and heredocs count as quoted too.
+- **`parse.go`**: every place that opens or closes a block now uses those helpers instead of checking the raw text. That includes site addresses, directives, snippet and import block handling, and the brace checks.
+- **`dispenser.go`**: the functions modules use to read their arguments and sub-blocks (`NextArg`, `NextBlock`, `ArgErr`) now use the same helpers. So a module reading `respond "{" "}"` gets `{` and `}` back as plain arguments.
+
+**Tests:** I added `TestQuotedCurlyBraces` in `parse_test.go`. It covers quoted braces inside a site block, inside a nested block, with backtick quotes, a quoted `"{"` used where a site block should open (still an error), and quoted braces read as module arguments.
+
+`go test ./caddyconfig/...` passes, and so do `./modules/caddyhttp/...` and the rest of `./caddytest/...`, except the integration package. In `./caddytest/integration`, the `TestProxyProtocol*` tests fail. They fail the same way with my change removed, so they were already broken before it.
+
+**Not addressed:** I dropped one test case I'd planned: `respond {` with only one closing `}` parses without an error. It does that without my change too, so I didn't change it here.
+
+Per the project's contribution rules, the PR description needs to say this patch was written with AI assistance (Claude Opus 5.5).

@@ -1,0 +1,10 @@
+Sections, taxonomies and terms now honour `slug`, and the new slug also applies to every page below them. Your example works: `es/ayuda/` and `es/ayuda/como-frobear/`, while the English pages stay at `help/` and `help/how-to-frob/`.
+
+**How it works:**
+- `resources/page/page_paths.go`: the path descriptor gets a new `SectionDir` field. When it is set, it replaces the section's directory when building the URL, both for the section itself and for pages inside it.
+- `hugolib/page__paths.go`: the new function `sectionSlugDir` walks up from the current section through its parents. It swaps in each section's slug where one is set. If no section in the chain has a slug, `SectionDir` stays empty and URLs are built exactly as before.
+- A `url` front matter value or a `permalinks` config entry still takes priority over a section slug.
+
+**Tests:** I added `TestSlugInBranchPages` in `hugolib/page_permalink_test.go`. It covers your example, a nested section and page with no slug of their own under a slugged section, and a slugged taxonomy and term (`/es/etiquetas/fu/`). It passes.
+
+The `hugolib/...` and `resources/page/...` packages pass except for four tests in `hugolib`: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They fail the same way with my change stashed, so it isn't the cause. I didn't run `./check.sh`, which `AGENTS.md` asks for at the end. Nothing is committed.

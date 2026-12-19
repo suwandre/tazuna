@@ -298,6 +298,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 | Hash-anchored edits | not built | old text in edits is 0.6% of output tokens, ~0.2% of cost |
 | Bash output capped at 8,000 chars | +30% cost | the agent re-runs commands to see what was cut |
 | `--repo-tools core` (14 of 32 Claude Code tools, 2026-11-02) | judge -0.50 (6.38 vs 6.88), tokens -13%, cost +9% | under noise both ways, lower on 4 of 6 tasks; fewer tokens did not make it cheaper: opt-in |
+| `--repo-tools trim` (only the 13 Claude Code tools none of 1,438 recorded runs called, 3.5k tokens a call; 2026-12-19, branch feat/trim-tools, not released) | six Go tasks x 3 on Opus low, Astra judge 6.47 vs 6.33, hidden 63 vs 61/72, cost +6% ($3.09 vs $2.91 a set), slower | a tie on quality; the run-to-run spread in calls (k6: 21 vs 14) dwarfs the saving per call. With `core`: cutting tool definitions does not make the repo profile cheaper |
 | Boss mode's workers at the session's effort (xhigh in the user's sessions, 2026-11-02) | Haiku xhigh $1.02 a run vs medium $0.45, judge 6.55 vs 6.79 | the dearest and slowest for no gain: workers default to medium (0.1.36) |
 | Lean profile on Opus 5.5 medium (2026-11-02) | judge 6.71 vs 6.75, cost +16%, 24% faster | 42% more calls with four plain tools eat the smaller prompt: opt-in |
 | `--batch-calls` (one prompt rule: independent tool calls in one turn, 2026-11-02) | judge -0.17 (6.62 vs 6.79), calls 22.4 vs 21.9, tokens +13%, cost +9% | Claude Code already batches where it can; the rule did not cut calls: opt-in |

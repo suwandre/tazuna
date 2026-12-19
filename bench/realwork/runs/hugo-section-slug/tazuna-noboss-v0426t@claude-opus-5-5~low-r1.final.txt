@@ -1,0 +1,13 @@
+Setting `slug` on a section, taxonomy or term page now works. It acts like renaming that directory, so it changes the URL of the page itself and of every page under it. With your example, `help/_index.es.md` with `slug: ayuda` gives `/es/ayuda/`, and the bundle with `slug: como-frobear` gives `/es/ayuda/como-frobear/`. The English pages stay at `/help/` and `/help/how-to-frob/`.
+
+The new end-to-end test in `hugolib/section_slug_test.go` passes. It covers your example, a page in a subfolder that has no `_index` file, and a slugged taxonomy and term (`/es/etiquetas/fu/`). The rest of `./hugolib/...` and `./resources/...` also passes, except `resources/resource_factories/create`. Those failures are tests that fetch remote files, and this sandbox blocks network access. I haven't run `./check.sh` yet.
+
+How it works:
+- **Hugo side** (`hugolib/page__paths.go`): `sectionBaseWithSlugs` walks up from the page's current section through its parents. At each level it uses the `slug` if one is set, otherwise the directory name.
+- **URL building** (`resources/page/page_paths.go`): a new `SectionBase` field on `TargetPathDescriptor` holds that result. Section-type pages use it as their path. Regular pages and leaf bundles replace the matching start of their folder path with it. If it's empty, it falls back to the old `Section.Base()`.
+
+Two limits:
+- If a page gets its URL from a `permalinks` pattern or from `url` in front matter, that still takes priority and section slugs have no effect on it.
+- I only tested a multilingual site. It should work the same with a single language.
+
+Nothing is committed yet.

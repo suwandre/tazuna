@@ -1,0 +1,13 @@
+I added `slug` support for sections, taxonomies and terms. A section's slug now replaces its directory name in its own URL and in the URL of everything under it. Your example gives `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+The new test passes. In the full `./hugolib/...` and `./resources/page/...` run, four tests failed and the rest passed: `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. They all try to download Go modules from GitHub, and the logs I checked show those downloads were refused by the network proxy (403). I didn't run `./check.sh`.
+
+**Changes:**
+- `hugolib/page__paths.go`: a new function, `sectionDirWithSlugs`, rebuilds the page's directory by walking up its parent sections and using each one's slug where set. It returns `""` when no section in the chain has a slug, so URLs on sites without section slugs don't change.
+- `resources/page/page_paths.go`: a new `SectionDir` field on `TargetPathDescriptor`. When set, it is used instead of the original directory for both section pages and regular pages.
+- `hugolib/section_slug_test.go`: an end-to-end test covering your example, a nested section with its own slug, a plain page in that section, and a localized taxonomy and term (`/es/etiquetas/fu/`).
+
+Some behaviour worth knowing:
+- If a page sets `url`, that still wins over any section slugs.
+- If a permalink pattern is configured for the section, the pattern is used and section slugs are ignored.
+- A slug on a page's own `_index` (or `index`) file only renames that section or bundle. The other languages keep the original directory name unless they set their own slug.

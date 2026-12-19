@@ -1,0 +1,14 @@
+You can now set `slug` in the front matter of section, taxonomy and term pages. It works like renaming the directory, so it changes the URL of that page and of every page below it. Your example comes out as `/help/`, `/help/how-to-frob/`, `/es/ayuda/` and `/es/ayuda/como-frobear/`.
+
+**Changes:**
+- `hugolib/page__paths.go`: a new `slugDir` function goes up through the page's parent sections. Wherever one has a slug, it replaces that section's part of the directory path.
+- `resources/page/page_paths.go`: a new `Dir` field on `TargetPathDescriptor`. When set, it replaces the directory taken from the file path, for both pages and sections.
+- A configured permalink pattern or a front matter `url` still wins over slugs, as before.
+
+**Tests:** I added `TestSlugInSectionTaxonomyAndTerm` in `hugolib/page_slug_section_test.go`. It covers your example, a sub-section with no slug and its page under a section that has one, and a slugged taxonomy and term. It passes.
+
+I ran `go test` on `./hugolib/...` and `./resources/...`, and 7 tests fail; they all appear to be network-related:
+- 4 module/git tests in `hugolib` also fail on the unmodified code (I checked with `git stash`).
+- 3 tests in `resources/resource_factories/create` need network access. Two show "connect: operation not permitted" in the output; I didn't look at the proxy test's output or re-run any of the three without my change.
+
+I didn't run `./check.sh`, which AGENTS.md asks for once a change is done. Nothing is committed.

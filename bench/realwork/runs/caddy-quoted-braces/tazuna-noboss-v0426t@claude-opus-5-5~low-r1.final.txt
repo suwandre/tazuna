@@ -1,0 +1,19 @@
+Quoted `"{"` and `"}"` (and the backtick forms) are now treated as plain text, not as block delimiters. The config from the issue now adapts to a `static_response` with body `{`. Tests pass in `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`. I didn't run the repo-wide test suite or `golangci-lint`.
+
+**What changed**
+- I added two helpers in `caddyconfig/caddyfile/dispenser.go`, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`. They only count a brace as a delimiter if it wasn't quoted.
+- Every place that checked for a brace now uses them:
+  - **In the dispenser:** `NextArg`, `NextBlock` and `ArgErr`.
+  - **In `parse.go`:** the end-of-address check, `directives`, `directive`, `openCurlyBrace`, `closeCurlyBrace`, `blockTokens`, and the brace counting during import and snippet expansion.
+- Before this, `directive()` had a partial check: a quoted `{` skipped one error but still opened a nested block, which is what broke the example.
+
+**Tests added**
+- `TestQuotedBracesAreNotBlockDelimiters` (in `parse_test.go`) covers:
+  - quoted `{` and `}` with double quotes and backticks
+  - quoted braces inside a nested block
+  - a server block whose only `}` is quoted, which should be reported as unclosed
+- `TestDispenserQuotedBraces` checks that `NextArg` and `NextBlock` return quoted braces as ordinary arguments.
+
+**Behaviour change:** a config that used a quoted `"{"` or `"}"` as a real block delimiter will no longer parse. That's what the issue asks for, but it's worth mentioning in the PR.
+
+Per the repo's contribution rules, the PR should say it was AI-assisted (Claude Opus 5.5), and you'll need to be able to explain each changed line.

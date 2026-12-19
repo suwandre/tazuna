@@ -1,0 +1,18 @@
+I fixed the bug: every `import` block that targets the same resource is now honored. On your reproduction config, `plan` now shows `Plan: 2 to import, 0 to add, 2 to change` instead of `1 to import, 1 to add`.
+
+**Root cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the resource as a whole (e.g. `terraform_data.t`), not by instance. So `terraform_data.t["a"]` and `terraform_data.t["b"]` had the same key. Once the first block was stored, every later block for that resource was skipped, because the code assumed a second one could only come from a parent module. The resource with `for_each` then never saw the other blocks. Your observations fit this: the first-declared block wins, and resources without `for_each` or `count` are unaffected. `count` would be hit the same way. This came in with the module-import support from #38352, even though your config has no modules.
+
+**Fix:**
+- `FindImportStatements` now returns a list of every import block.
+- The "parent overrides child" rule still applies, but only across modules: a child module's blocks are dropped when a parent module already targets the same resource. Blocks in the same module are all kept.
+- I updated the one caller, `findImportTargets` in `internal/terraform/context_plan.go`.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`. It uses two import blocks on a `for_each` resource and checks that both instances are imported with their own IDs.
+
+**Verification:**
+- I built the binary and ran your `terraform_data` config: the plan was `1 to import, 1 to add` before the fix and `2 to import, 0 to add` after.
+- `go test ./internal/terraform/` passes. I didn't confirm that the new test fails without the fix: my attempt to run it against the old code stashed the test file too, so it ran zero tests.
+- `go test ./internal/command/...` failed only because `internal/command/e2etest` hit Go's 11-minute timeout and was killed. All other command packages passed. I didn't look into the timeout, so I can't say whether this change affects it.
+- I didn't run `go test ./internal/refactoring/` on its own.
+
+**Possible related issue, not changed:** in `node_resource_plan.go`, each imported instance is given the config of the resource's first import block (`n.importTargets[0].Config`), not its own. The import ID is still correct per instance, but per-block settings such as the provider may not be. Fixing this is a separate change if you want it.

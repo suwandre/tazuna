@@ -1,0 +1,27 @@
+I fixed this in the parser: a plain number in parentheses in an offset or range bracket now keeps its parentheses through `Expr.String()`. `go test ./promql/parser/ ./promql/` passes.
+
+**What changed** (`promql/parser/generated_parser.y`, `promql/parser/parse.go`):
+- **The fix:** when the thing inside the parentheses is a single `*NumberLiteral`, the parser now wraps it in a unary-`+` `*DurationExpr` with `Wrapped: true`. That reuses the existing `Wrapped` printing, and the evaluator already treats unary `+` as a no-op, so query results don't change.
+- **Signs:** `+(N)` and `-(N)` go through `applyUnaryOpToDurationExpr`, so I made the same change there. `-(5)` now becomes a `-` around the wrapped literal instead of being folded into `-5`.
+- **Range checks still fail at parse time:** `positive_duration_expr` looks inside the new wrapper, so `foo[(0)]` and `foo[-(5)]` are still rejected with "duration must be greater than 0".
+- **Generated file:** I regenerated `generated_parser.y.go` with goyacc built from the cached `golang.org/x/tools@v0.48.0`. The Makefile pins `GOYACC_VERSION`, and I didn't check whether v0.48.0 matches it. If it doesn't, rerun `make parser` with the pinned version to keep the diff clean.
+
+**Results:**
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+The other forms in the issue print the same as before.
+
+**AST change:** offsets written as `(N)`, `+(N)` or `-(N)` now end up in `OriginalOffsetExpr` instead of being folded into `OriginalOffset`. Anything that reads `OriginalOffset` directly for those inputs will see 0. That's why I updated the expected values for `foo offset +(5)` and `foo offset -(5)` in `TestParseExpressions`.
+
+**Tests added:**
+- Round-trip cases in `TestExprString` for the five inputs above, plus `foo offset ((5) + 1m)` and `foo[5m:(1m)]`.
+- Parse-error cases for `foo[(0)]` and `foo[-(5)]`.
+
+Nothing is committed yet.

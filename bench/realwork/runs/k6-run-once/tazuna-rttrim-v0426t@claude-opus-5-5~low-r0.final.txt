@@ -1,0 +1,21 @@
+I added `--once` to `k6 run`, `k6 cloud run` and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's settings. The new tests pass; some other tests in `internal/cmd` fail, but they fail the same way without my change.
+
+**How it works**
+- The flag is in the shared option flag set (`internal/cmd/options.go`), so all three commands get it. `k6 cloud upload` uses the same flag set, so it gets the flag too.
+- The new code is in `internal/cmd/once.go`. It runs in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), right after all config layers are merged and before the scenario derivation and validation step.
+- Because it changes the consolidated config, archives and cloud uploads contain the changed one-iteration scenario.
+
+**Behaviour**
+- **No scenarios:** it creates a `default` scenario that runs `default()` once with 1 VU. Script-level `vus`, `duration`, `iterations` and `stages` are dropped.
+- **One scenario:** the executor becomes `shared-iterations` with 1 VU and 1 iteration. The scenario name, `exec`, `env`, `tags` and `options` (e.g. browser) are kept; all other fields are dropped.
+- **Several scenarios:** it fails with `--once can run a single scenario only`.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** it fails with `--once cannot be combined with --<flag>`.
+- Both errors exit with the invalid-config code. `setup()` and `teardown()` run as usual.
+- Only the command-line flags trigger the conflict error. The same settings from environment variables (e.g. `K6_VUS`) are dropped without an error.
+
+**Tests**
+- `internal/cmd/once_test.go` covers the change itself: no scenarios, one scenario keeping its settings, several scenarios, and each conflicting flag.
+- `internal/cmd/tests/cmd_run_once_test.go` runs real `k6 run` commands. It checks that a `constant-arrival-rate` scenario with `exec`, env and tags runs exactly once with those kept, and that setup and teardown run. It also checks that a script with `vus: 5, duration: '1m'` runs once, plus both error cases.
+- `go test ./internal/cmd/...` still has failures, all of which also fail on the base commit: `TestStdLogOutputIsSet`, `TestRunTags`, `TestSSLKEYLOGFILEARelative` and `TestSSLKEYLOGFILEAbsolute`.
+
+The changes are not committed; the working tree is still on `master`.

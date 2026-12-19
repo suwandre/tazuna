@@ -1,0 +1,15 @@
+I fixed it: when several `import` blocks target different instances of the same `for_each` resource, all of them are now honored, not just the first one.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) collected import blocks in a map keyed by the resource's config address (e.g. `terraform_data.t`), with no instance key. The key is built that way because an import block can use `for_each` to target many instances. The result was that `terraform_data.t["a"]` and `["b"]` landed on the same key and only the first-declared block was kept. Nothing warned about it, and the dropped instance was planned as a create. Single-instance resources only ever have one block per address, which is why they weren't affected. The same collapse would hit `count` instances too, though I didn't test that separately.
+
+**Fix:**
+- `FindImportStatements` now returns an ordered list of every import block instead of the map.
+- The existing rule is kept: an import block in a parent module still overrides child-module blocks aimed at the same resource. A child block is now skipped only when a block from a *different* module already targets that resource. Several blocks in the same module are all kept.
+- Its only caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to loop over the list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`. It uses two separate import blocks for `test_object.a["first"]` and `["second"]` and checks that both are imported with the right IDs and that nothing is created. Without the fix it fails the same way as the report ("got: Create"); with the fix it passes.
+
+**Results:**
+- `go test ./internal/terraform/ ./internal/refactoring/` passes.
+- In `./internal/command/...`, `TestInit_providerLockFileReadonly` fails, but it fails the same way without my change.
+- `./internal/command/e2etest` hit the 10-minute test timeout, so I have no result for it. I didn't investigate further.

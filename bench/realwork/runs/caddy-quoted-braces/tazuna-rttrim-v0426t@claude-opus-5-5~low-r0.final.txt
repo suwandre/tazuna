@@ -1,0 +1,14 @@
+Quoted `{` and `}` no longer open or close blocks. The Caddyfile from the issue now parses, and `caddy adapt` turns it into a response with body `{`. Tests pass for `./caddyconfig/...` and `./modules/caddyhttp/...`. I haven't run the full `go test -race -short ./...` or the linter.
+
+**What changed** (in `caddyconfig/caddyfile`):
+- **New checks:** `dispenser.go` has two new helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`. They return true only for brace tokens that weren't quoted with `"…"` or backticks.
+- **Dispenser:** `NextArg`, `NextBlock` and `ArgErr` now use these helpers. A module that reads arguments gets a quoted `"{"` as a plain value instead of treating it as the start of a block.
+- **Parser** (`parse.go`): every place that tracks braces uses the same rule. That covers site addresses, `directives`, `directive`, the open/close assertions, `blockTokens`, and the brace counting that finds snippets in imported files.
+
+**Tests added** (`parse_test.go`):
+- `TestQuotedBracesAreNotBlockDelimiters` covers a quoted `{`, a quoted `}`, a backtick-quoted brace, a quoted brace followed by more arguments, and a quoted brace inside a nested block.
+- `TestQuotedBraceDispenser` checks that `NextArg` returns a quoted `{` as an argument and still stops at a real `{`.
+
+**Behaviour change:** a site address written as a quoted `"{"` is no longer read as the start of the site block. I don't expect real configs to rely on that.
+
+The repo's `AGENTS.md` asks that AI-assisted contributions say so and name the model. If you submit this upstream, note that it was written with Claude Opus 5.5.

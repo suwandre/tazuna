@@ -1,0 +1,20 @@
+`return` now works anywhere in any template, including regular templates as well as partials. It stops execution where it's called, and the template rewrite that used to make it work is gone. Tests in `./tpl/...` and `./hugolib/...` pass, except six failures that are not caused by this change (see the last section). `./check.sh` ran gofmt (OK) but then stopped, because it can't download staticcheck with `GOPROXY=off`, so staticcheck never ran.
+
+**How it works**
+- **The function:** `return` is now a real function, `partials.Return(args ...any)`. It returns a `*texttemplate.ReturnError{Value, HasValue}` sentinel error.
+- **The Go template fork:** the patch is small and all in `hugo_template.go`. If a function call returns a `*ReturnError`, `evalCall` panics with it instead of wrapping it. `executeWithState` recovers that panic and hands the error back. `range` re-panics anything that isn't break/continue, so a `return` inside a loop still exits the whole template.
+- **Template store:** `ExecuteWithContextAndKey` now returns `(*ReturnError, error)`. `ExecuteWithContext` throws the return value away, so for non-partial templates `return` simply ends the template.
+- **Partials:** if `return` is given a value, that value is the partial's result. Otherwise the partial's result is whatever it rendered up to that point.
+- **Removed:** the partial return wrapper template, `contextWrapper`, `collectReturnNode` and `ParseInfo.HasReturn`.
+- **One parse rewrite kept:** existing templates use `{{ return add . 42 }}`. With `return` as a plain function, that would call `add` with no arguments and fail. A small rewrite (`wrapReturnArgs`) turns it into `{{ return (add . 42) }}`.
+
+**Behaviour changes**
+- A partial used to discard its rendered output whenever it contained a `return`. Now the output is discarded only when a `return` with a value actually runs.
+- In `{{ return X | string }}`, `return` now runs first and the pipe never applies. Because of this, the test for issue 13600 now gets the error from `delimit` instead of from `string`, and I updated its expected message.
+- A `return` inside a `{{ template "x" }}` call stops the outer template too, not just the inner one.
+
+**Tests:** I added `TestTemplateEarlyReturn` in `hugolib/template_test.go`. It covers a conditional `return` inside `range` and `with`, a bare `return`, `return nil`, output written before a `return`, `partialCached`, and an early `return` in `home.html`. The check for more than one argument in `Return` can't be hit from a template anymore, because the rewrite wraps extra arguments into one, so I didn't write a test for it.
+
+**Failures not from this change:** `TestVimeoShortcode` fails the same way on the base commit. The four `TestGitInfoFromGitModule*` tests and `TestModulePrivateRepo` also fail when I run them on the base commit; they likely need network access.
+
+Nothing is committed yet.

@@ -1,0 +1,17 @@
+`return` now works in any template and can appear anywhere in it, not just as the last command of a partial. It's built on the sentinel error you suggested. The new and existing tests pass. The only failures left in `./tpl/...` and `./hugolib/...` are 5 tests that need network access (module/git-info tests and `TestVimeoShortcode`). `TestVimeoShortcode` fails the same way on the unmodified base; I didn't re-run the other four there, but they fail on module downloads that the proxy blocks (403). Full `./check.sh` didn't finish because staticcheck couldn't be installed (`GOPROXY=off`); gofmt and vet are clean.
+
+**Changes to the Go template fork** (~30 lines, marked "Added for Hugo"):
+- `hugo_template.go`: adds `ReturnError{Value any}`. When a function call returns it, the executor stops; `executeWithState` catches it and returns it as the error.
+- `exec.go`: one small `recover` in `walkTemplate`, so a `return` inside a `define`/`block` only leaves that template. This is the only edit to upstream code; the next sync from upstream Go needs to keep it.
+
+**Changes in Hugo:**
+- `partials.Return(args ...any)` is now the real `return` function (`tpl/partials/partials.go`). The `contextWrapper` and the wrapper template that rewrote `return` are gone.
+- `TemplateStore.ExecuteWithContextAndKey` drops the sentinel, so regular templates just stop rendering at the `return`. It passes it on only for partials that return a value (`ParseInfo.HasReturn`, still set at parse time). `doInclude` then takes the value out of the error.
+- A `return` with no value in a partial leaves whatever was rendered before it as the result.
+- For backwards compatibility, `{{ return add . 42 }}` and `{{ return x | f }}` are still rewritten at parse time to `{{ return (add . 42) }}` and `{{ return (x | f) }}` (`wrapReturnArgs`).
+
+**Tests:**
+- New `TestReturnEarly` covers an early return in a regular template, inside `if`/`range`/`define`, nested partials, falsy and `nil` return values, and a partial that renders output and then returns with no value.
+- `TestPartialReturnPanicIssue13600` now expects a different error: the bad `delimit` call is now reported directly instead of "wrong number of args for string".
+
+Nothing is committed.

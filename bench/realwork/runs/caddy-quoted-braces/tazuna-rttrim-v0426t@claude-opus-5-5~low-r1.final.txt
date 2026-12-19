@@ -1,0 +1,15 @@
+Fixed: a `{` or `}` in quotes (double quotes, backticks or a heredoc) is now treated as a normal argument, not as opening or closing a block. The example from the issue now adapts to a static response whose body is `{`.
+
+**What changed**
+- **`caddyconfig/caddyfile/parse.go`**: the parser now skips quoted braces everywhere it counts them: in directives, at the end of a server block, in site addresses, in the open/close brace checks, in `blockTokens`, and in the snippet scan.
+- **`caddyconfig/caddyfile/dispenser.go`**: `NextArg` and `NextBlock` skip quoted braces too. So a module's own Caddyfile parsing reads `"{"` as an argument, not as a block opener.
+
+**Tests**
+- New `TestQuotedBracesInDirectives` and `TestQuotedBracesInSnippet` in `parse_test.go`. They cover `"{"`, `"}"`, a backticked `{`, a quoted `}` inside a nested block, and an unclosed block that must still error.
+- New `TestDispenser_QuotedBraces` in `dispenser_test.go`.
+- `go test` passes for `caddyconfig/caddyfile` and `caddyconfig/httpcaddyfile`.
+- `caddytest/integration` has 12 failures (proxy protocol, unix sockets, SNI placeholder). The same 12 fail on the code without my change, so they come from this machine's setup, not this fix.
+
+**Behaviour change:** before, `respond "{"` at the end of a line opened a block, and the parser deliberately allowed that. Now it never does. Anyone who wrote a quoted `"{"` on purpose to open a block would now get an error. That seems unlikely, but it's worth noting in the PR.
+
+Under this repo's contribution rules, the PR must say the code was AI-assisted (Claude Opus 5.5), and you'll need to be able to explain each change yourself.

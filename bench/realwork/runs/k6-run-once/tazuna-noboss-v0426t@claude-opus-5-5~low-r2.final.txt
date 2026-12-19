@@ -1,0 +1,20 @@
+I added the `--once` flag. My new tests pass, and an archive built with `--once` contains the rewritten single scenario. The full `./internal/cmd/...` run is not clean: four tests in the existing `internal/cmd/tests` suite failed. Three of them also fail without my changes; the fourth, `TestStdLogOutputIsSet`, I didn't manage to confirm either way (details at the end).
+
+**How it works**
+- `--once` is added to the shared option flags, so `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive` all accept it. `k6 cloud upload` and `k6 inspect` pick it up as a side effect.
+- The new logic is in `internal/cmd/once.go`. It runs in `consolidateDeriveAndValidateConfig` (`internal/cmd/test_load.go`), after all config layers are merged and before scenarios are derived. Because it changes the merged config, archives and cloud uploads carry the 1 VU / 1 iteration scenario, not just local runs.
+- **No scenarios** (script only exports `default`): `vus`, `iterations`, `duration` and `stages` are cleared and replaced by a `shared-iterations` scenario named `default` with 1 VU and 1 iteration.
+- **One scenario:** its executor becomes `shared-iterations` with 1/1. It keeps its name, `exec`, `env`, `tags` and `options` (so browser options survive); everything else is dropped, including `startTime` and `gracefulStop`.
+- **More than one scenario:** fails with `--once can run a single scenario only, but N scenarios are configured` and the invalid-config exit code.
+- **With shortcut flags:** `--once` together with `--vus`, `--iterations`, `--duration` or `--stage` on the command line fails with `--once cannot be combined with --<flag>`. These options set in the script, config file or environment are overridden rather than rejected.
+- `setup()` and `teardown()` still run.
+
+**Tests**
+- `internal/cmd/once_test.go`: unit tests for the no-scenario, single-scenario and multiple-scenario cases and for the flag conflicts.
+- `internal/cmd/tests/cmd_run_once_test.go`: runs the CLI end to end. It checks that `exec`, `env`, setup and teardown work with 1 VU, that a script with `vus`/`duration` options runs only once, and that both error cases fail.
+
+**Failing tests in `internal/cmd/tests`**
+- `TestRunTags`, `TestSSLKEYLOGFILEAbsolute` and `TestSSLKEYLOGFILEARelative` also fail on a clean checkout without my changes.
+- `TestStdLogOutputIsSet` failed in the full run. My re-run filter matched no test (it's probably a subtest name), so I couldn't confirm whether it's flaky or related to this change. It's worth re-running before merging.
+
+Nothing is committed yet; the changes are uncommitted on `master`.

@@ -1,0 +1,27 @@
+Fixed: every case in the issue now round-trips with its parentheses. `go test ./promql/...` passes. Nothing is committed yet.
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+
+`+(5)` drops the `+` but keeps the parens, which matches how the existing `+(5*2)` case prints.
+
+**How it works:** a number literal in parentheses inside a duration position is now wrapped in a "unary plus" `DurationExpr` with `Wrapped: true`. That gives it a place to record the parentheses without adding a field to `NumberLiteral`. The new helper is `wrapDurationExpr` in `parse.go`, and it's used for both the plain `(…)` and the `±(…)` forms.
+
+**Side effects to know about:**
+- **The parsed tree changes.** `foo offset (5)` now sets `OriginalOffsetExpr` instead of the fixed `OriginalOffset`, and is worked out at query time. Results are the same; I added evaluation tests for `offset (102)`, `offset -(102)` and `[(30s)]`. Code that looks at the parsed tree directly will see the difference.
+- **Parse-time checks still fire.** "Duration must be greater than 0", division by zero and modulo by zero looked for a bare number, so they would have missed the wrapped form. A second helper, `durationNumberLiteral`, unwraps it so `[(-5s)]` and `x / (0)` are still rejected at parse time.
+- **Pretty-printing:** `Pretty()` printed a unary plus as `+5`. It now matches `String()` and leaves the `+` out.
+- **Double parentheses** like `((5m))` print as `(5m)`. That's how `((5m + 1m))` already behaved, because the flag only records whether there are parentheses, not how many.
+
+**Generated parser edited by hand:** I couldn't install `goyacc` (no network). I made the grammar changes in `generated_parser.y` and copied the same few lines into `generated_parser.y.go` by hand. Run `make parser` before merging to confirm the generated file matches.
+
+**Tests:**
+- Updated the two existing parse cases for `offset ±(5)` to expect the new tree.
+- Added round-trip cases to `printer_test.go` and a `+(5m)` case to the pretty-printer test.
+
+Following AGENTS.md, a suitable PR title would be `promql/parser: preserve parentheses around plain duration literals`, with release note `[BUGFIX] PromQL: Preserve parentheses around a single duration literal in offset and range positions when printing expressions.`

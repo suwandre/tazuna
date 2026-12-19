@@ -1,0 +1,20 @@
+I added `--once` to `k6 run`, `k6 cloud run` (including `--local-execution`) and `k6 archive`. It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags` and `options`. The new tests pass. Three older tests in `./internal/cmd/tests` fail, and they fail the same way with my change stashed: `TestRunTags`, `TestSSLKEYLOGFILEAbsolute` and `TestSSLKEYLOGFILEARelative`.
+
+**How it behaves**
+- **No scenarios:** runs `default()` once with 1 VU.
+- **One scenario:** keeps the scenario's name and settings, but switches its executor to `shared-iterations` with 1 VU and 1 iteration. Other fields (`vus`, `iterations`, `duration`, `stages`, etc.) are dropped.
+- **More than one scenario:** fails with `--once can run a single scenario only` and exits with the invalid-config code.
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with `--once cannot be combined with --<flag>`.
+- `setup()` and `teardown()` still run.
+
+The rewrite happens right after the config layers are merged, so what gets uploaded or archived already has the 1/1 scenario. I checked this by running `k6 archive --once` on a real script: the archive contained the scenario as `shared-iterations` with 1 VU and 1 iteration, and still had its `exec` and `tags`.
+
+**Behaviour to know about:** only the command-line flags are rejected. If `vus`, `iterations` or `duration` come from environment variables (e.g. `K6_ITERATIONS`) or a config file, `--once` quietly drops them instead of giving an error.
+
+**Changes**
+- `internal/cmd/once.go`: the new logic, in `applyOnceFromFlags` and `applyOnce`.
+- `internal/cmd/options.go`: adds the flag.
+- `internal/cmd/test_load.go`: calls the rewrite after consolidation.
+- Tests:
+  - `internal/cmd/once_test.go`: unit tests for the no-scenario, single-scenario and multi-scenario cases, plus each conflicting flag.
+  - `TestRunOnce` in `internal/cmd/tests/cmd_run_test.go`: checks that a real run keeps `exec` and `env`, runs setup and teardown, and gives the two errors.

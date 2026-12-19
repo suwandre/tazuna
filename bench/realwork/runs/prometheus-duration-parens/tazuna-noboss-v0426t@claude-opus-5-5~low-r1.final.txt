@@ -1,0 +1,28 @@
+Parentheses around a single number literal in an offset or range bracket now survive `Expr.String()`. Tests pass in `promql/parser`, `promql`, `web/api/v1` and `cmd/promtool`, and `go vet` is clean. Nothing is committed.
+
+| Input | Before | Now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo offset (5) + 1m` | `foo offset 5 + 1m` | `foo offset (5) + 1m` |
+
+**How it works:** when the parser sees a parenthesised number literal, it now wraps it in a `DurationExpr` with `Op: ADD`, no left-hand side and `Wrapped: true`. That reuses the existing parens printing and the existing evaluation of unary `+`, so the `ast.go` structs are unchanged. The change is in `paren_duration_expr` and the parenthesised path of `applyUnaryOpToDurationExpr` (`parse.go`).
+
+**Side effect to check:** forms like `foo offset (5m)` now land in `OriginalOffsetExpr` (or `RangeExpr`) instead of the plain `OriginalOffset` / `Range` fields. The engine evaluates them correctly, but code that reads only the plain fields will see a different AST.
+
+**What's still lossy:**
+- **`+(5)` prints as `(5)`:** the leading `+` is dropped. This matches how a unary `+` on a duration expression already prints.
+- **Nested parens collapse:** `((5))` prints as `(5)`, because `Wrapped` is a single bool.
+
+**Positivity check:** wrapping the literal hid it from the `> 0` check for ranges and subqueries, so `foo[(0m)]` and `foo[-(5m)]` briefly parsed. I added `parenDurationLiteralValue` to the `positive_duration_expr` rule, and both are rejected again with "duration must be greater than 0".
+
+**Generated parser:** I edited `generated_parser.y.go` by hand to match the `.y` changes. `goyacc` v0.6.0 couldn't be installed (the module proxy is off). Version v0.48.0 from the module cache produced the same actions, but it also rewrote unrelated table constants (`-1000` became `-32768`), so I didn't use its output. `make check-generated-parser` should still be run with the pinned v0.6.0.
+
+**Tests:**
+- **`parse_test.go`:** the expected ASTs for `foo offset ±(5)` are updated, and error cases are added for `foo[(0m)]` and `foo[-(5m)]`.
+- **`printer_test.go`:** round-trip cases are added for every input in the issue, plus subquery forms like `foo[5m:(1m)]`.
+
+Suggested PR title: `promql/parser: preserve parentheses around duration literals on round-trip`, with a `[BUGFIX]` release note.

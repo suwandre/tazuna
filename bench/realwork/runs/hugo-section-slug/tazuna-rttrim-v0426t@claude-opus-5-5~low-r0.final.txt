@@ -1,0 +1,14 @@
+I added `slug` support for section, taxonomy and term pages. A slug on a branch page renames its directory in the URL, for the page itself and every page below it. Your example produces exactly the paths you listed: `/help/`, `/help/how-to-frob/`, `/es/ayuda/`, `/es/ayuda/como-frobear/`.
+
+**How it works:**
+- `hugolib/page__paths.go`: a new `sluggedPath` function walks up through the parent pages. At each section, taxonomy or term that has a slug, it swaps that directory name for the slug.
+- `resources/page/page_paths.go`: `TargetPathDescriptor` gets two new fields, `SectionBase` and `ContainerDir`, holding the slugged paths. When they're empty, URLs are built the same way as before.
+- `url` and permalink patterns still override slugs, as before.
+
+**Test:** `TestSlugInBranchPages` in `hugolib/page_permalink_test.go` checks your example. It also covers a nested section with its own slug, a regular page inside it, slugged taxonomy and term pages, and that the English pages keep their original paths. It passes.
+
+**Wider test run:** I ran `go test ./hugolib/... ./resources/...`. Seven tests fail:
+- Four module and git-info tests in `hugolib` fail the same way on the base commit without my change.
+- Three tests in `resources/resource_factories/create` (`TestGetRemoteHead`, `TestGetRemoteResponseHeaders`, `TestSecureBaseTransportProxyFromEnvironment`) fail too. The two GetRemote ones error with "connect: operation not permitted", which means this sandbox has no network access. I didn't re-run these three on the base commit.
+
+Everything else passes. I haven't run `./check.sh` (the full check AGENTS.md asks for when finished), and nothing is committed.

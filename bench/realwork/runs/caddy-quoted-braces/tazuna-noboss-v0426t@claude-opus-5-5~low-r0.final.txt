@@ -1,0 +1,14 @@
+The config from the issue now works. `respond "{"` adapts to a static response whose body is `{`. A quoted `"{"`, `"}"` or `"{}"` is now an ordinary argument everywhere directives and their blocks are read; it no longer opens or closes a block.
+
+**What changed:**
+- **`caddyconfig/caddyfile/parse.go`** (`directive()`): only an unquoted brace changes the nesting level or triggers the brace-placement errors. Before, a quoted `{` still added a nesting level and only skipped the error check, which is why the issue's config failed.
+- **`caddyconfig/caddyfile/dispenser.go`**: `NextArg` and `NextBlock` now use two new helpers, `isOpenBrace` and `isCloseBrace`, which ignore quoted braces. This matters for modules reading their own config: a subdirective like `sub "}"` no longer ends the block early.
+
+**Tests:**
+- New cases in `TestParseOneAndImport` cover `respond "{"`, `respond "}"`, `respond "{}"`, and quoted braces as arguments in a nested block.
+- A new `TestDispenser_QuotedBraces` checks that `NextArg` and `NextBlock` return quoted braces as values.
+- `go test` passes for `./caddyconfig/...` and `./modules/caddyhttp/...`. I haven't run the full `-race` suite or `golangci-lint`.
+
+Some brace checks in `parse.go` still look only at the text, not at quoting: the ones that open the site block after the site addresses, the snippet and named-route definitions, and the `{block}` placeholders in imports. In practice a quoted brace rarely shows up in those places, but tell me if you want them made consistent too.
+
+If you send this upstream, the project's contributing rules say to disclose that AI wrote the change.

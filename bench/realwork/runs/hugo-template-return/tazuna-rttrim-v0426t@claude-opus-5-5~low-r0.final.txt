@@ -1,0 +1,24 @@
+`return` is now a sentinel error that the forked template executor catches. You can use it anywhere in any template, not just as the last command in a partial, and the old AST rewrite is gone. `go test ./tpl/... ./hugolib/ ./resources/...` passes except for five tests: `TestVimeoShortcode`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*` tests. I ran each of those on the base commit and they fail there too; they appear to need network access. `./check.sh` passes gofmt but stops at installing staticcheck because module downloads are disabled here, so staticcheck hasn't been run.
+
+**How it works**
+- **The function:** `partials.Return(args ...any)` returns `*texttemplate.ReturnError{Value, HasValue}`. It is registered as `return` in `tpl/partials/init.go`.
+- **The fork change is small.** Most of it lives in `hugo_template.go`:
+  - When a function call returns a `ReturnError`, the executor stops the template with it instead of turning it into an error.
+  - The top-level execution catches it, and so does `walkTemplate` in `exec.go` (a one-line change, marked "Adjusted for Hugo"). So a `return` inside a `define` or `block` only ends that sub-template: `Base:{{ block "main" . }}{{ end }}|Footer` still renders the footer.
+- **Getting the value out of a partial:** `doInclude` creates a receiver with `texttemplate.WithReturnValue(ctx)`. The executor takes ownership of it at the start of the run, so templates run nested under the same context (for example `resources.ExecuteAsTemplate`) can't overwrite it.
+- **What a partial gives back:**
+  - `return <value>` gives that value; the template output is ignored.
+  - A bare `{{ return }}` gives whatever had rendered up to that point.
+
+**Removed:** the return-wrapper template, `returnNode`/`collectReturnNode`, `contextWrapper` and `ParseInfo.HasReturn`.
+
+**Kept for compatibility:** older templates write `{{ return add 1 2 }}` without parentheses. To keep those working, a small parse step (`wrapReturnArgs` in `templatetransform.go`) rewrites it to `{{ return (add 1 2) }}`.
+
+**Behaviour changes and test edits**
+- `{{ return 1 2 }}` now errors with "can't give argument to non-function 1".
+- `{{ 1 | return 2 }}` returns 2 without an error, because extra arguments are ignored.
+- In `TestPartialReturnPanicIssue13600` the reported error is now the real cause, `error calling delimit`, rather than the old `wrong number of args for string`. I updated the test to expect it.
+
+**New tests** in `tpl/partials/partials_integration_test.go`:
+- `TestReturnEarly` covers early return in a regular template and its `block`, return inside `if`/`range`, a bare `return`, `return nil`, nested partials and `partialCached`.
+- `TestReturnTooManyArgs` checks the error above.

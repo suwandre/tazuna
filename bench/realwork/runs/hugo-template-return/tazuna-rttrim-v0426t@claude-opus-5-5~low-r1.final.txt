@@ -1,0 +1,27 @@
+`return` now works anywhere in any template, not just as the last command in a partial, and the old template rewriting is gone. The `./tpl/...` and `./hugolib/...` tests pass except for 5 that need network access, and those fail on the clean base too: `TestVimeoShortcode`, `TestModulePrivateRepo` and three `TestGitInfoFromGitModule*`. `./check.sh` stopped at staticcheck because it couldn't download the tool (`GOPROXY=off`), so staticcheck never ran.
+
+**How it works**
+- **Go template fork:** the change is about 30 lines. A new `ReturnError` type in `hugo_template.go` carries an optional value. When a function returns that error, execution stops; it's caught where the template finishes running. `try` lets it pass through instead of catching it. The only edit to upstream code is two lines in `walkTemplate` in `exec.go`, so the fork should stay easy to maintain.
+- **`return` func:** `return` is now a real function, `partials.Return`, built like your sketch. It takes at most one argument.
+- **Regular templates:** an early `return` stops rendering and keeps what was rendered so far.
+- **Partials:**
+  - `return <value>` makes that value the partial's result.
+  - A bare `return` gives back the output rendered so far.
+  - If a partial contains `return <value>` anywhere, its output is thrown away (as before), so it gives nil if no return is reached.
+- **Old syntax still works:** `{{ return add . 42 }}` is rewritten at parse time to `return (add . 42)`. That small rewrite is the only template change left, and `HasReturn` is still set as a parse-time flag.
+
+**Behaviour you should know about**
+- Inside `{{ template }}` or `{{ block }}`, `return` stops only that sub-template. Otherwise a `return` in a `main` block would also cut off the rest of `baseof`. The downside is that a value returned from a `define` inside a partial is dropped.
+- I changed one assertion in `TestPartialReturnPanicIssue13600`. The template is no longer rewritten, so that broken partial now fails at `delimit` instead of at `string`. It still errors and doesn't panic.
+
+**New tests** (in `tpl/partials/partials_integration_test.go`)
+- `TestReturnEarly` covers:
+  - conditional returns
+  - piped `"two" | return`
+  - a returned map
+  - nil when no return is reached
+  - a bare return
+  - returning from inside `range` and `try`
+  - stopping a `block`
+  - stopping a regular template early
+- `TestReturnTooManyArgs` covers the argument-count error. It uses `{{ 2 | return 1 }}`, because the old-syntax rewrite turns `return 1 2` into `return (1 2)`, which fails before the count is checked.

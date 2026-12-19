@@ -1,0 +1,13 @@
+I fixed the bug: when several `import` blocks target different instances of the same `for_each` resource, all of them are now honored instead of only the first.
+
+**Cause:** `refactoring.FindImportStatements` (`internal/refactoring/import_statement.go`) stored import blocks in a map keyed only by the resource, like `terraform_data.t`, not the instance, like `terraform_data.t["a"]`. That code was added to support import blocks in modules. Its "parent module overrides child module" check therefore dropped every later block in the same module for that resource, silently. Single-instance resources only ever have one block per resource, which is why they weren't affected.
+
+**Fix:**
+- `FindImportStatements` now keeps a list of import blocks per resource. A block is still skipped if the existing entries for that resource came from a different (parent) module, so the parent-overrides-child rule is unchanged.
+- `findImportTargets` in `internal/terraform/context_plan.go` now goes through every block in each list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` to `internal/terraform/context_plan_import_test.go`. It uses two separate import blocks for `test_object.a["first"]` and `["second"]`, like your config, and checks that both are planned as imports with the right IDs. It fails without the fix and passes with it. `go test ./internal/refactoring/ ./internal/terraform/` passes in full.
+
+I didn't test `count` resources. They're stored the same way, so the fix should cover them too.
+
+Separately, I noticed but didn't change that `concreteResource` in `node_resource_plan.go` always attaches the first import block's config (`importTargets[0].Config`) to every imported instance. The import IDs are still right, but code that reads other block details (for example error locations) would point at the first block. It's worth a follow-up.

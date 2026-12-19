@@ -1,0 +1,14 @@
+I fixed it: every import block now gets honored, including several blocks that target different instances of the same `for_each` or `count` resource.
+
+**Root cause:** `refactoring.FindImportStatements` (in `internal/refactoring/import_statement.go`) stored import blocks in a map keyed by the resource's address, which doesn't include the instance key. So `terraform_data.t["a"]` and `terraform_data.t["b"]` used the same key. The first block declared took the slot and the rest were silently skipped. A comment there assumed that two blocks for the same resource in one module would already have been rejected as an error, but that only applies to two blocks for the same *instance*. This explains everything in the report: the first-declared block wins, single-instance resources aren't affected, and modules aren't involved.
+
+**Fix:**
+- `FindImportStatements` now returns all import blocks as a list, in the order they're declared.
+- The existing rule that an import block in a parent module overrides blocks in a child module for the same resource still applies. It now checks only blocks from ancestor modules, so blocks in the same module no longer knock each other out.
+- `findImportTargets` in `internal/terraform/context_plan.go` loops over the list instead of the map. That was the only caller.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksSameResource` in `internal/terraform/context_plan_import_test.go`. It covers a `for_each` resource whose blocks are declared in reverse key order, plus a `count` resource (the report says `count` wasn't tested). It checks that all four instances are planned as imports with the right IDs. It fails without the fix (`test_object.a["x"]` isn't imported) and passes with it.
+
+**Verification:**
+- `go test` passes for `./internal/terraform/`, `./internal/refactoring/` and `./internal/backend/local/`.
+- `./internal/command/` has failures, including `TestInit_providerLockFileReadonly` (a provider lock-file checksum mismatch during `init`). I got the same list of failing tests with and without my change, so they come from this environment, not the fix.

@@ -1,0 +1,16 @@
+The example from the issue now works: `respond "{"` adapts to a handler with `"body":"{"`. Quoted or backtick `{`/`}` are now treated as plain values everywhere the parser decides where a block starts or ends.
+
+**What changed:**
+- `caddyconfig/caddyfile/dispenser.go`: I added two helpers, `isOpenCurlyBrace()` and `isCloseCurlyBrace()`, which only count a brace if it isn't quoted. `NextArg`, `NextBlock`, `ArgErr` and the other dispenser checks now use them.
+- `caddyconfig/caddyfile/parse.go`: the same helpers are now used for site addresses, directives, snippet/block capture (`blockTokens`) and the open/close brace checks. The nesting counter for `{block}` substitution in snippets also skips quoted braces, through a small `braceText` helper. In `directive()` I removed an old special case for quoted `{`, since quoted braces no longer get there.
+
+**Tests:**
+- `TestQuotedBracesAreNotBlockDelimiters` in `parse_test.go` covers quoted `{` and `}`, backticks, a quoted brace inside a nested block, a quoted brace inside an imported snippet, and an error case: a block whose only `}` is quoted is reported as unclosed.
+- `TestDispenser_QuotedBraces` in `dispenser_test.go` checks that `NextArg` and `NextBlock` treat quoted braces as ordinary values.
+- `go test -race ./caddyconfig/...` passes, and gofmt reports nothing.
+- `./caddytest/integration` has 12 failing tests (the proxy-protocol, unix-socket and SNI-placeholder ones). The same 12 fail on the base commit with my changes stashed, so they're unrelated.
+- I didn't run golangci-lint or the full `./...` suite.
+
+**Behaviour change:** anyone who used a quoted `"{"` on purpose to open a block will now get a value instead. That seems very unlikely, but reviewers may want to know.
+
+Nothing is committed. Per the project's contribution rules, if you submit this, say in the PR that it was written with Claude Opus 5.5, and make sure you can explain each change yourself.

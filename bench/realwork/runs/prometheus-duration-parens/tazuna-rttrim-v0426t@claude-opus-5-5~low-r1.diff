@@ -1,0 +1,531 @@
+diff --git a/promql/parser/ast.go b/promql/parser/ast.go
+index 49608a1..77d87fc 100644
+--- a/promql/parser/ast.go
++++ b/promql/parser/ast.go
+@@ -164,6 +164,10 @@ type NumberLiteral struct {
+ 	Val float64
+ 
+ 	Duration bool // Used to format the number as a duration.
++	// Wrapped is set when the literal is wrapped in parentheses inside a
++	// duration expression context (offset, range, subquery). In pure scalar
++	// contexts, parentheses are represented by *ParenExpr instead.
++	Wrapped  bool
+ 	PosRange posrange.PositionRange
+ }
+ 
+diff --git a/promql/parser/generated_parser.y b/promql/parser/generated_parser.y
+index da9bc93..ce00009 100644
+--- a/promql/parser/generated_parser.y
++++ b/promql/parser/generated_parser.y
+@@ -579,13 +579,9 @@ paren_expr      : LEFT_PAREN expr RIGHT_PAREN
+ 
+ positive_duration_expr : duration_expr
+                         {
+-                            if numLit, ok := $1.(*NumberLiteral); ok {
+-                                if numLit.Val <= 0 {
+-                                    yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+-                                    $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+-                                    break
+-                                }
+-                                $$ = $1
++                            if val, ok := literalDurationValue($1); ok && val <= 0 {
++                                yylex.(*parser).addParseErrf($1.PositionRange(), "duration must be greater than 0")
++                                $$ = &NumberLiteral{Val: 0} // Return 0 on error.
+                                 break
+                             }
+                             $$ = $1
+@@ -595,6 +591,11 @@ positive_duration_expr : duration_expr
+ offset_expr: expr OFFSET offset_duration_expr
+                         {
+                         if numLit, ok := $3.(*NumberLiteral); ok {
++                            if de := durationExprFromLiteral(numLit); de != nil {
++                                yylex.(*parser).addOffsetExpr($1, de)
++                                $$ = $1
++                                break
++                            }
+                             yylex.(*parser).addOffset($1, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+                             $$ = $1
+                             break
+@@ -662,10 +663,14 @@ matrix_selector : expr LEFT_BRACKET positive_duration_expr RIGHT_BRACKET
+                         }
+ 
+                         var rangeNl time.Duration
++                        rangeExpr, _ := $3.(*DurationExpr)
+                         if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                if de := durationExprFromLiteral(numLit); de != nil {
++                                        rangeExpr = de
++                                } else {
++                                        rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                }
+                         }
+-                        rangeExpr, _ := $3.(*DurationExpr)
+                         $$ = &MatrixSelector{
+                                 VectorSelector: $1.(Expr),
+                                 Range: rangeNl,
+@@ -679,14 +684,22 @@ subquery_expr   : expr LEFT_BRACKET positive_duration_expr COLON positive_durati
+                         {
+                         var rangeNl time.Duration
+                         var stepNl time.Duration
++                        rangeExpr, _ := $3.(*DurationExpr)
+                         if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                if de := durationExprFromLiteral(numLit); de != nil {
++                                        rangeExpr = de
++                                } else {
++                                        rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                }
+                         }
+-                        rangeExpr, _ := $3.(*DurationExpr)
++                        stepExpr, _ := $5.(*DurationExpr)
+                         if numLit, ok := $5.(*NumberLiteral); ok {
+-                                stepNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                if de := durationExprFromLiteral(numLit); de != nil {
++                                        stepExpr = de
++                                } else {
++                                        stepNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                }
+                         }
+-                        stepExpr, _ := $5.(*DurationExpr)
+                         $$ = &SubqueryExpr{
+                                 Expr:  $1.(Expr),
+                                 Range: rangeNl,
+@@ -699,10 +712,14 @@ subquery_expr   : expr LEFT_BRACKET positive_duration_expr COLON positive_durati
+                 | expr LEFT_BRACKET positive_duration_expr COLON RIGHT_BRACKET
+                         {
+                         var rangeNl time.Duration
++                        rangeExpr, _ := $3.(*DurationExpr)
+                         if numLit, ok := $3.(*NumberLiteral); ok {
+-                                rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                if de := durationExprFromLiteral(numLit); de != nil {
++                                        rangeExpr = de
++                                } else {
++                                        rangeNl = time.Duration(math.Round(numLit.Val*float64(time.Second)))
++                                }
+                         }
+-                        rangeExpr, _ := $3.(*DurationExpr)
+                         $$ = &SubqueryExpr{
+                                 Expr:  $1.(Expr),
+                                 Range: rangeNl,
+@@ -1402,6 +1419,9 @@ paren_duration_expr : LEFT_PAREN duration_expr RIGHT_PAREN
+                                 $$ = durationExpr
+                                 break
+                             }
++                            if nl, ok := $2.(*NumberLiteral); ok {
++                                nl.Wrapped = true
++                            }
+                             $$ = $2
+                         }
+                 ;
+diff --git a/promql/parser/generated_parser.y.go b/promql/parser/generated_parser.y.go
+index 846d830..eea04a2 100644
+--- a/promql/parser/generated_parser.y.go
++++ b/promql/parser/generated_parser.y.go
+@@ -616,56 +616,56 @@ var yyAct = [...]int16{
+ }
+ 
+ var yyPact = [...]int16{
+-	13, 297, 1211, 1211, 941, 1122, -1000, -1000, -1000, 293,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 585, -1000, 410, -1000, 1275, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, 273, 16, 285, 285, 290, 289, 286,
+-	-1000, -1000, 1033, -1000, 1033, 234, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, 479, -1000,
+-	-1000, 594, -1000, -1000, 388, 387, -1000, -1000, 79, -1000,
++	13, 297, 1211, 1211, 941, 1122, -32768, -32768, -32768, 293,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 585, -32768, 410, -32768, 1275, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, 273, 16, 285, 285, 290, 289, 286,
++	-32768, -32768, 1033, -32768, 1033, 234, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, 479, -32768,
++	-32768, 594, -32768, -32768, 388, 387, -32768, -32768, 79, -32768,
+ 	-44, -44, -44, -44, -44, -44, -44, -44, -44, -44,
+-	-44, -44, -44, -44, -44, -44, -44, -44, 778, -1000,
+-	-1000, 31, 686, 170, 170, 170, 170, 170, 170, 285,
+-	-47, -1000, 248, 248, 665, -1000, -1000, -1000, 849, -1000,
+-	757, -1000, 665, 10, 570, 29, -9, -1000, 348, -1000,
+-	-1000, 378, 295, -1000, -1000, 459, -1000, 185, -1000, 141,
+-	183, 1033, -1000, -38, -49, -6, -1000, 1033, 1033, 1033,
++	-44, -44, -44, -44, -44, -44, -44, -44, 778, -32768,
++	-32768, 31, 686, 170, 170, 170, 170, 170, 170, 285,
++	-47, -32768, 248, 248, 665, -32768, -32768, -32768, 849, -32768,
++	757, -32768, 665, 10, 570, 29, -9, -32768, 348, -32768,
++	-32768, 378, 295, -32768, -32768, 459, -32768, 185, -32768, 141,
++	183, 1033, -32768, -38, -49, -6, -32768, 1033, 1033, 1033,
+ 	1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033, 1033,
+-	1033, 1033, 1033, 1033, -1000, -1000, -1000, 307, 264, 263,
+-	262, 273, -1000, -1000, 170, -1000, 261, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 232, 232, 323, -1000, 273, -1000,
++	1033, 1033, 1033, 1033, -32768, -32768, -32768, 307, 264, 263,
++	262, 273, -32768, -32768, 170, -32768, 261, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 232, 232, 323, -32768, 273, -32768,
+ 	170, 240, 239, 237, 149, 149, -9, -9, -9, -9,
+-	-1000, -1000, -1000, 573, -1000, -1000, 99, -1000, 1275, -1000,
+-	-1000, 452, -1000, -1000, -1000, 391, -1000, 129, -1000, -1000,
+-	-1000, -1000, -1000, 107, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, 70, 277, 212, -1000, -1000, -1000, 940, 25, 199,
++	-32768, -32768, -32768, 573, -32768, -32768, 99, -32768, 1275, -32768,
++	-32768, 452, -32768, -32768, -32768, 391, -32768, 129, -32768, -32768,
++	-32768, -32768, -32768, 107, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, 70, 277, 212, -32768, -32768, -32768, 940, 25, 199,
+ 	199, 199, 248, 248, 248, 248, 29, 29, 176, 176,
+ 	176, 176, 176, 1348, 1298, 176, 176, 1348, 29, 29,
+-	176, 29, 25, -1000, 233, 211, 200, 170, -9, 162,
+-	154, 170, 570, 140, -1000, -1000, -1000, 354, -1000, 120,
+-	119, 170, 417, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, -1000, -1000, -1000, 1033, 170, -1000,
+-	-1000, -1000, -1000, -1000, -1000, 144, 144, 58, 144, 177,
+-	177, 195, 184, -1000, -1000, 383, 382, 381, 371, 359,
+-	358, 356, 355, 340, 336, 332, -1000, 326, -69, -66,
+-	-1000, -1000, -1000, -1000, -1000, 108, 94, 170, 562, -1000,
+-	-1000, 535, -1000, 192, -1000, -1000, -1000, -1000, 452, -1000,
+-	483, -1000, 1275, 428, -1000, -1000, -1000, 144, -1000, 48,
+-	28, 1032, -1000, -1000, -1000, 22, 69, 69, 69, 232,
++	176, 29, 25, -32768, 233, 211, 200, 170, -9, 162,
++	154, 170, 570, 140, -32768, -32768, -32768, 354, -32768, 120,
++	119, 170, 417, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, -32768, -32768, -32768, 1033, 170, -32768,
++	-32768, -32768, -32768, -32768, -32768, 144, 144, 58, 144, 177,
++	177, 195, 184, -32768, -32768, 383, 382, 381, 371, 359,
++	358, 356, 355, 340, 336, 332, -32768, 326, -69, -66,
++	-32768, -32768, -32768, -32768, -32768, 108, 94, 170, 562, -32768,
++	-32768, 535, -32768, 192, -32768, -32768, -32768, -32768, 452, -32768,
++	483, -32768, 1275, 428, -32768, -32768, -32768, 144, -32768, 48,
++	28, 1032, -32768, -32768, -32768, 22, 69, 69, 69, 232,
+ 	186, 186, 22, 186, 22, -76, 89, 230, 199, 199,
+-	-1000, -1000, 342, -1000, 170, -1000, -1000, -1000, -1000, -1000,
+-	-1000, 144, 144, -1000, -1000, -1000, 144, -1000, -1000, -1000,
+-	-1000, -1000, -1000, 69, -1000, -1000, -1000, -1000, -1000, -1000,
+-	-1000, -1000, -1000, -1000, 83, -1000, -1000, 170, 299, -1000,
+-	-1000, -1000, 80, -1000, -1000, 203, -1000, 187, -1000, -1000,
+-	-1000, -1000, -1000,
++	-32768, -32768, 342, -32768, 170, -32768, -32768, -32768, -32768, -32768,
++	-32768, 144, 144, -32768, -32768, -32768, 144, -32768, -32768, -32768,
++	-32768, -32768, -32768, 69, -32768, -32768, -32768, -32768, -32768, -32768,
++	-32768, -32768, -32768, -32768, 83, -32768, -32768, 170, 299, -32768,
++	-32768, -32768, 80, -32768, -32768, 203, -32768, 187, -32768, -32768,
++	-32768, -32768, -32768,
+ }
+ 
+ var yyPgo = [...]int16{
+@@ -747,7 +747,7 @@ var yyR2 = [...]int8{
+ }
+ 
+ var yyChk = [...]int16{
+-	-1000, -62, 109, 110, 111, 112, 2, 10, -14, -7,
++	-32768, -62, 109, 110, 111, 112, 2, 10, -14, -7,
+ 	-13, 64, 65, 81, 66, 67, 84, 85, 86, 68,
+ 	12, 49, 50, 53, 69, 18, 70, 88, 71, 72,
+ 	73, 74, 75, 92, 95, 96, 76, 77, 97, 98,
+@@ -912,7 +912,7 @@ func yyNewParser() yyParser {
+ 	return &yyParserImpl{}
+ }
+ 
+-const yyFlag = -1000
++const yyFlag = -32768
+ 
+ func yyTokname(c int) string {
+ 	if c >= 1 && c-1 < len(yyToknames) {
+@@ -1648,13 +1648,9 @@ yydefault:
+ 	case 85:
+ 		yyDollar = yyS[yypt-1 : yypt+1]
+ 		{
+-			if numLit, ok := yyDollar[1].node.(*NumberLiteral); ok {
+-				if numLit.Val <= 0 {
+-					yylex.(*parser).addParseErrf(numLit.PositionRange(), "duration must be greater than 0")
+-					yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+-					break
+-				}
+-				yyVAL.node = yyDollar[1].node
++			if val, ok := literalDurationValue(yyDollar[1].node); ok && val <= 0 {
++				yylex.(*parser).addParseErrf(yyDollar[1].node.PositionRange(), "duration must be greater than 0")
++				yyVAL.node = &NumberLiteral{Val: 0} // Return 0 on error.
+ 				break
+ 			}
+ 			yyVAL.node = yyDollar[1].node
+@@ -1663,6 +1659,11 @@ yydefault:
+ 		yyDollar = yyS[yypt-3 : yypt+1]
+ 		{
+ 			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
++				if de := durationExprFromLiteral(numLit); de != nil {
++					yylex.(*parser).addOffsetExpr(yyDollar[1].node, de)
++					yyVAL.node = yyDollar[1].node
++					break
++				}
+ 				yylex.(*parser).addOffset(yyDollar[1].node, time.Duration(math.Round(numLit.Val*float64(time.Second))))
+ 				yyVAL.node = yyDollar[1].node
+ 				break
+@@ -1723,10 +1724,14 @@ yydefault:
+ 			}
+ 
+ 			var rangeNl time.Duration
++			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+ 			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				if de := durationExprFromLiteral(numLit); de != nil {
++					rangeExpr = de
++				} else {
++					rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				}
+ 			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+ 			yyVAL.node = &MatrixSelector{
+ 				VectorSelector: yyDollar[1].node.(Expr),
+ 				Range:          rangeNl,
+@@ -1739,14 +1744,22 @@ yydefault:
+ 		{
+ 			var rangeNl time.Duration
+ 			var stepNl time.Duration
++			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+ 			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				if de := durationExprFromLiteral(numLit); de != nil {
++					rangeExpr = de
++				} else {
++					rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				}
+ 			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
++			stepExpr, _ := yyDollar[5].node.(*DurationExpr)
+ 			if numLit, ok := yyDollar[5].node.(*NumberLiteral); ok {
+-				stepNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				if de := durationExprFromLiteral(numLit); de != nil {
++					stepExpr = de
++				} else {
++					stepNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				}
+ 			}
+-			stepExpr, _ := yyDollar[5].node.(*DurationExpr)
+ 			yyVAL.node = &SubqueryExpr{
+ 				Expr:      yyDollar[1].node.(Expr),
+ 				Range:     rangeNl,
+@@ -1760,10 +1773,14 @@ yydefault:
+ 		yyDollar = yyS[yypt-5 : yypt+1]
+ 		{
+ 			var rangeNl time.Duration
++			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+ 			if numLit, ok := yyDollar[3].node.(*NumberLiteral); ok {
+-				rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				if de := durationExprFromLiteral(numLit); de != nil {
++					rangeExpr = de
++				} else {
++					rangeNl = time.Duration(math.Round(numLit.Val * float64(time.Second)))
++				}
+ 			}
+-			rangeExpr, _ := yyDollar[3].node.(*DurationExpr)
+ 			yyVAL.node = &SubqueryExpr{
+ 				Expr:      yyDollar[1].node.(Expr),
+ 				Range:     rangeNl,
+@@ -2546,6 +2563,9 @@ yydefault:
+ 				yyVAL.node = durationExpr
+ 				break
+ 			}
++			if nl, ok := yyDollar[2].node.(*NumberLiteral); ok {
++				nl.Wrapped = true
++			}
+ 			yyVAL.node = yyDollar[2].node
+ 		}
+ 	}
+diff --git a/promql/parser/parse.go b/promql/parser/parse.go
+index a56f16a..1c824c7 100644
+--- a/promql/parser/parse.go
++++ b/promql/parser/parse.go
+@@ -1208,6 +1208,33 @@ func durationLiteralOutOfRange(val float64) bool {
+ 	return val > 1<<63/1e9 || val < -(1<<63)/1e9
+ }
+ 
++// durationExprFromLiteral returns a *DurationExpr wrapping nl if nl was
++// written in parentheses, so that the parentheses are preserved when the
++// expression is printed. Otherwise it returns nil and the literal should be
++// used as a plain duration.
++func durationExprFromLiteral(nl *NumberLiteral) *DurationExpr {
++	if !nl.Wrapped {
++		return nil
++	}
++	return &DurationExpr{Op: ADD, RHS: nl, StartPos: nl.PosRange.Start}
++}
++
++// literalDurationValue returns the constant value of n if it is a
++// *NumberLiteral or a unary negation of one.
++func literalDurationValue(n Node) (float64, bool) {
++	switch e := n.(type) {
++	case *NumberLiteral:
++		return e.Val, true
++	case *DurationExpr:
++		if e.Op == SUB && e.LHS == nil {
++			if nl, ok := e.RHS.(*NumberLiteral); ok {
++				return -nl.Val, true
++			}
++		}
++	}
++	return 0, false
++}
++
+ func (p *parser) experimentalDurationExpr(e Expr) {
+ 	if !p.options.ExperimentalDurationExpr {
+ 		p.addParseErrf(e.PositionRange(), "experimental duration expression is not enabled")
+@@ -1232,6 +1259,19 @@ func (p *parser) applyUnaryOpToDurationExpr(op Item, expr Node, wrapped bool) No
+ 		}
+ 		return e
+ 	case *NumberLiteral:
++		if wrapped {
++			e.Wrapped = true
++			if durationLiteralOutOfRange(e.Val) {
++				p.addParseErrf(op.PositionRange(), "duration out of range")
++				return &NumberLiteral{Val: 0}
++			}
++			if op.Typ == SUB {
++				// Keep the negation explicit so that the parentheses survive
++				// a String() round-trip, e.g. "-(5m)".
++				return &DurationExpr{Op: SUB, RHS: e, StartPos: op.Pos}
++			}
++			return e
++		}
+ 		if op.Typ == SUB {
+ 			e.Val *= -1
+ 		}
+diff --git a/promql/parser/parse_test.go b/promql/parser/parse_test.go
+index b1912e1..5e54b6e 100644
+--- a/promql/parser/parse_test.go
++++ b/promql/parser/parse_test.go
+@@ -1716,8 +1716,12 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset +(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: 5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       ADD,
++				RHS:      &NumberLiteral{Val: 5, Wrapped: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				StartPos: 13,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+@@ -1727,8 +1731,12 @@ var testExpr = []struct {
+ 	{
+ 		input: "foo offset -(5)",
+ 		expected: &VectorSelector{
+-			Name:           "foo",
+-			OriginalOffset: -5 * time.Second,
++			Name: "foo",
++			OriginalOffsetExpr: &DurationExpr{
++				Op:       SUB,
++				RHS:      &NumberLiteral{Val: 5, Wrapped: true, PosRange: posrange.PositionRange{Start: 13, End: 14}},
++				StartPos: 11,
++			},
+ 			LabelMatchers: []*labels.Matcher{
+ 				MustLabelMatcher(labels.MatchEqual, model.MetricNameLabel, "foo"),
+ 			},
+diff --git a/promql/parser/printer.go b/promql/parser/printer.go
+index 703dd09..a12f838 100644
+--- a/promql/parser/printer.go
++++ b/promql/parser/printer.go
+@@ -356,6 +356,13 @@ func (node *SubqueryExpr) getSubqueryTimeSuffix() string {
+ }
+ 
+ func (node *NumberLiteral) String() string {
++	if node.Wrapped {
++		return "(" + node.unwrappedString() + ")"
++	}
++	return node.unwrappedString()
++}
++
++func (node *NumberLiteral) unwrappedString() string {
+ 	if node.Duration {
+ 		if node.Val < 0 {
+ 			return fmt.Sprintf("-%s", model.Duration(-node.Val*1e9).String())
+diff --git a/promql/parser/printer_test.go b/promql/parser/printer_test.go
+index 8be35d9..1473f7b 100644
+--- a/promql/parser/printer_test.go
++++ b/promql/parser/printer_test.go
+@@ -273,6 +273,41 @@ func TestExprString(t *testing.T) {
+ 			in:  "foo offset +(5*2)",
+ 			out: "foo offset (5 * 2)",
+ 		},
++		{
++			in: "foo offset (5)",
++		},
++		{
++			in:  "foo offset +(5)",
++			out: "foo offset (5)",
++		},
++		{
++			in: "foo offset -(5)",
++		},
++		{
++			in: "foo offset (5m)",
++		},
++		{
++			in: "foo offset -(5m)",
++		},
++		{
++			in: "foo offset (5m) + 1",
++		},
++		{
++			in:  "foo offset ((5m))",
++			out: "foo offset (5m)",
++		},
++		{
++			in: "foo[(5s)]",
++		},
++		{
++			in: "foo[5m:(1m)]",
++		},
++		{
++			in: "foo[(5m):(1m)] offset (1m)",
++		},
++		{
++			in: "foo[(5s) + 1s]",
++		},
+ 		{
+ 			in:  "foo offset +min_of(10s, 20s)",
+ 			out: "foo offset min_of(10s, 20s)",
+diff --git a/promql/promqltest/testdata/duration_expression.test b/promql/promqltest/testdata/duration_expression.test
+index d135d62..f85a450 100644
+--- a/promql/promqltest/testdata/duration_expression.test
++++ b/promql/promqltest/testdata/duration_expression.test
+@@ -144,6 +144,28 @@ eval instant at 1000s metric1_total offset (-2 * 2)
+ eval instant at 1000s metric1_total offset -4
+   metric1_total{} 100
+ 
++# Parenthesised plain duration literals.
++eval instant at 1000s metric1_total offset (4)
++  metric1_total{} 99
++
++eval instant at 1000s metric1_total offset (4s)
++  metric1_total{} 99
++
++eval instant at 1000s metric1_total offset -(4)
++  metric1_total{} 100
++
++eval instant at 1000s metric1_total offset +(4s)
++  metric1_total{} 99
++
++eval instant at 1000s sum_over_time(metric1_total[10s])
++  {} 100
++
++eval instant at 1000s sum_over_time(metric1_total[(10s)])
++  {} 100
++
++eval instant at 1000s sum_over_time(metric1_total[(30s):(10s)])
++  {} 297
++
+ eval instant at 1000s metric1_total offset (-2 ^ 2)
+   metric1_total{} 100
+ 

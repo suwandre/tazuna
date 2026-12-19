@@ -1,0 +1,12 @@
+I found and fixed the bug: when several `import` blocks target different instances of the same resource, Terraform now keeps all of them instead of only the first. Tests pass.
+
+**Cause:** in `internal/refactoring/import_statement.go`, `FindImportStatements` (which collects import blocks across modules, a 1.16.0 change) stored blocks in a map keyed by the resource address without the instance key. `terraform_data.t["a"]` and `terraform_data.t["b"]` both map to `terraform_data.t`, so the second block was skipped by an `if exists → continue` check that was meant to let a parent module's import block override a child module's. That's why the first-declared block won and single-instance resources were unaffected. It applies to `count` the same way.
+
+**Fix:**
+- `FindImportStatements` now returns a list of every import block instead of one per resource.
+- The parent-overrides-child rule still applies, but only when the matching block comes from an ancestor module, never from the same module.
+- The only caller, `findImportTargets` in `internal/terraform/context_plan.go`, was updated to read the list.
+
+**Test:** I added `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`, using your configuration (a `for_each` resource with two import blocks). Before the fix it failed with `["b"]` not imported, matching your report. Now both instances import from the right IDs.
+
+**Verification:** `go test ./internal/refactoring/ ./internal/terraform/` passes, and so does `go test ./internal/command/ -run 'Import|Plan'`.

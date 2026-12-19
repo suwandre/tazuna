@@ -1,0 +1,26 @@
+A plain duration in parentheses now keeps its parentheses when printed, in offsets, ranges and subquery range/step. `go test ./promql/...` passes, including the new tests.
+
+| Input | `String()` before | `String()` now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo[(5m):(1m)]` | `foo[5m:1m]` | `foo[(5m):(1m)]` |
+
+Two things that behave differently from what you might expect:
+
+- **A leading `+` is dropped** (`+(5)` prints as `(5)`). That matches how `+(5*2)` already prints. A bare number like `(5)` also stays `(5)` instead of becoming `(5s)`, so the output is exactly what was typed.
+- **The parsed tree changes for these inputs.** A query like `foo offset (5)` used to set the fixed duration field (e.g. `OriginalOffset`) to 5s. Now that field is left at zero and the value is stored as an expression in `OriginalOffsetExpr`, `RangeExpr` or `StepExpr`. That's how `(5m + 1m)` is already stored, and the engine works out the value when the query runs. Code that reads the parsed query without running it will see zero there, as it already does for `(5m + 1m)`. I updated the two parser tests that expected the old form (`foo offset +(5)` and `foo offset -(5)`).
+
+How it works:
+- `NumberLiteral` has a new `Wrapped` field, set by the parser when the literal is in parentheses (`ast.go`, `generated_parser.y`). The printer then writes `(5m)`, or `-(5m)` for a negative value.
+- A new helper, `durationOrExpr` in `parse.go`, replaces the copied conversion code in the offset, range and subquery rules. It turns a parenthesised literal into an expression that keeps the parentheses.
+- I regenerated `generated_parser.y.go` with goyacc. I also fixed the position range for `+(5)` / `-(5)` so it includes the closing `)`.
+
+New tests:
+- Cases from the issue in `printer_test.go`, plus `-(5m)`, `((5m))` and `[(5m):(1m)]`.
+- Evaluation cases in `promqltest/testdata/duration_expression.test` that check these queries give the same results as before.
+
+Nothing is committed yet.

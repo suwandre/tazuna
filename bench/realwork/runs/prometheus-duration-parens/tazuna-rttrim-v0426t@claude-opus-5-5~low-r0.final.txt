@@ -1,0 +1,26 @@
+All five cases from the issue now round-trip, and `go test ./promql/ ./promql/parser/` passes. Nothing is committed yet.
+
+| Input | `Expr.String()` now |
+|---|---|
+| `foo offset (5)` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset (5)` (the `+` is dropped, as it already is for `+(5m + 1m)`) |
+| `foo offset -(5)` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[(5s)]` |
+
+**Fix:** when the parser sees a lone number in parentheses in a duration position, it now wraps it in a `*DurationExpr` that means "plus this number", with `Wrapped: true`. It evaluates to the same value and prints its own parentheses. I didn't add a `Wrapped` field to `*NumberLiteral`, because offsets given as plain numbers are converted to a `time.Duration` straight away and the original text is lost anyway.
+
+**Changes:**
+- **`generated_parser.y` / `parse.go`:** the parenthesised rules now go through a new `wrapDurationExpr` helper. I regenerated `generated_parser.y.go` with goyacc; the conflict counts are the same as before.
+- **Keeping the "> 0" check at parse time:** `foo[(0)]` and `foo[-(5s)]` would otherwise have slipped through to query time. A new `constantDurationValue` helper keeps them as parse errors.
+- **`ast.go`:** `DurationExpr.PositionRange` now covers the closing paren, so error ranges point at all of `(0)`.
+- **Cleanup:** I removed the `wrapped` parameter from `applyUnaryOpToDurationExpr`, since nothing passes `true` any more.
+
+**Behaviour change for API users:** `foo offset (5)` and `foo[(5s)]` used to be stored as a plain `OriginalOffset`/`Range`. They are now stored as `OriginalOffsetExpr`/`RangeExpr`. Query results are the same, but code that inspects the AST will see the difference. I updated the two existing `TestParseExpressions` expectations (`foo offset ±(5)`) to match.
+
+**Tests added:**
+- Round-trip cases in `TestExprString`, including `((5m))`, `foo[5m:(1m)]` and `foo[(5s) * 2]`.
+- Parse-error cases in `TestParseExpressions` for `foo[(0)]` and `foo[-(5s)]`.
+- Query results in `duration_expression.test` for `offset (100)`, `offset -(100)` and `[(30m)]`.
+
+`go vet ./promql/...` reports three `Seek` signature warnings in files this change doesn't touch.

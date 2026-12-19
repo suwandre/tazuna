@@ -1,0 +1,29 @@
+I fixed this: parentheses around a plain duration literal in an offset, range or subquery position now survive `Expr.String()`. All tests in `./promql/...` pass. Earlier in the session, before the extra tests were added, `./web/api/...`, `./cmd/...` and `./rules/...` also passed. `go vet ./promql/...` reports three warnings about `Seek` method signatures in files I didn't touch.
+
+**Result** (with `ExperimentalDurationExpr: true`):
+
+| Input | `String()` before | `String()` now |
+|---|---|---|
+| `foo offset (5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset +(5)` | `foo offset 5s` | `foo offset (5)` |
+| `foo offset -(5)` | `foo offset -5s` | `foo offset -(5)` |
+| `foo offset (5m)` | `foo offset 5m` | `foo offset (5m)` |
+| `foo[(5s)]` | `foo[5s]` | `foo[(5s)]` |
+| `foo[5m:(1m)]` | `foo[5m:1m]` | `foo[5m:(1m)]` |
+
+**How it works**
+- `NumberLiteral` gets a new exported `Wrapped` field (`ast.go`). Only the duration-expression grammar sets it; plain scalar contexts still use `*ParenExpr`. When set, `String()` prints the literal inside parentheses (`printer.go`).
+- In `offset`, range and subquery positions, a wrapped literal is now stored as a `DurationExpr` in `OriginalOffsetExpr`, `RangeExpr` or `StepExpr`. Unwrapped literals still go into the fixed `OriginalOffset`, `Range` and `Step` fields as before.
+- `-(5)` is kept as an explicit unary minus instead of being folded into `-5`, so the parentheses print correctly.
+- The parse-time "duration must be greater than 0" check still applies to these forms, so `foo[-(5s)]` and `foo[(0s)]` are still rejected when parsing.
+- I edited `generated_parser.y` and rebuilt `generated_parser.y.go`. `make install-goyacc` failed because module downloads are disabled here, so I built goyacc from the cached `golang.org/x/tools@v0.48.0` instead. Please regenerate with the pinned version to check the output matches.
+
+**Behaviour you might notice**
+- `foo offset +(5)` prints as `foo offset (5)`, dropping the `+`. That's how `+(5m + 1m)` already prints.
+- `((5m))` collapses to `(5m)`, as nested parentheses around a `DurationExpr` already do.
+- For these wrapped inputs, the AST changes: tools reading `OriginalOffset` or `Range` will now find the value in the `*Expr` field instead. The engine already evaluates those fields, and I added evaluation tests to confirm it gets the right answer.
+
+**Tests**
+- `printer_test.go`: new round-trip cases in `TestExprString` for offset, range and subquery, including `-(5m)`, `(5m) + 1` and `((5m))`.
+- `parse_test.go`: updated the expected ASTs for `foo offset +(5)` and `foo offset -(5)`.
+- `promqltest/testdata/duration_expression.test`: evaluation cases for wrapped literals in offset, range and subquery. Each gives the same result as the unwrapped form.

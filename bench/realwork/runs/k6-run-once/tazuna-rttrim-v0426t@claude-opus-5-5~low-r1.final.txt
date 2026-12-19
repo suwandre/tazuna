@@ -1,0 +1,19 @@
+`k6 run --once` is in. It runs the script with 1 VU and 1 iteration and keeps the scenario's `exec`, `env`, `tags` and `options` (including browser options). The new tests pass and lint is clean. Four tests in `internal/cmd` fail, but they fail the same way on the untouched base commit: `TestStdLogOutputIsSet`, `TestSSLKEYLOGFILEAbsolute`, `TestSSLKEYLOGFILEARelative` and `TestRunTags`.
+
+**Where it lives**
+- **`internal/cmd/options.go`:** the flag is added to the shared option flags, so `k6 run`, `k6 cloud run`, `k6 cloud run --local-execution`, `k6 archive` and `k6 cloud upload` all get it.
+- **`internal/cmd/once.go`:** the transform and the flag check.
+- **`internal/cmd/test_load.go`:** the transform runs right after config consolidation, before shortcut derivation and validation. Because it changes the consolidated config, archives and cloud uploads store the 1-VU/1-iteration version too.
+
+**What it does**
+- **Script with only `default`:** runs a single `default` scenario, `shared-iterations`, 1 VU, 1 iteration. Script-level `vus`, `duration`, `iterations` and `stages` are dropped.
+- **One scenario:** keeps the scenario's name, `exec`, `env`, `tags` and `options`, and switches the executor to `shared-iterations` with 1/1. `startTime`, `gracefulStop`, stages and the other fields are dropped.
+- **More than one scenario:** fails with `--once can run a single scenario only` (exit code 104, invalid config).
+- **With `--vus`, `--iterations`, `--duration` or `--stage`:** fails with `--once cannot be combined with --<flag>`.
+- **`setup()` and `teardown()`:** still run.
+
+**Tests**
+- **`once_test.go`:** unit tests for the transform and the flag check.
+- **`tests/cmd_run_once_test.go`:** end-to-end tests of `k6 run --once` for each case above. They check that `exec`, `env` and `tags` survive at runtime and that `default` doesn't run. One more test builds an archive with `--once` and runs it without the flag, and it still runs 1/1.
+
+`k6 cloud run` has no test of its own; it goes through the same config path that the `run` and archive tests cover. Nothing is committed yet.
