@@ -1,0 +1,14 @@
+Multiple `import` blocks that target different instances of the same `for_each` resource are now all honored, so your repro plans as 2 to import, 0 to add. The `internal/terraform` and `internal/refactoring` tests pass. In `internal/command`, only `TestInit_providerLockFileReadonly` fails, and it fails the same way with my changes stashed.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`, with no instance key). The check meant to let a parent module's import override a child's was always true, because it compared the key with itself. So it dropped every block after the first for the same resource. That's why the first-declared block won, and why single-instance resources were fine. It's also why the plan had no error or warning.
+
+**Fix:**
+- `FindImportStatements` now returns a slice in declaration order, with parent modules before their children. It keeps every block from the same module.
+- A block from a child module is skipped only if a different, parent module already has an import for that resource. That matches what the doc comment says was intended.
+- `internal/terraform/context_plan.go` now loops over the slice instead of the map.
+
+**Tests:**
+- I added `TestContext2Plan_importMultipleBlocksForEachResource` in `context_plan_import_test.go`. It fails without the fix (the `["second"]` import is missing) and passes with it.
+- I added `TestFindImportStatements` in `internal/refactoring`, with a fixture. It checks that several blocks for one resource are kept and that a root-module block overrides a child module's block.
+
+I didn't test `count`. The fix doesn't depend on the instance-key type, so it should apply there too.

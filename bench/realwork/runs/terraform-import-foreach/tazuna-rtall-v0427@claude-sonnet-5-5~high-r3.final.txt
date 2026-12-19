@@ -1,0 +1,17 @@
+Fixed: every `import` block targeting a `for_each` resource is now honored, not just the first one.
+
+**Cause.** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by config resource (`test_object.a`, with no instance key). Every instance of a `for_each` resource has the same config-resource address, so each later block overwrote or was skipped in favor of the first. Nothing downstream was limited to one block. The plan-graph code already handled several import targets per resource, so no change was needed there. It was only the dedup that dropped them silently.
+
+**Fix.**
+- **Return type.** `FindImportStatements` now returns a `[]ImportStatement` in declaration order, parents before children. `findImportTargets` in `internal/terraform/context_plan.go` ranges over it.
+- **Dedup rule.** A block is dropped only when an ancestor module already declared an import for the same config resource, which keeps the existing "parent overrides child" rule. Blocks within the same module are never dropped. Duplicates for the same static address within a module are still rejected by `internal/configs/module.go` with "Duplicate import configuration".
+
+**Tests.**
+- `internal/terraform/context_plan_import_test.go` has two new plan tests. One has three static import blocks on one `for_each` resource in the root module. The other has two in a child module. Run without the fix, the child-module test fails with the second instance not imported.
+- `internal/refactoring/import_statement_test.go` and its `testdata/import-statements` fixture cover three cases. All blocks in the same module are kept. A parent block overrides the child's block for the same resource. A child's own blocks for one resource are all kept.
+- `go test` passes for `internal/refactoring`, `internal/terraform`, `internal/configs` and `internal/backend/local`.
+- In `internal/command`, `TestInit_providerLockFileReadonly` fails (a provider checksum mismatch). It fails the same way with my changes stashed, so it is unrelated.
+
+**Remaining limitation.** The override rule still works at config-resource granularity, as before. A parent block for `module.m.x.y["a"]` will still discard a child module's block for `x.y["b"]`. I left that alone because dynamic `for_each` or index expressions make a per-instance override unreliable. It's a separate behavior question if you want to change it.
+
+I didn't test `count`, but it goes through the same code path.

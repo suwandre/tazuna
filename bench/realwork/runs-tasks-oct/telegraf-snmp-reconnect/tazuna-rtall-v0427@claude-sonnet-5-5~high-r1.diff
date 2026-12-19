@@ -1,0 +1,397 @@
+diff --git a/plugins/common/snmp/wrapper.go b/plugins/common/snmp/wrapper.go
+index 7b8d8dd..ed9f1b0 100644
+--- a/plugins/common/snmp/wrapper.go
++++ b/plugins/common/snmp/wrapper.go
+@@ -18,12 +18,23 @@ type Connection interface {
+ 	// BulkWalkAll(string) ([]gosnmp.SnmpPDU, error)
+ 	Walk(string, gosnmp.WalkFunc) error
+ 	Get(oids []string) (*gosnmp.SnmpPacket, error)
++	// Reconnect (re-)establishes the connection if it is closed. An open
++	// connection is left untouched.
+ 	Reconnect() error
++	// Close closes the connection. The next call to Reconnect, Get or Walk
++	// will connect again.
++	Close() error
+ }
+ 
+ // GosnmpWrapper wraps a *gosnmp.GoSNMP object so we can use it as a snmpConnection.
+ type GosnmpWrapper struct {
+ 	*gosnmp.GoSNMP
++
++	// Configured SNMPv3 engine parameters used to (re-)initialize the
++	// security state when connecting.
++	engineID    string
++	engineBoots uint32
++	engineTime  uint32
+ }
+ 
+ // Host returns the value of GoSNMP.Target.
+@@ -34,14 +45,26 @@ func (gs GosnmpWrapper) Host() string {
+ // Walk wraps GoSNMP.Walk() or GoSNMP.BulkWalk(), depending on whether the
+ // connection is using SNMPv1 or newer.
+ func (gs GosnmpWrapper) Walk(oid string, fn gosnmp.WalkFunc) error {
++	if err := gs.Reconnect(); err != nil {
++		return fmt.Errorf("reconnecting: %w", err)
++	}
++
+ 	if gs.Version == gosnmp.Version1 {
+ 		return gs.GoSNMP.Walk(oid, fn)
+ 	}
+ 	return gs.GoSNMP.BulkWalk(oid, fn)
+ }
+ 
++// Get wraps GoSNMP.Get() and reconnects first if the connection was closed.
++func (gs GosnmpWrapper) Get(oids []string) (*gosnmp.SnmpPacket, error) {
++	if err := gs.Reconnect(); err != nil {
++		return nil, fmt.Errorf("reconnecting: %w", err)
++	}
++	return gs.GoSNMP.Get(oids)
++}
++
+ func NewWrapper(s ClientConfig) (GosnmpWrapper, error) {
+-	gs := GosnmpWrapper{&gosnmp.GoSNMP{}}
++	gs := GosnmpWrapper{GoSNMP: &gosnmp.GoSNMP{}}
+ 
+ 	gs.Timeout = time.Duration(s.Timeout)
+ 
+@@ -156,6 +179,10 @@ func NewWrapper(s ClientConfig) (GosnmpWrapper, error) {
+ 		sp.AuthoritativeEngineID = s.EngineID
+ 		sp.AuthoritativeEngineBoots = s.EngineBoots
+ 		sp.AuthoritativeEngineTime = s.EngineTime
++
++		gs.engineID = s.EngineID
++		gs.engineBoots = s.EngineBoots
++		gs.engineTime = s.EngineTime
+ 	}
+ 	return gs, nil
+ }
+@@ -200,10 +227,28 @@ func (gs *GosnmpWrapper) SetAgent(agent string) error {
+ 	return nil
+ }
+ 
++// Reconnect connects to the agent if the connection is not open. Before
++// connecting, the SNMPv3 security state is reset so that a fresh engine
++// discovery is performed, as gosnmp otherwise keeps the authoritative engine
++// ID, boots and time (and the keys localized to the engine) of a previous
++// session. An open connection keeps everything it discovered.
+ func (gs GosnmpWrapper) Reconnect() error {
+-	if gs.Conn == nil {
+-		return gs.Connect()
++	if gs.Conn != nil {
++		return nil
+ 	}
+ 
+-	return nil
++	if gs.Version == gosnmp.Version3 {
++		if sp, ok := gs.SecurityParameters.(*gosnmp.UsmSecurityParameters); ok {
++			sp.AuthoritativeEngineID = gs.engineID
++			sp.AuthoritativeEngineBoots = gs.engineBoots
++			sp.AuthoritativeEngineTime = gs.engineTime
++			// The keys are localized to the engine ID, drop them so they
++			// are derived again for the (possibly new) engine.
++			sp.SecretKey = nil
++			sp.PrivacyKey = nil
++		}
++		gs.ContextEngineID = ""
++	}
++
++	return gs.Connect()
+ }
+diff --git a/plugins/common/snmp/wrapper_test.go b/plugins/common/snmp/wrapper_test.go
+index ca13fc4..5e674c8 100644
+--- a/plugins/common/snmp/wrapper_test.go
++++ b/plugins/common/snmp/wrapper_test.go
+@@ -1,6 +1,15 @@
+ package snmp
+ 
+-import "github.com/gosnmp/gosnmp"
++import (
++	"net"
++	"testing"
++	"time"
++
++	"github.com/gosnmp/gosnmp"
++	"github.com/stretchr/testify/require"
++
++	"github.com/influxdata/telegraf/config"
++)
+ 
+ type testSNMPConnection struct {
+ 	host   string
+@@ -46,6 +55,10 @@ func (*testSNMPConnection) Reconnect() error {
+ 	return nil
+ }
+ 
++func (*testSNMPConnection) Close() error {
++	return nil
++}
++
+ var tsc = &testSNMPConnection{
+ 	host: "tsc",
+ 	values: map[string]any{
+@@ -90,3 +103,111 @@ var tsc = &testSNMPConnection{
+ 		".1.3.6.1.2.1.3.1.1.5.0": 123456,
+ 	},
+ }
++
++func TestWrapperReconnectResetsEngineDiscovery(t *testing.T) {
++	cfg := ClientConfig{
++		Timeout:  config.Duration(time.Second),
++		Version:  3,
++		SecLevel: "authpriv",
++		SecName:  "user",
++
++		AuthProtocol: "SHA",
++		AuthPassword: config.NewSecret([]byte("authpassword")),
++		PrivProtocol: "AES",
++		PrivPassword: config.NewSecret([]byte("privpassword")),
++	}
++	gs, err := NewWrapper(cfg)
++	require.NoError(t, err)
++	require.NoError(t, gs.SetAgent("udp://127.0.0.1:161"))
++	require.NoError(t, gs.Connect())
++	defer gs.Close()
++
++	sp, ok := gs.SecurityParameters.(*gosnmp.UsmSecurityParameters)
++	require.True(t, ok)
++
++	// Simulate the state gathered during an engine discovery
++	discover := func() {
++		sp.AuthoritativeEngineID = "engine-before-reboot"
++		sp.AuthoritativeEngineBoots = 1
++		sp.AuthoritativeEngineTime = 98072
++		sp.SecretKey = []byte("secret")
++		sp.PrivacyKey = []byte("private")
++		gs.ContextEngineID = "engine-before-reboot"
++	}
++	discover()
++
++	// An open connection keeps what it discovered
++	require.NoError(t, gs.Reconnect())
++	require.Equal(t, "engine-before-reboot", sp.AuthoritativeEngineID)
++	require.EqualValues(t, 98072, sp.AuthoritativeEngineTime)
++	require.NotEmpty(t, sp.SecretKey)
++
++	// A closed connection performs a new discovery after reconnecting
++	require.NoError(t, gs.Close())
++	require.Nil(t, gs.Conn)
++	require.NoError(t, gs.Reconnect())
++	require.NotNil(t, gs.Conn)
++	require.Empty(t, sp.AuthoritativeEngineID)
++	require.Zero(t, sp.AuthoritativeEngineBoots)
++	require.Zero(t, sp.AuthoritativeEngineTime)
++	require.Empty(t, sp.SecretKey)
++	require.Empty(t, sp.PrivacyKey)
++	require.Empty(t, gs.ContextEngineID)
++}
++
++func TestWrapperReconnectKeepsConfiguredEngine(t *testing.T) {
++	cfg := ClientConfig{
++		Timeout:      config.Duration(time.Second),
++		Version:      3,
++		SecLevel:     "authnopriv",
++		SecName:      "user",
++		AuthProtocol: "SHA",
++		AuthPassword: config.NewSecret([]byte("authpassword")),
++		EngineID:     "configured",
++		EngineBoots:  2,
++		EngineTime:   3,
++	}
++	gs, err := NewWrapper(cfg)
++	require.NoError(t, err)
++	require.NoError(t, gs.SetAgent("udp://127.0.0.1:161"))
++	require.NoError(t, gs.Connect())
++	defer gs.Close()
++
++	sp := gs.SecurityParameters.(*gosnmp.UsmSecurityParameters)
++	sp.AuthoritativeEngineID = "discovered"
++	sp.AuthoritativeEngineBoots = 10
++	sp.AuthoritativeEngineTime = 20
++
++	require.NoError(t, gs.Close())
++	require.NoError(t, gs.Reconnect())
++	require.Equal(t, "configured", sp.AuthoritativeEngineID)
++	require.EqualValues(t, 2, sp.AuthoritativeEngineBoots)
++	require.EqualValues(t, 3, sp.AuthoritativeEngineTime)
++}
++
++func TestWrapperRequestsReconnect(t *testing.T) {
++	// Use a UDP listener to have a reachable agent
++	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	require.NoError(t, err)
++	defer conn.Close()
++
++	for _, version := range []int{1, 2} {
++		gs, err := NewWrapper(ClientConfig{Timeout: config.Duration(100 * time.Millisecond), Version: uint8(version)})
++		require.NoError(t, err)
++		require.NoError(t, gs.SetAgent("udp://"+conn.LocalAddr().String()))
++		require.NoError(t, gs.Connect())
++		require.NoError(t, gs.Close())
++		require.Nil(t, gs.Conn)
++
++		// The request times out but must have reconnected beforehand
++		_, err = gs.Get([]string{".1.0.0"})
++		require.Error(t, err)
++		require.NotNil(t, gs.Conn)
++		require.NoError(t, gs.Close())
++
++		err = gs.Walk(".1.0.0", func(gosnmp.SnmpPDU) error { return nil })
++		require.Error(t, err)
++		require.NotNil(t, gs.Conn)
++		require.NoError(t, gs.Close())
++	}
++}
+diff --git a/plugins/inputs/snmp/snmp.go b/plugins/inputs/snmp/snmp.go
+index b366a9e..2dcd81f 100644
+--- a/plugins/inputs/snmp/snmp.go
++++ b/plugins/inputs/snmp/snmp.go
+@@ -117,6 +117,7 @@ func (s *Snmp) Gather(acc telegraf.Accumulator) error {
+ 			topTags := make(map[string]string)
+ 			if err := s.gatherTable(acc, gs, t, topTags, false); err != nil {
+ 				acc.AddError(fmt.Errorf("agent %s: %w", agent, err))
++				s.closeConnection(gs, agent)
+ 				if s.StopOnError {
+ 					return
+ 				}
+@@ -126,6 +127,7 @@ func (s *Snmp) Gather(acc telegraf.Accumulator) error {
+ 			for _, t := range s.Tables {
+ 				if err := s.gatherTable(acc, gs, t, topTags, true); err != nil {
+ 					acc.AddError(fmt.Errorf("agent %s: gathering table %s: %w", agent, t.Name, err))
++					s.closeConnection(gs, agent)
+ 					if s.StopOnError {
+ 						return
+ 					}
+@@ -138,6 +140,16 @@ func (s *Snmp) Gather(acc telegraf.Accumulator) error {
+ 	return nil
+ }
+ 
++// closeConnection closes the connection after a failed gather so that the next
++// request connects again. This allows recovering from stale session state, e.g.
++// an agent restarting with a new SNMPv3 engine ID. The connection object stays
++// in the cache.
++func (s *Snmp) closeConnection(gs snmp.Connection, agent string) {
++	if err := gs.Close(); err != nil {
++		s.Log.Debugf("Closing connection to agent %s failed: %v", agent, err)
++	}
++}
++
+ func (s *Snmp) gatherTable(acc telegraf.Accumulator, gs snmp.Connection, t snmp.Table, topTags map[string]string, walk bool) error {
+ 	rt, err := t.Build(gs, walk)
+ 	if err != nil {
+diff --git a/plugins/inputs/snmp/snmp_test.go b/plugins/inputs/snmp/snmp_test.go
+index 0e980ec..e4e0806 100644
+--- a/plugins/inputs/snmp/snmp_test.go
++++ b/plugins/inputs/snmp/snmp_test.go
+@@ -1,6 +1,7 @@
+ package snmp
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"path/filepath"
+@@ -17,6 +18,7 @@ import (
+ )
+ 
+ type testSNMPConnection struct {
++	closed int
+ 	host   string
+ 	values map[string]any
+ }
+@@ -62,6 +64,11 @@ func (*testSNMPConnection) Reconnect() error {
+ 	return nil
+ }
+ 
++func (tsc *testSNMPConnection) Close() error {
++	tsc.closed++
++	return nil
++}
++
+ var tsc = &testSNMPConnection{
+ 	host: "tsc",
+ 	values: map[string]any{
+@@ -769,3 +776,69 @@ func TestGather_hostGosmi(t *testing.T) {
+ 	m := acc.Metrics[0]
+ 	require.Equal(t, "baz", m.Tags["host"])
+ }
++
++type failingSNMPConnection struct {
++	testSNMPConnection
++	failOid string
++}
++
++func (f *failingSNMPConnection) Get(oids []string) (*gosnmp.SnmpPacket, error) {
++	for _, oid := range oids {
++		if oid == f.failOid {
++			return nil, errors.New("incoming packet is not authentic, discarding")
++		}
++	}
++	return f.testSNMPConnection.Get(oids)
++}
++
++func (f *failingSNMPConnection) Walk(oid string, wf gosnmp.WalkFunc) error {
++	if oid == f.failOid {
++		return errors.New("request timeout")
++	}
++	return f.testSNMPConnection.Walk(oid, wf)
++}
++
++func TestGatherClosesConnectionOnError(t *testing.T) {
++	tests := []struct {
++		name        string
++		failOid     string
++		expectedErr string
++		closed      int
++	}{
++		{name: "no error", failOid: "", closed: 0},
++		{name: "field error", failOid: ".1.0.0.1.1", expectedErr: "agent TestGather: performing get on field", closed: 1},
++		{name: "table error", failOid: ".1.0.0.0.1.1", expectedErr: "gathering table mytable: ", closed: 1},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			conn := &failingSNMPConnection{
++				testSNMPConnection: testSNMPConnection{host: "tsc", values: tsc.values},
++				failOid:            tt.failOid,
++			}
++			s := &Snmp{
++				Agents: []string{"TestGather"},
++				Name:   "top",
++				Fields: []snmp.Field{{Name: "myfield1", Oid: ".1.0.0.1.1"}},
++				Tables: []snmp.Table{{
++					Name:   "mytable",
++					Fields: []snmp.Field{{Name: "myfield", Oid: ".1.0.0.0.1.1"}},
++				}},
++				Log:             testutil.Logger{},
++				connectionCache: []snmp.Connection{conn},
++			}
++
++			acc := &testutil.Accumulator{}
++			require.NoError(t, s.Gather(acc))
++			if tt.expectedErr == "" {
++				require.Empty(t, acc.Errors)
++			} else {
++				require.NotEmpty(t, acc.Errors)
++				require.ErrorContains(t, acc.Errors[0], tt.expectedErr)
++			}
++			require.Equal(t, tt.closed, conn.closed)
++			// The connection object stays in the cache
++			require.Same(t, conn, s.connectionCache[0])
++		})
++	}
++}
+diff --git a/plugins/processors/snmp_lookup/lookup_test.go b/plugins/processors/snmp_lookup/lookup_test.go
+index e8aa766..5f422bb 100644
+--- a/plugins/processors/snmp_lookup/lookup_test.go
++++ b/plugins/processors/snmp_lookup/lookup_test.go
+@@ -53,6 +53,10 @@ func (*testSNMPConnection) Reconnect() error {
+ 	return errors.New("not implemented")
+ }
+ 
++func (*testSNMPConnection) Close() error {
++	return nil
++}
++
+ func TestRegistry(t *testing.T) {
+ 	require.Contains(t, processors.Processors, "snmp_lookup")
+ 	require.IsType(t, &SNMPLookup{}, processors.Processors["snmp_lookup"]())

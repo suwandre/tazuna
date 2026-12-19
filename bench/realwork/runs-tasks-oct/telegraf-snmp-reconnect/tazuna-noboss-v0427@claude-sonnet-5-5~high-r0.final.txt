@@ -1,0 +1,21 @@
+SNMP polling now recovers when an agent restarts with a new engine ID. Four plugin tests, `TestGetSNMPConnection_v2`, `_v3`, `_v3_blumenthal` and `_caching`, fail in this sandbox, and they fail identically without my changes. They dial `1.2.3.4`, which the sandbox blocks (`operation not permitted`).
+
+I couldn't reproduce a real agent reboot here. The reconnect tests use a local UDP socket that never answers, so they check the reset and reconnect behaviour but not a full recovery. `go vet` is clean on the four SNMP packages. The `snmp_lookup` and `snmp_trap` tests pass under `-race`, and the `common/snmp` tests pass.
+
+**What changed:**
+- **`plugins/common/snmp/wrapper.go`:**
+  - `Connection` now has `Close() error`, which the gosnmp wrapper already provided.
+  - `Reconnect()` still does nothing on an open connection. On a closed one it resets the SNMPv3 state to the configured engine ID, boots and time, clears the localized auth and privacy keys, and clears the cached context engine ID. gosnmp then runs a fresh discovery on the next request. It also dials the agent again, so the address is resolved again. This applies to all SNMP versions.
+  - `Get` and `Walk` now call `Reconnect()` first, so a request on a closed connection reconnects.
+- **`plugins/inputs/snmp/snmp.go`:** when the top-level fields or any table fail for an agent, `Gather` closes that agent's connection. The connection object stays in `connectionCache`, so the next request reconnects.
+- **Mocks:** the three `testSNMPConnection` mocks gained a `Close()` method.
+
+Without `stop_on_error`, a failed fields gather closes the connection, and the next table's request reconnects straight away. That can recover within the same gather. It also means any gather error, not only a network one, costs a new discovery on the next request.
+
+**New tests:**
+- **`plugins/common/snmp/wrapper_test.go`:**
+  - An open connection keeps its engine state.
+  - A closed one resets it on reconnect.
+  - A user-configured engine ID survives a reconnect.
+  - `Get` and `Walk` reconnect a closed connection.
+- **`plugins/inputs/snmp/snmp_test.go`:** `Gather` closes the connection on a fields failure and on a table failure, and leaves it open on success.

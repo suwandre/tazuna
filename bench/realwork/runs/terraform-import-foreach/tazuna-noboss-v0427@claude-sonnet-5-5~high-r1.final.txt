@@ -1,0 +1,19 @@
+Multiple `import` blocks that target different instances of the same `for_each` resource are now all honored. Your repro should give `2 to import, 0 to add`. I didn't run your `terraform_data` config through the CLI. I checked it with a plan test using the mock provider.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource address (`terraform_data.t`, with no instance key). That key is meant to let a parent module's import override a child module's import of the same resource. Its check was `existing.AbsToResource.Equal(toAddr)`, which is always true for the same key. So when a second block in the same module targeted the same resource, it was skipped without any error. The first block won, which matches your observation that the surviving block depends on declaration order. Single-instance resources were unaffected because they only ever have one block.
+
+**Fix:**
+- **`internal/refactoring/import_statement.go`:** `FindImportStatements` now returns a slice and records which module first claimed each config resource.
+  - All blocks from the claiming module are kept.
+  - Blocks from other modules for the same resource are dropped, as before. Parent modules are visited first, so a parent still overrides a child.
+  - I also replaced `append(cfg.Path, ...)` with `slices.Concat` so the stored addresses can't share a backing array.
+- **`internal/terraform/context_plan.go`:** updated the one caller to use the slice.
+
+**Tests:**
+- **`TestContext2Plan_importMultipleBlocksForEach`:** this plan test uses your shape, two blocks for a `for_each` resource. It fails without the fix (`test_object.a["second"] is not being imported`) and passes with it.
+- **`TestFindImportStatements`:** this new test, with a fixture under `testdata/import-statements`, covers both behaviors. Multiple blocks in the same module are all kept, and a parent module's block still overrides the child's.
+- `go test ./internal/refactoring/ ./internal/terraform/ ./internal/configs/...` passes, and `go vet` is clean on the first two.
+
+I did not test `count`, but it goes through the same code path, so it should be fixed too.
+
+If a parent module has an import block for one instance of a child module's resource, the child module's blocks for its other instances are still discarded silently. That is the existing parent-overrides-child behavior and I left it unchanged.

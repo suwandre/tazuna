@@ -1,0 +1,19 @@
+Every `import` block is now honored again, so the `for_each` example in your report plans `2 to import, 0 to add`. I haven't run the original `terraform plan` repro by hand. A new plan-level test covers it, and it fails on the old code and passes with the fix.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` kept only one import block per resource. That function collects the import blocks for a plan, and it keyed them by the resource's config address, without the instance key. The rule that a parent module's import overrides a child's is meant to apply across modules. It also dropped the later blocks from the same module, which is why only the first declared block survived. That matches your swap-the-order observation and the 4-of-8 count. Single-instance resources were unaffected because they only have one block. `internal/configs/module.go` already checks for duplicates per instance, so several blocks per resource in one module are valid.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of statements, in configuration order, instead of a map.
+- Blocks from the same module are all kept. Only a block from a different, descendant module is skipped when an ancestor module already targets that resource.
+- The one caller, `internal/terraform/context_plan.go`, ranges over the slice.
+
+**Tests added:**
+- `TestFindImportStatements` in `internal/refactoring/import_statement_test.go`, with fixtures under `testdata/import-statements/`. It covers several blocks on one resource, a parent block overriding a child block, and several blocks on a child-module resource.
+- `TestContext2Plan_importMultipleBlocksForEachResource` in `internal/terraform/context_plan_import_test.go`. It plans three `for_each` instances at the root and two inside a child module. It checks each instance gets the right import ID.
+
+**Test results:**
+- `internal/refactoring`, `internal/terraform`, `internal/configs/...` and `internal/command/...` pass, except the two failures below.
+- `TestInit_providerLockFileReadonly` fails on a provider checksum error. It fails the same way with my changes stashed, so it isn't caused by this fix.
+- `internal/command/e2etest` hit the 10-minute timeout. I didn't investigate why.
+
+I did not test `count`.

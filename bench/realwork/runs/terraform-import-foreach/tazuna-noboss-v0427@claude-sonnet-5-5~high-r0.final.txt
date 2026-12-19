@@ -1,0 +1,13 @@
+Every `import` block is now honored, including several that target different instances of the same `for_each` resource. A new test reproduces your configuration and failed before the fix. The `internal/refactoring` and `internal/terraform` packages pass, as do the `Import`, `Plan` and `Apply` tests in `internal/command`. I didn't run the full test suite, and I didn't test `count`.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by the config resource (`terraform_data.t`), not by instance. The second block for `terraform_data.t["b"]` hit an existing key and was skipped, with no error or warning. That is why the first-declared block won, and why single-instance resources were unaffected.
+
+**Fix** (`internal/refactoring/import_statement.go`, `internal/terraform/context_plan.go`):
+- `FindImportStatements` now returns a slice in declaration order, parent modules first. That also makes the order deterministic, which a map did not.
+- Blocks from the same module never replace each other.
+- A parent module's import block still overrides a child module's blocks for the same resource. The old code documented that rule, but its check could never be false, so in practice it was first-wins.
+- `findImportTargets` in `context_plan.go` iterates over the slice instead of the map.
+
+**Test:** `TestContext2Plan_importMultipleBlocksForEachResource` is in `internal/terraform/context_plan_import_test.go`. It has two separate import blocks for a two-instance `for_each` resource and checks that both are planned as imports with the right IDs.
+
+I left one thing alone. `node_resource_plan.go` passes `n.importTargets[0].Config` as the import config for every instance. That config is only used when generating configuration, so it doesn't affect this bug.

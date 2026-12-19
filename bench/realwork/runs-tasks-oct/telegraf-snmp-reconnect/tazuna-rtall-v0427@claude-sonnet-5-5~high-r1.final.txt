@@ -1,0 +1,3 @@
+That notification is only the earlier background build and vet command finishing with exit code 0. It doesn't change anything I reported, and nothing is waiting on you.
+
+The summary above stands. The fix is in `plugins/common/snmp/wrapper.go` and `plugins/inputs/snmp/snmp.go`, with new tests in `plugins/common/snmp/wrapper_test.go` and `plugins/inputs/snmp/snmp_test.go`. The four `TestGetSNMPConnection_*` tests still fail in this sandbox because dialing `1.2.3.4` is blocked.

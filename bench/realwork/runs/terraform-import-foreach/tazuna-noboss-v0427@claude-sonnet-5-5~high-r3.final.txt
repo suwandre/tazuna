@@ -1,0 +1,15 @@
+Separate `import` blocks that target different instances of the same `for_each` resource are now all honored. In the new test, both instances plan as imports.
+
+**Cause:** `refactoring.FindImportStatements` stored import blocks in a map keyed by config resource, which has no instance key. With `terraform_data.t["a"]` and `terraform_data.t["b"]`, both blocks had the same key, so only the first one declared was kept. The other was dropped without an error, and its instance was planned as a create. That matches the "first declared wins" behavior in the report. Single-instance resources were unaffected because they only have one block each.
+
+**Fix:**
+- `internal/refactoring/import_statement.go`: `FindImportStatements` now returns a slice of statements in declaration order instead of a map. Several blocks in the same module can target the same config resource.
+- A block in a parent module still overrides child-module blocks for the same config resource. I kept that rule, which the old code also had.
+- `internal/terraform/context_plan.go`: the caller now ranges over the slice.
+
+**Verification:**
+- I added `TestContext2Plan_importForEachSeparateBlocks`, which has two separate import blocks for a two-instance `for_each` resource. Without the fix it fails with `test_object.a["second"] is not being imported`. With the fix it passes.
+- `go test` passes for `internal/refactoring` and `internal/terraform`.
+- `internal/command` has one failing test, `TestInit_providerLockFileReadonly`, with a provider lock-file checksum error. It fails the same way with my changes stashed, so it isn't caused by this change.
+
+I haven't tried `count`. It should behave like `for_each`, since both use the same instance-key matching.

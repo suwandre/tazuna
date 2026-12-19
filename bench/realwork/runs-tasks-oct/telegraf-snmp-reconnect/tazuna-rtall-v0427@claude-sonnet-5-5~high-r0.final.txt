@@ -1,0 +1,3 @@
+That notification is the background build from earlier finishing. It failed only because `go build ./plugins/...` hit a package I didn't touch, the `execd` shim example: `function main is undeclared in the main package`. It stopped the `&&` chain before `go vet` ran.
+
+I've since run `go vet` and `gofmt` on the packages I changed, and both are clean. The tests for those packages, including the new ones, were already run and reported in my last message. No further action is needed.

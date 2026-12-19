@@ -1,0 +1,17 @@
+Terraform now honors every `import` block for a `for_each` or `count` resource, not just the first. The `refactoring` and `terraform` packages pass. In `command`, `TestInit_providerLockFileReadonly` fails, and it fails the same way with my changes stashed, so it isn't related.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the target resource (`test_object.a`), not the target instance (`test_object.a["a"]`). That map is meant to let a parent module's import override a child module's import for the same resource. As a side effect, any later block for the same resource in the same module was dropped with no error, so the second instance was planned as a create.
+
+**Fix:**
+- `FindImportStatements` now returns a slice and keeps every block declared in a module. A parent module's blocks for a resource still override a child module's blocks for it.
+- `findImportTargets` in `internal/terraform/context_plan.go` is updated for the new return type.
+
+**Tests:**
+- `TestContext2Plan_importMultipleBlocksSameResource` covers three cases. They are one block per instance with `for_each` (in both declaration orders), with `count`, and mixed static and `for_each` import blocks.
+- `TestContext2Plan_importMultipleBlocksSameResourceInModule` covers several blocks inside a child module.
+- `TestFindImportStatements` in `internal/refactoring/import_statement_test.go` checks that all blocks in a module are kept and that a parent's blocks still override a child's.
+- Without the fix, the two plan tests fail. I didn't run `TestFindImportStatements` without the fix, because it needs the new return type.
+
+**Not covered:**
+- Config generation: `nodeExpandPlannableResource.concreteResource` still takes `importConfig` from `n.importTargets[0]`. That field is only used when generating config, which Terraform doesn't support for `for_each` resources, so I left it alone.
+- A child-module import for a different instance of a resource that the parent already imports is still discarded. Override is decided per resource, as before.

@@ -1,0 +1,21 @@
+The plugin now closes an agent's connection when a gather fails. The next request reconnects and runs a fresh engine discovery, so polling should recover after an agent reboot with a new engine ID.
+
+I tested this against mocks only. I didn't test it against a real agent that changes its engine ID.
+
+Four tests in `plugins/inputs/snmp` still fail: `TestGetSNMPConnection_v2`, `_v3`, `_v3_blumenthal` and `_caching`. They fail the same way with my changes stashed. The sandbox blocks the UDP dial to `1.2.3.4:161` (`operation not permitted`). The new tests and the rest of the snmp, common snmp and `snmp_lookup` tests pass.
+
+**What changed**
+- **`Connection` interface:** it now has `Close() error`, which the gosnmp wrapper already provides.
+- **`GosnmpWrapper.Reconnect()`:** when the connection is closed, it clears everything learned from the last SNMPv3 discovery before connecting. That covers the engine ID, boots, time and the derived keys.
+  - It restores the configured engine values instead of blanking them. With the default config that means a fresh discovery. If a user has configured an engine ID, it is kept.
+  - An open connection is left alone and keeps what it discovered.
+  - Connecting again also resolves the agent address again, for all SNMP versions.
+- **`Get` and `Walk`:** both now reconnect first if the connection is closed.
+- **`inputs.snmp`:** the cached connection objects stay in the cache. If the top-level fields or any table fails, `Gather` closes that agent's connection.
+  - After a failed top-level gather without `stop_on_error`, the table walks still run. The first walk reconnects, so they run on the fresh session.
+- **`snmp_lookup` and test mocks:** I updated the test mocks for the new interface method. I didn't add close-on-failure to the `snmp_lookup` processor, since you only asked for the input plugin.
+
+**New tests**
+- **Engine reset:** an open connection keeps its discovered engine ID, boots, time and keys. A closed one resets them, or restores a configured engine ID.
+- **Reconnect on request:** `Get` and `Walk` on a closed connection reconnect first.
+- **Plugin recovery:** a gather that fails closes the connection, keeps the object cached, and the next gather succeeds. I ran this for both a failing top-level field and a failing table.

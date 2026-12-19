@@ -1,0 +1,26 @@
+The fix is in. After a failed gather, Telegraf now closes that agent's connection and reconnects with a fresh SNMPv3 engine discovery. The new tests pass. Four existing inputs.snmp tests fail here, and they fail the same way without my changes. Those tests dial `1.2.3.4:161`, which this sandbox blocks (`operation not permitted`): `TestGetSNMPConnection_v2`, `_v3`, `_v3_blumenthal` and `_caching`.
+
+I did not run it against a real agent that changes its engine ID on reboot. The tests use fake connections and a local UDP socket that never answers.
+
+**Common wrapper** (`plugins/common/snmp/wrapper.go`)
+- `snmp.Connection` now has `Close() error`. Closing twice, or closing a connection that never opened, is harmless.
+- `Reconnect()` still does nothing on an open connection, which keeps what it discovered. On a closed SNMPv3 connection it first clears the old engine ID, boots, time, localized keys and context engine ID, then connects. The next request therefore does a new engine discovery.
+- If you configured an engine ID, boots or time, those values are restored instead of cleared. `NewWrapper` now remembers them for that.
+- `Get` and `Walk` on the wrapper reconnect first if the connection is closed. Every SNMP plugin gets this.
+- Reconnecting dials the agent again, so the address is resolved again. This applies to all SNMP versions.
+
+**inputs.snmp** (`plugins/inputs/snmp/snmp.go`)
+- When the top-level fields or any table fail for an agent, the plugin closes that agent's connection. The connection object stays in the cache and reconnects on the next request. A failed close is only logged at debug level.
+- The reconnect-on-request in `Get` and `Walk` means that when `stop_on_error` is false, the remaining tables in the same gather also reconnect and retry.
+- In your scenario the first gather after the reboot still fails with "not authentic". The following gather rediscovers and recovers, so you lose one interval.
+
+**Tests**
+- `plugins/common/snmp/wrapper_test.go` has new tests for these cases:
+  - An open connection keeps its engine state.
+  - A closed one starts over.
+  - Configured engine values are restored.
+  - `Close` can be called twice.
+  - `Get` and `Walk` reconnect a closed connection.
+- `plugins/inputs/snmp/snmp_test.go` has a new test that fails the fields or a table. It checks that the connection gets closed, that the next gather reconnects and recovers, and that a successful gather leaves the connection open.
+- I added `Close()` to the mock connections in the common, inputs.snmp and snmp_lookup tests.
+- The common snmp and snmp_lookup packages pass with `-race`. In inputs.snmp, the new tests and the existing Gather tests pass.

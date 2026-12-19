@@ -1,0 +1,15 @@
+The SNMP input now closes an agent's connection when a gather from it fails, and the next request reconnects and rediscovers the SNMPv3 engine. I haven't tried it against a real agent that changes engine ID on reboot.
+
+The new wrapper tests and the `snmp_lookup` and `ifname` tests pass. The `plugins/inputs/snmp` package still has four failing tests: `TestGetSNMPConnection_v2`, `_v3`, `_v3_blumenthal` and `_caching`. They fail the same way without my changes. They try to connect to `1.2.3.4:161` and the sandbox refuses ("operation not permitted"). The new input test, `TestGatherClosesConnectionOnError`, uses a mock connection and passes.
+
+- **`plugins/common/snmp/wrapper.go`:**
+  - `Connection` now has `Close() error`; `GosnmpWrapper` already supported it.
+  - `Reconnect()` does nothing on an open connection. On a closed one it clears the engine ID, boots, time, derived keys and context engine ID for SNMPv3 before calling `Connect()`.
+  - `Get` and `Walk` now call `Reconnect()` first, so a request on a closed connection reconnects. Reconnecting also resolves the agent address again, for all SNMP versions.
+- **`plugins/inputs/snmp/snmp.go`:** the per-agent connection stays in the cache. If the top-level fields or any table fail, `Gather` closes that connection. A failed close is only logged at debug level.
+- **Tests:**
+  - **Mocks:** the test mocks in the three affected packages gained `Close()`.
+  - **`wrapper_reconnect_test.go`:** an open connection keeps its engine state and a closed one resets it while keeping credentials. It also checks non-v3 reconnects and that `Get` and `Walk` reconnect.
+  - **Input test:** `TestGatherClosesConnectionOnError` checks the connection is closed on a failed gather and left open on a successful one.
+
+If you set `engine_id`, `engine_boots` or `engine_time` in the config, reconnecting after a failure discards them and discovers the real values instead. A pinned engine ID would otherwise cause the same failure after a reboot.

@@ -1,0 +1,18 @@
+Multiple `import` blocks that target different instances of the same `for_each` or `count` resource are now all honored. Your repro should now plan `2 to import, 0 to add`. I didn't run your exact config; the new tests cover the same case.
+
+**Cause:** `FindImportStatements` in `internal/refactoring/import_statement.go` stored import blocks in a map keyed by the config resource (`terraform_data.t`), not by instance. The second block for the same resource hit the "already have one" check and was skipped. That check was meant to let a parent module's import override a child's. The first block won, which matches your observation that swapping the order swaps the survivor. Single-instance resources were fine because they only have one block each. It affects `count` the same way as `for_each`.
+
+**Fix:**
+- `FindImportStatements` now returns a slice of statements in discovery order.
+- It keeps every block from the module that first claimed a resource. It still drops blocks for that resource from child modules, so the parent-overrides-child rule is unchanged.
+- The one caller, `findImportTargets` in `internal/terraform/context_plan.go`, now ranges over the slice.
+
+**Tests**, added to `internal/terraform/context_plan_import_test.go`:
+- `TestContext2Plan_importMultipleBlocksSameResource` covers separate blocks for `for_each` and `count` instances. It checks that every instance is imported with the right ID.
+- `TestContext2Plan_importMultipleBlocksParentOverridesChild` has two parent blocks and two child blocks for the same resource. Only the parent's IDs should apply.
+
+Both fail on the old code and pass now. `internal/refactoring`, `internal/terraform` and `internal/configs/...` pass.
+
+`internal/command` has one failure, `TestInit_providerLockFileReadonly`, a provider checksum error. It fails the same way with my changes stashed, so it isn't caused by this fix.
+
+**Not changed:** a few places read `n.importTargets[0]` to choose the provider when generating config (`node_resource_abstract.go`, `node_resource_plan.go`, `node_resource_plan.go:354`). With several blocks they only look at the first. That only matters if different blocks for one resource name different providers, and config generation doesn't support `for_each`. I left it alone.
