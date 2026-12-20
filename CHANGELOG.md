@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.5.1 (2026-12-20): Antseed's common model names, and cached prices in the model list
+
+- **An Antseed model shows its most common name.** Of a model's names that models.dev knows, the one most providers list
+  wins (gpt-6.3-astra, not Venice's openai-gpt-63-astra, which Antseed made the main id for a while); a tie keeps
+  Antseed's order. On the gateway's 1,037 models 20 change name, each to the common spelling, all among Antseed's names.
+- **The Price column shows input / cached / output**, for every provider, in the terminal and the desktop app; "–" where
+  a provider states no cached price.
+- **Antseed sellers are ranked by a typical agent call**: 2% input, 98% cached input, 0.35% output (6,403 logged runs),
+  not by input alone. This sets the price a model's row shows and the order Tab pins sellers in; 100 of 283 models with
+  two or more paid sellers get a different cheapest seller, ~2.4x cheaper per call. An unpinned request still goes to
+  the seller the gateway picks.
+- **An Antseed seller that states no cached price counts cached input at its input price**, as Antseed bills it
+  (seller-request-handler); tazuna assumed a tenth. Billed costs were never affected: they come from the gateway.
+
+No prompt, tool or routing change: no token metric moves.
+
 ## 0.5.0 (2026-12-19): a full conversation's side chat runs its commands
 
 What changes for you: a side chat of a conversation in full now runs its commands as one in auto does, asking only before
