@@ -62,7 +62,9 @@ Type `/diff` to review the change. To pick up where you left off, run `tazuna -c
 
 ## Results
 
-These measurements are from **tazuna 0.4.24**, December 18–19, 2026. Mint marks tazuna, regardless of rank.
+These measurements are from **tazuna 0.4.24**, December 18–19, 2026. Indigo marks tazuna, regardless of rank.
+
+[Interactive report](docs/benchmarks/tazuna-0424.html) (download the HTML and open it locally) · [macOS chart](docs/img/pc0424-mac.png) · [Linux chart](docs/img/pc0424-linux.png)
 
 ### Claude: score and cost
 

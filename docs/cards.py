@@ -91,12 +91,13 @@ def figure(name, title, sub, cards, cols, card_h, legend=(("tazuna", "hi"), ("th
     return name, y0 + rows * (card_h + gap), out
 
 
-def render(name, height, parts, theme, width=760):
-    c = THEMES[theme]
+def render(name, height, parts, theme, width=760, *, palette=None, font=FONT, font_css=""):
+    c = THEMES[theme] if palette is None else palette
+    style = f"<style>{font_css}</style>" if font_css else ""
     defs = "".join(f'<linearGradient id="g-{k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{c[k + "2"]}"/>'
                    f'<stop offset="1" stop-color="{c[k]}"/></linearGradient>' for k in ("hi", "lo"))
     body = "\n".join(parts)
     for k, v in c.items():
         body = body.replace("{" + k + "}", v)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
-            f'font-family="{FONT}" role="img" aria-label="{escape(name)}">\n<defs>{defs}</defs>\n{body}\n</svg>\n')
+            f'font-family="{font}" role="img" aria-label="{escape(name)}">{style}\n<defs>{defs}</defs>\n{body}\n</svg>\n')

@@ -191,11 +191,25 @@ def report(d):
     return "\n".join(out) + "\n"
 
 
+# The dark charts share the offline report's embedded Geist face and Tazuna's ink and accent.
+DARK = dict(ink="#ece8df", ink2="#afaa9e", muted="#a29d95", card="#282622", edge="#423e37", grid="#35322c",
+            hi="#7fb0d0", hi2="#a3c8e0", lo="#686359", lo2="#827c72", tag="#302e29")
+
+
+def chart_style():
+    html = (DOCS / "benchmarks" / "tazuna-0424.html").read_text(encoding="utf-8")
+    face = html.split('<style id="geist">', 1)[1].split("</style>", 1)[0]
+    return dict(palette=DARK, font="Geist,sans-serif", font_css=face)
+
+
 def main():
     d = collect()
+    dark = chart_style()
     for name, height, parts in figures(d):
         for theme in cards.THEMES:
-            (DOCS / "img" / f"{name}-{theme}.svg").write_text(cards.render(name, height, parts, theme))
+            style = dark if theme == "dark" else {}
+            svg = cards.render(name, height, parts, theme, **style)
+            (DOCS / "img" / f"{name}-{theme}.svg").write_text(svg)
     (DOCS / "PC-0424.md").write_text(report(d))
     print("docs/PC-0424.md and docs/img/pc0424-*.svg")
 
