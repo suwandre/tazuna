@@ -1,8 +1,9 @@
 //! An earlier conversation's summary for a new message (the desktop's `@` and "Continue from…", the terminal's `c` in
 //! /resume): built from its replayed recordings with no model call. Its messages, the final answers, the files changed
 //! and the commands run, and how it ended. It goes once, in front of the message it was picked for, and is shown there as
-//! a card, so the user sees what was sent. Nothing goes without being picked: every conversation still starts clean
-//! (ROADMAP: always-on memory layers cost 1.2 judge points).
+//! a card, so the user sees what was sent. In a chat it also goes in front of each message handed to the agent while the
+//! chat's conversation holds it (live.rs `handed_text`): the agent's conversation is its own. Nothing goes without being
+//! picked: every conversation still starts clean (ROADMAP: always-on memory layers cost 1.2 judge points).
 
 use crate::session::{Block, Session};
 

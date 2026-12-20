@@ -827,6 +827,10 @@ pub struct Live {
     /// "Continue from…", the terminal's `c` in /resume); once sent, kept for its notice (`recap_note`).
     pub recap: Option<crate::recap::Recap>,
     recap_sent: Option<crate::recap::Recap>,
+    /// The summary the chat's conversation holds (the last that went with one of its messages, by its card: `heard`), until
+    /// a new conversation or a rewind to before that message: a message handed to the agent, whose conversation is its own,
+    /// takes it in front (`handed_text`).
+    recap_kept: Option<crate::recap::Recap>,
     /// The session this one continues (a switch to a model that could not take its history, a retry, an edit from an
     /// earlier message): the run log's `continues`, by which the conversation lists show the two as one (main.rs sessions_of).
     continues: Option<String>,
@@ -975,6 +979,7 @@ impl Live {
             carry: Vec::new(),
             recap: None,
             recap_sent: None,
+            recap_kept: None,
             continues: None,
             earlier: Vec::new(),
             switches: 0,
@@ -1055,18 +1060,19 @@ impl Live {
         // shown at once; the agent takes it now or once it is free (`hand_off`)
         self.within_cap()?;
         let e = self.record(json!({"type": "harness_user", "text": text}));
-        let sent = with_earlier(text, self.earlier());
+        let sent = self.handed_text(text);
         self.hand_off(text, &sent, HANDOFF_SENT)?;
         Ok(e)
     }
 
     /// A chat's message for the agent (the chat replied `[[agent]]`, or the user sent it there): one turn of this folder's
     /// lean agent, whatever the session's profile, in a fresh conversation, sent `sent` (the message with the chat's
-    /// exchanges before it, which the chat saw). One plain agent: no settings, hooks, skills, subagents, boss mode or project
-    /// instructions, the web at hand (its fetch, claude's web search) and claude's own file tools left out (`spawn`). Only
-    /// the web goes without a question, whatever the session's mode (`turn_mode`). It starts now when nothing runs, else it
-    /// waits its turn (`held`); then `line` stands over its answer. After it the session's own conversation goes on
-    /// (`hand_back`). Records nothing but its start: the message is the caller's.
+    /// exchanges before it, which the chat saw, and the summary of a conversation picked in the chat: `handed_text`). One
+    /// plain agent: no settings, hooks, skills, subagents, boss mode or project instructions, the web at hand (its fetch,
+    /// claude's web search) and claude's own file tools left out (`spawn`). Only the web goes without a question, whatever
+    /// the session's mode (`turn_mode`). It starts now when nothing runs, else it waits its turn (`held`); then `line` stands
+    /// over its answer. After it the session's own conversation goes on (`hand_back`). Records nothing but its start: the
+    /// message is the caller's.
     #[inline(never)]
     pub fn hand_off(&mut self, text: &str, sent: &str, line: &'static str) -> Result<()> {
         // a paid model's turn like any other: every path to the agent comes here (the router's skipped the cap)
@@ -1081,6 +1087,16 @@ impl Live {
     /// follow-ups need a longer past.
     fn earlier(&self) -> &[(String, String)] {
         &self.said[self.said.len().saturating_sub(6)..]
+    }
+
+    /// What a message handed to the agent is sent as: the chat's exchanges before it (`earlier`), and in front the summary
+    /// of an earlier conversation the chat's conversation holds (`recap_kept`), which the agent's own conversation never had.
+    fn handed_text(&self, text: &str) -> String {
+        let sent = with_earlier(text, self.earlier());
+        match &self.recap_kept {
+            Some(r) => crate::recap::with_recap(r, &sent),
+            None => sent,
+        }
     }
 
     /// A turn a chat handed over runs: its questions are the user's (review mode's reviewer does not answer them).
@@ -1113,8 +1129,17 @@ impl Live {
                 self.said.truncate(i);
             }
             self.told = self.told.min(self.said.len());
+            // back to before the message a picked conversation's summary went with (`rewind`)
+            if e["recap_gone"] == true {
+                self.recap_kept = None;
+            }
         } else if line.starts_with("── ") {
-            (self.said, self.told) = (Vec::new(), 0);
+            (self.said, self.told, self.recap_kept) = (Vec::new(), 0, None);
+        }
+        // the summary that went with a message (`recap_note`): the chat's conversation holds it from now on
+        if e["type"] == "harness_earlier" {
+            let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+            self.recap_kept = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text") });
         }
         let Some(q) = e["tazuna_q"].as_str() else { return };
         let a = e["result"].as_str().filter(|a| e["subtype"] == "success" && e["is_error"] != true && !a.trim().is_empty());
@@ -1377,7 +1402,8 @@ impl Live {
         } else {
             None
         };
-        // an earlier conversation picked for a typed message: its summary first, once (never a hand-off's)
+        // an earlier conversation picked for a typed message: its summary first, once (a hand-off's `sent` has the one the
+        // chat holds: `handed_text`)
         let recap = if sent.is_none() { self.recap.take() } else { None };
         let sent = first.as_deref().unwrap_or(text);
         let sent = match &recap {
@@ -1890,6 +1916,9 @@ impl Live {
                 stdin.flush()?;
             }
         }
+        // a message it goes back before carried a picked conversation's summary: the conversation holds it no more, so the
+        // hand-offs leave it out (`heard`; the edited message takes it again, `back_before`)
+        let gone = conversation && self.checkpoints[i..].iter().any(|c| c.recap.is_some());
         if conversation {
             self.checkpoints.truncate(i);
             self.back_before(&cp);
@@ -1907,7 +1936,11 @@ impl Live {
         };
         // `q`: the message in full, which the chat's exchanges go back to before (`heard`)
         let q = if conversation { json!(cp.text) } else { Value::Null };
-        Ok(self.record(json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false, "q": q})))
+        let mut e = json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false, "q": q});
+        if gone {
+            e["recap_gone"] = json!(true);
+        }
+        Ok(self.record(e))
     }
 
     /// The window's Retry (main.rs app_retry): the last message, whose turn ended without an answer, sent again, its
@@ -2535,7 +2568,7 @@ impl Live {
             // chat saw, before the messages sent after it (and after any hand-off waiting before it). The chat's conversation
             // goes on as it is, the marker in it; its next message carries the agent's answer (`start_run`)
             let q = self.runs.front().map_or_else(|| self.task.clone(), |r| r.prompt.clone());
-            let sent = with_earlier(&q, self.earlier());
+            let sent = self.handed_text(&q);
             let mut out = vec![];
             match self.within_cap() {
                 Ok(()) => {
@@ -5148,6 +5181,71 @@ mod tests {
         assert!(live.checkpoints.last().unwrap().recap.is_some(), "a retry carries it again");
         assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_earlier"), "and shows it again");
         assert!(live.recap.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An earlier conversation picked for a chat's message is in the chat's conversation, not in a hand-off's: every message
+    /// handed to the agent (its own conversation) gets the summary in front, until the chat's conversation no longer holds
+    /// it. Without it "go check." reached the agent with the chat's "Yes, I can see the summary" and no summary, and the
+    /// agent took the newest transcript on the disk for it (the user, 2026-12-21).
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_conversation_goes_with_every_hand_off_while_the_chat_holds_it() {
+        let (mut live, dir) = stub::live("recap-handoff");
+        (live.profile, live.permission_mode) = (Profile::Chat, "bypassPermissions".into());
+        live.resume("chat-1");
+        let agent = |dir: &Path| {
+            std::thread::sleep(Duration::from_millis(100));
+            let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
+        };
+        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "an old chat".into(), text: "SUMMARY OF IT".into() });
+        live.send_typed("you have the chat I attached?").unwrap();
+        stub::started(&dir);
+        assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\nyou have the chat I attached?"));
+        result(&live, "Yes, I can see it.");
+        live.poll();
+        // the chat hands the next one over: the agent gets the summary, then the chat's exchanges
+        live.send_typed("go check.").unwrap();
+        assert!(!stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\ngo check."), "the chat has it once");
+        result(&live, "[[agent]]");
+        live.poll();
+        stub::started(&dir);
+        assert_eq!(agent(&dir), "SUMMARY OF IT\n\nThe user's message:\nEarlier in this chat you were asked: you have the chat I attached?\n\
+            You answered: Yes, I can see it.\n\nThe new message: go check.");
+        result(&live, "Checked.");
+        live.poll();
+        // /agent too
+        live.send_agent("inspect it").unwrap();
+        stub::started(&dir);
+        let sent = agent(&dir);
+        assert!(sent.starts_with("SUMMARY OF IT\n\nThe user's message:\nEarlier in this chat") && sent.ends_with("The new message: inspect it"), "{sent}");
+        result(&live, "Inspected.");
+        live.poll();
+        // an edit of a later message keeps it; of the message it went with, the conversation no longer holds it (the edited
+        // message takes it again)
+        live.rewind(1, false, true).unwrap();
+        assert!(live.recap_kept.is_some() && live.recap.is_none());
+        live.rewind(0, false, true).unwrap();
+        assert!(live.recap_kept.is_none() && live.recap.is_some());
+        // a reopened chat: from its recording, as it was
+        let rec: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["e"].clone()).collect();
+        let last = rec.iter().rposition(|e| e["text"].as_str().is_some_and(|t| t.starts_with("── rewound "))).unwrap();
+        let replayed = |events: &[Value]| {
+            let mut again = stub::in_dir(&dir, "rec2.jsonl");
+            again.profile = Profile::Chat;
+            for e in events {
+                again.heard_before(e);
+            }
+            again
+        };
+        assert_eq!(replayed(&rec[..last]).recap_kept.as_ref().map(|r| r.text.as_str()), Some("SUMMARY OF IT"));
+        assert!(replayed(&rec).recap_kept.is_none());
+        // a new conversation: none
+        let mut again = replayed(&rec[..last]);
+        again.heard_before(&json!({"type": "harness_notice", "text": "── new conversation ──", "error": false}));
+        assert!(again.recap_kept.is_none());
+        drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
 
