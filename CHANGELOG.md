@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.5.3 (2026-12-21): a conversation picked in a chat goes with its hand-offs to the agent
+
+- **A message a chat hands to the agent now carries the conversation picked for the chat.** The summary of a conversation
+  picked with "Continue from…", `@` or the terminal's `c` in /resume went once, in front of the chat's message. A message
+  the chat then handed over (`[[agent]]`, or `/agent`) starts a conversation of its own and got only the chat's last
+  exchanges: "go check." reached the agent with the chat's "Yes, I can see the summary" and no summary, and the agent took
+  the newest transcript on the disk for it. Each hand-off now gets the summary in front while the chat's conversation
+  holds it: until a new conversation, or an edit or rewind to before the message it went with (the edited message takes
+  it again). A reopened chat finds it in its recording.
+- Not covered yet: `/agent` sent first after picking with `c` (the summary waits for the next chat message), a switch to a
+  model that could not take the history (the earlier messages are carried, not the summary), and a second conversation
+  picked in one chat (only the latest goes).
+
+No prompt, tool or routing change: no benchmark runs a hand-off, so no token metric moves. A hand-off after a picked
+conversation carries its summary (at most ~4,000 tokens; the chat this came from: ~1,200 more). The desktop app is 0.5.3
+too, with this core.
+
 ## 0.5.2 (2026-12-20): an edited message keeps the chat's context when it goes to the agent
 
 - **Editing a message no longer cuts the agent off from the chat.** A chat passes its last six exchanges along when it
