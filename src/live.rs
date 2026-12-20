@@ -1104,7 +1104,16 @@ impl Live {
     /// the same way (`heard_before`).
     fn heard(&mut self, e: &Value) {
         self.track(e);
-        if e["type"] == "harness_notice" && e["text"].as_str().is_some_and(|t| t.starts_with("── ")) {
+        let line = e["text"].as_str().filter(|_| e["type"] == "harness_notice").unwrap_or_default();
+        if line.starts_with("── rewound ") {
+            // an edit goes back to before its message (`q`), not to a new conversation: the exchanges before it stay for the
+            // next hand-off. Emptied, an edited message's agent said "It's the first message in our conversation" and went
+            // looking for the wrong benchmark (the user, 2026-12-20)
+            if let Some(i) = e["q"].as_str().and_then(|q| self.said.iter().rposition(|s| s.0 == q)) {
+                self.said.truncate(i);
+            }
+            self.told = self.told.min(self.said.len());
+        } else if line.starts_with("── ") {
             (self.said, self.told) = (Vec::new(), 0);
         }
         let Some(q) = e["tazuna_q"].as_str() else { return };
@@ -1896,7 +1905,9 @@ impl Live {
             (true, false) => "files",
             _ => "conversation",
         };
-        Ok(self.record(json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false})))
+        // `q`: the message in full, which the chat's exchanges go back to before (`heard`)
+        let q = if conversation { json!(cp.text) } else { Value::Null };
+        Ok(self.record(json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false, "q": q})))
     }
 
     /// The window's Retry (main.rs app_retry): the last message, whose turn ended without an answer, sent again, its
@@ -4601,6 +4612,26 @@ mod tests {
         std::fs::remove_file(&live.rec_path).ok();
     }
 
+    /// An edit (a rewind of the conversation) goes back to before its message: the chat's exchanges before it still go to
+    /// the next hand-off's agent, the edited message's own do not; a new conversation still starts with none.
+    #[test]
+    fn an_edit_keeps_the_exchanges_before_it_for_the_next_hand_off() {
+        let mut live = Live::new("", "").unwrap();
+        live.profile = Profile::Chat;
+        live.heard(&json!({"type": "result", "subtype": "success", "result": "Basalt won: 41 tok/s.", "tazuna_q": "bench the three servers", "tazuna_handoff": true}));
+        live.heard(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "tazuna_q": "`so whats the cta", "tazuna_handoff": true}));
+        let notice = |q: &str| json!({"type": "harness_notice", "text": format!("── rewound conversation to before: {q} ──"), "error": false, "q": q});
+        live.heard(&notice("`so whats the cta"));
+        let sent = with_earlier("so whats the cta", live.earlier());
+        assert!(sent.contains("bench the three servers") && sent.contains("Basalt won") && !sent.contains("`so whats"), "{sent}");
+        // a stopped chat turn left nothing in them: an edit of it keeps them all, the same in a reopened chat's replay
+        live.heard_before(&notice("so whats the cta"));
+        assert_eq!(live.earlier().len(), 1);
+        live.heard(&json!({"type": "harness_notice", "text": "── new conversation ──", "error": false}));
+        assert!(live.earlier().is_empty());
+        std::fs::remove_file(&live.rec_path).ok();
+    }
+
     /// A chat outside git keeps auto; leaving it for an agent profile there drops to ask, as starting in one would have.
     #[cfg(unix)]
     #[test]
@@ -5073,7 +5104,8 @@ mod tests {
         // an edit of it: the same
         stub::feed(&live, failed.clone());
         live.poll();
-        live.rewind(0, false, true).unwrap();
+        let (_, e) = live.rewind(0, false, true).unwrap();
+        assert_eq!(e["q"], "and a limerick?", "the message in full, for the chat's exchanges (`heard`)");
         live.send_typed("and a sonnet?").unwrap();
         let a = stub::started(&dir);
         assert!(whole(&a), "{a:?}");
