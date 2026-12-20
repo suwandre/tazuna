@@ -1,0 +1,120 @@
+# Using tazuna
+
+[First task](../README.md#start) · [Desktop](#desktop) · [Sessions](#sessions) · [Providers](#providers) · [Local models](#local-models) · [Permissions](#permissions-and-data)
+
+## Terminal
+
+Install Git first. On Windows, install Git for Windows so tazuna can run commands in Git Bash.
+The [install scripts](../README.md#install) put the binary in `~/.local/bin`. Set `TAZUNA_INSTALL_DIR` to choose another folder.
+On Windows the installer adds that folder to your user PATH. On macOS or Linux, if your shell can't find `tazuna`,
+add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile and start a new terminal.
+
+For a manual install, [download the CLI](https://github.com/suwandre/tazuna/releases/latest), extract the archive,
+and place the binary on your PATH. Choose `aarch64` for Apple silicon or ARM64 Linux, and `x86_64` for Intel Mac,
+64-bit Intel/AMD Linux or Windows. To build from a checkout with Rust installed, run `cargo install --path .`.
+Use `tazuna update` for a newer release.
+
+## Desktop
+
+Find the latest `desktop-v` entry in [Releases](https://github.com/suwandre/tazuna/releases).
+The desktop app includes the agent. You don't need to install the tazuna CLI separately.
+
+- **macOS (Apple silicon):** Open the `.dmg` and drag tazuna to Applications. The build isn't notarized. If macOS reports it as damaged, verify that the image came from the official release before following the [release instructions](https://github.com/suwandre/tazuna/releases).
+- **Windows:** Run the `.msi` or `-setup.exe` installer.
+- **Linux:** Choose the AppImage, `.deb` or `.rpm` for your system.
+
+Open a folder and select a model. To add a provider, open **Settings → Providers**. You can resume a terminal
+conversation in the desktop app or use `/resume` in the terminal to open a desktop conversation.
+
+## Sessions
+
+Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one. `/rewind` goes back
+to an earlier message. `/diff` shows the changes from this conversation. Sessions are saved under
+`~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`.
+
+| Task | Command |
+| --- | --- |
+| Pick a model at startup | `tazuna --pick` |
+| Set the model and effort | `tazuna --model claude-sonnet-5-5 --effort high` |
+| Change effort without changing models | `/effort` |
+| Switch between Zen and Cockpit to see cost, tools and files | `Ctrl+T` |
+| Paste an image | `Ctrl+V` |
+| Run a command and send its output to the model | `!git status` |
+| Open connected tools | `/mcp` |
+| Review recent runs | `tazuna --log` |
+
+### Tests and automation
+
+By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for
+its package. To choose your own command, start a session with `tazuna --verify "cargo test"`. `--no-verify` turns
+off this automatic step. Use `--review-model` with a model ID for a separate review.
+
+`tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
+`--mode ask` is set. Use it only in a trusted checkout. `/loop` works through `TODO.md`. The command-line version,
+`tazuna --loop`, commits each item.
+
+`/boss` lets Opus delegate work to Haiku. For tools, add a server with `/mcp add NAME URL` and enable it with
+`/mcp on`. The server list is in `~/.config/tazuna/mcp.json`. `/jira ABC-123` adds a ticket to your message without MCP.
+
+## Providers
+
+For Claude, tazuna runs the official `claude` CLI. Sign in with `claude auth login` before starting.
+With other providers, use `/login` to enter an API key or choose a supported sign-in. Type `/model` to search
+providers and choose a model. A greyed-out provider may need a key. You can switch models without starting over.
+
+**Check what you share.** Selecting a provider sends it your prompts and relevant project context. Adding an API key
+normally marks the provider as trusted. The terminal stores keys in `~/.config/tazuna/keys.json`; a key set in your
+shell takes precedence. Prices in the picker are estimates, and provider availability can change.
+
+### Plan sign-ins
+
+ChatGPT uses OpenAI's sign-in for open-source apps and counts toward your ChatGPT plan. Check usage at
+[chatgpt.com/settings/usage](https://chatgpt.com/settings/usage).
+
+GitHub Copilot, SuperGrok, Gemini CLI, Antigravity and Devin integrations use another client's identity.
+Read each provider's terms and the warning in tazuna before connecting. Google prohibits outside use of the
+Gemini CLI and Antigravity sign-ins and may suspend accounts. Cognition restricts using Devin to build competing products.
+
+Signing out locally does not necessarily revoke a provider's grant or sign you out of the original client.
+Revoking a connection at [Google](https://myaccount.google.com/connections) also affects the original app.
+Devin CLI sessions and Windsurf-issued keys are separate from tazuna's local sign-out.
+
+### API providers
+
+- **SubRouter:** Use a key you manage or `tazuna subrouter --manage` to create one with tested providers. `tazuna subrouter --apply` changes the provider selection on your key.
+- **Mistral:** The API bills per token. Vibe uses a separate plan key. Mistral reserves the Vibe allowance for its own tools, so third-party use may violate its terms.
+- **Mortera and Kenari:** The picker shows models from the provider's catalog. A listing doesn't mean tazuna has tested that model.
+- **OpenRouter:** The picker includes models that support tools. Free endpoints may rate-limit requests and retain or train on submitted code.
+- **TokenRouter:** The catalog shows estimated base prices. Account access and long-context pricing may differ. TokenRouter may reuse cached responses across undisclosed upstream providers. It has no published privacy policy or terms and stays untrusted until you allow it.
+
+## Local models
+
+1. In the desktop model picker, choose **Add model server…**.
+2. Enter a name and an OpenAI-compatible Chat Completions base URL, such as `http://127.0.0.1:8080/v1`. Enter a key only if required.
+3. Leave **Model ID** blank to discover models via `/models`, or enter an exact ID to skip discovery.
+4. Save the server, then choose its model in the desktop picker or the terminal's `/model`. Saving does not select it.
+
+The selected server receives your prompts and project context. A failed connection doesn't fall back to a cloud model.
+For another machine, use a trusted network and an encrypted connection. Plain HTTP isn't encrypted.
+To change or remove a server, return to **Add model server…**. Editing keeps the existing list unless you provide a
+new ID or choose **Refresh the model list**.
+
+If the server advertises effort levels, the picker and `/effort` show them. **Default** sends no override. For a
+manually entered ID or a model with no effort metadata, set **Advanced → Effort fallback** only if you know what
+the server accepts. Refresh older saved lists to pick up new metadata.
+
+Server authors can include `"reasoning_effort_levels":["none","low","high","xhigh"]` beside each `id` in
+`GET /models`. Supported values are `none`, `off`, `on`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`.
+An empty list disables the override. Omit `default`; tazuna adds it.
+
+For a one-off terminal connection, use `tazuna --provider URL --key-env VAR --model ID` with a trusted host or saved server.
+Use `--no-escalate` to disable escalation to another model in headless runs.
+
+## Permissions and data
+
+- In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
+- Use `--mode ask` for approvals, `--mode plan` to plan without editing, or `Shift+Tab` to cycle modes. `full` skips approvals. Outside a Git repository, project sessions start in ask mode by default.
+- `CLAUDE.md` and `AGENTS.md` can supply project instructions. Use `--no-project-instructions` to skip them. Only approve repository hooks and skills you trust.
+- API keys stored by tazuna aren't exported to the shell. Keys you export yourself can be visible to commands Claude runs. Plan logins and MCP credentials are stored separately in `~/.config/tazuna/logins/` and `~/.config/tazuna/mcp-auth/`.
+
+[Security model](../SECURITY_MODEL.md) · [Back to the README](../README.md)
