@@ -16,6 +16,17 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.5.2 (2026-12-20): an edited message keeps the chat's context when it goes to the agent
+
+- **Editing a message no longer cuts the agent off from the chat.** A chat passes its last six exchanges along when it
+  hands a message to the agent ("needs live data or this computer"). The list was cleared at each notice starting with
+  `── `, meant for a new conversation; the edit's "── rewound conversation to before: …" notice starts so too, so an
+  edited message reached the agent with nothing before it ("It's the first message in our conversation"). An edit now
+  drops only the exchanges from the edited message on, and its notice carries that message in full to find the cut; a
+  reopened chat follows the same rule.
+
+No prompt, tool or routing change: no token metric moves. The desktop app is 0.5.2 too, with this core.
+
 ## 0.5.1 (2026-12-20): Antseed's common model names, and cached prices in the model list
 
 - **An Antseed model shows its most common name.** Of a model's names that models.dev knows, the one most providers list
