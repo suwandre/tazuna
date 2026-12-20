@@ -53,36 +53,35 @@ tools, `/keys` lists every key and command.
 
 ## Results
 
-**Agent loop** (2026-12-18/19, tazuna 0.4.24, a blind judge, GPT-6.3 Astra, scoring every run 1-10;
-[details](CHANGELOG.md)). On the Claude path tazuna and Claude Code scored the same in every model and effort setup
-(all within noise), and tazuna cost 18-27% less on eight work-shape tasks and 4-16% less on six Go PRs. On one cheap
-model, DeepSeek V4.1 Flash, tazuna's own loop was the one harness of five to pass every hidden test on the work-shape
-tasks at both efforts, and it scored highest there; on the Go PRs all five were level.
+**tazuna used the least idle memory and accepted input fastest on both macOS and Linux.** Its own loop
+used 4.4 MiB at idle on the Mac and 1.3 MiB on the Linux VM. With ten sessions running in parallel, its
+peak memory was 64% and 68% below the next lightest option, Freehand.
+
+![tazuna 0.4.24 and nine other CLIs on macOS and Linux. tazuna had the lowest median in 14 of 17 metrics on each platform. pi used the least idle CPU on both, and Codex had the lowest peak memory over 100 turns on the Mac.](docs/img/pc0424-field.png)
+
+The [PC benchmarks](docs/PC-0424.md) used a local simulator, not live models. The set of CLIs varies by test.
+Mint marks tazuna's own loop, not necessarily the lowest value.
+
+**Only tazuna passed all 408 checks at both effort levels** on the eight build and analysis tasks.
+All five harnesses ran DeepSeek V4.1 Flash. On the six Go PRs, the differences in average judge scores
+were within noise.
+
+![Five harnesses on DeepSeek V4.1 Flash. tazuna scored 8.46 and 8.58 out of 10 on the build and analysis tasks, and passed 58 of 72 and 55 of 72 checks on the Go PRs at high and low effort, respectively.](docs/img/own-loop-0424-field.png)
+
+<details>
+<summary>Claude path: 18–27% lower API-equivalent cost on the eight build and analysis tasks</summary>
+
+Using the same model and effort as Claude Code, tazuna also cost 4–16% less on the Go runs.
+Blind judge scores were within noise in every comparison.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/claude-grid-0424-dark.svg">
   <img alt="tazuna 0.4.24 against Claude Code, judge score tazuna then Claude Code and tazuna's cost difference. Eight work-shape tasks: Opus high 9.00 and 9.04, -22%; Opus medium 8.56 and 8.42, -24%; Opus low 8.46 and 8.21, -27%; Sonnet high 8.71 and 8.77, -18%. Six Go PRs: Opus medium 6.92 and 6.94, -9%; Opus low 6.42 and 6.39, -16%; Sonnet high 7.33 and 7.25, -4%." src="docs/img/claude-grid-0424-light.svg">
 </picture>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/own-loop-0424-dark.svg">
-  <img alt="DeepSeek V4.1 Flash, judge score at high and low effort, hidden tests at high/low. Work-shape tasks: tazuna 8.46 and 8.58 (408/408), OMP 8.33 and 7.42 (408/390), OpenCode 8.29 and 8.08 (408/400), pi 7.88 and 8.35 (399/407), Freehand 7.75 and 7.60 (402/400). Go PRs: tazuna 6.33 and 6.22 (58/55), OMP 6.36 and 6.33 (60/58), OpenCode 5.92 and 6.39 (56/55), pi 6.47 and 6.08 (57/52), Freehand 5.83 and 6.19 (57/57)." src="docs/img/own-loop-0424-light.svg">
-</picture>
+</details>
 
-**Terminal** ([report](docs/PC-0424.md)): the same scripted session fed to each CLI by a local simulator, no model
-calls, on an M5 Pro Mac and on a Linux VM, measured apart. tazuna had a usable input box in 10 ms on the Mac and 14 ms
-on Linux (the next CLI 39 and 123 ms), held the least memory while idle (4.4 and 1.3 MiB, the next 16.8 and 12.1), and
-used the least CPU and memory answering a reply.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc0424-launch-dark.svg">
-  <img alt="Time to a usable input box, median of 20 warm launches. Mac: tazuna 10.3 ms, Dirge 38.7, Goose 45.8, Maki 54.3, Claude Code 76.4, pi 180.4. Linux VM: tazuna 14.2 ms, Dirge 122.8, Goose 138.2, Claude Code 188.4, Maki 192.1, pi 411.0." src="docs/img/pc0424-launch-light.svg">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc0424-idle-dark.svg">
-  <img alt="Memory while idle, median of 10 windows. Mac: tazuna 4.4 MiB, Dirge 16.8, Maki 37.5, Codex 38.9, Freehand 42.1, Claude Code 42.8, pi 98.3, OMP 164.3, OpenCode 281.8. Linux VM: tazuna 1.3 MiB, Dirge 12.1, Claude Code 27.1, Codex 28.7, Maki 29.0, Freehand 33.7, pi 74.8, OMP 201.9, OpenCode 248.7." src="docs/img/pc0424-idle-light.svg">
-</picture>
+Measured December 18–19, 2026 with tazuna 0.4.24. [Task results and methodology](CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only) · [Raw task data](bench/realwork/round-0424/)
 
 Earlier rounds, the bench leak of 2026-11-28 and every measurement since are in the [changelog](CHANGELOG.md); the kit
 is in [bench/](bench/README.md).
