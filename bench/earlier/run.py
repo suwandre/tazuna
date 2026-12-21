@@ -159,6 +159,17 @@ def follow_up(home):
     return rows, recs
 
 
+def _text(content):
+    """A tool result's content as text (a string, or a list of text blocks)."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content or [])
+
+
+# The earlier session's recording seen from a tool: its folder named, or its lines (each starts {"t": N, "e": {...})
+RECORDING = re.compile(r'\.local/share/tazuna|"e": \{"type"')
+
+
 def trace(rows, recs):
     """From the follow-up's run log rows and recordings: the card (what went, tool offered), and tool calls by name as
     tazuna counts them (the lead's and its subagents', with the failed ones: a boss hook once refused the lead's)."""
@@ -170,9 +181,14 @@ def trace(rows, recs):
                 card = e
             # a run that reads tazuna's own data folder finds the earlier session's recording there (the no-pick arm did,
             # 2026-12-21): a leak, left out of the report
-            for b in (e.get("message") or {}).get("content") or [] if e.get("type") == "assistant" else []:
-                if isinstance(b, dict) and b.get("type") == "tool_use" and ".local/share/tazuna" in json.dumps(b.get("input")) and not leak:
+            # (the input check alone missed `grep -r 81731 ..`, 2026-12-21: its output has the lines, not its input)
+            for b in (e.get("message") or {}).get("content") or [] if e.get("type") in ("assistant", "user") else []:
+                if not isinstance(b, dict) or leak:
+                    continue
+                if b.get("type") == "tool_use" and RECORDING.search(json.dumps(b.get("input"))):
                     leak = f"{b.get('name')} {json.dumps(b.get('input'))[:200]}"
+                elif b.get("type") == "tool_result" and RECORDING.search(_text(b.get("content"))):
+                    leak = f"a tool's output: {_text(b.get('content'))[:200]}"
     for r in rows:
         for name, c in (r.get("tools") or {}).items():
             name = name.removeprefix("mcp__lean__")
@@ -230,6 +246,8 @@ def run_one(a, case, arm, rep):
     row["arm_ok"] = (card is None) if arm == "none" else (card is not None and row["tool_offered"] == (arm in ("with", "pointer")))
     row["ok"], detail = score(case, answer, repo)
     row.update(detail)
+    if row["ok"] and not row.get("leak") and ((arm == "none" and case not in cases.WITHOUT_PICK) or (arm == "summary" and cases.IN_SUMMARY.get(case) is False)):
+        row["leak"] = "passed with no way to the fact: the recording read by a way the trace does not see"
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
     return row

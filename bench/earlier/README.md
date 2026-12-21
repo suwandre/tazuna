@@ -72,7 +72,9 @@ after the run unless `--keep`; claude's state comes from `--claude-home` (its `.
 to `results.jsonl`; a rerun of a round skips the rows it has.
 
 A run that reads tazuna's data folder in its own HOME (`../home/.local/share/tazuna`) finds the earlier session's
-recording there; such rows get `leak` and the report leaves them out. Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
+recording there; such rows get `leak` and the report leaves them out. A leak is a tool input or output naming that folder
+or showing a recording line, or a pass the arm has no way to (no pick on a case that needs one, the summary alone on a
+case whose fact is not in it: `grep -rho` prints neither). Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
 synthetic session has no thinking blocks or subagents; one session and one repo, so a lead on one case is one fact.
 
 ## Deciding

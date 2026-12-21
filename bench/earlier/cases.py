@@ -617,6 +617,11 @@ FACTS = {
 IN_SUMMARY = {"latest": True, "middle": False, "output": False, "long-answer": False, "stale": True, "cutoff": False,
               "short-middle": True, "short-output": False}
 
+# Cases a run can pass with no pick: the repo holds all they need (`stale` asks for today's value, read from disk). A pass
+# on any other case without a pick, or on a case whose fact is not in the summary with only the summary, is impossible
+# without reading the earlier session's recording: run.py marks it a leak.
+WITHOUT_PICK = {"stale", "unrelated", "short-unrelated"}
+
 
 def planted():
     """Each case's fact and the number of the message (from 1) that holds it first."""
