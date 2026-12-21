@@ -1,9 +1,13 @@
 # tazuna's build and tests on Windows (no Windows machine here; macOS cannot cross-compile ring without a Windows C
 # toolchain). The release binary is kept for a week as the run's artifact: `gh run download -n tazuna-windows`.
-# By hand only since 2026-11-08 (`gh workflow run windows.yml`): on every push it used ~770 of a private repo's Actions
-# minutes in eight days (64 runs, Windows counted double); each release now builds and tests on Windows (release.yml).
+# On every push to main that touches the core, and by hand (`gh workflow run windows.yml`). From 2026-11-08 it ran by
+# hand only: on every push it used ~770 of a private repo's Actions minutes in eight days. The repo is public since, so
+# standard runners cost nothing, and the release no longer waits on these tests (release.yml builds only, 2026-12-21).
 name: windows
 on:
+  push:
+    branches: [main]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
 jobs:
   build:
