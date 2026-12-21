@@ -1178,8 +1178,8 @@ mobile companion and team settings. Code signing stays off by choice.
 - Bencho and React Bits micro as references only: context meter, thinking indicator, hold-to-confirm, status mark,
   rebuilt in our own tokens. Transitions.dev for timing of panels, tabs and toasts.
 - One icon set: Phosphor (light/regular) or Lucide at 1.5 stroke, 16 px. Vitrum only for the app icon.
-- Fonts: the system's own face for the UI (Geist until design review 14); bundled, Geist Mono for code and tool calls and
-  Source Serif 4 for chat prose.
+- Fonts: the system's own face for the UI (Geist until design review 14, and again on Windows since 2026-12-21); bundled,
+  Geist for Windows' UI, Geist Mono for code and tool calls and Source Serif 4 for chat prose.
 - Motion: CSS transitions of 120-200 ms ease-out; Motion only for layout changes; no WebGL, particles or animated
   backgrounds (battery and frames in WebKit); streaming tokens are not animated.
 

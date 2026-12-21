@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-21: the window's UI is set in Geist on Windows, reversing design review 14's system face there; macOS keeps San
+  Francisco and Linux its own. The user disliked it, and Segoe UI has no medium weight, so every label, heading and total
+  at 500 looked like plain text; where a tweak replaces the system font (the user's PC) its semibold is drawn as Segoe UI
+  Black. Chosen from the real window in Segoe UI, Geist and Inter: Geist goes with Geist Mono and its package was already
+  there; Inter is wider, a new dependency, and on DESKTOP.md's list of what makes an app look AI-built.
 - 2026-12-21, 0.9.0: a picked conversation comes with the `earlier` tool, which reads any of its messages in full,
   reversing 2026-12-07's "the summary carries every message and final answer already". It doesn't in a long
   conversation (middle messages and the middle of long answers are cut to keep about 4,000 tokens) and never carried

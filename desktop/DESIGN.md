@@ -67,6 +67,7 @@ colors:
     desk: "#121110"
 typography:
   ui: { family: "-apple-system, BlinkMacSystemFont, \"Segoe UI\"", fallback: "system-ui, sans-serif", size: 13.5px, line-height: 1.5 }
+  ui-windows: { family: "Geist", fallback: "\"Segoe UI\", system-ui, sans-serif" }
   mono: { family: "Geist Mono", fallback: "ui-monospace, monospace", size: 12.5px }
   prose: { family: "Source Serif 4", fallback: "Georgia, serif", size: 15.5px, line-height: 1.62 }
   label: { family: ui, size: 11.5px, weight: 500 }
@@ -158,16 +159,19 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 
 ## Typography
 - UI: the system's own face (`-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui`: San Francisco on a Mac; design
-  review 14, S6 of `mockups/v12.html`) 13.5 px. Labels: 11.5 px medium, sentence case (no tracked capitals): a button, a
-  menu item, a pill and a heading start with a capital ("Auto", "Show all"); a line that runs on after a rule or a dot
-  does not ("answered as a chat · send to agent"), nor the status bar's quiet words for its figures ("this chat $0.051").
+  review 14, S6 of `mockups/v12.html`) 13.5 px. On Windows it is Geist (`[data-os=windows]`, 2026-12-21): Segoe UI has no
+  medium weight, and the medium is what sets a label, a heading or a total apart. Labels: 11.5 px medium,
+  sentence case (no tracked capitals): a button, a menu item, a pill and a heading start with a capital ("Auto", "Show
+  all"); a line that runs on after a rule or a dot does not ("answered as a chat · send to agent"), nor the status bar's
+  quiet words for its figures ("this chat $0.051").
 - Assistant prose: Source Serif 4, 15.5 px, line height 1.62, reading width 700 px.
 - User messages: the UI face on a `field` block with a 2 px accent edge on its left (the turn's start, as the terminal's ▎;
   design review 16); code inline in Geist Mono.
 - Mono for code: commands, file paths, diffs, branch names, tool targets. Numbers in the UI (costs, timings, counts, ages,
   percentages) are the UI face with tabular figures (`tabular-nums`), not mono: mono everywhere read as noise (review,
   2026-11-18).
-- Fonts are bundled with the app (Source Serif 4, Geist Mono; no network fonts); the UI face is the system's.
+- Fonts are bundled with the app (Source Serif 4, Geist Mono, Geist for Windows; no network fonts); elsewhere the UI face is
+  the system's.
 
 ## Layout
 - Three columns: sidebar 248 px, main (header, transcript, composer), the work panel (300 px at first). The work panel never opens

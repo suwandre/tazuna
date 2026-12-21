@@ -1221,6 +1221,28 @@ const log = [];
       });
       await ctx.close();
     }
+    // the UI's face: Geist on Windows, with a medium and a semibold of its own (Segoe UI has no medium); elsewhere the
+    // system's, and Geist is never loaded. Answers in Sans and a plugin's own --font-ui follow
+    for (const [os, agent] of [["windows", { win: true }], ["mac", { mac: true }], ["linux", {}]]) {
+      const [ctx, p] = await ctxOf({ theme: "light", w: 1280, h: 800, ...agent });
+      await step(p, `v14-ui-font-${os}`, async () => {
+        const r = await p.evaluate(async () => {
+          await document.fonts.ready;
+          const root = document.documentElement, probe = document.createElement("div"), first = (e) => getComputedStyle(e).fontFamily.split(",")[0].replace(/"/g, "");
+          probe.className = "prose-answer"; document.body.append(probe);
+          const width = (w) => { const s = document.createElement("span"); s.style.cssText = `font:${w} 40px var(--font-ui);position:absolute`; s.textContent = "Hamburgefonts 0123"; document.body.append(s); const x = s.getBoundingClientRect().width; s.remove(); return x; };
+          const out = { body: first(document.body), button: first(document.querySelector("aside button")), widths: [400, 500, 600].map(width), geist: [...document.fonts].filter((f) => f.family.replace(/"/g, "") === "Geist").map((f) => f.status).join() };
+          root.classList.add("prose-sans"); out.sans = first(probe); root.classList.remove("prose-sans");
+          root.style.setProperty("--font-ui", "Georgia"); out.plugin = first(document.body); root.style.removeProperty("--font-ui"); probe.remove();
+          return out;
+        });
+        const face = os === "windows" ? "Geist" : "-apple-system";
+        ok(r.body === face && r.button === face && r.sans === face && r.plugin === "Georgia", `the UI's face: ${JSON.stringify(r)}`);
+        ok(r.geist === (os === "windows" ? "loaded" : "unloaded"), `Geist: ${JSON.stringify(r)}`);
+        if (os === "windows") ok(r.widths[0] < r.widths[1] && r.widths[1] < r.widths[2], `its weights: ${JSON.stringify(r)}`);
+      });
+      await ctx.close();
+    }
     // a short header drops the branch first (the folder's name would be cut): at 1100 with the side chat beside the sheet
     for (const theme of ["light", "dark"]) {
       // each conversation's last view, to send one of them again changed (by its session's id)

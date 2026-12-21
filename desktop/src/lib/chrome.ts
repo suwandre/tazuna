@@ -140,6 +140,8 @@ export const useLook = (key: string) => useSyncExternalStore(onLooks, () => loca
 export const darkNow = () => { const t = localStorage.getItem(THEME); return t === "dark" || (t !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches); };
 
 export function applyLooks() {
+  // Windows has a UI face of its own (Geist: styles.css, `[data-os=windows]`)
+  if (navigator.userAgent.includes("Windows")) document.documentElement.dataset.os = "windows";
   // how wide this machine's scrollbars are (0 where they lie over the page, as on a Mac): what sits on a scroller's right
   // edge (the transcript's fades, the work panel's tab) stays clear of them
   if (!document.documentElement.style.getPropertyValue("--tz-sbw")) {

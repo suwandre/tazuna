@@ -1,7 +1,10 @@
 @import "tailwindcss";
 @import "@fontsource-variable/source-serif-4/opsz.css";
 
-/* fonts are bundled (DESIGN.md: no network fonts); the UI is set in the system's own face (design review 14, S6) */
+/* fonts are bundled (DESIGN.md: no network fonts); the UI is set in the system's own face (design review 14, S6), but for
+   Windows, where it is Geist (`data-os`, below). Loaded only where it is used; `block`, not `swap`: it is the whole
+   window's face, and a first frame in Segoe UI would reflow every row */
+@font-face { font-family: "Geist"; src: url("../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
 @font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
 /* DESIGN.md tokens: light by default, dark under .dark (follows the system unless the user picks) */
@@ -96,6 +99,10 @@
   --shadow-composer: var(--shadow-composer); --shadow-sheet: var(--shadow-sheet);
   --ease-calm: cubic-bezier(0.2, 0, 0, 1);
 }
+/* Windows (lib/chrome.ts sets data-os): Segoe UI has no medium weight, so every label, heading and total at 500 read as
+   plain text, and where a tweak replaces the system's font its semibold is drawn as Black (the user, 2026-12-21). A rule,
+   not the root's inline style: that is a plugin's (theme.set), and it still wins over it */
+:root[data-os=windows] { --font-ui: "Geist", "Segoe UI", system-ui, sans-serif; }
 
 html, body, #root { height: 100%; }
 body {
