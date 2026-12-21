@@ -94,12 +94,19 @@ pub fn claude_signed_out_seen() {
 /// readable, or takes over `secs`. Then it is stopped with all it started: on unix it runs in a process group of its own,
 /// and the group is killed (an npm launcher that starts node and does not exec into it left node behind).
 fn cli_json(bin: &str, args: &[&str], secs: u64) -> Option<Value> {
-    use std::io::Read;
+    read_cli_json(start_cli(bin, args)?, Duration::from_secs(secs))
+}
+
+fn start_cli(bin: &str, args: &[&str]) -> Option<std::process::Child> {
     let mut cmd = std::process::Command::new(bin);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.args(args).current_dir(crate::platform::home()?)
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    cmd.args(args).current_dir(crate::platform::home()?)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()
+}
+
+fn read_cli_json(mut child: std::process::Child, timeout: Duration) -> Option<Value> {
+    use std::io::Read;
     let mut out = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -107,7 +114,7 @@ fn cli_json(bin: &str, args: &[&str], secs: u64) -> Option<Value> {
         let _ = out.read_to_string(&mut s);
         let _ = tx.send(s);
     });
-    let text = rx.recv_timeout(Duration::from_secs(secs)).ok();
+    let text = rx.recv_timeout(timeout).ok();
     if text.is_none() {
         // SAFETY: kill only sends a signal; the group is the child's own (process_group(0) above), not tazuna's
         #[cfg(unix)]
@@ -2172,18 +2179,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_cli_that_hangs_is_stopped_with_what_it_started() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("tazuna-cli-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (script, pid) = (dir.join("launcher"), dir.join("pid"));
-        // a launcher that starts its program and waits, as an npm shim that does not exec
-        std::fs::write(&script, format!("#!/bin/sh\nsleep 30 &\necho $! > {}\nwait\n", pid.display())).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(cli_json(script.to_str().unwrap(), &[], 1).is_none());
-        std::thread::sleep(Duration::from_millis(300));
-        let child: i32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-        // SAFETY: signal 0 only asks whether the process is there
-        assert!(unsafe { libc::kill(child, 0) } != 0, "the launcher's child was left running");
-        let _ = std::fs::remove_dir_all(&dir);
+        use std::io::{BufRead, BufReader};
+        use std::time::Instant;
+        // An npm-style launcher starts its program and waits. Synchronize on its PID
+        // before timing out the read: a busy test run can delay the shell's startup.
+        let mut launcher = start_cli("/bin/sh", &["-c", "sleep 30 & echo $!; wait"]).expect("start launcher");
+        let mut pid = String::new();
+        BufReader::new(launcher.stdout.as_mut().unwrap()).read_line(&mut pid).unwrap();
+        let child: i32 = pid.trim().parse().expect("launcher reported its child's PID");
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(child, 0) == 0 };
+        assert!(alive(), "the launcher did not start a child");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(read_cli_json(launcher, Duration::from_millis(100)).is_none());
+        while alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(Instant::now() < deadline && !alive(), "the launcher and its child were not stopped promptly");
     }
 }

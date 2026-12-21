@@ -142,6 +142,9 @@ const MAX_USD: f64 = 1.0;
 /// user's cap per 24 hours (Settings, live.rs `spend_cap`; none when it is off), which the user sets and sees, so a paid
 /// model does not stop at $1 under a $10 cap (the user, 2026-12-04); else `MAX_USD`, the backstop for headless runs.
 fn task_cap() -> f64 {
+    // Mock loops (including their worker threads) use the headless fixture budget,
+    // never the parent session's run log, settings or benchmark override.
+    if cfg!(test) { return MAX_USD; }
     if let Some(cap) = std::env::var("TAZUNA_MAX_USD").ok().and_then(|v| v.parse::<f64>().ok()) {
         return cap;
     }
@@ -8303,7 +8306,7 @@ session: "s".into(),
 
     #[test]
     fn the_dollar_cap_holds_for_a_batch_of_subagents() {
-        let cap = std::env::var("TAZUNA_MAX_USD").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(MAX_USD);
+        let cap = MAX_USD;
         let dir = std::env::temp_dir().join(format!("tazuna-agents-cap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // four read-only subagents that read on and on, each call 0.3 of the cap
