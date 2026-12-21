@@ -72,6 +72,10 @@ def prepare(work, conv, claude_home=None):
     repo, home = work / "repo", work / "home"
     subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", conv["cwd"], str(repo)], check=True)
     subprocess.run(["git", "-C", str(repo), "checkout", "-q", conv["commit"]], check=True)
+    # the repo as it was then: no branch, tag or remote ref to a later commit (`git log --all` would find what came after)
+    refs = subprocess.run(["git", "-C", str(repo), "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
+    for ref in refs:
+        subprocess.run(["git", "-C", str(repo), "update-ref", "-d", ref], check=True)
     data = home / ".local/share/tazuna"
     (data / "sessions").mkdir(parents=True)
     rec = data / "sessions" / Path(conv["recording"]).name

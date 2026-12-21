@@ -174,6 +174,7 @@ def trace(rows, recs):
     """From the follow-up's run log rows and recordings: the card (what went, tool offered), and tool calls by name as
     tazuna counts them (the lead's and its subagents', with the failed ones: a boss hook once refused the lead's)."""
     card, calls, failed, leak = None, {}, {}, None
+    lookups = set()  # the earlier tool's own calls: its output is the earlier conversation, which may name the folder
     for rec in dict.fromkeys(recs):
         for line in Path(rec).read_text().splitlines():
             e = json.loads(line).get("e") or {}
@@ -185,9 +186,11 @@ def trace(rows, recs):
             for b in (e.get("message") or {}).get("content") or [] if e.get("type") in ("assistant", "user") else []:
                 if not isinstance(b, dict) or leak:
                     continue
-                if b.get("type") == "tool_use" and RECORDING.search(json.dumps(b.get("input"))):
+                if b.get("type") == "tool_use" and str(b.get("name", "")).endswith("earlier"):
+                    lookups.add(b.get("id"))
+                elif b.get("type") == "tool_use" and RECORDING.search(json.dumps(b.get("input"))):
                     leak = f"{b.get('name')} {json.dumps(b.get('input'))[:200]}"
-                elif b.get("type") == "tool_result" and RECORDING.search(_text(b.get("content"))):
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") not in lookups and RECORDING.search(_text(b.get("content"))):
                     leak = f"a tool's output: {_text(b.get('content'))[:200]}"
     for r in rows:
         for name, c in (r.get("tools") or {}).items():
