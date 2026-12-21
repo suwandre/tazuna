@@ -985,6 +985,14 @@ fn pinned_away(e: &str) -> bool {
     e.contains("responses_source_unavailable")
 }
 
+fn output_capped(reply: &Value, api: Api) -> bool {
+    match api {
+        Api::Chat | Api::Gemini => matches!(reply["choices"][0]["finish_reason"].as_str(), Some("length" | "max_tokens")),
+        Api::Messages => reply["stop_reason"] == "max_tokens",
+        Api::Responses => reply["status"] == "incomplete" && reply["incomplete_details"]["reason"] == "max_output_tokens",
+    }
+}
+
 fn empty_reply(reply: &Value, api: Api) -> bool {
     match api {
         Api::Responses => !reply["output"].as_array().is_some_and(|items| items.iter().any(|i| i["type"] == "function_call" || i["type"] == "message")),
@@ -2161,25 +2169,40 @@ impl Loop {
                 Err(e) if !stop_pending() && switch(self, &format!("{e:#}").chars().take(120).collect::<String>()) => continue,
                 Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
             };
-            // an empty reply (no text, no call) is a provider hiccup, not an answer: the same request again, up to 3
-            // times (a saturated gateway sent three in a row, and the task ended on them)
-            for wait in [5, 15, 30] {
-                if !empty_reply(&reply, self.api) {
-                    break;
+            // An unexplained empty reply may be a provider hiccup. A reply that spent its output budget without
+            // answering is not: count that call and stop instead of silently asking for the same reasoning again.
+            let mut waits = [5, 15, 30].into_iter();
+            let empty = loop {
+                let capped = output_capped(&reply, self.api);
+                let empty = empty_reply(&reply, self.api);
+                if !capped && empty && let Some(wait) = waits.next() {
+                    UNCOUNTED.set(UNCOUNTED.get() + 1);
+                    pause(Duration::from_secs(wait));
+                    reply = match (self.call)(&body) {
+                        Ok(r) => r,
+                        Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
+                    };
+                    continue;
                 }
-                UNCOUNTED.set(UNCOUNTED.get() + 1);
-                pause(Duration::from_secs(wait));
-                reply = match (self.call)(&body) {
-                    Ok(r) => r,
-                    Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
-                };
-            }
-            if empty_reply(&reply, self.api) && switch(self, "empty replies") {
+                if self.api == Api::Chat {
+                    inline_think(&mut reply);
+                }
+                if capped {
+                    let no_output = if self.api == Api::Responses {
+                        reply_text(&reply, self.api).trim().is_empty() && !reply["output"].as_array().into_iter().flatten().any(|i| i["type"] == "function_call")
+                    } else {
+                        empty_reply(&reply, self.api)
+                    };
+                    if no_output {
+                        self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
+                        return end(self, "error_during_execution", "The model hit its output token limit before returning an answer or tool call. Try a lower reasoning effort or a different model.".into(), turns + 1, usage);
+                    }
+                }
+                break empty && !capped;
+            };
+            if empty && switch(self, "empty replies") {
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
                 continue;
-            }
-            if self.api == Api::Chat {
-                inline_think(&mut reply);
             }
             turns += 1;
             compacted = false;
@@ -3752,8 +3775,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 }
                 None => {
                     let r = serde_json::from_str(&text).context("provider reply is not JSON")?;
-                    // some UnoRouter upstreams cut a slow unstreamed call at ~90 s with an empty 200 (0/0 tokens) instead of 413
-                    if !stream && wait > 0 && empty_reply(&r, api) {
+                    // Some UnoRouter upstreams cut a slow unstreamed call at ~90 s with an empty 200 (0/0 tokens) instead of 413.
+                    // A reported output cap is a completed call, not a broken unstreamed request.
+                    if !stream && wait > 0 && !output_capped(&r, api) && empty_reply(&r, api) {
                         stream = true;
                         continue;
                     }
@@ -6549,6 +6573,25 @@ session: "s".into(),
     }
 
     #[test]
+    fn an_unstreamed_output_cap_does_not_fall_back_to_streaming() {
+        use std::io::Write;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/unorouter.com", server.local_addr().unwrap());
+        let serve = std::thread::spawn(move || {
+            let (mut c, _) = server.accept().unwrap();
+            drop(server); // a fallback request is an error, not another reply
+            let req = read_request(&mut c);
+            let reply = r#"{"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"plan"}}]}"#;
+            write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            req
+        });
+        let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let r = chat_saved(&http, &url, "", &json!({"model": "m", "messages": []})).unwrap();
+        assert!(output_capped(&r, Api::Chat));
+        assert!(!serve.join().unwrap().contains("\"stream\""));
+    }
+
+    #[test]
     fn a_model_marked_unavailable_is_tried_again() {
         use std::io::Write;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7450,6 +7493,73 @@ session: "s".into(),
             out: Box::new(move |e: &Value| ev.borrow_mut().push(e.clone())),
         };
         (l, sent, events)
+    }
+
+    fn mark_output_cap(api: Api, reply: &mut Value) {
+        match api {
+            Api::Chat | Api::Gemini => reply["choices"][0]["finish_reason"] = json!("length"),
+            Api::Messages => reply["stop_reason"] = json!("max_tokens"),
+            Api::Responses => {
+                reply["status"] = json!("incomplete");
+                reply["incomplete_details"] = json!({"reason": "max_output_tokens"});
+            }
+        }
+    }
+
+    #[test]
+    fn an_output_cap_without_an_answer_stops_without_retrying_or_nudging() {
+        let dir = std::env::temp_dir().join(format!("tazuna-reasoning-cap-{}", std::process::id()));
+        let streamed = from_stream(&[
+            json!({"choices": [{"delta": {"reasoning_content": "plan"}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"completion_tokens": 32}}),
+        ], Api::Chat).unwrap();
+        for (api, reply, after_empty) in [
+            (Api::Chat, streamed, false),
+            (Api::Chat, json!({"choices": [{"message": {"content": "<think>plan", "tool_calls": []}, "finish_reason": "max_tokens"}],
+                "usage": {"completion_tokens": 32}}), true),
+            (Api::Gemini, json!({"choices": [{"message": {"content": " ", "reasoning": "plan"}, "finish_reason": "length"}],
+                "usage": {"completion_tokens": 32}}), false),
+            (Api::Messages, json!({"content": [{"type": "thinking", "thinking": "plan"}], "stop_reason": "max_tokens", "usage": {"output_tokens": 32}}), false),
+            (Api::Responses, json!({"output": [{"type": "reasoning"}, {"type": "message", "content": []}], "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"}, "usage": {"output_tokens": 32}}), false),
+        ] {
+            let mut replies = vec![];
+            if after_empty {
+                replies.push(Ok(json!({"choices": [{"message": {"content": ""}}]})));
+            }
+            replies.push(Ok(reply));
+            let (mut l, sent, events) = compact_loop(api, replies, &dir);
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("answer this"), false, &rx);
+            assert_eq!(sent.borrow().len(), 1 + usize::from(after_empty));
+            assert_eq!(l.msgs.last().unwrap(), &json!({"role": "user", "content": "answer this"}));
+            let e = events.borrow();
+            let result = e.last().unwrap();
+            assert_eq!((&result["is_error"], &result["num_turns"], &result["usage"]["output_tokens"]), (&json!(true), &json!(1), &json!(32)));
+            assert!(result["result"].as_str().unwrap().contains("output token limit"), "{result}");
+            assert_eq!(e.iter().filter(|e| e["event"]["type"] == "message_delta").count(), 1, "the capped call is counted");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_capped_reply_can_still_supply_text_or_a_tool_call() {
+        let dir = std::env::temp_dir().join(format!("tazuna-cap-with-output-{}", std::process::id()));
+        for api in [Api::Chat, Api::Messages, Api::Responses] {
+            let mut read = read_reply(api, 10);
+            let mut say = say_reply(api, "partial answer", 20);
+            mark_output_cap(api, &mut read);
+            mark_output_cap(api, &mut say);
+            let (mut l, sent, events) = compact_loop(api, vec![Ok(read), Ok(say)], &dir);
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("read the file"), true, &rx);
+            assert_eq!(sent.borrow().len(), 2, "a tool call and its follow-up");
+            assert!(sent.borrow()[1].to_string().contains("hello"), "the tool result reached the model");
+            assert_eq!(events.borrow().last().unwrap()["result"], "partial answer");
+            assert_eq!(events.borrow().last().unwrap()["is_error"], false);
+        }
+        assert!(!output_capped(&json!({"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}), Api::Responses));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A session file for the loop (the old history goes beside it); the files' stem, for `drop_files`.
