@@ -16,6 +16,36 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.9.0 (2026-12-21): a picked conversation can be read in full
+
+What changes for you: when a new conversation starts from an earlier one (`@` or "Continue in a new conversation" in the
+window, `c` in the terminal's /resume), the model still gets the same summary, and now also an `earlier` tool that reads
+any of that conversation's messages in full: what you wrote, each command with its output, the whole answer, and the
+messages the summary left out. The summary stops at about 4,000 tokens, so in a long conversation it drops middle
+messages and cuts long answers, and it never had command output. The tool reads only the picked conversation's
+recordings on this machine, needs no permission prompt, and is there on both the Claude path and the own loop. A pick in
+a conversation already under way still gets the summary alone, because adding a tool there would rebuild its prompt cache.
+`TAZUNA_EARLIER_TOOL=off` goes back to the summary alone.
+
+What it costs: about 167 tokens on a pick (the tool's definition and one line after the summary); nothing in a
+conversation without one. Measured with bench/earlier: a synthetic 26-message session with facts placed where the summary
+loses them, plus four of the user's own long tazuna conversations (12 questions; kept out of the repo). Runs that read
+tazuna's recordings from the disk instead are counted apart.
+
+| | Summary alone (0.8.0) | Summary and the tool (0.9.0) |
+|---|---|---|
+| Synthetic, fact not in the summary: Opus 5.5, SWE 2.1, SWE-2 Flash | 0/23 | 30/30 |
+| Synthetic, fact in the summary: Opus 5.5 medium, cost per run (30 runs each) | $0.0593 | $0.0584 |
+| Same, SWE 2.1 xhigh (30 runs each, price-weighted tokens) | 9.8k | 10.3k |
+| Real conversations, fact in the summary (SWE 2.1) | 8/8 | 8/8 |
+| Real conversations, fact not in the summary (SWE 2.1) | 0/16 on its own; 11 by digging through the raw recordings, 6.5 min a run | 16/16, 1.8 min a run |
+
+Where the summary answers, the model rarely used the tool (never on the synthetic session, about once a question on the
+real ones), so the cost stays within noise. A pointer instead of the summary (`TAZUNA_EARLIER_TOOL=pointer`) cost half
+on Opus but more on SWE 2.1, and on the real conversations it missed 3 of 8 facts the summary holds: it stays opt-in.
+624 Rust tests passed, 5 ignored; one fails here as it does on 0.8.0 (a Bash-path test under /private/tmp). Spend: $7.57
+API-equivalent on the Claude plan for Opus; the SWE rounds ran on Devin's free models.
+
 ## 0.8.0 (2026-12-21): every model your claude offers, and Claude Code updates from tazuna
 
 What changes for you: /model lists the Claude models your installed claude offers instead of a built-in four, so Opus 5.6

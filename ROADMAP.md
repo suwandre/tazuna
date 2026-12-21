@@ -251,7 +251,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 - Jev router beside the rules (needs labels; one call per decision, pinned version, falls back to the strong option, must
   beat a simple classifier first).
 - Memory layers (jevmem, Memmy experiment). Picking an earlier conversation for a message shipped in 0.3.0 (decision log
-  2026-12-07); an always-loaded memory file and a search over past conversations stay out.
+  2026-12-07), with a lookup into the picked conversation since 0.9.0 (2026-12-21); an always-loaded memory file and a
+  search over past conversations stay out.
 - Own-loop rules for other providers: byte-stable prompt and tools, large outputs to disk, repeat the goal, every loop has
   done/check/stop/budget; Jev context trimming.
 - Other providers: Codex as the OpenAI path, Kimi K3, MiniMax M3.
@@ -335,6 +336,14 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-21, 0.9.0: a picked conversation comes with the `earlier` tool, which reads any of its messages in full,
+  reversing 2026-12-07's "the summary carries every message and final answer already". It doesn't in a long
+  conversation (middle messages and the middle of long answers are cut to keep about 4,000 tokens) and never carried
+  command output. bench/earlier: with the summary alone 0 of 23 such facts were found on three models, and 0 of 16 on four
+  real conversations unless the model dug through the raw recordings on disk (11 times, 6.5 min a run); with the tool,
+  all of them, at the summary's own cost where the summary answers (Opus $0.0584 against $0.0593, 30 runs each). The
+  pointer (a few lines and the tool, no summary) looked better at 2 runs a case and was the first recommendation; at 6
+  runs it cost more on SWE 2.1, and on real conversations it missed 3 of 8 facts the summary holds. It stays opt-in.
 - 2026-12-21: Claude's rows in /model come from the installed claude's own list (its `initialize` answer over the SDK's
   stream: no model call, ~0.2 s), not a built-in four. Opus and Sonnet 5.6 came out today in Claude Code 2.1.354, and
   the picker still offered 5.5 (the user). All of claude's models, the older ones it lists apart ("overflow": Opus 5.5

@@ -9,13 +9,13 @@ it. This bench measures what that costs, and what a lookup costs instead.
 
 ## Arms
 
-`TAZUNA_EARLIER_TOOL` picks the arm; unset is today's behaviour.
+`TAZUNA_EARLIER_TOOL` picks the arm. Since 0.9.0 unset is `with` (CHANGELOG 0.9.0); before it was `summary`.
 
 | Arm | Setting | What the model gets |
 |---|---|---|
 | `none` | no `--earlier` | nothing from the earlier session (the floor) |
-| `summary` | unset | the summary (at most ~4,000 tokens), as today |
-| `with` | `1` | the summary, one line naming the `earlier` tool, and the tool |
+| `summary` | `off` | the summary (at most ~4,000 tokens), as before 0.9.0 |
+| `with` | `1` (or unset) | the summary, one line naming the `earlier` tool, and the tool (the default) |
 | `pointer` | `pointer` | about 120 tokens naming the conversation, and the tool |
 
 The `earlier` tool (src/recap.rs) reads the picked conversation from its recordings: without a message number a list of
@@ -70,6 +70,9 @@ copied; with `--extra="--no-boss --data any --provider https://server.codeium.co
 round if one ever costs). Each run gets `~/bench-homes/earlier/ROUND/CASE-ARM-REP/{home,repo}`, removed
 after the run unless `--keep`; claude's state comes from `--claude-home` (its `.claude.json`, no credentials). Results go
 to `results.jsonl`; a rerun of a round skips the rows it has.
+
+`real.py` runs the same arms on your own conversations (pick, dump, show, run, report: see its docstring); the
+conversations, the questions and the results stay in `~/bench-homes/earlier-real`, never in the repo.
 
 A run that reads tazuna's data folder in its own HOME (`../home/.local/share/tazuna`) finds the earlier session's
 recording there; such rows get `leak` and the report leaves them out. A leak is a tool input or output naming that folder

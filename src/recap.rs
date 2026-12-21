@@ -5,11 +5,12 @@
 //! chat's conversation holds it (live.rs `handed_text`): the agent's conversation is its own. Nothing goes without being
 //! picked: every conversation still starts clean (ROADMAP: always-on memory layers cost 1.2 judge points).
 //!
-//! Under measurement (TAZUNA_EARLIER_TOOL, bench/earlier): an `earlier` tool that reads any of its messages in full, for
-//! what the summary leaves out (the middle of a long conversation, the middle of a long answer, command output). Offered
-//! only to a conversation that starts with the pick: the tool list is part of the cached prompt, so a running
-//! conversation keeps its own. `1`: the summary and the tool; `pointer`: a few lines naming the conversation, and the
-//! tool. Unset: the summary alone, as before.
+//! With the summary, an `earlier` tool that reads any of its messages in full, for what the summary leaves out (the
+//! middle of a long conversation, the middle of a long answer, command output). Offered only to a conversation that
+//! starts with the pick: the tool list is part of the cached prompt, so a running conversation keeps its own and gets the
+//! summary alone. bench/earlier measured it (0.9.0): every fact the summary lacks found, on four models and on real
+//! conversations, at the summary's own cost where the summary answers. TAZUNA_EARLIER_TOOL: `off` the summary alone,
+//! `pointer` a few lines naming the conversation and the tool (cheaper on Opus, but it missed facts the summary holds).
 
 use crate::session::{Block, Session};
 use serde_json::{Value, json};
@@ -27,10 +28,10 @@ pub struct Recap {
 /// How a picked conversation reaches the model (TAZUNA_EARLIER_TOOL).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Lookup {
-    /// The summary alone (the default).
-    #[default]
+    /// The summary alone (`off`).
     Off,
-    /// The summary, and the `earlier` tool for what it left out (`1`).
+    /// The summary, and the `earlier` tool for what it left out (the default).
+    #[default]
     With,
     /// The brief and the tool: the model reads what it needs (`pointer`).
     Only,
@@ -38,8 +39,12 @@ pub enum Lookup {
 
 impl Lookup {
     pub fn from_env() -> Self {
-        match std::env::var("TAZUNA_EARLIER_TOOL").unwrap_or_default().trim() {
-            "" | "0" | "off" => Lookup::Off,
+        Self::parse(&std::env::var("TAZUNA_EARLIER_TOOL").unwrap_or_default())
+    }
+
+    fn parse(v: &str) -> Self {
+        match v.trim() {
+            "0" | "off" => Lookup::Off,
             "pointer" => Lookup::Only,
             _ => Lookup::With,
         }
@@ -391,6 +396,17 @@ mod tests {
     fn the_message_follows_the_summary() {
         let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into(), ..Default::default() };
         assert_eq!(with_recap(&r, "go on"), "SUMMARY\n\nThe user's message:\ngo on");
+    }
+
+    /// TAZUNA_EARLIER_TOOL unset: the summary and the tool; `off` the summary alone, `pointer` the brief.
+    #[test]
+    fn the_summary_and_the_tool_by_default() {
+        assert_eq!(Lookup::parse(""), Lookup::With);
+        assert_eq!(Lookup::parse("1"), Lookup::With);
+        assert_eq!(Lookup::parse(" off "), Lookup::Off);
+        assert_eq!(Lookup::parse("0"), Lookup::Off);
+        assert_eq!(Lookup::parse("pointer"), Lookup::Only);
+        assert_eq!(Lookup::default(), Lookup::With);
     }
 
     /// TAZUNA_EARLIER_TOOL: the tool's hint after the summary, or the brief instead, only where the agent has the tool.

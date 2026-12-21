@@ -33,7 +33,7 @@ sys.path.insert(0, str(HERE))
 import run  # noqa: E402
 
 DATA = Path.home() / ".local/share/tazuna"
-ARMS = {"summary": "", "with": "1", "pointer": "pointer"}
+ARMS = {"summary": "off", "with": "1", "pointer": "pointer"}
 
 
 def conv_id(rec):

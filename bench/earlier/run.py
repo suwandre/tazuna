@@ -34,7 +34,7 @@ BENCH = HERE.parent
 sys.path.insert(0, str(HERE))
 import cases  # noqa: E402
 
-ARMS = {"none": None, "summary": "", "with": "1", "pointer": "pointer"}
+ARMS = {"none": None, "summary": "off", "with": "1", "pointer": "pointer"}
 RESULTS = HERE / "results.jsonl"
 # the user's time to notice a bad result and redo it (docs/WORKING.md): answers about code, code changes
 REDO = {"answer": 6.67, "change": 10.0}

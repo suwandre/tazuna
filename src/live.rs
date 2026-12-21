@@ -833,8 +833,8 @@ pub struct Live {
     /// a new conversation or a rewind to before that message: a message handed to the agent, whose conversation is its own,
     /// takes it in front (`handed_text`).
     recap_kept: Option<crate::recap::Recap>,
-    /// TAZUNA_EARLIER_TOOL (recap.rs, under measurement): the picked conversation's summary alone, with the `earlier` tool,
-    /// or a brief and the tool.
+    /// TAZUNA_EARLIER_TOOL (recap.rs): the picked conversation's summary with the `earlier` tool (the default), alone
+    /// (`off`), or a brief and the tool (`pointer`).
     pub lookup: crate::recap::Lookup,
     /// The picked conversation the agent is started with the `earlier` tool for (LEAN_EARLIER): set when a conversation's
     /// first message takes it, kept for the conversation (a respawn keeps the tool), cleared by `restart`.
@@ -5219,10 +5219,14 @@ mod tests {
         let (_, e) = live.send_typed("what changed since?").unwrap();
         assert_eq!((e["type"].as_str(), e["text"].as_str()), (Some("harness_user"), Some("what changed since?")), "the user's own words on screen");
         stub::started(&dir);
-        assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\nwhat changed since?"));
+        // by default with the `earlier` tool's line after it (the conversation starts with the pick)
+        let went = format!("SUMMARY OF IT\n{}", "Any of its messages in full");
+        assert!(stub::sent(&dir, &went));
+        assert!(stub::sent(&dir, "\n\nThe user's message:\nwhat changed since?"));
         let out = live.poll();
         let card = out.iter().find(|(_, e)| e["type"] == "harness_earlier").expect("its card");
-        assert_eq!((card.1["id"].as_str(), card.1["title"].as_str(), card.1["text"].as_str()), (Some("old-1"), Some("fix the login"), Some("SUMMARY OF IT")));
+        assert_eq!((card.1["id"].as_str(), card.1["title"].as_str()), (Some("old-1"), Some("fix the login")));
+        assert!(card.1["text"].as_str().is_some_and(|t| t.starts_with(&went)) && card.1["tool"] == true, "{card:?}");
         assert!(live.recap.is_none() && live.checkpoints[0].recap.is_some());
         stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
         stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0.01}));
@@ -5304,8 +5308,8 @@ mod tests {
         crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into() }
     }
 
-    /// TAZUNA_EARLIER_TOOL: a conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the
-    /// project's recordings), and with `pointer` the brief instead of the summary; its card says so.
+    /// A conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the project's
+    /// recordings), and with `pointer` the brief instead of the summary; its card says so.
     #[cfg(unix)]
     #[test]
     fn a_conversation_that_starts_with_a_pick_gets_the_earlier_tool() {
@@ -5325,16 +5329,16 @@ mod tests {
         }
     }
 
-    /// Without TAZUNA_EARLIER_TOOL, and for a pick in a conversation already under way (its tools are part of its cached
-    /// prompt), the summary goes alone, as before; the repo profile gets the tool from a lean server of its own.
+    /// With TAZUNA_EARLIER_TOOL=off, and for a pick in a conversation already under way (its tools are part of its cached
+    /// prompt), the summary goes alone; the repo profile gets the tool from a lean server of its own.
     #[cfg(unix)]
     #[test]
     fn the_earlier_tool_comes_only_with_a_new_conversation() {
         let (mut live, dir) = stub::live("earlier-off");
-        live.recap = Some(picked());
+        (live.lookup, live.recap) = (crate::recap::Lookup::Off, Some(picked()));
         live.send_typed("go on").unwrap();
         let a = stub::started(&dir);
-        assert!(!a.iter().any(|x| x.contains("LEAN_EARLIER") || x.contains("mcp__lean__earlier")), "off by default: {a:?}");
+        assert!(!a.iter().any(|x| x.contains("LEAN_EARLIER") || x.contains("mcp__lean__earlier")), "off: {a:?}");
         assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\ngo on"));
         assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_earlier" && e["tool"].is_null()));
         std::fs::remove_dir_all(&dir).ok();
