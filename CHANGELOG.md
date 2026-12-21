@@ -16,6 +16,29 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.8.0 (2026-12-21): every model your claude offers, and Claude Code updates from tazuna
+
+What changes for you: /model lists the Claude models your installed claude offers instead of a built-in four, so Opus 5.6
+and Sonnet 5.6 are there, and later models appear once claude lists them. To keep that list current, tazuna starts claude
+briefly when claude has changed, or when /model opens and the list is a day old. It sends no message, so there is no model
+call and no usage. tazuna also asks npm once a day for the newest Claude Code. The router's and presets' defaults stay on
+Opus and Sonnet 5.5 until a benchmark supports 5.6.
+
+- **Models:** Current models come first (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2), then the older ones by family,
+  newest first. Each offers the effort levels claude reports for it; Haiku 4.5 has none, so its effort control is hidden.
+  When claude can't be asked, the built-in list is the 5.6 one, with Sonnet 5.6 at medium effort by default.
+- **Claude Code updates:** On desktop, a notice says when a newer Claude Code is out on your claude's release channel.
+  **Update Claude Code** runs `claude update`; **Restart tazuna** then restarts once no reply is running, because open
+  conversations keep the claude they started with. **Check for updates** covers Claude Code too. The terminal says when
+  one is out and to run `claude update`. `tazuna clis` lists the CLIs tazuna runs (JSON, for the desktop), and
+  `tazuna clis update claude` updates one.
+- **Terminal 0.7.0 was not published** (GitHub had no macOS runners for it), so `tazuna update` goes from 0.6.0 to 0.8.0
+  and brings 0.7.0's changes below.
+
+Windows builds, 0.7.0 → 0.8.0: CLI 12,997,632 → 13,155,840 bytes; desktop JS + CSS, summed per-file gzip at level 9,
+362,921 → 363,505 bytes (0.7.0's 361,696 below is the Mac's). 564 Rust tests passed, 5 ignored, on Windows. The reviewed
+frontend passed 66 fixture checks each in Chromium and WebKit (`desktop/review/journeys.cjs`). No paid model calls.
+
 ## 0.7.0 (2026-12-21): keep your place in Review, protect side drafts and edit whole characters
 
 What changes for you: in the terminal, Left, Right, Backspace and Delete now treat a joined emoji or a letter with
