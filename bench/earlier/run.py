@@ -107,6 +107,20 @@ def prepare(work, claude_home):
 
 # ---- one run -------------------------------------------------------------------------------------------------------
 
+def bench_login():
+    """The claude CLI's own bench login (`claude setup-token`, in ~/.bench-token as guard.py reads it): a run's HOME of its
+    own has no login of its own."""
+    out = {}
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return out
+    f = Path.home() / ".bench-token"
+    for line in f.read_text().splitlines() if f.exists() else []:
+        if line.startswith("export ") and "=" in line:
+            k, v = line[7:].split("=", 1)
+            out[k] = v.strip().strip('"')
+    return out
+
+
 def env_for(home, arm, extra=None):
     env = {**os.environ, "HOME": str(home), "TAZUNA_NO_WEB": "1", **(extra or {})}
     env.pop("TAZUNA_EARLIER_TOOL", None)
@@ -123,20 +137,21 @@ def follow_up(home):
     return rows, recs
 
 
-def trace(recs):
-    """From the follow-up's recordings: the card (what went, tool offered), tool calls by name."""
-    card, calls = None, {}
+def trace(rows, recs):
+    """From the follow-up's run log rows and recordings: the card (what went, tool offered), and tool calls by name as
+    tazuna counts them (the lead's and its subagents', with the failed ones: a boss hook once refused the lead's)."""
+    card, calls, failed = None, {}, {}
     for rec in dict.fromkeys(recs):
         for line in Path(rec).read_text().splitlines():
             e = json.loads(line).get("e") or {}
             if e.get("type") == "harness_earlier":
                 card = e
-            if e.get("type") == "assistant" and not e.get("parent_tool_use_id"):
-                for b in e.get("message", {}).get("content", []):
-                    if b.get("type") == "tool_use":
-                        name = b["name"].removeprefix("mcp__lean__")
-                        calls[name] = calls.get(name, 0) + 1
-    return card, calls
+    for r in rows:
+        for name, c in (r.get("tools") or {}).items():
+            name = name.removeprefix("mcp__lean__")
+            calls[name] = calls.get(name, 0) + c.get("calls", 0)
+            failed[name] = failed.get(name, 0) + c.get("failed", 0)
+    return card, calls, failed
 
 
 def score(case, answer, repo):
@@ -159,11 +174,14 @@ def run_one(a, case, arm, rep):
     t0 = time.time()
     row = {"round": a.round, "case": case, "kind": kind(case), "arm": arm, "rep": rep, "model": a.model, "effort": a.effort, "extra": a.extra}
     try:
-        p = subprocess.run(cmd, cwd=repo, env={**env_for(work / "home", arm), "PWD": str(repo)}, capture_output=True, text=True, timeout=a.timeout,
-                           start_new_session=True)
+        p = subprocess.run(cmd, cwd=repo, env={**env_for(work / "home", arm, a.login), "PWD": str(repo)}, capture_output=True, text=True,
+                           timeout=a.timeout, start_new_session=True)
         r = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {}
         if not r:
             row["error"] = (p.stderr or "no output")[-600:]
+        elif r.get("is_error") or not r.get("num_turns"):
+            # it never reached the model (a login, a refused flag): an error to rerun, not a failed answer
+            row["error"] = f"no model turn: {(r.get('result') or '')[:300]}"
     except subprocess.TimeoutExpired:
         r, row["error"] = {}, "timeout"
     except ValueError as e:
@@ -173,10 +191,11 @@ def run_one(a, case, arm, rep):
     u = r.get("usage") or {}
     row.update(answer=answer, inp=u.get("input_tokens"), cache_w=u.get("cache_creation_input_tokens"), cache_r=u.get("cache_read_input_tokens"),
                out=u.get("output_tokens"), turns=r.get("num_turns"), cost=r.get("total_cost_usd"))
-    _, recs = follow_up(work / "home")
-    card, calls = trace(recs)
+    rows, recs = follow_up(work / "home")
+    card, calls, failed = trace(rows, recs)
     row.update(sent_chars=len(card["text"]) if card else 0, tool_offered=bool(card and card.get("tool")), earlier_calls=calls.get("earlier", 0),
-               tool_calls=sum(calls.values()))
+               earlier_failed=failed.get("earlier", 0), tool_calls=sum(calls.values()), tools=calls,
+               profile=next((r["meta"].get("profile") for r in rows if r.get("meta", {}).get("profile")), None))
     # the arm ran as planned: a pick went (or none), the tool offered where the arm has it
     row["arm_ok"] = (card is None) if arm == "none" else (card is not None and row["tool_offered"] == (arm in ("with", "pointer")))
     row["ok"], detail = score(case, answer, repo)
@@ -403,7 +422,7 @@ def main():
     ap.add_argument("--bin", default=str(BENCH.parent / "target/release/tazuna"))
     ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="medium")
-    ap.add_argument("--extra", default="", help="more tazuna flags, e.g. '--provider URL --key-env VAR --price 0,0,0'")
+    ap.add_argument("--extra", default="", help="more tazuna flags, as --extra='--no-boss' (with =: they start with --)")
     ap.add_argument("--arms", default="none,summary,with,pointer")
     ap.add_argument("--cases", default=",".join(cases.CASES))
     ap.add_argument("--runs", type=int, default=2)
@@ -432,6 +451,9 @@ def main():
     jobs = [(c, arms[(i + rep) % len(arms)], rep) for rep in range(a.runs) for c in a.cases.split(",") for i in range(len(arms))]
     jobs = [j for j in jobs if (a.round, *j) not in done]
     own_loop = "--provider" in a.extra
+    a.login = {} if own_loop else bench_login()
+    if not own_loop and not (a.login or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) and not a.dry_run:
+        sys.exit("no claude login for the runs' own HOMEs: CLAUDE_CODE_OAUTH_TOKEN, or ~/.bench-token (`claude setup-token`)")
     print(f"round {a.round}: {len(jobs)} runs ({a.runs} per case and arm), {a.model} at {a.effort}{' ' + a.extra if a.extra else ''}")
     if a.dry_run:
         return 0

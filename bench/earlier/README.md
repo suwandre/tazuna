@@ -59,7 +59,7 @@ python3 bench/earlier/run.py --model claude-opus-5-5 --effort medium --runs 2 --
 python3 bench/earlier/run.py --report --round opus-m
 ```
 
-An own-loop provider needs `--extra "--provider URL --key-env VAR --data any --price IN,CACHED,OUT"` and `--cap-usd`
+An own-loop provider needs `--extra="--provider URL --key-env VAR --data any --price IN,CACHED,OUT"` (with `=`: the value starts with `--`) and `--cap-usd`
 (the guard meters the claude plan only). Each run gets `~/bench-homes/earlier/ROUND/CASE-ARM-REP/{home,repo}`, removed
 after the run unless `--keep`; claude's state comes from `--claude-home` (its `.claude.json`, no credentials). Results go
 to `results.jsonl`; a rerun of a round skips the rows it has.

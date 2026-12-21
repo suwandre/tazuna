@@ -326,7 +326,9 @@ pub fn boss_hook() -> Result<()> {
 }
 
 fn boss_denies(v: &Value) -> Option<&'static str> {
-    const LEAD: [&str; 8] = ["Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "ScheduleWakeup", "ExitPlanMode"];
+    // the picked earlier conversation's `earlier` tool too (recap.rs): the lead has its summary already, and a Haiku worker
+    // sent to read it relayed it at a subagent's cost (bench/earlier smoke, 2026-12-21)
+    const LEAD: [&str; 9] = ["Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "ScheduleWakeup", "ExitPlanMode", "mcp__lean__earlier"];
     let tool = v["tool_name"].as_str().unwrap_or_default();
     (v.get("agent_id").is_none() && !LEAD.contains(&tool))
         .then_some("You are the lead: delegate this. Ask the explorer to read or search, the implementer to edit, the tester to run checks.")
@@ -3736,6 +3738,7 @@ mod tests {
         assert!(boss_denies(&json!({"tool_name": "Read"})).is_some());
         assert!(boss_denies(&json!({"tool_name": "Bash"})).is_some());
         assert!(boss_denies(&json!({"tool_name": "Agent"})).is_none());
+        assert!(boss_denies(&json!({"tool_name": "mcp__lean__earlier"})).is_none(), "the lead reads the picked conversation itself");
         assert!(boss_denies(&json!({"tool_name": "Read", "agent_id": "a1", "agent_type": "explorer"})).is_none());
     }
 
