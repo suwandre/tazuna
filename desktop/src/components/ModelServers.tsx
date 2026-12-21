@@ -21,6 +21,7 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
   const [remove, setRemove] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const invalidUrl = url.trim() !== "" && (!/^https?:\/\/[^\s/]+(?:\/\S*)?$/i.test(url.trim()) || /[@?#\\]/.test(url));
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const waiting = useRef<{ req: number; remove: boolean; timer: ReturnType<typeof setTimeout> } | null>(null);
   const saved = useRef(onSaved);
@@ -70,7 +71,7 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
   return (
     <div onMouseDown={() => { if (!busy) onClose(); }} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-6">
       <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby="model-server-title" tabIndex={-1}
-        onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (name.trim() && url.trim()) run(); }} className={dialogShell(600)}>
+        onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (name.trim() && url.trim() && !invalidUrl) run(); }} className={dialogShell(600)}>
         <div className="flex items-center border-b border-line-soft px-5 py-3">
           <span id="model-server-title" className="flex-1 font-medium">{editing ? "Edit model server" : "Add model server"}</span>
           <button type="button" disabled={busy} onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 place-items-center rounded text-muted hover:bg-hover disabled:opacity-40"><X size={15} strokeWidth={1.5} /></button>
@@ -80,7 +81,8 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
           <fieldset disabled={busy} className="space-y-2.5">
             <label className="block">Server name<input autoFocus required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="This Mac, GPU workstation…" className={field} /></label>
             <label className="block">API base URL<input required maxLength={2048} readOnly={!!editing} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:8080/v1" spellCheck={false} autoCapitalize="none" className={field} /></label>
-            {url.trim().startsWith("http://") && <p className="text-warn">HTTP doesn’t encrypt prompts or credentials. Use it only on this device or a trusted private network.</p>}
+            {invalidUrl ? <p role="alert" className="text-bad">Use an http:// or https:// URL without credentials, a query or a fragment.</p>
+              : /^http:\/\//i.test(url.trim()) && <p className="text-warn">HTTP doesn’t encrypt prompts or credentials. Use it only on this device or a trusted private network.</p>}
             <label className="block">API key (optional)<input type="password" autoComplete="off" disabled={clearKey} value={key} maxLength={8192} onChange={(e) => setKey(e.target.value)} placeholder={editing?.has_key ? "Leave blank to keep the saved key" : "Only if the server requires one"} className={field} /></label>
             {editing?.has_key && <div className="-mx-2"><CheckRow on={clearKey} disabled={busy} onChange={() => setClearKey(!clearKey)}><span>Remove the saved key</span></CheckRow></div>}
             <label className="block">Model ID (optional)<input value={model} onChange={(e) => setModel(e.target.value)} placeholder={editing && !refresh ? "Leave blank to keep the saved model list" : "Leave blank to fetch the server’s model list"} maxLength={512} spellCheck={false} autoCapitalize="none" className={field} /></label>
@@ -109,7 +111,7 @@ export function ModelServers({ tid, servers, onClose, onSaved }: { tid: string; 
         <div className="flex justify-end gap-2 border-t border-line-soft px-5 py-3">
           {editing && <button type="button" disabled={busy} onClick={() => reset(null)} className={quietButton}>New server</button>}
           <button type="button" disabled={busy} onClick={onClose} className={quietButton}>Close</button>
-          <button type="submit" disabled={!listening || busy || !name.trim() || !url.trim()} className={accentButton}>{busy ? "Working…" : editing ? "Save changes" : "Add server"}</button>
+          <button type="submit" disabled={!listening || busy || invalidUrl || !name.trim() || !url.trim()} className={accentButton}>{busy ? "Working…" : editing ? "Save changes" : "Add server"}</button>
         </div>
       </form>
     </div>

@@ -109,7 +109,8 @@ const KEEP_OPEN = 4;
 /** The open conversations (each its own core, so one can keep working while another is on screen) and the one on
  * screen. Outside the Tauri window there is no core (the demo data shows instead). */
 function useCore(onDraftRejected: (draft: SendDraft) => void) {
-  const [threads, setThreads] = useState<Record<string, Thread>>({});
+  // Side drafts belong to the fork, not to the floating/docked instance of the editor.
+  const [threads, setThreads] = useState<Record<string, Thread & { draft?: { text: string } }>>({});
   const [active, setActiveTid] = useState("");
   const [projects, setProjects] = useState<string[]>(recent);
   const [models, setModels] = useState<Models | null>(null);
@@ -266,7 +267,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = live.current[of], id = p?.view?.session_id;
     if (!p || !id || Object.values(live.current).some((t) => t.side === of)) return;
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    setThreads((t) => ({ ...t, [tid]: { tid, folder: p.folder, view: null, error: null, used: Date.now(), side: of } }));
+    setThreads((t) => ({ ...t, [tid]: { tid, folder: p.folder, view: null, error: null, used: Date.now(), side: of, draft: { text: "" } } }));
     core.start(tid, p.folder ?? undefined, p.folder ? undefined : "chat")
       // the core puts the fork in plan mode itself; the side box opens only once its view says plan
       .then(() => core.opIn(tid, { op: "fork", id, model: p.view!.model, effort: p.view!.effort, mode: p.view!.mode, url: route?.url ?? null, key_env: route?.key_env ?? null }))
@@ -514,6 +515,8 @@ export default function App() {
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => setReviewTarget(target && { tid: active, target });
+  const sideCloseRequest = useRef<(() => void) | null>(null);
+  const discardSide = () => closeSide(active);
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -1157,7 +1160,7 @@ export default function App() {
     if (lanes) a.push({ id: "lanes", group: "This project", label: "Compare the lanes", hint: `${lanes.lanes.length} models`, keywords: "best of n lanes", run: () => setShowLanes(true) });
     if (inWorktree) a.push({ id: "worktree-remove", group: "This project", label: "Remove this worktree", hint: "its branch stays", run: () => setWt({ remove: { path: folder! } }) });
     if (view?.session_id && !side) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
-    if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => closeSide(active) });
+    if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
       { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
       { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) });
@@ -1494,7 +1497,7 @@ export default function App() {
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
-              side: inTauri && view?.session_id ? () => (side ? closeSide(active) : openSide(active)) : undefined, sideOpen: !!side,
+              side: inTauri && view?.session_id ? () => (side ? sideCloseRequest.current?.() : openSide(active)) : undefined, sideOpen: !!side,
               pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
               files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
@@ -1615,8 +1618,8 @@ export default function App() {
       {agentHere && !col.over ? <div className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
-        : side && !col.over ? <SideChat key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />
+        : side && !col.over ? <SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />
         : panelOpen && !col.over && <div className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
@@ -1625,8 +1628,8 @@ export default function App() {
       {agentHere && col.over && !reviewing && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
-      {!agentHere && side && col.over && !reviewing && <SideChat over key={side.tid} view={side.view} onClose={() => closeSide(active)} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text).catch(() => {})} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
+      {!agentHere && side && col.over && !reviewing && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>

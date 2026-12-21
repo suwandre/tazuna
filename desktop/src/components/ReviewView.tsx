@@ -19,6 +19,14 @@ const unfinished = new Map<string, string>();
 const SPLIT = "tazuna.review.split";
 // unsent review comments preserved across accidental Esc/close while the window runs (review 24, D3)
 const draftComments = new Map<string, Comment[]>();
+// Keep progress across closing Review, not across a different revision of the diff.
+// Store only a short fingerprint and the viewed paths, never the diff text.
+const progress = new Map<string, { revision: string; paths: Set<string> }>();
+function fingerprint(text: string) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return `${text.length}:${h}`;
+}
 
 // The review: a pane over the conversation (Esc goes back to it), not a dialog over the window, since desktop 0.1.94
 // (design review 9, variant A of mockups/v6.html). Every changed file one under another, the list on the left jumps to
@@ -49,13 +57,17 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const [armedPiece, setArmedPiece] = useState<string | null>(null);
   // per-file Viewed checkmarks scoped to (scope, turn) so switching Uncommitted -> Branch never hides unreviewed files
   const scopeKey = `${scope.scope}:${scope.turn ?? ""}`;
-  const [viewedByScope, setViewedByScope] = useState<Record<string, Set<string>>>({});
-  const viewed = viewedByScope[scopeKey] ?? new Set<string>();
-  const toggleViewed = (path: string) => setViewedByScope((prev) => {
-    const next = new Set(prev[scopeKey] ?? []);
-    if (next.has(path)) next.delete(path); else next.add(path);
-    return { ...prev, [scopeKey]: next };
-  });
+  const progressKey = JSON.stringify([draftKey, scopeKey]);
+  const revision = useMemo(() => fingerprint(review?.text ?? ""), [review?.text]);
+  const [viewed, setViewed] = useState(new Set<string>());
+  const toggleViewed = (path: string) => {
+    const paths = new Set(viewed);
+    if (paths.has(path)) paths.delete(path); else paths.add(path);
+    progress.delete(progressKey);
+    if (paths.size) progress.set(progressKey, { revision, paths });
+    if (progress.size > 64) progress.delete(progress.keys().next().value!);
+    setViewed(paths);
+  };
   const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({}), hunks = useRef<{ key: string; el: HTMLDivElement }[]>([]);
   const [activeHunk, setActiveHunk] = useState<string | null>(null);
   const hunkAt = useRef(-1);
@@ -70,7 +82,11 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   };
   const closeRef = useRef(closeWithNotice);
   closeRef.current = closeWithNotice;
-  const load = () => core.review(scope.scope, scope.turn).catch(() => {});
+  const [loadError, setLoadError] = useState(false);
+  const load = () => {
+    setLoadError(false);
+    return core.review(scope.scope, scope.turn).catch(() => setLoadError(true));
+  };
   const stepHunk = (dir: 1 | -1) => {
     const list = hunks.current.filter((h) => h.el?.isConnected);
     if (!list.length) return;
@@ -88,7 +104,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     const fs = listedRef.current;
     if (!fs.length) return;
     const idx = fs.findIndex((f) => f.path === selRef.current);
-    const next = fs[(idx < 0 ? 0 : idx + dir + fs.length) % fs.length];
+    const next = fs[(Math.max(0, idx) + dir + fs.length) % fs.length];
     setSel(next.path);
     files_.current[next.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
@@ -98,7 +114,12 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     setWriting(null);
     setArmed(null); setArmedPiece(null);
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
-    const off = core.onReview((r) => { if (r.scope === scope.scope && (r.turn ?? undefined) === scope.turn && !r.path) setReview(r); });
+    const off = core.onReview((r) => {
+      if (r.scope !== scope.scope || (r.turn ?? undefined) !== scope.turn || r.path) return;
+      const saved = progress.get(progressKey);
+      setViewed(saved && saved.revision === fingerprint(r.text) ? saved.paths : new Set());
+      setReview(r);
+    });
     load();
     hunkAt.current = -1;
     setActiveHunk(null);
@@ -189,7 +210,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const added = listed.reduce((n, f) => n + f.added, 0), removed = listed.reduce((n, f) => n + f.removed, 0);
   const canMutate = scope.scope === "uncommitted";
   const viewedCount = listed.filter((f) => viewed.has(f.path)).length;
-  const textButton = "rounded px-2 py-0.5 text-[12px] hover:bg-hover";
+  const textButton = "min-h-6 shrink-0 rounded px-2 py-0.5 text-[12px] hover:bg-hover";
   hunks.current = [];
 
   /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow). Commenting
@@ -257,19 +278,19 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         <span className="text-[11.5px] text-muted">Resume</span></button>}
       {c && <div className="flex items-start gap-2 border-y border-line-soft bg-main px-3 py-2 pl-24 font-sans text-[12.5px]">
         <span className="flex-none pt-px text-[11.5px] text-faint">You</span><span className="max-w-[640px] flex-1 text-ink-2">{c.text}</span>
-        <button onClick={() => setComments(comments.filter((x) => x !== c))} title="Remove the comment" aria-label="Remove the comment" className="text-faint hover:text-ink"><X size={12} strokeWidth={1.5} /></button>
+        <button onClick={() => setComments(comments.filter((x) => x !== c))} title="Remove the comment" aria-label="Remove the comment" className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
       </div>}
     </>;
   };
 
   return (
-    <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
+    <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter @container/review absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
       {/* on the conversation's header's row (a drag region as it is), clear of the traffic lights in a narrow window */}
       <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
-        <button onClick={closeWithNotice} title="Back to the conversation (Esc)" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
-          <ChevronLeft size={14} strokeWidth={1.5} />Conversation<kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint">Esc</kbd></button>
+        <button onClick={closeWithNotice} aria-label="Back to the conversation" title="Back to the conversation (Esc)" className="flex min-h-7 flex-none items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
+          <ChevronLeft size={14} strokeWidth={1.5} /><span className="@max-[900px]/review:hidden">Conversation</span><kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint @max-[800px]/review:hidden">Esc</kbd></button>
         <span className="h-4 w-px bg-line-strong" aria-hidden="true" />
-        <span className="font-medium">Review</span>
+        <span className="font-medium @max-[860px]/review:hidden">Review</span>
         <Segmented label="What to review" value={scope.scope} options={scopes}
           onChange={(v) => v === "turn" ? pickTurn(lastTurn.current !== undefined && turns.includes(lastTurn.current) ? lastTurn.current : turns[turns.length - 1])
             : (setScope({ scope: v, turn: undefined }), setSel(null))} />
@@ -282,12 +303,13 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
           </span>
         )}
         <Segmented label="Layout" value={split ? "split" : "unified"} options={[["unified", "Unified"], ["split", "Split"]]} onChange={(v) => setSplit(v === "split")} />
-        {comments.length > 0 && <button onClick={send} className={accentButton}>
-          Send {comments.length} comment{comments.length === 1 ? "" : "s"}</button>}
+        {comments.length > 0 && <button onClick={send} className={`${accentButton} flex-none`}>
+          Send {comments.length} <span className="@max-[860px]/review:sr-only">comment{comments.length === 1 ? "" : "s"}</span></button>}
       </div>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Changed files" className="flex w-60 flex-none flex-col overflow-auto border-r border-line-soft p-2">
-          {!review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
+          {loadError ? <div role="alert" className="px-2 py-1.5 text-[12.5px] text-muted">Couldn’t load changes. <button onClick={load} className={quietButton}>Retry</button></div>
+            : !review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
           {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{review.scope === "branch" && review.base && !review.text ? review.base : "No changes."}</div>}
           {listed.length > 0 && <div className="mb-1 px-2 py-2">
             <div className="mb-1.5 flex items-center justify-between text-[12px]">
@@ -298,6 +320,11 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
               <div className={`h-full transition-[width] ${viewedCount === listed.length ? "bg-ok" : "bg-live"}`} style={{ width: `${100 * viewedCount / listed.length}%` }} />
             </div>
           </div>}
+          {listed.length > 1 && viewedCount < listed.length && <button type="button" className="mb-1 flex min-h-7 items-center justify-between rounded-md px-2 text-[12px] text-accent-ink hover:bg-hover" onClick={() => {
+            const at = Math.max(0, listed.findIndex((f) => f.path === sel));
+            const next = [...listed.slice(at + 1), ...listed.slice(0, at + 1)].find((f) => !viewed.has(f.path));
+            if (next) { setSel(next.path); files_.current[next.path]?.scrollIntoView({ block: "start" }); }
+          }}>Next unreviewed<ChevronDown size={13} /></button>}
           {listed.map((f) => {
             const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
             const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
@@ -323,12 +350,17 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" />
         <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
-          {!review && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
+          {!review && !loadError && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
+          {review && !files.length && <div className="mx-auto max-w-[360px] py-16 text-center">
+            <p className="font-prose text-[21px] text-ink">No changes to review</p>
+            <p className="mt-2 text-[13px] text-muted">Try a different scope or return to the conversation.</p>
+            <button className={`mt-4 ${quietButton}`} onClick={closeWithNotice}>Back to conversation</button>
+          </div>}
           {listed.map((f) => {
             const isViewed = viewed.has(f.path);
             return (
             <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 rounded-lg border border-line bg-card">
-              <div className={`sticky top-0 z-10 flex items-center gap-2.5 border-b border-line bg-field px-3 py-2 ${isViewed ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
+              <div className={`sticky top-0 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line bg-field px-3 py-2 ${isViewed ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
                 <span className={`min-w-0 truncate font-mono text-[12.5px] ${isViewed ? "text-muted" : "text-ink"}`}>{f.path}</span>
                 <Counts added={f.added} removed={f.removed} className="text-[12px]" />
                 <span className="flex-1" />

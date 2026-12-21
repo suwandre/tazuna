@@ -235,7 +235,8 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
   const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true) : undefined, compacted].filter(Boolean).join(" ") || undefined;
   const copyText = [
     `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
-    ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
+    ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${priced && c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
+    ...(ran.length ? [`Tools: ${toolsSaid || ran.length} (${took(toolMs)})`] : []),
     `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, meta.estimate)}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
     ...gaps(meta), ...(why ? [why] : []),
   ].join("\n");
@@ -305,6 +306,8 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
     ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
     `Total: ${priceSaid(s.total, s.about)}${plans.length ? " (includes plan usage at API prices, not billed)" : ""}`,
     ...s.paid.map(([provider, cost]) => `  ${provider}: ${priceSaid(cost, s.about)}`),
+    ...(s.unknown ? [`${s.unknown} turn(s) with unknown costs excluded.`] : []),
+    ...gaps({ cost: 0, unknownCalls: s.unknownCalls, uncounted: s.uncounted }),
   ].join("\n");
   return (
     <Slip float title="This conversation" right={<span className="inline-flex items-center">{turns.length} turn{turns.length === 1 ? "" : "s"}<CopyReceipt text={copyText} /></span>}>

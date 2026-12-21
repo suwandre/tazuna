@@ -16,6 +16,27 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.7.0 (2026-12-21): keep your place in Review, protect side drafts and edit whole characters
+
+What changes for you: in the terminal, Left, Right, Backspace and Delete now treat a joined emoji or a letter with
+combining accents as one character. On desktop, a second click while a receipt is closing opens it again. Review
+remembers viewed files in this window until the diff changes. Use **Next unreviewed** to pick up where you left off.
+
+- **Desktop:** Docking a side chat keeps its draft. Closing asks before discarding it. Search no longer opens stale
+  results, and failed searches and diffs offer a way back. The start page, sidebar, command list and approval controls
+  are easier to navigate by keyboard and in smaller windows.
+- **Models and spending:** Filter by Plan, Loopback or Servers without switching models. A loopback address does not
+  guarantee local processing. Invalid server addresses and spending caps get feedback; clearing a cap explicitly says
+  **Remove cap**. Receipts distinguish plan value from charges.
+- **Reading:** Shell pipelines keep their table cells in both apps. On desktop, wrap individual code blocks without
+  changing what gets copied, and see when copying failed.
+- **Terminal:** Zen keeps the end of long paths in view. Cockpit gives the transcript more room in short panes.
+  Compact receipts keep prices visible, and `/resume` gives names priority over counts.
+
+Mac builds, 0.6.0 → 0.7.0: CLI 8,165,840 → 8,165,872 bytes; desktop JS + CSS, summed per-file gzip at level 9,
+358,531 → 361,696 bytes. 614 Rust tests passed, 5 ignored. The reviewed frontend passed 66 fixture checks each
+in Chromium and WebKit (`desktop/review/journeys.cjs`). No paid model calls.
+
 ## Own loops on a second model, Qwen3.8 Flash, 2026-12-21 (bench only)
 
 tazuna 0.4.27's own loop against OMP, pi, OpenCode and Freehand on Qwen3.8 Flash through the Qwen Cloud coding plan, on

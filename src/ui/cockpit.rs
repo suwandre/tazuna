@@ -40,7 +40,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let left = Line::from(mark(th));
     // a terminal under 110 columns (80x24, macOS Terminal's own size) has no room for the instrument column: the
     // transcript gets the width and the header the cost (until 0.1.180 the column took half of 80 and answers wrapped at 38)
-    let narrow = body.width < 110;
+    // A wide but short terminal (split pane, long draft) cannot show a useful rail.
+    // Fall back to the full-width transcript rather than clipping the instruments.
+    let narrow = body.width < 110 || body.height < 22;
     // full never asks: its pill in the header too, which every width and state shows (the box's hides while typing)
     let full = if v.live && v.mode == "full" { [mode_pill("full", th, false), vec![Span::raw("   ")]].concat() } else { vec![] };
     let status_at = full.len();
@@ -48,8 +50,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // status in both layouts, without displacing the model on narrow terminals.
     let esc = if working(s, v) && v.asking.is_none() { esc_hint(v) } else { "" };
     let esc = if header.width >= 80 { esc } else { "" };
+    // On a wide desk the session already shows the live state. Use that space in
+    // the header for the shortcut only; narrow layouts still need both.
+    let status = if narrow || !v.live || v.asking.is_some() { format!("{glyph} {label}{esc}").trim_start().to_string() } else { esc.trim().to_string() };
     let mut right = [full, vec![
-        Span::styled(format!("{glyph} {label}{esc}").trim_start().to_string(), st(color)),
+        Span::styled(status, if narrow || !v.live || v.asking.is_some() { st(color) } else { st(th.dim) }),
         Span::styled("   ", st(th.faint)),
         Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.text)),
         Span::styled(if s.effort.is_empty() { " ".into() } else { format!("  {} ", s.effort) }, st(th.dim)),
@@ -464,7 +469,15 @@ fn dur(secs: f64) -> String {
 }
 
 /// Shortens a path from the left so the file name stays visible.
-fn fit_path(p: &str, width: usize) -> String {
-    let n = p.chars().count();
-    if n <= width { p.to_string() } else { format!("…{}", p.chars().skip(n + 1 - width).collect::<String>()) }
+pub(super) fn fit_path(p: &str, width: usize) -> String {
+    if width == 0 { return String::new(); }
+    if p.width() <= width { return p.to_string(); }
+    let mut start = p.len();
+    let mut used = 1;
+    for (i, cluster) in p.grapheme_indices(true).rev() {
+        used += cluster.width();
+        if used > width { break; }
+        start = i;
+    }
+    format!("…{}", &p[start..])
 }

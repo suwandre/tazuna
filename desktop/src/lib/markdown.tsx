@@ -5,7 +5,8 @@
 // raw HTML, so a reply cannot inject markup. A web link opens in the browser through the core's opener (http and https
 // only), never inside the window; a link to a file here opens the read-only preview, or a page, PDF or picture its app.
 import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, WrapText } from "lucide-react";
+import { toast } from "./toast";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 
@@ -173,18 +174,31 @@ export function fenceLang(raw?: string | null): string | null {
   return EXT[l] ?? null;
 }
 
-const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+// A pipe in inline code (a shell pipeline), or an escaped one, isn't a column break.
+function cells(row: string) {
+  const parts = [""];
+  for (const token of row.trim().replace(/^\|/, "").replace(/\|$/, "").match(/`[^`]*`|\\\||[^`|\\]+|./g) ?? []) {
+    if (token === "|") parts.push("");
+    else parts[parts.length - 1] += token === "\\|" ? "|" : token;
+  }
+  return parts.map((c) => c.trim());
+}
 
 /** A fenced block: its language and a copy button over it (until desktop 0.1.74 a bare box). */
 function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
   const [done, setDone] = useState(false);
-  const copy = () => { navigator.clipboard?.writeText(lines.join("\n")).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }, () => {}); };
+  const [wrap, setWrap] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(lines.join("\n")); setDone(true); setTimeout(() => setDone(false), 1400); }
+    catch { toast("Could not copy the code. Select it and copy manually.", { kind: "error" }); }
+  };
   const norm = fenceLang(lang);
   return (
     <div className="code-block">
-      <div className="code-head"><span>{lang || "code"}</span>
+      <div className="code-head"><span title={lang || undefined}>{lang || "code"}</span>
+        <button type="button" className="ml-auto" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines"><WrapText size={13} strokeWidth={1.5} />Wrap</button>
         <button onClick={copy} title="Copy the code">{done ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}</button></div>
-      <pre><code>{lines.map((l, i) => code(l, i, true, norm))}</code></pre>
+      <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><code>{lines.map((l, i) => code(l, i, true, norm))}</code></pre>
     </div>
   );
 }
@@ -374,7 +388,7 @@ export async function demo() {
   if (hl("name: Build and test", "yaml").includes("tok-keyword") || !hl("on: true", "yaml").includes('tok-keyword">true') || hl("<p>for this</p>", "html").includes("tok-keyword")) throw new Error("markdown: keywords in data");
   if (!hl("select id from t", "sql").includes('tok-keyword">select') || !hl("readonly x: string", "ts").includes('tok-keyword">readonly') || renderToStaticMarkup(<>{code("it is done and not or", 0)}</>).includes("tok-keyword")) throw new Error("markdown: keywords by language");
   for (const want of ["<h3>Why</h3>", "<em>now</em>", '<ol start="2"><li>second<ul><li>nested</li><li><strong>two</strong></li></ul></li><li>third</li></ol>',
-    '<div class="code-head"><span>py</span>', "<pre>", "<blockquote>", 'style="text-align:right"', 'href="https://example.com"', 'href="https://tazuna.dev"',
+    '<div class="code-head"><span title="py">py</span>', "<pre ", "Wrap long lines", "<blockquote>", 'style="text-align:right"', 'href="https://example.com"', 'href="https://tazuna.dev"',
     "tok-comment", "tok-string", "tok-keyword"]) {
     if (!html.includes(want)) throw new Error(`markdown: missing ${want}\n${html}`);
   }

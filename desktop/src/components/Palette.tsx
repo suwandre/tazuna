@@ -53,6 +53,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
   const [sel, setSel] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [failed, setFailed] = useState(false);
   const dialog = useDialog();
   const list = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,17 +84,21 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
     if (mode !== "msgs" || !inTauri || !searchDirs.length) return;
     const trimmed = q.trim();
     latestQuery.current = trimmed;
-    if (trimmed.length < 2) { setHits([]); setSearching(false); return; }
+    // Never leave the previous query's first result actionable under new text.
+    setHits([]); setFailed(false);
+    if (trimmed.length < 2) { setSearching(false); return; }
     setSearching(true);
-    const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => setSearching(false)); }, 180);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => {
+      if (latestQuery.current === trimmed) { setSearching(false); setFailed(true); }
+    }); }, 180);
+    return () => { clearTimeout(t); latestQuery.current = ""; };
   }, [mode, q, searchDirs.join("|")]);
   useEffect(() => setSel(0), [q, mode, hits.length]);
   useEffect(() => { list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closeRef.current(); } };
     window.addEventListener("keydown", esc, true);
     return () => window.removeEventListener("keydown", esc, true);
   }, []);
@@ -118,9 +123,10 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
         className="tz-dialog flex max-h-[60vh] w-[580px] max-w-[calc(100vw-5rem)] flex-col self-start overflow-hidden rounded-xl border border-line-strong bg-main">
         <div className="flex items-center gap-2 border-b border-line-soft px-3.5 py-2.5 text-muted">
           <Search size={15} strokeWidth={1.5} className="flex-none" />
-          <input ref={inputRef} autoFocus value={q} onChange={(e) => setQ(e.target.value)}
+          <input ref={inputRef} autoFocus value={q} aria-label={mode === "msgs" ? "Search messages" : "Search commands"} onChange={(e) => setQ(e.target.value)}
             placeholder={mode === "msgs" ? "Search inside all past messages…" : "Type a command, a conversation or a model"}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
               else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
               else if (e.key === "Tab" && !e.shiftKey && inTauri && onOpenHit && searchDirs.length > 0) { e.preventDefault(); switchMode(mode === "all" ? "msgs" : "all"); }
@@ -136,7 +142,9 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
             <>
               {q.trim().length < 2 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Type at least 2 characters to search across all saved conversations.</div>}
               {q.trim().length >= 2 && searching && hits.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Searching conversations…</div>}
-              {q.trim().length >= 2 && !searching && hits.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">No messages match “{q.trim()}”.</div>}
+              {q.trim().length >= 2 && !searching && hits.length === 0 && <div role="status" className="px-4 py-5 text-[12.5px] text-muted [overflow-wrap:anywhere]">
+                {failed ? "Could not search conversations. Edit your query to try again." : <>No messages match “{q.trim()}”. Try fewer words.</>}
+              </div>}
               {hits.map((h, i) => (
                 <button key={`${h.dir}:${h.id}`} data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
                   className={`flex w-full flex-col gap-0.5 px-3.5 py-2 text-left ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
@@ -150,7 +158,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], home, o
             </>
           ) : (
             <>
-              {rows.length === 0 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Nothing matches</div>}
+              {rows.length === 0 && <div role="status" className="px-4 py-5 text-[12.5px] text-muted">Nothing matches. {inTauri && onOpenHit && searchDirs.length > 0 && <button onClick={() => switchMode("msgs")} className="min-h-6 rounded px-1 text-accent-ink hover:bg-hover">Search inside messages</button>}</div>}
               {rows.map((a, i) => (
                 <div key={a.id}>
                   {(i === 0 || rows[i - 1].group !== a.group) && <div className="px-3.5 pb-0.5 pt-2 text-[11.5px] font-medium text-faint">{a.group}</div>}

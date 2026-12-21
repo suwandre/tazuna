@@ -8,6 +8,7 @@ export function installTooltips() {
   const tip = document.createElement("div");
   tip.className = "tz-tip";
   tip.setAttribute("role", "tooltip");
+  tip.setAttribute("aria-hidden", "true");
   document.body.appendChild(tip);
   let at: HTMLElement | null = null, text = "", timer = 0, named = false, said = false, pressed = false, quiet = false, armed = false;
   // nested `[title]` ancestors stashed while hovering a child with its own title (e.g. receipt <time> inside <button>):
@@ -16,6 +17,7 @@ export function installTooltips() {
   const hide = () => {
     clearTimeout(timer);
     tip.classList.remove("on");
+    tip.setAttribute("aria-hidden", "true");
     // back only if nothing set a new one meanwhile (React, when the title changed)
     if (at?.isConnected && !at.hasAttribute("title")) at.setAttribute("title", text);
     for (const [anc, t] of stashed) if (anc.isConnected && !anc.hasAttribute("title")) anc.setAttribute("title", t);
@@ -30,6 +32,7 @@ export function installTooltips() {
   const soon = (el: HTMLElement, wait: number, byPointer: boolean) => { clearTimeout(timer); timer = window.setTimeout(() => at === el && !(byPointer && pressed) && show(el), wait); };
   const show = (el: HTMLElement) => {
     tip.textContent = text;
+    tip.removeAttribute("aria-hidden");
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), gap = 6;
     const below = r.bottom + gap + t.height <= window.innerHeight - 4;
     tip.style.left = `${Math.round(Math.max(6, Math.min(r.left + r.width / 2 - t.width / 2, window.innerWidth - t.width - 6)))}px`;
@@ -94,6 +97,8 @@ export function installExits() {
     for (const r of records) for (const n of r.removedNodes) {
       // still there: React's development mode takes a new element out and puts it back once; skip tooltips
       if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop") || n.classList.contains("tz-out") || n.classList.contains("tz-tip")) continue;
+      // Motion can be reduced after startup. Never clone a large source preview for a 110 ms fade.
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || n.querySelector("[data-peek-dialog]")) continue;
       const ghost = n.cloneNode(true) as HTMLElement;
       ghost.removeAttribute("id");
       ghost.removeAttribute("role");

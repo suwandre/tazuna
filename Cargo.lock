@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "tazuna"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -1553,6 +1553,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tachyonfx",
+ "unicode-segmentation",
  "unicode-width",
  "ureq",
 ]

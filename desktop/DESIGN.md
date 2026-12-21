@@ -585,7 +585,8 @@ arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse 
   reply's steps unfold and fold in height (180 ms and 150 ms). The fold's close keeps its last frame until the body is
   taken out (`fill: "forwards"`, `useFold`, Transcript.tsx): without it the finished animation let go for the frame
   before that removal and the whole slip flashed back at full height on its way out (the user's recording, 2026-11-26);
-  a second press while it shuts starts nothing.
+  a second press while it shuts reverses it from the current frame. An interrupt during opening closes from the
+  height already drawn. A large source preview closes without copying its entire DOM for a fade.
 - What closes fades out where it was (`tz-out`, 110 ms; lib/chrome.ts does it for every menu and dialog), and the work
   panel's column slides open and shut, the reading column gliding to the centre of what is left with it (design review
   14); over the conversation it opens as a popover does (`tz-pop`). While its edge is dragged nothing transitions

@@ -1,6 +1,7 @@
 //! The composer's text editing: a cursor, readline-style keys, and history of sent messages (kept across sessions).
 
 use std::path::PathBuf;
+use unicode_segmentation::UnicodeSegmentation;
 
 const HISTORY_MAX: usize = 500;
 /// Undo steps kept; the oldest go first.
@@ -107,9 +108,10 @@ impl Editor {
 
     pub fn backspace(&mut self) {
         self.run_on(false, false, std::time::Instant::now());
-        if !self.cut_selection() && let Some(c) = self.text[..self.cursor].chars().next_back() {
-            self.cursor -= c.len_utf8();
-            self.text.remove(self.cursor);
+        if !self.cut_selection() && self.cursor > 0 {
+            let end = self.cursor;
+            self.left();
+            self.text.replace_range(self.cursor..end, "");
         }
         self.run = Some((self.cursor, std::time::Instant::now(), false));
     }
@@ -117,7 +119,10 @@ impl Editor {
     pub fn delete(&mut self) {
         self.run_on(false, false, std::time::Instant::now());
         if !self.cut_selection() && self.cursor < self.text.len() {
-            self.text.remove(self.cursor);
+            let start = self.cursor;
+            self.right();
+            self.text.replace_range(start..self.cursor, "");
+            self.cursor = start;
         }
         self.run = Some((self.cursor, std::time::Instant::now(), false));
     }
@@ -146,14 +151,14 @@ impl Editor {
     }
 
     pub fn left(&mut self) {
-        if let Some(c) = self.text[..self.cursor].chars().next_back() {
-            self.cursor -= c.len_utf8();
+        if let Some(cluster) = self.text[..self.cursor].graphemes(true).next_back() {
+            self.cursor -= cluster.len();
         }
     }
 
     pub fn right(&mut self) {
-        if let Some(c) = self.text[self.cursor..].chars().next() {
-            self.cursor += c.len_utf8();
+        if let Some(cluster) = self.text[self.cursor..].graphemes(true).next() {
+            self.cursor += cluster.len();
         }
     }
 
@@ -753,6 +758,24 @@ mod tests {
         assert_eq!(e.text, "");
         e.kill_to_start();
         assert_eq!(e.text, "", "at the very start: nothing to delete");
+    }
+
+    #[test]
+    fn edit_whole_graphemes() {
+        for glyph in ["e\u{301}", "👩🏽‍💻", "🇯🇵", "手", "\r\n"] {
+            let mut e = Editor::default();
+            e.insert(&format!("a{glyph}b"));
+            e.left(); e.left();
+            assert_eq!(e.cursor, 1);
+            e.right();
+            assert_eq!(e.cursor, 1 + glyph.len());
+            e.backspace();
+            assert_eq!(e.text, "ab");
+            assert!(e.undo());
+            e.left(); e.delete();
+            assert_eq!(e.text, "ab");
+            assert_eq!(e.cursor, 1);
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ import { useCold } from "../lib/live";
 import { useDialog } from "../lib/dialog";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
 import { Slot } from "../lib/slots";
+import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
 import { accentButton, quietButton } from "./Controls";
@@ -277,6 +278,13 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     }
   }, [draft?.n]);
   const attach = (paths: string[]) => paths.length && setFiles((f) => [...new Set([...f, ...paths])]);
+  const [pasting, setPasting] = useState(0);
+  const paste = async (image: Promise<string | null>) => {
+    setPasting((n) => n + 1);
+    try { const path = await image; if (path) attach([path]); }
+    catch { toast("Could not attach the image. Try choosing the file instead.", { kind: "error" }); }
+    finally { setPasting((n) => n - 1); }
+  };
   useEffect(() => {
     if (!onDrop) return;
     const off = onDrop(attach, setDragging);
@@ -301,7 +309,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   // one that continues from an earlier conversation goes as it is sent, never held in the window behind a reply (the hold
   // keeps words alone)
   const send = (now = false) => {
-    if (readOnly || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
+    if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     const t = composed({ text, files });
     if (!t) return;
     if (text.trim()) pushHistory(text);
@@ -309,7 +317,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     histIdx.current = null;
     (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null);
   };
-  const ready = !readOnly && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
+  const ready = !readOnly && !pasting && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
   const cold = useCold(cache);
   return (
     <footer className="px-7 pb-[22px] pt-2.5">
@@ -330,14 +338,15 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
         <textarea ref={mirror} aria-hidden="true" tabIndex={-1} readOnly rows={1}
           className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden pb-3 pt-0.5" />
         {numbersTop && numbers}
+        {pasting > 0 && <div role="status" className="mb-2 flex items-center gap-2 text-[12px] text-muted"><LoaderCircle size={13} className="animate-spin" />Attaching {pasting === 1 ? "image" : `${pasting} images`}…</div>}
         {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} empty={"empty" in menu ? menu.empty : undefined} sel={sel} onHover={setSel} onPick={take} /></div>}
         {from && (
           <div className="mb-2 flex">
             <span title="A summary of it goes in front of your message, once; the message shows what was sent" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
               <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="truncate">Continues from “{from.title}”</span>
-              {busy && <span className="flex flex-none items-center text-faint"><Sep />goes once this reply ends</span>}
-              <button onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="flex-none rounded p-0.5 text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+              {busy && <span className="flex flex-none items-center text-faint"><Sep />Send when this reply ends</span>}
+              <button onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
             </span>
           </div>
         )}
@@ -347,7 +356,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
           </div>
         )}
         <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { completion.current = null; histIdx.current = null; setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-expanded={!!menu} aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // A file copied in Finder brings its name as text too: the image alone goes in
           onPaste={(e) => {
@@ -356,9 +365,9 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
             const images = [...files].filter((f) => f.type.startsWith("image/"));
             if (images.length) {
               e.preventDefault();
-              Promise.all(images.map(onPasteImage)).then(attach).catch((err) => console.error(`paste: ${err}`));
-            } else if (!files.length && !types.length) {
-              onPasteClipboardImage?.().then((path) => { if (path) attach([path]); }).catch((err) => console.error(`paste: ${err}`));
+              for (const image of images) void paste(onPasteImage(image));
+            } else if (!files.length && !types.length && onPasteClipboardImage) {
+              void paste(onPasteClipboardImage());
             }
           }}
           onKeyDown={(e) => {
@@ -568,7 +577,7 @@ export function WherePill({ composer: c }: { composer: ComposerBag }) {
     <span className="relative">
       <button onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where it runs: a chat, or a project's folder"
         className={pill}>
-        {w.folder ? <FolderOpen size={14} strokeWidth={1.5} /> : <MessageCircle size={14} strokeWidth={1.5} />}{w.label}<ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
+        {w.folder ? <FolderOpen size={14} strokeWidth={1.5} /> : <MessageCircle size={14} strokeWidth={1.5} />}<span className="truncate" title={w.label}>{w.label}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
       </button>
       {open && (
         // downward: on the start screen the box sits under the heading, which an upward menu covered
@@ -635,7 +644,7 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
   return (
     <span className="relative">
       <button disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={pill}>
-        <Zap size={14} strokeWidth={1.5} />{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}
+        <Zap size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={current?.model ?? c.session.model}>{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
         {!c.sendBlocked && effort && <span className="flex items-center text-faint"><Sep />{effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
       </button>

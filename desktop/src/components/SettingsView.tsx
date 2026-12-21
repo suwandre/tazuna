@@ -109,6 +109,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [hotkeyNote, setHotkeyNote] = useState("");
   const [cap, setCap] = useState<string | null>(null);
   const [capSaved, setCapSaved] = useState(false);
+  const [savingCap, setSavingCap] = useState(false);
+  // Only an intentionally empty field removes a cap. Infinity serializes as JSON null.
+  const amount = cap?.trim() ?? "";
+  const invalidCap = !!amount && (!/^(?:\d+\.?\d*|\.\d+)$/.test(amount) || !Number.isFinite(Number(amount)));
   const [hookSaved, setHookSaved] = useState(false);
   // Claude's auto-compact: the last choice ("default", "80"), shown at once with a spinner until the settings come back with
   // it (an older reply does not end it; the newest click wins), a send that failed, or 6 s; then "Not saved" where it did not
@@ -486,9 +490,14 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
               <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">${(st.spent_24h ?? 0).toFixed(2)}</span>. Empty: no cap.</>}>
                 {capSaved && <span role="status" className="text-[12px] text-ok">Saved</span>}
                 <span className="text-ink-2">$</span>
-                <input value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => { setCap(e.target.value); setCapSaved(false); }} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input}`} />
-                <button disabled={cap == null || (cap.trim() !== "" && !(Number(cap) >= 0))} onClick={() => core.setSpendCap(cap!.trim() === "" ? null : Number(cap)).then(() => { setCap(null); setCapSaved(true); setTimeout(() => setCapSaved(false), 2500); refresh(); })} className={button}>Save</button>
+                <input disabled={savingCap} aria-invalid={invalidCap} aria-describedby={invalidCap ? "cap-error" : undefined} value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => { setCap(e.target.value); setCapSaved(false); }} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input} aria-invalid:border-bad`} />
+                <button disabled={cap == null || invalidCap || savingCap} onClick={() => {
+                  setSavingCap(true);
+                  core.setSpendCap(amount ? Number(amount) : null).then(() => { setCap(null); setCapSaved(true); setTimeout(() => setCapSaved(false), 2500); refresh(); })
+                    .catch(() => toast("Could not save the spending cap. Your entry is still here.", { kind: "error" })).finally(() => setSavingCap(false));
+                }} className={button}>{savingCap ? "Saving…" : cap != null && !amount ? "Remove cap" : "Save"}</button>
               </Row>
+              {invalidCap && <div id="cap-error" role="alert" className="px-4 py-2 text-[12px] text-bad">Enter a dollar amount such as 1.50, or 0 to block paid runs.</div>}
               <Row title="Usage and spending" note="Live quotas, credits, cache savings, and cost by day and model.">
                 <button onClick={() => { onClose(); openUsage(); }} className={button}>Open Usage</button>
               </Row>

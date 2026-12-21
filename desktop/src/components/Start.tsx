@@ -1,4 +1,4 @@
-import { CircleAlert, FolderOpen, MessageSquare, Plus, RotateCcw } from "lucide-react";
+import { ArrowUpRight, CircleAlert, FolderOpen, History, MessageSquare, Plus, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import { age } from "./Sidebar";
 import { Sep } from "./Sep";
@@ -57,8 +57,8 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
   composer: ReactNode; recent: StartItem[]; projects: StartProject[];
   onResume: (s: StartItem) => void; onProject: (path: string) => void; onFolder: () => void;
 }) {
-  const row = "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-hover focus-visible:outline-offset-[-2px]";
-  const head = "mx-2 mb-1 flex border-b border-line pb-2 text-[12.5px] font-medium text-muted";
+  const row = "group flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left hover:bg-hover focus-visible:outline-offset-[-2px]";
+  const head = "mx-2 mb-1 flex items-center gap-2 border-b border-line pb-2 text-[13px] font-medium text-ink-2";
   return (
     // the block in the middle of the page, a little above it (it sat 12% from the top, and a tall window was empty in its
     // lower half, desktop 0.1.75); my-auto, not justify-center, so a short window still scrolls to its top. A short window
@@ -71,7 +71,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
           mockups/v8.html: the page read like every other harness's start). Without a run today, the line that says what
           the box is for, as before: no zeros. */}
       <div className="mb-5 [@media(max-height:720px)]:mb-2"><Mark size={40} /></div>
-      <h2 className="mb-1.5 max-w-full text-balance text-center font-prose text-[30px] font-normal leading-tight tracking-[-0.02em] text-ink [overflow-wrap:anywhere]">
+      <h2 className="mb-2 max-w-[700px] text-balance text-center font-prose text-[clamp(28px,3vw,36px)] font-normal leading-tight tracking-[-0.025em] text-ink [overflow-wrap:anywhere]">
         {place ? <>What are we working on in {place}?</> : "What are we working on?"}</h2>
       {today ? (
         <button onClick={onUsage} title="Today on this machine, from the run log. Opens the usage page" className="mb-3 flex items-center rounded-md px-2 py-0.5 text-[13px] tabular-nums text-muted hover:bg-hover">
@@ -94,19 +94,20 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
         <div className={`mt-3 grid w-full max-w-[756px] grid-cols-1 gap-6 px-5 ${recent.length > 0 && !place ? "sm:grid-cols-2" : ""}`}>
           {recent.length > 0 && (
             <section className="min-w-0">
-              <div className={head}>Pick up where you left off</div>
+              <div className={head}><History size={15} strokeWidth={1.5} />Recent conversations</div>
               {recent.map((s) => (
                 // the tooltip says the whole first message, only where the row does not show all of it (a cut title's
                 // tooltip was the cut title, "…and add…", design review 12)
                 <button key={s.id} onClick={() => onResume(s)} title={s.full || s.title} data-tip-clip={(s.full || s.title).toLowerCase() === s.title.toLowerCase() ? "" : undefined} className={row}>
                   <span className="min-w-0 flex-1"><span data-tip-text className="block truncate text-ink">{s.title}</span><span className="block truncate text-[11.5px] text-faint">{s.place}</span></span>
-                  <span className="flex-none text-[11.5px] tabular-nums text-faint">{age(s.at)}</span>
+                  <span className="relative flex-none text-[11.5px] tabular-nums text-faint"><span className="group-hover:invisible group-focus-visible:invisible">{age(s.at)}</span>
+                    <ArrowUpRight aria-hidden="true" size={15} className="absolute right-0 top-0 hidden text-accent-ink group-hover:block group-focus-visible:block" /></span>
                 </button>
               ))}
             </section>
           )}
           {!place && <section className="min-w-0">
-            <div className={head}>Start in a project</div>
+            <div className={head}><FolderOpen size={15} strokeWidth={1.5} />Start in a project</div>
             {projects.map((p) => (
               <button key={p.path} onClick={() => onProject(p.path)} title={p.path} className={row}>
                 <FolderOpen size={14} strokeWidth={1.5} className="flex-none text-muted" />
@@ -114,7 +115,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
                   <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{tilde(p.path, home)}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
               </button>
             ))}
-            <button onClick={onFolder} className={row}>
+            <button onClick={onFolder} className={`${row} ${projects.length ? "" : "border border-dashed border-line-strong bg-card py-4!"}`}>
               <Plus size={14} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="min-w-0 flex-1 text-ink">Open a folder…</span>
             </button>

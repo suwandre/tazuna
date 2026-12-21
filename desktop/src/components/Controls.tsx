@@ -37,7 +37,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, w
     ro.observe(el);
     return () => ro.disconnect();
   }, [at, options.length]);
-  const role = (v: T) => (tabs ? { role: "tab", "aria-selected": v === value, id: `${tabs}-tab-${v}`, "aria-controls": `${tabs}-${v}` } : { role: "radio", "aria-checked": v === value });
+  const role = (v: T) => (tabs ? { role: "tab", "aria-selected": v === value, id: `${tabs}-tab-${v}`, "aria-controls": v === value ? `${tabs}-${v}` : undefined } : { role: "radio", "aria-checked": v === value });
   return (
     <span ref={track} role={tabs ? "tablist" : "radiogroup"} aria-label={label} onKeyDown={(e) => rovingKeys(e, options.map(([v]) => v), at, (v) => onChange(v, true))} className={`relative inline-flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] ${wrap ? "flex-wrap" : ""}`}>
       {thumb && <span aria-hidden="true" className="tz-seg-thumb" style={{ left: thumb.left, top: thumb.top, width: thumb.width, height: thumb.height }} />}
@@ -137,7 +137,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
   };
   return createPortal(
     <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, opacity: pos ? undefined : 0 }}
-      className="tz-pop fixed z-50 min-w-[200px] max-w-[320px] rounded-xl border border-line-strong py-1 text-[13px] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
+      className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-1 text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
       {children}
     </div>, document.body);
 }

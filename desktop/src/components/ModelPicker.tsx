@@ -124,7 +124,7 @@ export function ProviderTabs({ providers, value, onChange, className = "" }: { p
         className={`flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] ${mask}`}>
         {providers.map((p, i) => (
           <button key={p} type="button" role="tab" aria-selected={value === p} tabIndex={i === at ? 0 : -1} onClick={() => onChange(p)}
-            className={`flex-none whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] ${value === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{unDot(p)}</button>
+            className={`flex-none whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] ${value === p ? "border-accent/40 bg-selected font-medium text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>{unDot(p.replace(/^provider:/, ""))}</button>
         ))}
       </div>
       {edges.right && (
@@ -157,6 +157,16 @@ function byLevel(rows: ModelChoice[]): ModelChoice[] {
 
 /** The picker's first group with nothing typed: the free models that run now. */
 const FREE = "\u0000free";
+const routeFilters: Record<string, (c: ModelChoice) => boolean> = {
+  Free: (c) => !c.model_server && isFree(c),
+  Plan: (c) => c.price === "plan",
+  Loopback: (c) => {
+    if (!c.url) return false;
+    try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(c.url).hostname); }
+    catch { return false; }
+  },
+  Servers: (c) => !!c.model_server,
+};
 
 /** What an effort level does, where it was measured (the realwork bench, 2026-12-03): low on SWE-2.1 ran 3x faster and scored
  * 0.9 lower (worse on 9 of 11 tasks); no thinking on Caffeine's router collapsed (half the runs hit the cost cap); Opus above
@@ -206,7 +216,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   const box = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 420, 460);
+  const place = usePlace(box, 480, 554);
   // above the box it opens as tall as the room there and stays so: it grew and shrank from its bottom as you typed, and the
   // search field went from y 207 to 72 to 318 (design review 14); the list scrolls inside. Below the box its top is fixed
   // anyway, and it is as tall as what it lists
@@ -254,13 +264,13 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const pending = models?.catalogs?.filter(({ state }) => state !== "ready").map(({ provider }) => provider);
     if (pending?.length) setSeenPending((seen) => pending.every((p) => seen.has(p)) ? seen : new Set([...seen, ...pending]));
   }, [models?.catalogs]);
-  // providers with at least one runnable model, for quick filtering on large catalogs
+  // Filter by verifiable route properties, never infer privacy or quality from a name.
   const providers = useMemo(() => {
-    const all = models?.choices ?? [], seen = new Set<string>();
-    let anyFree = false;
-    for (const c of all) if (!c.why_not) { seen.add(c.provider); if (isFree(c)) anyFree = true; }
-    return ["All", ...(anyFree ? ["Free"] : []), ...seen];
+    const usable = (models?.choices ?? []).filter((c) => !c.why_not);
+    const filters = Object.keys(routeFilters).filter((name) => usable.some(routeFilters[name]));
+    return ["All", ...filters, ...new Set(usable.map((c) => `provider:${c.provider}`))];
   }, [models]);
+  useEffect(() => { if (models && !providers.includes(prov)) setProv("All"); }, [providers, prov, models]);
   const quick = useMemo(() => {
     if (q.trim() || prov !== "All" || !models) return [];
     const usable = new Map(models.choices.filter((c) => !c.why_not).map((c) => [choiceKey(c), c]));
@@ -273,7 +283,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     // where several providers have it
     const same = () => { const name = modelLabel(current), s = all.filter((c) => c.model === current || modelLabel(c.model) === name); return s.find((c) => c.provider === "Claude") ?? s.find((c) => !c.why_not) ?? s[0]; };
     const cur = all.find((c) => c.current) ?? (current ? same() : undefined);
-    const inProv = (c: ModelChoice) => prov === "All" || (prov === "Free" ? isFree(c) : c.provider === prov);
+    const inProv = (c: ModelChoice) => prov === "All" || (Object.hasOwn(routeFilters, prov) ? routeFilters[prov](c) : `provider:${c.provider}` === prov);
     // "free" finds a model priced at nothing too, not only one named "(free)" (review 16: HY4 Flash and ERNIE on Mortera
     // were missed)
     const found = (c: ModelChoice) => matchesWords(f, [modelLabel(c.model), c.label, c.model, c.place, c.provider, isFree(c) ? "free" : ""].join(" "));
@@ -284,8 +294,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const rows = fold ? matched.filter((c) => !c.why_not) : matched;
     const groups = new Map<string, ModelChoice[]>(cur && inProv(cur) && (!f || found(cur)) ? [["Current", [cur]]] : []);
     // nothing typed and unfiltered: the free models that run now first, best scored first
-    if (!f && prov === "All") { const free = rows.filter(isFree).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
-    for (const c of rows.slice(0, 300)) { const k = c.why_not ? `${c.provider}\u0000off` : c.provider; groups.set(k, [...(groups.get(k) ?? []), c]); }
+    if (!f && prov === "All") { const free = rows.filter(routeFilters.Free).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
+    for (const c of rows.slice(0, 300)) {
+      if (groups.get(FREE)?.includes(c) && !models?.cautions?.[c.provider]) continue;
+      const k = c.why_not ? `${c.provider}\u0000off` : c.provider;
+      groups.set(k, [...(groups.get(k) ?? []), c]);
+    }
     for (const [k, g] of groups) if (k !== "Current" && k !== FREE) groups.set(k, byLevel(g));
     return { groups: [...groups], hidden: f || prov !== "All" ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300), folded: fold ? off : 0 };
   }, [models, q, prov, current, showOff]);
@@ -307,7 +321,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   const effortLabel = modelServer && efforts.length === 3 && efforts.includes("on") && (efforts.includes("off") || efforts.includes("none")) ? "Thinking" : "Effort";
   const levelLabel = (e: string) => modelServer && e === "none" ? "Off" : modelServer && e === "xhigh" ? "Extra High" : capital(e);
   return (
-    <div ref={box} style={above ? { ...place.style, height: place.style.maxHeight } : place.style} onKeyDown={keys}
+    <div ref={box} role="dialog" aria-label="Model and effort" style={above ? { ...place.style, height: place.style.maxHeight } : place.style} onKeyDown={keys}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex flex-col overflow-hidden rounded-xl border border-line-strong bg-card shadow-composer`}>
       <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2 text-muted">
         <Search size={14} strokeWidth={1.5} />
@@ -315,6 +329,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         {q && <button type="button" aria-label="Clear model search" onClick={() => { setQ(""); search.current?.focus(); }} className="-my-1 grid size-6 place-items-center rounded hover:bg-hover"><X size={14} /></button>}
       </div>
       {providers.length > 2 && <ProviderTabs providers={providers} value={prov} onChange={setProv} className="border-b border-line-soft px-2 py-1.5" />}
+      {prov === "Loopback" && <div className="px-3 pt-2 text-[11.5px] text-muted">Endpoints on this machine. A server can still forward requests elsewhere.</div>}
       {efforts.length > 1 && onEffort && (
         <div className="border-b border-line-soft px-3 py-2 text-[12px]">
           <div className="flex items-center gap-2">
@@ -353,7 +368,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && groups.length === 0 && <div role="status" className="px-4 py-4 text-[12.5px] text-muted">
           {query || prov !== "All" ? <>
-            <div className="font-medium text-ink">No matching models{prov !== "All" ? ` in ${prov}` : ""}</div>
+            <div className="font-medium text-ink">No matching models{prov !== "All" ? ` in ${prov.replace(/^provider:/, "")}` : ""}</div>
             <button type="button" onClick={resetSearch} className="-ml-1.5 mt-1 min-h-6 rounded px-1.5 text-accent-ink hover:bg-hover">Clear search and filters</button>
           </> : <>No models are available yet. Search for a provider to connect it, or open Settings → Providers.</>}
         </div>}

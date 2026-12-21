@@ -118,16 +118,16 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
           : <pre className="mb-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{shown}</pre>}
         {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (
             <button disabled={!ready} onClick={() => answer(true, true)} className={`${btn} border border-line text-ink`}
-              title={`${asking.note}, for the rest of the session`}>
-              Always{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
+              title={`${asking.note ? `${asking.note}, ` : ""}for the rest of the session`}>
+              Allow for session{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
             </button>
           )}
           <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>Decline{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
-          {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")}, then y, a or n</span>}
+          {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")}, then {always ? "y, a or n" : "y or n"}</span>}
           {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>
       </div>

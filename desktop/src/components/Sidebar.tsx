@@ -21,7 +21,7 @@ function Kbd({ children, always }: { children: string; always?: boolean }) {
  * pointer (a hand, Enter and Space), as the window's other buttons do. */
 /** A row's own buttons (rename, close): overlaid on the right edge with a feathered gradient mask so hovering never
  * reflows or clips the title horizontally (0px jump), while remaining Tab-reachable in the DOM. */
-const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity duration-120 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto";
+const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity duration-120 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto";
 const reach = "absolute opacity-0 pointer-events-none group-hover:static group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:static group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto";
 const press = (go?: () => void) => ({
   role: "button", tabIndex: go ? 0 : -1, "aria-disabled": !go || undefined,
@@ -75,7 +75,7 @@ export function when(at?: number, now = Date.now()): string {
   }
 }
 
-const groupHead = "flex items-center px-[9px] pb-1 pt-3.5 text-[11.5px] font-medium text-faint";
+const groupHead = "flex items-center px-[9px] pb-1 pt-3.5 text-[11.5px] font-semibold text-muted";
 
 /** Where a row's menu opens: at the pointer (a right click), or under the row (the keyboard's menu key or Shift+F10). */
 type At = { x: number; y: number };
@@ -151,7 +151,8 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
   const dot = opened && <span title="Open" className="size-1.5 flex-none rounded-full bg-live" />;
   return (
     <>
-    <a ref={row} aria-current={active ? "page" : undefined} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
+    <div className="group relative min-w-0" data-flip={sub ? undefined : t.id}>
+    <a ref={row} aria-current={active ? "page" : undefined} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
       onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />}
@@ -162,11 +163,12 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
           {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span>}</span>}
+    </a>
       {onRename && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover group-has-[:focus-visible]:via-hover group-has-[:focus-visible]:to-hover" : "via-hover to-hover"}`}>
         <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
         <button tabIndex={0} title="Remove from the list (its recording stays)" aria-label={`Remove “${t.title}” from the list`} onClick={(e) => { e.stopPropagation(); setMode("hide"); }} className={icon}><Trash2 size={12} strokeWidth={1.5} /></button>
       </span>}
-    </a>
+    </div>
     {/* beside the row, not in it: a click in the menu is not the row's */}
     {menu && <PopMenu at={menu} label={t.title} onClose={() => setMenu(null)}>
       {onContinue && <button role="menuitem" onClick={() => { setMenu(null); onContinue(); }} title="A new conversation; a summary of this one goes in front of your first message there" className={menuItem}><MessageSquarePlus size={14} strokeWidth={1.5} className="text-muted" />Continue in a new conversation</button>}
@@ -200,7 +202,8 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
     </div>
   );
   return (
-    <a aria-current={active ? "page" : undefined} data-flip={o.id ?? o.tid} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
+    <div className="group relative min-w-0" data-flip={o.id ?? o.tid}>
+    <a aria-current={active ? "page" : undefined} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
       className={`group relative flex items-center gap-2 rounded-md px-[9px] py-[5px] text-ink-2 hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover ${active ? "bg-selected text-ink" : ""}`}>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-ink">
@@ -212,11 +215,12 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
         </span>
         <Parts className="block truncate text-[11.5px] text-faint" items={[o.place, o.state === "asking" && "waiting for your answer", o.state === "stopped" && "stopped"]} />
       </span>
+    </a>
       <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover group-has-[:focus-visible]:via-hover group-has-[:focus-visible]:to-hover" : "via-hover to-hover"}`}>
         <button tabIndex={0} title="Close (the conversation stays in the lists)" aria-label={`Close ${o.title}`} onClick={(e) => { e.stopPropagation(); if (o.state === "working" || o.state === "asking") setAsk(true); else onClose?.(o.tid); }}
           className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.5} /></button>
       </span>
-    </a>
+    </div>
   );
 }
 
@@ -239,7 +243,7 @@ function RemovedGroup({ rows, onRestore }: { rows: Thread[]; onRestore?: (t: Thr
           <a key={t.id} onClick={back} {...press(back)} title={`${t.full ?? t.title} (put back and open)`}
             className="group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink-2">
             <span className="min-w-0 flex-1">
-              <span className="block truncate">{t.title}</span>
+              <span className="block truncate" title={t.title}>{t.title}</span>
               <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{t.place}</span>
                 <span className="ml-auto flex-none tabular-nums group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden">{when(t.at)}</span></span>
             </span>
@@ -411,7 +415,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     </>;
   };
   // a project's name typed: Enter keeps it, Esc or leaving the box drops it
-  const nameInput = (init: string, indent: number, done: (name: string | null) => void) => <input key="name" autoFocus defaultValue={init} placeholder="Project name" maxLength={60}
+  const nameInput = (init: string, indent: number, done: (name: string | null) => void) => <input key="name" autoFocus defaultValue={init} aria-label="Project name" placeholder="Project name" maxLength={60}
     onBlur={() => done(null)} onKeyDown={(e) => { if (e.key === "Enter") done(e.currentTarget.value.trim() || null); if (e.key === "Escape") { e.preventDefault(); done(null); } }}
     style={{ marginLeft: indent + 2 }} className="mr-[2px] rounded-md border border-line-strong bg-card px-[7px] py-1 text-ink outline-none" />;
   // a project: its row (a drop target, dragged to another folder, its own menu) and, unfolded, its conversations
@@ -429,9 +433,9 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           </button>
           <Layers size={13} strokeWidth={1.5} aria-hidden="true" className="ml-1 flex-none text-faint" />
           <span className="min-w-0 flex-1 truncate py-1.5 pl-2">{name}</span>
-          {count > 0 && <span className="mr-2 text-[11px] tabular-nums text-faint group-hover:hidden">{count}</span>}
+          {count > 0 && <span className="mr-1 text-[11.5px] tabular-nums text-faint">{count}</span>}
           {onGroup && <button title="More" aria-label={`${name}: more`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setGroupMenu({ at: { x: r.left, y: r.bottom }, dir, name }); }}
-            className="mr-1 hidden size-6 flex-none place-items-center rounded text-faint hover:bg-field hover:text-ink focus-visible:grid group-hover:grid"><Ellipsis size={14} strokeWidth={1.5} /></button>}
+            className="mr-1 grid size-6 flex-none place-items-center rounded text-faint opacity-0 hover:bg-field hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Ellipsis size={14} strokeWidth={1.5} /></button>}
         </div>
         {shown && (count ? listed(key, dir, threads, indent + 28, p, name) : <div className="py-1 text-[12px] italic text-faint" style={{ paddingLeft: indent + 34 }}>No chats yet</div>)}
       </div>
@@ -491,9 +495,9 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
               className="-my-1 -ml-1 flex flex-1 items-center gap-1 rounded text-left hover:text-ink">
               <ChevronRight size={13} strokeWidth={1.5} className={`transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />Chats
             </button>
-            {n > 0 && <span className="tabular-nums group-hover:hidden">{n}</span>}
+            {n > 0 && <span className="tabular-nums">{n}</span>}
             <button title="New project in Chats" aria-label="New project in Chats" onClick={() => { setAdding(home); setFold((f) => ({ ...f, "\u0000chats": true })); }}
-              className="-my-1 hidden size-6 place-items-center rounded text-faint hover:bg-hover hover:text-ink focus-visible:grid group-hover:grid"><Plus size={14} strokeWidth={1.5} /></button>
+              className="-my-1 grid size-6 place-items-center rounded text-faint opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"><Plus size={14} strokeWidth={1.5} /></button>
           </div>
           {shown && chatGroups.map((g) => groupBlock(home, g, chats.filter((t) => t.group === g), 0))}
           {shown && adding === home && nameInput("", 0, (v) => { setAdding(null); if (v) onGroup("add", home, v); })}

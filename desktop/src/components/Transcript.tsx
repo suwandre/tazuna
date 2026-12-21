@@ -1,6 +1,7 @@
 import { ArrowDown, CircleAlert, Check, ChevronRight, Copy, FileText, GitFork, Info, MessageCircle, Pencil, RotateCcw, Square, SquareTerminal } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
+import { toast } from "../lib/toast";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { ImageLightbox } from "./Composer";
@@ -306,8 +307,9 @@ function useFold(shown: boolean, set: (open: boolean) => void) {
   const body = useRef<HTMLDivElement>(null), clicked = useRef(false), folding = useRef<Animation | null>(null);
   useLayoutEffect(() => {
     const el = body.current;
-    if (!el || !clicked.current || still()) return;
+    if (!el || !clicked.current) return;
     clicked.current = false;
+    if (still()) return;
     // clipped only while it moves: a step's focus ring reaches past the column
     el.style.overflow = "hidden";
     el.animate([{ height: "0px", opacity: 0 }, { height: `${el.scrollHeight}px`, opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }).onfinish = () => { el.style.overflow = ""; };
@@ -315,14 +317,22 @@ function useFold(shown: boolean, set: (open: boolean) => void) {
   const toggle = () => {
     const el = body.current;
     if (shown && el && !still()) {
-      // one fold at a time: a second press while it shuts starts nothing (the first fold's end takes the body out; two
-      // animations raced, and the loser's end removed the body mid-flash — the flicker on a quick close, 2026-11-26)
-      if (folding.current?.playState === "running") return;
+      // Reverse an in-flight close from the current frame. Only the most recent
+      // animation may remove the body; a quick third press should leave it open.
+      if (folding.current?.playState === "running") {
+        const a = folding.current;
+        a.onfinish = () => { a.cancel(); folding.current = null; el.style.overflow = ""; };
+        a.reverse();
+        folding.current = null;
+        return;
+      }
+      const height = el.getBoundingClientRect().height, opacity = getComputedStyle(el).opacity;
+      el.getAnimations().forEach((animation) => animation.cancel());
       el.style.overflow = "hidden";
       // fill forwards: the body keeps the last frame (height 0, opacity 0) until React takes it out. Without it the
       // finished animation let go of the body for the frame before that removal, and the whole slip flashed back at
       // full height and opacity on its way out (the user's recording, 2026-11-26)
-      const a = el.animate([{ height: `${el.scrollHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }], { duration: 150, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
+      const a = el.animate([{ height: `${height}px`, opacity }, { height: "0px", opacity: 0 }], { duration: 150, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
       folding.current = a;
       a.onfinish = () => { folding.current = null; set(false); };
       return;
@@ -584,7 +594,8 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
             <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : "The provider could not answer"}</div>
-            <div className="mt-0.5 text-ink-2">{inlineCode(f.text)}</div>
+            <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
+            {onChooseModel && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={`mt-1 ${textAction}`}>Change model</button>}
             {f.raw && f.raw !== f.text && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className="mt-1 text-[12px] text-muted hover:text-ink">{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             {raw && <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">{f.raw}</pre>}
           </div>
@@ -609,7 +620,11 @@ function CopyAnswer({ text }: { text: string }) {
     catch {
       // a webview without the clipboard API: the old way, through a selected field
       const t = document.createElement("textarea");
-      t.value = text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+      const back = document.activeElement as HTMLElement | null;
+      t.value = text; t.style.position = "fixed"; t.style.opacity = "0"; document.body.appendChild(t); t.select();
+      try { if (!document.execCommand("copy")) throw new Error(); }
+      catch { toast("Could not copy the answer. Select it and copy manually.", { kind: "error" }); return; }
+      finally { t.remove(); back?.focus({ preventScroll: true }); }
     }
     setDone(true); setTimeout(() => setDone(false), 1500);
   };
@@ -677,7 +692,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           {/* what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01) */}
           {a.compaction === "only" && <><span className="text-muted">Compacting the conversation</span><Sep /></>}
           {/* a plan without a reference price: no "$0" (the user, 2026-11-25) */}
-          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, a.estimate)}</span>
+          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, a.estimate)}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>
           {/* (nothing cached, a conversation's first call: no "(0% cached)") */}
           {a.in ? <><Sep /><span>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</span><Sep /><span>{tok(a.out ?? 0)} out</span></> : null}
           <Sep />{dur(a.secs)}
