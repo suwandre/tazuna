@@ -1,0 +1,32 @@
+# Re-runs a release's jobs that never got a runner. GitHub drops a job it cannot place within about 15 minutes ("not
+# acquired by Runner ... capacity constraints"): v0.9.0's two macOS builds were dropped so, 2026-12-21, and the release
+# stayed a draft. Only jobs that ran no step are re-run, with the jobs after them (publish, the desktop's manifest), up to
+# three more attempts; a build that failed on its own, or one cancelled once it had started, is left for a person.
+name: retry
+on:
+  workflow_run:
+    workflows: [release, desktop]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          # failed or cancelled jobs that never started a step: no runner took them
+          unplaced=$(gh run view "$RUN" --json jobs -q '[.jobs[] | select((.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0)] | length')
+          started=$(gh run view "$RUN" --json jobs -q '[.jobs[] | select((.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) > 0)] | length')
+          echo "jobs with no runner: $unplaced; failed after starting: $started"
+          if [ "$unplaced" -gt 0 ] && [ "$started" -eq 0 ]; then
+            sleep 120  # give the queue a moment
+            gh run rerun "$RUN" --failed
+          fi
