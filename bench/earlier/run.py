@@ -140,18 +140,23 @@ def follow_up(home):
 def trace(rows, recs):
     """From the follow-up's run log rows and recordings: the card (what went, tool offered), and tool calls by name as
     tazuna counts them (the lead's and its subagents', with the failed ones: a boss hook once refused the lead's)."""
-    card, calls, failed = None, {}, {}
+    card, calls, failed, leak = None, {}, {}, None
     for rec in dict.fromkeys(recs):
         for line in Path(rec).read_text().splitlines():
             e = json.loads(line).get("e") or {}
             if e.get("type") == "harness_earlier":
                 card = e
+            # a run that reads tazuna's own data folder finds the earlier session's recording there (the no-pick arm did,
+            # 2026-12-21): a leak, left out of the report
+            for b in (e.get("message") or {}).get("content") or [] if e.get("type") == "assistant" else []:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and ".local/share/tazuna" in json.dumps(b.get("input")) and not leak:
+                    leak = f"{b.get('name')} {json.dumps(b.get('input'))[:200]}"
     for r in rows:
         for name, c in (r.get("tools") or {}).items():
             name = name.removeprefix("mcp__lean__")
             calls[name] = calls.get(name, 0) + c.get("calls", 0)
             failed[name] = failed.get(name, 0) + c.get("failed", 0)
-    return card, calls, failed
+    return card, calls, failed, leak
 
 
 def score(case, answer, repo):
@@ -192,7 +197,9 @@ def run_one(a, case, arm, rep):
     row.update(answer=answer, inp=u.get("input_tokens"), cache_w=u.get("cache_creation_input_tokens"), cache_r=u.get("cache_read_input_tokens"),
                out=u.get("output_tokens"), turns=r.get("num_turns"), cost=r.get("total_cost_usd"))
     rows, recs = follow_up(work / "home")
-    card, calls, failed = trace(rows, recs)
+    card, calls, failed, leak = trace(rows, recs)
+    if leak:
+        row["leak"] = leak
     row.update(sent_chars=len(card["text"]) if card else 0, tool_offered=bool(card and card.get("tool")), earlier_calls=calls.get("earlier", 0),
                earlier_failed=failed.get("earlier", 0), tool_calls=sum(calls.values()), tools=calls,
                profile=next((r["meta"].get("profile") for r in rows if r.get("meta", {}).get("profile")), None))
@@ -390,10 +397,10 @@ def report(a):
     if not rows:
         print("no rows")
         return 0
-    bad = [r for r in rows if not r.get("arm_ok") or r.get("error")]
+    bad = [r for r in rows if not r.get("arm_ok") or r.get("error") or r.get("leak")]
     mean = lambda xs: sum(xs) / len(xs) if xs else float("nan")  # noqa: E731
     arms = [x for x in ARMS if any(r["arm"] == x for r in rows)]
-    print(f"{len(rows)} runs ({len(bad)} with an error or an arm that did not run as planned, left out)\n")
+    print(f"{len(rows)} runs ({len(bad)} with an error, a leak or an arm that did not run as planned, left out)\n")
     print(f"{'case':12}" + "".join(f"{x:>22}" for x in arms))
     good = [r for r in rows if r not in bad]
     for case in cases.CASES:
