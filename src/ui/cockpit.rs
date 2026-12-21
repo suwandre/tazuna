@@ -44,8 +44,12 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // full never asks: its pill in the header too, which every width and state shows (the box's hides while typing)
     let full = if v.live && v.mode == "full" { [mode_pill("full", th, false), vec![Span::raw("   ")]].concat() } else { vec![] };
     let status_at = full.len();
+    // The working row can be scrolled away. Keep the effect of Escape beside the
+    // status in both layouts, without displacing the model on narrow terminals.
+    let esc = if working(s, v) && v.asking.is_none() { esc_hint(v) } else { "" };
+    let esc = if header.width >= 80 { esc } else { "" };
     let mut right = [full, vec![
-        Span::styled(format!("{glyph} {label}").trim_start().to_string(), st(color)),
+        Span::styled(format!("{glyph} {label}{esc}").trim_start().to_string(), st(color)),
         Span::styled("   ", st(th.faint)),
         Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.text)),
         Span::styled(if s.effort.is_empty() { " ".into() } else { format!("  {} ", s.effort) }, st(th.dim)),
@@ -286,7 +290,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     f.render_widget(b, p_tokens);
 
     // cost
-    let b = hot_panel("cost   click: all accounts", th, under_mouse(v, p_cost));
+    let b = hot_panel(if v.live { "cost   /usage" } else { "cost   click: all accounts" }, th, under_mouse(v, p_cost));
     let a = b.inner(p_cost).inner(Margin { horizontal: 1, vertical: 0 });
     f.render_widget(b, p_cost);
     let per_turn = if s.turns > 0 { s.cost() / s.turns as f64 } else { 0.0 };
@@ -316,7 +320,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let a = Panel::bordered().inner(p_tools).inner(Margin { horizontal: 1, vertical: 0 });
     let row_at = |i: usize| Rect::new(a.x, a.y + i as u16, a.width, 1);
     let hot_row = (0..tools.len().min(a.height as usize)).find(|i| under_mouse(v, row_at(*i)));
-    let b = hot_panel("tools   click: calls", th, hot_row.is_some());
+    let b = hot_panel(if tools.is_empty() { "tools" } else { "tools   click: calls" }, th, hot_row.is_some());
     f.render_widget(b, p_tools);
     // the name column as wide as the longest name ("ScheduleWakeup" ran into its count), cut only when the panel is
     // too narrow for the counts beside it

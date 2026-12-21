@@ -1362,6 +1362,8 @@ fn overlay(f: &mut Frame, th: &Theme, area: Rect, title: &str, count: &str, keys
 fn stable_first(slot: usize, selected: usize, len: usize, room: usize) -> usize {
     thread_local! { static TOPS: std::cell::RefCell<[usize; 8]> = const { std::cell::RefCell::new([0; 8]) }; }
     let room = room.max(1);
+    // A filter can remove the selection (/login uses usize::MAX for no match).
+    let selected = selected.min(len.saturating_sub(1));
     TOPS.with(|t| {
         let mut tops = t.borrow_mut();
         let mut top = tops[slot].min(len.saturating_sub(room));
@@ -2181,7 +2183,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
             (format!("log in to {}", fm.name), "enter saves the key   esc cancels", lines)
         }
         None => {
-            let mut lines = wrapped("Log in to a provider to use its models in /model: an API key (the provider's page opens in your browser to make one), or for ChatGPT, Devin, GitHub Copilot, SuperGrok, Gemini CLI and Antigravity a sign-in.", th.faint);
+            let mut lines = wrapped("Choose a provider to sign in or add an API key. Pick its model in /model.", th.faint);
             lines.push(Line::from(""));
             // the search, as /model's: what was typed, or how to start one
             lines.push(if p.filter.is_empty() {
@@ -2191,6 +2193,9 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                     Span::styled(match p.rows.len() { 0 => "   no provider matches".to_string(), 1 => "   1 provider".to_string(), n => format!("   {n} providers") }, st(th.faint))])
             });
             lines.push(Line::from(""));
+            if p.rows.is_empty() {
+                lines.extend(wrapped("Try a shorter name or press Esc to show all providers.", th.dim));
+            }
             let nw = p.rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
             // the rows that fit (some 70 providers since 0.1.196), the selected one in view, its terms' line under them
             let note = p.rows.get(p.selected).filter(|r| !r.2.is_empty()).map(|r| wrapped(&r.2, th.warn)).unwrap_or_default();
@@ -2223,7 +2228,7 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                 lines.push(Line::from(""));
                 lines.extend(note);
             }
-            ("login".to_string(), if p.filter.is_empty() { "type to search   ↑↓ move   enter logs in   esc closes" } else { "↑↓ move   enter logs in   esc clears the search" }, lines)
+            ("login".to_string(), if p.rows.is_empty() { "esc clears the search" } else if p.filter.is_empty() { "type to search   ↑↓ move   enter logs in   esc closes" } else { "↑↓ move   enter logs in   esc clears the search" }, lines)
         }
     };
     let inner = overlay(f, th, overlay_area(band, lines.len(), false), &title, "", keys);
@@ -2322,6 +2327,8 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let longest = width("model", &|r| r.label.width() + if r.provider.is_empty() { 0 } else { r.provider.width() + 1 });
     let keys = if let Some((_, _, _, k, _)) = &p.effort {
         k
+    } else if p.rows.is_empty() && !p.filter.is_empty() {
+        "esc clears the search"
     } else if !p.filter.is_empty() {
         // esc empties the search first (it said "esc closes", design review 11)
         "↑↓ move   enter chooses   ← providers   tab pins a provider   esc clears the search"
@@ -2342,7 +2349,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         for (i, (name, n, ok, _)) in p.groups.iter().enumerate().skip(first).take(room) {
             let mark = if i == p.group { "›" } else { " " };
             let dot = if i == 0 { "◆" } else if name == "Pinned & recent" { "★" } else if *ok { "●" } else { "○" };
-            let count = format!("  {n}");
+            let count = if i == 0 { format!(" {n}") } else { format!("  {n}") };
             let room = gw.saturating_sub(4 + count.len());
             let label = ellipsis(name, room);
             let text = format!("{mark}{dot} {label:<room$}{count}");
@@ -2405,7 +2412,8 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let fixed = 2 + pw;
     // hide bench and AA columns when no row in the visible list has any score (matching Desktop)
     let has_scores = p.rows.iter().any(|r| !r.bench.is_empty() || !r.aa.is_empty());
-    let scores = has_scores && iw >= fixed + 2 + bw + 2 + aw + 1 + 16.min(longest);
+    // Give model + provider a usable column first. Scores stay in the selected row's details.
+    let scores = has_scores && iw >= fixed + 2 + bw + 2 + aw + 1 + 30.min(longest);
     let lw = iw.saturating_sub(fixed + 1 + if scores { bw + aw + 4 } else { 0 }).max(4);
     let cols = |mark: &str, name: &str, provider: &str, pr: &str, b: &str, a: &str, base: Style, on: bool| -> Line<'static> {
         let prov = if provider.is_empty() { String::new() } else { format!(" {provider}") };
@@ -2469,7 +2477,12 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         lines.push(cols(mark, &name, &prov, &tight(&r.price), &score(&r.bench), &r.aa, if on { picked(th) } else { st(color) }, on));
     }
     if p.rows.is_empty() {
-        lines.push(Line::from(Span::styled(" no model matches", st(th.faint))));
+        lines.truncate(1);
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(" no model matches", st(th.dim))));
+        if !p.filter.is_empty() {
+            lines.extend(wrap_words(" Try a model or provider name, or press Esc to reset.", iw).into_iter().map(|l| Line::from(Span::styled(l, st(th.faint)))));
+        }
     }
     f.render_widget(Paragraph::new(lines), right);
     if dh > 0 {
@@ -3569,7 +3582,7 @@ fn welcome(s: &Session, th: &Theme, width: usize) -> Vec<Line<'static>> {
         row(1, place),
         row(2, vec![]),
         row(3, facts),
-        row(4, vec![]),
+        row(4, if room >= 32 { vec![Span::styled("/model   /resume   /login", st(th.accent))] } else { vec![] }),
     ]
 }
 
@@ -3881,6 +3894,9 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 first.push(Span::styled(FOLD_SHUT, st(th.faint)));
             }
             let mut out = vec![(Line::from(first), vec![Span::raw("  ")])];
+            if v.live && !d.ok && !d.stopped && i + 1 == s.blocks.len() {
+                out.push((Line::from(Span::styled("  ↑ history   /model to switch", st(th.accent))), vec![Span::raw("  ")]));
+            }
             // Zen quiet mini-receipt line under completed turns matching Desktop's receipt bar (review 24, S5)
             if o.group_tools && !open {
                 let ru = &d.run_usage;
@@ -4560,13 +4576,21 @@ fn links(s: &str) -> Vec<(String, Option<String>)> {
         let link = rest[open..].find("](").map(|c| open + c).and_then(|close| {
             let end = close + 2 + rest[close + 2..].find(')')?;
             let (title, url) = (&rest[open + 1..close], &rest[close + 2..end]);
-            (!title.is_empty() && !title.contains('[') && safe_url(url)).then(|| (title.to_string(), url.to_string(), end))
+            if title.is_empty() || title.contains('[') { return None; }
+            if safe_url(url) { return Some((title.to_string(), Some(url.to_string()), end)); }
+            // A project reference is readable text, never an OSC 8 link or a file to launch.
+            let path = url.strip_prefix("./").unwrap_or(url);
+            let file = path.split('#').next()?.rsplit('/').next()?;
+            if !file.contains('.') || path.starts_with('/') || path.contains("..") || !path.chars().all(|c| c.is_alphanumeric() || "-._/#".contains(c)) {
+                return None;
+            }
+            Some((if title == url { title.to_string() } else { format!("{title} ({url})") }, None, end))
         });
         match link {
             Some((title, url, end)) => {
                 text.push_str(&rest[..open]);
                 flush(&mut text, &mut out);
-                out.push((title, Some(url)));
+                out.push((title, url));
                 rest = &rest[end + 1..];
             }
             None => {
@@ -5360,6 +5384,13 @@ fn hint_row(v: &View, th: &Theme, width: u16) -> Option<Line<'static>> {
     for (i, h) in v.hints.iter().enumerate() {
         let w = h.width() + 2;
         if used + w > width as usize {
+            // A long first path used to leave just “tab ›” with no suggestion.
+            if i == 0 {
+                let room = (width as usize).saturating_sub(used);
+                let file = h.rsplit('/').next().unwrap_or(h);
+                let label = if file != h && file.width() + 2 <= room { format!("…/{file}") } else { ellipsis(h, room) };
+                spans.push(Span::styled(label, st(th.accent)));
+            }
             break;
         }
         used += w;
@@ -5802,6 +5833,30 @@ mod tests {
     }
 
     #[test]
+    fn empty_and_shrinking_pickers_reset_the_scroll_window() {
+        for slot in 0..8 {
+            assert_eq!(stable_first(slot, 40, 50, 5), 36);
+            assert_eq!(stable_first(slot, usize::MAX, 0, 0), 0);
+            assert_eq!(stable_first(slot, 40, 3, 2), 1);
+            assert_eq!(stable_first(slot, 0, 50, 5), 0);
+        }
+        let p = LoginPanel { filter: "no-such-provider".into(), rows: vec![], selected: usize::MAX, form: None };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| draw_login(f, &p, Design::Zen.theme(), f.area())).unwrap();
+        let text = term.backend().buffer().content.iter().map(|c| c.symbol()).collect::<String>();
+        assert!(text.contains("no provider matches") && text.contains("esc clears") && !text.contains("enter logs in"));
+    }
+
+    #[test]
+    fn project_references_display_the_path_but_only_web_links_open() {
+        let text = "[guide](docs/retry.md) [web](https://example.com) [README.md](README.md)";
+        let shown = links(text).into_iter().map(|(s, _)| s).collect::<String>();
+        assert_eq!(shown, "guide (docs/retry.md) web README.md");
+        assert_eq!(reply_links(text), [("web".into(), "https://example.com".into())]);
+        assert_eq!(links("[raw](../file.md)"), [("[raw](../file.md)".into(), None)]);
+    }
+
+    #[test]
     fn model_picker_shows_rows_effort_and_why_not() {
         let row = |label: &str, state: u8, stale: bool| ModelRow { label: label.into(), provider: String::new(), place: "SubRouter (kriora, shared-openai-pro-50, shared-openai-pro-52)".into(),
             price: even_price("0.0387 / 0.0039 / 0.194"), note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(),
@@ -5827,10 +5882,13 @@ mod tests {
             let at: Vec<usize> = rows.iter().map(|l| l[..l.find("0.039/0.0039/0.19").unwrap_or_else(|| panic!("{w}: price cut: {l}"))].chars().count()).collect();
             assert!(at.windows(2).all(|x| x[0] == x[1]), "{w}: {rows:?}");
             assert!(rows[1].contains("fast)"), "{w}: {}", rows[1]);
-            // the judge's score and AA's index as two numbers to the right, under their own heads; the runs are in the details
             let head = lines.iter().find(|l| l.contains(PRICE_HEAD)).unwrap();
-            assert!(head.contains("bench") && head.trim_end_matches(['│', ' ']).ends_with("AA"), "{w}: {head}");
-            assert!(rows[1].contains("  6.8  ") && !rows[1].contains("(308)"), "{w}: {}", rows[1]);
+            if w == 120 {
+                assert!(head.contains("bench") && head.trim_end_matches(['│', ' ']).ends_with("AA"), "{w}: {head}");
+                assert!(rows[1].contains("  6.8  ") && !rows[1].contains("(308)"), "{w}: {}", rows[1]);
+            } else {
+                assert!(!head.contains("bench") && lines.concat().contains("6.8 (308)"), "{w}: {lines:?}");
+            }
             let text = lines.concat();
             assert!(text.contains("shared-openai-pro-52"), "{w}: the provider list wraps whole: {lines:#?}");
         }
@@ -5841,15 +5899,14 @@ mod tests {
         p.rows[3].provider = "Mistral".into();
         assert!(draw(&p, 120).iter().any(|l| l.contains("gpt-6-luna Mistral ")), "the provider beside the name");
         p.rows[3].provider.clear();
-        // one model at two providers, its name filling the column at 80: the name gives way, the provider stays, and the two
-        // rows do not read the same
+        // At 80 the score columns give way so the model and both providers fit in full.
         let mut two = ModelsPanel { rows: vec![row("DeepSeek V4.1 Flash 1017", 0, false), row("DeepSeek V4.1 Flash 1017", 0, false), row("DeepSeek V4.1 Flash 1017", 0, false)],
             selected: 0, filter: String::new(), groups: vec![("All models".into(), 3, true, String::new()), ("SubRouter".into(), 1, true, String::new()), ("OpenRouter".into(), 1, true, String::new())],
             group: 0, in_models: true, effort: None };
         (two.rows[1].provider, two.rows[2].provider) = ("OpenRouter".into(), "DeepSeek".into());
         let lines = draw(&two, 80);
         let rows: Vec<String> = lines.iter().filter(|l| l.contains("0.039/0.0039/0.19")).map(|l| l[..l.find("0.039/").unwrap()].to_string()).collect();
-        assert!(rows.len() == 3 && rows[1].contains(" OpenRouter") && rows[2].contains(" DeepSeek") && rows[1].contains('…'), "{lines:#?}");
+        assert!(rows.len() == 3 && rows[1].contains("DeepSeek V4.1 Flash 1017 OpenRouter") && rows[2].contains("DeepSeek V4.1 Flash 1017 DeepSeek"), "{lines:#?}");
         assert!(rows[0] != rows[1] && rows[1] != rows[2] && rows[0] != rows[2], "{rows:#?}");
         // some 70 providers with long names (0.1.196): at 80 columns the models' names keep the room they had (the pane took
         // 11 columns, review 11), and the pane scrolls with the selection (it went off the pane after ~15 rows)
@@ -6643,6 +6700,12 @@ mod tests {
         (v.input, v.cursor) = ("half a thought".into(), 14);
         let screen = render(&w, &v);
         assert!(screen.contains("working   esc clears the draft") && !screen.contains("esc stops"), "{screen}");
+        v.design = Design::Cockpit;
+        assert!(render(&w, &v).contains("esc clears the draft"));
+        v.hints = vec!["@src/long/path/to/a/file/example.rs".into()];
+        assert!(hint_row(&v, v.design.theme(), 23).unwrap().to_string().contains("…/example.rs"));
+        v.hints.clear();
+        v.design = Design::Zen;
         v.vim = "INSERT";
         assert!(!render(&w, &v).contains("esc stops") && !render(&w, &v).contains("esc clears"), "vim's esc changes mode");
         // a provider holding the call with no output yet: the way out is said too, and at 80 columns the words make room

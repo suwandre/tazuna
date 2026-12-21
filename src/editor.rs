@@ -263,8 +263,20 @@ impl Editor {
     pub fn complete(&mut self, with: &str) {
         self.step();
         let (start, _) = self.token();
-        self.text.replace_range(start..self.cursor, with);
+        // Completing @ma|in.rs must not append the suffix a second time. Leave any
+        // unrelated words and punctuation alone, and keep the whole edit undoable.
+        let suffix = self.text[self.cursor..].split(char::is_whitespace).next().unwrap_or_default();
+        let end = if with.trim_end().ends_with(suffix) { self.cursor + suffix.len() } else { self.cursor };
+        let with = if self.text[end..].starts_with(char::is_whitespace) { with.trim_end() } else { with };
+        let quoted;
+        let with = if let Some(path) = with.strip_prefix('@').filter(|p| p.trim_end().contains(char::is_whitespace) && !p.contains('"')) {
+            quoted = format!("@\"{}\"{}", path.trim_end(), &path[path.trim_end().len()..]);
+            &quoted
+        } else { with };
+        self.text.replace_range(start..end, with);
         self.cursor = start + with.len();
+        self.browsing = None;
+        self.anchor = None;
     }
 
     /// Ctrl-X: puts the message aside and clears the composer, or brings a stashed message back when the composer is
@@ -786,6 +798,17 @@ mod tests {
         e.complete("@src/main.rs ");
         assert_eq!(e.text, "look at @src/main.rs ");
         assert_eq!(e.token(), (21, ""));
+
+        e.replace_text("See @main.rs then @test".into());
+        e.cursor = "See @ma".len();
+        e.complete("@src/main.rs ");
+        assert_eq!(e.text, "See @src/main.rs then @test");
+        assert!(e.undo() && e.text == "See @main.rs then @test");
+        assert!(e.redo());
+        e.cursor = e.text.len();
+        e.complete("@docs/test 例.png");
+        assert_eq!(e.text, "See @src/main.rs then @\"docs/test 例.png\"");
+        assert_eq!(e.cursor, e.text.len());
     }
 
     #[test]
