@@ -1,14 +1,15 @@
 //! What changed underneath a live session, said once when claude starts: Claude Code updated since the last session (it
 //! updates itself; tazuna runs whichever `claude` is installed), a Claude Code older than tazuna needs, a model the picker
 //! does not list yet, and a tazuna binary rebuilt since this window opened (the open one keeps running the old build: a
-//! user saw a fixed counter still wrong for a day, 2026-11-03).
+//! user saw a fixed counter still wrong for a day, 2026-11-03). Also tazuna's own releases (`tazuna upgrade`) and the
+//! CLIs it runs (`CLIS`: a newer Claude Code is said, and `tazuna clis update` installs it).
 
 use std::{path::Path, time::SystemTime};
 
 /// Per-call worker effort (boss mode) needs this Claude Code (2026-11-02).
 const MIN_CLAUDE: &str = "2.1.292";
 
-fn older(a: &str, b: &str) -> bool {
+pub(crate) fn older(a: &str, b: &str) -> bool {
     let parts = |v: &str| v.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(a) < parts(b)
 }
@@ -527,6 +528,180 @@ pub fn update_notice(data: &Path, now: u64) -> Option<String> {
     older(current, &newest).then(|| format!("tazuna {newest} is out (this is {current}): `tazuna upgrade` installs it"))
 }
 
+/// A CLI tazuna runs: its name, its command, the npm package whose dist-tags name its releases (MonoCode asks
+/// registry.npmjs.org the same way), the arguments that update it in place, and the release channel it follows.
+pub struct Cli {
+    pub name: &'static str,
+    pub bin: &'static str,
+    npm: &'static str,
+    pub update: &'static [&'static str],
+    channel: fn() -> String,
+}
+
+/// The CLIs whose updates tazuna says and runs (the user, 2026-12-21: Opus and Sonnet 5.6 came with a Claude Code update).
+/// Claude Code alone now; another CLI tazuna comes to run goes in here.
+pub const CLIS: [Cli; 1] = [Cli { name: "Claude Code", bin: "claude", npm: "@anthropic-ai/claude-code", update: &["update"], channel: claude_channel }];
+
+/// Claude Code's release channel: its `autoUpdatesChannel` setting ("latest", or "stable": a release about a week older),
+/// which `claude update` follows too.
+fn claude_channel() -> String {
+    let settings = crate::platform::home().and_then(|h| std::fs::read_to_string(h.join(".claude/settings.json")).ok());
+    let v: serde_json::Value = settings.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    v["autoUpdatesChannel"].as_str().filter(|c| !c.is_empty()).unwrap_or("latest").to_string()
+}
+
+/// A CLI as installed and as released: `newest` None when the registry could not be asked.
+#[derive(Debug, PartialEq)]
+pub struct CliVersion {
+    pub name: String,
+    pub bin: String,
+    pub installed: String,
+    pub newest: Option<String>,
+}
+
+impl CliVersion {
+    /// A newer release is out.
+    pub fn behind(&self) -> bool {
+        self.newest.as_deref().is_some_and(|n| older(&self.installed, n))
+    }
+
+    /// The command that updates it ("claude update").
+    pub fn command(&self) -> String {
+        let cli = CLIS.iter().find(|c| c.bin == self.bin);
+        std::iter::once(self.bin.as_str()).chain(cli.map(|c| c.update.iter().copied()).into_iter().flatten()).collect::<Vec<_>>().join(" ")
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({"name": self.name, "bin": self.bin, "installed": self.installed, "newest": self.newest, "behind": self.behind(), "command": self.command()})
+    }
+}
+
+/// The version in what `--version` prints: "2.1.354 (Claude Code)" is 2.1.354.
+fn version_in(text: &str) -> Option<String> {
+    text.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',').map(|w| w.trim_start_matches('v'))
+        .find(|w| w.split('.').count() >= 2 && w.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).map(String::from)
+}
+
+/// The newest release on `channel`, from the npm registry's dist-tags for `package` (56 bytes for Claude Code).
+fn npm_newest(package: &str, channel: &str) -> anyhow::Result<String> {
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
+    let tags: serde_json::Value = serde_json::from_str(&http.get(&format!("https://registry.npmjs.org/-/package/{package}/dist-tags")).call()?.body_mut().read_to_string()?)?;
+    let v = tags[channel].as_str().or(tags["latest"].as_str()).ok_or_else(|| anyhow::anyhow!("no {channel} release of {package}"))?;
+    version_in(v).ok_or_else(|| anyhow::anyhow!("{package}: no version in {v}"))
+}
+
+/// The CLIs in CLIS that are on this machine, each as installed and as released. The registry is asked once a day at most
+/// (`fresh`: now, as when the user asks), kept in cli-check.json; the installed version is read again (`--version`) only
+/// when the program changed (`platform::install_mark`): an update made outside tazuna is seen at once. Nothing with
+/// TAZUNA_NO_UPDATE_CHECK. `mark`, `version` and `newest` stand in for the program's file, `--version` and the registry
+/// (tests).
+fn cli_versions_with(data: &Path, now: u64, fresh: bool, mark: impl Fn(&Cli) -> Option<String>, version: impl Fn(&Cli) -> Option<String>,
+    newest: impl Fn(&Cli, &str) -> Option<String>) -> Vec<CliVersion> {
+    if quiet() {
+        return vec![];
+    }
+    let file = data.join("cli-check.json");
+    let mut kept: serde_json::Value = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let mut out = vec![];
+    for cli in &CLIS {
+        let Some(mark) = mark(cli) else { continue };
+        let k = kept[cli.bin].take();
+        let Some(have) = (if k["mark"] == mark.as_str() { k["installed"].as_str().map(String::from) } else { None }).or_else(|| version(cli)) else { continue };
+        let channel = (cli.channel)();
+        let asked = k["at"].as_u64().filter(|at| !fresh && k["channel"] == channel.as_str() && now.saturating_sub(*at) < 24 * 3600);
+        let (newest, at) = match asked {
+            Some(at) => (k["newest"].as_str().map(String::from), at),
+            None => match newest(cli, &channel) {
+                Some(n) => (Some(n), now),
+                // offline: the last answer stands, asked again next time
+                None => (k["newest"].as_str().map(String::from), 0),
+            },
+        };
+        kept[cli.bin] = serde_json::json!({"mark": mark, "installed": have, "channel": channel, "newest": newest, "at": at});
+        out.push(CliVersion { name: cli.name.into(), bin: cli.bin.into(), installed: have, newest });
+    }
+    let _ = std::fs::write(&file, kept.to_string());
+    out
+}
+
+pub fn cli_versions(data: &Path, now: u64, fresh: bool) -> Vec<CliVersion> {
+    cli_versions_with(data, now, fresh, |cli| crate::platform::install_mark(cli.bin),
+        |cli| crate::accounts::cli_text(cli.bin, &["--version"], 10).and_then(|t| version_in(&t)), |cli, channel| npm_newest(cli.npm, channel).ok())
+}
+
+/// "Claude Code 2.1.355 is out (this is 2.1.354)…": a session's notice for each CLI with a newer release.
+pub fn cli_notices(data: &Path, now: u64) -> Vec<String> {
+    cli_versions(data, now, false).into_iter().filter(CliVersion::behind).map(|c| format!("{} {} is out (this is {}): `{}` installs it; \
+        a conversation already open runs the one it started with until tazuna restarts", c.name, c.newest.as_deref().unwrap_or_default(), c.installed, c.command())).collect()
+}
+
+/// `tazuna clis [--fresh]`: the CLIs as JSON, for the desktop app (its "Claude Code X is out"); `tazuna clis update NAME`:
+/// runs the CLI's own update, then says the version before and after, reads claude's models again, and exits 1 when the
+/// update failed.
+pub fn clis_cli(args: &[String]) -> anyhow::Result<()> {
+    let data = crate::labels::dir()?;
+    let _ = std::fs::create_dir_all(&data);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match args.first().map(String::as_str) {
+        Some("update") => {
+            let bin = args.get(1).map(String::as_str).unwrap_or("claude");
+            let cli = CLIS.iter().find(|c| c.bin == bin || c.name.eq_ignore_ascii_case(bin)).ok_or_else(|| anyhow::anyhow!("tazuna updates {}, not {bin}",
+                CLIS.iter().map(|c| c.bin).collect::<Vec<_>>().join(", ")))?;
+            let before = cli_versions(&data, now, false).into_iter().find(|c| c.bin == cli.bin).map(|c| c.installed);
+            let (ok, output) = run_update(cli);
+            // its version read again whatever its file says: an update that left the file's size and time is still one
+            let file = data.join("cli-check.json");
+            if let Some(mut kept) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|k| k[cli.bin].is_object()) {
+                kept[cli.bin]["mark"] = serde_json::Value::Null;
+                let _ = std::fs::write(&file, kept.to_string());
+            }
+            let after = cli_versions(&data, now, false).into_iter().find(|c| c.bin == cli.bin);
+            let models_changed = cli.bin == "claude" && crate::models::refresh_claude_models(u64::MAX);
+            println!("{}", serde_json::json!({"name": cli.name, "bin": cli.bin, "ok": ok, "before": before, "after": after.as_ref().map(|c| &c.installed),
+                "newest": after.as_ref().and_then(|c| c.newest.as_ref()), "output": output, "models_changed": models_changed}));
+            if !ok {
+                std::process::exit(1);
+            }
+        }
+        Some("--fresh") | None => {
+            let list: Vec<serde_json::Value> = cli_versions(&data, now, args.iter().any(|a| a == "--fresh")).iter().map(CliVersion::json).collect();
+            println!("{}", serde_json::Value::from(list));
+        }
+        Some(other) => anyhow::bail!("tazuna clis [--fresh] | tazuna clis update NAME (not {other})"),
+    }
+    Ok(())
+}
+
+/// The CLI's own update, with no input (its question, if it asks one, ends it), for 15 minutes at most: Claude Code's
+/// native build downloads ~300 MB. Whether it ended well, and what it said (its last lines).
+fn run_update(cli: &Cli) -> (bool, String) {
+    let mut cmd = std::process::Command::new(cli.bin);
+    cmd.args(cli.update).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    if let Some(h) = crate::platform::home() {
+        cmd.current_dir(h);
+    }
+    let child = match crate::platform::own_group(&mut cmd).spawn() {
+        Ok(c) => c,
+        Err(e) => return (false, format!("could not start {}: {e}", cli.bin)),
+    };
+    let id = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
+    match rx.recv_timeout(std::time::Duration::from_secs(15 * 60)) {
+        Ok(Ok(o)) => {
+            let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            let tail: Vec<&str> = text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
+            (o.status.success(), tail[tail.len().saturating_sub(12)..].join("\n"))
+        }
+        Ok(Err(e)) => (false, e.to_string()),
+        Err(_) => {
+            crate::platform::kill_tree(id);
+            (false, format!("`{} {}` took over 15 minutes and was stopped", cli.bin, cli.update.join(" ")))
+        }
+    }
+}
+
 /// Windows: the binary an upgrade moved aside, removed on the next start.
 pub fn clean_old() {
     if let Ok(exe) = std::env::current_exe() {
@@ -552,7 +727,7 @@ pub fn notices(claude: Option<&str>, model: Option<&str>, state: &Path, opened: 
         }
     }
     if let Some(m) = model.filter(|m| m.starts_with("claude-") && !crate::models::known_claude(m)) {
-        out.push(format!("{m} is not in tazuna's model list yet: it runs, but the picker and its effort levels need a tazuna update"));
+        out.push(format!("{m} is not in the model list tazuna last read from claude: it runs, and /model lists it once claude does"));
     }
     let rebuilt = std::env::current_exe().and_then(std::fs::metadata).and_then(|m| m.modified()).is_ok_and(|t| t > opened);
     if rebuilt {
@@ -634,12 +809,50 @@ mod tests {
     }
 
     #[test]
+    fn a_cli_says_its_version_in_words() {
+        assert_eq!(["2.1.354 (Claude Code)", "codex-cli 0.80.0", "v1.2.3\n", "nothing here", "1.x"].map(version_in),
+            [Some("2.1.354".into()), Some("0.80.0".into()), Some("1.2.3".into()), None, None]);
+    }
+
+    #[test]
+    fn a_newer_claude_code_is_seen_with_one_registry_call_a_day() {
+        use std::cell::{Cell, RefCell};
+        let dir = std::env::temp_dir().join(format!("tazuna-cli-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("cli-check.json"));
+        let (mark, installed, newest) = (RefCell::new("a".to_string()), RefCell::new("2.1.354".to_string()), RefCell::new(Some("2.1.355".to_string())));
+        let (read, asked) = (Cell::new(0), Cell::new(0));
+        let check = |now: u64, fresh: bool| cli_versions_with(&dir, now, fresh, |_| Some(mark.borrow().clone()),
+            |_| { read.set(read.get() + 1); Some(installed.borrow().clone()) }, |_, _| { asked.set(asked.get() + 1); newest.borrow().clone() });
+        let day = 24 * 3600;
+        let c = check(1000, false);
+        assert_eq!((c[0].installed.as_str(), c[0].newest.as_deref(), c[0].behind(), c[0].command().as_str()), ("2.1.354", Some("2.1.355"), true, "claude update"));
+        assert_eq!(c[0].json()["behind"], true);
+        assert!(check(1000 + day - 1, false)[0].behind() && (read.get(), asked.get()) == (1, 1), "within a day: nothing run, nothing asked");
+        // updated outside tazuna: the program changed, so its version is read again at once; the registry waits its day
+        (*mark.borrow_mut(), *installed.borrow_mut()) = ("b".into(), "2.1.355".into());
+        assert!(!check(2000, false)[0].behind() && (read.get(), asked.get()) == (2, 1));
+        // the user asks: the registry now
+        *newest.borrow_mut() = Some("2.1.356".into());
+        assert!(check(2000, true)[0].behind() && asked.get() == 2);
+        // offline: the last answer stands, and the registry is asked again on the next check
+        *newest.borrow_mut() = None;
+        assert_eq!(check(2000 + 2 * day, false)[0].newest.as_deref(), Some("2.1.356"));
+        assert_eq!(check(2000 + 2 * day, false)[0].newest.as_deref(), Some("2.1.356"));
+        assert_eq!(asked.get(), 4, "asked at each check until it answers");
+        // not installed: not listed
+        *mark.borrow_mut() = String::new();
+        assert!(cli_versions_with(&dir, 0, false, |_| None, |_| None, |_, _| None).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn says_what_changed_once() {
         let state = std::env::temp_dir().join(format!("tazuna-claude-version-{}", std::process::id()));
         let _ = std::fs::remove_file(&state);
         let later = SystemTime::now() + std::time::Duration::from_secs(3600);
-        assert!(notices(Some("2.1.314"), Some("claude-opus-5-5"), &state, later).is_empty(), "first session: nothing to compare");
-        assert_eq!(notices(Some("2.1.318"), Some("claude-opus-5-5"), &state, later), ["Claude Code updated: 2.1.314 → 2.1.318"]);
+        assert!(notices(Some("2.1.314"), Some("claude-opus-5-6"), &state, later).is_empty(), "first session: nothing to compare");
+        assert_eq!(notices(Some("2.1.318"), Some("claude-opus-5-6"), &state, later), ["Claude Code updated: 2.1.314 → 2.1.318"]);
         assert!(notices(Some("2.1.318"), None, &state, later).is_empty(), "said once");
         assert!(notices(Some("2.1.316"), None, &state, later).is_empty(), "an older claude (a window open since before the update) is no update");
         assert_eq!(std::fs::read_to_string(&state).unwrap(), "2.1.318", "the newest seen stays");

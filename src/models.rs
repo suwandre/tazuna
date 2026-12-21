@@ -14,12 +14,14 @@ pub(crate) mod tokenrouter;
 pub const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// The effort levels a Claude model takes and its default (Anthropic's effort docs, 2026-11-02: Opus 5.5, Sonnet 5.5,
-/// Haiku 5.5 and Fable 5.2 take all five; Opus 5.5 and Haiku 5.5 default to medium, the others to high). Claude Code
-/// names them by family ("haiku", "sonnet") as well. The own loop's models list theirs per route in routes.json: the
-/// levels that differ (DeepSeek V4.1 Flash: high and max; Kimi: none).
+/// Haiku 5.5 and Fable 5.2 take all five; Opus 5.5 and Haiku 5.5 default to medium, the others to high; the models
+/// overview, 2026-12-21: Sonnet 5.6 to medium as well). Claude Code names them by family ("haiku", "sonnet") as well; a
+/// family name keeps the default it had (boss mode's prompt says it). The own loop's models list theirs per route in
+/// routes.json: the levels that differ (DeepSeek V4.1 Flash: high and max; Kimi: none).
 pub fn claude_levels(model: &str) -> (&'static [&'static str], &'static str) {
     let m = model.trim_start_matches("claude-");
-    let default = if m.starts_with("opus") || m.starts_with("haiku") { "medium" } else { "high" };
+    let sonnet_medium = m.strip_prefix("sonnet-").is_some_and(|v| !crate::versions::older(v, "5.6"));
+    let default = if m.starts_with("opus") || m.starts_with("haiku") || sonnet_medium { "medium" } else { "high" };
     (&LEVELS, default)
 }
 /// A Claude model's levels on a provider whose list names none (as TokenRouter's): Claude's own from adaptive thinking on
@@ -29,13 +31,117 @@ fn claude_efforts(id: &str) -> Option<Vec<String>> {
     let short = id.rsplit('/').next().unwrap_or(id);
     short.starts_with("claude-").then(|| if tokenrouter::adaptive(id) { claude_levels(short).0.iter().map(|e| e.to_string()).collect() } else { vec![] })
 }
-/// Whether the picker lists this Claude model (a newer one runs too, but without its effort levels).
+/// Whether this Claude model is in the installed claude's list as last read (`refresh_claude_models`) or the built-in one
+/// (a newer one runs too, but without its effort levels). A dated id or a `[1m]` one is its model.
 pub fn known_claude(model: &str) -> bool {
-    CLAUDE.iter().any(|(id, _)| model.starts_with(id))
+    let is = |id: &str| model.strip_prefix(id).is_some_and(|rest| rest.is_empty() || rest.starts_with('[')
+        || rest.strip_prefix('-').is_some_and(|d| d.len() >= 8 && d.bytes().take(8).all(|b| b.is_ascii_digit())));
+    let listed = claude_models_file().and_then(|f| read_claude_models(&f));
+    CLAUDE.iter().any(|(id, _)| is(id)) || listed.is_some_and(|l| l.rows.iter().any(|(id, ..)| is(id)))
 }
 
+/// Claude's rows where the installed claude's own list was never read (`refresh_claude_models`): claude's own picker as of
+/// 2.1.354 (2026-12-21). Until 0.7.0 these four were the only ones, and Opus and Sonnet 5.6 were missing on the day they
+/// came out, though the claude underneath listed them (the user).
 const CLAUDE: [(&str, &str); 4] =
-    [("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5"), ("claude-fable-5-2", "Fable 5.2")];
+    [("claude-opus-5-6", "Opus 5.6"), ("claude-sonnet-5-6", "Sonnet 5.6"), ("claude-haiku-5-5", "Haiku 5.5"), ("claude-fable-5-2", "Fable 5.2")];
+
+/// The installed claude's models as `refresh_claude_models` keeps them in claude-models.json: the picker's rows (id, name,
+/// effort levels), the older ones claude lists apart included.
+#[derive(Debug, PartialEq)]
+pub struct ClaudeModels {
+    pub version: String,
+    pub rows: Vec<ClaudeRow>,
+}
+
+/// A Claude model as the picker lists it: id, name, effort levels.
+pub type ClaudeRow = (String, String, Vec<String>);
+
+fn claude_models_file() -> Option<std::path::PathBuf> {
+    // tests never read the user's own list
+    if cfg!(test) { return None }
+    crate::labels::dir().ok().map(|d| d.join("claude-models.json"))
+}
+
+fn read_claude_models(file: &Path) -> Option<ClaudeModels> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let rows: Vec<ClaudeRow> = v["models"].as_array()?.iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["label"].as_str()?.to_string(),
+        m["efforts"].as_array().map(|e| e.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()))).collect();
+    (!rows.is_empty()).then(|| ClaudeModels { version: v["version"].as_str().unwrap_or_default().to_string(), rows })
+}
+
+/// claude's `initialize` answer (`accounts::claude_init`) as the picker takes it: each model once by the id it runs ("default"
+/// and "opus" are both claude-opus-5-6), in the picker's order (Opus, Sonnet, Haiku, Fable, then any other), then the older
+/// ones claude lists apart ("overflow": Opus 5.5 to 4.6, Haiku 4.5, ...) in the same order, newest first as claude has them.
+/// Until 2026-12-21 those were left out as claude's picker first shows them, and the user asked for all of claude's models.
+/// Only plain ids (claude-, letters, digits, dashes). None: no model in it.
+pub fn claude_list(init: &Value) -> Option<ClaudeModels> {
+    let plain = |id: &str| id.starts_with("claude-") && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let mut rows: Vec<(bool, ClaudeRow)> = vec![];
+    for m in init["models"].as_array()? {
+        let Some(id) = m["resolvedModel"].as_str().or(m["value"].as_str()).filter(|id| plain(id)) else { continue };
+        if rows.iter().any(|(_, (r, ..))| r == id) {
+            continue;
+        }
+        // "default" comes first, named "Default (recommended)": the row takes the name its family's entry gives the same
+        // model ("opus": Opus 5.6), else one from its id
+        let label = init["models"].as_array()?.iter().find(|o| o["resolvedModel"] == id && o["value"] != "default")
+            .and_then(|o| o["displayName"].as_str()).or(m["displayName"].as_str()).filter(|l| !l.is_empty() && !l.starts_with("Default"))
+            .map_or_else(|| crate::ui::pretty_model(id), String::from);
+        // the levels claude names; none where it says the model takes no effort, or says nothing of it for one before
+        // adaptive thinking (Haiku 4.5 has neither field in 2.1.354)
+        let efforts: Vec<String> = m["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect();
+        let efforts = if !efforts.is_empty() { efforts } else {
+            match m["supportsEffort"].as_bool() {
+                Some(true) => LEVELS.iter().map(|e| e.to_string()).collect(),
+                Some(false) => vec![],
+                None => claude_efforts(id).unwrap_or_default(),
+            }
+        };
+        rows.push((m["overflow"] == true, (id.to_string(), label, efforts)));
+    }
+    let rank = |id: &str| ["opus", "sonnet", "haiku", "fable"].iter().position(|f| id.strip_prefix("claude-").is_some_and(|r| r.starts_with(f))).unwrap_or(4);
+    rows.sort_by_key(|(older, (id, ..))| (*older, rank(id)));
+    let rows: Vec<ClaudeRow> = rows.into_iter().map(|(_, r)| r).collect();
+    (!rows.is_empty()).then(|| ClaudeModels { version: init["claude_code_version"].as_str().unwrap_or_default().to_string(), rows })
+}
+
+/// The picker's Claude rows: the installed claude's list as last read (claude-models.json in `dir`), else the built-in one.
+fn claude_rows(dir: Option<&Path>) -> Vec<ClaudeRow> {
+    dir.and_then(|d| read_claude_models(&d.join("claude-models.json"))).map(|l| l.rows)
+        .unwrap_or_else(|| CLAUDE.iter().map(|(m, l)| (m.to_string(), l.to_string(), LEVELS.iter().map(|e| e.to_string()).collect())).collect())
+}
+
+/// Reads the installed claude's models again (`accounts::claude_init`, ~1 s of claude; callers run it off their thread)
+/// when claude changed since the last read (`platform::install_mark`), or the read is older than `max_age` seconds (a
+/// model can come to the same claude from Anthropic's side), and keeps them in claude-models.json. True when the rows
+/// changed: the picker shows them again. A claude that cannot answer leaves the last list as it was.
+pub fn refresh_claude_models(max_age: u64) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // one read at a time: the launch's and a picker's at once started claude twice
+    static READING: AtomicBool = AtomicBool::new(false);
+    if READING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let changed = read_claude_models_again(max_age);
+    READING.store(false, Ordering::SeqCst);
+    changed
+}
+
+fn read_claude_models_again(max_age: u64) -> bool {
+    let (Some(file), Some(mark)) = (claude_models_file(), crate::platform::install_mark("claude")) else { return false };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let kept: Value = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if kept["claude"] == mark.as_str() && now.saturating_sub(kept["at"].as_u64().unwrap_or(0)) < max_age {
+        return false;
+    }
+    let Some(list) = crate::accounts::claude_init().and_then(|i| claude_list(&i)) else { return false };
+    let was = read_claude_models(&file);
+    let _ = file.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(&file, serde_json::json!({"claude": mark, "at": now, "version": list.version,
+        "models": list.rows.iter().map(|(id, label, efforts)| serde_json::json!({"id": id, "label": label, "efforts": efforts})).collect::<Vec<_>>()}).to_string());
+    was.is_none_or(|w| w.rows != list.rows)
+}
 /// A route checked longer ago than this is marked stale: provider prices move by the day (Sol's cheapest provider changed
 /// within days, 2026-11-01).
 const STALE_DAYS: u64 = 7;
@@ -444,18 +550,19 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     // claude not installed, or installed and not signed in: its rows as a sign-in's are when signed out (why_not says what
     // to do)
     let claude = if !crate::accounts::claude_installed() || crate::accounts::claude_logged_in() == Some(false) { State::NoKey } else { State::Ready };
-    let mut out: Vec<Choice> = CLAUDE.iter().map(|(m, l)| Choice {
-        model: m.to_string(),
-        label: l.to_string(),
+    // the installed claude's own models (`refresh_claude_models`), else the built-in four
+    let mut out: Vec<Choice> = claude_rows(routes.parent()).into_iter().map(|(m, l, efforts)| Choice {
+        bench: scores(&file, &m).0,
+        aa: scores(&file, &m).1,
+        model: m,
+        label: l,
         route: None,
         place: "Claude subscription".into(),
-        efforts: LEVELS.iter().map(|e| e.to_string()).collect(),
+        efforts,
         price: "plan".into(),
         note: String::new(),
         stale: false,
         state: claude,
-        bench: scores(&file, m).0,
-        aa: scores(&file, m).1,
         pins: vec![],
     }).collect();
     if let Some(dir) = routes.parent() {
@@ -3838,6 +3945,65 @@ mod tests {
         assert_eq!(newapi_left(&serde_json::json!({"hard_limit_usd": 100000000.0}), &used, &usd), None, "an unlimited key's placeholder is no balance");
     }
 
+    /// claude 2.1.354's `initialize` answer, trimmed (2026-12-21): "default" and "opus" are one model, older ones are
+    /// "overflow".
+    fn claude_init_answer() -> Value {
+        let all = ["low", "medium", "high", "xhigh", "max"];
+        serde_json::json!({"claude_code_version": "2.1.354", "models": [
+            {"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)", "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2", "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6", "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "sonnet[1m]", "resolvedModel": "claude-sonnet-5-6[1m]", "displayName": "Sonnet 5.6 (1M)", "supportsEffort": true},
+            {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5", "supportsEffort": true, "supportedEffortLevels": ["low", "high"]},
+            {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "overflow": true, "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "claude-sonnet-5-5", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "overflow": true, "supportsEffort": true, "supportedEffortLevels": all},
+            {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5", "overflow": true},
+            {"value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6", "overflow": true, "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high", "max"]}]})
+    }
+
+    #[test]
+    fn claude_models_come_from_the_installed_claude() {
+        let l = claude_list(&claude_init_answer()).unwrap();
+        assert_eq!(l.rows.iter().map(|(id, label, _)| (id.as_str(), label.as_str())).collect::<Vec<_>>(),
+            [("claude-opus-5-6", "Opus 5.6"), ("claude-sonnet-5-6", "Sonnet 5.6"), ("claude-haiku-5-5", "Haiku 5.5"), ("claude-fable-5-2", "Fable 5.2"),
+             ("claude-opus-5-5", "Opus 5.5"), ("claude-opus-4-6", "Opus 4.6"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-4-5-20251001", "Haiku 4.5")],
+            "each model once, by its family's name, in the picker's order; no [1m] id; then the older ones claude lists apart, all of them");
+        assert_eq!(l.rows[2].2, ["low", "high"], "the levels claude names");
+        assert_eq!(l.rows[5].2, ["low", "medium", "high", "max"]);
+        assert!(l.rows[7].2.is_empty(), "none where claude names no effort for a model before adaptive thinking (Haiku 4.5)");
+        assert_eq!(l.version, "2.1.354");
+        assert!(claude_list(&serde_json::json!({"models": [{"value": "default", "resolvedModel": "gpt-x"}]})).is_none(), "no Claude model: the built-in list");
+        // the picker takes the list kept beside routes.json: a model newer than the built-in four is there the day claude
+        // lists it (Opus and Sonnet 5.6 were missing on theirs, 2026-12-21)
+        let dir = std::env::temp_dir().join(format!("tazuna-claude-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let routes = dir.join("routes.json");
+        let sub = |cs: Vec<Choice>| cs.into_iter().filter(|c| c.route.is_none()).map(|c| (c.model, c.label, c.efforts.len())).collect::<Vec<_>>();
+        assert_eq!(sub(catalog(&routes, |_| true, &KeyModels::new(), 0)).iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), CLAUDE.map(|c| c.0), "nothing read yet");
+        let mut init = claude_init_answer();
+        init["models"].as_array_mut().unwrap().push(serde_json::json!({"value": "claude-opus-5-7", "resolvedModel": "claude-opus-5-7", "displayName": "Opus 5.7"}));
+        let l = claude_list(&init).unwrap();
+        std::fs::write(dir.join("claude-models.json"), serde_json::json!({"claude": "mark", "at": 1, "version": l.version,
+            "models": l.rows.iter().map(|(id, label, efforts)| serde_json::json!({"id": id, "label": label, "efforts": efforts})).collect::<Vec<_>>()}).to_string()).unwrap();
+        // a new model claude names no levels for: all five from adaptive thinking
+        assert_eq!(sub(catalog(&routes, |_| true, &KeyModels::new(), 0)), [("claude-opus-5-6".into(), "Opus 5.6".into(), 5), ("claude-opus-5-7".into(), "Opus 5.7".into(), 5),
+            ("claude-sonnet-5-6".into(), "Sonnet 5.6".into(), 5), ("claude-haiku-5-5".into(), "Haiku 5.5".into(), 2), ("claude-fable-5-2".into(), "Fable 5.2".into(), 5),
+            ("claude-opus-5-5".into(), "Opus 5.5".into(), 5), ("claude-opus-4-6".into(), "Opus 4.6".into(), 4), ("claude-sonnet-5-5".into(), "Sonnet 5.5".into(), 5),
+            ("claude-haiku-4-5-20251001".into(), "Haiku 4.5".into(), 0)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_levels_default_as_anthropic_says() {
+        let default = |m: &str| claude_levels(m).1;
+        assert_eq!(["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-6-0", "claude-sonnet-5-6[1m]"].map(default), ["medium"; 5]);
+        assert_eq!(["claude-sonnet-5-5", "claude-sonnet-4-5-20250929", "claude-fable-5-2", "sonnet"].map(default), ["high"; 4], "a family name keeps its default");
+        // the built-in list knows dated and [1m] ids of its models, not a longer version
+        assert!(["claude-opus-5-6", "claude-haiku-5-5-20261001", "claude-sonnet-5-6[1m]"].iter().all(|m| known_claude(m)));
+        assert!(!["claude-opus-5-60", "claude-opus-6-0", "claude-opus-5-5"].iter().any(|m| known_claude(m)));
+    }
+
     #[test]
     fn lists_claude_then_checked_routes_with_their_state() {
         let dir = std::env::temp_dir().join(format!("tazuna-models-{}", std::process::id()));
@@ -3864,7 +4030,7 @@ mod tests {
         let c: Vec<Choice> = catalog(&f, |h| h == "subrouter.ai", &KeyModels::new(), now).into_iter()
             .filter(|c| c.place != "Mortera" && login_of(c).is_none_or(|l| l.source == Source::Own)).collect();
         assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-                   ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 (fast)", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
+                   ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 (fast)", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
                    "routed models once; then every chat model, scored ones first (no image or video model)");
         assert_eq!((c[6].bench.as_str(), c[6].aa.as_str(), c[6].price.as_str()), ("6.6 (51)", "54", "0.0387 / – / 0.194"));
         assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "0.1 / – / 0.4"));
@@ -3880,7 +4046,7 @@ mod tests {
         assert_eq!(c[5].route.as_ref().unwrap().2, "0.0387,0.00387,0.1935");
         assert_eq!(catalog(&f, |_| false, &KeyModels::new(), now)[5].state, State::Untrusted);
         assert_eq!(c[4].efforts[start_effort(&c[4], "claude-opus-5-5", "medium")], "high");
-        assert_eq!(c[0].efforts[start_effort(&c[0], "claude-opus-5-5", "xhigh")], "xhigh");
+        assert_eq!(c[0].efforts[start_effort(&c[0], "claude-opus-5-6", "xhigh")], "xhigh");
         // pinning: the cheapest provider first, its own key and price; a pinned key that is not set says so
         assert_eq!(c[5].pins.iter().map(|p| p.provider.as_str()).collect::<Vec<_>>(), ["kriora", "shared-openai-pro-50"]);
         assert!(pinned(&c[5], 0).place.ends_with("tab pins one") && pinned(&c[5], 0).route == c[5].route);

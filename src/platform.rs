@@ -317,7 +317,22 @@ pub fn open_in_editor(path: &Path, line: u32) -> std::io::Result<String> {
 
 /// Whether the program `name` is in one of `paths` (PATH's value): the file itself, or on Windows name.exe or name.cmd.
 pub fn on_path(name: &str, paths: &std::ffi::OsStr) -> bool {
-    std::env::split_paths(paths).any(|d| ["", ".exe", ".cmd"].iter().any(|x| d.join(format!("{name}{x}")).is_file()))
+    find_on_path(name, paths).is_some()
+}
+
+/// The file `on_path` finds for `name`, the first in PATH's order.
+pub fn find_on_path(name: &str, paths: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(paths).flat_map(|d| ["", ".exe", ".cmd"].map(|x| d.join(format!("{name}{x}")))).find(|p| p.is_file())
+}
+
+/// What tells one install of the program `name` on PATH from another without starting it: the file PATH finds (resolved:
+/// claude's is a link into versions/2.1.354 on macOS and Linux), its size and time. An update replaces it, so this changes.
+pub fn install_mark(name: &str) -> Option<String> {
+    let found = find_on_path(name, &std::env::var_os("PATH").unwrap_or_default())?;
+    let real = std::fs::canonicalize(&found).unwrap_or(found);
+    let m = std::fs::metadata(&real).ok()?;
+    let at = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(format!("{}|{}|{at}", real.display(), m.len()))
 }
 
 /// A desktop notification: macOS through osascript; Linux through `notify-send` with OSC 9 terminal fallback;

@@ -1,5 +1,6 @@
 // Updates of the app itself (src-tauri update_check, update_download, update_apply): looked for at start and hourly; a snackbar says
-// when there is one and installs it on the user's word (Settings has the button too).
+// when there is one and installs it on the user's word (Settings has the button too). Below, the same for the CLIs tazuna runs
+// (Claude Code: cli_versions, cli_update), and a restart after one, since open conversations keep the CLI they started with.
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
@@ -40,6 +41,8 @@ export async function checkUpdate(told: boolean | "inline" = false): Promise<"ne
       toast(`tazuna desktop ${u.version} is out`, { key: "update", kind: "info", sticky: true, modal: !!told, action: { label: "Install and restart", run: () => installUpdate() },
         detail: `${notes}You have ${now || "an older version"}. tazuna restarts once no reply is running.` });
     } else if (!u && told && !inline) toast("You're up to date", { kind: "ok", modal: true, detail: `tazuna desktop ${now} is the newest version.` });
+    // asked for: the CLIs tazuna runs too, their registry now
+    if (told === true) await checkClis(true);
     return u ? "new" : "none";
   } catch (e) {
     if (told) toast("Could not check for updates", { kind: "error", modal: !inline, detail: String(e) });
@@ -77,8 +80,59 @@ export const progressText = (s: UpdateState) => {
 
 export function watchUpdates() {
   if (!inTauri) return () => {};
-  const first = setTimeout(() => checkUpdate(), 5000);
-  // hourly (12-hourly until 0.1.55: a fix waited half a day to arrive); one small request to GitHub each time
-  const every = setInterval(() => checkUpdate(), 3600 * 1000);
+  const first = setTimeout(() => { checkUpdate(); checkClis(); }, 5000);
+  // hourly (12-hourly until 0.1.55: a fix waited half a day to arrive); one small request to GitHub each time. The CLIs' registry
+  // is asked once a day (the core keeps its answer); the hourly look sees an update made outside tazuna
+  const every = setInterval(() => { checkUpdate(); checkClis(); }, 3600 * 1000);
   return () => { clearTimeout(first); clearInterval(every); };
+}
+
+/** A CLI tazuna runs, as `tazuna clis` says it (versions.rs). */
+type Cli = { name: string; bin: string; installed: string; newest: string | null; behind: boolean; command: string };
+// the releases a snackbar has said are out ("claude@2.1.355"), each once
+const saidClis = new Set<string>();
+
+/** Looks for newer releases of the CLIs tazuna runs (Claude Code: Opus and Sonnet 5.6 came with one, 2026-12-21, and the
+ * model picker lists what the installed claude lists). `told`: the user asked (Check for updates), so the registry is asked
+ * now and the answer comes in the middle, as the app's own. */
+export async function checkClis(told = false) {
+  if (!inTauri) return;
+  try {
+    const clis = (await invoke<Cli[] | null>("cli_versions", { fresh: told })) ?? [];
+    for (const c of clis.filter((c) => c.behind && (told || !saidClis.has(`${c.bin}@${c.newest}`)))) {
+      saidClis.add(`${c.bin}@${c.newest}`);
+      toast(`${c.name} ${c.newest} is out`, { key: `cli-${c.bin}`, kind: "info", sticky: true, modal: told, action: { label: `Update ${c.name}`, run: () => updateCli(c) },
+        detail: `You have ${c.installed}. tazuna runs \`${c.command}\` for you. Conversations already open keep the ${c.name} they started with until tazuna restarts.` });
+    }
+  } catch (e) {
+    if (told) toast("Could not check Claude Code for updates", { kind: "error", modal: true, detail: String(e) });
+    else console.error(`cli check: ${e}`);
+  }
+}
+
+/** Runs the CLI's own update (`claude update`: ~300 MB for the native build, so a minute or more), then says how it went. The
+ * open conversations' cores still run the old one: a restart (once no reply runs) starts them on the new one. */
+export async function updateCli(c: Cli) {
+  const key = `cli-${c.bin}`;
+  toast(`Updating ${c.name}…`, { key, kind: "info", sticky: true });
+  try {
+    const r = await invoke<{ ok: boolean; before?: string; after?: string; output?: string; models_changed?: boolean }>("cli_update", { bin: c.bin });
+    if (!r.ok) throw new Error(`${r.output || "it said nothing"}\n\nRunning \`${c.command}\` in a terminal shows more.`);
+    if (r.after && r.after === r.before) {
+      toast(`${c.name} is up to date`, { key, kind: "ok", modal: true, detail: r.output || `${c.name} ${r.after} is the newest version.` });
+      return;
+    }
+    toast(`${c.name} updated to ${r.after ?? c.newest}`, { key, kind: "ok", modal: true, action: { label: "Restart tazuna", run: () => restartWhenIdle() },
+      detail: `${r.models_changed ? "Its models are in the model picker now. " : ""}Conversations already open still run ${r.before ?? c.installed} until tazuna restarts; they come back after it.` });
+  } catch (e) {
+    toast(`Could not update ${c.name}`, { key, kind: "error", modal: true, detail: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** tazuna started again once no reply runs (a restart in the middle of one stopped its work; the user, 2026-12-06): every
+ * conversation's core stops and comes back with the CLI as installed now. */
+export async function restartWhenIdle() {
+  if (replying()) toast("tazuna restarts when the reply ends", { key: "restart", kind: "info", sticky: true });
+  while (replying()) await new Promise((r) => setTimeout(r, 1000));
+  await invoke("relaunch").catch((e) => toast(`Could not restart: ${e}`, { kind: "error" }));
 }

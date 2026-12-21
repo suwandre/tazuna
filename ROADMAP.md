@@ -335,6 +335,17 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-21: Claude's rows in /model come from the installed claude's own list (its `initialize` answer over the SDK's
+  stream: no model call, ~0.2 s), not a built-in four. Opus and Sonnet 5.6 came out today in Claude Code 2.1.354, and
+  the picker still offered 5.5 (the user). All of claude's models, the older ones it lists apart ("overflow": Opus 5.5
+  to 4.6, Haiku 4.5, ...) after the current ones, with the effort levels claude names for each (the user asked for all
+  of them rather than only what claude's picker shows first). claude is started for it only when its file changed or the
+  list is a day old (when /model opens), never on every launch, which keeps the launch peak `claude auth status` was
+  taken out for. A newer
+  Claude Code is said as tazuna's own releases are (npm's dist-tags once a day, as MonoCode asks); the desktop offers
+  `claude update` and a restart, since open conversations keep the claude they started with. The router's and presets'
+  Opus/Sonnet 5.5 defaults stay until a bench says 5.6 earns them.
+
 - 2026-12-21, 0.7.0: [UI/UX roadmap and remaining checks](docs/UI-UX-ROADMAP.md). Reverse a closing disclosure on
   another click rather than dropping it: a second click 55 ms into closing left the receipt shut. Filter models by
   observed route properties, not inferred quality or privacy.

@@ -36,6 +36,42 @@ pub fn claude_plan() -> Option<(Vec<PlanRow>, Vec<String>)> {
     parse_plan(&page?)
 }
 
+/// The official CLI's answer to the SDK's `initialize` request over its stream (`--input-format stream-json`): its models
+/// with their names and effort levels, its version, its commands. No message is sent, so no model call: answered in ~0.2 s,
+/// the CLI gone ~1 s after (2.1.354, 2026-12-21). Started as `claude_plan` (home folder, no settings or MCP servers);
+/// stdin closes once the answer is in, which ends the CLI. None when claude is not there or does not answer within 10 s.
+pub fn claude_init() -> Option<Value> {
+    use std::io::{BufRead, Write};
+    use std::process::Stdio;
+    // tests never start the user's claude
+    if cfg!(test) {
+        return None;
+    }
+    let mut child = std::process::Command::new("claude")
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"])
+        .current_dir(crate::platform::home()?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdin = child.stdin.take();
+    let asked = stdin.as_mut().and_then(|i| writeln!(i, "{}", json!({"type": "control_request", "request_id": "tazuna-init", "request": {"subtype": "initialize"}})).ok());
+    let (tx, rx) = std::sync::mpsc::channel();
+    match asked.and(child.stdout.take()) {
+        Some(out) => {
+            std::thread::spawn(move || {
+                let answer = std::io::BufReader::new(out).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+                    .find(|e| e["type"] == "control_response" && e["response"]["request_id"] == "tazuna-init");
+                let _ = tx.send(answer);
+            });
+        }
+        None => drop(tx),
+    }
+    let answer = rx.recv_timeout(Duration::from_secs(10)).ok().flatten();
+    drop(stdin);
+    if answer.is_none() {
+        let _ = child.kill();
+    }
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Some(answer?["response"]["response"].clone()).filter(|r| r.is_object())
+}
+
 /// Whether the official CLI is signed in, as `claude auth status` says ("loggedIn" in its JSON, ~0.15 s; it reads no
 /// model and tazuna never reads its credentials): None when claude is not there or said nothing readable within 5 s. From
 /// the home folder, as `claude_plan`. Kept for the process (`claude_logged_in`): an installed, logged-out claude was ticked
@@ -97,6 +133,11 @@ fn cli_json(bin: &str, args: &[&str], secs: u64) -> Option<Value> {
     read_cli_json(start_cli(bin, args)?, Duration::from_secs(secs))
 }
 
+/// What a CLI prints, run as `cli_json` runs it (`claude --version`: "2.1.354 (Claude Code)").
+pub fn cli_text(bin: &str, args: &[&str], secs: u64) -> Option<String> {
+    read_cli_text(start_cli(bin, args)?, Duration::from_secs(secs))
+}
+
 fn start_cli(bin: &str, args: &[&str]) -> Option<std::process::Child> {
     let mut cmd = std::process::Command::new(bin);
     #[cfg(unix)]
@@ -105,7 +146,11 @@ fn start_cli(bin: &str, args: &[&str]) -> Option<std::process::Child> {
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()
 }
 
-fn read_cli_json(mut child: std::process::Child, timeout: Duration) -> Option<Value> {
+fn read_cli_json(child: std::process::Child, timeout: Duration) -> Option<Value> {
+    serde_json::from_str(read_cli_text(child, timeout)?.trim()).ok()
+}
+
+fn read_cli_text(mut child: std::process::Child, timeout: Duration) -> Option<String> {
     use std::io::Read;
     let mut out = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -124,7 +169,7 @@ fn read_cli_json(mut child: std::process::Child, timeout: Duration) -> Option<Va
         let _ = child.kill();
     }
     std::thread::spawn(move || { let _ = child.wait(); });
-    serde_json::from_str(text?.trim()).ok()
+    text
 }
 
 static CLAUDE_LOGIN: std::sync::Mutex<Option<Option<bool>>> = std::sync::Mutex::new(None);

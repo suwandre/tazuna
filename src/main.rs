@@ -446,6 +446,10 @@ fn main() -> Result<()> {
         // versions.rs upgrade_cli
         return versions::upgrade_cli(&std::env::args().skip(2).collect::<Vec<_>>(), std::env::args().nth(1).as_deref() == Some("rollback"));
     }
+    if std::env::args().nth(1).as_deref() == Some("clis") {
+        // `tazuna clis [--fresh]`, `tazuna clis update NAME`: the CLIs tazuna runs, their updates (versions.rs clis_cli)
+        return versions::clis_cli(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return mcp::serve();
     }
@@ -1792,6 +1796,11 @@ fn app_server(a: &Args) -> Result<()> {
     app_refresh_lists(lists, stale, &mut pending_lists, &tx);
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
     std::thread::spawn(models::refresh_local);
+    // claude's models read again where claude changed since (an update): the picker's rows again when they changed
+    let models_tx = tx.clone();
+    std::thread::spawn(move || if models::refresh_claude_models(u64::MAX) {
+        let _ = models_tx.send(json!({"type": "tazuna_lists"}));
+    });
     // claude signed out, found now: a session that has sent nothing goes on a model that can run (`signed_out_start`)
     let login_tx = tx.clone();
     std::thread::spawn(move || if accounts::launch_claude_login() == Some(false) {
@@ -2478,8 +2487,9 @@ fn app_server(a: &Args) -> Result<()> {
                                 }
                                 _ => models::refresh_gateways(false),
                             }
-                            // claude signed in or out since: read off this thread, the rows again when it changed
+                            // claude signed in or out since, or its models: read off this thread, the rows again when they changed
                             if cmd["op"] == "models" {
+                                refresh_claude_models_for_picker(&tx);
                                 let tx = tx.clone();
                                 accounts::recheck_claude_login(accounts::claude_logged_in(), move || { let _ = tx.send(json!({"type": "tazuna_lists"})); });
                             }
@@ -4932,6 +4942,13 @@ fn run_live(
             if let Some(text) = labels::dir().ok().and_then(|d| versions::update_notice(&d, now)) {
                 let _ = tx.send(json!({"type": "tazuna_update", "text": text}));
             }
+            // a newer Claude Code (the registry once a day), and claude's models read again where claude changed since
+            for text in labels::dir().map(|d| versions::cli_notices(&d, now)).unwrap_or_default() {
+                let _ = tx.send(json!({"type": "tazuna_update", "text": text}));
+            }
+            if models::refresh_claude_models(u64::MAX) {
+                let _ = tx.send(json!({"type": "tazuna_lists"}));
+            }
         });
     }
     let mut v = view(a.design, true, 1.0);
@@ -6525,6 +6542,7 @@ fn run_live(
                     // claude signed in or out since: read off the screen's thread, the rows again when it changed
                     let tx = status_tx.clone();
                     accounts::recheck_claude_login(accounts::claude_logged_in(), move || { let _ = tx.send(json!({"type": "tazuna_lists"})); });
+                    refresh_claude_models_for_picker(&status_tx);
                     continue;
                 }
                 // /usage: every account in one panel: Claude's plan (claude's own /usage page, no model call), the
@@ -7713,6 +7731,15 @@ fn start_pick<'a>(cs: &'a [models::Choice], runs: &[serde_json::Value], now: u64
         .or_else(|| cs.iter().filter(ok).find(free))
     // no free model and no history: never a paid model the user did not choose; the lane's model stays and the window
     // says why it cannot run (design review 14)
+}
+
+/// claude's models read again for a picker just opened, off its thread (`models::refresh_claude_models`: only when claude
+/// changed or the last read is a day old): the rows again when they changed.
+fn refresh_claude_models_for_picker(tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    let tx = tx.clone();
+    std::thread::spawn(move || if models::refresh_claude_models(24 * 3600) {
+        let _ = tx.send(json!({"type": "tazuna_lists"}));
+    });
 }
 
 fn app_catalog() -> Result<Vec<models::Choice>> {

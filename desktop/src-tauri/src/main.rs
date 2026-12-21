@@ -736,6 +736,44 @@ fn update_apply(app: AppHandle, core: State<'_, Core>, kept: State<'_, Downloade
     app.restart()
 }
 
+/// What `tazuna ARGS` prints as JSON: the carried binary, run with the PATH and without the console window a core gets. A
+/// failure that prints JSON too (`clis update`, exit 1) is an answer.
+fn tazuna_json(args: &[&str]) -> Result<serde_json::Value, String> {
+    let mut cmd = Command::new(tazuna_bin());
+    cmd.args(args);
+    #[cfg(unix)]
+    if let Some(p) = PATH.get_or_init(login_path) {
+        cmd.env("PATH", p);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| format!("could not run {}: {e}", tazuna_bin()))?;
+    serde_json::from_slice(&out.stdout).map_err(|_| format!("tazuna {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+/// The CLIs tazuna runs, as installed and as released (`tazuna clis`, versions.rs): the window says when one is behind
+/// (the user, 2026-12-21: Opus and Sonnet 5.6 came with a Claude Code update). `fresh`: the registry asked now (Check for
+/// Updates), else its answer from today.
+#[tauri::command]
+async fn cli_versions(fresh: bool) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || tazuna_json(if fresh { &["clis", "--fresh"] } else { &["clis"] })).await.map_err(|e| e.to_string())?
+}
+
+/// A CLI updated by its own command (`tazuna clis update claude` runs `claude update`): whether it went well, its version
+/// before and after, what it said, and whether the model list changed with it.
+#[tauri::command]
+async fn cli_update(bin: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || tazuna_json(&["clis", "update", &bin])).await.map_err(|e| e.to_string())?
+}
+
+/// tazuna started again, as an update restarts it: every conversation's core stopped (they stay resumable). After a CLI's
+/// update, the open conversations' cores still run the CLI they started with.
+#[tauri::command]
+fn relaunch(app: AppHandle, core: State<'_, Core>) {
+    stop_all(&core);
+    app.restart()
+}
+
 /// The quick-chat shortcut from anywhere (Settings; empty: none): the window comes to the front and opens a new chat. A
 /// chord another app holds, or one that is not a chord, fails here and Settings says so.
 #[tauri::command]
@@ -2028,7 +2066,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing

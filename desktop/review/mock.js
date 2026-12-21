@@ -45,6 +45,7 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
     window.__SENT__.push([cmd, args]);
     if (cmd === "plugin:event|listen") { (this.h[args.event] ??= []).push(args.handler); return this.n; }
     if (cmd === "update_check") return null;
+    if (cmd === "cli_versions") return [];
     if (cmd === "plugin:app|version") return "0.1.64";
     if (cmd === "widgets_list") return [];
     if (cmd === "start") { cwdOf[args.tid] = args.cwd ?? HOME; this.view(args.tid, { ...base, cwd: args.cwd ?? HOME, profile: args.cwd ? "repo" : "chat" }); await new Promise((r) => setTimeout(r, 20)); return args.cwd ?? HOME; }
