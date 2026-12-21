@@ -40,6 +40,9 @@ into each run's own HOME as tazuna records a session. Each follow-up task needs 
 | `cutoff` | message 3 again, as a change with a hidden check | no |
 | `unrelated` | nothing: a small change (what the tool costs when unused) | n/a |
 
+The `short-*` cases ask the same on the session's first 6 messages (`SHORT`), whose summary holds all of them: what the
+pointer loses where the summary is whole (`short-middle` needs message 3; `short-output` command output, still not in it).
+
 Answers pass when they state every fact in the case's `must` list; changes pass the hidden check, run in the repo after
 the run. Each row also records tokens, cost, the `earlier` calls, the characters sent and whether the arm ran as planned
 (`arm_ok`: a pick went, the tool offered where the arm has it).
@@ -60,11 +63,16 @@ python3 bench/earlier/run.py --report --round opus-m
 ```
 
 An own-loop provider needs `--extra="--provider URL --key-env VAR --data any --price IN,CACHED,OUT"` (with `=`: the value starts with `--`) and `--cap-usd`
-(the guard meters the claude plan only). Each run gets `~/bench-homes/earlier/ROUND/CASE-ARM-REP/{home,repo}`, removed
+(the guard meters the claude plan only). A sign-in route: `--signin devin` gives each run's HOME a Devin
+sign-in record of its own (confirmed, the model's entry, no email) and links the Devin CLI's `credentials.toml`, never
+copied; with `--extra="--no-boss --data any --provider https://server.codeium.com --key-env TAZUNA_SIGNIN_DEVIN
+--no-escalate" --model swe-2-1-xhigh` (a free model: its rows say $0, so compare tokens, and a cap of $0.01 stops the
+round if one ever costs). Each run gets `~/bench-homes/earlier/ROUND/CASE-ARM-REP/{home,repo}`, removed
 after the run unless `--keep`; claude's state comes from `--claude-home` (its `.claude.json`, no credentials). Results go
 to `results.jsonl`; a rerun of a round skips the rows it has.
 
-Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
+A run that reads tazuna's data folder in its own HOME (`../home/.local/share/tazuna`) finds the earlier session's
+recording there; such rows get `leak` and the report leaves them out. Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
 synthetic session has no thinking blocks or subagents; one session and one repo, so a lead on one case is one fact.
 
 ## Deciding

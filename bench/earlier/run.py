@@ -94,7 +94,27 @@ def build_home(home, repo, claude_home, session):
     (data / "runs.jsonl").write_text(json.dumps(row) + "\n")
 
 
-def prepare(work, claude_home, session=cases.SESSION):
+def devin_login(home, model):
+    """A run's HOME signed in to Devin as tazuna is: a record of its own (the sign-in confirmed, the model's entry from the
+    user's record; no email, no key) and the Devin CLI's credentials.toml linked, never copied (devin.rs reads the key from
+    it at each call)."""
+    real = json.loads((Path.home() / ".config/tazuna/logins/devin.json").read_text())
+    entry = [m for m in real.get("models", []) if m.get("id") == model]
+    if not entry:
+        sys.exit(f"{model} is not in your Devin sign-in's model list")
+    logins = home / ".config/tazuna/logins"
+    logins.mkdir(parents=True, exist_ok=True)
+    (logins / "devin.json").write_text(json.dumps({"cli": True, "confirmed": True, "models": entry}))
+    os.chmod(logins / "devin.json", 0o600)
+    creds = next((c for c in (Path.home() / ".local/share/devin/credentials.toml", Path.home() / "Library/Application Support/devin/credentials.toml") if c.exists()), None)
+    if not creds:
+        sys.exit("no Devin CLI sign-in (devin auth login)")
+    link = home / "Library/Application Support/devin/credentials.toml"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(creds)
+
+
+def prepare(work, claude_home, session=cases.SESSION, signin=None, model=None):
     """A run's own folder: HOME, repo (canonical path: tazuna keys conversations by it) and the prompt outside the repo."""
     shutil.rmtree(work, ignore_errors=True)
     (work / "repo").mkdir(parents=True)
@@ -102,6 +122,8 @@ def prepare(work, claude_home, session=cases.SESSION):
     repo = Path(os.path.realpath(work / "repo"))
     build_repo(repo)
     build_home(work / "home", repo, claude_home, session)
+    if signin == "devin":
+        devin_login(work / "home", model)
     return repo
 
 
@@ -171,7 +193,7 @@ def score(case, answer, repo):
 def run_one(a, case, arm, rep):
     work = Path(a.root) / a.round / f"{case}-{arm}-{rep}"
     session = cases.session_of(case)
-    repo = prepare(work, a.claude_home, session)
+    repo = prepare(work, a.claude_home, session, a.signin, a.model)
     prompt = work / "prompt.md"
     prompt.write_text(cases.CASES[case]["prompt"] + "\n")
     cmd = [a.bin, "--run", str(prompt), "--model", a.model, "--effort", a.effort, *a.extra.split()]
@@ -413,12 +435,12 @@ def report(a):
             cells.append(f"{sum(r['ok'] for r in rs)}/{len(rs)} ${mean([r['cost'] or 0 for r in rs]):.3f} e{mean([r['earlier_calls'] for r in rs]):.1f}" if rs else "-")
         print(f"{case:12}" + "".join(f"{c:>22}" for c in cells))
     print("\n(per cell: passed/runs, mean cost, mean `earlier` calls)\n")
-    print(f"{'arm':8} {'pass':>6} {'cost':>8} {'effective':>10} {'input':>8} {'cache r':>9} {'output':>7} {'calls':>6} {'secs':>6}")
+    print(f"{'arm':8} {'pass':>6} {'cost':>8} {'effective':>10} {'input':>8} {'cache w':>8} {'cache r':>9} {'output':>7} {'calls':>6} {'secs':>6}")
     for x in arms:
         rs = [r for r in good if r["arm"] == x]
         eff = mean([(r["cost"] or 0) + (0 if r["ok"] else REDO[r["kind"]]) for r in rs])
         print(f"{x:8} {mean([r['ok'] for r in rs]):6.0%} {mean([r['cost'] or 0 for r in rs]):8.4f} {eff:10.3f} {mean([r['inp'] or 0 for r in rs]):8.0f} "
-              f"{mean([r['cache_r'] or 0 for r in rs]):9.0f} {mean([r['out'] or 0 for r in rs]):7.0f} {mean([r['tool_calls'] for r in rs]):6.1f} {mean([r['secs'] for r in rs]):6.0f}")
+              f"{mean([r['cache_w'] or 0 for r in rs]):8.0f} {mean([r['cache_r'] or 0 for r in rs]):9.0f} {mean([r['out'] or 0 for r in rs]):7.0f} {mean([r['tool_calls'] for r in rs]):6.1f} {mean([r['secs'] for r in rs]):6.0f}")
     return 0
 
 
@@ -443,6 +465,8 @@ def main():
     ap.add_argument("--claude-home", default=str(Path.home() / "bench-homes/cc"), help="a claude home whose .claude.json each run starts with")
     ap.add_argument("--cap-usd", type=float, default=None, help="own-loop providers (no plan meter): stop once the rows' cost passes this")
     ap.add_argument("--keep", action="store_true", help="keep each run's folder")
+    ap.add_argument("--signin", choices=["devin"], help="the own loop on a sign-in: each run's HOME signed in as yours is (with "
+                    "--extra='--data any --provider https://server.codeium.com --key-env TAZUNA_SIGNIN_DEVIN --no-escalate')")
     a = ap.parse_args()
     a.bin = os.path.abspath(a.bin)  # runs start in their own repo
     if a.offline:
