@@ -16,6 +16,28 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.6.0 (2026-12-21): keep drafts while you work, search whole files and see more in the terminal
+
+What changes for you: in the desktop composer, Shift+Enter inserts a newline even with completions open. Tab or Enter
+accepts a suggestion. In Review, Esc keeps an unfinished comment in this window; **Discard draft** removes it. Only
+comments you add go to the agent. Reduced motion now stops spinners as well as the animated mark.
+
+- **Desktop:** Completing a command before a draft keeps the rest of the message. Undo and redo work on a completion.
+  Editing queued text no longer replaces a draft, and long attachment lists scroll inside the composer.
+- **Review and search:** Return to unfinished comments by line and scope, track viewed files in the file list and
+  search the entire loaded file in File Peek, including matches beyond the 1,000 drawn lines. Esc closes Find first.
+- **Reading and navigation:** Lighter start page, clearer code blocks and current selections, a model search reset,
+  a live appearance preview and reset, and better use of narrow Work, Terminal and Subagents panels. Receipts and
+  spending details distinguish plan value at API prices from billed charges.
+- **Terminal:** Empty provider searches no longer overflow the list, and empty pickers explain how to recover.
+  Model names and providers take priority over scores in narrow lists. File completion quotes paths with spaces.
+  Zen shows common commands at launch, Cockpit shows what Esc will do, and failed turns point to history and /model.
+
+Mac builds, 0.5.3 → 0.6.0: terminal 8,149,328 → 8,165,840 bytes; median 120×40 replay render 7 → 5 ms
+(`bench/render_ms.py`, seven samples each, not a speed claim). Desktop JS + CSS, summed per-file gzip at level 9,
+355,988 → 358,531 bytes. Offline checks: 612 Rust tests passed, 5 ignored; 80/80 desktop checks in each of Chromium
+and WebKit with fixture data. No paid model calls.
+
 ## 0.5.3 (2026-12-21): a conversation picked in a chat goes with its hand-offs to the agent
 
 - **A message a chat hands to the agent now carries the conversation picked for the chat.** The summary of a conversation
