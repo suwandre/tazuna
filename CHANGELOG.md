@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.9.1 (2026-12-22): desktop only, Geist for the window on Windows
+
+What changes for you: on Windows the desktop app's interface is set in Geist, bundled with the app, instead of Segoe UI.
+Segoe UI has no medium weight, so labels, headings and totals looked like plain text, and on a PC where a tweak replaces
+the system font, semibold text was drawn in Segoe UI Black. macOS keeps San Francisco and Linux its own font; answers,
+code and the terminal are unchanged. Panels you build yourself can't load the app's fonts, so on Windows they still use
+the system font (Geist only where it is installed). The terminal app (tazuna 0.9.0) is unchanged.
+
+Windows build, 0.9.0 → 0.9.1: the font file adds 69,488 bytes (loaded only on Windows); desktop JS + CSS, summed per-file
+gzip, 363,266 → 363,369 bytes. On Windows the window's text appeared about 65 ms after its first layout while Geist
+loaded (Edge, measured during a test run). The interface sweep (`desktop/review/sweep.cjs`) ran before and after,
+with a Linux and a Windows agent: no step that passed before fails now, and a new step checks the font on each system.
+No paid model calls.
+
 ## 0.9.0 (2026-12-21): a picked conversation can be read in full
 
 What changes for you: when a new conversation starts from an earlier one (`@` or "Continue in a new conversation" in the
