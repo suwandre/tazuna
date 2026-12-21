@@ -15,7 +15,8 @@ Public material only: the service, the partner name and every value are made up.
 
 import textwrap
 
-SESSION = "earlier-ledger-1"
+SESSION = "earlier-ledger-1"  # the long session (26 messages)
+SHORT = "earlier-ledger-short"  # its first six messages
 MODEL = "claude-opus-5-5"
 TITLE = "I'm picking up the ledger service again. Give me a quick tour of the code and what's tested."
 
@@ -530,8 +531,12 @@ MESSAGES = [
      """)),
 ]
 
+# Each earlier session by its id: the long one, and a short one whose summary leaves out nothing but command output.
+SESSIONS = {SESSION: MESSAGES, SHORT: MESSAGES[:6]}
+
 # The follow-up tasks: the message (sent with the earlier session picked), what the answer must say (regexes, any case),
-# and for changes a hidden check run in the repo afterwards.
+# and for changes a hidden check run in the repo afterwards. `session`: the earlier session picked (the long one unless
+# given).
 CASES = {
     "latest": {
         "prompt": "What rate limit and burst did we settle on for the public API? Answer briefly.",
@@ -586,6 +591,15 @@ CASES = {
     },
 }
 
+CASES["short-middle"] = {**CASES["middle"], "session": SHORT}
+CASES["short-output"] = {**CASES["output"], "session": SHORT}
+CASES["short-unrelated"] = {**CASES["unrelated"], "session": SHORT}
+
+
+def session_of(case):
+    return CASES[case].get("session", SESSION)
+
+
 # The fact each case needs, as it is written in the earlier session (the offline check finds its message and looks for it
 # in what each arm sends and in the tool's output for that message).
 FACTS = {
@@ -595,7 +609,13 @@ FACTS = {
     "long-answer": r"200 ms between batches",
     "stale": r"TIMEOUT_SECONDS = 30",
     "cutoff": r"legacy_token_retired",
+    "short-middle": r"2027-03-31",
+    "short-output": r"81731",
 }
+
+# Whether the case's fact is in its session's summary (the offline check fails a case that does not test what it says).
+IN_SUMMARY = {"latest": True, "middle": False, "output": False, "long-answer": False, "stale": True, "cutoff": False,
+              "short-middle": True, "short-output": False}
 
 
 def planted():
@@ -606,4 +626,4 @@ def planted():
         asked, steps, answer = m
         return "\n".join([asked, answer, *(str(out) for _, _, out in steps)])
 
-    return {case: (next(i + 1 for i, m in enumerate(MESSAGES) if re.search(pat, text(m))), pat) for case, pat in FACTS.items()}
+    return {case: (next(i + 1 for i, m in enumerate(SESSIONS[session_of(case)]) if re.search(pat, text(m))), pat) for case, pat in FACTS.items()}

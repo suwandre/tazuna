@@ -57,7 +57,7 @@ def build_repo(repo):
         subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
 
 
-def recording(repo):
+def recording(repo, session):
     """The earlier session as tazuna records one: claude's stream events, the user's messages as tazuna's own."""
     t, n, lines = 0, 0, [{"t": 0, "prompt": cases.TITLE, "effort": "medium", "model": cases.MODEL, "cwd": str(repo)}]
 
@@ -66,22 +66,22 @@ def recording(repo):
         t += 1500
         lines.append({"t": t, "e": e})
 
-    ev({"type": "system", "subtype": "init", "session_id": cases.SESSION, "model": cases.MODEL})
-    for asked, steps, answer in cases.MESSAGES:
+    ev({"type": "system", "subtype": "init", "session_id": session, "model": cases.MODEL})
+    for asked, steps, answer in cases.SESSIONS[session]:
         ev({"type": "harness_user", "text": asked})
         for tool, args, out in steps:
             n += 1
-            ev({"type": "assistant", "session_id": cases.SESSION, "message": {"role": "assistant", "content": [
+            ev({"type": "assistant", "session_id": session, "message": {"role": "assistant", "content": [
                 {"type": "tool_use", "id": f"toolu_{n:03d}", "name": f"mcp__lean__{tool}", "input": args}]}})
-            ev({"type": "user", "session_id": cases.SESSION, "message": {"role": "user", "content": [
+            ev({"type": "user", "session_id": session, "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": f"toolu_{n:03d}", "content": out}]}})
-        ev({"type": "assistant", "session_id": cases.SESSION, "message": {"role": "assistant", "content": [{"type": "text", "text": answer}]}})
-        ev({"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": cases.SESSION, "num_turns": len(steps) + 1,
+        ev({"type": "assistant", "session_id": session, "message": {"role": "assistant", "content": [{"type": "text", "text": answer}]}})
+        ev({"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": session, "num_turns": len(steps) + 1,
             "duration_ms": 1000 * (len(steps) + 1), "total_cost_usd": 0.05, "usage": {}})
     return lines
 
 
-def build_home(home, repo, claude_home):
+def build_home(home, repo, claude_home, session):
     data = home / ".local/share/tazuna"
     (data / "sessions").mkdir(parents=True, exist_ok=True)
     # a claude home's state (no credentials: claude's login is in the keychain), so claude starts as in the other benches
@@ -89,19 +89,19 @@ def build_home(home, repo, claude_home):
         shutil.copy(Path(claude_home) / ".claude.json", home / ".claude.json")
     ts = int(time.time()) - 2 * 86400
     rec = data / "sessions" / f"{ts}-repo-1.jsonl"
-    rec.write_text("".join(json.dumps(line) + "\n" for line in recording(repo)))
-    row = {"ts": ts, "prompt": cases.TITLE, "cost_usd": 0.7, "meta": {"session_id": cases.SESSION, "cwd": str(repo), "recording": str(rec), "model": cases.MODEL}}
+    rec.write_text("".join(json.dumps(line) + "\n" for line in recording(repo, session)))
+    row = {"ts": ts, "prompt": cases.TITLE, "cost_usd": 0.7, "meta": {"session_id": session, "cwd": str(repo), "recording": str(rec), "model": cases.MODEL}}
     (data / "runs.jsonl").write_text(json.dumps(row) + "\n")
 
 
-def prepare(work, claude_home):
+def prepare(work, claude_home, session=cases.SESSION):
     """A run's own folder: HOME, repo (canonical path: tazuna keys conversations by it) and the prompt outside the repo."""
     shutil.rmtree(work, ignore_errors=True)
     (work / "repo").mkdir(parents=True)
     (work / "home").mkdir()
     repo = Path(os.path.realpath(work / "repo"))
     build_repo(repo)
-    build_home(work / "home", repo, claude_home)
+    build_home(work / "home", repo, claude_home, session)
     return repo
 
 
@@ -132,7 +132,7 @@ def env_for(home, arm, extra=None):
 def follow_up(home):
     """The follow-up run's recording, from its HOME's run log (the earlier session's line is the first)."""
     rows = [json.loads(line) for line in (home / ".local/share/tazuna/runs.jsonl").read_text().splitlines() if line.strip()]
-    rows = [r for r in rows if r.get("meta", {}).get("session_id") != cases.SESSION]
+    rows = [r for r in rows if r.get("meta", {}).get("session_id") not in cases.SESSIONS]
     recs = [r["meta"]["recording"] for r in rows if r.get("meta", {}).get("recording")]
     return rows, recs
 
@@ -170,12 +170,13 @@ def score(case, answer, repo):
 
 def run_one(a, case, arm, rep):
     work = Path(a.root) / a.round / f"{case}-{arm}-{rep}"
-    repo = prepare(work, a.claude_home)
+    session = cases.session_of(case)
+    repo = prepare(work, a.claude_home, session)
     prompt = work / "prompt.md"
     prompt.write_text(cases.CASES[case]["prompt"] + "\n")
     cmd = [a.bin, "--run", str(prompt), "--model", a.model, "--effort", a.effort, *a.extra.split()]
     if arm != "none":
-        cmd += ["--earlier", cases.SESSION]
+        cmd += ["--earlier", session]
     t0 = time.time()
     row = {"round": a.round, "case": case, "kind": kind(case), "arm": arm, "rep": rep, "model": a.model, "effort": a.effort, "extra": a.extra}
     try:
@@ -313,66 +314,68 @@ def offline(a):
     shutil.copy(HERE / "fake-claude", fake / "claude")
     os.chmod(fake / "claude", 0o755)
     failures = []
-    # 1. what each arm sends, through the real headless path to a stand-in claude
-    sent = {}
-    for arm in ARMS:
-        work = Path(tempfile.mkdtemp(prefix=f"earlier-{arm}-"))
-        repo = prepare(work, None)
-        (work / "prompt.md").write_text("go on\n")
-        out = work / "fake"
-        out.mkdir()
-        cmd = [a.bin, "--run", str(work / "prompt.md"), "--model", "claude-opus-5-5", "--effort", "medium", "--no-verify"]
-        if arm != "none":
-            cmd += ["--earlier", cases.SESSION]
-        env = {**env_for(work / "home", arm, {"EARLIER_FAKE_DIR": str(out)}), "PATH": f"{fake}:{os.environ['PATH']}", "PWD": str(repo)}
-        p = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=120)
-        try:
-            content = json.loads((out / "sent.json").read_text())
-            text = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
-            args = json.loads((out / "args.json").read_text())
-        except OSError:
-            failures.append(f"{arm}: claude got no message ({p.stderr.strip()[-300:]})")
-            continue
-        mcp = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--mcp-config" and "LEAN_EARLIER" in args[i + 1]), None)
-        allowed = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--allowedTools"), "")
-        sent[arm] = text
-        tool = mcp is not None and "mcp__lean__earlier" in allowed.split(",")
-        want = arm in ("with", "pointer")
-        print(f"{arm:8} sent {len(text):6,} chars   earlier tool offered: {'yes' if tool else 'no'}")
-        if tool != want:
-            failures.append(f"{arm}: tool offered {tool}, want {want}")
-        shutil.rmtree(work, ignore_errors=True)
-    # 2. the tool itself, as the agent would call it
-    work = Path(tempfile.mkdtemp(prefix="earlier-mcp-"))
-    repo = prepare(work, None)
     planted = cases.planted()
-    ns = sorted({n for n, _ in planted.values()})
-    tools, texts = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": cases.SESSION}, [{}] + [{"message": n} for n in ns])
-    index, by_n = texts[0], dict(zip(ns, texts[1:]))
-    only, _ = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": cases.SESSION, "LEAN_TOOLS": "earlier"}, [])
-    none, _ = mcp_call(a, work / "home", repo, {}, [])
-    print(f"\ntool server lists: {tools}; repo profiles' server: {only}; without a pick: {none}")
-    for want, got in ((True, "earlier" in tools), (["earlier"], only), (False, "earlier" in none)):
-        if want != got:
-            failures.append(f"tool listing: want {want}, got {got}")
-    print(f"index: {len(index):,} chars, {index.count(chr(10))} lines; message sizes: " + ", ".join(f"{n}: {len(t):,}" for n, t in by_n.items()))
-    shutil.rmtree(work, ignore_errors=True)
-    # 3. where each case's fact can be found
-    summary = sent.get("summary", "")
-    print(f"\nsummary keeps messages {', '.join(re.findall(r'^Message (\d+)$', summary, re.M))} of {len(cases.MESSAGES)}")
-    print(f"\n{'case':12} {'msg':>3}  {'message':8}  in summary  in brief  via tool")
-    for case, (n, pat) in planted.items():
-        in_sum = bool(re.search(pat, summary))
-        in_brief = bool(re.search(pat, sent.get("pointer", "")))
-        via = bool(re.search(pat, by_n.get(n, "")))
-        kept = "kept" if re.search(rf"^Message {n}$", summary, re.M) else "left out"
-        print(f"{case:12} {n:>3}  {kept:8}  {'yes' if in_sum else 'no':10}  {'yes' if in_brief else 'no':8}  {'yes' if via else 'no'}")
-        if not via:
-            failures.append(f"{case}: fact not in the tool's message {n}")
-        if case in ("middle", "output", "long-answer", "cutoff") and in_sum:
-            failures.append(f"{case}: fact in the summary, so the case does not test what it says")
-        if case in ("latest", "stale") and not in_sum:
-            failures.append(f"{case}: fact missing from the summary")
+    for session, messages in cases.SESSIONS.items():
+        print(f"== earlier session {session} ({len(messages)} messages)")
+        # 1. what each arm sends, through the real headless path to a stand-in claude
+        sent = {}
+        for arm in ARMS:
+            work = Path(tempfile.mkdtemp(prefix=f"earlier-{arm}-"))
+            repo = prepare(work, None, session)
+            (work / "prompt.md").write_text("go on\n")
+            out = work / "fake"
+            out.mkdir()
+            cmd = [a.bin, "--run", str(work / "prompt.md"), "--model", "claude-opus-5-5", "--effort", "medium", "--no-verify"]
+            if arm != "none":
+                cmd += ["--earlier", session]
+            env = {**env_for(work / "home", arm, {"EARLIER_FAKE_DIR": str(out)}), "PATH": f"{fake}:{os.environ['PATH']}", "PWD": str(repo)}
+            p = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+            try:
+                content = json.loads((out / "sent.json").read_text())
+                text = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+                args = json.loads((out / "args.json").read_text())
+            except OSError:
+                failures.append(f"{session} {arm}: claude got no message ({p.stderr.strip()[-300:]})")
+                continue
+            mcp = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--mcp-config" and "LEAN_EARLIER" in args[i + 1]), None)
+            allowed = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--allowedTools"), "")
+            sent[arm] = text
+            tool = mcp is not None and "mcp__lean__earlier" in allowed.split(",")
+            want = arm in ("with", "pointer")
+            print(f"{arm:8} sent {len(text):6,} chars   earlier tool offered: {'yes' if tool else 'no'}")
+            if tool != want:
+                failures.append(f"{session} {arm}: tool offered {tool}, want {want}")
+            shutil.rmtree(work, ignore_errors=True)
+        # 2. the tool itself, as the agent would call it
+        work = Path(tempfile.mkdtemp(prefix="earlier-mcp-"))
+        repo = prepare(work, None, session)
+        mine = {c: v for c, v in planted.items() if cases.session_of(c) == session}
+        ns = sorted({n for n, _ in mine.values()})
+        tools, texts = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": session}, [{}] + [{"message": n} for n in ns])
+        index, by_n = texts[0], dict(zip(ns, texts[1:]))
+        only, _ = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": session, "LEAN_TOOLS": "earlier"}, [])
+        none, _ = mcp_call(a, work / "home", repo, {}, [])
+        print(f"tool server lists: {tools}; repo profiles' server: {only}; without a pick: {none}")
+        for want, got in ((True, "earlier" in tools), (["earlier"], only), (False, "earlier" in none)):
+            if want != got:
+                failures.append(f"{session} tool listing: want {want}, got {got}")
+        print(f"index: {len(index):,} chars, {index.count(chr(10))} lines; message sizes: " + ", ".join(f"{n}: {len(t):,}" for n, t in by_n.items()))
+        shutil.rmtree(work, ignore_errors=True)
+        # 3. where each case's fact can be found
+        summary = sent.get("summary", "")
+        print(f"summary keeps messages {', '.join(re.findall(r'^Message (\d+)$', summary, re.M))} of {len(messages)}")
+        print(f"{'case':16} {'msg':>3}  {'message':8}  in summary  in brief  via tool")
+        for case, (n, pat) in mine.items():
+            in_sum = bool(re.search(pat, summary))
+            in_brief = bool(re.search(pat, sent.get("pointer", "")))
+            via = bool(re.search(pat, by_n.get(n, "")))
+            kept = "kept" if re.search(rf"^Message {n}$", summary, re.M) else "left out"
+            print(f"{case:16} {n:>3}  {kept:8}  {'yes' if in_sum else 'no':10}  {'yes' if in_brief else 'no':8}  {'yes' if via else 'no'}")
+            if not via:
+                failures.append(f"{case}: fact not in the tool's message {n}")
+            if in_sum != cases.IN_SUMMARY[case]:
+                failures.append(f"{case}: fact {'in' if in_sum else 'not in'} the summary, so the case does not test what it says")
+        print()
     shutil.rmtree(fake, ignore_errors=True)
     # 4. the own loop: offered the tool only in the tool arms, and the call goes through to the recording
     n, pat = planted["middle"]
@@ -403,7 +406,7 @@ def report(a):
     print(f"{len(rows)} runs ({len(bad)} with an error, a leak or an arm that did not run as planned, left out)\n")
     print(f"{'case':12}" + "".join(f"{x:>22}" for x in arms))
     good = [r for r in rows if r not in bad]
-    for case in cases.CASES:
+    for case in [c for c in cases.CASES if any(r["case"] == c for r in rows)]:
         cells = []
         for x in arms:
             rs = [r for r in good if r["case"] == case and r["arm"] == x]
