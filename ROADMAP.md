@@ -335,6 +335,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-21, 0.7.0: [UI/UX roadmap and remaining checks](docs/UI-UX-ROADMAP.md). Reverse a closing disclosure on
+  another click rather than dropping it: a second click 55 ms into closing left the receipt shut. Filter models by
+  observed route properties, not inferred quality or privacy.
+
 - 2026-12-21: reduced motion stops spinners too. Slowing them still left two continuous animations during a reply;
   elapsed time and status text keep showing progress. File Peek searches the loaded text without lifting its 1,000-row draw limit.
 
