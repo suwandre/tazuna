@@ -183,7 +183,11 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
               {page ? words.note : "From the run log."}</>}>
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
-              : !s.runs ? <div className="px-3.5 py-2.5 text-[12.5px] text-muted">{choice.key === "all" ? "Nothing has run yet." : `Nothing ran ${words.within}.`}</div> : <>
+              : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">
+                {choice.key === "all" ? "Nothing has run yet. Your first completed run will appear here." : <>
+                  <span>Nothing ran {words.within}.</span><button className={quietButton} onClick={() => choose({ key: "all" })}>Show all time</button>
+                </>}
+              </div> : <>
               <div className="grid grid-cols-3 divide-x divide-line-soft">
                 {/* nothing is said once, under the figures ("Nothing spent in these days."), not in each of them (design review 14) */}
                 <Figure label="API providers" value={s.api > 0 ? money(s.api) : "–"} quiet={s.api <= 0} caption="billed" more={[[`${apiRuns}`, "runs"]]} />
@@ -436,7 +440,7 @@ function Bars({ bars, unit, plans, within }: { bars: Bar[]; unit: Unit; /** what
       {/* one stop for the keyboard, the arrows along the bars (each bar was a stop of its own and a click did nothing,
           design review 7) */}
       <div className="flex h-[110px] items-end gap-[3px] rounded-sm" onMouseLeave={() => setAt(null)} tabIndex={0} role="group"
-        aria-label={d ? `${name(d)}: ${money(d.plan + d.api)}, ${d.runs} runs` : `Spending per ${unit}, ${name(bars[0])} to ${name(bars[bars.length - 1])}: arrows move along the bars`}
+        aria-label={d ? `${name(d)}: ${money(d.api)} billed, ${money(d.plan)} at plan API prices, not billed, ${d.runs} runs` : `Spending per ${unit}, ${name(bars[0])} to ${name(bars[bars.length - 1])}: arrows move along the bars`}
         onFocus={() => setAt((a) => a ?? bars.length - 1)} onBlur={() => setAt(null)}
         onKeyDown={(e) => { const n = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "Home" ? -bars.length : e.key === "End" ? bars.length : 0;
           if (n) { e.preventDefault(); setAt((a) => Math.max(0, Math.min(bars.length - 1, (a ?? bars.length - 1) + n))); } }}>
@@ -456,10 +460,10 @@ function Bars({ bars, unit, plans, within }: { bars: Bar[]; unit: Unit; /** what
       </div>
       {d && (
         <div className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-[12px] tz-float"
-          style={{ left: `${Math.min(88, Math.max(12, ((at! + 0.5) / bars.length) * 100))}%` }}>
-          <div className="font-semibold tabular-nums text-ink">{money(d.plan + d.api)}</div>
-          <div className="text-muted">{name(d)}, {d.runs} runs</div>
-          {d.plan > 0 && d.api > 0 && <div className="tabular-nums text-muted">plan {money(d.plan)}, API {money(d.api)}</div>}
+          style={{ left: `clamp(122px, ${((at! + 0.5) / bars.length) * 100}%, 100% - 122px)` }}>
+          <div className="mb-1 font-medium text-ink">{name(d)}, {d.runs} run{d.runs === 1 ? "" : "s"}</div>
+          <div className="flex justify-between gap-4 tabular-nums text-muted">API billed <b className="font-medium text-ink">{money(d.api)}</b></div>
+          {d.plan > 0 && <div className="flex justify-between gap-4 tabular-nums text-muted">Plan, not billed <span>{money(d.plan)}</span></div>}
         </div>
       )}
     </div>

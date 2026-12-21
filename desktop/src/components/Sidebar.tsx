@@ -151,7 +151,7 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
   const dot = opened && <span title="Open" className="size-1.5 flex-none rounded-full bg-live" />;
   return (
     <>
-    <a ref={row} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
+    <a ref={row} aria-current={active ? "page" : undefined} data-flip={sub ? undefined : t.id} data-tip-clip={(t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
       onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={onRename ? "menu" : undefined} title={onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />}
@@ -200,7 +200,7 @@ function OpenRow({ o, active, onSwitch, onClose }: { o: Open; active: boolean; o
     </div>
   );
   return (
-    <a data-flip={o.id ?? o.tid} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
+    <a aria-current={active ? "page" : undefined} data-flip={o.id ?? o.tid} onClick={() => onSwitch?.(o.tid)} {...press(() => onSwitch?.(o.tid))} title={`${o.title} (${STATE[o.state][1]})`}
       className={`group relative flex items-center gap-2 rounded-md px-[9px] py-[5px] text-ink-2 hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover ${active ? "bg-selected text-ink" : ""}`}>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-ink">

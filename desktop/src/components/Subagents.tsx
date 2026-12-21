@@ -160,7 +160,7 @@ export function SubsTab({ subs, full, open, onOpen, onRead, onStop, onTranscript
   const list = ordered(subs), run = list.filter((s) => s.status === "running"), ended = list.filter((s) => s.status !== "running");
   if (!list.length) return <p className="px-2 pt-1 text-[12.5px] text-muted">No subagents in this conversation yet.</p>;
   const group = (name: string, l: Sub[], first: boolean) => l.length > 0 && <>
-    <div className={`flex justify-between px-2 pb-1.5 pt-0.5 text-[11.5px] font-medium tabular-nums text-faint ${first ? "" : "mt-3.5"}`}><span>{name}</span><span>{l.length}</span></div>
+    <div className={`flex justify-between px-2 pb-1.5 text-[12px] font-medium tabular-nums ${name === "Running" ? "text-live-ink" : "text-muted"} ${first ? "pt-0.5" : "mt-3 border-t border-line pt-3"}`}><span>{name}</span><span>{l.length}</span></div>
     {l.map((s) => <Row key={s.id} s={s} now={now} cwd={cwd} onOpen={() => onOpen(s.id)} onStop={onStop} />)}
   </>;
   return <div className="flex flex-col pb-4">{group("Running", run, true)}{group("Ended", ended, !run.length)}</div>;
@@ -176,7 +176,7 @@ function Row({ s, now, cwd, onOpen, onStop }: { s: Sub; now: number; cwd?: strin
       <span className="mt-px flex"><Avatar s={s} /></span>
       <span className="min-w-0 flex-1">
         {/* (room on the first line for Stop, which lies over the row's right end) */}
-        <span className={`flex min-h-[22px] items-center gap-2 ${run ? (s.stopping ? "pr-[92px]" : "pr-[62px]") : ""}`}><span className="min-w-0 truncate text-ink">{s.title}</span>
+        <span className={`flex min-h-[22px] items-center gap-2 ${run ? (s.stopping ? "pr-[92px]" : "pr-[62px]") : ""}`}><span title={s.title} className={`min-w-0 [overflow-wrap:anywhere] ${run ? "line-clamp-2 font-medium text-ink" : "truncate text-ink-2"}`}>{s.title}</span>
           {!run && <span className="ml-auto flex-none text-[12px] tabular-nums text-faint">{age(Math.floor((s.ended_at ?? s.started_at) / 1000), now / 1000)}</span>}</span>
         <span className={`mt-px block text-[12.5px] leading-[1.45] text-muted ${run ? "truncate" : "line-clamp-2"}`}><LineOf s={s} full cwd={cwd} /></span>
         {/* its type, time, tokens and tools; on a narrow panel they wrap, each hairline going with the word after it */}

@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Columns3, Plus, Search, Star } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Columns3, Plus, Search, Star, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
@@ -45,14 +45,15 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?:
       setP({ down, lift: Math.max(0, lift), max: Math.max(120, Math.min(want, room)), horizontal });
     };
     measure();
-    const resized = width == null ? undefined : new ResizeObserver(measure);
-    resized?.observe(boundary);
-    if (resized) window.addEventListener("resize", measure);
+    const resized = new ResizeObserver(measure);
+    resized.observe(boundary);
+    resized.observe(card);
+    window.addEventListener("resize", measure);
     // closed: focus back on the button that opened it (it fell to the page)
     // (after the commit, and only if it is really gone: a development remount ran this and took the focus from its search)
     return () => {
-      resized?.disconnect();
-      if (resized) window.removeEventListener("resize", measure);
+      resized.disconnect();
+      window.removeEventListener("resize", measure);
       queueMicrotask(() => {
         if (!el.isConnected && (!document.activeElement || document.activeElement === document.body)) anchor.querySelector("button")?.focus();
       });
@@ -297,6 +298,8 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   // the score column only where a row has one (a "Score" header stood over an empty column, design review 12)
   const scored = groups.some(([, rows]) => rows.some((c) => c.bench));
   const query = q.trim().toLowerCase();
+  const resetSearch = () => { setQ(""); setProv("All"); search.current?.focus(); };
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0; }, [query, prov]);
   // a list that is loading or failed, and one that became ready while the picker was open; not "Models ready" under every
   // provider a search lists (two such lines took the room of the rows above them)
   const catalogs = models?.catalogs?.filter(({ provider, state }) => state !== "ready" || seenPending.has(provider)) ?? [];
@@ -309,6 +312,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2 text-muted">
         <Search size={14} strokeWidth={1.5} />
         <input ref={search} autoFocus aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
+        {q && <button type="button" aria-label="Clear model search" onClick={() => { setQ(""); search.current?.focus(); }} className="-my-1 grid size-6 place-items-center rounded hover:bg-hover"><X size={14} /></button>}
       </div>
       {providers.length > 2 && <ProviderTabs providers={providers} value={prov} onChange={setProv} className="border-b border-line-soft px-2 py-1.5" />}
       {efforts.length > 1 && onEffort && (
@@ -329,10 +333,12 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             <div className="mb-1.5 text-[11px] font-medium text-faint">Pinned &amp; recent</div>
             <div className="flex flex-wrap gap-1.5">
               {quick.map((c) => (
-                <button key={choiceKey(c)} type="button" onClick={() => pick(c)} title={`${c.model}, ${unDot(c.provider)}`}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] ${c.current ? "border-accent/50 bg-selected font-medium text-ink" : "border-line bg-card text-ink-2 hover:bg-hover hover:text-ink"}`}>
-                  <span>{modelLabel(c.model)}</span>
-                  <span className={isFree(c) ? "text-ok" : "text-faint"}>{isFree(c) ? "free" : unDot(c.provider)}</span>
+                <button key={choiceKey(c)} type="button" data-row onClick={() => pick(c)} title={`${c.model}, ${unDot(c.provider)}`}
+                  className={`inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11.5px] ${c.current ? "border-accent/50 bg-selected font-medium text-ink" : "border-line bg-card text-ink-2 hover:bg-hover hover:text-ink"}`}>
+                  {pinned.includes(choiceKey(c)) && <Star size={11} fill="currentColor" className="flex-none text-muted" />}
+                  <span className="truncate">{modelLabel(c.model)}</span>
+                  <span className="max-w-[42%] truncate text-faint">{unDot(c.provider)}</span>
+                  {isFree(c) && <span className="text-ok">free</span>}
                 </button>
               ))}
             </div>
@@ -341,11 +347,16 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56");
             padding + spacer match the row button (pr-2) + pin column (w-6 mr-1.5) so header, enabled, and disabled rows align 0 px */}
         {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] pb-0.5 pl-3 pr-0 pt-1.5 text-[11px] text-faint">
-          <span className="flex-1" />{scored && <span className="w-[64px] flex-none text-right" title="tazuna bench: judge score out of 10 (runs)">Score</span>}
+          <span className="flex-1">Model</span>{scored && <span className="w-[64px] flex-none text-right" title="tazuna bench: judge score out of 10 (runs)">Score / 10</span>}
           <span className="w-[168px] flex-none pr-2 text-right" title="dollars per million tokens: input / cached input / output (– where the provider lists no cached price)">$ per M, in / cached / out</span>
           <span className="mr-1.5 w-6 flex-none" aria-hidden="true" /></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
-        {models && (query || prov !== "All") && groups.length === 0 && <div className="px-3 py-2 text-[12.5px] text-muted">No known models match this search.</div>}
+        {models && groups.length === 0 && <div role="status" className="px-4 py-4 text-[12.5px] text-muted">
+          {query || prov !== "All" ? <>
+            <div className="font-medium text-ink">No matching models{prov !== "All" ? ` in ${prov}` : ""}</div>
+            <button type="button" onClick={resetSearch} className="-ml-1.5 mt-1 min-h-6 rounded px-1.5 text-accent-ink hover:bg-hover">Clear search and filters</button>
+          </> : <>No models are available yet. Search for a provider to connect it, or open Settings → Providers.</>}
+        </div>}
         {groups.map(([key, rows], gi) => { const provider = key === "Current" || key === FREE ? key : rows[0].provider;
           // its terms under its first group alone (a provider's rows that cannot run may follow as a second group)
           const caution = groups.findIndex(([k, r]) => k !== "Current" && k !== FREE && r[0].provider === provider) === gi ? models?.cautions?.[provider] : undefined; return (
@@ -366,7 +377,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
               const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]
                 : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price).replaceAll(" / ", " / $").replace("$–", "–")} per M tokens (${c.price.split("/").length === 3 ? "in / cached / out" : "in / out"})` : ""].filter(Boolean).join(", ");
               return (
-              <div key={`${key}|${ck}`} className="group flex items-center hover:bg-hover">
+              <div key={`${key}|${ck}`} className={`group flex items-center hover:bg-hover ${c.current ? "bg-selected shadow-[inset_2px_0_var(--accent)]" : ""}`}>
                 <button data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : pick(c))} title={rowTip}
                   className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pl-3 pr-2 text-left outline-offset-[-2px] hover:bg-transparent focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
                   <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>

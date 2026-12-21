@@ -26,10 +26,11 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const targetRef = useRef<HTMLDivElement>(null);
+  const [windowLine, setWindowLine] = useState<number>();
 
   useEffect(() => {
     let live = true;
-    setData(null); setErr(null);
+    setData(null); setErr(null); setWindowLine(undefined);
     core.readFile(req.path, cwd, extraDirs).then((r) => { if (live) setData(r); }, (e) => { if (live) setErr(String(e).replace(/^Error:\s*/, "")); });
     return () => { live = false; };
   }, [req.path, cwd, extraDirs?.join("|")]);
@@ -53,12 +54,13 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   // A link to a chart should show the chart, not just its XML. Use the project-checked text as an image, never inline markup.
   const chart = useMemo(() => data && !req.line && /\.svg$/i.test(data.path)
     ? `data:image/svg+xml,${encodeURIComponent(data.text)}` : null, [data, req.line]);
-  const lines = useMemo(() => (data ? data.text.split("\n") : []), [data]);
+  const lines = useMemo(() => (data ? data.text.split(/\r?\n/, data.lines) : []), [data]);
   // Window around target line when a file exceeds MAX_ROWS so lines > 1,000 always render and highlight (review 25, D3).
   const startIdx = useMemo(() => {
-    if (!lines.length || lines.length <= MAX_ROWS || !req.line || req.line <= MAX_ROWS - 50) return 0;
-    return Math.max(0, Math.min(lines.length - MAX_ROWS, req.line - Math.floor(MAX_ROWS / 3)));
-  }, [lines.length, req.line]);
+    const line = windowLine ?? req.line;
+    if (lines.length <= MAX_ROWS || !line || line <= MAX_ROWS - 50) return 0;
+    return Math.min(lines.length - MAX_ROWS, line - Math.floor(MAX_ROWS / 3));
+  }, [lines.length, req.line, windowLine]);
   const shown = lines.slice(startIdx, startIdx + MAX_ROWS);
   const lang = langOf(data?.path ?? req.path);
   const width = Math.max(3, String(startIdx + shown.length).length);
@@ -75,7 +77,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink" title={data?.abs ?? req.path}>
             {data?.path ?? req.path}{req.line ? <span className="text-accent-ink">:{req.line}</span> : null}
           </span>
-          {data && <span className="flex-none text-[11.5px] tabular-nums text-faint">{data.lines} line{data.lines === 1 ? "" : "s"}</span>}
+          {data && <span className="flex-none text-[11.5px] tabular-nums text-faint">{lines.length > MAX_ROWS && `${startIdx + 1}–${startIdx + shown.length} of `}{data.lines} line{data.lines === 1 ? "" : "s"}</span>}
           <button type="button" onClick={copy} title="Copy path" className={`flex items-center gap-1 ${quietButton}`}>
             {copied ? <Check size={12} strokeWidth={1.75} className="text-ok" /> : <Copy size={12} strokeWidth={1.5} />}{copied ? "Copied" : "Copy path"}
           </button>
@@ -87,7 +89,8 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         <div className="relative flex min-h-0 flex-1 flex-col">
-        <FindBar rootSelector="[data-peek-find-root]" placeholder="Find in this file" activeWhen={() => true} />
+        <FindBar rootSelector="[data-peek-find-root]" placeholder="Find in this file" activeWhen={() => true}
+          file={{ lines, start: startIdx, reveal: setWindowLine }} />
         <div data-peek-find-root="" className="min-h-0 flex-1 overflow-auto bg-card py-2 font-mono text-[12px] leading-[1.55] select-text">
           {!data && !err && <div className="px-4 py-2 text-faint">Reading file…</div>}
           {err && <div className="px-4 py-2 text-muted">Couldn’t preview <span className="font-mono text-ink-2">{req.path}</span>: {err}.</div>}
@@ -96,7 +99,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           {data && shown.map((l, i) => {
             const ln = startIdx + i + 1, hit = req.line === ln;
             return (
-              <div key={ln} ref={hit ? targetRef : undefined} className={hit ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] shadow-[inset_2.5px_0_0_var(--accent)]" : undefined}>
+              <div key={ln} data-source-line={ln} ref={hit ? targetRef : undefined} className={hit ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] shadow-[inset_2.5px_0_0_var(--accent)]" : undefined}>
                 <CodeRow text={l} language={lang} nums={[ln]} width={width} className="pl-2" />
               </div>
             );

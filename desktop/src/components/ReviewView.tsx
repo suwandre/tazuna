@@ -12,7 +12,9 @@ import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Contr
 import { macOverlay } from "./Sidebar";
 
 type Comment = { path: string; line: number; text: string; quote: string };
-type Writing = { path: string; line: number; quote: string; text: string };
+// Unfinished edits are never included in Send. Like added comments, they survive closing
+// Review within this window. The scope and quoted line distinguish revisions and +/- rows.
+const unfinished = new Map<string, string>();
 
 const SPLIT = "tazuna.review.split";
 // unsent review comments preserved across accidental Esc/close while the window runs (review 24, D3)
@@ -36,7 +38,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     setCommentsNow(next);
     if (next.length) draftComments.set(draftKey, next); else draftComments.delete(draftKey);
   };
-  const [writing, setWriting] = useState<Writing | null>(null);
+  const [writing, setWriting] = useState<string | null>(null);
+  const [body, setBody] = useState("");
+  const dismiss = () => { setWriting(null); pane.current?.focus(); };
+  const cancel = () => { if (writing) unfinished.delete(writing); dismiss(); };
   const [split, setSplitNow] = useState(() => localStorage.getItem(SPLIT) === "1");
   const setSplit = (on: boolean) => { localStorage.setItem(SPLIT, on ? "1" : "0"); setSplitNow(on); };
   // a whole file or hunk reverted takes a second click (its changes leave the work tree)
@@ -90,6 +95,8 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   useEffect(() => {
     // Clear stale diff on scope switch so Uncommitted never masquerades as Branch while loading (review 25, D7).
     setReview(null);
+    setWriting(null);
+    setArmed(null); setArmedPiece(null);
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
     const off = core.onReview((r) => { if (r.scope === scope.scope && (r.turn ?? undefined) === scope.turn && !r.path) setReview(r); });
     load();
@@ -102,7 +109,8 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
       const t = e.target as HTMLElement | null;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
       const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=search], .tz-pop:not(.tz-out)");
-      if (e.key === "Escape" && !writingNow.current && !modalUp) {
+      if (e.key === "Escape" && !modalUp) {
+        if (writingNow.current) { dismiss(); return; }
         closeRef.current();
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus());
       } else if (!inField && !modalUp && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -165,11 +173,12 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     setComments([]);
     onClose();
   };
-  const keep = (w: Writing) => {
+  const lineKey = (path: string, line: number, quote: string) => JSON.stringify([draftKey, scopeKey, path, line, quote]);
+  const keep = (w: Comment) => {
     // key by (path, line, quote) so commenting on deleted line N and added line N never overwrite each other
     const rest = comments.filter((x) => !(x.path === w.path && x.line === w.line && x.quote === w.quote));
     setComments(w.text.trim() ? [...rest, { ...w, text: w.text.trim() }] : rest);
-    setWriting(null);
+    cancel();
   };
   // the scopes as one switch of three, the turn picked in a menu beside it: a segment per turn ran off the header's row
   // past the thirteenth, with no way to reach the rest (the user, 2026-12-09)
@@ -189,8 +198,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const line = (f: FileDiff, i: number, marks: Map<number, [number, number]>, nums: ReturnType<typeof numbered>, num: "old" | "new" | "both", width: number) => {
     const l = nums[i], kind = l.line[0], at = l.new ?? l.old ?? 0;
     const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
+    const id = lineKey(f.path, at, l.line);
     const comment = () => {
-      if (kind !== "\\") setWriting({ path: f.path, line: at, quote: l.line, text: c?.text ?? "" });
+      setBody(unfinished.get(id) ?? c?.text ?? "");
+      setWriting(id);
     };
     return (
       <CodeRow text={l.line.slice(1)} kind={kind} mark={marks.get(i)} language={langOf(f.path)} width={width}
@@ -210,32 +221,45 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     if (i == null) return null;
     const l = nums[i], at = l.new ?? l.old ?? 0;
     const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
-    if (writing && writing.path === f.path && writing.line === at && writing.quote === l.line) {
+    const id = lineKey(f.path, at, l.line);
+    const draft = unfinished.get(id);
+    if (writing === id) {
+      const save = () => keep({ path: f.path, line: at, quote: l.line, text: body });
       return (
         <div className="border-y border-line-soft bg-main px-3 py-2.5 pl-24 font-sans">
           <div className="max-w-[640px] rounded-lg border border-accent bg-card">
-            <textarea autoFocus rows={2} value={writing.text} onChange={(e) => setWriting({ ...writing, text: e.target.value })}
+            <textarea autoFocus rows={2} value={body} aria-label={`Comment on ${f.path} line ${at}`} onChange={(e) => {
+              const text = e.target.value;
+              if (text.trim() && text !== c?.text) unfinished.set(id, text); else unfinished.delete(id);
+              setBody(text);
+            }}
               onKeyDown={(e) => {
-                if (e.key === "Escape") { e.stopPropagation(); setWriting(null); }
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) keep(writing);
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Escape") { e.stopPropagation(); dismiss(); }
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
               }}
               placeholder={`Ask tazuna to change line ${at}…`}
               className="block w-full resize-none rounded-t-lg bg-transparent px-3 py-2 text-[13px] text-ink outline-none placeholder:text-faint" />
             <div className="flex items-center gap-2 border-t border-line-soft px-3 py-1.5 text-[11.5px] text-faint">
-              <span className="flex flex-1 items-center">Goes with your other comments when you send them<Sep />{keysOf("⌘↵")}</span>
-              <button onClick={() => setWriting(null)} className={quietButton}>Cancel</button>
-              <button onClick={() => keep(writing)} className={quietButton}>{c ? "Save" : "Add comment"}</button>
+              <span className="flex flex-1 items-center">Esc keeps a draft<Sep />{keysOf("⌘↵")} saves</span>
+              <button onClick={cancel} className={quietButton}>{draft ? "Discard draft" : "Cancel"}</button>
+              <button onClick={save} className={quietButton}>{c ? "Save" : "Add comment"}</button>
             </div>
           </div>
         </div>
       );
     }
-    return c ? (
-      <div className="flex items-start gap-2 border-y border-line-soft bg-main px-3 py-2 pl-24 font-sans text-[12.5px]">
+    if (!draft && !c) return null;
+    return <>
+      {draft && <button type="button" onClick={() => { setBody(draft); setWriting(id); }} title={`Resume draft on line ${at}`}
+        className="flex w-full items-center gap-2 border-y border-line-soft bg-accent-soft px-3 py-2 pl-12 text-left font-sans text-[12.5px] hover:bg-hover">
+        <span className="font-medium text-accent-ink">Draft</span><span className="min-w-0 flex-1 truncate text-ink-2">{draft}</span>
+        <span className="text-[11.5px] text-muted">Resume</span></button>}
+      {c && <div className="flex items-start gap-2 border-y border-line-soft bg-main px-3 py-2 pl-24 font-sans text-[12.5px]">
         <span className="flex-none pt-px text-[11.5px] text-faint">You</span><span className="max-w-[640px] flex-1 text-ink-2">{c.text}</span>
         <button onClick={() => setComments(comments.filter((x) => x !== c))} title="Remove the comment" aria-label="Remove the comment" className="text-faint hover:text-ink"><X size={12} strokeWidth={1.5} /></button>
-      </div>
-    ) : null;
+      </div>}
+    </>;
   };
 
   return (
@@ -251,7 +275,6 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
             : (setScope({ scope: v, turn: undefined }), setSel(null))} />
         {scope.scope === "turn" && scope.turn !== undefined && <TurnMenu turns={turns} turn={scope.turn} onPick={pickTurn} />}
         <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{review?.scope === "branch" && review.base ? `against ${review.base}` : ""}</span>
-        {viewedCount > 0 && <span className="flex-none rounded-full bg-live-soft px-2 py-0.5 text-[11.5px] tabular-nums text-live-ink">{viewedCount}/{listed.length} viewed</span>}
         {listed.some((f) => f.pieces.length > 0) && (
           <span className="flex flex-none items-center gap-0.5">
             <button onClick={() => stepHunk(-1)} title="Previous hunk (k)" aria-label="Previous hunk" className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronUp size={14} strokeWidth={1.5} /></button>
@@ -266,15 +289,25 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         <nav aria-label="Changed files" className="flex w-60 flex-none flex-col overflow-auto border-r border-line-soft p-2">
           {!review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
           {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{review.scope === "branch" && review.base && !review.text ? review.base : "No changes."}</div>}
+          {listed.length > 0 && <div className="mb-1 px-2 py-2">
+            <div className="mb-1.5 flex items-center justify-between text-[12px]">
+              <span className="font-medium text-ink">Changed files</span>
+              <span className="tabular-nums text-muted">{viewedCount}/{listed.length} viewed</span>
+            </div>
+            <div role="progressbar" aria-label="Files viewed" aria-valuemin={0} aria-valuenow={viewedCount} aria-valuemax={listed.length} className="h-1 overflow-hidden rounded-full bg-line">
+              <div className={`h-full transition-[width] ${viewedCount === listed.length ? "bg-ok" : "bg-live"}`} style={{ width: `${100 * viewedCount / listed.length}%` }} />
+            </div>
+          </div>}
           {listed.map((f) => {
             const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
             const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
             const isViewed = viewed.has(f.path);
             return (
               <button key={f.path} title={f.path} onClick={() => { setSel(f.path); files_.current[f.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${isViewed ? "opacity-60" : ""} ${sel === f.path ? "bg-selected text-ink" : "text-ink-2 hover:bg-hover"}`}>
+                aria-current={(sel ?? listed[0].path) === f.path ? "true" : undefined}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${isViewed ? "text-muted" : "text-ink-2"} aria-current:bg-selected hover:bg-hover`}>
                 <span className={`w-3 flex-none font-mono text-[11px] ${isViewed ? "text-ok" : st[1]}`}>{isViewed ? "✓" : st[0]}</span>
-                <span className="min-w-0 flex-1 truncate">{name}<span className="ml-1 text-[11.5px] text-faint">{dir}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{name}</span>{dir && <span className="block truncate font-mono text-[11.5px] text-faint">{dir}</span>}</span>
                 <Counts added={f.added} removed={f.removed} className="text-[11.5px]" />
               </button>
             );

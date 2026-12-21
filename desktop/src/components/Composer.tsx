@@ -1,7 +1,7 @@
 import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { composed, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
+import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { useDialog } from "../lib/dialog";
@@ -144,7 +144,7 @@ export function completions(text: string, caret: number, c: Completions | null |
     .filter(([r]) => r < 2).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 8);
   // the project's earlier conversations after the files, by any word of their title (the latest first): `@login` finds "fix the login"
   const talks = convs.filter((e) => !q || e.title.toLowerCase().includes(q)).slice(0, CONVS);
-  return { from: caret - at[1].length - 1, items: [...ranked.map(([, f]) => ({ text: `@${f} `, label: name(f), about: f.slice(0, f.length - name(f).length) })),
+  return { from: caret - at[1].length - 1, items: [...ranked.map(([, f]) => ({ text: `@${quotePath(f)} `, label: name(f), about: f.slice(0, f.length - name(f).length) })),
     ...talks.map((e) => ({ text: "", label: e.title, about: `conversation, ${e.ago}`, earlier: { id: e.id, title: e.title } }))] };
 }
 
@@ -198,12 +198,22 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   useEffect(() => { if (!text) asked.current = false; else if (!asked.current && /(^\/|(^|\s)@)/.test(text)) { asked.current = true; onComplete?.(); } }, [text]);
   // a window command runs when taken: it opens a panel, and has nothing to type after it
   const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); mine[name][1](); return true; };
+  // WebKit merges insertText with the preceding typing run, undoing the whole draft.
+  // Treat a completion (including a conversation chip) as one reversible edit instead.
+  const completion = useRef<{ before: string; after: string; caret: number; end: number; from: Earlier | null; next: Earlier | null; undone: boolean } | null>(null);
   const take = (p: Pick) => {
-    if (p.earlier) setFrom(p.earlier);
-    else if (run(p.label)) return;
-    const next = text.slice(0, menu!.from) + p.text + text.slice(caret), at = menu!.from + p.text.length;
-    setText(next); setCaret(at);
-    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(at, at); });
+    const el = box.current;
+    if (!el || !menu) return;
+    const action = p.label.startsWith("/") && !p.earlier ? mine[p.label.slice(1)]?.[1] : undefined;
+    const tail = text.slice(caret).match(/^\S+/)?.[0] ?? "";
+    const end = !p.earlier && p.text.trimEnd().endsWith(tail) ? caret + tail.length : caret;
+    const insert = action ? "" : /\s/.test(text[end] ?? "") ? p.text.trimEnd() : p.text;
+    const after = text.slice(0, menu.from) + insert + text.slice(end), at = menu.from + insert.length;
+    const next = p.earlier ?? from;
+    completion.current = { before: text, after, caret, end: at, from, next, undone: false };
+    setText(after); setCaret(at); setShut(true); setFrom(next);
+    requestAnimationFrame(() => el.setSelectionRange(at, at));
+    action?.();
   };
   const box = useRef<HTMLTextAreaElement>(null);
   // the box grows with what is typed, up to 40% of the window, then scrolls (it was one line, and earlier lines went out
@@ -258,6 +268,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   useEffect(() => {
     if (draft && draft.n !== seen.current) {
       seen.current = draft.n;
+      completion.current = null;
       // appended words the box already ends with (kept under its key for a box that mounts later) are not added again
       if (draft.text || !draft.append) setText((t) => (draft.append && t.trim() ? (t.trimEnd().endsWith(draft.text.trimEnd()) ? t : `${t.trimEnd()}\n\n${draft.text}`) : draft.text));
       if (draft.files) setFiles((f) => [...new Set([...f, ...draft.files!])]);
@@ -294,6 +305,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     const t = composed({ text, files });
     if (!t) return;
     if (text.trim()) pushHistory(text);
+    completion.current = null;
     histIdx.current = null;
     (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null);
   };
@@ -330,12 +342,12 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
           </div>
         )}
         {files.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
+          <div role="group" aria-label={`${files.length} attachments`} className="mb-2 flex max-h-[min(18vh,138px)] flex-wrap gap-1.5 overflow-auto py-1">
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { histIdx.current = null; setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-expanded={!!menu} aria-controls={menu ? "tz-complete" : undefined}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { completion.current = null; histIdx.current = null; setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-expanded={!!menu} aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // A file copied in Finder brings its name as text too: the image alone goes in
           onPaste={(e) => {
@@ -351,7 +363,19 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
           }}
           onKeyDown={(e) => {
             if (readOnly) return;
-            if (menu && !e.nativeEvent.isComposing) {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const step = completion.current;
+            if (step && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z" && e.shiftKey === step.undone
+              && text === (step.undone ? step.before : step.after) && from === (step.undone ? step.from : step.next)) {
+              e.preventDefault();
+              step.undone = !step.undone;
+              const at = step.undone ? step.caret : step.end;
+              setText(step.undone ? step.before : step.after); setFrom(step.undone ? step.from : step.next);
+              setCaret(at); setShut(true);
+              requestAnimationFrame(() => box.current?.setSelectionRange(at, at));
+              return;
+            }
+            if (menu && !e.shiftKey) {
               const n = menu.items.length;
               if (n > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n); return; }
               if (n > 0 && (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) { e.preventDefault(); take(menu.items[sel] ?? menu.items[0]); return; }
@@ -447,19 +471,23 @@ function CompleteMenu({ items, empty, sel, onHover, onPick }: { items: Pick[]; e
     <div ref={box} id="tz-complete" role="listbox" aria-label="Completions" style={place.style} onMouseDown={(e) => e.preventDefault()}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-card`}>
       {items.length === 0 && empty ? (
-        <div className="px-3.5 py-2 text-[12.5px] text-faint">No {empty.startsWith("/") ? "command" : "file"} matches <span className="font-mono text-ink-2">{empty}</span></div>
+        <div role="status" className="flex items-center gap-3 px-3.5 py-2.5 text-[12.5px] text-faint">
+          <span className="min-w-0 flex-1 truncate" title={empty}>No {empty.startsWith("/") ? "command" : "file or conversation"} matches <span className="font-mono text-ink-2">{empty}</span></span>
+          <span className="flex-none text-[11.5px]">Esc to dismiss</span>
+        </div>
       ) : <>
         <div className="overflow-y-auto py-1">
           {items.map((p, i) => (
             <button key={`${p.text}\n${p.earlier?.id ?? ""}`} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
               onMouseEnter={() => onHover(i)} onClick={() => onPick(p)}
-              className={`flex w-full items-baseline gap-2.5 px-3.5 py-[5px] text-left ${i === sel ? "bg-selected" : ""}`}>
-              <span className="flex-none font-mono text-[12.5px] text-ink">{p.label}</span>
+              title={`${p.label} — ${p.about}`} id={`tz-option-${i}`}
+              className={`flex w-full items-baseline gap-2.5 px-3.5 py-1.5 text-left ${i === sel ? "bg-selected shadow-[inset_2px_0_var(--accent)]" : ""}`}>
+              <span className="max-w-[65%] truncate font-mono text-[12.5px] text-ink">{p.label}</span>
               <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>
             </button>
           ))}
         </div>
-        <div className="flex gap-3 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint"><span>↑↓ move</span><span>↵ take</span><span>esc close</span></div>
+        <div className="flex gap-3 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint"><span>↑↓ move</span><span>Tab or ↵ accept</span><span>Shift+↵ new line</span><span className="ml-auto">Esc close</span></div>
       </>}
     </div>
   );

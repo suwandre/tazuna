@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { median, modelLabel, paidTo, pct1, pctText, tenths, usd, usdExact, writing, type Billing, type Meta, type ToolStep } from "../lib/types";
 import { Mark } from "./Mark";
+import { toast } from "../lib/toast";
 
 /** A row number's column, as wide as the largest number and a gap: a fixed 16-20 px ran "111" into the title (the user,
  * design review 14). */
@@ -189,7 +190,10 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
 function CopyReceipt({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button type="button" onClick={() => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }, () => {})}
+    <button type="button" onClick={async () => {
+      try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1400); }
+      catch { toast("Could not copy the receipt. Check clipboard access.", { kind: "error" }); }
+    }}
       title="Copy itemized receipt" className="ml-2 inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-muted hover:bg-hover hover:text-ink">
       {done ? <Check size={11} strokeWidth={2} className="text-ok" /> : <Copy size={11} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}
     </button>
@@ -232,11 +236,13 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
   const copyText = [
     `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
     ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
-    `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, meta.estimate)}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
+    `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, meta.estimate)}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
+    ...gaps(meta), ...(why ? [why] : []),
   ].join("\n");
   return (
     <Slip wide title={meta.compaction === "only" ? "Compacting the conversation" : "Receipt"}
-      right={<span className="inline-flex items-center">{calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : ""}<CopyReceipt text={copyText} /></span>}>
+      right={<span className="inline-flex items-center gap-2"><span className="@max-[430px]:hidden">{calls.length ? `${calls.length} model call${calls.length === 1 ? "" : "s"}` : ""}</span>
+        <span title="Elapsed time for the whole reply" className="font-medium text-ink-2">{dur(meta.secs)}</span><CopyReceipt text={copyText} /></span>}>
       {calls.length > 0 ? (
         <table className="mt-2 w-full border-collapse">
           <thead><tr><th scope="col" className={`${th} w-full text-left`}>Call</th>
@@ -296,8 +302,9 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
   const last = Math.max(2, Math.min(8, Math.floor((window.innerHeight - 300) / 22)));
   const copyText = [
     `tazuna conversation receipt (${turns.length} turn${turns.length === 1 ? "" : "s"})`,
-    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}`),
-    `Total: ${priceSaid(s.total, s.about)}`,
+    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
+    `Total: ${priceSaid(s.total, s.about)}${plans.length ? " (includes plan usage at API prices, not billed)" : ""}`,
+    ...s.paid.map(([provider, cost]) => `  ${provider}: ${priceSaid(cost, s.about)}`),
   ].join("\n");
   return (
     <Slip float title="This conversation" right={<span className="inline-flex items-center">{turns.length} turn{turns.length === 1 ? "" : "s"}<CopyReceipt text={copyText} /></span>}>

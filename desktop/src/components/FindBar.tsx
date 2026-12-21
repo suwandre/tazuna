@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { menuKeys } from "../lib/tazuna";
 
 /** The window event that opens the find bar (the macOS menu's Find…; Ctrl+F elsewhere is caught here). */
@@ -30,14 +30,28 @@ export function fold(s: string) {
  * right: what is drawn in it is searched (folded steps and earlier messages not shown are not), matches marked, the current
  * one scrolled into the middle. Enter and the arrows go to the next one, Shift+Enter back, Esc closes and gives the focus
  * back to where it was. */
-export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find in this conversation", activeWhen }: {
+export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find in this conversation", activeWhen, file }: {
   rootSelector?: string; placeholder?: string; activeWhen?: () => boolean;
+  /** A windowed file: count matches in the source, but create ranges only in the visible slice. */
+  file?: { lines: string[]; start: number; reveal: (line: number) => void };
 } = {}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [n, setN] = useState(0);
   const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  // Prefix counts (one number per line, not one Range per hit in a large file).
+  const counts = useMemo(() => {
+    if (!file || !open || !q.trim()) return null;
+    const needle = fold(q.trim()).out, sums = [0];
+    for (const line of file.lines) {
+      const text = /[^\x20-\x7e]/.test(line) ? fold(line).out : line.toLowerCase();
+      let count = sums[sums.length - 1];
+      for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) count++;
+      sums.push(count);
+    }
+    return sums;
+  }, [file?.lines, open, q]);
   const ranges = useRef<Range[]>([]);
   const atRef = useRef(0);
   // what had the focus when the bar opened: it goes back there on close (review 17: the body kept it)
@@ -48,6 +62,7 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
   useEffect(() => {
     const allowed = () => {
       if (activeRef.current) return activeRef.current();
+      if (document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out)")) return false;
       if (rootSelector === "[data-find-root]") {
         if (document.querySelector("section[aria-label='Review changes'], [data-peek-dialog]")) return false;
         if (document.activeElement?.closest(".xterm")) return false;
@@ -77,11 +92,17 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
   };
   const go = (k: number) => {
     const all = ranges.current;
-    if (!all.length) return;
-    const i = ((k % all.length) + all.length) % all.length;
+    const total = counts ? counts[counts.length - 1] : all.length;
+    if (!total) return;
+    const i = ((k % total) + total) % total;
     setAt(i);
-    if (marks) CSS.highlights.set("tz-find-now", new Highlight(all[i]));
-    all[i].startContainer.parentElement?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const hit = all[i - (counts?.[file?.start ?? 0] ?? 0)];
+    if (!hit) {
+      if (counts && file) file.reveal(counts.findIndex((end) => end > i));
+      return;
+    }
+    if (marks) CSS.highlights.set("tz-find-now", new Highlight(hit));
+    hit.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: file || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   const search = (text: string, keep = false) => {
     clear();
@@ -89,7 +110,8 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     if (!root || !t) { setN(0); setAt(0); return; }
     const found: Range[] = [];
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (nd) => (nd.parentElement?.closest("[aria-hidden=true]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      acceptNode: (nd) => (file ? !nd.parentElement?.closest("[data-source-line]") : nd.parentElement?.closest("[aria-hidden=true]"))
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     // a block's text nodes in a row, searched as one text; each folded unit knows its node and offsets there
     let text_ = "", nodes: Node[] = [], from: number[] = [], to: number[] = [], block: Element | null = null;
@@ -113,15 +135,24 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     }
     flush();
     ranges.current = found;
-    setN(found.length);
-    if (marks && found.length) CSS.highlights.set("tz-find", new Highlight(...found));
-    if (found.length) go(keep ? Math.min(atRef.current, found.length - 1) : 0); else setAt(0);
+    const total = counts ? counts[counts.length - 1] : found.length;
+    setN(total);
+    if (marks && found.length) {
+      const highlight = new Highlight();
+      for (const r of found) highlight.add(r);
+      CSS.highlights.set("tz-find", highlight);
+    }
+    if (total) go(keep ? Math.min(atRef.current, total - 1) : 0); else setAt(0);
   };
-  useEffect(() => { if (open) search(q); }, [q, open]);
+  const lastQuery = useRef("");
+  useLayoutEffect(() => {
+    if (open) search(q, !!file && lastQuery.current === q);
+    lastQuery.current = open ? q : "";
+  }, [q, open, file?.start, file?.lines]);
   // the conversation moves on while the bar is open (a reply streams): searched again, the place kept
   useEffect(() => {
     const root = document.querySelector(rootSelector);
-    if (!open || !q.trim() || !root) return;
+    if (file || !open || !q.trim() || !root) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => search(q, true), 300); });
     mo.observe(root, { childList: true, subtree: true, characterData: true });
@@ -139,7 +170,8 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     if (!open) return;
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=listbox], .tz-pop:not([role=search]):not(.tz-out)")) return;
+      // The preview's own dialog is below its Find bar, not another modal above it.
+      if (!input.current?.closest("[data-peek-dialog]") && document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=listbox], .tz-pop:not([role=search]):not(.tz-out)")) return;
       e.preventDefault(); e.stopPropagation(); closeRef.current();
     };
     window.addEventListener("keydown", esc, true);

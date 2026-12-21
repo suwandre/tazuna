@@ -477,7 +477,8 @@ export function UserMessage({ message: m }: { message: Message }) {
         <div className="min-w-0">
           {/* your message: the field block with an accent edge on its left, the turn's start you scan for (review 16: a small
               grey pill; the terminal's ▎ bar marked it better) */}
-          {said && <div className="inline-block max-w-full select-text rounded-lg bg-field px-3.5 py-2.5 text-ink shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]">
+          {said && <div className={`inline-block max-w-full select-text rounded-lg px-3.5 py-2.5 text-ink ${m.queued
+            ? "border border-dashed border-line-strong bg-card" : "bg-field shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]"}`}>
             {/* as typed or pasted: its line breaks and tabs kept (a pasted table or list ran together into one paragraph) */}
             <div className={`whitespace-pre-wrap break-words ${!all && long ? "line-clamp-6" : ""}`}>{inlineCode(said)}</div>
             {long && <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink">{all ? "Show less" : "Show all"}</button>}
@@ -496,7 +497,7 @@ export function UserMessage({ message: m }: { message: Message }) {
           </span>
         )}
       </div>
-      {m.queued && <div className="mt-1 flex items-center gap-2 text-[11.5px] text-faint">Queued: goes after this reply
+      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>After this reply{m.held && <Sep />}
         {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
           : "Stop the reply and send this message now (a command still running stops too)"} className={textAction}>{stopping ? "Stopping…" : "Send now"}</button>}
         {m.held && onEditHeld && <button onClick={() => onEditHeld(m.text)} title="Move back into the message box to edit"

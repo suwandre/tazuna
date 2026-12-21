@@ -88,6 +88,11 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [looks, setLooks] = useState(() => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
     stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" }));
   const setLook = (key: string, name: keyof typeof looks, v: string) => { look(key, v); setLooks((l) => ({ ...l, [name]: v })); };
+  const resetLooks = () => {
+    for (const key of [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE]) localStorage.removeItem(key);
+    look(THEME, "system");
+    setLooks({ theme: "system", accent: "Ai", zoom: "1", prose: "serif", stats: "tiles", numbers: "under", live: "on" });
+  };
   // a provider's key field shows when asked for (seven open fields down the page read as a form to fill in)
   const [keyFor, setKeyFor] = useState<string | null>(focus ?? null);
   // the providers without a key (some seventy since core 0.1.196) folded under one line, searched by name or host
@@ -356,8 +361,16 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           <span className="flex-1 font-medium">{tab}</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
+        <div key={tab} className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
+          {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
+            <Mark size={24} />
+            <div className="min-w-0 flex-1">
+              <div className="mb-1 text-[11.5px] font-medium text-accent-ink">Preview</div>
+              <div className="prose-answer">Your answers will look like this, with <code>inline code</code>.</div>
+            </div>
+            <button type="button" className={quietButton} onClick={resetLooks}>Reset appearance</button>
+          </div>}
           <Section title="Appearance">
             {/* the labels and the controls say it: no line under each (design review 14) */}
             <Row title="Theme">

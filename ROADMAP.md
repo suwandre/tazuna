@@ -335,6 +335,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-21: reduced motion stops spinners too. Slowing them still left two continuous animations during a reply;
+  elapsed time and status text keep showing progress. File Peek searches the loaded text without lifting its 1,000-row draw limit.
+
 - 2026-12-18: Antseed's gateway may run elsewhere than this machine (the user's request: one gateway on a server of theirs,
   so each device pays from one wallet and Antseed's web console keeps one history). Set per user with the key it goes
   with: `ANTSEED_BASE_URL`, or its address on Antseed's page in /login and a gateway field on its row in the window's

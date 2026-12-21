@@ -84,7 +84,8 @@ export function ChangesSection() {
         {shown.map((f) => {
           const [file, dir] = name(f.path);
           const body = <>
-            <span className={`min-w-0 flex-1 truncate ${generated(f.path) ? "opacity-60" : ""}`}><span className="font-medium text-ink">{file}</span> <span className="text-faint">{dir}</span></span>
+            <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${generated(f.path) ? "text-muted" : "text-ink"}`}>{file}</span>
+              {dir && <span className="block truncate font-mono text-[11.5px] text-faint">{dir}</span>}</span>
             {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
               {f.added > 0 && <span className="text-[12px] tabular-nums text-ok">+{f.added}</span>}
               {(f.removed ?? 0) > 0 && <span className="text-[12px] tabular-nums text-bad">−{f.removed}</span>}</>}
@@ -116,7 +117,7 @@ export function ChecksSection() {
           design review 14) */}
       <div className="mb-1 select-text break-all font-mono text-[11.5px] leading-[1.45] text-faint" title={last.cmd}>{last.cmd}</div>
       {[last, ...before.slice(0, 2)].map((c, i) => (
-        <div key={i} className="flex items-center gap-2 py-[3px] text-[12.5px] text-ink-2">
+        <div key={i} title={c.cmd} className={`flex items-center gap-2 py-[3px] text-[12.5px] ${!c.undone && !c.none && c.ok === false ? "font-medium text-bad" : "text-ink-2"}`}>
           {c.none ? <Minus size={14} strokeWidth={1.75} className="flex-none text-faint" />
             : c.ok == null ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
             : c.ok ? <Check size={14} strokeWidth={1.75} className={`flex-none ${c.undone ? "text-faint" : "text-ok"}`} /> : <X size={14} strokeWidth={1.75} className={`flex-none ${c.undone ? "text-faint" : "text-bad"}`} />}

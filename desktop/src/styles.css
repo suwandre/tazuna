@@ -50,7 +50,7 @@
      so ink keeps 7.2:1 on it over the row */
   --diff-add: color-mix(in srgb, var(--ok) 10%, transparent); --diff-del: color-mix(in srgb, var(--bad) 10%, transparent);
   --diff-add-word: color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 18%, transparent);
-  --shadow-composer: none;
+  --shadow-composer: 0 0 0 transparent;
   --shadow-pop: 0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --pop: #2e2c27;
   --scrim: #0d0c0a99;
   --desk: #121110; --shadow-sheet: 0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
@@ -221,6 +221,12 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* break-word: a long link, path or unbroken word wraps inside the sheet (it ran off it and the transcript scrolled
    sideways, design review 11); not `anywhere`, which would let a table's columns shrink to one letter */
 .prose-answer { font-family: var(--font-prose); font-size: 15.5px; line-height: 1.62; user-select: text; overflow-wrap: break-word; }
+/* One selection cue for the current conversation, settings page and reviewed file.
+   Keep the edge on hover too, without changing row width or covering the focus ring. */
+:is(aside[aria-label=Conversations] a, nav[aria-label=Settings] button, nav[aria-label="Changed files"] button)[aria-current] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+[data-composer]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
 /* Settings, Appearance: answers in the window's own type */
 .prose-sans .prose-answer { font-family: var(--font-ui); font-size: 14.5px; line-height: 1.6; }
 .prose-answer p { margin: 0 0 10px; }
@@ -228,11 +234,12 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer pre { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card);
   font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
 /* a fenced block: its language and copy over it, one bordered box */
-.prose-answer .code-block { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; }
-.prose-answer .code-block pre { margin: 0; border: 0; border-radius: 0; background: none; }
-.prose-answer .code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px;
+.prose-answer .code-block { margin: 12px 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+.prose-answer .code-block pre { margin: 0; padding: 12px 16px; border: 0; border-radius: 0; background: none; tab-size: 4; }
+.prose-answer .code-head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.prose-answer .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--field) 55%, transparent);
   border-bottom: 1px solid var(--line-soft); font-family: var(--font-ui); font-size: 11.5px; color: var(--faint); }
-.prose-answer .code-head button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
+.prose-answer .code-head button { display: inline-flex; flex: none; min-height: 24px; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
 .prose-answer .code-head button:hover { background: var(--hover); color: var(--ink); }
 /* headings as headings: # and ## titles, ### and deeper a bold lead-in */
 .prose-answer h2 { font-size: 21px; line-height: 1.3; font-weight: 600; margin: 22px 0 8px; letter-spacing: -0.01em; }
@@ -245,8 +252,10 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer ul { list-style: disc; } .prose-answer ol { list-style: decimal; }
 .prose-answer li { margin: 2px 0; }
 .prose-answer a, .prose-answer .file-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.prose-answer .file-link { text-align: inherit; }
-.prose-answer blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
+.prose-answer .file-link { max-width: 100%; overflow-wrap: anywhere; text-align: inherit; text-decoration-style: dotted; }
+.prose-answer .file-link:hover { text-decoration-style: solid; }
+.prose-answer blockquote { margin: 12px 0; padding: 4px 16px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
+.prose-answer blockquote > :last-child { margin-bottom: 0; }
 /* a rule (---), struck text, and a task item's box in the bullet's place: drawn, not a form's checkbox */
 .prose-answer hr { margin: 16px 0; border: 0; border-top: 1px solid var(--line); }
 .prose-answer del { color: var(--muted); }
@@ -341,9 +350,8 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 .tz-nums[data-drop="4"] :is(.tz-n1, .tz-n2, .tz-n3, .tz-n4) { display: none; }
 /* a webview without color-mix (Safari 16.1 and older): the field under the warn text (5.0:1 light, 7.0:1 dark) and full borders */
 @supports not (color: color-mix(in srgb, red 50%, blue)) { .tz-mode-full { background-color: var(--field); border-color: var(--warn); } .tz-mode-plan { border-color: var(--live); } }
-/* a spinner still turns (slower): standing still it said "stuck". The reply's own status is the mark, which stands still
-   with its words plain (design review 13: its seconds still count); a shimmer stopped half-way read as two colours */
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .animate-spin { animation: spin 1.6s linear infinite !important; }
+/* Keep the working mark, labels and elapsed time, without continuous motion, even on tool and sidebar spinners. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   .tz-live, .tz-shimmer { background: none; color: inherit; } }
 /* the work panel's edge while it is dragged (PanelEdge, Rail.tsx): the cursor stays a resize one wherever the pointer goes,
    nothing is selected, and nothing transitions, so the reading column follows the width each frame (the open and shut slide

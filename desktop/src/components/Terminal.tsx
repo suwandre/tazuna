@@ -82,11 +82,24 @@ function findInTerm(term: XTerm, q: string): { line: number; col: number; len: n
   if (!needle) return [];
   const buf = term.buffer.active, out: { line: number; col: number; len: number }[] = [];
   for (let y = 0; y < buf.length && out.length < 500; y++) {
-    const s = buf.getLine(y)?.translateToString(true);
-    if (!s) continue;
+    const line = buf.getLine(y), s = line?.translateToString(true);
+    if (!line || !s) continue;
     const low = s.toLowerCase();
+    if (!low.includes(needle)) continue;
+    // xterm selects cells, not UTF-16 units. Map only matching non-ASCII lines.
+    const cells: number[] = [];
+    if (/[^\x20-\x7e]/.test(s)) {
+      for (let col = 0; col < line.length; col++) {
+        const cell = line.getCell(col);
+        if (!cell?.getWidth()) continue;
+        const n = (cell.getChars() || " ").toLowerCase().length;
+        for (let i = 0; i < n; i++) cells.push(col);
+      }
+    }
     for (let i = low.indexOf(needle); i >= 0 && out.length < 500; i = low.indexOf(needle, i + needle.length)) {
-      out.push({ line: y, col: i, len: needle.length });
+      const col = cells[i] ?? i, last = cells[i + needle.length - 1];
+      const len = last == null ? needle.length : last - col + (line.getCell(last)?.getWidth() ?? 1);
+      out.push({ line: y, col, len });
     }
   }
   return out;
@@ -304,15 +317,16 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
         onContextMenu={(e) => { if (!t.list.length) return; e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
         className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-term py-2.5 pl-3 pr-1">
         {findOpen && (
-          <div role="search" data-esc-own className="tz-pop absolute right-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2 pr-1 shadow-[var(--shadow-pop)]">
+          <div role="search" data-esc-own onKeyDown={(e) => {
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setFindOpen(false); activeLive?.term.clearSelection(); activeLive?.term.focus(); }
+          }} className="tz-pop absolute inset-x-2 top-2 z-20 ml-auto flex max-w-[330px] items-center gap-1 rounded-lg border border-line-strong bg-card py-1 pl-2 pr-1 shadow-[var(--shadow-pop)]">
             <Search size={13} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
             <input ref={findInput} value={findQ} onChange={(e) => setFindQ(e.target.value)} placeholder="Find in terminal" aria-label="Find in terminal"
               onKeyDown={(e) => {
-                if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setFindOpen(false); activeLive?.term.clearSelection(); activeLive?.term.focus(); }
-                else if (e.key === "Enter") { e.preventDefault(); jumpHit(findHits, e.shiftKey ? findAt - 1 : findAt + 1); }
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); jumpHit(findHits, e.shiftKey ? findAt - 1 : findAt + 1); }
               }}
-              className="w-36 bg-transparent text-[12px] text-ink outline-none placeholder:text-faint" />
-            <span className="min-w-[44px] text-right text-[11px] tabular-nums text-faint">{findQ.trim() ? (findHits.length ? `${findAt + 1}/${findHits.length}` : "0") : ""}</span>
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-faint" />
+            <span role="status" className="flex-none text-right text-[11px] tabular-nums text-faint">{findQ.trim() ? (findHits.length ? `${findAt + 1}/${findHits.length}${findHits.length === 500 ? "+" : ""}` : "No matches") : ""}</span>
             <button type="button" disabled={!findHits.length} onClick={() => jumpHit(findHits, findAt - 1)} aria-label="Previous match" className="grid size-6 place-items-center rounded text-muted hover:bg-hover disabled:opacity-40"><ChevronUp size={13} /></button>
             <button type="button" disabled={!findHits.length} onClick={() => jumpHit(findHits, findAt + 1)} aria-label="Next match" className="grid size-6 place-items-center rounded text-muted hover:bg-hover disabled:opacity-40"><ChevronDown size={13} /></button>
             <button type="button" onClick={() => { setFindOpen(false); activeLive?.term.clearSelection(); activeLive?.term.focus(); }} aria-label="Close terminal find" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={13} /></button>

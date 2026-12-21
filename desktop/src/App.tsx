@@ -487,7 +487,8 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [editing]);
-  const [reviewing, setReviewing] = useState<{ scope: string; turn?: number; path?: string } | null>(null);
+  type ReviewTarget = { scope: string; turn?: number; path?: string };
+  const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
   // the menu bar's items (macOS)
   useEffect(() => {
     if (!menuKeys) return;
@@ -510,6 +511,9 @@ export default function App() {
     return () => { off.then((f) => f()); };
   }, []);
   const { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
+  // Never show the previous thread's diff (or its Send button) in a different conversation.
+  const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
+  const setReviewing = (target: ReviewTarget | null) => setReviewTarget(target && { tid: active, target });
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -517,7 +521,7 @@ export default function App() {
     window.addEventListener(PEEK_FILE, on);
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
-  useEffect(() => setPeek(null), [active]);
+  useEffect(() => { setPeek(null); setReviewTarget(null); }, [active]);
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
@@ -1504,7 +1508,7 @@ export default function App() {
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} />
         : fresh ? <Start home={home} place={folder ? base(folder) : null} composer={composer} recent={startRecent}
-            onSuggest={(text) => { setDraft({ text, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
+            onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
             today={folder ? null : todayOf(rows)} onUsage={() => setOverlay("usage")}
@@ -1512,7 +1516,7 @@ export default function App() {
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
         : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
-          onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, n: Date.now() }); } : undefined}
+          onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
           onEdit={inTauri ? (e, text) => {

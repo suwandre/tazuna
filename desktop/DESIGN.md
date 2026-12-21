@@ -592,8 +592,9 @@ arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse 
   (`tz-sizing`, styles.css): the width moves once a frame and the column follows the pointer; the keyboard's steps and a
   double click glide (the grid's 180 ms).
 - Selected text is the accent at 30%, not the system's blue.
-- Honour `prefers-reduced-motion`: the working mark stands drawn whole and the shimmers are plain words (a spinner
-  elsewhere still turns, slower).
+- Honour `prefers-reduced-motion`: the working mark stands drawn whole, shimmers are plain words and spinners stay still.
+  Elapsed time and status text still update. The active conversation, Settings section and review file share an inset
+  accent edge. Review drafts are kept per conversation, scope and line in the window, separate from comments ready to send.
 
 ## Desktop habits
 - UI chrome is not selectable; the default cursor everywhere but text fields and links.
