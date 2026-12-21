@@ -293,6 +293,12 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
     if std::env::var_os("TAZUNA_SUBAGENTS").is_some() && mode != "handoff" {
         fns.push(agent_tool());
     }
+    // a conversation started with an earlier one picked (recap.rs, under measurement): the tool that reads it, run by the
+    // lean server's `call` as the other lean tools are; it reads only this project's recordings, so it never asks
+    if crate::mcp::earlier().is_some() && mode != "handoff" {
+        let t = crate::recap::tool();
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+    }
     fns
 }
 

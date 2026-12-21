@@ -13,7 +13,7 @@
 //!
 //! Workflow, sessions & utilities:
 //!   tazuna --verify "<cmd>" | --no-verify      # tests after edits (auto-detected by default)
-//!   tazuna --run <prompt-file> [--then F]...   # headless run (prints result JSON)
+//!   tazuna --run <prompt-file> [--then F]... [--earlier ID]   # headless run (prints result JSON)
 //!   tazuna --loop [FLAGS]                      # build TODO.md items one by one
 //!   tazuna <recording.jsonl> [--design zen|cockpit] [--speed 3]   # replay a recorded session
 //!   tazuna --log [N] | --verdict good|bad | --label-git           # run log and outcome labels
@@ -108,6 +108,9 @@ struct Args {
     /// `--then FILE` (repeatable, with --run): later messages of the same session, each sent when the last reply is in
     /// (the suite's follow-up tasks: "go ahead", "same PR", "so X, right?").
     then: Vec<PathBuf>,
+    /// `--earlier ID` (with --run): an earlier conversation of this folder picked for the first message, as the window's
+    /// `@` picks one (recap.rs; bench/earlier).
+    earlier: Option<String>,
     log: Option<usize>,
     verify: verify::Mode,
     bash_cap: usize,
@@ -262,6 +265,7 @@ fn parse(argv: Vec<String>) -> Result<Args> {
         provider: None,
         resume: None,
         then: vec![],
+        earlier: None,
         mode: "auto".into(),
         cache_ttl: None,
         repo_map: false,
@@ -308,6 +312,7 @@ fn parse(argv: Vec<String>) -> Result<Args> {
             "--no-route" => a.no_route = true,
             "--run" => a.run = Some(val()?.into()),
             "--then" => a.then.push(val()?.into()),
+            "--earlier" => a.earlier = Some(val()?),
             "--verify" => a.verify = verify::Mode::Command(val()?),
             "--no-verify" => a.verify = verify::Mode::Off,
             "--bash-cap" => a.bash_cap = val()?.parse()?,
@@ -3039,6 +3044,9 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
         let (sid, _) = previous_session(&labels::dir()?, &std::env::current_dir()?, id.as_deref()).context("no earlier tazuna session in this repo to continue")?;
         live.resume(&sid);
     }
+    if let Some(id) = &a.earlier {
+        live.recap = Some(recap_for(&labels::dir()?, &here_ids(&live), &std::env::current_dir()?, id)?);
+    }
     // each message in turn, the next one once the reply to the last is in; every reply is kept for a multi-turn run
     let mut answers = vec![];
     for text in std::iter::once(&prompt).chain(&thens) {
@@ -4140,6 +4148,15 @@ impl Earlier {
 /// recordings replayed into a session of their own, never into the one on screen. Not the conversation it would go into.
 /// `here`: the sessions of the conversation it would go into (live.rs `conversation_id`, `earlier_sessions`).
 fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<recap::Recap> {
+    let (e, s) = earlier_session(base, here, cwd, id)?;
+    let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
+    let (text, brief) = (recap::summary(&s, &title, &e.ago(), &e.model), recap::brief(&s, &title, &e.ago(), &e.model));
+    Ok(recap::Recap { id: e.id.clone(), title, text, brief })
+}
+
+/// An earlier conversation of `cwd` by any of its ids, replayed into a session of its own: for its summary (`recap_for`),
+/// and for the `earlier` tool in the agent's own process (recap.rs `lookup`).
+fn earlier_session(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<(Earlier, Session)> {
     let e = sessions_of(base, cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id))
         .context("that conversation is not in this project's list (removed, or from another folder)")?;
     if e.ids.iter().any(|i| here.contains(&i.as_str())) {
@@ -4157,9 +4174,7 @@ fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<recap::
             }
         }
     }
-    let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
-    let text = recap::summary(&s, &title, &e.ago(), &e.model);
-    Ok(recap::Recap { id: e.id.clone(), title, text })
+    Ok((e, s))
 }
 
 /// The sessions the conversation in `live` is, for `recap_for`.

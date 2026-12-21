@@ -241,9 +241,13 @@ impl Server {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 // a turn a chat handed to the agent (live.rs hand_off) may need the web: fetch too
-                let mut t = tools();
+                let mut t = if earlier_only() { json!([]) } else { tools() };
                 if std::env::var_os("LEAN_FETCH").is_some() && let Some(list) = t.as_array_mut() {
                     list.push(fetch_tool());
+                }
+                // a conversation started with an earlier one picked (recap.rs, under measurement): the tool that reads it
+                if earlier().is_some() && let Some(list) = t.as_array_mut() {
+                    list.push(crate::recap::tool());
                 }
                 Ok(json!({"tools": t}))
             }
@@ -282,6 +286,11 @@ impl Server {
             .unwrap_or_default();
         let s = |k: &str| a[k].as_str().unwrap_or_default();
         let out: Result<String, String> = match name {
+            "earlier" => match earlier() {
+                Some(id) => crate::recap::lookup(&id, a),
+                None => return Err((-32000, format!("unknown tool {name}"))),
+            },
+            _ if earlier_only() => return Err((-32000, format!("unknown tool {name}"))),
             "bash" => {
                 // seconds, a number or a numeric string (some models quote it)
                 let t = a["timeout"].as_u64().or_else(|| a["timeout"].as_str()?.trim().parse().ok());
@@ -473,6 +482,16 @@ fn read_into(r: &mut impl Read, buf: &std::sync::Mutex<Vec<u8>>) {
             b.extend_from_slice(&chunk[..n]);
         }
     }
+}
+
+/// The earlier conversation this agent was started with (LEAN_EARLIER, live.rs `earlier_tool`), for the `earlier` tool.
+pub(crate) fn earlier() -> Option<String> {
+    std::env::var("LEAN_EARLIER").ok().filter(|id| !id.trim().is_empty())
+}
+
+/// LEAN_TOOLS=earlier: this server only reads the earlier conversation (the repo profiles, which have Claude Code's tools).
+fn earlier_only() -> bool {
+    std::env::var("LEAN_TOOLS").is_ok_and(|t| t == "earlier")
 }
 
 pub(crate) fn tools() -> Value {

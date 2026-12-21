@@ -1,0 +1,75 @@
+# Picking up an earlier conversation
+
+The question: when a new conversation continues an earlier one (the window's `@` and "Continue in a new conversation",
+the terminal's `c` in /resume), is the summary tazuna sends today enough, or should the model be able to read the
+earlier conversation itself? ROADMAP's decision log (2026-12-07) left a read-only lookup out of 0.3.0 because "the
+summary carries every message and final answer already". That holds until a conversation passes 16,000 characters of
+summary (then its middle messages go) or an answer passes 2,500 (then its middle goes), and command output is never in
+it. This bench measures what that costs, and what a lookup costs instead.
+
+## Arms
+
+`TAZUNA_EARLIER_TOOL` picks the arm; unset is today's behaviour.
+
+| Arm | Setting | What the model gets |
+|---|---|---|
+| `none` | no `--earlier` | nothing from the earlier session (the floor) |
+| `summary` | unset | the summary (at most ~4,000 tokens), as today |
+| `with` | `1` | the summary, one line naming the `earlier` tool, and the tool |
+| `pointer` | `pointer` | about 120 tokens naming the conversation, and the tool |
+
+The `earlier` tool (src/recap.rs) reads the picked conversation from its recordings: without a message number a list of
+its messages, one line each; with one, that message in full (what the user wrote, each step with its output up to 2,000
+characters, the whole answer). It is offered only to a conversation that starts with the pick, on both paths: the claude
+path's lean tool server (`mcp__lean__earlier`, pre-allowed; the repo profiles get a lean server with this tool alone) and
+the own loop's tool list. A conversation already under way keeps its tools, which its cached prompt starts with, and gets
+the summary alone.
+
+## Cases
+
+One synthetic working session of 26 messages on a small billing service (`cases.py`), the same for every arm, written
+into each run's own HOME as tazuna records a session. Each follow-up task needs a fact from it:
+
+| Case | Where the fact is | In the summary |
+|---|---|---|
+| `latest` | the answer of message 25 | yes (the control) |
+| `middle` | the answer of message 3 | no: the message is left out |
+| `output` | the output of a command in message 6 | no: command output is never in it |
+| `long-answer` | the middle of message 21's 5,500-character answer | no: cut out |
+| `stale` | message 24 read a value that has changed on disk since | the old value |
+| `cutoff` | message 3 again, as a change with a hidden check | no |
+| `unrelated` | nothing: a small change (what the tool costs when unused) | n/a |
+
+Answers pass when they state every fact in the case's `must` list; changes pass the hidden check, run in the repo after
+the run. Each row also records tokens, cost, the `earlier` calls, the characters sent and whether the arm ran as planned
+(`arm_ok`: a pick went, the tool offered where the arm has it).
+
+`run.py --offline` checks all of this without a model: it runs `tazuna --run --earlier` against a stand-in claude and a
+loopback Chat Completions stand-in for the own loop, asks the tool server directly, and fails if a case's fact is in
+the summary when the case says it is not (or the other way round), or if the tool is offered in the wrong arm.
+
+## Running it
+
+```sh
+cargo build --release
+python3 bench/earlier/run.py --offline
+python3 bench/earlier/run.py --dry-run --runs 2                    # the number of runs
+python3 bench/guard.py &                                            # the claude plan: the guard first
+python3 bench/earlier/run.py --model claude-opus-5-5 --effort medium --runs 2 --round opus-m
+python3 bench/earlier/run.py --report --round opus-m
+```
+
+An own-loop provider needs `--extra "--provider URL --key-env VAR --data any --price IN,CACHED,OUT"` and `--cap-usd`
+(the guard meters the claude plan only). Each run gets `~/bench-homes/earlier/ROUND/CASE-ARM-REP/{home,repo}`, removed
+after the run unless `--keep`; claude's state comes from `--claude-home` (its `.claude.json`, no credentials). Results go
+to `results.jsonl`; a rerun of a round skips the rows it has.
+
+Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
+synthetic session has no thinking blocks or subagents; one session and one repo, so a lead on one case is one fact.
+
+## Deciding
+
+Per `bench/LOOPS.md`: compare per case before pooling, show the spread of the two runs, and check `arm_ok` and the
+`earlier` calls (a tool arm that never called the tool measured nothing). A lookup arm earns its place if it passes the
+`middle`, `output`, `long-answer` and `cutoff` cases that the summary misses, without losing `stale` (reading the old
+value and trusting it) or costing more on `latest` and `unrelated` than the redo it saves (effective cost, docs/WORKING.md).

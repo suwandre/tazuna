@@ -4,15 +4,60 @@
 //! a card, so the user sees what was sent. In a chat it also goes in front of each message handed to the agent while the
 //! chat's conversation holds it (live.rs `handed_text`): the agent's conversation is its own. Nothing goes without being
 //! picked: every conversation still starts clean (ROADMAP: always-on memory layers cost 1.2 judge points).
+//!
+//! Under measurement (TAZUNA_EARLIER_TOOL, bench/earlier): an `earlier` tool that reads any of its messages in full, for
+//! what the summary leaves out (the middle of a long conversation, the middle of a long answer, command output). Offered
+//! only to a conversation that starts with the pick: the tool list is part of the cached prompt, so a running
+//! conversation keeps its own. `1`: the summary and the tool; `pointer`: a few lines naming the conversation, and the
+//! tool. Unset: the summary alone, as before.
 
 use crate::session::{Block, Session};
+use serde_json::{Value, json};
 
 /// The summary picked for a message: the conversation it is from (any of its session ids), its title, and the text sent.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recap {
     pub id: String,
     pub title: String,
     pub text: String,
+    /// What `Lookup::Only` sends instead of `text`: the conversation named, its contents left to the tool.
+    pub brief: String,
+}
+
+/// How a picked conversation reaches the model (TAZUNA_EARLIER_TOOL).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Lookup {
+    /// The summary alone (the default).
+    #[default]
+    Off,
+    /// The summary, and the `earlier` tool for what it left out (`1`).
+    With,
+    /// The brief and the tool: the model reads what it needs (`pointer`).
+    Only,
+}
+
+impl Lookup {
+    pub fn from_env() -> Self {
+        match std::env::var("TAZUNA_EARLIER_TOOL").unwrap_or_default().trim() {
+            "" | "0" | "off" => Lookup::Off,
+            "pointer" => Lookup::Only,
+            _ => Lookup::With,
+        }
+    }
+}
+
+const TOOL_HINT: &str = "Any of its messages in full (the steps, command output, whole answers, and messages left out above): the `earlier` tool.";
+
+impl Recap {
+    /// What goes to the model; `tool`: the agent has the `earlier` tool for this conversation.
+    pub fn sent(&self, lookup: Lookup, tool: bool) -> Recap {
+        let text = match (lookup, tool) {
+            (Lookup::Only, true) if !self.brief.is_empty() => self.brief.clone(),
+            (Lookup::With | Lookup::Only, true) => format!("{}\n{TOOL_HINT}", self.text),
+            _ => self.text.clone(),
+        };
+        Recap { text, ..self.clone() }
+    }
 }
 
 /// The whole summary at most, in characters (some 4,000 tokens); past it the messages in the middle are left out.
@@ -153,11 +198,125 @@ pub fn summary(s: &Session, title: &str, when: &str, model: &str) -> String {
     if xs.is_empty() {
         body = "(no messages were recorded)\n".into();
     }
+    format!("{} tazuna wrote this summary from its saved messages; it is not in your history. Use it as background, and check \
+        the code before you rely on it: things may have changed since.\n\n<earlier-conversation>\n{}</earlier-conversation>",
+        picked(title, when, model, xs.len()), body)
+}
+
+/// The sentence both the summary and the brief start with.
+fn picked(title: &str, when: &str, model: &str, n: usize) -> String {
     let on = if model.is_empty() { String::new() } else { format!(", on {}", crate::ui::model_short(model)) };
-    format!("The user picked an earlier conversation of this project for this message: “{}” ({when}{on}, {} message{}). \
-        tazuna wrote this summary from its saved messages; it is not in your history. Use it as background, and check the \
-        code before you rely on it: things may have changed since.\n\n<earlier-conversation>\n{}</earlier-conversation>",
-        title.trim(), xs.len(), if xs.len() == 1 { "" } else { "s" }, body)
+    format!("The user picked an earlier conversation of this project for this message: “{}” ({when}{on}, {n} message{}).",
+        title.trim(), if n == 1 { "" } else { "s" })
+}
+
+/// `Lookup::Only`'s text: which conversation, not what is in it.
+pub fn brief(s: &Session, title: &str, when: &str, model: &str) -> String {
+    format!("{} It is not in your history. Read what you need from it with the `earlier` tool: without a message number it \
+        lists the messages, with one it gives that message in full. Check the code before you rely on it: things may have \
+        changed since.", picked(title, when, model, exchanges(s).len()))
+}
+
+/// The `earlier` tool, in the lean tools' shape (mcp.rs `tools`; the own loop maps it as it maps those).
+pub fn tool() -> Value {
+    json!({"name": "earlier", "description": "Read the earlier conversation the user picked for this one, as tazuna recorded it. Without message: its messages, numbered, one line each. With message N: that message in full: what the user wrote, each step (commands and their output, files read, edited or written) and the whole answer. Output and file contents are as they were then: the files may have changed since.",
+           "inputSchema": {"type": "object", "properties": {"message": {"type": "integer"}}}})
+}
+
+/// A step's output in `message` at most, in characters.
+const STEP: usize = 2_000;
+
+/// The tool without a message number: each message on a line, with what came of it.
+pub fn index(s: &Session) -> String {
+    let xs = exchanges(s);
+    if xs.is_empty() {
+        return "(no messages were recorded)".into();
+    }
+    let n = |k: usize, one: &str| format!("{k} {one}{}", if k == 1 { "" } else { "s" });
+    let mut t = format!("{}; give `message` N for one in full.\n", n(xs.len(), "message"));
+    for (i, x) in xs.iter().enumerate() {
+        let line = x.asked.split_whitespace().collect::<Vec<_>>().join(" ");
+        let asked = if line.chars().count() > 200 { line.chars().take(200).collect::<String>() + "…" } else { line };
+        let mut what = vec![];
+        if !x.files.is_empty() {
+            what.push(format!("{} changed", n(x.files.len(), "file")));
+        }
+        if !x.commands.is_empty() {
+            what.push(n(x.commands.len(), "command"));
+        }
+        match (&x.error, x.ended) {
+            (Some(_), _) => what.push("ended on an error".into()),
+            (None, Some(how)) if how != "finished" => what.push(how.into()),
+            _ => {}
+        }
+        t += &format!("{}. {asked}{}\n", i + 1, if what.is_empty() { String::new() } else { format!(" ({})", what.join(", ")) });
+    }
+    t
+}
+
+/// The tool with message `n` (from 1): what the user wrote, each step with its output (up to STEP characters), what was
+/// said between them and the whole answer; the whole up to the tool server's limit.
+pub fn message(s: &Session, n: usize) -> Result<String, String> {
+    let at: Vec<usize> = s.blocks.iter().enumerate().filter(|(_, b)| matches!(b, Block::Prompt(_))).map(|(i, _)| i).collect();
+    let total = at.len();
+    let Some((start, Block::Prompt(asked))) = n.checked_sub(1).and_then(|i| at.get(i)).map(|&i| (i, &s.blocks[i])) else {
+        return Err(format!("no message {n}: the conversation has {total} (1 to {total})"));
+    };
+    let end = at.get(n).copied().unwrap_or(s.blocks.len());
+    let mut t = format!("Message {n} of {total}\nUser: {}\n", asked.trim());
+    for b in &s.blocks[start + 1..end] {
+        match b {
+            Block::Text { text, .. } if !text.trim().is_empty() => t += &format!("\nAssistant: {}\n", text.trim()),
+            Block::Tool(tool) => t += &step(tool),
+            Block::Done(d) => {
+                let files: Vec<&str> = d.changes.iter().map(|c| c.path.as_str()).collect();
+                if !files.is_empty() {
+                    t += &format!("\nFiles changed: {}\n", files.join(", "));
+                }
+                t += if d.stopped { "It was stopped by the user.\n" } else if d.ok { "It finished.\n" } else { "It did not finish.\n" };
+            }
+            Block::Notice { text, error: true, .. } => t += &format!("\nError: {}\n", cut(text, 1_000)),
+            _ => {}
+        }
+    }
+    Ok(cut(&t, crate::mcp::max_output()))
+}
+
+/// One step of `message`: the command, or the tool and its file and other input, then its output.
+fn step(t: &crate::session::Tool) -> String {
+    let name = t.name.strip_prefix("mcp__lean__").unwrap_or(&t.name);
+    let mut s = match command(t) {
+        Some(_) => format!("\nStep: ran `{}`\n", t.input["command"].as_str().unwrap_or_default().trim()),
+        None => {
+            let mut input = t.input.clone();
+            let path = ["file_path", "path"].iter().find_map(|k| input.as_object_mut()?.remove(*k)?.as_str().map(String::from));
+            let mut s = format!("\nStep: {name}{}\n", path.map(|p| format!(" {p}")).unwrap_or_default());
+            if input.as_object().is_some_and(|o| !o.is_empty()) {
+                s += &format!("Input: {}\n", cut(&input.to_string(), 1_000));
+            }
+            s
+        }
+    };
+    match t.result.as_deref().map(str::trim) {
+        Some(r) if !r.is_empty() => s += &format!("{}: {}\n", if t.error { "Error" } else { "Output" }, cut(r, STEP)),
+        _ => {}
+    }
+    s
+}
+
+/// The `earlier` tool's call in the tool server or the own loop: `id` the conversation the agent was started with
+/// (LEAN_EARLIER), read again from its recordings; this process's folder is the project's (main.rs `earlier_session`).
+pub fn lookup(id: &str, input: &Value) -> Result<String, String> {
+    let base = crate::labels::dir().map_err(|e| format!("{e:#}"))?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let (_, s) = crate::earlier_session(&base, &[], &cwd, id).map_err(|e| format!("{e:#}"))?;
+    match &input["message"] {
+        Value::Null => Ok(index(&s)),
+        m => match m.as_u64().or_else(|| m.as_str()?.trim().parse().ok()) {
+            Some(n) => message(&s, n as usize),
+            None => Err("message is a message's number, from 1; leave it out for the list".into()),
+        },
+    }
 }
 
 /// What the model gets: the summary, then the user's message.
@@ -230,7 +389,71 @@ mod tests {
 
     #[test]
     fn the_message_follows_the_summary() {
-        let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into() };
+        let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into(), ..Default::default() };
         assert_eq!(with_recap(&r, "go on"), "SUMMARY\n\nThe user's message:\ngo on");
+    }
+
+    /// TAZUNA_EARLIER_TOOL: the tool's hint after the summary, or the brief instead, only where the agent has the tool.
+    #[test]
+    fn what_goes_depends_on_the_lookup_and_the_tool() {
+        let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into(), brief: "BRIEF".into() };
+        assert_eq!(r.sent(Lookup::Off, true).text, "SUMMARY");
+        assert_eq!(r.sent(Lookup::With, true).text, format!("SUMMARY\n{TOOL_HINT}"));
+        assert_eq!(r.sent(Lookup::Only, true).text, "BRIEF");
+        for l in [Lookup::With, Lookup::Only] {
+            assert_eq!(r.sent(l, false).text, "SUMMARY", "{l:?} without the tool: the summary as before");
+        }
+        let no_brief = Recap { brief: String::new(), ..r.clone() };
+        assert_eq!(no_brief.sent(Lookup::Only, true).text, format!("SUMMARY\n{TOOL_HINT}"));
+        assert_eq!((r.sent(Lookup::Only, true).id, r.sent(Lookup::Only, true).title), (r.id.clone(), r.title.clone()));
+    }
+
+    fn worked() -> Session {
+        played(&[
+            json!({"type": "harness_user", "text": "why is refund rounding off?\nit fails on CI"}),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Running the tests."}, {"type": "tool_use", "id": "t1", "name": "mcp__lean__bash", "input": {"command": "pytest -q"}}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": format!("FAILED test_refund_rounding seed=81731\n{}", "noise ".repeat(800))}]}}),
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Edit", "input": {"file_path": "billing/refund.py", "old_string": "round(x)", "new_string": "quantize(x)"}}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok"}]}}),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed: banker's rounding."}]}}),
+            json!({"type": "result", "subtype": "success", "is_error": false, "duration_ms": 1000, "num_turns": 3, "total_cost_usd": 0.01, "result": "Fixed: banker's rounding.", "usage": {}}),
+            json!({"type": "harness_user", "text": "and the docs?"}),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Updated."}]}}),
+            json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "duration_ms": 1000, "num_turns": 1, "total_cost_usd": 0.01, "result": "", "usage": {}}),
+        ])
+    }
+
+    /// The tool without a number: one line a message, numbered as the summary numbers them.
+    #[test]
+    fn the_index_lists_each_message_on_a_line() {
+        let t = index(&worked());
+        assert!(t.starts_with("2 messages; give `message` N for one in full.\n"), "{t}");
+        assert!(t.contains("1. why is refund rounding off? it fails on CI (1 file changed, 1 command)\n"), "one line, and what came of it: {t}");
+        assert!(t.contains("2. and the docs? (did not finish)\n"), "{t}");
+        assert_eq!(index(&Session::new("", "")), "(no messages were recorded)");
+    }
+
+    /// The tool with a number: every step with its output, the words between them and the whole answer.
+    #[test]
+    fn a_message_in_full_has_its_steps_and_their_output() {
+        let s = worked();
+        let t = message(&s, 1).unwrap();
+        assert!(t.starts_with("Message 1 of 2\nUser: why is refund rounding off?\nit fails on CI\n"), "{t}");
+        assert!(t.contains("Assistant: Running the tests.") && t.contains("Assistant: Fixed: banker's rounding."), "{t}");
+        assert!(t.contains("Step: ran `pytest -q`\nOutput: FAILED test_refund_rounding seed=81731"), "the output that no summary has: {t}");
+        assert!(t.contains("characters left out…]"), "a long output is cut: {t}");
+        assert!(t.contains("Step: Edit billing/refund.py\nInput: {\"new_string\":\"quantize(x)\",\"old_string\":\"round(x)\"}\nOutput: ok"), "{t}");
+        assert!(t.contains("It finished.") && !t.contains("and the docs?"), "{t}");
+        assert!(message(&s, 2).unwrap().contains("It did not finish."));
+        for n in [0, 3] {
+            assert_eq!(message(&s, n).unwrap_err(), format!("no message {n}: the conversation has 2 (1 to 2)"));
+        }
+    }
+
+    #[test]
+    fn the_brief_names_the_conversation_and_the_tool() {
+        let t = brief(&worked(), "refund rounding", "2d ago", "");
+        assert!(t.starts_with("The user picked an earlier conversation of this project for this message: “refund rounding” (2d ago, 2 messages)."), "{t}");
+        assert!(t.contains("the `earlier` tool") && !t.contains("<earlier-conversation>"), "{t}");
     }
 }

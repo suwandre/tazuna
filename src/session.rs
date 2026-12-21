@@ -1623,7 +1623,7 @@ impl Session {
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
             }
-            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]) })),
+            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]), ..Default::default() })),
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
                 if e["tazuna_chat"] == true {

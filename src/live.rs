@@ -831,6 +831,12 @@ pub struct Live {
     /// a new conversation or a rewind to before that message: a message handed to the agent, whose conversation is its own,
     /// takes it in front (`handed_text`).
     recap_kept: Option<crate::recap::Recap>,
+    /// TAZUNA_EARLIER_TOOL (recap.rs, under measurement): the picked conversation's summary alone, with the `earlier` tool,
+    /// or a brief and the tool.
+    pub lookup: crate::recap::Lookup,
+    /// The picked conversation the agent is started with the `earlier` tool for (LEAN_EARLIER): set when a conversation's
+    /// first message takes it, kept for the conversation (a respawn keeps the tool), cleared by `restart`.
+    earlier_tool: Option<String>,
     /// The session this one continues (a switch to a model that could not take its history, a retry, an edit from an
     /// earlier message): the run log's `continues`, by which the conversation lists show the two as one (main.rs sessions_of).
     continues: Option<String>,
@@ -980,6 +986,8 @@ impl Live {
             recap: None,
             recap_sent: None,
             recap_kept: None,
+            lookup: crate::recap::Lookup::from_env(),
+            earlier_tool: None,
             continues: None,
             earlier: Vec::new(),
             switches: 0,
@@ -1139,7 +1147,7 @@ impl Live {
         // the summary that went with a message (`recap_note`): the chat's conversation holds it from now on
         if e["type"] == "harness_earlier" {
             let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-            self.recap_kept = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text") });
+            self.recap_kept = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
         }
         let Some(q) = e["tazuna_q"].as_str() else { return };
         let a = e["result"].as_str().filter(|a| e["subtype"] == "success" && e["is_error"] != true && !a.trim().is_empty());
@@ -1354,7 +1362,17 @@ impl Live {
     /// conversation is opened again).
     fn recap_note(&mut self) -> Option<(f64, Value)> {
         let r = self.recap_sent.take()?;
-        Some(self.record(json!({"type": "harness_earlier", "id": r.id, "title": r.title, "text": r.text})))
+        let mut e = json!({"type": "harness_earlier", "id": r.id, "title": r.title, "text": r.text});
+        // with the `earlier` tool too (bench/earlier checks the arm it ran)
+        if self.lookup != crate::recap::Lookup::Off && self.earlier_tool.as_deref() == Some(r.id.as_str()) {
+            e["tool"] = json!(true);
+        }
+        Some(self.record(e))
+    }
+
+    /// The picked conversation this agent process gets the `earlier` tool for: none in a handed-over turn or a chat.
+    fn earlier_for_spawn(&self) -> Option<&str> {
+        self.earlier_tool.as_deref().filter(|_| self.handoff.is_none() && self.profile != Profile::Chat)
     }
 
     /// `sent`: what the model gets instead of `text` (a handed-over turn's message with the chat's exchanges before it).
@@ -1405,8 +1423,17 @@ impl Live {
         // an earlier conversation picked for a typed message: its summary first, once (a hand-off's `sent` has the one the
         // chat holds: `handed_text`)
         let recap = if sent.is_none() { self.recap.take() } else { None };
+        // with the `earlier` tool (TAZUNA_EARLIER_TOOL) only where the conversation starts with it: no agent running and no
+        // session to resume. A running one keeps its tools, which its cached prompt starts with
+        if let Some(r) = &recap && self.lookup != crate::recap::Lookup::Off && self.child.is_none() && self.session_id.is_none()
+            && self.profile != Profile::Chat
+        {
+            self.earlier_tool = Some(r.id.clone());
+        }
+        // what goes (the card shows it); the checkpoint keeps the pick itself, so a retry decides again
+        let went = recap.as_ref().map(|r| r.sent(self.lookup, self.earlier_tool.as_deref() == Some(r.id.as_str())));
         let sent = first.as_deref().unwrap_or(text);
-        let sent = match &recap {
+        let sent = match &went {
             Some(r) => crate::recap::with_recap(r, sent),
             None => sent.to_string(),
         };
@@ -1431,7 +1458,7 @@ impl Live {
         if !carry.is_empty() {
             self.carry.clear();
         }
-        self.recap_sent = recap;
+        self.recap_sent = went;
         (self.task, self.task_reviewed) = (text.to_string(), false);
         self.runs.push_back(run);
         Ok(())
@@ -1716,7 +1743,7 @@ impl Live {
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
-        (self.recap, self.recap_sent) = (None, None);
+        (self.recap, self.recap_sent, self.earlier_tool) = (None, None, None);
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
             Some(id) => format!("── resumed session {} ──", id.chars().take(8).collect::<String>()),
@@ -3097,6 +3124,11 @@ impl Live {
             if self.connectors {
                 cmd.env("TAZUNA_MCP", "1");
             }
+            // the picked conversation's `earlier` tool (recap.rs), for this conversation only: never one inherited
+            match self.earlier_for_spawn() {
+                Some(id) => cmd.env("LEAN_EARLIER", id),
+                None => cmd.env_remove("LEAN_EARLIER"),
+            };
             // the added folders count as the project in its permission checks (engine.rs `added_dirs`)
             if !self.add_dirs.is_empty() && let Ok(dirs) = std::env::join_paths(&self.add_dirs) {
                 cmd.env("TAZUNA_ADD_DIRS", dirs);
@@ -3150,10 +3182,16 @@ impl Live {
         for d in &self.add_dirs {
             cmd.arg("--add-dir").arg(d);
         }
-        let allowed = self.turn_mode().1;
+        // the `earlier` tool only reads this project's recordings: it never asks
+        let allowed = match (self.turn_mode().1, self.earlier_for_spawn()) {
+            ("", Some(_)) => "mcp__lean__earlier".to_string(),
+            (a, Some(_)) => format!("{a},mcp__lean__earlier"),
+            (a, None) => a.to_string(),
+        };
         if !allowed.is_empty() {
-            cmd.args(["--allowedTools", allowed]);
+            cmd.args(["--allowedTools", &allowed]);
         }
+        cmd.env_remove("LEAN_EARLIER");
         // the user's commands and skills made with /create (behave.rs), as a plugin where claude runs them itself
         if self.claude_commands() && let Some(d) = crate::behave::plugin_dir() {
             cmd.arg("--plugin-dir").arg(d);
@@ -3274,6 +3312,10 @@ impl Live {
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }
+                // a conversation started with an earlier one picked: the tool that reads it (recap.rs, under measurement)
+                if let Some(id) = self.earlier_for_spawn() {
+                    env["LEAN_EARLIER"] = json!(id);
+                }
                 let mcp = json!({"mcpServers": {"lean": {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string();
                 // cc-mid: lean prompt and tools, no skills or other MCP servers
                 if !self.connectors {
@@ -3296,6 +3338,12 @@ impl Live {
         // (+150 tokens; claude then sends a large set as names only, as in the repo profile).
         if let Some(c) = self.connectors.then(crate::mcpc::claude_config).flatten() {
             cmd.arg("--mcp-config").arg(c);
+        }
+        // the repo profiles have Claude Code's tools, not the lean ones: the lean server with the `earlier` tool alone
+        if matches!(self.profile, Profile::Repo | Profile::RepoLean) && let Some(id) = self.earlier_for_spawn() {
+            let exe = std::env::current_exe().context("locating the tazuna binary")?;
+            let env = json!({"LEAN_EARLIER": id, "LEAN_TOOLS": "earlier"});
+            cmd.arg("--mcp-config").arg(json!({"mcpServers": {"lean": {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
         let mut settings = json!({});
         if self.diagnostics && self.profile != Profile::Chat {
@@ -5164,7 +5212,7 @@ mod tests {
     #[test]
     fn a_picked_conversation_goes_once_in_front_of_its_message() {
         let (mut live, dir) = stub::live("recap");
-        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into() });
+        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), ..Default::default() });
         let (_, e) = live.send_typed("what changed since?").unwrap();
         assert_eq!((e["type"].as_str(), e["text"].as_str()), (Some("harness_user"), Some("what changed since?")), "the user's own words on screen");
         stub::started(&dir);
@@ -5199,7 +5247,7 @@ mod tests {
             let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
             serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
         };
-        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "an old chat".into(), text: "SUMMARY OF IT".into() });
+        live.recap = Some(crate::recap::Recap { id: "old-1".into(), title: "an old chat".into(), text: "SUMMARY OF IT".into(), ..Default::default() });
         live.send_typed("you have the chat I attached?").unwrap();
         stub::started(&dir);
         assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\nyou have the chat I attached?"));
@@ -5246,6 +5294,68 @@ mod tests {
         again.heard_before(&json!({"type": "harness_notice", "text": "── new conversation ──", "error": false}));
         assert!(again.recap_kept.is_none());
         drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn picked() -> crate::recap::Recap {
+        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into() }
+    }
+
+    /// TAZUNA_EARLIER_TOOL: a conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the
+    /// project's recordings), and with `pointer` the brief instead of the summary; its card says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_that_starts_with_a_pick_gets_the_earlier_tool() {
+        for (lookup, went) in [(crate::recap::Lookup::With, "SUMMARY OF IT\nAny of its messages in full"), (crate::recap::Lookup::Only, "BRIEF OF IT\n\nThe user's message:\ngo on")] {
+            let (mut live, dir) = stub::live("earlier-tool");
+            (live.lookup, live.recap) = (lookup, Some(picked()));
+            live.send_typed("go on").unwrap();
+            let a = stub::started(&dir);
+            let f = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+            assert!(f("--mcp-config").is_some_and(|c| c.contains(r#""LEAN_EARLIER":"old-1""#)), "{lookup:?}: {a:?}");
+            assert!(f("--allowedTools").is_some_and(|t| t.split(',').any(|t| t == "mcp__lean__earlier")), "{lookup:?}: {a:?}");
+            assert!(stub::sent(&dir, went), "{lookup:?}");
+            let out = live.poll();
+            let card = out.iter().find(|(_, e)| e["type"] == "harness_earlier").expect("its card");
+            assert!(card.1["text"].as_str().is_some_and(|t| went.starts_with(&t[..9])) && card.1["tool"] == true, "{lookup:?}: {card:?}");
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    /// Without TAZUNA_EARLIER_TOOL, and for a pick in a conversation already under way (its tools are part of its cached
+    /// prompt), the summary goes alone, as before; the repo profile gets the tool from a lean server of its own.
+    #[cfg(unix)]
+    #[test]
+    fn the_earlier_tool_comes_only_with_a_new_conversation() {
+        let (mut live, dir) = stub::live("earlier-off");
+        live.recap = Some(picked());
+        live.send_typed("go on").unwrap();
+        let a = stub::started(&dir);
+        assert!(!a.iter().any(|x| x.contains("LEAN_EARLIER") || x.contains("mcp__lean__earlier")), "off by default: {a:?}");
+        assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\ngo on"));
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_earlier" && e["tool"].is_null()));
+        std::fs::remove_dir_all(&dir).ok();
+
+        let (mut live, dir) = stub::live("earlier-late");
+        live.lookup = crate::recap::Lookup::Only;
+        live.send_typed("first").unwrap();
+        let a = stub::started(&dir);
+        assert!(!a.iter().any(|x| x.contains("LEAN_EARLIER")));
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
+        live.poll();
+        live.recap = Some(picked());
+        live.send_typed("and now this").unwrap();
+        assert!(stub::sent(&dir, "SUMMARY OF IT\n\nThe user's message:\nand now this"), "under way: the summary, not the brief");
+        std::fs::remove_dir_all(&dir).ok();
+
+        let (mut live, dir) = stub::live("earlier-repo");
+        (live.lookup, live.profile, live.recap, live.permission_mode) = (crate::recap::Lookup::With, Profile::Repo, Some(picked()), "default".into());
+        live.send_typed("go on").unwrap();
+        let a = stub::started(&dir);
+        assert!(a.iter().any(|x| x.contains(r#""LEAN_EARLIER":"old-1""#) && x.contains(r#""LEAN_TOOLS":"earlier""#)), "{a:?}");
+        let f = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+        assert_eq!(f("--allowedTools").as_deref(), Some("mcp__lean__earlier"), "it alone, where nothing else is pre-allowed");
         std::fs::remove_dir_all(&dir).ok();
     }
 

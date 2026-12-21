@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""bench/earlier: how a new conversation picks up an earlier one (src/recap.rs), arm against arm.
+
+Arms (TAZUNA_EARLIER_TOOL):
+  none     no earlier conversation picked (the floor: what the repo alone tells)
+  summary  the summary alone (today's default)
+  with     the summary and the `earlier` tool (TAZUNA_EARLIER_TOOL=1)
+  pointer  a brief naming the conversation, and the tool (TAZUNA_EARLIER_TOOL=pointer)
+
+Every run gets a HOME and a repo of its own: the fixture repo (cases.py) and the same synthetic earlier session in its
+run log, then `tazuna --run PROMPT --earlier earlier-ledger-1`. Scored by the facts the answer must state (cases.py
+`must`) or a hidden check of the change, with tokens, cost and the `earlier` calls from the run's recording.
+
+  python3 bench/earlier/run.py --offline                      # no model call: wiring and where each fact is reachable
+  python3 bench/earlier/run.py --dry-run --model claude-opus-5-5 --effort medium --runs 2
+  python3 bench/guard.py &  python3 bench/earlier/run.py --model claude-opus-5-5 --effort medium --runs 2
+  python3 bench/earlier/run.py --report [--round NAME]
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BENCH = HERE.parent
+sys.path.insert(0, str(HERE))
+import cases  # noqa: E402
+
+ARMS = {"none": None, "summary": "", "with": "1", "pointer": "pointer"}
+RESULTS = HERE / "results.jsonl"
+# the user's time to notice a bad result and redo it (docs/WORKING.md): answers about code, code changes
+REDO = {"answer": 6.67, "change": 10.0}
+
+
+def kind(case):
+    return "change" if "check" in cases.CASES[case] else "answer"
+
+
+# ---- the fixture ---------------------------------------------------------------------------------------------------
+
+def build_repo(repo):
+    for rel, text in cases.REPO.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    env = {**os.environ, "GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.invalid", "GIT_COMMITTER_NAME": "bench",
+           "GIT_COMMITTER_EMAIL": "bench@example.invalid", "GIT_AUTHOR_DATE": "2026-12-01T10:00:00", "GIT_COMMITTER_DATE": "2026-12-01T10:00:00"}
+    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "ledger as of December"]):
+        subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
+
+
+def recording(repo):
+    """The earlier session as tazuna records one: claude's stream events, the user's messages as tazuna's own."""
+    t, n, lines = 0, 0, [{"t": 0, "prompt": cases.TITLE, "effort": "medium", "model": cases.MODEL, "cwd": str(repo)}]
+
+    def ev(e):
+        nonlocal t
+        t += 1500
+        lines.append({"t": t, "e": e})
+
+    ev({"type": "system", "subtype": "init", "session_id": cases.SESSION, "model": cases.MODEL})
+    for asked, steps, answer in cases.MESSAGES:
+        ev({"type": "harness_user", "text": asked})
+        for tool, args, out in steps:
+            n += 1
+            ev({"type": "assistant", "session_id": cases.SESSION, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"toolu_{n:03d}", "name": f"mcp__lean__{tool}", "input": args}]}})
+            ev({"type": "user", "session_id": cases.SESSION, "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": f"toolu_{n:03d}", "content": out}]}})
+        ev({"type": "assistant", "session_id": cases.SESSION, "message": {"role": "assistant", "content": [{"type": "text", "text": answer}]}})
+        ev({"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": cases.SESSION, "num_turns": len(steps) + 1,
+            "duration_ms": 1000 * (len(steps) + 1), "total_cost_usd": 0.05, "usage": {}})
+    return lines
+
+
+def build_home(home, repo, claude_home):
+    data = home / ".local/share/tazuna"
+    (data / "sessions").mkdir(parents=True, exist_ok=True)
+    # a claude home's state (no credentials: claude's login is in the keychain), so claude starts as in the other benches
+    if claude_home and (Path(claude_home) / ".claude.json").exists():
+        shutil.copy(Path(claude_home) / ".claude.json", home / ".claude.json")
+    ts = int(time.time()) - 2 * 86400
+    rec = data / "sessions" / f"{ts}-repo-1.jsonl"
+    rec.write_text("".join(json.dumps(line) + "\n" for line in recording(repo)))
+    row = {"ts": ts, "prompt": cases.TITLE, "cost_usd": 0.7, "meta": {"session_id": cases.SESSION, "cwd": str(repo), "recording": str(rec), "model": cases.MODEL}}
+    (data / "runs.jsonl").write_text(json.dumps(row) + "\n")
+
+
+def prepare(work, claude_home):
+    """A run's own folder: HOME, repo (canonical path: tazuna keys conversations by it) and the prompt outside the repo."""
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "repo").mkdir(parents=True)
+    (work / "home").mkdir()
+    repo = Path(os.path.realpath(work / "repo"))
+    build_repo(repo)
+    build_home(work / "home", repo, claude_home)
+    return repo
+
+
+# ---- one run -------------------------------------------------------------------------------------------------------
+
+def env_for(home, arm, extra=None):
+    env = {**os.environ, "HOME": str(home), "TAZUNA_NO_WEB": "1", **(extra or {})}
+    env.pop("TAZUNA_EARLIER_TOOL", None)
+    if ARMS[arm]:
+        env["TAZUNA_EARLIER_TOOL"] = ARMS[arm]
+    return env
+
+
+def follow_up(home):
+    """The follow-up run's recording, from its HOME's run log (the earlier session's line is the first)."""
+    rows = [json.loads(line) for line in (home / ".local/share/tazuna/runs.jsonl").read_text().splitlines() if line.strip()]
+    rows = [r for r in rows if r.get("meta", {}).get("session_id") != cases.SESSION]
+    recs = [r["meta"]["recording"] for r in rows if r.get("meta", {}).get("recording")]
+    return rows, recs
+
+
+def trace(recs):
+    """From the follow-up's recordings: the card (what went, tool offered), tool calls by name."""
+    card, calls = None, {}
+    for rec in dict.fromkeys(recs):
+        for line in Path(rec).read_text().splitlines():
+            e = json.loads(line).get("e") or {}
+            if e.get("type") == "harness_earlier":
+                card = e
+            if e.get("type") == "assistant" and not e.get("parent_tool_use_id"):
+                for b in e.get("message", {}).get("content", []):
+                    if b.get("type") == "tool_use":
+                        name = b["name"].removeprefix("mcp__lean__")
+                        calls[name] = calls.get(name, 0) + 1
+    return card, calls
+
+
+def score(case, answer, repo):
+    c = cases.CASES[case]
+    if "check" in c:
+        p = subprocess.run([sys.executable, "-c", c["check"]], cwd=repo, capture_output=True, text=True, timeout=60)
+        return p.returncode == 0, {"check": (p.stdout + p.stderr)[-400:]}
+    hits = [bool(re.search(m, answer or "", re.I)) for m in c["must"]]
+    return all(hits), {"must": hits}
+
+
+def run_one(a, case, arm, rep):
+    work = Path(a.root) / a.round / f"{case}-{arm}-{rep}"
+    repo = prepare(work, a.claude_home)
+    prompt = work / "prompt.md"
+    prompt.write_text(cases.CASES[case]["prompt"] + "\n")
+    cmd = [a.bin, "--run", str(prompt), "--model", a.model, "--effort", a.effort, *a.extra.split()]
+    if arm != "none":
+        cmd += ["--earlier", cases.SESSION]
+    t0 = time.time()
+    row = {"round": a.round, "case": case, "kind": kind(case), "arm": arm, "rep": rep, "model": a.model, "effort": a.effort, "extra": a.extra}
+    try:
+        p = subprocess.run(cmd, cwd=repo, env={**env_for(work / "home", arm), "PWD": str(repo)}, capture_output=True, text=True, timeout=a.timeout,
+                           start_new_session=True)
+        r = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {}
+        if not r:
+            row["error"] = (p.stderr or "no output")[-600:]
+    except subprocess.TimeoutExpired:
+        r, row["error"] = {}, "timeout"
+    except ValueError as e:
+        r, row["error"] = {}, f"unreadable result: {e}"
+    row["secs"] = round(time.time() - t0, 1)
+    answer = r.get("result") or ""
+    u = r.get("usage") or {}
+    row.update(answer=answer, inp=u.get("input_tokens"), cache_w=u.get("cache_creation_input_tokens"), cache_r=u.get("cache_read_input_tokens"),
+               out=u.get("output_tokens"), turns=r.get("num_turns"), cost=r.get("total_cost_usd"))
+    _, recs = follow_up(work / "home")
+    card, calls = trace(recs)
+    row.update(sent_chars=len(card["text"]) if card else 0, tool_offered=bool(card and card.get("tool")), earlier_calls=calls.get("earlier", 0),
+               tool_calls=sum(calls.values()))
+    # the arm ran as planned: a pick went (or none), the tool offered where the arm has it
+    row["arm_ok"] = (card is None) if arm == "none" else (card is not None and row["tool_offered"] == (arm in ("with", "pointer")))
+    row["ok"], detail = score(case, answer, repo)
+    row.update(detail)
+    if not a.keep:
+        shutil.rmtree(work, ignore_errors=True)
+    return row
+
+
+# ---- the guard -----------------------------------------------------------------------------------------------------
+
+def guard_state():
+    """go, pause or stop: from bench/guard.py's files (its state fresh within 10 minutes)."""
+    if (BENCH / "ABORT").exists():
+        return "stop"
+    try:
+        fresh = time.time() - json.loads((BENCH / "guard.state.json").read_text())["at"] < 600
+    except (OSError, ValueError, KeyError):
+        fresh = False
+    if not fresh:
+        return "stop"
+    return "pause" if (BENCH / "PAUSE").exists() else "go"
+
+
+# ---- offline: no model -----------------------------------------------------------------------------------------------
+
+def mcp_call(a, home, repo, env_extra, calls):
+    """The tool server as claude starts it, asked directly: tools/list, then each call."""
+    msgs = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    msgs += [{"jsonrpc": "2.0", "id": 2 + i, "method": "tools/call", "params": {"name": "earlier", "arguments": args}} for i, args in enumerate(calls)]
+    p = subprocess.run([a.bin, "mcp"], cwd=repo, env={**os.environ, "HOME": str(home), **env_extra}, input="".join(json.dumps(m) + "\n" for m in msgs),
+                       capture_output=True, text=True, timeout=60)
+    out = {r["id"]: r for r in (json.loads(line) for line in p.stdout.splitlines() if line.strip())}
+    tools = [t["name"] for t in out[1]["result"]["tools"]]
+    texts = [out[2 + i].get("result", {}).get("content", [{}])[0].get("text", "") for i in range(len(calls))]
+    return tools, texts
+
+
+def own_loop(a, arm, n):
+    """The own loop against a loopback Chat Completions stand-in (no upstream, no key): the tools it was offered, and what
+    `earlier` returned when the stand-in asked for message `n`."""
+    import http.server
+    import threading
+
+    seen = {"tools": None, "result": None}
+
+    class Stand(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            self.send_error(404)
+
+        def do_POST(self):
+            if not self.path.endswith("/chat/completions"):
+                self.send_error(404)
+                return
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            names = [t.get("function", {}).get("name") for t in body.get("tools") or []]
+            if seen["tools"] is None:
+                seen["tools"] = names
+            told = [m for m in body.get("messages", []) if m.get("role") == "tool"]
+            if told:
+                c = told[-1].get("content")
+                seen["result"] = c if isinstance(c, str) else json.dumps(c)
+            if not told and "earlier" in names:
+                msg, finish = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "earlier", "arguments": json.dumps({"message": n})}}]}, "tool_calls"
+            else:
+                msg, finish = {"role": "assistant", "content": "done"}, "stop"
+            usage = {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}
+            base = {"id": "chatcmpl-earlier", "model": body.get("model"), "created": 1}
+            self.send_response(200)
+            if not body.get("stream"):
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({**base, "object": "chat.completion", "usage": usage, "choices": [{"index": 0, "message": msg, "finish_reason": finish}]}).encode())
+                return
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            delta = {"tool_calls": [dict(msg["tool_calls"][0], index=0)]} if finish == "tool_calls" else {"content": msg["content"]}
+            for chunk in ({"role": "assistant"}, delta):
+                self.wfile.write(f"data: {json.dumps({**base, 'object': 'chat.completion.chunk', 'choices': [{'index': 0, 'delta': chunk, 'finish_reason': None}]})}\n\n".encode())
+            self.wfile.write(f"data: {json.dumps({**base, 'object': 'chat.completion.chunk', 'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}], 'usage': usage})}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stand)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    work = Path(tempfile.mkdtemp(prefix=f"earlier-own-{arm}-"))
+    try:
+        repo = prepare(work, None)
+        (work / "prompt.md").write_text("go on\n")
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        cmd = [a.bin, "--run", str(work / "prompt.md"), "--earlier", cases.SESSION, "--provider", url, "--data", "any", "--price", "0,0,0",
+               "--model", "stand-in", "--effort", "high", "--no-verify"]
+        env = {**env_for(work / "home", arm, {"OPENAI_API_KEY": "sk-offline", "TAZUNA_CONTEXT_WINDOW": "200000"}), "PWD": str(repo)}
+        p = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+        if seen["tools"] is None:
+            seen["error"] = p.stderr.strip()[-300:] or p.stdout.strip()[-300:]
+    finally:
+        server.shutdown()
+        shutil.rmtree(work, ignore_errors=True)
+    return seen
+
+
+def offline(a):
+    fake = Path(tempfile.mkdtemp(prefix="earlier-fake-"))
+    shutil.copy(HERE / "fake-claude", fake / "claude")
+    os.chmod(fake / "claude", 0o755)
+    failures = []
+    # 1. what each arm sends, through the real headless path to a stand-in claude
+    sent = {}
+    for arm in ARMS:
+        work = Path(tempfile.mkdtemp(prefix=f"earlier-{arm}-"))
+        repo = prepare(work, None)
+        (work / "prompt.md").write_text("go on\n")
+        out = work / "fake"
+        out.mkdir()
+        cmd = [a.bin, "--run", str(work / "prompt.md"), "--model", "claude-opus-5-5", "--effort", "medium", "--no-verify"]
+        if arm != "none":
+            cmd += ["--earlier", cases.SESSION]
+        env = {**env_for(work / "home", arm, {"EARLIER_FAKE_DIR": str(out)}), "PATH": f"{fake}:{os.environ['PATH']}", "PWD": str(repo)}
+        p = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+        try:
+            content = json.loads((out / "sent.json").read_text())
+            text = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+            args = json.loads((out / "args.json").read_text())
+        except OSError:
+            failures.append(f"{arm}: claude got no message ({p.stderr.strip()[-300:]})")
+            continue
+        mcp = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--mcp-config" and "LEAN_EARLIER" in args[i + 1]), None)
+        allowed = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--allowedTools"), "")
+        sent[arm] = text
+        tool = mcp is not None and "mcp__lean__earlier" in allowed.split(",")
+        want = arm in ("with", "pointer")
+        print(f"{arm:8} sent {len(text):6,} chars   earlier tool offered: {'yes' if tool else 'no'}")
+        if tool != want:
+            failures.append(f"{arm}: tool offered {tool}, want {want}")
+        shutil.rmtree(work, ignore_errors=True)
+    # 2. the tool itself, as the agent would call it
+    work = Path(tempfile.mkdtemp(prefix="earlier-mcp-"))
+    repo = prepare(work, None)
+    planted = cases.planted()
+    ns = sorted({n for n, _ in planted.values()})
+    tools, texts = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": cases.SESSION}, [{}] + [{"message": n} for n in ns])
+    index, by_n = texts[0], dict(zip(ns, texts[1:]))
+    only, _ = mcp_call(a, work / "home", repo, {"LEAN_EARLIER": cases.SESSION, "LEAN_TOOLS": "earlier"}, [])
+    none, _ = mcp_call(a, work / "home", repo, {}, [])
+    print(f"\ntool server lists: {tools}; repo profiles' server: {only}; without a pick: {none}")
+    for want, got in ((True, "earlier" in tools), (["earlier"], only), (False, "earlier" in none)):
+        if want != got:
+            failures.append(f"tool listing: want {want}, got {got}")
+    print(f"index: {len(index):,} chars, {index.count(chr(10))} lines; message sizes: " + ", ".join(f"{n}: {len(t):,}" for n, t in by_n.items()))
+    shutil.rmtree(work, ignore_errors=True)
+    # 3. where each case's fact can be found
+    summary = sent.get("summary", "")
+    print(f"\nsummary keeps messages {', '.join(re.findall(r'^Message (\d+)$', summary, re.M))} of {len(cases.MESSAGES)}")
+    print(f"\n{'case':12} {'msg':>3}  {'message':8}  in summary  in brief  via tool")
+    for case, (n, pat) in planted.items():
+        in_sum = bool(re.search(pat, summary))
+        in_brief = bool(re.search(pat, sent.get("pointer", "")))
+        via = bool(re.search(pat, by_n.get(n, "")))
+        kept = "kept" if re.search(rf"^Message {n}$", summary, re.M) else "left out"
+        print(f"{case:12} {n:>3}  {kept:8}  {'yes' if in_sum else 'no':10}  {'yes' if in_brief else 'no':8}  {'yes' if via else 'no'}")
+        if not via:
+            failures.append(f"{case}: fact not in the tool's message {n}")
+        if case in ("middle", "output", "long-answer", "cutoff") and in_sum:
+            failures.append(f"{case}: fact in the summary, so the case does not test what it says")
+        if case in ("latest", "stale") and not in_sum:
+            failures.append(f"{case}: fact missing from the summary")
+    shutil.rmtree(fake, ignore_errors=True)
+    # 4. the own loop: offered the tool only in the tool arms, and the call goes through to the recording
+    n, pat = planted["middle"]
+    for arm in ("summary", "with"):
+        seen = own_loop(a, arm, n)
+        offered = "earlier" in (seen["tools"] or [])
+        got = bool(seen["result"] and re.search(pat, seen["result"]))
+        print(f"own loop {arm:8} earlier offered: {'yes' if offered else 'no'}; its call returned the fact: {'yes' if got else 'no'}"
+              + (f" ({seen['error']})" if seen.get("error") else ""))
+        if offered != (arm == "with") or got != (arm == "with"):
+            failures.append(f"own loop {arm}: offered {offered}, returned the fact {got}")
+    print("\n" + ("offline check passed" if not failures else "FAILED:\n  " + "\n  ".join(failures)))
+    return 1 if failures else 0
+
+
+# ---- report --------------------------------------------------------------------------------------------------------
+
+def report(a):
+    rows = [json.loads(line) for line in RESULTS.read_text().splitlines() if line.strip()] if RESULTS.exists() else []
+    if a.round:
+        rows = [r for r in rows if r["round"] == a.round]
+    if not rows:
+        print("no rows")
+        return 0
+    bad = [r for r in rows if not r.get("arm_ok") or r.get("error")]
+    mean = lambda xs: sum(xs) / len(xs) if xs else float("nan")  # noqa: E731
+    arms = [x for x in ARMS if any(r["arm"] == x for r in rows)]
+    print(f"{len(rows)} runs ({len(bad)} with an error or an arm that did not run as planned, left out)\n")
+    print(f"{'case':12}" + "".join(f"{x:>22}" for x in arms))
+    good = [r for r in rows if r not in bad]
+    for case in cases.CASES:
+        cells = []
+        for x in arms:
+            rs = [r for r in good if r["case"] == case and r["arm"] == x]
+            cells.append(f"{sum(r['ok'] for r in rs)}/{len(rs)} ${mean([r['cost'] or 0 for r in rs]):.3f} e{mean([r['earlier_calls'] for r in rs]):.1f}" if rs else "-")
+        print(f"{case:12}" + "".join(f"{c:>22}" for c in cells))
+    print("\n(per cell: passed/runs, mean cost, mean `earlier` calls)\n")
+    print(f"{'arm':8} {'pass':>6} {'cost':>8} {'effective':>10} {'input':>8} {'cache r':>9} {'output':>7} {'calls':>6} {'secs':>6}")
+    for x in arms:
+        rs = [r for r in good if r["arm"] == x]
+        eff = mean([(r["cost"] or 0) + (0 if r["ok"] else REDO[r["kind"]]) for r in rs])
+        print(f"{x:8} {mean([r['ok'] for r in rs]):6.0%} {mean([r['cost'] or 0 for r in rs]):8.4f} {eff:10.3f} {mean([r['inp'] or 0 for r in rs]):8.0f} "
+              f"{mean([r['cache_r'] or 0 for r in rs]):9.0f} {mean([r['out'] or 0 for r in rs]):7.0f} {mean([r['tool_calls'] for r in rs]):6.1f} {mean([r['secs'] for r in rs]):6.0f}")
+    return 0
+
+
+# ---- main ----------------------------------------------------------------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--offline", action="store_true", help="no model call: wiring, and where each fact is reachable")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="list the runs and stop")
+    ap.add_argument("--bin", default=str(BENCH.parent / "target/release/tazuna"))
+    ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--effort", default="medium")
+    ap.add_argument("--extra", default="", help="more tazuna flags, e.g. '--provider URL --key-env VAR --price 0,0,0'")
+    ap.add_argument("--arms", default="none,summary,with,pointer")
+    ap.add_argument("--cases", default=",".join(cases.CASES))
+    ap.add_argument("--runs", type=int, default=2)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--round", default="")
+    ap.add_argument("--root", default=str(Path.home() / "bench-homes/earlier"))
+    ap.add_argument("--claude-home", default=str(Path.home() / "bench-homes/cc"), help="a claude home whose .claude.json each run starts with")
+    ap.add_argument("--cap-usd", type=float, default=None, help="own-loop providers (no plan meter): stop once the rows' cost passes this")
+    ap.add_argument("--keep", action="store_true", help="keep each run's folder")
+    a = ap.parse_args()
+    a.bin = os.path.abspath(a.bin)  # runs start in their own repo
+    if a.offline:
+        return offline(a)
+    if a.report:
+        return report(a)
+    a.round = a.round or time.strftime("r%m%d-%H%M")
+    arms = a.arms.split(",")
+    unknown = [x for x in arms if x not in ARMS] + [c for c in a.cases.split(",") if c not in cases.CASES]
+    if unknown:
+        sys.exit(f"unknown arm or case: {unknown}")
+    done = set()
+    if RESULTS.exists():
+        done = {(r["round"], r["case"], r["arm"], r["rep"]) for r in map(json.loads, RESULTS.read_text().splitlines()) if not r.get("error")}
+    # balanced order: each repeat runs every case's arms together, the arms' order turned each repeat
+    jobs = [(c, arms[(i + rep) % len(arms)], rep) for rep in range(a.runs) for c in a.cases.split(",") for i in range(len(arms))]
+    jobs = [j for j in jobs if (a.round, *j) not in done]
+    own_loop = "--provider" in a.extra
+    print(f"round {a.round}: {len(jobs)} runs ({a.runs} per case and arm), {a.model} at {a.effort}{' ' + a.extra if a.extra else ''}")
+    if a.dry_run:
+        return 0
+    if not Path(a.bin).exists():
+        sys.exit(f"no binary at {a.bin}: cargo build --release first")
+    if own_loop and a.cap_usd is None:
+        sys.exit("an own-loop provider has no plan meter here: give --cap-usd")
+    if not own_loop and guard_state() != "go":
+        sys.exit("the usage guard is not running or says stop: start `python3 bench/guard.py &` first (bench/README.md)")
+    spent, stop = 0.0, False
+    with concurrent.futures.ThreadPoolExecutor(a.workers) as pool, RESULTS.open("a") as f:
+        pending = set()
+        for job in jobs:
+            while not own_loop and (g := guard_state()) != "go":
+                if g == "stop":
+                    stop = True
+                    break
+                time.sleep(30)
+            if stop or (a.cap_usd is not None and spent >= a.cap_usd):
+                print("stopping: guard or cap")
+                break
+            pending.add(pool.submit(run_one, a, *job))
+            while len(pending) >= a.workers:
+                finished, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for fut in finished:
+                    row = fut.result()
+                    spent += row.get("cost") or 0
+                    f.write(json.dumps(row) + "\n")
+                    f.flush()
+                    print(f"{row['case']:12} {row['arm']:8} {row['rep']} ok={row['ok']} cost={row.get('cost')} earlier={row['earlier_calls']} {row.get('error', '')[:80]}")
+        for fut in concurrent.futures.as_completed(pending):
+            row = fut.result()
+            f.write(json.dumps(row) + "\n")
+            print(f"{row['case']:12} {row['arm']:8} {row['rep']} ok={row['ok']} cost={row.get('cost')} earlier={row['earlier_calls']} {row.get('error', '')[:80]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
