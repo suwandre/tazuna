@@ -17,5 +17,6 @@ CASES = {  # transcript line, own run number, expected
     "its own tree, mistyped": ('{"type":"tool_use","input":{"command":"cd /T/rw-caddy-tls-automate-names-tazuna-ash-ownsubx-v504@m:max-x && ls"}}', None),
 }
 bad = [n for n, (t, want) in CASES.items() if L.peer(t, "504") != want]
+bad += [f"run_no({v})" for v, want in (("0427", True), ("1221", True), ("504", False)) if (L.run_no(v) >= L.JAILED_FROM) != want]
 print("ok" if not bad else f"FAILED: {bad}")
 sys.exit(bool(bad))

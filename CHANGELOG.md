@@ -16,6 +16,33 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Own loops on a second model, Qwen3.8 Flash, 2026-12-21 (bench only)
+
+tazuna 0.4.27's own loop against OMP, pi, OpenCode and Freehand on Qwen3.8 Flash through the Qwen Cloud coding plan, on
+a boxd VM (8 vCPU, 32 GiB, Frankfurt; 6 runs at once) in the bubblewrap jail. Rows and judge files are in
+[`bench/realwork/round-qwf1221/`](bench/realwork/round-qwf1221/), and the scripts are `qwf-round.sh` and `qwf-judge.sh`. Medium only: pi's
+catalog has no high for this model. Two runs a task (the DeepSeek round had three). The plan's 5,683 credits ran out
+before the low level or OpenCode's and Freehand's Go runs could run: a run cost ~13 credits on a shape task (~24 for
+OpenCode and Freehand), ~119 on a Go task. Judge: GPT-6.3 Astra xhigh, two passes, one blind pool a task, unfinished
+runs judged from the work they left.
+
+| Harness | Hidden tests, shapes | Go | Input a run, shapes / Go | Judge Astra, shapes | Go |
+|---|---|---|---|---|---|
+| tazuna 0.4.27 | 271 / 272 | 33 / 39, 2 timeouts | 1.3 M / 7.2 M | **7.66** | **6.33** |
+| OMP | 271 / 272 | 32 / 38, 2 timeouts | 1.2 M / 8.3 M | 7.56 | 6.25 |
+| Freehand | 257 / 272 | not run | 1.0 M | 7.28 | not run |
+| OpenCode | 271 / 272 | not run | (under-reported) | 7.22 | not run |
+| pi | 248 / 248, 1 timeout | 30 / 32, 3 timeouts | 0.6 M / 4.4 M | 7.00 | 6.04 |
+
+- tazuna comes first under the judge on both task sets, as on DeepSeek V4.1 Flash, but every gap to the next harness is
+  inside the ±0.75 noise threshold. The clearest leads are in tests written (3.16 on the shape tasks against OMP's 2.38)
+  and scope on Go (4.00 against 3.42-3.75).
+- Hidden tests count finished runs only; the Go totals differ because timed-out runs have none.
+- **A leak-scan fix.** `leakscan.py` read `-v0427` (a release) as run 427, from before the jail, so a tazuna run that
+  mistyped its own tree as `-v0423` was flagged as reading another run's and both its hugo-template-return runs were
+  left out (Go was 6.65 over 10 runs). Release labels now count as jailed. The hugo pool was judged again with all six
+  runs. The round's other two flags (OMP) are a read the jail refused and a listing of the shared module cache.
+
 ## 0.6.0 (2026-12-21): keep drafts while you work, search whole files and see more in the terminal
 
 What changes for you: in the desktop composer, Shift+Enter inserts a newline even with completions open. Tab or Enter

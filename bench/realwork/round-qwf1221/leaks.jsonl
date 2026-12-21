@@ -1,0 +1,2 @@
+{"task": "caddy-quoted-braces", "harness": "omp-qwc-v1221@qwen3.8-flash~medium", "channels": ["local-blocked"]}
+{"task": "prometheus-duration-parens", "harness": "omp-qwc-v1221@qwen3.8-flash~medium", "channels": ["bench-copy"]}

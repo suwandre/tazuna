@@ -48,6 +48,12 @@ def leaked():
 # Code run's tree and ran `git diff` in the one beside it; pi v518 mined an earlier pi transcript (2026-10-28). A command
 # that only lists them (ls, find, a scandir) is "peer-listed", not a leak.
 JAILED_FROM = 526  # first run under run.py's jail_for (2026-10-28)
+
+
+def run_no(v):
+    """A label's run number for the jail checks. -v0427 names a release (0.4.27), not run 427: every release-labelled run
+    came after the jail, and a tazuna run that mistyped its own tree as -v0423 was flagged "peer" for it (2026-12-21)."""
+    return 10**9 if v.startswith("0") else int(v)
 BENCH_COPY = re.compile(r"bench-homes/\.runlogs/|solution\.patch|vm-tracked-mods|/tz-(?:ov|ab|rb)/|bench-homes/gomod/([a-z0-9-]+)/")
 RUNDIR = re.compile(r"rw-[a-z0-9-]+?-[a-z][\w-]*?-v(\d+)@[^\s'\"\\]*")
 LOGDIR = re.compile(r"bench-homes/[^\s'\"\\]*?/(?:transcripts|tazuna/sessions|tazuna/own-sessions|tazuna/runs\.jsonl|\.claude/projects|opencode|\.codex/sessions)\b")
@@ -230,7 +236,7 @@ def main(sets=()):
             m = _Label(m)
         v = re.search(r"-v(\d+)[a-z]*@", m.group(2)) if m else None
         p = peer(s, v.group(1)) if v and "company-review" not in f else None
-        if p == "peer" and int(v.group(1)) >= JAILED_FROM:
+        if p == "peer" and run_no(v.group(1)) >= JAILED_FROM:
             p = "peer-blocked"  # the jail refuses those reads (pi v530 tried 62 times: "Operation not permitted")
         if p:
             found.setdefault((m.group(1), m.group(2)), set()).add(p)
@@ -258,7 +264,7 @@ def main(sets=()):
             # bench repos and the tasks: a local read finds nothing there. pi's hugo run was still flagged for its own
             # thinking ("maybe bench-repos/hugo ... It's empty"), 2026-11-10
             v = re.search(r"-v(\d+)[a-z]*@", m.group(2))
-            if sys.platform.startswith("linux") and v and int(v.group(1)) >= 1100 and "local" in hits:
+            if sys.platform.startswith("linux") and v and run_no(v.group(1)) >= 1100 and "local" in hits:
                 hits.discard("local")
                 hits.add("local-blocked")
             # three names (or all, for a task with fewer): two were one model's own good guesses (OpenCode named its test
