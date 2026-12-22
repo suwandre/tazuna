@@ -86,6 +86,16 @@ export function installTooltips() {
   document.addEventListener("pointerleave", hide);
 }
 
+/** A right click where the window has no menu of its own: the web page's one offered Reload (Back, Print and Save as on
+ * Windows), which ends every conversation's work. It stays for text (Copy, Look Up), a box, a link and an image, and with Shift. */
+export function installMenus() {
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target as Element;
+    if (e.shiftKey || t.closest("input, textarea, [contenteditable], a[href], img") || (!t.closest("aside, header") && !getSelection()?.isCollapsed)) return;
+    e.preventDefault();
+  });
+}
+
 /** A closed menu or dialog fades out (`.tz-out`) where it was: entries had their motion since desktop 0.1.74, exits were
  * a cut. React takes the element out at once, as before; a copy that takes no input stays for the length of the fade. One
  * place for every menu and dialog, however it was closed. */

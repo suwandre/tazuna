@@ -16,6 +16,43 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased: every conversation can be found, and the ones you keep stay on top
+
+What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
+order of name and no longer move when you open a conversation, and two of the same name say which is which
+("client-a/app", "client-b/app"). Search finds every conversation by its name, however old. Every menu in the sidebar
+has one order, with what takes something away last. Clicking elsewhere while you rename keeps the new name; Esc drops
+it.
+
+- **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
+  no longer listed. One that needs an answer still goes up to Needs you.
+- **Menus (desktop):** conversations that work or wait have their menu too: Pin, Rename and Close. A folder's has
+  **Remove from the list**, with Undo; nothing on disk is touched. A letter goes to the item that starts with it. The
+  web page's own menu, with its Reload, no longer opens over the app; on text, links and images it still does.
+- **Projects (desktop):** Undo after deleting or moving a project brings back all its conversations. It brought back
+  only those the sidebar was showing, 15 of 35 in our check. A project can't be given a name that is taken, or be moved
+  onto one: the two became one, with no way back.
+- **Folders (desktop):** up to 100 stay in the list (it was 12). A folder inside another comes right after it. The same folder
+  opened by two paths is listed once. What you unfolded is still unfolded after a restart.
+- **Search:** it goes through every conversation and all of what was said, and finds the names you gave. It read the
+  newest 60 of a folder and the start of each.
+- **Keyboard (desktop):** Tab passes the whole list in one step. ↑ and ↓ move in it, ← and → fold and unfold, Home and
+  End go to its ends.
+- **Dragging (desktop):** the list scrolls when you hold a conversation at its top or bottom, and a folded folder opens
+  when you hold it there. Only places it can go to answer the pointer.
+- **Several windows at once:** pins, names, moves and projects changed in the same moment, in the window and the
+  terminal, are all kept. Only the last one was. The window reads the list again when you come back to it.
+- **Removed (desktop):** all removed conversations can be put back, not only the newest 30.
+
+Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,364,400 bytes; desktop JS + CSS, summed per-file gzip at level 9,
+376,493 → 379,209 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings, medians:
+the lists of 60 folders 35 → 38 ms (it gave 20 of them before), a search 831 → 57 ms for one old message (not found
+before), 833 → 56 ms where nothing matches; memory after all of them 58 → 47 MB. An update of a running answer costs 1 to
+4 ms beside 341 rows, and the sidebar is not drawn again for it, both as before. 636 Rust tests passed, 5 ignored, and 31
+for the desktop shell. A new check of the sidebar (`desktop/review/navigation.cjs`), 69 in each engine; 0.10.0 passes 24 in
+Chromium, 25 in WebKit.
+No prompt, tool or routing change, so no token or quality run. No paid model calls.
+
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
 
 What changes for you: in the work panel's Stats, the In card now says "96.4% from cache overall", and the card "Cached,

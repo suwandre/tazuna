@@ -1832,7 +1832,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 65] = ["send", "move", "project", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 66] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2060,7 +2060,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let base = labels::dir()?;
                             runlog::recover_open(&base); // another conversation's core may have died since
                             let dirs: Vec<PathBuf> = match cmd["dirs"].as_array() {
-                                Some(ds) => ds.iter().filter_map(|d| d.as_str().map(PathBuf::from)).take(20).collect(),
+                                Some(ds) => ds.iter().filter_map(|d| d.as_str().map(PathBuf::from)).take(100).collect(),
                                 None => vec![cwd.clone()],
                             };
                             // `removed`: the ones taken off the lists, for the window's Removed group (review 18: a removed
@@ -2068,9 +2068,9 @@ fn app_server(a: &Args) -> Result<()> {
                             let removed = cmd["removed"] == true;
                             // `full`: the places whose whole history the window shows ("Show more"); the rest send their newest
                             let full: Vec<&str> = cmd["full"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).collect()).unwrap_or_default();
-                            let found = sessions_reply(&base, &dirs, removed, &full);
+                            let (found, pinned) = sessions_reply(&base, &dirs, removed, &full);
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found}) });
+                            let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found, "pinned": pinned}) });
                             let _ = o.flush();
                         }
                         // the usage page: the run log since the window's `since`, one compact row per run (the window groups them)
@@ -2095,15 +2095,17 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         // a conversation moved to another folder or project, and a folder's projects made, renamed, deleted
                         // or moved (the sidebar's drags and menus; the CLI's /project and m)
-                        Some("move") | Some("project") => {
+                        // (`ids`: several moved at once; `req`: which of the window's asks this answers)
+                        Some("move") | Some("project") | Some("pin") => {
                             let s_ = |k: &str| cmd[k].as_str().unwrap_or_default().to_string();
-                            let done = labels::dir().and_then(|b| if cmd["op"] == "move" {
-                                move_conversation(&b, &s_("id"), Path::new(&s_("from")), Path::new(&s_("to")), cmd["project"].as_str())
-                            } else {
-                                project_op(&b, &s_("action"), Path::new(&s_("dir")), &s_("name"), &s_("to"))
+                            let ids: Vec<String> = cmd["ids"].as_array().map_or_else(|| vec![s_("id")], |a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect());
+                            let done = labels::dir().and_then(|b| match cmd["op"].as_str() {
+                                Some("move") => move_conversations(&b, &ids, Path::new(&s_("from")), Path::new(&s_("to")), cmd["project"].as_str()).map(|()| ids),
+                                Some("pin") => pin_conversation(&b, &s_("id"), Path::new(&s_("dir")), cmd["pinned"] == true).map(|()| ids),
+                                _ => project_op(&b, &s_("action"), Path::new(&s_("dir")), &s_("name"), &s_("to")),
                             });
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", json!({"type": "moved", "ok": done.is_ok(), "error": done.err().map(|e| format!("{e:#}"))}));
+                            let _ = writeln!(o, "{}", json!({"type": "moved", "req": cmd["req"], "ok": done.is_ok(), "ids": done.as_ref().ok(), "error": done.as_ref().err().map(|e| format!("{e:#}"))}));
                             let _ = o.flush();
                         }
                         // an earlier conversation of this folder, continued (claude only, as /resume)
@@ -2364,44 +2366,8 @@ fn app_server(a: &Args) -> Result<()> {
                             let q = cmd["query"].as_str().unwrap_or_default().trim().to_string();
                             let dirs: Vec<String> = cmd["dirs"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
                             std::thread::spawn(move || {
-                                let mut hits = Vec::new();
-                                if q.len() >= 2 && let Ok(base) = labels::dir() {
-                                    let ql = q.to_ascii_lowercase();
-                                    for d in &dirs {
-                                        for row in sessions_of(&base, std::path::Path::new(d)).into_iter().take(60) {
-                                            if hits.len() >= 25 { break; }
-                                            let mut found: Option<String> = None;
-                                            'recs: for path in row.recordings.iter().rev() {
-                                                let Ok(text) = std::fs::read_to_string(path) else { continue };
-                                                for line in text.lines().take(2000) {
-                                                    if !line.to_ascii_lowercase().contains(&ql) { continue; }
-                                                    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-                                                    let ev = v.get("e").unwrap_or(&v);
-                                                    let cand = match ev["type"].as_str() {
-                                                        Some("harness_user") => ev["text"].as_str().map(str::to_string),
-                                                        Some("assistant") => ev["message"]["content"].as_array().map(|arr| arr.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" ")),
-                                                        Some("result") => ev["result"].as_str().map(str::to_string),
-                                                        _ => None,
-                                                    };
-                                                    if let Some(s) = cand && let Some(pos) = s.to_ascii_lowercase().find(&ql) {
-                                                        let bytes = s.as_bytes();
-                                                        let mut lo = pos.saturating_sub(42);
-                                                        while lo > 0 && !s.is_char_boundary(lo) { lo -= 1; }
-                                                        let mut hi = (pos + ql.len() + 68).min(bytes.len());
-                                                        while hi < bytes.len() && !s.is_char_boundary(hi) { hi += 1; }
-                                                        let snip = s[lo..hi].replace(['\n', '\r'], " ").trim().to_string();
-                                                        found = Some(format!("{}{}{}", if lo > 0 { "…" } else { "" }, snip, if hi < bytes.len() { "…" } else { "" }));
-                                                        break 'recs;
-                                                    }
-                                                }
-                                            }
-                                            if let Some(snippet) = found {
-                                                hits.push(json!({ "id": row.id, "dir": d, "title": row.first, "named": row.named, "snippet": snippet, "at": row.last_at }));
-                                            }
-                                        }
-                                    }
-                                    hits.sort_by(|a, b| b["at"].as_u64().cmp(&a["at"].as_u64()));
-                                }
+                                let hits = labels::dir().ok().filter(|_| q.len() >= 2).map_or(Some(vec![]), |b| search_conversations(&b, &dirs, &q));
+                                let Some(hits) = hits else { return }; // a newer search goes on in its place
                                 let mut o = std::io::stdout().lock();
                                 let _ = writeln!(o, "{}", json!({"type": "session_search", "query": q, "hits": hits}));
                                 let _ = o.flush();
@@ -4323,10 +4289,21 @@ fn conversation_names(base: &std::path::Path) -> serde_json::Value {
 
 /// A conversation renamed (`title`) or taken off the lists (`hidden`); the recording and the run log stay as they are.
 fn name_conversation(base: &std::path::Path, id: &str, field: &str, value: serde_json::Value) -> Result<()> {
-    name_conversations(base, &[id.to_string()], &[(field, value)])
+    one_at_a_time(base, || name_conversations(base, &[id.to_string()], &[(field, value)]))
 }
 
-/// Fields of several sessions in one write: a move sets the folder and project of every session a conversation is.
+/// One change to the conversations and projects at a time: each open conversation of the window has a process of its own, the
+/// terminal another, and of two that read, changed and wrote at once only the last one's change stayed. Not to be nested. A
+/// disk that knows no locks: as before.
+fn one_at_a_time<T>(base: &Path, change: impl FnOnce() -> Result<T>) -> Result<T> {
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(base.join("conversations.lock")).and_then(|f| f.lock().map(|()| f));
+    let done = change();
+    drop(lock);
+    done
+}
+
+/// Fields of several sessions in one write: a move sets the folder and project of every session a conversation is. Its callers
+/// hold the lock (`one_at_a_time`).
 fn name_conversations(base: &std::path::Path, ids: &[String], fields: &[(&str, serde_json::Value)]) -> Result<()> {
     let mut all = conversation_names(base);
     if !all.is_object() {
@@ -4340,8 +4317,7 @@ fn name_conversations(base: &std::path::Path, ids: &[String], fields: &[(&str, s
     write_whole(base, "conversations.json", &all)
 }
 
-/// Whole or not at all (a temporary file renamed over it). ponytail: two cores writing at once, the last one wins and the
-/// other's change is lost; a lock file if renames and undos from two windows at once show up
+/// Whole or not at all (a temporary file renamed over it).
 fn write_whole(base: &std::path::Path, name: &str, v: &serde_json::Value) -> Result<()> {
     let tmp = base.join(format!("{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, serde_json::to_string_pretty(v)?)?;
@@ -4372,12 +4348,34 @@ fn project_name(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
 }
 
-/** The window's lists, one per place: its projects, how many conversations each project holds ("" for none), and its newest
- * 30 conversations, or all of them for a place in `full`. */
-fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -> Vec<serde_json::Value> {
+/// The window's lists, one per place: its projects, how many conversations each project holds ("" for none), and its newest
+/// 30 conversations, or all of them for a place in `full`; `folder`: the place's one real path, so the same folder by two
+/// paths is known as one. Then the pinned conversations in the order they were pinned, of any folder (`dir`), listed or not.
+fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
     let folders: Vec<_> = dirs.iter().map(|d| session_folder(d)).collect();
-    let lists = sessions_by_folder(base, &folders, removed);
-    dirs.iter().zip(&folders).map(|(d, folder)| {
+    let names = conversation_names(base);
+    let pinned_at = |e: &Earlier| e.ids.iter().rev().find_map(|id| names[id]["pinned"].as_u64()).filter(|&t| t > 0 && !removed);
+    let mut all = folders.clone();
+    for f in names.as_object().into_iter().flatten().filter(|(_, n)| n["pinned"].as_u64().is_some_and(|t| t > 0)).filter_map(|(_, n)| n["folder"].as_str()) {
+        let f = session_folder(Path::new(f));
+        if !all.contains(&f) { all.push(f); }
+    }
+    let lists = sessions_by_folder(base, &all, removed);
+    let row = |e: &Earlier| json!({
+        "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+        // its latest run's model: the desktop's sidebar marks each conversation with its provider
+        "model": e.model,
+        "named": e.named,
+        "project": e.project,
+        "pinned": pinned_at(e),
+    });
+    let mut pinned: Vec<(u64, serde_json::Value)> = all.iter().flat_map(|f| lists[f.as_path()].iter().map(move |e| (f, e))).filter_map(|(f, e)| {
+        let mut r = row(e);
+        r["dir"] = folders.iter().position(|x| x == f).map_or_else(|| json!(platform::plain(f)), |i| json!(dirs[i]));
+        pinned_at(e).map(|t| (t, r))
+    }).collect();
+    pinned.sort_by_key(|(t, _)| *t);
+    (dirs.iter().zip(&folders).map(|(d, folder)| {
         let list = &lists[folder.as_path()];
         // the folder's projects, an empty one too, and any a conversation is in that the list lost
         let mut projects = folder_projects(base, folder);
@@ -4387,91 +4385,156 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
         let keep = if full.contains(&d.to_string_lossy().as_ref()) { usize::MAX } else { 30 };
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for e in list.iter() { *counts.entry(e.project.as_deref().unwrap_or("")).or_default() += 1; }
-        json!({"dir": d, "projects": projects, "counts": counts, "list": list.iter().take(keep).map(|e| json!({
-            "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
-            // its latest run's model: the desktop's sidebar marks each conversation with its provider
-            "model": e.model,
-            "named": e.named,
-            "project": e.project,
-        })).collect::<Vec<_>>()})
-    }).collect()
+        json!({"dir": d, "folder": folder, "projects": projects, "counts": counts, "list": list.iter().take(keep).map(row).collect::<Vec<_>>()})
+    }).collect(), pinned.into_iter().map(|(_, r)| r).collect())
+}
+
+/// The conversations of some folders with `q` in their name or in what was said there, 25 at most: by name first, each part
+/// latest used first. None once a newer search began. (Until 2026-12-22 the newest 60 of a folder and the first 2,000 lines of
+/// a recording: a year's older half was not found, nor any by the name you gave it.)
+fn search_conversations(base: &Path, dirs: &[String], q: &str) -> Option<Vec<serde_json::Value>> {
+    static NEWEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mine = NEWEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let q = q.to_ascii_lowercase();
+    let folders: Vec<_> = dirs.iter().map(|d| session_folder(Path::new(d))).collect();
+    let mut lists = sessions_by_folder(base, &folders, false);
+    let mut rows: Vec<(&String, Earlier)> = dirs.iter().zip(&folders).flat_map(|(d, f)| lists.remove(f.as_path()).unwrap_or_default().into_iter().map(move |e| (d, e))).collect();
+    let named = |e: &Earlier| e.first.to_ascii_lowercase().contains(&q);
+    rows.sort_by_key(|(_, e)| (!named(e), std::cmp::Reverse(e.last_at)));
+    let mut hits = vec![];
+    for (d, e) in rows {
+        if NEWEST.load(std::sync::atomic::Ordering::Relaxed) != mine { return None; }
+        if hits.len() == 25 { break; }
+        let said = e.recordings.iter().rev().find_map(|p| said_in(&std::fs::read_to_string(p).ok()?, &q));
+        if let Some(snippet) = said.or_else(|| named(&e).then(|| e.first.chars().take(120).collect())) {
+            hits.push(json!({"id": e.id, "dir": d, "title": e.first, "named": e.named, "snippet": snippet, "at": e.last_at}));
+        }
+    }
+    Some(hits)
+}
+
+/// The words around the first place a recording has `q` (in lower case): in a message, an answer or a result.
+fn said_in(recording: &str, q: &str) -> Option<String> {
+    recording.lines().filter(|l| l.to_ascii_lowercase().contains(q)).find_map(|line| {
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        let ev = v.get("e").unwrap_or(&v);
+        let said = match ev["type"].as_str()? {
+            "harness_user" => ev["text"].as_str()?.to_string(),
+            "assistant" => ev["message"]["content"].as_array()?.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" "),
+            "result" => ev["result"].as_str()?.to_string(),
+            _ => return None,
+        };
+        let at = said.to_ascii_lowercase().find(q)?;
+        let (lo, hi) = (said.floor_char_boundary(at.saturating_sub(42)), said.ceil_char_boundary((at + q.len() + 68).min(said.len())));
+        Some(format!("{}{}{}", if lo > 0 { "…" } else { "" }, said[lo..hi].replace(['\n', '\r'], " ").trim(), if hi < said.len() { "…" } else { "" }))
+    })
 }
 
 /// A conversation moved: listed under `to` from now on, its next message working there (claude --resume finds a session
 /// from any folder), and filed in `project` of that folder (none: in no project). `from` is the folder it is listed in now.
 fn move_conversation(base: &Path, id: &str, from: &Path, to: &Path, project: Option<&str>) -> Result<()> {
-    let from = session_folder(from);
-    let lists = sessions_by_folder(base, std::slice::from_ref(&from), false);
-    let e = lists[from.as_path()].iter().find(|e| e.ids.iter().any(|i| i == id)).context("no such conversation in that folder")?;
-    let to = session_folder(to);
-    anyhow::ensure!(to.is_dir(), "no such folder: {}", to.display());
-    let project = project.map(project_name).filter(|p| !p.is_empty());
-    if let Some(p) = &project {
-        edit_projects(base, &to, |l| if !l.contains(p) { l.push(p.clone()) })?;
-    }
-    name_conversations(base, &e.ids, &[("folder", json!(to.to_string_lossy())), ("project", json!(project.unwrap_or_default()))])
+    move_conversations(base, &[id.to_string()], from, to, project)
+}
+
+/// Several at once, all or none, in one write: what a deleted project held, put back.
+fn move_conversations(base: &Path, ids: &[String], from: &Path, to: &Path, project: Option<&str>) -> Result<()> {
+    one_at_a_time(base, || {
+        let (from, to) = (session_folder(from), session_folder(to));
+        let sessions = sessions_of_conversations(base, ids, &from)?;
+        anyhow::ensure!(to.is_dir(), "no such folder: {}", to.display());
+        let project = project.map(project_name).filter(|p| !p.is_empty());
+        if let Some(p) = &project {
+            edit_projects(base, &to, |l| if !l.contains(p) { l.push(p.clone()) })?;
+        }
+        name_conversations(base, &sessions, &[("folder", json!(to.to_string_lossy())), ("project", json!(project.unwrap_or_default()))])
+    })
+}
+
+/// Every session of some conversations listed in `dir`, each named by any of its ids.
+fn sessions_of_conversations(base: &Path, ids: &[String], dir: &PathBuf) -> Result<Vec<String>> {
+    let list = sessions_by_folder(base, std::slice::from_ref(dir), false).remove(dir.as_path()).unwrap_or_default();
+    ids.iter().map(|id| list.iter().find(|e| e.ids.contains(id)).map(|e| e.ids.clone()).context("no such conversation in that folder"))
+        .collect::<Result<Vec<_>>>().map(|l| l.concat())
+}
+
+/// A conversation pinned to the top of the window's list, after the ones pinned before it, or taken from there. It keeps the
+/// folder it is listed in now, as a moved one does, so it is found when the window no longer lists that folder.
+fn pin_conversation(base: &Path, id: &str, dir: &Path, pinned: bool) -> Result<()> {
+    one_at_a_time(base, || {
+        let dir = session_folder(dir);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
+        let sessions = sessions_of_conversations(base, &[id.to_string()], &dir)?;
+        name_conversations(base, &sessions, &[("folder", json!(dir.to_string_lossy())), ("pinned", json!(if pinned { now } else { 0 }))])
+    })
 }
 
 /// A folder's project made, renamed, deleted (its conversations stay in the folder, in no project) or moved to another folder
-/// with its conversations.
-fn project_op(base: &Path, action: &str, dir: &Path, name: &str, to: &str) -> Result<()> {
+/// with its conversations; the ids of those it held. Never onto a name that is taken: the two were one from then on, with no
+/// way to tell whose was whose.
+fn project_op(base: &Path, action: &str, dir: &Path, name: &str, to: &str) -> Result<Vec<String>> {
     let (name, dir) = (project_name(name), session_folder(dir));
     anyhow::ensure!(!name.is_empty(), "a project needs a name");
-    let members = || -> Vec<Vec<String>> {
-        sessions_by_folder(base, std::slice::from_ref(&dir), false).remove(dir.as_path()).unwrap_or_default().into_iter()
-            .filter(|e| e.project.as_deref() == Some(name.as_str())).map(|e| e.ids).collect()
-    };
-    match action {
-        "add" => edit_projects(base, &dir, |l| if !l.contains(&name) { l.push(name.clone()) }),
-        "rename" => {
-            let new = project_name(to);
-            anyhow::ensure!(!new.is_empty(), "a project needs a name");
-            for ids in members() {
-                name_conversations(base, &ids, &[("project", json!(new))])?;
+    one_at_a_time(base, || {
+        let held: Vec<Earlier> = sessions_by_folder(base, std::slice::from_ref(&dir), false).remove(dir.as_path()).unwrap_or_default().into_iter()
+            .filter(|e| e.project.as_deref() == Some(name.as_str())).collect();
+        let sessions = held.iter().flat_map(|e| e.ids.clone()).collect::<Vec<_>>();
+        let free = |folder: &Path, name: &str| -> Result<()> {
+            anyhow::ensure!(!folder_projects(base, folder).iter().any(|p| p == name), "there is already a project called “{name}” there");
+            Ok(())
+        };
+        match action {
+            "add" => {
+                free(&dir, &name)?;
+                // (`to`: the one it goes before, for one put back where it was)
+                edit_projects(base, &dir, |l| l.insert(l.iter().position(|p| p == to).unwrap_or(l.len()), name.clone()))?;
             }
-            edit_projects(base, &dir, |l| {
-                l.retain(|p| *p != new);
-                match l.iter().position(|p| *p == name) { Some(i) => l[i] = new.clone(), None => l.push(new.clone()) }
-            })
+            "rename" => {
+                let new = project_name(to);
+                anyhow::ensure!(!new.is_empty(), "a project needs a name");
+                if new != name {
+                    free(&dir, &new)?;
+                    name_conversations(base, &sessions, &[("project", json!(new))])?;
+                    edit_projects(base, &dir, |l| match l.iter().position(|p| *p == name) { Some(i) => l[i] = new.clone(), None => l.push(new.clone()) })?;
+                }
+            }
+            "delete" => {
+                name_conversations(base, &sessions, &[("project", json!(""))])?;
+                edit_projects(base, &dir, |l| l.retain(|p| *p != name))?;
+            }
+            "move" => {
+                let target = session_folder(Path::new(to));
+                anyhow::ensure!(target.is_dir(), "no such folder: {to}");
+                if target != dir {
+                    free(&target, &name)?;
+                    name_conversations(base, &sessions, &[("folder", json!(target.to_string_lossy()))])?;
+                    edit_projects(base, &target, |l| l.push(name.clone()))?;
+                    edit_projects(base, &dir, |l| l.retain(|p| *p != name))?;
+                }
+            }
+            _ => anyhow::bail!("not a project action: {action}"),
         }
-        "delete" => {
-            for ids in members() {
-                name_conversations(base, &ids, &[("project", json!(""))])?;
-            }
-            edit_projects(base, &dir, |l| l.retain(|p| *p != name))
-        }
-        "move" => {
-            let target = session_folder(Path::new(to));
-            anyhow::ensure!(target.is_dir(), "no such folder: {to}");
-            if target == dir {
-                return Ok(());
-            }
-            for ids in members() {
-                name_conversations(base, &ids, &[("folder", json!(target.to_string_lossy())), ("project", json!(name))])?;
-            }
-            edit_projects(base, &target, |l| if !l.contains(&name) { l.push(name.clone()) })?;
-            edit_projects(base, &dir, |l| l.retain(|p| *p != name))
-        }
-        _ => anyhow::bail!("not a project action: {action}"),
-    }
+        Ok(held.into_iter().map(|e| e.id).collect())
+    })
 }
 
 /// A turn's changes undone (its tree after: session::Change), kept with the conversation (conversations.json, "undone"): a
 /// window that only undid them sends nothing, so its recording is not among the conversation's when it opens again.
 #[inline(never)]
 fn undone_kept(base: &std::path::Path, id: &str, after: &str) -> Result<()> {
-    let mut list = conversation_names(base)[id]["undone"].as_array().cloned().unwrap_or_default();
-    list.push(json!(after));
-    name_conversation(base, id, "undone", json!(list))
+    edit_undone(base, id, |list| list.push(json!(after)))
+}
+
+fn edit_undone(base: &Path, id: &str, edit: impl FnOnce(&mut Vec<serde_json::Value>)) -> Result<()> {
+    one_at_a_time(base, || {
+        let mut list = conversation_names(base)[id]["undone"].as_array().cloned().unwrap_or_default();
+        edit(&mut list);
+        name_conversations(base, &[id.to_string()], &[("undone", json!(list))])
+    })
 }
 
 /// A redo: the latest undo of the turn whose tree is `after` taken out of the conversation's kept undos (undone_kept).
 fn undone_unkept(base: &std::path::Path, id: &str, after: &str) -> Result<()> {
-    let mut list = conversation_names(base)[id]["undone"].as_array().cloned().unwrap_or_default();
-    if let Some(p) = list.iter().rposition(|a| a == after) {
-        list.remove(p);
-    }
-    name_conversation(base, id, "undone", json!(list))
+    edit_undone(base, id, |list| if let Some(p) = list.iter().rposition(|a| a == after) { list.remove(p); })
 }
 
 /// The undos kept with a conversation (undone_kept) that its replayed cards lack, each tree as many times as it is kept
@@ -9816,6 +9879,94 @@ not json"#;
         project_op(&base, "delete", &home, "ABC", "").unwrap();
         assert_eq!((ids(&home), folder_projects(&base, &home)), (vec![pair("other", ""), pair("c2", "")], vec!["Empty".to_string()]));
         assert!(project_op(&base, "add", &home, "   ", "").is_err() && project_op(&base, "explode", &home, "x", "").is_err());
+        // a name that is taken: nothing moves or changes, by any of the three ways to it
+        move_conversations(&base, &["c1".into(), "other".into()], &home, &home, Some("Two")).unwrap();
+        let taken = |r: Result<Vec<String>>| r.unwrap_err().to_string().contains("already a project called “Empty”");
+        project_op(&base, "add", &repo, "Empty", "").unwrap();
+        project_op(&base, "add", &repo, "First", "Empty").unwrap();
+        assert_eq!(folder_projects(&base, &repo), ["First", "Empty"], "put back where it was");
+        assert!(taken(project_op(&base, "add", &home, "Empty", "")) && taken(project_op(&base, "rename", &home, "Two", "Empty")));
+        assert!(taken(project_op(&base, "move", &home, "Empty", repo.to_str().unwrap())));
+        assert_eq!((ids(&home), folder_projects(&base, &home)), (vec![pair("other", "Two"), pair("c2", "Two")], vec!["Empty".to_string(), "Two".to_string()]));
+        // a deleted one says what it held, and all of it goes back at once; one that is not there: none goes
+        let held = project_op(&base, "delete", &home, "Two", "").unwrap();
+        assert_eq!(held, ["other", "c2"]);
+        assert!(move_conversations(&base, &["other".into(), "nobody".into()], &home, &home, Some("Two")).is_err());
+        assert_eq!(ids(&home), [pair("other", ""), pair("c2", "")]);
+        move_conversations(&base, &held, &home, &home, Some("Two")).unwrap();
+        assert_eq!(ids(&home), [pair("other", "Two"), pair("c2", "Two")]);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Changes made at once (each open conversation of the window is a process, the terminal another) all stay.
+    #[test]
+    fn changes_to_the_conversations_at_once_all_stay() {
+        let base = std::env::temp_dir().join(format!("tazuna-at-once-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::thread::scope(|sc| for t in 0..6 {
+            let base = &base;
+            sc.spawn(move || for i in 0..15 {
+                name_conversation(base, &format!("s{t}-{i}"), "title", json!("x")).unwrap();
+                undone_kept(base, "shared", &format!("{t}-{i}")).unwrap();
+                project_op(base, "add", base, &format!("p{t}-{i}"), "").unwrap();
+            });
+        });
+        let all = conversation_names(&base);
+        assert_eq!((all.as_object().unwrap().len(), all["shared"]["undone"].as_array().unwrap().len(), folder_projects(&base, &base).len()), (91, 90, 90));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Pinned conversations come in the order they were pinned, with the folder they are in, also when nobody asked for that
+    /// folder; a later session of one and a move keep the pin.
+    #[test]
+    fn pinned_conversations_are_listed_whatever_folders_are() {
+        let base = std::env::temp_dir().join(format!("tazuna-pins-{}", std::process::id()));
+        let (home, repo) = (base.join("home"), base.join("repo"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let run = |folder: &Path, sid: &str, continues: Option<&str>| json!({"prompt": sid, "meta": {"cwd": folder, "session_id": sid, "continues": continues}}).to_string();
+        let log = |more: &[String]| std::fs::write(base.join("runs.jsonl"), [&[run(&home, "a", None), run(&repo, "b", None), run(&home, "c", None)], more].concat().join("\n")).unwrap();
+        log(&[]);
+        let pins = |dirs: &[PathBuf]| sessions_reply(&base, dirs, false, &[]).1.iter().map(|r| (r["id"].as_str().unwrap().to_string(), PathBuf::from(r["dir"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned())).collect::<Vec<_>>();
+        let is = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        pin_conversation(&base, "b", &repo, true).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        pin_conversation(&base, "a", &home, true).unwrap();
+        assert_eq!(pins(&[home.clone(), repo.clone()]), is(&[("b", "repo"), ("a", "home")]));
+        assert_eq!(pins(std::slice::from_ref(&home)), is(&[("b", "repo"), ("a", "home")]), "its folder left the window's list");
+        let rows = sessions_reply(&base, std::slice::from_ref(&home), false, &[]).0;
+        assert_eq!(rows[0]["list"].as_array().unwrap().iter().map(|r| r["pinned"].is_u64()).collect::<Vec<_>>(), [false, true], "its own list says so too");
+        log(&[run(&home, "a2", Some("a"))]);
+        move_conversation(&base, "a2", &home, &repo, None).unwrap();
+        assert_eq!(pins(std::slice::from_ref(&home)), is(&[("b", "repo"), ("a2", "repo")]));
+        name_conversation(&base, "b", "hidden", json!(true)).unwrap();
+        assert_eq!(pins(&[]), is(&[("a2", "repo")]), "removed from the lists: not here either");
+        assert!(sessions_reply(&base, &[repo.clone()], true, &[]).1.is_empty(), "nor among the removed");
+        pin_conversation(&base, "a", &repo, false).unwrap();
+        assert!(pins(&[repo]).is_empty() && pin_conversation(&base, "nobody", &home, true).is_err());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// The search finds the oldest of many, by the name the user gave it too, and words late in a long recording.
+    #[test]
+    fn the_search_reaches_every_conversation() {
+        let base = std::env::temp_dir().join(format!("tazuna-search-{}", std::process::id()));
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let said = |text: &str| json!({"t": 0, "e": {"type": "harness_user", "text": text}}).to_string();
+        let rows: Vec<String> = (0..90).map(|i| {
+            let rec = base.join(format!("r{i}.jsonl"));
+            std::fs::write(&rec, if i == 1 { [vec![said("filler"); 3000], vec![said("and then the ZÜRICH train, é, was late")]].concat().join("\n") } else { said(&format!("question {i} about the weather")) }).unwrap();
+            json!({"prompt": format!("question {i}"), "ts": i, "meta": {"cwd": &home, "session_id": format!("s{i}"), "recording": rec}}).to_string()
+        }).collect();
+        std::fs::write(base.join("runs.jsonl"), rows.join("\n")).unwrap();
+        name_conversation(&base, "s0", "title", json!("Tax letter for the weather office")).unwrap();
+        let dirs = [home.to_string_lossy().into_owned()];
+        let hits = |q: &str| search_conversations(&base, &dirs, q).unwrap().iter().map(|h| (h["id"].as_str().unwrap().to_string(), h["snippet"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        assert_eq!(hits("tax LETTER"), [("s0".to_string(), "Tax letter for the weather office".to_string())]);
+        assert_eq!(hits("rich train, é"), [("s1".to_string(), "and then the ZÜRICH train, é, was late".to_string())]);
+        let many = hits("weather");
+        assert!(many.len() == 25 && many[0].0 == "s0" && many[1].0 == "s89", "by name first, then the latest used: {many:?}");
         std::fs::remove_dir_all(&base).ok();
     }
 
@@ -9829,11 +9980,11 @@ not json"#;
         std::fs::write(base.join("runs.jsonl"), runs.join("\n")).unwrap();
         move_conversation(&base, "s0", &home, &home, Some("Old")).unwrap();
         let dirs = [home.clone()];
-        let newest = sessions_reply(&base, &dirs, false, &[]);
+        let newest = sessions_reply(&base, &dirs, false, &[]).0;
         assert_eq!(newest[0]["list"].as_array().unwrap().len(), 30);
         assert_eq!(newest[0]["counts"], json!({"": 39, "Old": 1}), "the one in Old is too old for the list but counted");
         assert_eq!(newest[0]["projects"], json!(["Old"]));
-        let all = sessions_reply(&base, &dirs, false, &[home.to_str().unwrap()]);
+        let all = sessions_reply(&base, &dirs, false, &[home.to_str().unwrap()]).0;
         assert_eq!(all[0]["list"].as_array().unwrap().len(), 40);
         assert!(all[0]["list"].as_array().unwrap().iter().any(|r| r["project"] == "Old"));
         std::fs::remove_dir_all(&base).ok();

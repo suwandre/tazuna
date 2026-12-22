@@ -14,8 +14,12 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   /** how many messages it holds (the saved list's count) */
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
-  twin?: string };
-export type Project = { name: string; path?: string; open: boolean; pending?: number; threads: Thread[];
+  twin?: string;
+  /** kept at the top of the list since then (milliseconds) */
+  pinned?: number };
+export type Project = { name: string; path?: string;
+  /** before its name in a list of folders: what tells it from another of that name, or the folder it is in (lib/folders.ts) */
+  before?: string; open: boolean; pending?: number; threads: Thread[];
   /** the folder's projects, in the order they were made, an empty one too (core 0.4.20 on) */
   groups?: string[] };
 /** One step before the answer: a tool call (with what it was given and what came back), a stretch of thinking, or what

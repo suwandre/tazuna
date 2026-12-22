@@ -20,16 +20,19 @@ type Tagged<T> = { tid: string; msg: T & { type?: string } };
 const on = <T,>(type: string, cb: (m: T, tid: string) => void) =>
   listen<Tagged<T>>("tazuna-view", (e) => { if (e.payload.msg.type === type) cb(e.payload.msg, e.payload.tid); });
 /** An op whose core answers `moved` (a move, a project's change): resolves when it is done, throws with what went wrong. */
+type Moved = { ok: boolean; error?: string | null; ids?: string[] | null; req?: number };
+let asks = 0;
 const done = async (msg: Record<string, unknown>) => {
-  const tid = current;
-  let answer: (m: { ok: boolean; error?: string | null }) => void = () => {};
-  const reply = new Promise<{ ok: boolean; error?: string | null }>((res) => (answer = res));
-  // listening before it is sent: a quick answer is not missed
-  const off = await on<{ ok: boolean; error?: string | null }>("moved", (m, from) => { if (from === tid) answer(m); });
+  const tid = current, req = ++asks;
+  let answer: (m: Moved) => void = () => {};
+  const reply = new Promise<Moved>((res) => (answer = res));
+  // listening before it is sent: a quick answer is not missed. Its own answer: of two asked at once, each took the first
+  const off = await on<Moved>("moved", (m, from) => { if (from === tid && m.req === req) answer(m); });
   try {
-    await to("op", { msg });
+    await to("op", { msg: { ...msg, req } });
     const m = await reply;
     if (!m.ok) throw new Error(m.error ?? "not done");
+    return m.ids ?? [];
   } finally { off(); }
 };
 /** The newest `seq` applied per thread and kind of usage reply (usage_sources, accounts_credits: the core numbers each op's
@@ -206,10 +209,13 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   /** `first` is a name the user gave it (core 0.1.189 on): shown as it is */
   named?: boolean;
   /** the project of its folder it is filed in (core 0.4.20 on) */
-  project?: string | null };
+  project?: string | null;
+  /** kept at the top of the list since then (core 0.11.0 on) */
+  pinned?: number | null };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
- * `projects`: each folder's projects (core 0.4.20 on) */
-export type Sessions = { dirs: { dir: string; list: SessionRow[]; projects?: string[]; counts?: Record<string, number> }[]; removed?: boolean };
+ * `projects`: each folder's projects (core 0.4.20 on); `folder`: its one real path; `pinned`: the pinned ones in their order,
+ * of any folder (`dir`; both core 0.11.0 on) */
+export type Sessions = { dirs: { dir: string; folder?: string; list: SessionRow[]; projects?: string[]; counts?: Record<string, number> }[]; pinned?: (SessionRow & { dir: string })[]; removed?: boolean };
 
 /** A row of the catalog. One that can be picked (`why_not` null) has every field; one that cannot is compact (core 0.1.196
  * on, ~3000 rows): its model, provider, price and why_not, its label and bench only when they say something, and `no_key`
@@ -438,13 +444,16 @@ export const core = {
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),
   /** a removed conversation listed again (Undo after Remove, Put back in the Removed group) */
   unhide: (id: string) => to("op", { msg: { op: "hide", id, hidden: false } }),
-  /** a conversation moved to another folder (`from` the one it is listed in) and filed in one of its projects, or in none */
-  move: (id: string, from: string, dest: string, project: string | null) => done({ op: "move", id, from, to: dest, project }),
-  /** a folder's project made, renamed (`dest` its new name), deleted (its conversations stay) or moved (`dest` a folder) */
+  /** conversations moved to another folder (`from` the one they are listed in) and filed in one of its projects, or in none */
+  move: (ids: string[], from: string, dest: string, project: string | null) => done({ op: "move", ids, from, to: dest, project }),
+  /** one kept at the top of the list, or no longer (`dir`: the folder it is listed in) */
+  pin: (id: string, dir: string, pinned: boolean) => done({ op: "pin", id, dir, pinned }),
+  /** a folder's project made, renamed (`dest` its new name), deleted (its conversations stay) or moved (`dest` a folder); the
+   * ids of the conversations it held */
   project: (action: "add" | "rename" | "delete" | "move", dir: string, name: string, dest = "") => done({ op: "project", action, dir, name, to: dest }),
   /** the folders' conversations; `removed`: the ones taken off the lists instead (the answer says `removed` too) */
   /** `full`: the places whose whole history the sidebar shows (the rest come with their newest 30). */
-  sessions: (dirs: string[], removed?: boolean, full: string[] = []) => to("op", { msg: removed ? { op: "sessions", dirs, removed } : full.length ? { op: "sessions", dirs, full } : { op: "sessions", dirs } }),
+  sessions: (dirs: string[], removed?: boolean, full: string[] = []) => to("op", { msg: { op: "sessions", dirs, ...(removed && { removed }), ...(full.length && { full }) } }),
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),
   onSessions: (cb: (s: Sessions) => void) => on<Sessions>("sessions", cb),
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts

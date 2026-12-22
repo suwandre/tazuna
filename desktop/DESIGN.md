@@ -452,10 +452,24 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   ran (Today, Yesterday, This week, Earlier), two lines each: its title; its project and when (today its age, yesterday its
   time, this week its day, then its date). One open with nothing to do stays under its day with an accent dot (× closes
   it); "Open" is only for one the lists do not hold. A list where every row has the same place drops it (one line, the
-  time on the right). No model on the row. Projects last, folded. The list fades at both ends. A right click (or the menu
-  key, Shift+F10) on a row opens its menu (PopMenu): a conversation's Rename and Remove from the list (the × button's
-  question), and a project's folder in the file manager and Copy path; a project's row has New chat here, the folder and
-  Copy path (design review 14).
+  time on the right). No model on the row. Projects last, folded. The list fades at both ends.
+- Pinned (design review 32) comes after what needs you or works and before the days, in the order they were pinned. A
+  pinned one is listed there only, and keeps its place while it works; only one that needs you leaves it.
+- Folders are in order of name and never move by themselves. A name is said once: where two are the same each has as many
+  parents as tell them apart ("client-a/app"), and one inside another folder comes right after it, with the way from it
+  ("api-gateway/packages/ui"); the parents are `faint`, the name in the row's own colour (lib/folders.ts, its check in `demo`). The same
+  words wherever a folder is named: rows, header, palette, Move to, start page.
+- A row's menu (right click, the menu key, Shift+F10; PopMenu) is the same wherever the row stands, in four groups with a
+  hairline between (`menuGroups`): what opens it (Continue in a new conversation, Open in CLI); what changes it (Pin,
+  Rename, Move to…); where it is (the file manager, Copy path); what takes it away, last (Close, Remove from the list). A
+  folder's and a project's keep that order, New chat here first. A group with nothing in it leaves no line. The web page's
+  own menu opens only on text, boxes, links and images, or with Shift.
+- A name being typed in the list (Rename, New project here) is kept when you leave it; Esc drops it. A name that is
+  taken is refused, in a toast.
+- The list is one Tab stop: the arrows, Home and End move, ← and → fold, and it comes back to the row you left. What a
+  row shows on hover is reached from it with Tab.
+- A drag: held within 36 px of an end the list scrolls, held 600 ms on a folded folder it opens; only the places that
+  can take it answer the pointer (`tz-drop`).
 - A project conversation's header starts with where it works (design review 14, S1-a of `mockups/v14.html`): one button,
   a folder icon, the folder's name and its branch in a chip (main.rs `git_branch` reads the nearest .git's HEAD: read again on
   another folder, after each reply and when the window comes back; none outside a repository or on a detached HEAD), and a

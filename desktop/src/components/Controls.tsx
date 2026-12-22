@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 // The window's shared controls (design review 11, prototype mockups/v8.html "one control, one button, one dialog"): each
@@ -130,9 +130,11 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node) && !anchor?.contains(e.target as Node)) close.current(); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close.current(); } };
     const shut = () => close.current();
-    window.addEventListener("mousedown", away, true); window.addEventListener("keydown", esc, true); window.addEventListener("resize", shut);
+    // what is behind an open menu stays where it is, as behind the system's own: the list scrolled away under it
+    const still = (e: WheelEvent) => { if (!box.current?.contains(e.target as Node)) e.preventDefault(); };
+    window.addEventListener("mousedown", away, true); window.addEventListener("keydown", esc, true); window.addEventListener("resize", shut); window.addEventListener("wheel", still, { capture: true, passive: false });
     return () => {
-      window.removeEventListener("mousedown", away, true); window.removeEventListener("keydown", esc, true); window.removeEventListener("resize", shut);
+      window.removeEventListener("wheel", still, true); window.removeEventListener("mousedown", away, true); window.removeEventListener("keydown", esc, true); window.removeEventListener("resize", shut);
       if (back?.isConnected && (!document.activeElement || document.activeElement === document.body)) back.focus({ preventScroll: true });
     };
   }, []);
@@ -141,6 +143,8 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
     const go = (n: number) => { e.preventDefault(); all[(n + all.length) % all.length]?.focus(); };
     if (e.key === "ArrowDown") go(i + 1); else if (e.key === "ArrowUp") go(i - 1); else if (e.key === "Home") go(0); else if (e.key === "End") go(all.length - 1);
     else if (e.key === "Tab") { e.preventDefault(); onClose(); }
+    // a letter: the next item that starts with it
+    else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) { const n = [...all.slice(i + 1), ...all.slice(0, i + 1)].find((b) => b.innerText.trim().toLowerCase().startsWith(e.key.toLowerCase())); if (n) { e.preventDefault(); n.focus(); } }
   };
   return createPortal(
     <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, maxHeight: pos?.max, opacity: pos ? undefined : 0 }}
@@ -154,3 +158,6 @@ export const menuRow = "mx-[5px] flex w-[calc(100%-10px)] gap-2 rounded-md px-[7
 /** A PopMenu's item, and the hairline between two groups of them. */
 export const menuItem = `${menuRow} items-center py-[5px] text-ink`;
 export const MenuRule = () => <div role="separator" className="my-[5px] border-t border-line-soft" />;
+/** A menu's groups in the system's order (what opens something, what changes it, where it is, and last what takes it away), a
+ * hairline between two that have items. */
+export const menuGroups = (...groups: ReactNode[]) => groups.map((g) => Children.toArray(g)).filter((g) => g.length).map((g, i) => <Fragment key={i}>{i > 0 && <MenuRule />}{g}</Fragment>);

@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 32 (D4): the sidebar's folders are in order of name, no longer of last use: they changed places at
+  each opening, and the days above already say what was used last. A pin is kept by the core with the conversation's
+  name, not by the window, so it outlives the window's storage and any client can show it. Changes to conversations and
+  projects go through one file lock, as each open conversation has a process of its own. A project never takes a name
+  that is taken; merging two is not offered. The list itself is not virtualized: 341 rows cost a running answer nothing.
 - 2026-12-22, review 31 (D3): formulas stay on the system's MathML with tazuna's own reader, now of some 270 TeX
   commands (3.7 KB more), instead of a library: temml, or KaTeX with its fonts, would weigh many times that. A formula
   with a command it doesn't know shows its TeX. The transcript holds its own place (what is in view, by

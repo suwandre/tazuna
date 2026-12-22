@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 31 (2026-12-22), which did D3; review 30 did D2, 29 D1 and 28 P0. All four went out in 0.10.0.
-Next is D4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 32 (2026-12-22), which did D4; review 31 did D3, 30 D2, 29 D1 and 28 P0. Those four went out in
+0.10.0. Next is D5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -43,8 +43,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   below.
 - [x] **D3 · Reading.** Long answers, high-rate streaming stability, cross-platform MathML, selection across folded
   turns and opening code in a real editor. Done in review 31: results below.
-- [ ] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
-  menu order and persistent pinned chats.
+- [x] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
+  menu order and persistent pinned chats. Done in review 32: results below.
 - [ ] **D5 · Models.** Effort levels per route, offline refresh, changing prices, pinned-route comparison and identical
   IDs across resellers.
 - [ ] **D6 · Review.** Large diffs, renames and binary transitions, generated-only diffs, external edits during
@@ -60,7 +60,7 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use.
 - [ ] **C3 · Cockpit.** Switch designs mid-scroll, wide empty dashboard alternatives and long-run metric accuracy.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
-  disambiguation in very short panes.
+  disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned.
 - [ ] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
   cursor styles and keyboard protocols.
 - [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
@@ -195,6 +195,43 @@ only type-checked. The formulas' fonts on Windows (Cambria Math) and Linux were 
 WebKit). Workflows (80), journeys (66), P0's 64 checks, D1's 1,650 and D2's 226 pass in both engines. The
 sweep fails the same 168 known steps before and after.
 
+## D4 results (review 32, 2026-12-22)
+
+The desktop's built window in WebKit and Chromium on macOS, over a stand-in for the core's lists: 394 conversations in
+five folders (two called "app", one inside another), 30 folders, 90 removed conversations. Then the same actions on the
+real core with a stand-in model, over restarts. "Before" is 0.10.0; the change sits on 0.10.1. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| An old conversation, searched by its title | Not found past the newest 30 of a folder | Found |
+| A word said in an old one, or late in a long one | Not found | Found |
+| Two folders called "app" | Alike in rows, header, palette and Move to | "client-a/app", "client-b/app" |
+| Opening a conversation | Its folder jumps to the top | No folder moves |
+| Opening a 13th folder | The oldest leaves the list | Up to 100 stay |
+| One folder by two paths | Listed twice, with its conversations | Once |
+| Delete a project of 35, then Undo | 15 come back | 35 |
+| Rename or move a project onto a taken name | The two become one | Refused, and says so |
+| Two changes in the same moment | The last one stays | Both |
+| A project made in the terminal or another window | Shows after a restart | Shows when you come back |
+| Right click on a working conversation | The web page's menu, or none | Pin, Rename, Close |
+| Order of the menus | Remove in the middle; another order under the folder | One order, what takes away last |
+| Pinned conversations | None | On top, over restarts, moves and replies |
+| Unfolded folders after a restart | All folded | As you left them |
+| Leaving a rename by a click elsewhere | The name is lost | Kept |
+| Tab through the list | Two stops or more for every row | One, and the arrows inside |
+| Dragging to a folder out of sight | Not possible | The list scrolls, the folder opens |
+| Put back one of 90 removed | The newest 30 | All |
+
+Hundreds of rows cost nothing while an answer is written: 1 to 4 ms per update beside 341 rows, before and after.
+
+Known limits: the drag was driven through the browser, not by hand in the packaged app. The lock on two changes at once
+was tested on macOS; a disk that knows no locks behaves as before. An older tazuna doesn't show pins, but keeps
+them.
+
+`review/navigation.cjs` checks all of this (69 checks in each engine; 0.10.0 passes 24 in Chromium and 25 in
+WebKit). Workflows (80), journeys (66), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines.
+The sweep fails 166 of the 168 known steps; the two others depend on the hour.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -220,6 +257,6 @@ in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../d
 accent on every ground without a browser, and the controls' states on a built window;
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
-editor. Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
+editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations. Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
 [sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
 compare it with an unmodified build until it is brought up to date.
