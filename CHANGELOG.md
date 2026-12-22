@@ -16,6 +16,37 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.10.1 (2026-12-22): the model and effort you pick stay picked
+
+What changes for you: a model or effort you picked no longer resets on its own. With Opus 5.6 at xhigh picked,
+conversations kept going back to Opus 5.5 at medium, and switching from Opus 5.5 at xhigh to Opus 5.6 went to medium.
+
+- **Earlier conversations** open on the model and effort they last ran on, in the window (also with 0.10.0's **Reopen**,
+  and after a crash) and with `/resume`, `tazuna -c` and `tazuna --resume`. Until now a Claude conversation carried on
+  with whatever its new process had started on. If that model is gone from claude's list, it carries on with the default.
+  `--model` and `--effort` still win.
+- **The effort shown is the one Claude runs at.** After reopening a conversation, the window could say xhigh while Claude
+  ran at medium.
+- **Switching between Claude's models keeps the effort.** A model without that level gets the next one down (Opus 4.6 has
+  no xhigh: high). Switching from a provider's model back to Claude returns to the effort Claude last had there.
+- **New conversations in the desktop app** start on the model and effort you last picked, kept apart for chats and
+  projects. Claude picks were not kept before, only other models'. An effort picked alone goes with the default model.
+- Where you picked nothing, nothing changes: the default model for the repository, at medium. New terminal sessions and
+  `tazuna --run` still start there too, unless `--model` or `--effort` says otherwise.
+
+If you had been put back to medium without noticing, expect answers at the effort you chose from now on, with the usage
+that goes with it.
+
+How often it happened, in one user's run log: of 187 Claude conversations opened again, 45 fell back to Opus 5.5 at
+medium, 37 of them from xhigh. A conversation that carries on with another model also writes its whole cache anew: one short
+answer wrote 323k tokens, $2.61 at API prices.
+
+Mac builds, 0.10.0 → 0.10.1: CLI 8,298,304 → 8,331,328 bytes; desktop JS + CSS, summed per-file gzip at level 9, 374,897 →
+375,017 bytes; startup, CPU while animating and memory within noise. Prompts and tools are unchanged. 633 Rust tests
+passed, 5 ignored, and 31 for the desktop shell. The interface sweep (`desktop/review/sweep.cjs`, Chromium) ran on both
+builds, every section in dark and light: no step fails that passed on 0.10.0 (those that already failed there still do),
+and both pass the 66 journey checks. No paid model calls.
+
 ## 0.10.0 (2026-12-22): keep what you wrote when tazuna is interrupted, clearer controls, and answers that hold still
 
 What changes for you: quit, close the terminal or crash in the middle of a reply, and the conversation is in the list
