@@ -711,7 +711,7 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
   };
   // a button whose request is in flight: its words say so, and it takes no second click (aria-disabled keeps its focus)
   const act = (label: string, waiting: string, on: boolean, run: () => void, disabled = false) => (
-    <button aria-disabled={on || disabled} disabled={disabled} onClick={() => { if (!on) run(); }} className={`flex items-center gap-1.5 ${quietButton} aria-disabled:opacity-60`}>
+    <button aria-disabled={on || undefined} disabled={disabled && !on} onClick={() => { if (!on) run(); }} className={`flex items-center gap-1.5 ${quietButton} aria-disabled:opacity-60`}>
       {on && <LoaderCircle size={12} strokeWidth={2} className="animate-spin" aria-hidden="true" />}{on ? waiting : label}</button>
   );
   const isConsole = u.track.on && m.id === "console";
@@ -771,12 +771,14 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
   );
 }
 
-/** On or off; `busy` while its change is being saved: a click then does nothing. */
+/** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
+ * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
+ * saved: a click then does nothing. */
 function Switch({ on, onChange, label, busy }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean }) {
   return (
     <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} onClick={() => { if (!busy) onChange(!on); }}
-      className={`relative h-5 w-9 flex-none rounded-full ${on ? "bg-accent" : "bg-line-strong"}`}>
-      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${on ? "translate-x-4" : ""}`} />
+      className={`relative h-5 w-9 flex-none rounded-full ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
+      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full transition-[translate,scale,background-color] duration-150 ${on ? "translate-x-4 bg-on-accent" : "scale-[.7] bg-control"}`} />
     </button>
   );
 }

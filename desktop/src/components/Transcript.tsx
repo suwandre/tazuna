@@ -82,10 +82,11 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
   const files = all ? listed : listed.slice(0, 6);
   return (
     <div className="mt-1 rounded-lg border border-line bg-card text-[12.5px]">
-      {/* undone: its files fade, its footer (and Redo there) does not */}
+      {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so no
+          button for one: the files are as they were. Its footer (and Redo there) stays */}
       {files.map((f) => (
-        <div key={f.path} className={`flex items-center gap-2.5 border-b border-line-soft px-3 py-[7px] last:border-b-0 ${change.undone ? "opacity-60" : ""}`}>
-          <span className="flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] text-ink-2" title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
+        <div key={f.path} className={`flex items-center gap-2.5 border-b border-line-soft px-3 py-[7px] last:border-b-0 ${change.undone ? "min-h-[41px]" : ""}`}>
+          <span className={`flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] ${change.undone ? "text-faint" : "text-ink-2"}`} title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
           </span>
@@ -95,8 +96,7 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
             {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
             {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
-          {/* undone: the files are as they were, so there is no diff to show */}
-          <button disabled={!onDiff || change.undone} title={!onDiff ? "Diff — available in the desktop app" : undefined} onClick={() => onDiff?.(change.turn, f.path)} className={quietButton}>Diff</button>
+          {!change.undone && <button disabled={!onDiff} title={!onDiff ? "Diff — available in the desktop app" : undefined} onClick={() => onDiff?.(change.turn, f.path)} className={quietButton}>Diff</button>}
         </div>
       ))}
       {side.length > 0 && made.length > 0 && !showSide && (
@@ -595,8 +595,11 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
           <div className="min-w-0 flex-1">
             <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : "The provider could not answer"}</div>
             <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
-            {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={`mt-1 ${textAction}`}>Change model</button>}
-            {f.raw && f.raw !== f.text && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className="mt-1 text-[12px] text-muted hover:text-ink">{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
+            {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
+            <div className="-ml-1 mt-1 flex flex-wrap gap-x-3 text-[12px] empty:hidden">
+              {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}
+              {f.raw && f.raw !== f.text && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
+            </div>
             {raw && <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">{f.raw}</pre>}
           </div>
           {onRetry && index === lastReply && <button disabled={busy} onClick={onRetry} title="Run this turn again: the error makes way for the new reply"

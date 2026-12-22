@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Columns3, Plus, Search, Star, X } fro
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
-import { rovingKeys, Segmented } from "./Controls";
+import { menuItem, menuRow, rovingKeys, Segmented } from "./Controls";
 import { Sep } from "./Sep";
 
 const PINNED_KEY = "tazuna.pinned-models";
@@ -360,10 +360,10 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
           </div>
         )}
         {/* what the numbers on the right are (until desktop 0.1.74 only a hover said: "8.4 (12)", "0.14 / 0.56");
-            padding + spacer match the row button (pr-2) + pin column (w-6 mr-1.5) so header, enabled, and disabled rows align 0 px */}
+            padding + spacer match the row button (pr-2) + pin column (w-6 mr-px) + the row's 5 px inset, so header, enabled, and disabled rows align 0 px */}
         {groups.length > 0 && <div className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--pop)] pb-0.5 pl-3 pr-0 pt-1.5 text-[11px] text-faint">
           <span className="flex-1">Model</span>{scored && <span className="w-[64px] flex-none text-right" title="tazuna bench: judge score out of 10 (runs)">Score / 10</span>}
-          <span className="w-[168px] flex-none pr-2 text-right" title="dollars per million tokens: input / cached input / output (– where the provider lists no cached price)">$ per M, in / cached / out</span>
+          <span className="w-[168px] flex-none text-right" title="dollars per million tokens: input / cached input / output (– where the provider lists no cached price)">$ per M, in / cached / out</span>
           <span className="mr-1.5 w-6 flex-none" aria-hidden="true" /></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
         {models && groups.length === 0 && <div role="status" className="px-4 py-4 text-[12.5px] text-muted">
@@ -392,9 +392,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
               const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]
                 : [c.model, unDot(c.why_not ?? c.place ?? ""), c.model_server ? c.url : c.price.includes("/") ? `$${price(c.price).replaceAll(" / ", " / $").replace("$–", "–")} per M tokens (${c.price.split("/").length === 3 ? "in / cached / out" : "in / out"})` : ""].filter(Boolean).join(", ");
               return (
-              <div key={`${key}|${ck}`} className={`group flex items-center hover:bg-hover ${c.current ? "bg-selected shadow-[inset_2px_0_var(--accent)]" : ""}`}>
+              <div key={`${key}|${ck}`} className={`group mx-[5px] flex items-center rounded-md hover:bg-hover ${c.current ? "bg-selected" : ""}`}>
                 <button data-row disabled={!!c.why_not && !toKey} onClick={() => (toKey ? onKey(c.provider) : pick(c))} title={rowTip}
-                  className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pl-3 pr-2 text-left outline-offset-[-2px] hover:bg-transparent focus-visible:bg-hover disabled:cursor-default disabled:hover:bg-transparent">
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-[5px] pl-[7px] pr-2 text-left outline-offset-[-2px] hover:bg-transparent focus-visible:bg-hover disabled:cursor-default">
                   <span className="w-3.5 flex-none text-accent">{c.current && <Check size={14} strokeWidth={1.75} />}</span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate ${c.why_not ? "text-faint" : "text-ink"}`}>{baseName}{channel && <span className="ml-1.5 font-mono text-[11px] font-normal text-faint">{channel}</span>}</span>
@@ -406,16 +406,16 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
                 </button>
                 {!c.why_not ? (
                   <button type="button" onClick={() => togglePin(c)} aria-label={isPin ? `Unpin ${baseName}` : `Pin ${baseName}`} title={isPin ? "Unpin" : "Pin to top"}
-                    className={`mr-1.5 grid size-6 flex-none place-items-center rounded hover:bg-card ${isPin ? "text-warn" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
+                    className={`mr-px grid size-6 flex-none place-items-center rounded hover:bg-card ${isPin ? "text-warn" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
                     <Star size={12} strokeWidth={1.75} fill={isPin ? "currentColor" : "none"} />
                   </button>
-                ) : <span className="mr-1.5 w-6 flex-none" aria-hidden="true" />}
+                ) : <span className="mr-px w-6 flex-none" aria-hidden="true" />}
               </div>
             ); }); })()}
           </div>
         ); })}
         {folded > 0 && <button type="button" data-row onClick={() => { setShowOff(true); search.current?.focus(); }} title="Models that need a key, a sign-in or an install first"
-          className="flex w-full items-center gap-2 px-3 py-2 text-left text-[11.5px] text-faint outline-offset-[-2px] hover:bg-hover hover:text-muted focus-visible:bg-hover">
+          className={`${menuRow} items-center py-2 text-[11.5px] text-faint outline-offset-[-2px] hover:text-muted focus-visible:bg-hover`}>
           <span className="flex-1">{folded} more that can't run yet</span><span className="text-accent-ink">Show</span></button>}
         {hidden > 0 && <div className="px-3 py-2 text-[11.5px] text-faint">{q ? `${hidden.toLocaleString("en-US")} more: narrow the search` : `${hidden.toLocaleString("en-US")} more models: type to search them`}</div>}
       </div>
@@ -475,7 +475,7 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     window.addEventListener("keydown", esc, true);
     return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
-  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-1 shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
+  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
 }
 
 /** The current model's effort levels. */
@@ -483,7 +483,7 @@ export function EffortMenu({ efforts, current, onPick, onClose }: { efforts: str
   return (
     <Menu onClose={onClose} width={160}>
       {efforts.map((e) => (
-        <button key={e} role="menuitemradio" aria-checked={e === current} onClick={() => onPick(e)} className="flex w-full items-center gap-2 px-3 py-[5px] text-left hover:bg-hover">
+        <button key={e} role="menuitemradio" aria-checked={e === current} onClick={() => onPick(e)} className={menuItem}>
           <span className="w-3.5 text-accent">{e === current && <Check size={14} strokeWidth={1.75} />}</span>{capital(e)}
         </button>
       ))}

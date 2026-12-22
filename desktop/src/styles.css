@@ -23,6 +23,9 @@
      card every text level keeps 4.5:1 on a row (faint 5.0:1), ink on a word mark 10.4:1 */
   --diff-add: color-mix(in srgb, var(--ok) 9%, transparent); --diff-del: color-mix(in srgb, var(--bad) 9%, transparent);
   --diff-add-word: color-mix(in srgb, var(--ok) 20%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 20%, transparent);
+  /* a control's states (review 29): `press` under a pressed button or row; `control` the outline of what is off (a switch, a
+     box to tick: 3:1 or more on every ground); `key` the raised key of a Segmented */
+  --press: #dfdacf; --control: #857f73; --key: var(--card);
   --shadow-composer: 0 1px 2px #2321190d, 0 4px 14px #23211908;
   --shadow-pop: 0 2px 6px #2321190f, 0 14px 36px #23211924; --pop: var(--card);
   /* behind a dialog: the window frosted under paper, not dimmed grey (review 16: the ink at 25% read as a muddy wash over
@@ -53,6 +56,8 @@
      so ink keeps 7.2:1 on it over the row */
   --diff-add: color-mix(in srgb, var(--ok) 10%, transparent); --diff-del: color-mix(in srgb, var(--bad) 10%, transparent);
   --diff-add-word: color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 18%, transparent);
+  /* pressed goes in, below the sheet; the key stands over its track (it was the card's fill, darker than the track) */
+  --press: #1c1a17; --control: #827d73; --key: #45413a;
   --shadow-composer: 0 0 0 transparent;
   --shadow-pop: 0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --pop: #2e2c27;
   --scrim: #0d0c0a99;
@@ -79,9 +84,16 @@
 .dark[data-accent=rose], .dark [data-accent=rose] { --accent: #ec8fae; --accent-ink: #f2adc4; --selected: #392c2d; --accent-soft: #352a2a; }
 [data-accent=graphite] { --accent: #45433e; --accent-ink: #33312d; --selected: #e5e4e1; --accent-soft: #ebeae6; }
 .dark[data-accent=graphite], .dark [data-accent=graphite] { --accent: #c9c4b9; --accent-ink: #ddd8ce; --selected: #35332e; --accent-soft: #32302b; }
-/* a selected row is ringed in the accent, so it never reads as a hovered one: under Graphite, and Amber or Rose in dark, its
-   fill is a hover's lightness, and faint text keeps it from going darker (light) or lighter (dark) (design review 13) */
-.bg-selected { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+/* one cue for the chosen row of a list, everywhere (review 29): the accent on its left edge, so it never reads as a hovered
+   one, whose lightness its fill has under every accent (1.00-1.09:1); faint text keeps the fill from going darker (light) or
+   lighter (dark). It keeps its own fill under the pointer. A chip has its accent border instead. The ring drawn here until
+   0.9.1 won over the edge the model picker and the / menu asked for, and squared their rows */
+.bg-selected, nav[aria-label="Changed files"] button[aria-current] { box-shadow: inset 2px 0 var(--accent); }
+.bg-selected:hover, nav[aria-label="Changed files"] button[aria-current]:hover { background-color: var(--selected); }
+/* (where the pointer chooses, in the palette and the / menu, the row pressed is always the chosen one) */
+.bg-selected:active:not(:has(button:active:not(.hover\:bg-transparent))),
+nav[aria-label="Changed files"] button[aria-current]:active { background-color: var(--press); }
+.bg-selected.border { box-shadow: none; }
 
 @theme {
   --color-canvas: var(--canvas); --color-main: var(--main); --color-sidebar: var(--sidebar); --color-card: var(--card);
@@ -90,7 +102,7 @@
   --color-line: var(--line); --color-line-soft: var(--line-soft); --color-line-strong: var(--line-strong);
   --color-accent: var(--accent); --color-accent-ink: var(--accent-ink); --color-accent-soft: var(--accent-soft); --color-on-accent: var(--on-accent);
   --color-live: var(--live); --color-live-ink: var(--live-ink); --color-live-soft: var(--live-soft);
-  --color-ok: var(--ok); --color-bad: var(--bad); --color-warn: var(--warn); --color-scrim: var(--scrim); --color-desk: var(--desk); --color-term: var(--term);
+  --color-ok: var(--ok); --color-bad: var(--bad); --color-warn: var(--warn); --color-scrim: var(--scrim); --color-control: var(--control); --color-key: var(--key); --color-desk: var(--desk); --color-term: var(--term);
   --color-diff-add: var(--diff-add); --color-diff-del: var(--diff-del); --color-diff-add-word: var(--diff-add-word); --color-diff-del-word: var(--diff-del-word);
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
@@ -125,10 +137,17 @@ input, textarea, [contenteditable] { user-select: text; cursor: text; }
 @layer base {
   button:not(:disabled), [role=button], a[href] { cursor: pointer; }
   button { transition: background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, transform .1s ease-out; }
-  button:not(:disabled):hover { background-color: var(--hover); }
+  button:not(:disabled):hover { background-color: var(--color-hover); }
   /* tactile press without filter:brightness dimming ghost button text or creating stacking contexts (review 25, P4) */
-  button.bg-accent:not(:disabled):active, button.border:not(:disabled):active { transform: scale(0.985); }
+  button:is(.bg-accent, .border, .bg-ink):not(:disabled):active { transform: scale(0.985); }
 }
+/* a press shows on all that lights up under the pointer (review 29: on 51 of 224 kinds of control it did, by the scale
+   alone): the hover's fill turns to `press`, at once, and eases back; faint words go a step up, so they still read 4.5:1. A
+   row does not go in when a button inside it is pressed, unless that one leaves its fill to the row (the picker's). What
+   answers by itself (a Segmented's key, a switch, an accent's swatch) has no fill to turn. */
+:is(button, a, [role=button], .hover\:bg-hover):active:not(:disabled, [aria-disabled=true], :has(button:active:not(.hover\:bg-transparent))) { --color-hover: var(--press); --color-faint: var(--muted); transition-duration: 0s; }
+/* what cannot be used does not light up either */
+:is(button, [role=button]):is(:disabled, [aria-disabled=true]) { --color-hover: transparent; }
 /* bespoke warm thin scrollbars for Windows WebView2 & Linux WebKitGTK (macOS overlay scrollbars stay unaffected; review 25, X1) */
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
@@ -137,10 +156,12 @@ input, textarea, [contenteditable] { user-select: text; cursor: text; }
 ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 /* a button with a border (the pills, Share, Check, Keep) takes an accent-tinted one on hover: seen at once in both themes,
    where a lighter background alone barely showed in dark mode (2026-11-18); text contrast is untouched */
-button.border:not(:disabled):hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+button.border:not(:disabled, [aria-disabled=true]):hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
 /* the accent buttons (Send, Enable, Start) darken on hover */
 button.bg-accent:not(:disabled):hover { background-color: var(--accent-ink); }
 .dark button.bg-accent:not(:disabled):hover { filter: brightness(1.1); background-color: var(--accent); }
+button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, var(--accent-ink) 86%, #000); }
+.dark button.bg-accent:not(:disabled):active { filter: brightness(.92); }
 /* another conversation on screen comes in (fades up), so a switch is seen, not a jump cut (2026-11-18) */
 @keyframes tz-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .tz-enter { animation: tz-enter .2s ease-out; }
@@ -228,11 +249,6 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* break-word: a long link, path or unbroken word wraps inside the sheet (it ran off it and the transcript scrolled
    sideways, design review 11); not `anywhere`, which would let a table's columns shrink to one letter */
 .prose-answer { font-family: var(--font-prose); font-size: 15.5px; line-height: 1.62; user-select: text; overflow-wrap: break-word; }
-/* One selection cue for the current conversation, settings page and reviewed file.
-   Keep the edge on hover too, without changing row width or covering the focus ring. */
-:is(aside[aria-label=Conversations] a, nav[aria-label=Settings] button, nav[aria-label="Changed files"] button)[aria-current] {
-  box-shadow: inset 2px 0 var(--accent);
-}
 [data-composer]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
 /* The composer is the single raised writing surface. Leave a second line on the start page,
    without taking transcript space once a conversation begins. */
@@ -251,8 +267,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .tz-slip thead th { padding-top: 5px; }
 .tz-slip tbody tr:hover { background: var(--hover); }
 .tz-slip table { line-height: 1.65; }
-[role=dialog][aria-label=Commands] [data-i] { width: calc(100% - 12px); margin: 1px 6px; border-radius: 6px; }
-[role=dialog][aria-label=Commands] [data-i].bg-selected { box-shadow: inset 2px 0 var(--accent); }
+[role=dialog][aria-label=Commands] [data-i] { width: calc(100% - 10px); margin: 1px 5px; border-radius: 7px; }
 [role=dialog][aria-label=Commands] mark { color: var(--accent-ink); font-weight: 600; background: transparent; }
 [role=dialog][aria-label="Model and effort"] [role=tab] { min-height: 26px; border-radius: 6px; }
 [role=dialog][aria-label="Model and effort"] [data-row] { min-height: 32px; }
@@ -273,7 +288,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--field) 55%, transparent);
   border-bottom: 1px solid var(--line-soft); font-family: var(--font-ui); font-size: 11.5px; color: var(--faint); }
 .prose-answer .code-head button { display: inline-flex; flex: none; min-height: 24px; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
-.prose-answer .code-head button:hover { background: var(--hover); color: var(--ink); }
+.prose-answer .code-head button:hover { background: var(--color-hover); color: var(--ink); }
 .prose-answer .code-head button[aria-pressed=true] { background: var(--selected); color: var(--accent-ink); }
 .prose-answer .code-block pre { line-height: 1.65; }
 .prose-answer .code-block pre code { white-space: inherit; }
@@ -305,7 +320,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer del { color: var(--muted); }
 .prose-answer li.task { list-style: none; }
 .prose-answer .task-box { display: inline-grid; place-items: center; width: 14px; height: 14px; margin: 0 7px 0 -21px; vertical-align: -2px;
-  border: 1.5px solid var(--line-strong); border-radius: 4px; color: var(--ink-2); }
+  border: 1.5px solid var(--control); border-radius: 4px; color: var(--ink-2); }
 .prose-answer .table-wrap { overflow-x: auto; margin: 0 0 12px; }
 /* tables: rules between rows and a quiet header, numbers in tabular figures; the full grid was the heaviest thing on the page
    (design review 10) */
@@ -387,7 +402,8 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
    in the line's own colour (not the accent-tinted border of other bordered buttons), and the first one's icon where the
    box's text starts. Full and plan keep their tints */
 button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz-pill:not(.tz-mode-full, .tz-mode-plan):focus-visible { border-color: var(--line-strong); }
-.tz-pills > span:first-child > button.tz-pill:not(.tz-mode-full, .tz-mode-plan) { margin-left: -9px; }
+/* (its width with the 9 px it hangs out by: held to 100% of a place 9 px short, "Chat" was cut to "C…", review 29) */
+.tz-pills > span:first-child > button.tz-pill:not(.tz-mode-full, .tz-mode-plan) { margin-left: -9px; max-width: calc(100% + 9px); }
 /* the conversation's numbers in the composer (Stats.tsx ConvNumbers): a short row drops the cache's share, then the cost's
    words, then "of 128k", then the cache's warmth (`data-drop`, set as it fits), and never wraps */
 .tz-nums[data-drop="1"] .tz-n1, .tz-nums[data-drop="2"] :is(.tz-n1, .tz-n2), .tz-nums[data-drop="3"] :is(.tz-n1, .tz-n2, .tz-n3),
@@ -418,5 +434,5 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 @media (prefers-reduced-motion: reduce) { .tz-desk-grain::before { display: none; } }
 
 /* sliding active thumb for Segmented (review 24, S4) */
-.tz-seg-thumb { position: absolute; border-radius: 5px; background: var(--card); box-shadow: 0 0 0 1px var(--line-strong);
+.tz-seg-thumb { position: absolute; border-radius: 5px; background: var(--key); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px #23211914;
   transition: left .18s cubic-bezier(0.2, 0, 0, 1), top .18s cubic-bezier(0.2, 0, 0, 1), width .18s cubic-bezier(0.2, 0, 0, 1), height .18s cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }

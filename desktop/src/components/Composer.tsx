@@ -11,7 +11,7 @@ import { Slot } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
-import { accentButton, quietButton } from "./Controls";
+import { MenuRule, accentButton, menuItem, menuRow, quietButton } from "./Controls";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
  * calls they make, and `attach` to put file paths into the box. */
@@ -146,7 +146,7 @@ export const MODES: [string, string][] = [
 
 // one line always (a narrow window wrapped "Opus 5.5" onto two), and readable while a reply runs (faded, they read as broken).
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
-const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-muted";
+const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
 export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
@@ -417,7 +417,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
           {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
               focus stays in the box once it is gone (review 18: it fell to the page) */}
           {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
-            className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas">
+            className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas hover:bg-ink-2">
             {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
           {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
@@ -466,12 +466,12 @@ function CompleteMenu({ items, empty, sel, onHover, onPick }: { items: Pick[]; e
           <span className="flex-none text-[11.5px]">Esc to dismiss</span>
         </div>
       ) : <>
-        <div className="overflow-y-auto py-1">
+        <div className="overflow-y-auto py-[5px]">
           {items.map((p, i) => (
             <button key={`${p.text}\n${p.earlier?.id ?? ""}`} role="option" aria-selected={i === sel} tabIndex={-1} ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
               onMouseEnter={() => onHover(i)} onClick={() => onPick(p)}
               title={`${p.label} — ${p.about}`} id={`tz-option-${i}`}
-              className={`flex w-full items-baseline gap-2.5 px-3.5 py-1.5 text-left ${i === sel ? "bg-selected shadow-[inset_2px_0_var(--accent)]" : ""}`}>
+              className={`mx-[5px] flex w-[calc(100%-10px)] items-baseline gap-2.5 rounded-md px-[9px] py-1.5 text-left ${i === sel ? "bg-selected" : ""}`}>
               <span className="max-w-[65%] truncate font-mono text-[12.5px] text-ink">{p.label}</span>
               <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>
             </button>
@@ -565,18 +565,19 @@ export function WherePill({ composer: c }: { composer: ComposerBag }) {
         <Menu onClose={() => setOpen(false)} width={280}>
           {w.choices.map((ch) => (
             <Fragment key={ch.path ?? "chat"}>
-            <button role="menuitemradio" aria-checked={here(ch)} onClick={() => { setOpen(false); w.pick(ch.path); }} title={ch.hint} className="flex w-full items-center gap-2 px-3 py-[6px] text-left hover:bg-hover">
+            <button role="menuitemradio" aria-checked={here(ch)} onClick={() => { setOpen(false); w.pick(ch.path); }} title={ch.hint} className={`${menuRow} items-center py-[6px]`}>
               <span className="w-3.5 flex-none text-accent">{here(ch) && <Check size={14} strokeWidth={1.75} />}</span>
               <span className="min-w-0 flex-1"><span className="block truncate text-ink">{ch.label}</span><span className="block truncate text-[11.5px] text-faint">{ch.hint}</span></span>
             </button>
             {/* under the project it runs in: the same project, on a branch and folder of its own */}
             {w.folder && w.worktree && here(ch) && ch.path && (
-              <button role="menuitem" onClick={() => { setOpen(false); w.worktree!(); }} title="A branch and folder of its own" className="flex w-full items-center gap-2 py-[5px] pl-[34px] pr-3 text-left text-[12.5px] text-ink-2 hover:bg-hover">
+              <button role="menuitem" onClick={() => { setOpen(false); w.worktree!(); }} title="A branch and folder of its own" className={`${menuItem} pl-[29px]! text-[12.5px]`}>
                 <GitBranch size={13} strokeWidth={1.5} className="flex-none text-muted" />New conversation in a worktree</button>
             )}
             </Fragment>
           ))}
-          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder(); }} className="flex w-full items-center gap-2 border-t border-line-soft px-3 py-[6px] text-left text-ink hover:bg-hover">
+          <MenuRule />
+          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder(); }} className={menuItem}>
             <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Open a folder…</button>
         </Menu>
       )}
@@ -601,7 +602,7 @@ export function ModePill({ composer: c }: { composer: ComposerBag }) {
       {open && (
         <Menu onClose={() => setOpen(false)} width={320}>
           {MODES.map(([m, about]) => (
-            <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); }} className="flex w-full items-start gap-2 px-3 py-[6px] text-left hover:bg-hover">
+            <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); }} className={`${menuRow} items-start py-[6px]`}>
               <span className="mt-0.5 w-3.5 flex-none text-accent">{m === c.session.mode && <Check size={14} strokeWidth={1.75} />}</span>
               <span><span className="block text-ink">{capital(m)}</span><span className="block text-[11.5px] text-faint">{about}</span></span>
             </button>
@@ -656,7 +657,7 @@ export function SellerPill({ composer: c }: { composer: ComposerBag }) {
   const current = c.models?.choices.find((m) => m.current);
   if (!current?.sellers?.length || c.sendBlocked) return null;
   const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); };
-  const radio = "flex w-full items-start gap-2 px-3 py-[6px] text-left hover:bg-hover";
+  const radio = `${menuRow} items-start py-[6px]`;
   return (
     <span className="relative">
       <button disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={pill}>
@@ -668,7 +669,7 @@ export function SellerPill({ composer: c }: { composer: ComposerBag }) {
             <span className="mt-0.5 w-3.5 flex-none text-accent">{!current.seller && <Check size={14} strokeWidth={1.75} />}</span>
             <span><span className="block text-ink">Any seller</span><span className="block text-[11.5px] text-faint">The gateway picks one a call, billed at that seller's price</span></span>
           </button>
-          <div className="max-h-[50vh] overflow-y-auto border-t border-line-soft">
+          <div className="mt-[5px] max-h-[50vh] overflow-y-auto border-t border-line-soft pt-[5px]">
             {current.sellers.map((s) => (
               <button key={s.model} role="menuitemradio" aria-checked={s.name === current.seller} onClick={() => pick(s.model)} className={radio}>
                 <span className="mt-0.5 w-3.5 flex-none text-accent">{s.name === current.seller && <Check size={14} strokeWidth={1.75} />}</span>

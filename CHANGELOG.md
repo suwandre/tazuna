@@ -16,11 +16,13 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: keep what you wrote when tazuna is interrupted
+## Unreleased: keep what you wrote when tazuna is interrupted, and clearer controls
 
 What changes for you: quit, close the terminal or crash in the middle of a reply, and the conversation is in the list
 with what it had written, and what you had queued or typed is back in its box, in order. One exception: text typed in
-the terminal and not sent is lost when tazuna is killed outright or the power goes.
+the terminal and not sent is lost when tazuna is killed outright or the power goes. In the window, buttons and rows
+answer a press, switches show on and off by shape as well as colour, and a button that can't be used yet can still be
+read.
 
 - **Queue:** after a reply that failed or was cut off, queued messages wait instead of going into the same failure. On
   desktop they say why; **Send now**, Retry or a new message moves on. In the terminal they return to the box on the own loop;
@@ -31,11 +33,17 @@ the terminal and not sent is lost when tazuna is killed outright or the power go
   Typing on while a new conversation's first reply begins keeps your words in order.
 - **Terminal:** closing the window stops the agent. The own loop's went on running commands and writing files alone.
   `kill` puts the screen back as it was before tazuna started.
+- **Controls (desktop):** the chosen row of every list has the accent on its left edge and keeps its colour under the
+  pointer. Rows in menus, the model picker and the `/` and `@` menu are inset and rounded, as in the sidebar. An undone
+  turn no longer offers a Diff button that does nothing. "Chat" is no longer cut to "C…" on the start page, the model
+  picker's prices line up with their heading, and plan use is easier to see in Usage's chart.
 
-Mac arm64 builds, 0.9.0 → this: CLI 8,281,600 → 8,298,304 bytes; desktop JS + CSS, summed per-file gzip at level 9,
-362,414 → 364,868 bytes. Terminal UI over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2 MB, CPU 2.2 and 2.3 → 2.4 and
-2.3%, startup 6 ms on both. 629 Rust tests passed, 5 ignored. 64 interruption checks in Chromium and in WebKit, 29 in the
-terminal. No prompt, tool or routing change, so no token or quality run. No paid model calls.
+Mac arm64 builds: CLI, 0.9.0 → this, 8,281,600 → 8,298,304 bytes; desktop JS + CSS, summed per-file gzip at level 9,
+0.9.1 → this, 363,607 → 366,659 bytes. Terminal UI, 0.9.0 → this, over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2
+MB, CPU 2.2 and 2.3 → 2.4 and 2.3%, startup 6 ms on both. 629 Rust tests passed, 5 ignored. 64 interruption checks in
+Chromium and in WebKit, 29 in the terminal; a new check of colours and controls (`desktop/review/looks.cjs`), 1,650 in
+each engine. Kinds of control that answer a press: 51 of 224 → 196 of 223. No prompt, tool or routing change, so no
+token or quality run. No paid model calls.
 
 ## 0.9.1 (2026-12-22): desktop only, Geist for the window on Windows
 

@@ -366,7 +366,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
                 <span className="flex-1" />
                 <button type="button" role="checkbox" aria-checked={isViewed} onClick={() => toggleViewed(f.path)}
                   className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-[12px] hover:bg-hover ${isViewed ? "text-ok" : "text-muted hover:text-ink"}`}>
-                  <span aria-hidden="true" className={`grid size-3.5 place-items-center rounded-[4px] border-[1.5px] ${isViewed ? "border-accent bg-accent text-on-accent" : "border-line-strong"}`}>{isViewed && <Check size={10} strokeWidth={3} />}</span>
+                  <span aria-hidden="true" className={`grid size-3.5 place-items-center rounded-[4px] border-[1.5px] ${isViewed ? "border-accent bg-accent text-on-accent" : "border-control"}`}>{isViewed && <Check size={10} strokeWidth={3} />}</span>
                   Viewed
                 </button>
                 {!f.binary && canMutate && <>

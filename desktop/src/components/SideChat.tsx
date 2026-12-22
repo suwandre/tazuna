@@ -100,7 +100,7 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over, draft,
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-ink outline-none placeholder:text-faint" />
           {/* Stop stays visible beside Send while typing during a busy reply */}
-          {busy && <button onClick={onStop} title="Stop (Esc)" aria-label="Stop" className="grid size-[28px] flex-none place-items-center rounded-full bg-ink text-canvas"><Square size={11} strokeWidth={2} fill="currentColor" /></button>}
+          {busy && <button onClick={onStop} title="Stop (Esc)" aria-label="Stop" className="grid size-[28px] flex-none place-items-center rounded-full bg-ink text-canvas hover:bg-ink-2"><Square size={11} strokeWidth={2} fill="currentColor" /></button>}
           {(!busy || text.trim()) && <button onClick={send} disabled={sending || !text.trim() || !ready} title="Send (Enter)" aria-label="Send"
             className={`grid size-[28px] flex-none place-items-center rounded-full ${text.trim() && ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={15} strokeWidth={1.75} /></button>}
         </div>

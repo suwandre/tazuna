@@ -43,7 +43,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, w
       {thumb && <span aria-hidden="true" className="tz-seg-thumb" style={{ left: thumb.left, top: thumb.top, width: thumb.width, height: thumb.height }} />}
       {options.map(([v, l], i) => (
         <button key={v} {...role(v)} tabIndex={i === Math.max(0, at) ? 0 : -1} onClick={() => onChange(v)}
-          className={`relative z-[1] whitespace-nowrap rounded-[5px] px-[11px] py-[3px] hover:bg-transparent ${v === value ? "font-medium text-ink" : "text-muted hover:text-ink"} ${!thumb && v === value ? "bg-card shadow-[0_0_0_1px_var(--line-strong)]" : ""}`}>{l}</button>
+          className={`relative z-[1] whitespace-nowrap rounded-[5px] px-[11px] py-[3px] hover:bg-transparent ${v === value ? "font-medium text-ink" : "text-muted hover:text-ink"} ${!thumb && v === value ? "bg-key shadow-[0_0_0_1px_var(--line-strong)]" : ""}`}>{l}</button>
       ))}
     </span>
   );
@@ -76,10 +76,13 @@ export function Swatches<T extends string>({ value, options, onChange, label }: 
   );
 }
 
+/** One look for a button that cannot be used (review 29: five strengths of fading, its words down to 1.6:1): flat, its words
+ * faint but read, no hover. One that is busy (aria-disabled, "Saving…") keeps its look at 60%; an icon alone goes to 40%. */
+const flat = "disabled:cursor-default disabled:border-line disabled:text-faint";
 /** The quiet button beside the one accent button (Cancel, Later, Close, Skip): bordered, on the card's fill. */
-export const quietButton = "rounded-md border border-line-strong bg-card px-2.5 py-[3px] text-[12.5px] text-ink hover:bg-hover disabled:opacity-40";
+export const quietButton = `rounded-md border border-line-strong bg-card px-2.5 py-[3px] text-[12.5px] text-ink hover:bg-hover disabled:bg-transparent ${flat}`;
 /** The one accent button of a dialog or a bar. */
-export const accentButton = "rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:opacity-40";
+export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 
 /** A dialog's frame: one of four widths (420 for a question or a short sheet), never wider or taller than the window less
  * its margin, the pop shadow; its body is the sheet's fill (`main`), its groups are cards with a hairline. The command
@@ -94,8 +97,8 @@ export function CheckRow({ on, onChange, disabled, children }: { on: boolean; on
   return (
     // tabIndex: WebKit's Tab skips buttons (the sidebar's rows do the same)
     <button type="button" role="checkbox" aria-checked={on} disabled={disabled} onClick={onChange} tabIndex={0}
-      className="flex w-full items-center gap-2.5 rounded-md px-2 py-[5px] text-left outline-offset-[-2px] enabled:hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:opacity-50">
-      <span aria-hidden="true" className={`grid size-3.5 flex-none place-items-center rounded-[4px] border-[1.5px] ${on ? "border-accent bg-accent text-on-accent" : "border-line-strong"}`}>
+      className="flex w-full items-center gap-2.5 rounded-md px-2 py-[5px] text-left outline-offset-[-2px] enabled:hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:opacity-60">
+      <span aria-hidden="true" className={`grid size-3.5 flex-none place-items-center rounded-[4px] border-[1.5px] ${on ? "border-accent bg-accent text-on-accent" : "border-control"}`}>
         {on && <Check size={10} strokeWidth={3} />}</span>
       {children}
     </button>
@@ -137,10 +140,13 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
   };
   return createPortal(
     <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, opacity: pos ? undefined : 0 }}
-      className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-1 text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
+      className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-[5px] text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
       {children}
     </div>, document.body);
 }
+/** A row of any floating list (a menu, the picker, the / menu): inset and rounded as the palette's and the sidebar's are, its
+ * words 12 px in, under a heading's (review 29: these ran edge to edge, square in a round box). */
+export const menuRow = "mx-[5px] flex w-[calc(100%-10px)] gap-2 rounded-md px-[7px] text-left hover:bg-hover disabled:cursor-default disabled:text-faint";
 /** A PopMenu's item, and the hairline between two groups of them. */
-export const menuItem = "flex w-full items-center gap-2 px-3 py-[5px] text-left text-ink hover:bg-hover";
-export const MenuRule = () => <div role="separator" className="my-1 border-t border-line-soft" />;
+export const menuItem = `${menuRow} items-center py-[5px] text-ink`;
+export const MenuRule = () => <div role="separator" className="my-[5px] border-t border-line-soft" />;

@@ -1,8 +1,8 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 28 (2026-12-22), which did P0. Work through the remaining desktop (D), CLI (C) and shared (S)
-checks. Record each result with the version, platform and evidence. A check is not a request to add a feature. Keep the comparison IDs
-stable; the original captures are local, not a dependency of this roadmap.
+Resume here after review 29 (2026-12-22), which did D1; review 28 did P0. Next is D2. Work through the remaining desktop
+(D), CLI (C) and shared (S) checks. Record each result with the version, platform and evidence. A check is not a request
+to add a feature. Keep the comparison IDs stable; the original captures are local, not a dependency of this roadmap.
 
 Keep the small footprint and the paper-like desktop in [DESIGN.md](../desktop/DESIGN.md). Prioritize preserving
 work, readable answers and honest cost receipts over decoration. Compare first-run guidance, keyboard navigation and
@@ -34,10 +34,11 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 
 - [x] **P0 · Interruption.** Exit mid-send; check queue ordering across crashes, simultaneous provider failures and
   pasted images still in flight when switching threads. Done in review 28: results below.
-- [ ] **D1 · Art direction.** Assess every screen in grayscale, disabled and pressed combinations, radii and shadows,
-  and each accent against each background.
+- [x] **D1 · Art direction.** Assess every screen in grayscale, disabled and pressed combinations, radii and shadows,
+  and each accent against each background. Done in review 29: results below.
 - [ ] **D2 · Composer.** Native drag overlay and picture selection, partial multi-file paste order, arbitrary undo,
-  long drafts and overlapping menus at every size.
+  long drafts and overlapping menus at every size. From review 29: a menu with no room below its button covers the button
+  (Usage's range), and the menu of where a conversation runs opens 9 px right of its pill.
 - [ ] **D3 · Reading.** Long answers, high-rate streaming stability, cross-platform MathML, selection across folded
   turns and opening code in a real editor.
 - [ ] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
@@ -94,6 +95,33 @@ terminal's box and not sent is lost on SIGKILL or a power cut. On the Claude pat
 finish the turn it is in (read from the code, not run: it needs paid calls). Windows and Linux were not run. After a
 crash in the first moments, a message can be both in the box and in the listed conversation.
 
+## D1 results (review 29, 2026-12-22)
+
+55 screens in light and in dark, each in colour, in grayscale and under all six accents, and every kind of control on
+them at rest, under the pointer, pressed, focused and switched off. The desktop's built window over the fixture bridge,
+in WebKit and Chromium on macOS. "Before" is 0.9.1 with P0. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| Accents against each background, both themes | All six pass | The same |
+| Grayscale | Holds, but for a failed lane in the lanes menu, told by its dot's colour alone | It says "error" |
+| Kinds of control that answer a press | 51 of 224 | 196 of 223; the rest are choices that move by themselves, and links in text |
+| Words on what cannot be used | Five strengths of fading, down to 1.6:1 | One flat look, 4.9:1 or more |
+| Switches | Off 1.5:1; on in dark, a white knob at 1.7-2.6:1 | 3:1 or more, and told apart by shape |
+| The chosen row of a list | A ring in some, an edge in others; lost its fill under the pointer | The accent's edge in all, the fill stays |
+| Rows in menus, the picker, the / and @ menu | Square, edge to edge in a round box | Inset and rounded, as in the sidebar |
+| Segmented in dark | The chosen key darker than its track | Lighter, as in light |
+| Radii and shadows | One shadow of Tailwind's own, on the switch | Only what DESIGN.md lists |
+
+Found on the way: "Chat" cut to "C…" on the start page, the picker's prices 8 px off their heading, a failed reply's two
+actions run together, a dead Diff button on an undone turn, and the bars for plan use at 1.8:1 (now 2.3:1 light, 2.7:1
+dark; they have no words on them, and a legend). All fixed. The rules are in DESIGN.md under States.
+
+Known limits: under a dark popover's pointer the row's fill is faint (1.12:1), because faint text has to read on it. The
+native Windows and Linux windows were not looked at.
+
+Workflows (80) and journeys (66) pass in both engines. The sweep fails the same 130 known steps before and after.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -112,10 +140,11 @@ The 19 ideas not advised in review 27:
 ## Evidence and next verification
 
 Review 27 recorded 85 baseline, 105 newly implemented and 106 sampled checklist items. The Rust suite, 28 terminal
-layout samples (Zen and Cockpit, light and dark, seven sizes from 40×12 to 220×60), and 36 automated accessibility
-scans are not exhaustive native QA. Use `cargo test --locked`, build `desktop` with `npm ci` and `npm run build`,
-then serve `desktop/dist` locally. Run [workflows](../desktop/review/workflows.cjs) and
-[journeys](../desktop/review/journeys.cjs) in Chromium and WebKit with the fixture bridge. No model is needed.
-Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
-[sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so compare
-it with an unmodified build until it is brought up to date.
+layout samples (Zen and Cockpit, light and dark, seven sizes from 40×12 to 220×60), and 36 automated accessibility scans
+are not exhaustive native QA. Use `cargo test --locked`, build `desktop` with `npm ci` and `npm run build`, then serve
+`desktop/dist` locally. Run [workflows](../desktop/review/workflows.cjs) and [journeys](../desktop/review/journeys.cjs)
+in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../desktop/review/looks.cjs) checks every
+accent on every ground without a browser, and the controls' states on a built window. Record build metrics in the
+[changelog](../CHANGELOG.md) and keep live provider testing separate. [sweep](../desktop/review/sweep.cjs) is behind the
+interface: 122 of its checks fail on 0.9.0 itself (review 28), so compare it with an unmodified build until it is
+brought up to date.

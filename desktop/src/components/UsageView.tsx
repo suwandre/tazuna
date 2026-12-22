@@ -449,13 +449,13 @@ function Bars({ bars, unit, plans, within }: { bars: Bar[]; unit: Unit; /** what
             {/* the paid part solid on top, the plan's (counted at API prices, not billed) light under it: one colour in two
                 strengths; the paid part was a dark pixel-high cap nobody could see (design review 10) */}
             <span className={`block w-full rounded-t-[3px] ${at === i ? "bg-live-ink" : "bg-live"}`} style={{ height: bar.api ? `${Math.max(3, (100 * bar.api) / max)}%` : 0 }} />
-            <span className={`block w-full ${bar.api ? "" : "rounded-t-[3px]"} ${at === i ? "bg-[color-mix(in_srgb,var(--live)_55%,var(--card))]" : "bg-[color-mix(in_srgb,var(--live)_38%,var(--card))]"}`} style={{ height: bar.plan ? `${Math.max(2, (100 * bar.plan) / max)}%` : 0 }} />
+            <span className={`block w-full ${bar.api ? "" : "rounded-t-[3px]"} ${at === i ? "bg-[color-mix(in_srgb,var(--live)_64%,var(--card))]" : "bg-[color-mix(in_srgb,var(--live)_50%,var(--card))]"}`} style={{ height: bar.plan ? `${Math.max(2, (100 * bar.plan) / max)}%` : 0 }} />
           </span>
         ))}
       </div>
       <div className="mt-1.5 flex justify-between text-[11px] tabular-nums text-faint"><span>{name(bars[0])}</span><span>max {money(max)} {perUnit(unit)}</span><span>{name(bars[bars.length - 1])}</span></div>
       <div className="mt-1.5 flex gap-3.5 text-[11.5px] text-muted">
-        <span className="flex items-center gap-1.5"><i className="size-2 rounded-sm bg-[color-mix(in_srgb,var(--live)_38%,var(--card))]" />{plans}, at API prices</span>
+        <span className="flex items-center gap-1.5"><i className="size-2 rounded-sm bg-[color-mix(in_srgb,var(--live)_50%,var(--card))]" />{plans}, at API prices</span>
         <span className="flex items-center gap-1.5"><i className="size-2 rounded-sm bg-live" />Paid APIs</span>
       </div>
       {d && (

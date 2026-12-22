@@ -551,10 +551,10 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       {dest && <PopMenu at={dest.at} label="Move to" onClose={() => setDest(null)}>
         <div className="px-3 pb-0.5 pt-1 text-[11.5px] text-faint">Move to</div>
         {places.map((pl) => <Fragment key={pl.dir}>
-          <button role="menuitem" disabled={!fits(dest.item, { dir: pl.dir })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir }); }} className={`${menuItem} disabled:cursor-default disabled:!text-faint`}>
+          <button role="menuitem" disabled={!fits(dest.item, { dir: pl.dir })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir }); }} className={menuItem}>
             {pl.dir === home ? <MessageSquare size={14} strokeWidth={1.5} className="text-muted" /> : <FolderOpen size={14} strokeWidth={1.5} className="text-muted" />}{pl.name}</button>
           {dest.item.kind === "chat" && pl.groups.map((g) => <button key={g} role="menuitem" disabled={!fits(dest.item, { dir: pl.dir, group: g })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir, group: g }); }}
-            style={{ paddingLeft: 30 }} className={`${menuItem} disabled:cursor-default disabled:!text-faint`}><Layers size={14} strokeWidth={1.5} className="text-muted" />{g}</button>)}
+            style={{ paddingLeft: 25 }} className={menuItem}><Layers size={14} strokeWidth={1.5} className="text-muted" />{g}</button>)}
         </Fragment>)}
       </PopMenu>}
       {removed.length > 0 && <RemovedGroup rows={removed} onRestore={onRestore} />}

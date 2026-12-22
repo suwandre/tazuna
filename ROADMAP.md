@@ -336,6 +336,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 29 (D1): a list's chosen row has the accent on its left edge everywhere, reversing design review 13's
+  ring: the ring squared the rows of the picker and the / menu, and the sidebar, Settings and the palette had left it
+  already. What cannot be used is flat with faint words instead of see-through: five strengths of fading took words down
+  to 1.6:1. A press shows on all that lights up under the pointer, by a fill that goes in (a token, no script).
 - 2026-12-22, review 28 (P0): messages queued behind a reply go on by themselves only after a reply that came. After one
   that failed or was cut off they wait (window: on hold, with Send now; terminal, own loop: back in the box; claude
   keeps its own queue). They went one after another into a provider that was down, each a failed call and maybe a billed

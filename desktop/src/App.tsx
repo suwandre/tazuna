@@ -1833,7 +1833,7 @@ function SideChip() {
   const h = useContext(HeaderCtx);
   // an icon like the panel's button beside it (it was the header's one text pill)
   return h.side ? <button onClick={h.side} aria-pressed={h.sideOpen} aria-label="Side chat" title="Side chat: ask about this conversation; nothing in it goes back"
-    className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
+    className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
 }
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
 /** The apps the folder's menu opens it in, by the ids the shell sends. */
@@ -1994,7 +1994,7 @@ function PanelChip() {
   const h = useContext(HeaderCtx), n = h.files ?? 0;
   const what = `${h.panelOpen ? "Close" : "Open"} the work panel${n ? `: ${n} file${n === 1 ? "" : "s"} changed` : ""}`;
   return h.togglePanel ? <button data-panel onClick={h.togglePanel} aria-pressed={h.panelOpen} aria-label={what} title={`${what} (${keysOf("⌘\\")})`}
-    className={`flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 ${h.panelOpen ? "bg-field text-ink" : "text-muted hover:text-ink"}`}><PanelRight size={16} strokeWidth={1.5} />
+    className={`flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 ${h.panelOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><PanelRight size={16} strokeWidth={1.5} />
     {n > 0 && <span className="text-[12px] font-medium tabular-nums text-ink-2">{n}</span>}</button> : null;
 }
 // the cost moved to the status bar (desktop 0.1.71): CostChip stays exported for a plugin that wants it in the header
@@ -2023,7 +2023,7 @@ function LanesChip({ lanes, views, activeTid, onSwitch, onCompare }: {
           <span className={`size-1.5 flex-none rounded-full ${!s || s.running ? "bg-live" : s.error ? "bg-bad" : "bg-ok"}`} aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{modelLabel(l.model.model)}</span>
           <span className="flex-none text-[11.5px] tabular-nums text-faint">
-            {!s ? "starting…" : s.running ? "working…" : s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)}
+            {!s ? "starting…" : s.running ? "working…" : s.error ? <span className="text-bad">error</span> : s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)}
           </span>
         </button>
       ))}

@@ -97,7 +97,7 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__lean__/, "");
   const what = asking.what;
-  const btn = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-50";
+  const btn = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-60";
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;

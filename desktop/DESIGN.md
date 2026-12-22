@@ -32,7 +32,10 @@ colors:
     diff-del: "bad at 9% (on card #f7ede9)"
     diff-add-word: "ok at 20%"
     diff-del-word: "bad at 20%"
-    scrim: "#1d1b1640"
+    press: "#dfdacf"
+    control: "#857f73"
+    key: "card"
+    scrim: "#ece7dcb8"
     desk: "#efebe3"
   dark:
     canvas: "#171613"
@@ -63,7 +66,10 @@ colors:
     diff-del: "bad at 10% (on card #3a302b)"
     diff-add-word: "ok at 18%"
     diff-del-word: "bad at 18%"
-    scrim: "#0000008c"
+    press: "#1c1a17"
+    control: "#827d73"
+    key: "#45413a"
+    scrim: "#0d0c0a99"
     desk: "#121110"
 typography:
   ui: { family: "-apple-system, BlinkMacSystemFont, \"Segoe UI\"", fallback: "system-ui, sans-serif", size: 13.5px, line-height: 1.5 }
@@ -73,7 +79,7 @@ typography:
   label: { family: ui, size: 11.5px, weight: 500 }
   number: { family: ui, size: 22px, weight: 600, tracking: -0.02em }
 spacing: { unit: 4px, scale: [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32] }
-radius: { sm: 6px, md: 7px, lg: 10px, xl: 14px, pill: 999px }
+radius: { xs: 4px, key: 5px, sm: 6px, md: 7px, lg: 10px, xl: 14px, pill: 999px }
 elevation:
   none: none
   composer: "0 1px 2px #2321190d, 0 4px 14px #23211908"
@@ -118,7 +124,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 
 ## Colour use
 - `accent` (the user's choice, below) marks the one thing to act on and what is chosen: the send button, a switch that is
-  on, the focus ring, the selected row (ringed in it, so never taken for a hovered one), selected text. `live`, a fixed
+  on, the focus ring, the selected row (its left edge, so never taken for a hovered one), selected text. `live`, a fixed
   ai-iro (Ai's own pair), marks the live state: the running thread and its dots and spinners, progress fills and meters,
   the plan pill (design review 13). Never decoration, never more than one accented control per area.
 - The accent is the user's (Settings › Appearance, design review 13, D2): Ai (the default), Indigo, Jade, Amber, Rose or
@@ -524,9 +530,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   turn. Then Pull request (state, CI, Checks and reviews), your messages, then the user's own panels.
 
 ## Components we own
-Segmented (a raised key on a `field` track; the `selected` fill is only a list's selected row; a radio group: one Tab stop,
-the arrows, Home and End choose), `quietButton` (every bordered button that is not the accent one: Cancel, Later, Diff,
-Review, Retry), `accentButton` and `dialogShell` (420, 600, 780 or 860 px wide, never past the window less 5 rem, the
+Segmented (a raised key, `key`, on a `field` track, lighter than it in both themes; the `selected` fill is only a list's
+selected row; a radio group: one Tab stop, the arrows, Home and End choose), `quietButton` (every bordered button that is
+not the accent one: Cancel, Later, Diff, Review, Retry), `accentButton` and `dialogShell` (420, 600, 780 or 860 px wide, never past the window less 5 rem, the
 `pop` shadow; its body is `main`, its groups are `card` with a hairline; the command palette alone keeps its own
 geometry: 560 px near the window's top, at most 60% of its height), Swatches (the accent's: round, a radio group with
 Segmented's keys, the chosen one ringed in ink), CheckRow (several that can be on together: a drawn 14 px box, the accent
@@ -552,10 +558,36 @@ the subagents' pill and popover, the Subagents tab and its detail, a subagent's 
 stat row (components/Stats.tsx: a sparkline is one 2 px line, its last point marked, a tip "call N · value" on hover or the
 arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse these before adding new ones; add new ones here when they are made.
 
+## States
+Design review 29 went through every screen in grayscale, every control's states and every accent on every ground
+(`review/looks.cjs` checks what follows; run it before a colour or a control changes).
+- Colour is never the only sign: a state has a word, a shape or a place too (+ and −, a check or a cross, "stopped", the
+  chosen row's edge). A window in grayscale must say the same.
+- One chosen row in every list (the sidebar, Settings, the review's files, the palette, the picker, the / and @ menu):
+  the `selected` fill and the accent's 2 px left edge, kept under the pointer. Its fill has a hovered row's lightness
+  under every accent (1.00-1.09:1), so the edge is what tells them apart. A chip has its accent border instead, no
+  second ring.
+- One row shape in all that floats (`menuRow`, Controls.tsx): 5 px in from the menu's sides, 7 px corners, its words 12
+  px in, under a heading's. A footer under a rule runs edge to edge.
+- Pressed: the fill goes from `hover` to `press` at once and eases back, on all that lights up under the pointer; it
+  goes in, so it is darker in both themes. Buttons with a border or a fill of their own also shrink 1.5%. What answers
+  by itself (a Segmented, a switch, a swatch) has nothing more. Faint words go up to `muted` on it; a result's colour
+  reads 4.2:1 there, for that moment.
+- Cannot be used: flat (no fill, a `line` border, or `field` for the accent button, as Send), its words `faint` and
+  never see-through, no hover, the arrow for a cursor. Busy ("Saving…", aria-disabled) or not yet ready keeps its look
+  at 60%. An icon alone goes to 40%.
+- On and off differ in shape: a switch on is a filled track with a full knob in `on-accent` (white on a dark theme's
+  pale accent was 1.7-2.6:1), off an outline with a smaller one. The outline of what is off, and of an empty box to
+  tick, is `control`, 3:1 or more; every other hairline stays quiet.
+- Corners: 4 px on what sits inside a line (an icon's button, inline code), 6 and 7 px on controls and rows, 10 px on
+  cards, 14 px on what floats and the composer. A corner in a corner is the outer one less the gap (a key 5 px in a
+  track of 7). Shadows are the three in `elevation` and nothing else; a key has a hair of one.
+
 ## Motion
 - CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade.
 - Every dialog comes up over its backdrop (`tz-dialog`, the backdrop `tz-fade`); a menu or popover opens from its button
-  (`tz-pop`). The backdrop is `scrim`: darker in both themes, never the ink colour (in dark mode that lightened the window).
+  (`tz-pop`). The backdrop is `scrim`, frosted: paper over the window in light, a shade darker in dark (review 16), never
+  the ink colour (in dark mode that lightened the window).
 - No animated backgrounds, particles or glow; streaming text is not animated per token. Two shimmers: the light sweep over
   a running step's words (`tz-live`), and the reply's live status, slower and to `live-ink` (`tz-shimmer`, 1.8 s; design
   review 13). The working mark draws a pixel every ~70 ms (a band going round where the webview lacks `linear()`).

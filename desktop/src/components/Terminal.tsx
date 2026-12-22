@@ -334,7 +334,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
         )}
         <div ref={box} className="h-full w-full" />
         {ctxMenu && <PopMenu at={ctxMenu} label="Terminal actions" onClose={() => setCtxMenu(null)}>
-          <button role="menuitem" disabled={!activeLive?.term.hasSelection()} onClick={() => { copySel(); setCtxMenu(null); activeLive?.term.focus(); }} className={`${menuItem} disabled:opacity-40`}><Copy size={14} strokeWidth={1.5} className="text-muted" />Copy</button>
+          <button role="menuitem" disabled={!activeLive?.term.hasSelection()} onClick={() => { copySel(); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="text-muted" />Copy</button>
           <button role="menuitem" onClick={() => { pasteClip(); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><ClipboardPaste size={14} strokeWidth={1.5} className="text-muted" />Paste</button>
           <button role="menuitem" onClick={() => { setCtxMenu(null); openFind(); }} className={menuItem}><Search size={14} strokeWidth={1.5} className="text-muted" />Find in terminal</button>
         </PopMenu>}
