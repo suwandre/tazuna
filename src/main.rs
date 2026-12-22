@@ -1561,6 +1561,15 @@ struct LoginPick {
     /// When the page opened: a sign-in's page takes no key in its first moment, as a permission question (an enter typed
     /// twice must not confirm a warning unread).
     shown: Option<Instant>,
+    /// The model list it came from (enter on a model without a key): esc and a saved key go back to it.
+    back: Option<Box<Picker>>,
+}
+
+impl LoginPick {
+    /// The list, on its row `sel`.
+    fn at(sel: usize) -> Self {
+        Self { sel, filter: String::new(), form: None, opened: false, shown: None, back: None }
+    }
 }
 
 /// `/login`, enter on a provider's page (or the window's Settings): saves the key typed (nothing typed: keeps the one it
@@ -1590,7 +1599,7 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
         for var in l.vars {
             p = models::save_key(var, typed).context("not saved")?;
         }
-        said.push(format!("logged in to {}: key saved in {} (readable by you only)", l.name, p.display()));
+        said.push(format!("logged in to {}: key saved in {} (readable by you only)", l.name, ui::tilde(&p, platform::home().as_deref())));
         if matches!(l.host(), "mortera.cloud" | "api.cheaperinference.com") || models::gateway_here(l) || l.source == models::Source::List {
             // their models come from their lists, which need the key: this provider's, in the background (every keyed list
             // was fetched on the UI thread, up to 15 s each, review 11); the picker reads it when it is there
@@ -5098,11 +5107,15 @@ fn run_live(
             }
         }
     }
-    let claude_here = accounts::claude_installed(); // read once: the status asks every frame (`cant_run`)
+    // read at the start and again by `look_again`, never per frame: the status asks every frame (`cant_run`)
+    let mut claude_here = accounts::claude_installed();
     // the start looked for another model and found none (it was free to: no --model, -c): "pick a model"; else, on
     // Claude, why Claude cannot (a local model may well run, design review 14)
     let mut none_runs = may_pick_start(a);
-    if !live::in_git_repo() && !a.allow_non_git {
+    // the providers that could run one of their models now: what the welcome names where none was chosen (review 38)
+    let mut have = if none_runs && !claude_here && live.provider.is_none() { Have::now() } else { Have::default() };
+    // (a chat keeps its mode, `start_mode`: the note was false there until review 38)
+    if live.permission_mode == "default" && !live::in_git_repo() && !a.allow_non_git {
         s.apply(&note("not a git repo: edits ask first, since git cannot show or undo them here (shift-tab changes the mode)", false), 0.0);
     }
     // the plan's windows as last read (claude reports them only now and then); SubRouter's balance, on a thread
@@ -5133,8 +5146,7 @@ fn run_live(
         let tx = status_tx.clone();
         std::thread::spawn(move || if accounts::launch_claude_login() == Some(false) {
             models::refresh_local(); // for the start pick it may make (`signed_out_start`)
-            let _ = tx.send(json!({"type": "tazuna_update", "text": "Claude isn't signed in: run `claude auth login` in a terminal, or /model for another model",
-                "signed_out": true}));
+            let _ = tx.send(json!({"type": "tazuna_setup", "start": true}));
         });
     }
     // the models SubRouter lets SUBROUTER_API_KEY use, for the picker to grey out the rest
@@ -5381,8 +5393,9 @@ fn run_live(
         }
         v.mode = s.mode.clone();
         v.bg_running = live.bg.iter().filter(|t| t.ended.is_none()).count();
-        none_runs &= live.provider.is_none();
-        let reason = cant_run(live.provider.is_none(), claude_here, accounts::claude_logged_in() == Some(false), none_runs);
+        // (a conversation that ran on Claude is on Claude, whatever the start found)
+        none_runs &= live.provider.is_none() && s.last_prompt.is_empty();
+        let reason = cant_run(live.provider.is_none(), claude_here, accounts::claude_logged_in() == Some(false), none_runs, &have);
         redraw |= v.cant_run != reason;
         v.cant_run = reason;
         if tasks_open && outputs_read.elapsed() > Duration::from_secs(1) {
@@ -5532,10 +5545,33 @@ fn run_live(
                 Some("tazuna_chat_event") => chat_event(live, &mut s, &e, &mut chat_last, &mut last_reply),
                 Some("tazuna_balance") => s.balance = e["usd"].as_f64(),
                 Some("tazuna_credits") => take_credits(&mut s, &e["v"], e["only"].as_str()),
-                Some("tazuna_update") => {
-                    s.apply(&json!({"type": "harness_info", "text": e["text"]}), live.elapsed_ms());
-                    if e["signed_out"] == true && let Some((t, e)) = signed_out_start(live, &s, a) {
+                Some("tazuna_update") => s.apply(&json!({"type": "harness_info", "text": e["text"]}), live.elapsed_ms()),
+                // what can run, read again (`look_again`), or claude found signed out after the start
+                Some("tazuna_setup") => {
+                    claude_here = accounts::claude_installed();
+                    have = Have::now();
+                    let stuck = |live: &live::Live, none_runs: bool| cant_run(live.provider.is_none(), claude_here, accounts::claude_logged_in() == Some(false), none_runs, &have);
+                    // a model that runs by itself (a local one just started, one used before): the start's own pick
+                    let picked = stuck(live, none_runs).and_then(|_| signed_out_start(live, &s, a));
+                    // the welcome says it where no model is chosen; beside a model that is, this line does
+                    if e["start"] == true && (picked.is_some() || !none_runs) {
+                        s.apply(&json!({"type": "harness_info", "text": "Claude isn't signed in: run `claude auth login` in a terminal, or /model for another model"}), live.elapsed_ms());
+                    }
+                    if let Some((t, e)) = picked {
                         s.apply(&e, t);
+                    }
+                    // an Enter asked, its message kept in the box: sent now if it can run, else the list that gets it there
+                    if e["asked"].as_str() == Some(ed.text.trim()) && login.is_none() && pick.is_none() && v.list.is_none() && live.idle() {
+                        match stuck(live, none_runs && live.provider.is_none()) {
+                            None => ahead = Some(ratatui::crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                            Some(_) => {
+                                // a model to pick, or with none that runs a provider to add
+                                pick = Some(open_picker(live, &key_models)?).filter(|pk| pk.index.groups.iter().skip(1).any(|g| g.2));
+                                login = pick.is_none().then(|| LoginPick::at(have.login_row()));
+                                // (longer than other notes: the list over it is read first)
+                                v.toast = Some(("kept here until a model is ready".into(), Instant::now() + Duration::from_secs(5)));
+                            }
+                        }
                     }
                 }
                 Some("tazuna_news") => s.apply(&json!({"type": "harness_news", "from": e["from"], "to": e["to"], "items": e["items"]}), live.elapsed_ms()),
@@ -5582,9 +5618,15 @@ fn run_live(
                     key_models.insert(e["var"].as_str().unwrap_or_default().to_string(), ms);
                 }
                 // a provider's list arrived after its key was saved (login_save): its rows join an open picker
-                Some("tazuna_lists") => if let Some(pk) = pick.as_mut() {
-                    reload_picker(pk, live, &key_models);
-                },
+                Some("tazuna_lists") => {
+                    if let Some(pk) = pick.as_mut() {
+                        reload_picker(pk, live, &key_models);
+                    }
+                    // a sign-in finished: the welcome names it
+                    if v.cant_run.is_some() {
+                        have = Have::now();
+                    }
+                }
                 _ => s.apply(&e, live.elapsed_ms()),
             }
         }
@@ -5716,6 +5758,10 @@ fn run_live(
             }
             Event::FocusGained => {
                 focused = true;
+                // claude signed in or a local server started in the meantime, in another window: seen on coming back
+                if v.cant_run.is_some() {
+                    look_again(&status_tx, None);
+                }
                 continue;
             }
             Event::Paste(text) => {
@@ -6005,6 +6051,10 @@ fn run_live(
         // /login owns the keyboard while open: the providers, then a provider's page with its key being typed
         if let (Some(lp), false) = (login.as_mut(), stop_key) {
             match (&mut lp.form, key.code) {
+                (Some(_), KeyCode::Esc) if lp.back.is_some() => {
+                    pick = lp.back.take().map(|pk| *pk);
+                    login = None;
+                }
                 (Some(_), KeyCode::Esc) => lp.form = None,
                 // a sign-in's page (oauth.rs): enter signs in, s signs out
                 (Some(_), code) if !models::LOGINS[lp.sel - 1].sign_in().is_empty() => {
@@ -6034,8 +6084,19 @@ fn run_live(
                             s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
                             typed.clear();
                         }
+                        // the key is there: on to its models, from /model where the row it was for waits, or while nothing
+                        // can run, where picking one is the step left (review 38)
                         Ok(text) => {
                             s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
+                            pick = match lp.back.take() {
+                                Some(mut pk) => {
+                                    reload_picker(&mut pk, live, &key_models);
+                                    Some(*pk)
+                                }
+                                None if v.cant_run.is_some() => Some(picker_at(live, &key_models, l.name)?),
+                                None => None,
+                            };
+                            have = Have::now();
                             login = None;
                         }
                         Err(e) if typed.is_empty() => s.apply(&json!({"type": "harness_info", "text": format!("{e:#}: paste the key, or esc")}), live.elapsed_ms()),
@@ -6071,8 +6132,11 @@ fn run_live(
                 (None, KeyCode::Esc) => login = None,
                 (None, KeyCode::Enter) if !login_shown(&lp.filter).contains(&lp.sel) => {}
                 (None, KeyCode::Enter) if lp.sel == 0 => {
-                    let text = if accounts::claude_installed() { "Claude runs on the claude CLI's own login (your subscription): if it \
-                        is not signed in, run `claude auth login` in a terminal" } else { models::CLAUDE_MISSING };
+                    let text = match (accounts::claude_installed(), accounts::claude_logged_in()) {
+                        (false, _) => "Claude Code isn't installed: get it at https://claude.com/claude-code and sign in there, then come back here",
+                        (true, Some(false)) => "Claude isn't signed in: run `claude auth login` in another terminal, then come back here",
+                        (true, _) => "Claude runs on the claude CLI's own login (your subscription): /model has its models",
+                    };
                     s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
                     login = None;
                 }
@@ -6080,7 +6144,9 @@ fn run_live(
                     // the page where keys are made opens in the browser, and the page here asks for the key (a sign-in's
                     // page says what signing in does first)
                     let l = &models::LOGINS[lp.sel - 1];
-                    lp.opened = l.sign_in().is_empty() && platform::open_url(&models::login_page(l)).is_ok();
+                    // (no browser for a key that is there and only has to be allowed: enter does that)
+                    let there = have.keys.iter().any(|k| k == l.name);
+                    lp.opened = !there && l.sign_in().is_empty() && platform::open_url(&models::login_page(l)).is_ok();
                     lp.shown = Some(Instant::now());
                     lp.form = Some(String::new());
                 }
@@ -6090,8 +6156,11 @@ fn run_live(
         }
         // the /model picker owns the keyboard while open
         if let (Some(pk), false) = (pick.as_mut(), stop_key) {
+            pk.want = None; // a key: the list no longer moves to the provider it waited for
             // a model chosen: its effort, ↑↓ (or ←→) then enter for both; esc back to the models (from /effort: closes)
             let mut chosen = None;
+            // enter on a model whose provider has no key: that provider's /login page (its row in LOGINS)
+            let mut page = None;
             if let Some(i) = pk.effort_at {
                 let n = pk.cs[i].efforts.len();
                 // a Claude switch in a long conversation asks once more, with its price shown (Session::rebuild)
@@ -6175,6 +6244,12 @@ fn run_live(
                         filter.push(c);
                         *sel = 0;
                     }
+                    // one that cannot run yet: its provider's page, or why (it asked for an effort first until review 38)
+                    KeyCode::Enter if let Some(i) = at.filter(|&i| !can_pick(&models::pinned(&cs[i], prov[i]), live)) => {
+                        let c = models::pinned(&cs[i], prov[i]);
+                        page = login_row(&c);
+                        chosen = page.is_none().then_some((c, None));
+                    }
                     // a model with levels to choose from: its effort next; one without (or with one), straight on
                     KeyCode::Enter if at.is_some_and(|i| cs[i].efforts.len() > 1) => *effort_at = at,
                     KeyCode::Enter => chosen = at.map(|i| (models::pinned(&cs[i], prov[i]), cs[i].efforts.get(eff[i]).cloned())),
@@ -6188,6 +6263,10 @@ fn run_live(
                 if chosen.is_some() {
                     pick = None;
                 }
+            }
+            if let Some(sel) = page {
+                login = Some(LoginPick { form: Some(String::new()), shown: Some(Instant::now()), back: pick.take().map(Box::new), ..LoginPick::at(sel) });
+                continue;
             }
             if let Some((c, effort)) = chosen {
                 // (a level the picker offered and another was taken for: chosen by hand, kept for the next switch here)
@@ -6806,7 +6885,11 @@ fn run_live(
                     continue;
                 }
                 if text == "/login" {
-                    login = Some(LoginPick { sel: 1, filter: String::new(), form: None, opened: false, shown: None });
+                    // while nothing can run, on Claude or the provider whose key is there; else on the first with a key of its own
+                    login = Some(LoginPick::at(if v.cant_run.is_some() { have.login_row() } else { 1 }));
+                    if v.cant_run.is_some() {
+                        look_again(&status_tx, None);
+                    }
                     continue;
                 }
                 if text == "/model" {
@@ -7293,6 +7376,15 @@ fn run_live(
                     s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
                     continue;
                 }
+                // nothing can run (no model yet, Claude signed out): the message stays in the box while what can is looked
+                // for, and goes by itself if something does by now (`tazuna_setup`); it was sent, refused and gone from the
+                // box until review 38
+                if v.cant_run.is_some() && live.idle() {
+                    v.toast = Some(("looking for a model that can run…".into(), Instant::now()));
+                    look_again(&status_tx, Some(&text));
+                    ed.untake(text);
+                    continue;
+                }
                 // `/jira KEY [request]`: the ticket's text goes as the message, the request after it
                 let jira = text == "/jira" || text.starts_with("/jira ");
                 if jira {
@@ -7584,6 +7676,8 @@ struct Picker {
     effort_only: bool,
     /// Enter once on a switch that rebuilds Claude's cache of a large conversation: the price shown, the next enter switches.
     confirm: bool,
+    /// The provider to open on once its list is there (a key just saved; its models come from its list), until a key moves.
+    want: Option<&'static str>,
 }
 
 const FREE_GROUP: &str = "Free (runs now)";
@@ -7610,6 +7704,13 @@ impl Picker {
     fn shown_rows(&self) -> Vec<usize> {
         let g = self.group();
         self.index.shown(self.psel, &self.filter, g.as_deref())
+    }
+
+    /// On the provider waited for (`want`), once it has rows.
+    fn go_to_wanted(&mut self) {
+        if let Some(at) = self.want.and_then(|w| self.index.groups.iter().position(|(n, _, ok, _)| n == w && *ok)) {
+            (self.psel, self.sel, self.in_models, self.want) = (at, 0, true, None);
+        }
     }
 }
 
@@ -8027,15 +8128,58 @@ fn runnable_start(a: &Args, base: &Path) -> Option<(models::Choice, String)> {
     start_choice(base, true)
 }
 
-/// What the status says in place of "ready" on Claude when Claude cannot run: "pick a model" where the start looked for
-/// another and found none it may take on its own (`none_runs`: no free model, no history; a paid one is the user's choice), else why Claude cannot (`--model claude-…` or `-c` beside a local model that runs).
-fn cant_run(on_claude: bool, installed: bool, signed_out: bool, none_runs: bool) -> Option<&'static str> {
-    match (on_claude && (!installed || signed_out), none_runs, installed) {
-        (false, ..) => None,
-        (true, true, _) => Some("pick a model with /model"),
-        (true, false, true) => Some("Claude isn't signed in: /model"),
-        (true, false, false) => Some("Claude isn't installed: /model"),
+/// Why no message can run, on Claude when Claude cannot (None: one can). Where the start looked for another model and found
+/// none it may take on its own (`none_runs`: no free one, no history), nobody chose one yet: a provider that is ready
+/// leaves the choice to the user (its models bill), none leaves a model to be added. Else Claude was asked for
+/// (`--model claude-…`, `-c`, beside a local model that runs maybe).
+fn cant_run(on_claude: bool, installed: bool, signed_out: bool, none_runs: bool, have: &Have) -> Option<ui::CantRun> {
+    let signed_out = installed && signed_out;
+    match (on_claude && (!installed || signed_out), none_runs) {
+        (false, _) => None,
+        (true, true) if have.ready.is_empty() => Some(ui::CantRun::NoModel { signed_out, keys: have.keys.clone() }),
+        (true, true) => Some(ui::CantRun::Choose(have.ready.clone())),
+        (true, false) => Some(ui::CantRun::Claude { signed_out }),
     }
+}
+
+/// The providers there is a key or a sign-in for, by name in `/login`'s order: those whose models could run now (the model
+/// servers added first), and those whose hosts may not see the code yet (a key in the environment that `/login` never
+/// allowed). A few small files, read when something may have changed, never per frame.
+#[derive(Default)]
+struct Have {
+    ready: Vec<String>,
+    keys: Vec<String>,
+}
+
+impl Have {
+    #[inline(never)]
+    fn now() -> Self {
+        let servers = labels::dir().map(|d| model_servers::saved(&d)).unwrap_or_default();
+        let (ready, keys): (Vec<&models::Login>, Vec<&models::Login>) = models::LOGINS.iter()
+            .filter(|l| l.vars.iter().any(|v| models::key(v).is_some()) && (l.sign_in().is_empty() || oauth::why_not(l).is_none()))
+            .partition(|l| models::login_hosts(l).iter().all(|h| trusted_host(h)));
+        let name = |l: &models::Login| l.name.to_string();
+        Self { ready: servers.iter().map(|s| s.label()).chain(ready.into_iter().map(name)).collect(), keys: keys.into_iter().map(name).collect() }
+    }
+
+    /// Where `/login` opens while nothing can run: on the provider whose key only needs to be allowed, else on Claude.
+    fn login_row(&self) -> usize {
+        self.keys.first().and_then(|k| models::LOGINS.iter().position(|l| l.name == k)).map_or(0, |i| i + 1)
+    }
+}
+
+/// What can run, looked for again while nothing does: claude's login, the model servers on this machine, the keys. Off the
+/// screen's thread (claude may take seconds to answer); no model call. `asked`: the message an Enter wanted to send.
+#[inline(never)]
+fn look_again(tx: &std::sync::mpsc::Sender<serde_json::Value>, asked: Option<&str>) {
+    let (tx, asked) = (tx.clone(), asked.map(String::from));
+    std::thread::spawn(move || {
+        if accounts::claude_installed() {
+            accounts::refresh_claude_login();
+        }
+        models::refresh_local();
+        let _ = tx.send(json!({"type": "tazuna_setup", "asked": asked}));
+    });
 }
 
 /// The command line leaves the start's model to tazuna: no `--model`, `--provider` or `-c`.
@@ -8307,12 +8451,45 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     // it opens on the providers, the current one selected and its models beside it, the current model marked
     // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
     let index = PickerIndex::build(&cs);
-    let here = |c: &models::Choice| models::runs_on(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
-    let current = cs.iter().position(here).or_else(|| cs.iter().position(|c| models::same_model(c, &live.model))).map(|i| index.providers[i].clone());
-    let psel = index.groups.iter().position(|(n, ..)| Some(n) == current.as_ref()).unwrap_or(0);
-    let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false };
+    let psel = opens_on(&cs, &index, live);
+    let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false, want: None };
     p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == models::unpinned(&live.model)).unwrap_or(0);
     Ok(p)
+}
+
+/// The provider `/model` opens on (its place in `PickerIndex::groups`): the one in use. On Claude while Claude cannot run,
+/// the same model elsewhere if that runs, else the first provider that does (the free ones first), and only then Claude's
+/// own rows, which say why (a first start opened on a provider the user never heard of, the first to list the same model
+/// without a key; review 38). A provider's model that its list doesn't have: whoever has it, else all models.
+fn opens_on(cs: &[models::Choice], index: &PickerIndex, live: &live::Live) -> usize {
+    let here = |c: &models::Choice| models::runs_on(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1));
+    let of = |i: usize| Some(index.providers[i].clone());
+    let (claude, runs) = (live.provider.is_none(), |c: &models::Choice| live.provider.is_some() || can_pick(c, live));
+    let current = cs.iter().position(|c| here(c) && runs(c)).and_then(of)
+        .or_else(|| cs.iter().position(|c| models::same_model(c, &live.model) && runs(c)).and_then(of))
+        .or_else(|| index.groups.iter().skip(1).find(|g| claude && g.2).map(|g| g.0.clone()))
+        .or_else(|| cs.iter().position(|c| claude && c.route.is_none()).and_then(of));
+    index.groups.iter().position(|(n, ..)| Some(n) == current.as_ref()).unwrap_or(0)
+}
+
+/// `/model` on the provider a key was just saved for, its models in hand; where they come from a list still on its way, it
+/// moves there when the list is in (`reload_picker`).
+fn picker_at(live: &live::Live, keys: &models::KeyModels, name: &'static str) -> Result<Picker> {
+    let mut pk = open_picker(live, keys)?;
+    pk.want = Some(name);
+    pk.go_to_wanted();
+    Ok(pk)
+}
+
+/// Picking the row works: it has its key and its provider is trusted (or `/data any` lets it be).
+fn can_pick(c: &models::Choice, live: &live::Live) -> bool {
+    models::why_not(c).is_none() || (c.state == models::State::Untrusted && live.data_any)
+}
+
+/// The `/login` row (`LoginPick::sel`) of a model's provider, where a key, a sign-in or its trust is all that is missing.
+fn login_row(c: &models::Choice) -> Option<usize> {
+    let l = models::login_of(c).filter(|_| matches!(c.state, models::State::NoKey | models::State::Untrusted))?;
+    models::LOGINS.iter().position(|x| x.name == l.name).map(|i| i + 1)
 }
 
 /// A permission question just asked: the terminal's bell (a tab or dock shows it), and with the terminal in the background
@@ -8440,7 +8617,7 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
     let shown = login_shown(&lp.filter);
     ui::LoginPanel {
         filter: lp.filter.clone(),
-        rows: std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed: Claude Code is at claude.com/claude-code" }
+        rows: std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed: claude.com/claude-code" }
                 else if accounts::claude_logged_in() == Some(false) { "not signed in: `claude auth login` in a terminal" }
                 else { "subscription (the claude CLI's own login)" }.to_string(), String::new()))
             .chain(models::LOGINS.iter().map(|l| {
@@ -8496,7 +8673,7 @@ fn picker_stamp(pk: &Picker, live: &live::Live, note: &str) -> u64 {
 /// `/model` as drawn: uses pre-computed `PickerIndex` so typing on 5,000+ model catalogs stays <1 ms (review 25, C1).
 #[inline(never)]
 fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel {
-    let Picker { cs, index, sel, eff, prov, filter, psel, in_models, effort_at, effort_only, confirm } = pk;
+    let Picker { cs, index, sel, eff, prov, filter, psel, in_models, effort_at, effort_only, confirm, .. } = pk;
     let group = pk.group();
     let show_prov = group.is_none() || group.as_deref() == Some(FREE_GROUP);
     let rows_idx = index.shown(*psel, filter, group.as_deref());
@@ -8553,6 +8730,8 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
     };
     let rows = np.shown_rows();
     np.sel = row.and_then(|r| rows.iter().position(|&i| np.cs[i].model == r.model && np.cs[i].label == r.label && route(&np.cs[i]) == route(&r))).unwrap_or(0);
+    np.want = pk.want;
+    np.go_to_wanted();
     *pk = np;
 }
 
@@ -9266,12 +9445,81 @@ mod tests {
 
     #[test]
     fn the_status_says_why_claude_cannot_run() {
-        assert_eq!(super::cant_run(true, true, false, true), None, "Claude runs: ready");
-        assert_eq!(super::cant_run(false, false, false, false), None, "another model runs");
-        assert_eq!(super::cant_run(true, false, false, true), Some("pick a model with /model"), "the start found none");
-        assert_eq!(super::cant_run(true, true, true, true), Some("pick a model with /model"), "signed out, and none found then");
-        assert_eq!(super::cant_run(true, false, false, false), Some("Claude isn't installed: /model"), "--model claude, -c: a local model may run");
-        assert_eq!(super::cant_run(true, true, true, false), Some("Claude isn't signed in: /model"));
+        use crate::ui::CantRun::{Choose, Claude, NoModel};
+        let have = |ready: &[&str], keys: &[&str]| super::Have { ready: ready.iter().map(|s| s.to_string()).collect(), keys: keys.iter().map(|s| s.to_string()).collect() };
+        let (none, some) = (have(&[], &[]), have(&["DeepSeek"], &["OpenAI"]));
+        assert_eq!(super::cant_run(true, true, false, true, &none), None, "Claude runs: ready");
+        assert_eq!(super::cant_run(false, false, false, false, &none), None, "another model runs");
+        assert_eq!(super::cant_run(true, false, false, true, &none), Some(NoModel { signed_out: false, keys: vec![] }), "the start found none");
+        assert_eq!(super::cant_run(true, true, true, true, &none), Some(NoModel { signed_out: true, keys: vec![] }), "signed out, and none found then");
+        assert_eq!(super::cant_run(true, false, true, true, &none), Some(NoModel { signed_out: false, keys: vec![] }), "a reading from before it was removed");
+        assert_eq!(super::cant_run(true, false, false, true, &have(&[], &["OpenAI"])), Some(NoModel { signed_out: false, keys: vec!["OpenAI".into()] }), "a key nobody allowed yet");
+        assert_eq!(super::cant_run(true, false, false, true, &some), Some(Choose(vec!["DeepSeek".into()])), "a provider is ready: the user picks");
+        assert_eq!(super::cant_run(true, false, false, false, &some), Some(Claude { signed_out: false }), "--model claude, -c: a local model may run");
+        assert_eq!(super::cant_run(true, true, true, false, &none), Some(Claude { signed_out: true }));
+        let says = |c: crate::ui::CantRun| (c.status(false), c.status(true));
+        assert_eq!(says(NoModel { signed_out: true, keys: vec![] }), ("add a model with /login", "/login"));
+        assert_eq!(says(Choose(vec![])), ("pick a model with /model", "/model"));
+        assert_eq!(says(Claude { signed_out: false }), ("Claude isn't installed: /model", "/model"));
+        assert_eq!(says(Claude { signed_out: true }), ("Claude isn't signed in: /model", "/model"));
+        // /login opens on Claude, or on the provider whose key only needs to be allowed
+        assert_eq!(none.login_row(), 0);
+        assert_eq!(models::LOGINS[have(&[], &["DeepSeek", "OpenAI"]).login_row() - 1].name, "DeepSeek");
+    }
+
+    /// Where `/model` opens and what enter does on a model that cannot run yet (review 38).
+    #[test]
+    fn the_model_list_opens_on_what_can_run_and_leads_to_a_missing_key() {
+        use models::State::{NoKey, NotOnKey, Ready, Untrusted};
+        let route = |p: &str| models::LOGINS.iter().find(|l| l.name == p).map(|l| (l.url.to_string(), l.vars[0].to_string(), String::new()));
+        let row = |p: &str, model: &str, price: &str, state: models::State| models::Choice { model: model.into(), label: model.into(), route: route(p), place: p.into(),
+            efforts: vec![], price: price.into(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
+        let mut live = crate::live::Live::new("claude-sonnet-5-5", "medium").unwrap();
+        let on = |live: &crate::live::Live, cs: &[models::Choice]| { let ix = super::PickerIndex::build(cs); ix.groups[super::opens_on(cs, &ix, live)].0.clone() };
+        let none = [row("OpenRouter", "claude-sonnet-5-5", "3 / 0.3 / 15", NoKey), row("Claude", "claude-opus-5-5", "plan", NoKey), row("DeepSeek", "deepseek-v4", "1 / 0.1 / 2", NoKey)];
+        assert_eq!(on(&live, &none), "Claude", "nothing runs: Claude's rows, which say why, not the first provider with the same model");
+        let ready = [none[0].clone(), none[1].clone(), row("DeepSeek", "deepseek-v4", "1 / 0.1 / 2", Ready)];
+        assert_eq!(on(&live, &ready), "DeepSeek", "the one that runs");
+        let free = [ready[2].clone(), none[1].clone(), row("OpenRouter", "stand-in", "free", Ready)];
+        assert_eq!(on(&live, &free), super::FREE_GROUP);
+        let same = [free[0].clone(), free[2].clone(), row("OpenRouter", "claude-sonnet-5-5", "3 / 0.3 / 15", Ready)];
+        assert_eq!(on(&live, &same), "OpenRouter", "the same model elsewhere, where it runs");
+        let claude = [free[0].clone(), free[2].clone(), row("Claude", "claude-sonnet-5-5", "plan", Ready)];
+        assert_eq!(on(&live, &claude), "Claude", "in use and running");
+        live.provider = route("DeepSeek").map(|r| (r.0, r.1));
+        live.model = "deepseek-v4".into();
+        assert_eq!(on(&live, &[free[2].clone(), row("DeepSeek", "deepseek-v4", "1 / 0.1 / 2", Untrusted)]), "DeepSeek", "in use under /data any");
+        assert_eq!(on(&live, &free), "DeepSeek", "in use");
+        live.model = "not-listed".into();
+        assert_eq!(on(&live, &free), "All models", "a provider's model that no list has");
+        // enter: the page of a provider that only lacks its key or its trust; else the reason
+        let page = |c: &models::Choice| super::login_row(c).map(|i| models::LOGINS[i - 1].name);
+        assert_eq!([page(&none[0]), page(&none[2]), page(&row("DeepSeek", "x", "1", Untrusted))], [Some("OpenRouter"), Some("DeepSeek"), Some("DeepSeek")]);
+        assert_eq!([page(&none[1]), page(&ready[2]), page(&row("SubRouter", "x", "1", NotOnKey))], [None, None, None], "Claude, one that runs, one its key does not have");
+        assert!(super::can_pick(&ready[2], &live) && !super::can_pick(&none[2], &live) && !super::can_pick(&row("DeepSeek", "x", "1", Untrusted), &live));
+        live.data_any = true;
+        assert!(super::can_pick(&row("DeepSeek", "x", "1", Untrusted), &live) && !super::can_pick(&none[2], &live));
+    }
+
+    /// A key just saved: the list moves to its provider once that has rows that run, and only until then.
+    #[test]
+    fn the_model_list_waits_for_the_provider_just_added() {
+        use models::State::{NoKey, Ready};
+        let l = models::LOGINS.iter().find(|l| l.name == "DeepSeek").unwrap();
+        let pk = |state| {
+            let cs = vec![models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: String::new(), efforts: vec![], price: "plan".into(), note: String::new(), stale: false, state: NoKey, bench: String::new(), aa: String::new(), pins: vec![] },
+                models::Choice { model: "deepseek-v4".into(), label: "DeepSeek V4".into(), route: Some((l.url.into(), l.vars[0].into(), String::new())), place: String::new(), efforts: vec![], price: "1 / 0.1 / 2".into(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] }];
+            super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 2], prov: vec![0; 2], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek") }
+        };
+        let mut waiting = pk(NoKey);
+        waiting.go_to_wanted();
+        assert_eq!((waiting.group().as_deref(), waiting.in_models, waiting.want), (Some("Claude"), false, Some("DeepSeek")), "its list is not in: it stays, and still waits");
+        let mut there = pk(Ready);
+        there.go_to_wanted();
+        assert_eq!((there.group().as_deref(), there.in_models, there.want), (Some("DeepSeek"), true, None));
+        there.psel = 1;
+        there.go_to_wanted();
+        assert_eq!(there.group().as_deref(), Some("Claude"), "once: the next list that comes in moves nothing");
     }
 
     #[test]
@@ -10617,7 +10865,7 @@ not json"#;
     #[test]
     fn the_vibe_login_warns_about_mistrals_terms() {
         let sel = |n: &str| crate::models::LOGINS.iter().position(|l| l.name == n).unwrap() + 1;
-        let page = |n: &str| super::login_panel(&super::LoginPick { filter: String::new(), sel: sel(n), form: Some(String::new()), opened: false, shown: None }).form.unwrap();
+        let page = |n: &str| super::login_panel(&super::LoginPick { filter: String::new(), sel: sel(n), form: Some(String::new()), opened: false, shown: None, back: None }).form.unwrap();
         let vibe = page("Mistral Vibe");
         assert!(vibe.note.contains("may break its terms") && vibe.note.contains("API use"), "{}", vibe.note);
         assert!(crate::models::LOGINS[sel("Mistral Vibe") - 1].warns() && !crate::models::LOGINS[sel("Mistral") - 1].warns());
@@ -10636,7 +10884,7 @@ not json"#;
         assert_eq!(models::why_not(&opus).as_deref(), Some(models::CLAUDE_NOT_INSTALLED));
         let (rows, _) = super::app_models(std::slice::from_ref(&opus), &live, true);
         assert_eq!((rows[0]["why_not"].as_str(), rows[0].get("no_key")), (Some(models::CLAUDE_NOT_INSTALLED), None), "nothing Settings can add: {}", rows[0]);
-        let lp = super::LoginPick { filter: String::new(), sel: 0, form: None, opened: false, shown: None };
+        let lp = super::LoginPick::at(0);
         assert!(super::login_panel(&lp).rows[0].1.starts_with("not installed"));
         crate::accounts::NO_CLAUDE.set(false);
         assert_eq!(models::why_not(&opus).as_deref(), Some(models::CLAUDE_SIGNED_OUT), "installed: signed out");

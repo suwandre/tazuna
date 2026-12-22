@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 37 (2026-12-22), which did D9; review 36 did D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 are not released. Next is C1. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 38 (2026-12-22), which did C1; review 37 did D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 are not released. Next is C2. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -59,7 +59,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [x] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
   copy feedback, error reveal, completion transitions, competing motion and idle CPU/animation budget. Done in review 37:
   results below.
-- [ ] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments.
+- [x] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments. Done in review 38:
+  results below.
 - [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
   34: `/diff` still follows the user's git settings (an external diff tool, forced colours) and shows renames as two files;
   seen in the code, not tried.
@@ -436,6 +437,41 @@ engines: P0 64, reading 67, composer 226, looks 1,650, navigation 69, models 74,
 frame, where Chromium had moved the animation on: it reads in the frame now, and allows 1.5 px in place of 5. The sweep
 fails the same 166 known steps before and after. After 8 in the evening four of its steps on usage dates fail as well, on
 D8's build too: the fixture's runs are placed by the hour.
+
+## C1 results (review 38, 2026-12-22)
+
+The real program in a terminal of its own, with a scratch home, stand-in keys and a stand-in `claude`; 30 by 12 to 200 by
+50, Zen and Cockpit, light and dark.
+
+| Case | D9's build | Now |
+|---|---|---|
+| Nothing set up | "Sonnet 5.5 medium ≈$0"; only the corner says to pick a model | "no model yet", and three ways to one |
+| A message sent then | An error, the message gone; the second time no word | Kept in the box, the list that helps opens |
+| A `!` command sent then | Run, its output refused | Kept, not run |
+| A message typed while tazuna starts | Refused and gone | Kept |
+| Claude installed or signed in meanwhile | Not noticed, though a message would run | Noticed on coming back, or on Enter |
+| A local server started meanwhile | Not noticed | Its model is taken, as at a start |
+| `/model` | Opens on the first provider that lists the same model | On what can run, else on Claude, with the reason |
+| Enter on a model without a key | Asks for an effort, then refuses | Its provider's page; Esc goes back to the list |
+| A key saved | "pick a model", `/model` opens elsewhere | Its models are open |
+| A key in the shell, its provider not allowed yet | Not named | Named; `/login` opens on it, Enter allows it |
+| Enter on Claude in `/login` | "pick another model", with none to pick | How to get it, or how to sign in |
+| Claude signed out | A note, then "Failed", "claude exited (code 1)" | Said once, in the welcome |
+| `--model claude-…` without Claude | An error, the message gone | Kept; `/model` or `/login` opens |
+| A chat outside git | "edits ask first", though they don't | No note; a project outside git has it |
+| 40 by 12 | The status covers the prompt | The command alone, the prompt stays |
+| The mark | One column in from the edge | On the edge, with the header, the rule and the prompt |
+
+The mark was compared on the edge, one column in, and centred. Centred reads calm by itself, but the eye goes back to the edge
+for the prompt.
+
+Left as they are: the order of `/login`'s list, and `/loop`, which still says what failed when no model runs. A terminal
+that doesn't report its focus notices a new model on Enter only. A `claude` put in a folder that is not on this terminal's
+PATH needs a new terminal, as for any program. With `--theme` given, a terminal that answers no question about itself loses
+what is typed in the first 0.15 s; it did before.
+
+`review/welcome.py` checks all of this (96 checks; D9's build passes 36). On the same build: P0 64 in both engines, P0 in
+the terminal without a failure, 663 Rust tests. Played on a Mac; not on Linux or Windows.
 
 ## Blocked or deliberately excluded
 

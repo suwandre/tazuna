@@ -15,12 +15,16 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // it), then the active provider's own quota/balance (not hardcoded Claude + SubRouter when running on Devin/Qwen;
     // review 24, C4). A narrow row puts the account info on the second line cleanly.
     let gap = || Span::raw("   ");
-    let mut right = vec![Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.dim))];
-    if !s.effort.is_empty() {
-        right.push(Span::styled(format!(" {}", s.effort), st(th.faint)));
+    let (model, effort) = header_model(s, v);
+    let mut right = vec![Span::styled(model, st(th.dim))];
+    if !effort.is_empty() {
+        right.push(Span::styled(format!(" {effort}"), st(th.faint)));
     }
-    let cost_text = cost_str(s);
-    right.extend([gap(), Span::styled(cost_text.clone(), st(if cost_text == "free" { th.ok } else { th.ink2 }))]);
+    // (no cost where there is no model to cost anything)
+    if !no_model(v) {
+        let cost_text = cost_str(s);
+        right.extend([gap(), Span::styled(cost_text.clone(), st(if cost_text == "free" { th.ok } else { th.ink2 }))]);
+    }
     // prioritize this session's cache share before provider quotas so background balances never evict it
     let u = &s.usage;
     if u.cache_read > 0 {
@@ -60,6 +64,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // long words (review 17: at 80 columns "provider still processing (no output yet)" stood alone, the way out unsaid)
     let held = !busy && v.live && v.asking.is_none() && s.retry_in(v.clock_ms).is_none() && s.compacting.is_none() && s.waiting_note.is_some() && matches!(s.activity, Activity::Waiting);
     let label = if held && (col.width as usize) < label.width() + esc_hint(v).width() + 30 { "no output yet".to_string() } else { label };
+    // nothing can run yet: in a narrow column the command alone (at 40 columns the sentence left no room for the prompt)
+    let label = match &v.cant_run { Some(why) if col.width < 60 && glyph == "!" => why.status(true).to_string(), _ => label };
     let said = vec![Span::styled(format!("{glyph} {}", if busy { "working" } else { &label }).trim_start().to_string(), st(color)), Span::styled(if busy || held { esc_hint(v) } else { "" }, st(th.faint))];
     let typing = v.live && !v.input.is_empty() && v.asking.is_none();
     // a note for a moment ("copied 12 chars", the design ctrl-t switched to); while typing it is the row under the draft

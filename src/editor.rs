@@ -446,6 +446,14 @@ impl Editor {
         false
     }
 
+    /// A message `take` gave out that did not go: back in the box, and a draft that came out of the stash for it back in there.
+    pub fn untake(&mut self, text: String) {
+        if !self.text.is_empty() {
+            self.stash = Some(std::mem::take(&mut self.text));
+        }
+        self.set(text);
+    }
+
     /// Replaces the whole text (back from the external editor), cursor at the end: one undo step.
     pub fn set(&mut self, text: String) {
         self.step();
@@ -832,6 +840,22 @@ mod tests {
         e.complete("@docs/test 例.png");
         assert_eq!(e.text, "See @src/main.rs then @\"docs/test 例.png\"");
         assert_eq!(e.cursor, e.text.len());
+    }
+
+    /// A message that did not go comes back whole, with the stash as it was, and once in the history.
+    #[test]
+    fn a_message_that_did_not_go_comes_back() {
+        let mut e = Editor::default();
+        e.insert("later");
+        e.toggle_stash();
+        e.insert("now, please");
+        let text = e.take();
+        assert_eq!(e.text, "later", "sent: the stash comes out");
+        e.untake(text);
+        assert_eq!((e.text.as_str(), e.stash.as_deref(), e.cursor), ("now, please", Some("later"), 11));
+        let text = e.take();
+        assert_eq!((text.as_str(), e.text.as_str()), ("now, please", "later"), "sent after all: the stash comes out then");
+        assert_eq!(e.history.iter().filter(|h| *h == "now, please").count(), 1);
     }
 
     #[test]

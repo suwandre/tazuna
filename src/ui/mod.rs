@@ -1007,9 +1007,50 @@ pub struct View {
     pub ask_risky: bool,
     /// Vim mode's state for the composer ("NORMAL", "INSERT"); empty when vim mode is off.
     pub vim: &'static str,
-    /// The session is on Claude and Claude cannot run (not installed, signed out): what the status says in place of "ready"
-    /// (design review 14).
-    pub cant_run: Option<&'static str>,
+    /// The session is on Claude and Claude cannot run (not installed, signed out): why, for the status in place of "ready"
+    /// (design review 14), the header and the welcome.
+    pub cant_run: Option<CantRun>,
+}
+
+/// Why no message can run now (`View.cant_run`; main.rs `cant_run`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CantRun {
+    /// Nobody chose a model and none can run: a first start with nothing set up. Claude is not installed, or signed out;
+    /// `keys`: providers whose key is there (in the environment, mostly) but who may not see the code yet.
+    NoModel { signed_out: bool, keys: Vec<String> },
+    /// Nobody chose a model; these providers are ready, and theirs bill: tazuna starts none of them on its own.
+    Choose(Vec<String>),
+    /// Claude was asked for (`--model claude-…`, `-c`, a conversation on it) and cannot run.
+    Claude { signed_out: bool },
+}
+
+impl CantRun {
+    /// The status: what to do about it; on a narrow screen the command alone, so the message box keeps its place.
+    pub fn status(&self, narrow: bool) -> &'static str {
+        match (self, narrow) {
+            (CantRun::NoModel { .. }, false) => "add a model with /login",
+            (CantRun::NoModel { .. }, true) => "/login",
+            (CantRun::Choose(_), false) => "pick a model with /model",
+            (_, true) => "/model",
+            (CantRun::Claude { signed_out: true }, _) => "Claude isn't signed in: /model",
+            (CantRun::Claude { signed_out: false }, _) => "Claude isn't installed: /model",
+        }
+    }
+}
+
+/// Nobody chose a model and none runs: there is none to name, nor a cost.
+fn no_model(v: &View) -> bool {
+    matches!(v.cant_run, Some(CantRun::NoModel { .. } | CantRun::Choose(_)))
+}
+
+/// The header's model and effort. While none was chosen and none runs it says so: it named the lane's Claude model with an
+/// effort and a cost on a machine without Claude (review 38).
+fn header_model(s: &Session, v: &View) -> (String, String) {
+    match () {
+        _ if no_model(v) => ("no model yet".into(), String::new()),
+        _ if !v.live && s.model.is_empty() => ("recorded session".into(), s.effort.clone()),
+        _ => (model_short(&s.model), s.effort.clone()),
+    }
 }
 
 /// `/login`: the providers (name, its state now), and a provider's page while its key is typed.
@@ -1278,11 +1319,14 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     // found the list mixed into the transcript and panels, 2026-11-05; a terminal cannot blur)
     if v.tasks.is_some() || v.rewind.is_some() || v.sessions.is_some() || v.diff.is_some() || v.models.is_some() || v.list.is_some() || v.login.is_some() {
         let area = f.area();
+        // (a message held for want of a model stays readable: the list opened because of it, review 38)
+        let held = areas.composer.filter(|_| v.cant_run.is_some() && !v.input.is_empty());
         let buf = f.buffer_mut();
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
                 if let Some(c) = buf.cell_mut((x, y)) {
-                    c.set_style(Style::new().fg(th.border).bg(th.canvas).remove_modifier(Modifier::all()));
+                    let ink = if held.is_some_and(|r| r.contains(ratatui::layout::Position::new(x, y))) { th.dim } else { th.border };
+                    c.set_style(Style::new().fg(ink).bg(th.canvas).remove_modifier(Modifier::all()));
                 }
             }
         }
@@ -2334,6 +2378,9 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         k
     } else if p.rows.is_empty() && !p.filter.is_empty() {
         "esc clears the search"
+    } else if (p.in_models || !two) && p.rows.get(p.selected).is_some_and(|r| matches!(r.state, 1 | 2) && r.why.contains("/login")) {
+        // a model whose provider has no key (or is not trusted yet): enter goes to that provider's page (review 38)
+        if p.filter.is_empty() { "↑↓ move   enter logs in   ← providers   type to search   esc closes" } else { "↑↓ move   enter logs in   ← providers   esc clears the search" }
     } else if !p.filter.is_empty() {
         // esc empties the search first (it said "esc closes", design review 11)
         "↑↓ move   enter chooses   ← providers   tab pins a provider   esc clears the search"
@@ -2629,7 +2676,7 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
     match s.activity {
         // the turn is over, but claude's background work goes on: say so where "done" would be (ctrl-b lists it)
         Activity::Ready | Activity::Done if v.bg_running > 0 => (spin, format!("{} working in background   ctrl-b", v.bg_running), th.accent),
-        Activity::Ready if let Some(why) = v.cant_run => ("!", why.into(), th.warn),
+        Activity::Ready if let Some(why) = &v.cant_run => ("!", why.status(false).into(), th.warn),
         Activity::Ready => ("", "ready".into(), th.dim),
         // a compaction (claude's or the own loop's): its own word, not "thinking" nor the provider's queue in warn
         Activity::Starting | Activity::Waiting | Activity::Thinking if s.compacting.is_some() => (spin, "compacting".into(), th.accent),
@@ -3227,7 +3274,7 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
     let fresh = v.live && s.blocks.iter().all(|b| matches!(b, Block::Notice { .. } | Block::News(_)))
         && s.blocks.iter().any(|b| matches!(b, Block::Notice { text, .. } if text.starts_with("lane ")));
     if fresh {
-        for l in welcome(s, th, width) {
+        for l in welcome(s, v, th, width) {
             lines.push(l);
             owners.push(None);
         }
@@ -3566,12 +3613,15 @@ pub fn mark(_th: &Theme) -> Vec<Span<'static>> {
 
 /// The first screen of a live session: the pixel-exact 11×5 Stroke Order logo tile beside tazuna's version, folder &
 /// branch, and start facts (falling back to compact 1-row badge on ultra-narrow screens < 36 cols or short screens < 22 rows
-/// so row 1 of the mark is never decapitated by scroll; review 24, C7).
-fn welcome(s: &Session, th: &Theme, width: usize) -> Vec<Line<'static>> {
+/// so row 1 of the mark is never decapitated by scroll; review 24, C7). The mark stands on the column's edge, as the
+/// header, the rule and the prompt do (one column in from it until review 38). Where no model can run yet it says so, and
+/// under it the ways to one (`ways_to_a_model`).
+fn welcome(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<Line<'static>> {
     let dir = std::env::current_dir().unwrap_or_default();
     let cwd = tilde(&dir, crate::platform::home().as_deref());
-    let wide = width >= 36 && SCREEN_HEIGHT.get() >= 22;
-    let room = width.saturating_sub(if wide { 15 } else { 2 });
+    let height = SCREEN_HEIGHT.get() as usize;
+    let wide = width >= 36 && height >= 22;
+    let room = width.saturating_sub(if wide { 14 } else { 1 });
     // Keep the repository name and a short branch even inside deeply nested worktrees.
     let branch = branch_of(&dir).filter(|b| b.width() + 18 <= room);
     let cwd = cockpit::fit_path(&cwd, room.saturating_sub(branch.as_ref().map_or(0, |b| b.width() + 6)));
@@ -3579,23 +3629,85 @@ fn welcome(s: &Session, th: &Theme, width: usize) -> Vec<Line<'static>> {
     if let Some(b) = branch {
         place.extend([Span::styled("  on ", st(th.faint)), Span::styled(b, st(th.text))]);
     }
-    let head = vec![Span::styled("tazuna", st(th.text).add_modifier(Modifier::BOLD)), Span::styled(format!(" {}", env!("CARGO_PKG_VERSION")), st(th.faint))];
-    let facts = vec![Span::styled(start_facts(s, room), st(th.faint))];
+    // what stands beside the mark's foot: the start's facts and the first commands, or how a first model gets here
+    let (says, keys) = match &v.cant_run {
+        Some(CantRun::NoModel { .. }) => (Span::styled(fits(&["One model is all it takes to start.", "One model is all it takes.", "No model yet."], room), st(th.text)), ["/login   /model   /keys", "/login   /model", "/login"]),
+        Some(CantRun::Choose(ready)) => (Span::styled(ready_line(ready, room), st(th.text)), ["/model   /login   /keys", "/model   /login", "/model"]),
+        _ => (Span::styled(start_facts(s, room), st(th.faint)), ["/model   /resume   /login", "/model   /resume", "/model"]),
+    };
+    let keys = Span::styled(fits(&keys, room), st(th.accent));
     if !wide {
-        let mut top = vec![Span::raw(" ")];
-        top.extend(mark(th));
+        let mut top = mark(th);
         top.push(Span::styled(format!(" {}", env!("CARGO_PKG_VERSION")), st(th.faint)));
-        return vec![Line::from(top), Line::from([vec![Span::raw(" ")], place].concat()), Line::from([vec![Span::raw(" ")], facts].concat())];
+        let mut out = vec![Line::from(top), Line::from(place), Line::from(says)];
+        if v.cant_run.is_some() {
+            out.push(Line::from(keys));
+        }
+        return out;
     }
+    let head = vec![Span::styled("tazuna", st(th.text).add_modifier(Modifier::BOLD)), Span::styled(format!(" {}", env!("CARGO_PKG_VERSION")), st(th.faint))];
     let tile = logo_tile();
-    let row = |i: usize, right: Vec<Span<'static>>| Line::from([vec![Span::raw(" "), tile[i].clone(), Span::raw("  ")], right].concat());
-    vec![
-        row(0, head),
-        row(1, place),
-        row(2, vec![]),
-        row(3, facts),
-        row(4, if room >= 32 { vec![Span::styled("/model   /resume   /login", st(th.accent))] } else { vec![] }),
-    ]
+    let row = |i: usize, right: Vec<Span<'static>>| Line::from([vec![tile[i].clone(), Span::raw("  ")], right].concat());
+    let mut out = vec![row(0, head), row(1, place), row(2, vec![]), row(3, vec![says]), row(4, vec![keys])];
+    let more = match &v.cant_run {
+        Some(CantRun::NoModel { signed_out, keys }) => ways_to_a_model(*signed_out, keys, th, width),
+        Some(CantRun::Choose(_)) => wrap_words("tazuna never picks a paid model on its own.", width).into_iter().map(|l| Line::from(Span::styled(l, st(th.faint)))).collect(),
+        _ => vec![],
+    };
+    // only where they fit whole under the mark (the header, the rule and the message box take nine rows)
+    if !more.is_empty() && out.len() + 1 + more.len() + 9 <= height {
+        out.push(Line::default());
+        out.extend(more);
+    }
+    out
+}
+
+/// The first of `texts` (the longest first) that fits `room`; the last one cut where none does.
+fn fits(texts: &[&str], room: usize) -> String {
+    texts.iter().find(|t| t.width() <= room).map_or_else(|| ellipsis(texts.last().unwrap_or(&""), room), |t| t.to_string())
+}
+
+/// "DeepSeek is ready: pick a model with /model", with two names at most ("DeepSeek, Mistral and 3 more are ready").
+fn ready_line(ready: &[String], room: usize) -> String {
+    let (who, are) = match ready {
+        [] => ("A provider".to_string(), "is"),
+        [a] => (a.clone(), "is"),
+        [a, b] => (format!("{a} and {b}"), "are"),
+        [a, b, rest @ ..] => (format!("{a}, {b} and {} more", rest.len()), "are"),
+    };
+    let n = match ready.len() { 0 | 1 => "A provider is ready".to_string(), n => format!("{n} providers are ready") };
+    fits(&[&format!("{who} {are} ready: pick a model with /model."), &format!("{who} {are} ready: /model"), &format!("{n}: /model"), "Pick a model: /model"], room)
+}
+
+/// The three ways to a first model, in the window's own words (Setup.tsx): a row each, name and what to do, or one under
+/// the other in a narrow column. No carousel, no keys of its own: `/login` and another terminal do the work, and a message
+/// typed before that waits in the box (main.rs `look_again`).
+fn ways_to_a_model(signed_out: bool, keys: &[String], th: &Theme, width: usize) -> Vec<Line<'static>> {
+    const NAME: usize = 30;
+    // a key that is there already is the shortest way: /login opens on its provider
+    let other = match keys {
+        [] => "/login to sign in or add a key; some are free".to_string(),
+        [one] => format!("{one} key found: /login to allow it"),
+        more => format!("{} keys found: /login to allow one", more.len()),
+    };
+    let ways = [
+        ("Claude on your subscription", if signed_out { "run `claude auth login` in another terminal" } else { "not installed: https://claude.com/claude-code" }),
+        ("Other models", other.as_str()),
+        ("On this computer", "LM Studio or Ollama, found once it runs"),
+    ];
+    let beside = ways.iter().all(|w| NAME + w.1.width() <= width);
+    let mut out = vec![];
+    for (name, what) in ways {
+        if beside {
+            out.push(Line::from(vec![Span::styled(format!("{name:<NAME$}"), st(th.ink2)), Span::styled(what.to_string(), st(th.dim))]));
+        } else {
+            out.push(Line::from(Span::styled(ellipsis(name, width), st(th.ink2))));
+            out.extend(wrap_words(what, width.saturating_sub(2)).into_iter().map(|l| Line::from(Span::styled(format!("  {l}"), st(th.dim)))));
+        }
+    }
+    out.push(Line::default());
+    out.extend(wrap_words("Write your message any time: it waits in the box until a model is ready.", width).into_iter().map(|l| Line::from(Span::styled(l, st(th.faint)))));
+    out
 }
 
 /// The welcome's own line, from the router's start (the "started on …" note's facts): "lean profile · 3 tracked files ·
@@ -3636,7 +3748,7 @@ fn branch_of(dir: &std::path::Path) -> Option<String> {
 }
 
 /// `dir` as `~/…` under `home`, at a path boundary only (HOME /Users/al made /Users/alice/x read "~ice/x", design review 11).
-fn tilde(dir: &std::path::Path, home: Option<&std::path::Path>) -> String {
+pub fn tilde(dir: &std::path::Path, home: Option<&std::path::Path>) -> String {
     match home.filter(|h| !h.as_os_str().is_empty()).and_then(|h| dir.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -6277,6 +6389,68 @@ mod tests {
         // short screen (< 22 rows): drops to compact badge so the 11x5 logo is never decapitated
         let short = rows_of(&frame(&s, &View { design: Design::Zen, ..live_view() }, 60, 20).0);
         assert!(short.iter().any(|r| r.contains("tazuna")) && !short.iter().any(|r| r.contains("▄▄▄")), "compact badge at 60x20: {short:#?}");
+    }
+
+    /// The first screen of a machine where nothing can run yet, a provider is ready, or Claude was asked for (review 38).
+    #[test]
+    fn the_welcome_leads_to_a_first_model() {
+        let mut s = Session::new("", "medium");
+        apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 3 tracked files", "profile": "lean"}), 0.0);
+        let at = |design, why: Option<CantRun>, w: u16, h: u16| rows_of(&frame(&s, &View { design, cant_run: why, ..live_view() }, w, h).0);
+        let none = |signed_out, keys: &[&str]| Some(CantRun::NoModel { signed_out, keys: keys.iter().map(|k| k.to_string()).collect() });
+        let has = |rows: &[String], what: &str| rows.iter().any(|r| r.contains(what));
+        let rows = at(Design::Zen, none(false, &[]), 100, 30);
+        assert!(rows[0].contains("no model yet") && !rows[0].contains("Sonnet") && !rows[0].contains("medium") && !rows[0].contains('$'), "{}", rows[0]);
+        for what in ["One model is all it takes to start.", "/login   /model   /keys", "Claude on your subscription   not installed: https://claude.com/claude-code", "Other models                  /login to sign in or add a key; some are free",
+            "On this computer              LM Studio or Ollama, found once it runs", "Write your message any time", "! add a model with /login"] {
+            assert!(has(&rows, what), "{what}: {rows:#?}");
+        }
+        assert!(!has(&rows, "tracked files"), "the start's facts wait for a model");
+        assert!(has(&at(Design::Zen, none(true, &[]), 100, 30), "run `claude auth login` in another terminal"));
+        assert!(has(&at(Design::Zen, none(false, &["DeepSeek"]), 100, 30), "DeepSeek key found: /login to allow it"));
+        assert!(has(&at(Design::Zen, none(false, &["DeepSeek", "OpenAI"]), 100, 30), "2 keys found: /login to allow one"));
+        // a provider is ready: its name, no list of ways; Claude asked for: the usual welcome and its name
+        let rows = at(Design::Zen, Some(CantRun::Choose(vec!["DeepSeek".into()])), 100, 30);
+        assert!(rows[0].contains("no model yet") && has(&rows, "DeepSeek is ready: pick a model with /model.") && has(&rows, "tazuna never picks a paid model on its own.") && !has(&rows, "On this computer"), "{rows:#?}");
+        let rows = at(Design::Zen, Some(CantRun::Claude { signed_out: true }), 100, 30);
+        assert!(rows[0].contains("Sonnet 5.5") && has(&rows, "3 tracked files") && has(&rows, "! Claude isn't signed in: /model") && !has(&rows, "One model"), "{rows:#?}");
+        // every size keeps the prompt, the command and the whole mark; the ways are there whole or not at all
+        for design in [Design::Zen, Design::Cockpit] {
+            for (w, h) in [(30, 12), (40, 12), (40, 24), (60, 20), (60, 24), (80, 24), (100, 30), (130, 36), (200, 50)] {
+                for why in [none(false, &[]), none(true, &["Alibaba Coding Plan China"]), Some(CantRun::Choose(vec!["DeepSeek".into(), "Mistral Vibe".into(), "OpenAI".into()]))] {
+                    let rows = at(design, why.clone(), w, h);
+                    assert!((rows[0].contains("no model yet") || w < 40) && !rows[0].contains("Sonnet") && has(&rows, "› ") && (has(&rows, "/login") || has(&rows, "/model")), "{design:?} {w}x{h} {why:?}: {rows:#?}");
+                    assert!(has(&rows, "▄▄▄") == (w >= 40 && h >= 22), "{design:?} {w}x{h}: {rows:#?}");
+                    assert_eq!(has(&rows, "Claude on your subscription"), has(&rows, "Write your message any time"), "{design:?} {w}x{h} {why:?}: {rows:#?}");
+                }
+            }
+        }
+        // a held message stays readable under the list that opened for it; without one the box fades as behind any list
+        for design in [Design::Zen, Design::Cockpit] {
+            let ink = |input: &str, why: Option<CantRun>| {
+                let v = View { design, cant_run: why, input: input.into(), cursor: input.len(), login: Some(LoginPanel { filter: String::new(), rows: vec![], selected: 0, form: None }), ..live_view() };
+                let buf = frame(&s, &v, 100, 30).0;
+                let (y, x) = (0..30).flat_map(|y| (0..99).map(move |x| (y, x))).rev().find(|&(y, x)| buf[(x, y)].symbol() == "›").unwrap();
+                buf[(x + 2, y)].fg
+            };
+            let th = design.theme();
+            assert_eq!([ink("held", none(false, &[])), ink("draft", None), ink("", none(false, &[]))], [th.dim, th.border, th.border], "{design:?}");
+        }
+        // the mark stands on the edge the rule and the prompt share
+        let ink = hex(0x2a2824);
+        let buf = frame(&s, &View { design: Design::Zen, ..live_view() }, 100, 30).0;
+        let first = |f: &dyn Fn(u16, u16) -> bool| (0..30).flat_map(|y| (0..100).map(move |x| (x, y))).filter(|&(x, y)| f(x, y)).map(|(x, _)| x).min();
+        assert_eq!(first(&|x, y| buf[(x, y)].bg == ink), first(&|x, y| buf[(x, y)].symbol() == "─"));
+    }
+
+    #[test]
+    fn a_ready_provider_is_named_in_the_room_there_is() {
+        let of = |names: &[&str], room| ready_line(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>(), room);
+        assert_eq!(of(&["DeepSeek"], 80), "DeepSeek is ready: pick a model with /model.");
+        assert_eq!(of(&["DeepSeek", "Mistral"], 80), "DeepSeek and Mistral are ready: pick a model with /model.");
+        assert_eq!(of(&["DeepSeek", "Mistral", "OpenAI", "Z.ai"], 80), "DeepSeek, Mistral and 2 more are ready: pick a model with /model.");
+        assert_eq!([of(&["DeepSeek"], 30), of(&["DeepSeek", "Mistral", "OpenAI"], 30), of(&["DeepSeek"], 20), of(&["DeepSeek"], 8)],
+            ["DeepSeek is ready: /model", "3 providers are ready: /model", "Pick a model: /model", "Pick a…"]);
     }
 
     #[test]

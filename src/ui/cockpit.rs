@@ -46,6 +46,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // full never asks: its pill in the header too, which every width and state shows (the box's hides while typing)
     let full = if v.live && v.mode == "full" { [mode_pill("full", th, false), vec![Span::raw("   ")]].concat() } else { vec![] };
     let status_at = full.len();
+    let label = match &v.cant_run { Some(why) if header.width < 60 && glyph == "!" => why.status(true).to_string(), _ => label };
     // The working row can be scrolled away. Keep the effect of Escape beside the
     // status in both layouts, without displacing the model on narrow terminals.
     let esc = if working(s, v) && v.asking.is_none() { esc_hint(v) } else { "" };
@@ -53,14 +54,15 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // On a wide desk the session already shows the live state. Use that space in
     // the header for the shortcut only; narrow layouts still need both.
     let status = if narrow || !v.live || v.asking.is_some() { format!("{glyph} {label}{esc}").trim_start().to_string() } else { esc.trim().to_string() };
+    let (model, effort) = header_model(s, v);
     let mut right = [full, vec![
         Span::styled(status, if narrow || !v.live || v.asking.is_some() { st(color) } else { st(th.dim) }),
         Span::styled("   ", st(th.faint)),
-        Span::styled(if !v.live && s.model.is_empty() { "recorded session".into() } else { model_short(&s.model) }, st(th.text)),
-        Span::styled(if s.effort.is_empty() { " ".into() } else { format!("  {} ", s.effort) }, st(th.dim)),
+        Span::styled(model, st(th.text)),
+        Span::styled(if effort.is_empty() { " ".into() } else { format!("  {effort} ") }, st(th.dim)),
     ]].concat();
     // after the status (behind the full pill where it shows); before it, it read "≈$0● working" from 0.1.209 to 0.1.212
-    if narrow {
+    if narrow && !no_model(v) {
         right.splice(status_at + 1..status_at + 1, [Span::styled("   ", st(th.faint)), Span::styled(cost_str(s), st(th.ink2))]);
     }
     split_row(f, header, left, Line::from(right), Some(th.surface));

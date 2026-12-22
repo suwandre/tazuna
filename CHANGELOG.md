@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, and nothing jumps
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, and a first start leads to a model
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -33,6 +33,8 @@ Settings says "Saved" only for what was saved, and why where it wasn't. A key is
 kept, and can be removed. Turning off "Answer general questions as a chat" now holds for new conversations too; it was
 forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size. Rows in the sidebar, the end of a reply
 and what closes move or fade instead of jumping, and a working window uses about a quarter less of a processor core.
+In the terminal, a first start with nothing set up says so and names the ways to a model. A message sent before one is
+ready stays in the box, and a model that becomes ready while tazuna is open is noticed.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -166,6 +168,21 @@ and what closes move or fade instead of jumping, and a working window uses about
   was read every second, for as long as the window was open; now every 15 seconds, and no more once the cache is cold.
 - **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
   word.
+- **A first start (terminal):** with nothing set up the header says "no model yet"; it named a Claude model, its effort and
+  a cost on a machine without Claude. The welcome names three ways to a model: Claude on your subscription, a sign-in or a
+  key with `/login`, LM Studio or Ollama on this computer. A key that is set in your shell is named, and `/login` opens on
+  its provider. With a key saved and no model chosen it says which provider is ready; tazuna still never picks a paid model
+  on its own.
+- **A message no model can take yet (terminal)** stays in the box, and the list that helps opens: `/login`, or `/model` once
+  a provider is ready. It was refused and gone. A `!` command waits too, and is not run before that. If a model is ready by
+  the time you press Enter, the message goes.
+- **What becomes ready while tazuna is open (terminal)** is noticed when you come back to it: Claude installed or signed in,
+  or a local model server started. It took a restart.
+- **From a key to its model (terminal):** a saved key opens `/model` on its provider. Enter on a model without a key opens
+  that provider's page, and Esc goes back to the list with your search; it asked for an effort first, then refused.
+  `/model` opens on a provider that can run, not on the first one that lists the same model.
+- **Small and plain (terminal):** at 40 columns the status no longer pushes the prompt out of the message box. In a folder
+  without a project, a chat no longer says that edits ask first, which was not so there. The mark stands on the column's edge.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -201,6 +218,12 @@ Chromium; with Settings open over it 33.5 → 2.8% and 100.4 → 6.9%. With noth
 set no timer. Desktop JS + CSS 397,200 → 398,177 bytes, by the same count; the CLI is unchanged. A new check
 (`desktop/review/motion.cjs`), 104 in each engine; the build before these changes passes 50 (WebKit 49), and stops at what it
 doesn't have. 658 Rust tests passed, 5 ignored, and 34 for the desktop shell.
+
+The first start, before → now, Mac arm64, 60 starts each in turn: to the first screen 43.5 → 43.8 ms with nothing set up and
+23.0 → 22.8 ms with Claude signed in, both within noise; memory by then as before (10.3 and 6.6 MB). CLI
+8,546,256 → 8,579,312 bytes; the desktop's own files are unchanged. From Enter to the list that helps 0.2 to 0.3 s. A new check in
+a real terminal (`desktop/review/welcome.py`), 96; the build before these changes passes 36. 663 Rust tests passed, 5
+ignored, and 34 for the desktop shell.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

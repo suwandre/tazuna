@@ -58,8 +58,9 @@ off this automatic step. Use `--review-model` with a model ID for a separate rev
 
 ## Providers
 
-For Claude, tazuna runs the official `claude` CLI. Sign in with `claude auth login` before starting.
-With other providers, use `/login` to enter an API key or choose a supported sign-in. Type `/model` to search
+For Claude, tazuna runs the official `claude` CLI. Sign in with `claude auth login`, before starting or in another
+terminal while tazuna is open. With nothing set up yet, the first screen names the ways to a model, and a message you
+send before one is ready stays in the box. With other providers, use `/login` to enter an API key or choose a supported sign-in. Type `/model` to search
 providers and choose a model. A greyed-out provider may need a key. You can switch models without starting over.
 
 **Check what you share.** Selecting a provider sends it your prompts and relevant project context. Adding an API key

@@ -336,6 +336,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 38 (C1): the terminal names a model only where one can run. What is missing is said once, in the
+  welcome, in the window's words, with the ways to get it; no carousel, no wizard, no new command. A message is held only
+  where tazuna knows that nothing can take it (`claude auth status` answers yes for API keys, key helpers, Bedrock and
+  Vertex as well), and goes by itself only on the Enter that asked. What becomes ready is looked for when the terminal comes
+  to the front and on that Enter, not by polling. A provider that is ready is named, never started: a paid model stays the
+  user's choice. tazuna does not run `claude auth login` itself. The mark stands on the edge that the header, the rule and
+  the prompt share; one column in was near it and on nothing, centred was away from where one types.
 - 2026-12-22, review 37 (D9): motion says what moved and where it went, nothing else. A slide starts where the row is on
   screen, not where the last one would have ended. What closes fades by one mechanism (`data-fades`, lib/chrome.ts), what
   opens under an answer takes the time its steps take to fold. Sweeps are drawn 20 times a second, not 60, and all of it

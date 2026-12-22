@@ -109,8 +109,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   (`mockups/logo-directions.html`, `app-icon.svg` and `components/Mark.tsx`). A running reply writes and holds the mark on its
   Working row and work fold (16 px, a CSS pixel per cell of its 16-cell grid, centred on the line: at 10 px it read as a grey
   smudge, design review 14); the sidebar pulses the complete mark (20 px) while any open thread is working.
-  New chats, receipts and reduced motion use the still mark (`mockups/logo-animations.html`). The terminal draws its own
-  glyph: `▐手▌` in the welcome and a colour pulse on 手 while working.
+  New chats, receipts and reduced motion use the still mark (`mockups/logo-animations.html`). The terminal draws the same
+  mark in its welcome, 11 by 5 half-block cells on the column's edge (review 38), and the name as a badge where that has no
+  room.
 - Quiet structure: hairline borders, not shadows, for everything that sits on the page. What floats over it (a menu, a
   popover, a dialog, a tooltip; a toast or a card that opens by itself: `tz-float`) has the `pop` shadow, and in dark a fill one step lighter than a card: a menu over a card
   of the same fill read as part of it (design review 8, desktop 0.1.87). The composer keeps its own soft shadow.
