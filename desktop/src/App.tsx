@@ -52,6 +52,9 @@ const MENUS = ".tz-pop:not([data-panel]):not(.tz-out), [role=menu], [role=listbo
 
 // the work panel's width, dragged by its edge (lib/types.ts `panelState`)
 const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open";
+// the editor last picked in "Open in": a file's preview opens there too (it was the first one found on the machine)
+const EDITOR = "tazuna.editor";
+const editorOf = (apps: string[]) => { const all = apps.filter((a) => a !== "files" && a !== "terminal"), last = localStorage.getItem(EDITOR); return all.find((a) => a === last) ?? all[0]; };
 // the route line under the box ("→ DeepSeek V4.1 Flash on DeepSeek, paid, about $0.005 a message") is hidden for now (design
 // review 14: the user is unsure); `localStorage["tazuna.route-line"] = "on"` brings it back. What shares its line stays: the
 // plan running low, Claude signed out, a model not restored
@@ -920,6 +923,7 @@ export default function App() {
   const say = (text: string, agent = true) => post(text, agent);
   /** To the conversation on screen: behind its reply while one runs; with its core gone, once that is back. */
   const post = (text: string, agent = false, draft?: SendDraft) => {
+    window.dispatchEvent(new Event("tazuna-sent")); // (the transcript goes to its end)
     if (error && view) { hold(active, text, agent, draft); sendHeldNow(active, text); return; }
     if (busy) { hold(active, text, agent, draft); return; }
     const tid = active;
@@ -1113,6 +1117,7 @@ export default function App() {
     if (busy || !editing) { post(text, false, draft); return; }
     const { cp, keep } = editing, tid = active;
     setEditing(null);
+    window.dispatchEvent(new Event("tazuna-sent"));
     core.rewind(cp, keep).then(() => deliver(tid, text, { draft, prompts: null })).catch((e) => { restoreDraft(tid, draft); console.error(e); });
   };
   const refused = refusedIn(active, view);
@@ -1729,8 +1734,8 @@ export default function App() {
         searchDirs={[home, ...projects].filter((d): d is string => !!d)} home={home}
         onOpenHit={inTauri ? (dir, id) => open(dir, id) : undefined} onClose={() => setOverlay(null)} />}
       {peek && inTauri && folder && <FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
-        editor={openApps.find((a) => a !== "files" && a !== "terminal") ? APP_NAMES[openApps.find((a) => a !== "files" && a !== "terminal")!] : undefined}
-        onOpenEditor={(abs, line) => { const ed = openApps.find((a) => a !== "files" && a !== "terminal"); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
+        editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
+        onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} />}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
@@ -1886,7 +1891,7 @@ function FolderPlace({ path, branch, apps, home, title, onTerminal, onOpenCli, d
       </div>)}
       {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
       {others.length > 0 && <MenuRule />}
-      {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { core.openIn(path, a).catch((e) => console.error(e)); }))}
+      {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { if (a !== "terminal") localStorage.setItem(EDITOR, a); core.openIn(path, a).catch((e) => console.error(e)); }))}
     </PopMenu>}
   </>;
 }

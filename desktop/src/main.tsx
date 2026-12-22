@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./builtins";
 import { applyLooks, installExits, installTooltips } from "./lib/chrome";
+import { installCopy } from "./lib/copy";
 import { inTauri } from "./lib/tazuna";
 import "./styles.css";
 
@@ -19,4 +20,5 @@ if (inTauri) {
 applyLooks();
 installTooltips();
 installExits();
+installCopy();
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

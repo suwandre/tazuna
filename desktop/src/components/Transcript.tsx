@@ -13,6 +13,7 @@ import { quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
+import { useFollow } from "../lib/follow";
 
 function inlineCode(text: string) {
   return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part);
@@ -100,13 +101,13 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
         </div>
       ))}
       {side.length > 0 && made.length > 0 && !showSide && (
-        <button onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
+        <button data-more onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
           className="flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[7px] text-left text-[12px] text-faint hover:bg-hover">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span>
         </button>)}
       <div className="flex items-center gap-2 px-3 py-[7px] text-[12px] text-muted">
         <span className="flex-1">{made.length || change.files.length} file{(made.length || change.files.length) === 1 ? "" : "s"} changed in this turn
-          {listed.length > 6 && !all && <button onClick={() => setAll(true)} className="ml-2 text-accent-ink">Show all</button>}</span>
+          {listed.length > 6 && !all && <button data-more onClick={() => setAll(true)} className="ml-2 text-accent-ink">Show all</button>}</span>
         {!change.undone && onReview && <button onClick={() => onReview(change.turn)} title="Go through this turn's changes piece by piece"
           className={quietButton}>Review</button>}
         {change.undone ? <span className="flex items-center gap-2 text-faint">Undone
@@ -152,45 +153,36 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   const working = busy && !folded && (stalled || (activity && doing[activity]))
     ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={stalledSince} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
         stalled={!!stalled} onStop={props.onStop} onChangeModel={props.onChangeModel} /> : null;
-  // follow new output while the reader is at the bottom; stay put once they scroll up
-  const box = useRef<HTMLElement>(null), stick = useRef(true);
-  // a long conversation draws its latest messages; earlier ones on request (a three-day session is ~1,900 blocks)
+  // at its end the page follows new output, elsewhere it stays on what is being read (lib/follow.ts)
+  const page = useFollow(!!busy);
+  // a long conversation draws its latest messages; earlier ones on request (a three-day session is ~1,900 blocks). While
+  // one further up is read, a new message takes none of the drawn ones away
   const [limit, setLimit] = useState(40);
-  // scrolled well up from the end: a way back down (new output no longer pulls the page there)
-  const [away, setAway] = useState(false);
-  const hidden = Math.max(0, messages.length - limit);
-  // before the paint: after it, a scroll event of the last follow could see the new content's height first, read the reader
-  // as scrolled up, and leave a reply's change card and receipt under the box (design review 12, now and then)
-  useLayoutEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; });
-  // and when the box changes size with no render of its own: the work panel sliding open beside the column re-wraps it
-  // taller, and the reply being followed stopped being followed, its way back down not shown (review of design review 12).
-  // The browser's scroll anchoring is off here, so a re-wrap is no scroll of the reader's
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-      setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const drawn = useRef(Infinity), latest = Math.max(0, messages.length - limit);
+  const hidden = (drawn.current = page.free() ? latest : Math.min(drawn.current, latest));
   // the rail's list of your messages (or a plugin) asks for message i with a "tazuna-jump" event: drawn if it was not, then
   // scrolled to
   const [jump, setJump] = useState<number | null>(null);
   useEffect(() => {
     if (!jumps) return;
-    const on = (e: Event) => { const i = Number((e as CustomEvent).detail); if (!Number.isInteger(i) || i < 0 || i >= messages.length) return; stick.current = false; setLimit((l) => Math.max(l, messages.length - i)); setJump(i); };
+    const on = (e: Event) => { const i = Number((e as CustomEvent).detail); if (!Number.isInteger(i) || i < 0 || i >= messages.length) return; page.stay(); setLimit((l) => Math.max(l, messages.length - i)); setJump(i); };
     window.addEventListener("tazuna-jump", on);
     return () => window.removeEventListener("tazuna-jump", on);
   }, [messages.length, jumps]);
   useEffect(() => {
     if (jump == null) return;
-    const target = box.current?.querySelector<HTMLElement>(`[data-msg="${jump}"]`);
+    const target = page.box.current?.querySelector<HTMLElement>(`[data-msg="${jump}"]`);
     target?.scrollIntoView({ block: "start" });
     target?.focus({ preventScroll: true });
     setJump(null);
   }, [jump]);
+  // a message of yours goes out: to the end, wherever the page was (it was added out of sight)
+  useEffect(() => {
+    if (!jumps) return;
+    const on = () => page.toEnd();
+    window.addEventListener("tazuna-sent", on);
+    return () => window.removeEventListener("tazuna-sent", on);
+  }, [jumps]);
   const shown = messages.slice(hidden), cut = Math.max(0, queuedFrom - hidden);
   // relative: an older chat answer's receipt shows in the gap under it, taking no room (design review 14)
   const row = (m: Message, i: number) => (
@@ -217,7 +209,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
                 </div>
               )}
               {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
-              <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p }} only />)}</div>
+              <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p, live: !!busy && !m.meta && !m.cut && hidden + i === rest.lastReply && j === m.prose.length - 1 }} only />)}</div>
               <Slot name="message.after" props={{ message: m, index: hidden + i }} />
             </>
           )}
@@ -225,14 +217,15 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   );
   return (
     <TranscriptCtx.Provider value={rest}>
-    <div className={`tz-doc-edges relative flex min-h-0 flex-1 flex-col ${away ? "away" : ""}`}>
+    <div className={`tz-doc-edges relative flex min-h-0 flex-1 flex-col ${page.away ? "away" : ""}`}>
     {/* find in the conversation on screen (not a side chat's) */}
     {jumps && <FindBar />}
-    <section ref={box} data-find-root={jumps ? "" : undefined} onScroll={(e) => { const el = e.currentTarget, gap = el.scrollHeight - el.scrollTop - el.clientHeight; stick.current = gap < 40; setAway(gap > 240); }}
+    <section ref={page.box} data-find-root={jumps ? "" : undefined} {...page.on}
       className="tz-col tz-scroller min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
+      <div ref={page.body}>
       {hidden > 0 && (
         <div className="mx-auto mb-5 max-w-[756px] px-7">
-          <button onClick={() => { stick.current = false; setLimit((l) => l + 40); }} className={quietButton}>
+          <button onClick={() => { page.stay(); setLimit((l) => l + 40); }} className={quietButton}>
             Show {Math.min(40, hidden)} earlier messages <span className="text-faint">({hidden} not shown)</span>
           </button>
         </div>
@@ -242,12 +235,13 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
       {shown.slice(0, cut).map((m, j) => row(m, j))}
       {working}
       {shown.slice(cut).map((m, j) => row(m, cut + j))}
+      </div>
     </section>
       {/* over the scroller, not in it: the transcript's own fade is under the button (in it, the fade took the button
           too; before the fade it sat on a message's words, "public API s↓ame", design review 9) */}
-      {away && (
+      {page.away && (
         <div className="tz-col pointer-events-none absolute inset-x-0 bottom-1 z-[2] flex justify-center">
-          <button onClick={() => { stick.current = true; box.current?.scrollTo({ top: box.current.scrollHeight, behavior: still() ? "auto" : "smooth" }); }} title="Jump to the latest" aria-label="Jump to the latest"
+          <button onClick={() => page.toEnd(!busy)} title="Jump to the latest" aria-label="Jump to the latest"
             className="tz-enter pointer-events-auto grid size-8 place-items-center rounded-full border border-line-strong bg-card text-ink-2 shadow-[var(--shadow-pop)]"><ArrowDown size={15} strokeWidth={1.75} /></button>
         </div>
       )}

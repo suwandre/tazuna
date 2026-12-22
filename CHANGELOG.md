@@ -16,14 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: keep what you wrote when tazuna is interrupted, clearer controls, and a message box that keeps up
+## Unreleased: keep what you wrote when tazuna is interrupted, clearer controls, and answers that hold still
 
 What changes for you: quit, close the terminal or crash in the middle of a reply, and the conversation is in the list
 with what it had written, and what you had queued or typed is back in its box, in order. One exception: text typed in
 the terminal and not sent is lost when tazuna is killed outright or the power goes. In the window, buttons and rows
 answer a press, switches show on and off by shape as well as colour, and a button that can't be used yet can still be
 read. In the window's message box, undo takes back every change, not only typing, and you can paste any files you
-copied, not only images.
+copied, not only images. While an answer is written, the page stays on what you are reading, no raw marks show, and
+what you copy reads as it does on the page.
 
 - **Queue:** after a reply that failed or was cut off, queued messages wait instead of going into the same failure. On
   desktop they say why; **Send now**, Retry or a new message moves on. In the terminal they return to the box on the own loop;
@@ -48,13 +49,30 @@ copied, not only images.
   second click on a button closes its menu. In a small window the model picker uses the window's height instead of
   showing two rows, and Usage's range menu opens beside its button. ↑ shows the end of a long prompt, where you go on
   typing; prompts over 20,000 characters are no longer kept for ↑.
+- **Reading while it writes (desktop):** bold, code, links, lists, tables and formulas appear as they will read, never
+  as `**`, `|` or half an address first. Scroll up, by however little, and the page stays there: it no longer moves when
+  the reply ends and its steps fold away, when a new message comes in a long conversation, or when you ask for earlier
+  messages. Words you select stay selected while the answer goes on. Sending a message takes you to the end.
+- **Copying from answers (desktop):** a selection keeps its list numbers, bullets, ticked boxes, table cells and
+  formulas (as TeX), with a line between paragraphs and turns. It no longer picks up a code block's "Wrap" and "Copy".
+- **What answers can hold (desktop):** matrices, cases, aligned equations, `\binom`, accents, blackboard and script
+  letters, and over 150 more TeX commands; a formula with one tazuna doesn't know shows its TeX. Lists and code inside
+  quotes, list items with several paragraphs, `_italic_`, and `<br>`, `<kbd>`, `<sub>` and `<sup>` are read. A wide
+  formula scrolls by itself instead of pushing the page sideways, and a long code block's Copy stays in view.
+- **Files (desktop):** `a.ts:12-20`, `a.ts#L12` and paths such as `app/[id]/page.tsx:12` open the preview too. On a Mac,
+  Open in VS Code, Cursor, Windsurf or Zed goes to the line even if you never installed the editor's command. The
+  preview offers the editor you last picked under Open in.
 
 Mac arm64 builds: CLI, 0.9.0 → this, 8,281,600 → 8,298,304 bytes; desktop JS + CSS, summed per-file gzip at level 9,
-0.9.1 → this, 363,607 → 368,426 bytes. Terminal UI, 0.9.0 → this, over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2
-MB, CPU 2.2 and 2.3 → 2.4 and 2.3%, startup 6 ms on both. 629 Rust tests passed, 5 ignored. 64 interruption checks in
-Chromium and in WebKit, 29 in the terminal; a new check of colours and controls (`desktop/review/looks.cjs`), 1,650 in
-each engine. Kinds of control that answer a press: 51 of 224 → 196 of 223. A new check of the message box and its menus
-(`desktop/review/composer.cjs`), 226 in each engine. Work per key in a draft of 200,000 characters: 13 → 14 ms (WebKit).
+0.9.1 → this, 363,607 → 376,375 bytes (7,949 of them for reading, nearly half of that for formulas). Terminal UI, 0.9.0 →
+this, over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2 MB, CPU 2.2 and 2.3 → 2.4 and 2.3%, startup 6 ms on both. 629
+Rust tests passed, 5 ignored. 64 interruption checks in Chromium and in WebKit, 29 in the terminal; a new check of
+colours and controls (`desktop/review/looks.cjs`), 1,650 in each engine. Kinds of control that answer a press: 51 of 224
+→ 196 of 223. A new check of the message box and its menus (`desktop/review/composer.cjs`), 226 in each engine. Work per
+key in a draft of 200,000 characters: 13 → 14 ms (WebKit). A new check of reading (`desktop/review/reading.cjs`), 67 in
+each engine; the build before passes 29 in Chromium, 27 in WebKit. Work per update of a running answer (at most 20 a
+second), WebKit and Chromium: 40,000 characters after 20 turns, 13 → 10 and 9.1 → 6.0 ms; 120,000 alone, 13 → 9 and 8.9 →
+5.0 ms; 5,000 alone, 4 → 5 and 2.0 → 1.9 ms.
 No prompt, tool or routing change, so no
 token or quality run. No paid model calls.
 

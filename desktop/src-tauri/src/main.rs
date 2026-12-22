@@ -225,7 +225,8 @@ fn absolute_path_var() -> Option<std::ffi::OsString> {
 fn on_path(name: &str) -> Option<std::path::PathBuf> {
     let path = absolute_path_var()?;
     #[cfg(windows)]
-    let exts: &[&str] = &["", ".exe", ".cmd"];
+    // (not the bare name: beside code.cmd is a `code` for other shells, which Windows cannot start)
+    let exts: &[&str] = &[".exe", ".cmd"];
     #[cfg(not(windows))]
     let exts: &[&str] = &[""];
     for dir in std::env::split_paths(&path) {
@@ -240,10 +241,12 @@ fn on_path(name: &str) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
+fn mac_app_dirs() -> [std::path::PathBuf; 2] {
+    [std::path::PathBuf::from("/Applications"), std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join("Applications")]
+}
+#[cfg(target_os = "macos")]
 fn mac_app_installed(app: &str) -> bool {
-    let home = std::env::var("HOME").unwrap_or_default();
-    [std::path::PathBuf::from("/Applications"), std::path::Path::new(&home).join("Applications")]
-        .iter().any(|d| d.join(format!("{app}.app")).is_dir())
+    mac_app_dirs().iter().any(|d| d.join(format!("{app}.app")).is_dir())
 }
 
 /// How app `id` starts on this machine (the program, by its absolute path, and its arguments before the folder), None where
@@ -866,41 +869,58 @@ async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<Str
     let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
     let rel = real.strip_prefix(&owner).unwrap_or(&real).to_string_lossy().replace('\\', "/");
     let lines = text.lines().count();
-    Ok(serde_json::json!({ "path": rel, "abs": real.to_string_lossy(), "text": text, "lines": lines }))
+    Ok(serde_json::json!({ "path": rel, "abs": plain_path(&real), "text": text, "lines": lines }))
 }
 
-/// Opens a project file directly at `line` in the chosen editor (`code -g file:line`, `cursor -g file:line`,
-/// `zed file:line`, `windsurf -g file:line`; review 25, D3) instead of opening its parent directory.
+/// A path as an editor (and a person) reads it: Windows' real paths start with `\\\\?\\`, which editors take for a file of that name.
+fn plain_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+        _ => s.into_owned(),
+    }
+}
+
+/// How editor `id` opens `file` at `line`: the program and its arguments. On a Mac the command-line tool inside the app
+/// (`apps`: the folders apps are in), found without the user having installed it on the PATH: `open -a` opens the file and
+/// drops the line (review 31). `code -g file:line`, the same for Cursor and Windsurf; `zed file:line`.
+fn file_command(id: &str, file: &std::path::Path, line: Option<u32>, apps: &[std::path::PathBuf]) -> Option<(String, Vec<String>)> {
+    let (_, app, names, _) = EDITORS.iter().find(|e| e.0 == id)?;
+    let file = plain_path(file);
+    let at = match line.filter(|&l| l > 0) {
+        Some(l) if id != "zed" => vec!["-g".to_string(), format!("{file}:{l}")],
+        Some(l) => vec![format!("{file}:{l}")],
+        None => vec![file.clone()],
+    };
+    let tool = if id == "zed" { "Contents/MacOS/cli".to_string() } else { format!("Contents/Resources/app/bin/{}", names[0]) };
+    let inside = apps.iter().map(|d| d.join(format!("{app}.app")).join(&tool)).find(|p| p.is_file());
+    if let Some(p) = inside.or_else(|| if cfg!(target_os = "macos") { names.iter().find_map(|n| on_path(n)) } else { None }) {
+        return Some((p.to_string_lossy().into_owned(), at));
+    }
+    let (program, mut args) = open_in_command(id)?;
+    if cfg!(target_os = "macos") { args.push(file) } else { args.extend(at) }
+    Some((program, args))
+}
+
+/// Opens a project file at `line` in an editor (review 25, D3).
 #[tauri::command]
 fn open_file(path: String, line: Option<u32>, app: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(), String> {
     let (_, real) = resolve_project_file(&path, cwd, extra_dirs)?;
     if !real.is_file() { return Err("not a regular file".into()); }
-    let (_, mac_app, cli_names, _) = EDITORS.iter().find(|e| e.0 == app).ok_or_else(|| format!("not an editor: {app}"))?;
-    let target = match line.filter(|&l| l > 0) {
-        Some(l) => format!("{}:{l}", real.to_string_lossy()),
-        None => real.to_string_lossy().into_owned(),
-    };
-    let uses_goto = matches!(app.as_str(), "vscode" | "cursor" | "windsurf");
-    let mut cmd = if let Some(bin) = cli_names.iter().find_map(|n| on_path(n)) {
-        let mut c = Command::new(bin);
-        if uses_goto && line.is_some() { c.arg("-g"); }
-        c.arg(&target);
-        c
-    } else if let Some((prog, args)) = open_in_command(&app) {
-        let mut c = Command::new(prog);
-        c.args(args);
-        if cfg!(target_os = "macos") {
-            let _ = mac_app;
-            c.arg(&real);
-        } else {
-            if uses_goto && line.is_some() { c.arg("-g"); }
-            c.arg(&target);
-        }
-        c
-    } else {
-        return Err(format!("editor not found: {app}"));
-    };
+    #[cfg(target_os = "macos")]
+    let apps = mac_app_dirs();
+    #[cfg(not(target_os = "macos"))]
+    let apps: [std::path::PathBuf; 0] = [];
+    let (program, args) = file_command(&app, &real, line, &apps).ok_or_else(|| format!("editor not found: {app}"))?;
+    let mut cmd = Command::new(program);
+    cmd.args(args);
     if let Some(p) = absolute_path_var() { cmd.env("PATH", p); }
+    // (an editor's .cmd launcher would open a console of its own)
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     std::thread::spawn(move || { let _ = child.wait(); });
@@ -2661,6 +2681,32 @@ mod tests {
         }
         // the script ends in the function main.rs calls
         assert!(super::CONSOLE_JS.trim_end().ends_with("})") && super::CONSOLE_JS.contains("plugin:console|report"));
+    }
+
+    /// An editor opens a file at its line with the tool inside its app on a Mac, there or not on the PATH; the path is one an
+    /// editor reads. Nothing is started here.
+    #[test]
+    fn an_editor_opens_a_file_at_its_line() {
+        let dir = std::env::temp_dir().join(format!("tz-editors-{}", std::process::id()));
+        let file = std::path::Path::new("/work/src/a b.ts");
+        for (id, tool, at) in [("vscode", "Visual Studio Code.app/Contents/Resources/app/bin/code", vec!["-g", "/work/src/a b.ts:12"]),
+            ("cursor", "Cursor.app/Contents/Resources/app/bin/cursor", vec!["-g", "/work/src/a b.ts:12"]),
+            ("windsurf", "Windsurf.app/Contents/Resources/app/bin/windsurf", vec!["-g", "/work/src/a b.ts:12"]),
+            ("zed", "Zed.app/Contents/MacOS/cli", vec!["/work/src/a b.ts:12"])] {
+            let tool = dir.join(tool);
+            std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+            std::fs::write(&tool, "").unwrap();
+            let apps = [dir.join("none"), dir.clone()];
+            let (program, args) = super::file_command(id, file, Some(12), &apps).unwrap();
+            assert_eq!((program.as_str(), args), (tool.to_str().unwrap(), at.iter().map(|a| a.to_string()).collect()), "{id}");
+            assert_eq!(super::file_command(id, file, None, &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: no line");
+            assert_eq!(super::file_command(id, file, Some(0), &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: line 0 is none");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(super::file_command("emacs", file, None, &[]).is_none());
+        for (real, read) in [(r"\\?\C:\work\a.ts", r"C:\work\a.ts"), (r"\\?\UNC\host\share\a.ts", r"\\?\UNC\host\share\a.ts"), ("/work/a.ts", "/work/a.ts")] {
+            assert_eq!(super::plain_path(std::path::Path::new(real)), read);
+        }
     }
 
     /// The app's commands answer only the main window on the app's own page, called from that page: not a console or sign-in

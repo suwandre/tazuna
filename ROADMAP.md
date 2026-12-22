@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 31 (D3): formulas stay on the system's MathML with tazuna's own reader, now of some 270 TeX
+  commands (3.7 KB more), instead of a library: temml, or KaTeX with its fonts, would weigh many times that. A formula
+  with a command it doesn't know shows its TeX. The transcript holds its own place (what is in view, by
+  position) instead of the browser's scroll anchoring, which WebKit doesn't have. Copying from an answer is tazuna's own
+  too: the browser's leaves out all that is drawn and not written, a list's numbers first.
 - 2026-12-22, review 30 (D2): the message box keeps its own undo, instead of repairing the browser's one case at a time:
   the browser's forgets everything at the first change that is not typing, and WebKit's redo then wrote old words into
   the message. Copied files that are no images go by their path, asked of the system at the paste (three system calls,

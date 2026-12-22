@@ -1,6 +1,6 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 30 (2026-12-22), which did D2; review 29 did D1 and review 28 P0. Next is D3. Work through the
+Resume here after review 31 (2026-12-22), which did D3; review 30 did D2, 29 D1 and 28 P0. Next is D4. Work through the
 remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version, platform and evidence. A
 check is not a request to add a feature. Keep the comparison IDs stable; the original captures are local, not a
 dependency of this roadmap.
@@ -41,8 +41,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   long drafts and overlapping menus at every size. From review 29: a menu with no room below its button covers the button
   (Usage's range), and the menu of where a conversation runs opens 9 px right of its pill. Done in review 30: results
   below.
-- [ ] **D3 · Reading.** Long answers, high-rate streaming stability, cross-platform MathML, selection across folded
-  turns and opening code in a real editor.
+- [x] **D3 · Reading.** Long answers, high-rate streaming stability, cross-platform MathML, selection across folded
+  turns and opening code in a real editor. Done in review 31: results below.
 - [ ] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
   menu order and persistent pinned chats.
 - [ ] **D5 · Models.** Effort levels per route, offline refresh, changing prices, pinned-route comparison and identical
@@ -161,6 +161,40 @@ the permission menu lie over their buttons on the start page, because no side ha
 (80), journeys (66), P0's 64 checks and D1's 1,650 pass in both engines. The sweep fails the same known steps before and
 after; its Usage range steps depend on the hour, so run both builds at the same time.
 
+## D3 results (review 31, 2026-12-22)
+
+The desktop's built window over the fixture bridge, in WebKit and Chromium on macOS: answers of up to 120,000 characters
+written 20 times a second, 40 formulas, 16 kinds of long or wide content, selections across turns with folded steps.
+"Before" is D2's build. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| Raw marks while an answer is written | In half the updates of bold text or a link, 8 of 11 of a quote | None |
+| The reply ends while you read its middle | The page moves 210 px | Stays, at every frame of the fold |
+| A new turn while you read up in a long conversation | Moves about 2,000 px | Stays |
+| Show 40 earlier messages | What you read moves about 12,000 px | Stays |
+| A scroll of a few pixels up while it writes | Pulled back at the next update | Enough to stay |
+| A message sent from up the page | Added out of sight | The page goes to the end |
+| Dragging a selection while it writes | The page runs from under it; Chromium loses the selection | Both stay |
+| A copy over several answers | No list numbers or ticks, formulas in pieces, "Wrap" in it | As on the page |
+| 40 common formulas | 21 wrong | All drawn; unknown commands show their TeX |
+| Matrices and tall brackets | Rows on top of each other; in Chromium, small brackets | As tall as what they hold |
+| A formula wider than the column | The whole conversation scrolls sideways | It scrolls by itself |
+| Lists and code in quotes, paragraphs in a list item | Shown raw, or run together | Read as such |
+| Open in an editor on a Mac without its command on the PATH | The file, not the line | The line |
+| `a.ts:12-20`, `a.ts#L12`, `app/[id]/page.tsx:12` | Plain text | Open the preview |
+
+Work per update, WebKit and Chromium: 40,000 characters after 20 turns, 13 → 10 and 9.1 → 6.0 ms; a short answer costs
+the same as before. What is left is mostly the bridge handing over the whole text.
+
+Known limits: no editor was opened; how each is started is tested on a made-up apps folder, and the Windows code was
+only type-checked. The formulas' fonts on Windows (Cambria Math) and Linux were not seen. An answer that really has a lone
+`**` shows it once its paragraph is done. A table's columns still widen as its rows come.
+
+`review/reading.cjs` checks all of this (67 checks in each engine; the build before passes 29 in Chromium and 27 in
+WebKit). Workflows (80), journeys (66), P0's 64 checks, D1's 1,650 and D2's 226 pass in both engines. The
+sweep fails the same 168 known steps before and after.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -184,7 +218,8 @@ are not exhaustive native QA. Use `cargo test --locked`, build `desktop` with `n
 `desktop/dist` locally. Run [workflows](../desktop/review/workflows.cjs) and [journeys](../desktop/review/journeys.cjs)
 in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../desktop/review/looks.cjs) checks every
 accent on every ground without a browser, and the controls' states on a built window;
-[composer](../desktop/review/composer.cjs) checks the message box and every menu on it. Record build metrics in the
-[changelog](../CHANGELOG.md) and keep live provider testing separate. [sweep](../desktop/review/sweep.cjs) is behind the
-interface: 122 of its checks fail on 0.9.0 itself (review 28), so compare it with an unmodified build until it is
-brought up to date.
+[composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
+[reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
+editor. Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
+[sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
+compare it with an unmodified build until it is brought up to date.

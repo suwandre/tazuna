@@ -36,7 +36,7 @@ slots.register({ id: "sidebar.open-folder", slot: "sidebar.top", order: 20, sour
 slots.register({ id: "sidebar.settings", slot: "sidebar.footer", order: 10, source: own, render: SettingsRow });
 
 slots.register({ id: "message.user.default", slot: "message.user", order: 10, source: own, render: UserMessage });
-slots.register({ id: "message.text.markdown", slot: "message.text", order: 10, source: own, render: ({ text }: { text: string }) => <Markdown text={text} /> });
+slots.register({ id: "message.text.markdown", slot: "message.text", order: 10, source: own, render: ({ text, live }: { text: string; live?: boolean }) => <Markdown text={text} live={live} /> });
 slots.register({ id: "message.failure", slot: "message.after", order: 5, source: own, render: MessageFailure });
 slots.register({ id: "message.images", slot: "message.after", order: 8, source: own, render: MessageImages });
 slots.register({ id: "message.change", slot: "message.after", order: 10, source: own, render: MessageChange });

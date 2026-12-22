@@ -1,10 +1,11 @@
 // Markdown for model answers: code fences (coloured, with their language and a copy button), headings, lists (nested,
-// numbered from where they start; "- [x]" task items with a drawn box), quotes, tables (aligned as their |:--:| line says),
-// rules (---), paragraphs (a single newline is a line break, as chat apps have it), `code`, **bold**, *italic*,
-// ~~struck~~, links, TeX between $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never
-// raw HTML, so a reply cannot inject markup. A web link opens in the browser through the core's opener (http and https
-// only), never inside the window; a link to a file here opens the read-only preview, or a page, PDF or picture its app.
-import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
+// numbered from where they start; "- [x]" task items with a drawn box), quotes (what is in one is read the same way),
+// tables (aligned as their |:--:| line says), rules (---), paragraphs (a single newline is a line break, as chat apps have
+// it), `code`, **bold**, *italic*, _italic_, ~~struck~~, links, footnote marks, <br>, <kbd>, <sub> and <sup>, TeX between
+// $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never raw HTML, so a reply cannot inject
+// markup. A web link opens in the browser through the core's opener (http and https only), never inside the window; a link
+// to a file here opens the read-only preview, or a page, PDF or picture its app.
+import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
 import { Check, Copy, WrapText } from "lucide-react";
 import { toast } from "./toast";
 import { math } from "./math";
@@ -26,7 +27,43 @@ const TEX = String.raw`\$\$[^$\n\`]+?\$\$|\$(?![\s$])[^$\n\`]*?(?<![\s\\])\$(?!\
 // A link's target is any (a file's too), read the same way.
 const LINK_TARGET = String.raw`(?:[^\s()]|\([^\s()]*\))+`;
 const URL_BARE = String.raw`https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\))`;
-const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]]|\`[^\`\n]+\`|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|\*\*[^*]+?\*\*|~~(?![\s~])[^~]+?(?<![\s~])~~|(?<![\w*])\*(?![\s*])[^*]+?(?<![\s*])\*(?![\w*])|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
+// bold and italic hold code spans whole and a star of their own ("**2 * 3 = 6**"); each way to go on starts with another
+// character, so a mark left open is read once, not every way
+const CODE = "```[^`\\n]+```|``(?!`)(?:[^`\\n]|`(?!`))+``|`[^`\\n]+`", BOLD = `\\*\\*\\*(?![\\s*])[^*\`]+?(?<!\\s)\\*\\*\\*|\\*\\*(?!\\s)(?:${CODE}|[^*\`]|\\*(?!\\*))+?(?<!\\s)\\*\\*`;
+const ITALIC = `(?<![\\w*])\\*(?![\\s*])[^*]+?(?<![\\s*])\\*(?![\\w*])|(?<![\\w_])_(?![\\s_])(?:${CODE}|[^_\\n\`]|(?<=\\w)_(?=\\w))+?(?<![\\s_])_(?![\\w_])`;
+const HTML = String.raw`<br\s*\/?>|<kbd>[^<\n]+<\/kbd>|<sub>[^<\n]+<\/sub>|<sup>[^<\n]+<\/sup>|&(?:amp|lt|gt|quot|apos|nbsp|#39);|\[\^[\w-]{1,20}\]`;
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: "\u00a0" };
+const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]<>#|&]|${CODE}|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|${BOLD}|~~(?![\s~])[^~]+?(?<![\s~])~~|${ITALIC}|${HTML}|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
+
+/** The words of a text still being written as they will read once its last mark is closed: "**some" is bold already, a code
+ * word is code, a link its words; a formula waits until it is whole. The marks and the address showed for up to half of an
+ * answer's updates and went (review 31). A `[` or a `*` that turns out to be only itself is back with the next words. */
+export function closed(text: string): string {
+  text = text.replace(/(?<!\$)\$\$(?![\s$])[^$\n]+\$$/, ""); // $$…$, half of its closing mark there
+  const rest = (s: string) => s.split(INLINE).at(-1)!; // what follows the last whole mark
+  const tail = rest(text), tick = /(`+)[^`\n]*$/.exec(tail);
+  let t = text, code = "";
+  if (tick) {
+    if (tick[0] !== tick[1]) code = tick[0] + tick[1];
+    t = t.slice(0, t.length - tick[0].length);
+  } else {
+    // TeX from its opening mark; a "$" that words follow is a shell's variable or money
+    const tex = /\\\([^\n]*$|\$\$[^$\n]*$|(?<!\$)\$(?![\s$\d])([^$\n]*)$/.exec(tail), said = tex?.[1];
+    if (tex && (said === undefined || said.length < 3 || /\\/.test(said) || (/[\^_{}=(+<>]/.test(said) && !/[a-z]{2} [a-z]{2}/.test(said)))) t = t.slice(0, t.length - tex[0].length);
+    t = t.replace(/\\$|<(?:br? ?\/?)?$|(?<=^|\s)[~_]+$/, "");
+  }
+  t = t.replace(/!?\[((?:`[^`\n]*`|[^\]`\n])*)(?:\](?:\([^)\s]*)?)?$/, "$1");
+  // the last mark opened and not closed: a whole one was split off, so one left between those is open to the end
+  const parts = t.split(INLINE);
+  for (let i = parts.length - 1; i >= 0; i -= 2) for (const mark of ["***", "**", "~~", "*"]) {
+    const at = parts[i].lastIndexOf(mark), inner = parts[i].slice(at + mark.length);
+    if (at < 0 || /^\s/.test(inner) || (mark === "*" && !/^(?:$|[\p{L}\p{N}"'(“])/u.test(inner)) || /[\w*~]/.test(parts[i][at - 1] ?? "")) continue;
+    // (half of the closing mark goes with it: "**some*")
+    const said = (inner + parts.slice(i + 1).join("") + code).replace(/[*~]$/, "").trimEnd();
+    return parts.slice(0, i).join("") + parts[i].slice(0, at) + (said && mark + said + mark);
+  }
+  return t + code;
+}
 
 /** A link to a file here (2026-12-17: `[Open the preview](file:///tmp/x/preview.html)` showed as its markdown): a path in
  * the project, an absolute path or a file:/// URL, with a :line or #L line if any. Never another scheme (javascript:,
@@ -52,15 +89,18 @@ const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map
 
 /** Inline code; hex colours (`#4282aa`) get a colour swatch, and project file references (`src/engine.rs:915`)
  * open Quick File Peek on click or Enter/Space only when inside a project folder (review 24 S1 + review 25 D6). */
-const FILE_REF = /^([A-Za-z0-9_./@-]+\.[A-Za-z0-9]{1,8})(?::(\d{1,6}))?$/;
+// (a line, a range or a column after it: "a.ts:12-20", "a.ts:12:5", "a.ts#L12"; "[id]", "(shop)", "+page" and "$lib" are
+// folders and files of the web frameworks; the ending has a letter, "1/2.5" is no file; a \ only on Windows)
+const FILE_REF = /^([\w./@+$~()[\]\\-]+\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,8})(?:(?::|#L)(\d{1,6})(?:(?::|[-–]L?)\d{1,6})?)?$/;
+const onWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 const peek = (path: string, line?: string) => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path, line: line ? Number(line) : undefined } }));
 function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) {
     return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
   }
-  const f = canPeek && inTauri && !t.startsWith("http") && !t.includes("..") && FILE_REF.exec(t);
+  const f = canPeek && inTauri && !t.startsWith("http") && !t.includes("..") && (onWindows || !t.includes("\\")) && FILE_REF.exec(t);
   // Require a path separator or explicit :line so bare prose tokens (`main.rs`, `obj.go`) don't become error-prone links.
-  if (f && (f[1].includes("/") || (!!f[2] && !!langOf(f[1])))) {
+  if (f && (/[/\\]/.test(f[1]) || (!!f[2] && !!langOf(f[1])))) {
     const go = () => peek(f[1], f[2]);
     return <code key={key} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }}
       title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
@@ -75,14 +115,21 @@ function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
   return text.split(INLINE).map((p, i) => {
     if (i % 2 === 0) return breaks(p, i);
     if (p.length === 2 && p.startsWith("\\")) return p[1];
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return inlineCode(p.slice(1, -1), i, !!canPeek);
+    // (``a ` b`` and ```x``` are code words too: their ticks and the space inside them go)
+    if (p[0] === "`") { const n = p.search(/[^`]/), t = p.slice(n, -n); return inlineCode(n > 1 ? t.trim() : t, i, !!canPeek); }
     if (p.startsWith("$$")) return math(p.slice(2, -2), "inline", i);
     if (p.startsWith("$")) return math(p.slice(1, -1), false, i);
     if (p.startsWith("~~")) return <del key={i}>{inline(p.slice(2, -2), canPeek)}</del>;
     if (p.startsWith("\\(") && p.endsWith("\\)")) return math(p.slice(2, -2), false, i);
     // what is inside bold or italic is read again: **`file.ts` lines 3-4** showed its backticks (design review 5)
+    if (p.startsWith("***") && p.endsWith("***") && p.length > 6) return <strong key={i}><em>{inline(p.slice(3, -3), canPeek)}</em></strong>;
     if (p.startsWith("**") && p.endsWith("**") && p.length > 3) return <strong key={i}>{inline(p.slice(2, -2), canPeek)}</strong>;
-    if (/^\*[^*].*\*$/.test(p)) return <em key={i}>{inline(p.slice(1, -1), canPeek)}</em>;
+    if (/^([*_])(?!\1)[^]*\1$/.test(p)) return <em key={i}>{inline(p.slice(1, -1), canPeek)}</em>;
+    // the few tags answers use for want of a mark; nothing else of HTML is read
+    if (/^<br/.test(p)) return <br key={i} />;
+    if (p[0] === "<") { const Tag = p.slice(1, 4) as "kbd" | "sub" | "sup"; return <Tag key={i}>{inline(p.slice(5, -6), canPeek)}</Tag>; }
+    if (p[0] === "&") return ENTITY[p.slice(1, -1)];
+    if (p.startsWith("[^")) return <sup key={i}>{p.slice(2, -1)}</sup>;
     // a markdown image: its words here, the picture under the answer when it is a file here (Transcript's MessageImages);
     // nothing loads from the network
     const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
@@ -184,6 +231,9 @@ function cells(row: string) {
   return parts.map((c) => c.trim());
 }
 
+/** A line of code, coloured once: an answer's code grew by a line and all of it was coloured again. */
+const Line = memo(({ line, lang }: { line: string; lang: string | null }) => code(line, 0, true, lang));
+
 /** A fenced block: its language and a copy button over it (until desktop 0.1.74 a bare box). */
 function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
   const [done, setDone] = useState(false);
@@ -198,119 +248,168 @@ function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
       <div className="code-head"><span title={lang || undefined}>{lang || "code"}</span>
         <button type="button" className="ml-auto" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines"><WrapText size={13} strokeWidth={1.5} />Wrap</button>
         <button onClick={copy} title="Copy the code">{done ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}</button></div>
-      <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><code>{lines.map((l, i) => code(l, i, true, norm))}</code></pre>
+      <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><code>{lines.map((l, i) => <Line key={i} line={l} lang={norm} />)}</code></pre>
     </div>
   );
 }
 
-type Item = { text: string; sub?: List };
+/** A table's row. `align`: a letter for each column, from its |:--:| line. */
+const Row = memo(({ row, align, peek, live, head }: { row: string; align: string; peek: boolean; live: boolean; head?: boolean }) => {
+  const Cell = head ? "th" : "td", all = cells(row);
+  return <tr>{all.map((c, j) => (
+    // a short cell ("+2 −1") stays on one line; a long one wraps, its code too (a long path crushed the other columns)
+    <Cell key={j} style={{ textAlign: align[j] === "r" ? "right" : align[j] === "c" ? "center" : "left", whiteSpace: c.length <= 12 ? "nowrap" : undefined }}>
+      {inline(live && j === all.length - 1 ? closed(c) : c, peek)}</Cell>
+  ))}</tr>;
+});
+
+/** A list's item: its paragraphs and the lists under it, in their order. */
+type Item = (string | List)[];
 type List = { ordered: boolean; start: number; indent: number; items: Item[] };
 
-function renderList(l: List, key: number, canPeek: boolean): ReactNode {
+function drawList(l: List, key: number, peek: boolean, live: boolean): ReactNode {
   const items = l.items.map((it, i) => {
     // a task item: its box drawn, done or not (not a form's checkbox: nothing here can be ticked)
-    const task = it.text.match(/^\[([ xX])\]\s+(.*)/);
-    return task ? <li key={i} className="task"><span role="img" aria-label={task[1] === " " ? "to do" : "done"} className="task-box">{task[1] !== " " && <Check size={11} strokeWidth={2.25} />}</span>{inline(task[2], canPeek)}{it.sub && renderList(it.sub, 0, canPeek)}</li>
-      : <li key={i}>{inline(it.text, canPeek)}{it.sub && renderList(it.sub, 0, canPeek)}</li>;
+    const task = /^\[([ xX])\]\s+([^]*)/.exec(it[0] as string), apart = it.filter((b) => typeof b === "string").length > 1;
+    const box = task && <span role="img" aria-label={task[1] === " " ? "to do" : "done"} className="task-box">{task[1] !== " " && <Check size={11} strokeWidth={2.25} />}</span>;
+    return <li key={i} className={task ? "task" : undefined}>{it.map((b, j) => {
+      const last = live && i === l.items.length - 1 && j === it.length - 1;
+      if (typeof b !== "string") return drawList(b, j, peek, last);
+      const said = task && !j ? task[2] : b, words = <>{!j && box}{inline(last ? closed(said) : said, peek)}</>;
+      return apart ? <p key={j}>{words}</p> : <Fragment key={j}>{words}</Fragment>;
+    })}</li>;
   });
   return l.ordered ? <ol key={key} start={l.start === 1 ? undefined : l.start}>{items}</ol> : <ul key={key}>{items}</ul>;
 }
 
-export function Markdown({ text }: { text: string }) {
-  const canPeek = useContext(MarkdownPeekCtx);
-  const out: ReactNode[] = [];
-  const lines = text.split("\n");
-  let para: string[] = [], list: List | null = null, quote: string[] = [];
+/** One block of an answer. It is drawn again only when its own source changes: while an answer came in, each of its (at
+ * most) 20 updates a second drew every block of all 40 messages again (review 31). */
+const Block = memo(({ draw, live }: { src: string; peek: boolean; live: boolean; draw: (live: boolean) => ReactNode }) => <>{draw(live)}</>,
+  (a, b) => a.src === b.src && a.peek === b.peek && a.live === b.live);
+
+// a last line that is only the start of a mark, while the answer is written: "-", "1.", "- [", "##", "``", "|". It is held
+// until more of it says what it is (it was drawn as text, then as a list, a heading, a rule)
+const HELD = /^\s*(?:[-*+#>_=~|`$\\[]+|\d{1,3}[.)]?|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]?\]?|[*_`~]+)|>[\s>]*[-*+#`]+)\s*$/;
+
+/** The blocks of a text. `live`: its end is still being written. `depth`: how many quotes it is in. */
+function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNode {
+  const out: { src: string; draw: (live: boolean) => ReactNode }[] = [];
+  const lines = text.split("\n"), end = lines.length;
+  let para: string[] = [], list: List | null = null, quote: string[] = [], from = 0, blank = false;
+  const push = (to: number, draw: (live: boolean) => ReactNode) => { out.push({ src: lines.slice(from, to).join("\n"), draw }); from = to; };
+  const words = (t: string, live: boolean) => inline(live ? closed(t) : t, peek);
   // a paragraph or a quote is read whole, its newlines line breaks (inline() keeps a mark that runs over one)
-  const flush = () => {
-    if (para.length) out.push(<p key={out.length}>{inline(para.join("\n"), canPeek)}</p>);
-    if (list) out.push(renderList(list, out.length, canPeek));
-    if (quote.length) out.push(<blockquote key={out.length}>{inline(quote.join("\n"), canPeek)}</blockquote>);
-    para = []; list = null; quote = [];
+  const flush = (to: number) => {
+    if (para.length) { const t = para.join("\n"); push(to, (live) => <p>{words(t, live)}</p>); }
+    if (list) { const l = list; push(to, (live) => drawList(l, 0, peek, live)); }
+    // a quote's own lists, code and headings are read as an answer's are; "[!NOTE]" (GitHub's) is its title
+    if (quote.length) {
+      const t = quote.join("\n").replace(/^\[!([A-Z])([A-Z]+)\][ \t]*$/m, (_, a: string, b: string) => `**${a}${b.toLowerCase()}**`);
+      push(to, (live) => <blockquote>{depth < 8 ? blocks(t, peek, live, depth + 1) : words(t, live)}</blockquote>);
+    }
+    para = []; list = null; quote = []; from = to;
   };
+  // the list under an item, when it is the last thing in it
+  const under = (l: List) => { const last = l.items.at(-1)?.at(-1); return typeof last === "object" ? last : null; };
   // the deepest list an item at this indent belongs to: a deeper indent opens a list under the last item
   const place = (indent: number, ordered: boolean, start: number): List => {
     let l = list!;
     for (;;) {
-      const last = l.items[l.items.length - 1];
+      const last = l.items.at(-1), sub = under(l);
       if (indent <= l.indent + 1 || !last) return l;
-      if (!last.sub || indent < last.sub.indent) return (last.sub ??= { ordered, start, indent, items: [] });
-      l = last.sub;
+      if (!sub || indent < sub.indent) { if (sub) return sub; const made: List = { ordered, start, indent, items: [] }; last.push(made); return made; }
+      l = sub;
     }
   };
-  const deepest = () => { let l = list!; while (l.items.at(-1)?.sub) l = l.items.at(-1)!.sub!; return l.items.at(-1)!; };
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < end; i++) {
     const line = lines[i];
-    // Support 3+ backtick or tilde fences (```` or ~~~) so markdown examples with nested ``` don't close early (review 25, P4).
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (live && i === end - 1 && HELD.test(line)) break;
+    // Support 3+ backtick or tilde fences (```` or ~~~) so markdown examples with nested ``` don't close early (review 25,
+    // P4). A line with more backticks after them is a code word in a paragraph ("```x```").
+    const fence = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line);
     if (fence) {
-      flush();
-      const mark = fence[1][0], minLen = fence[1].length;
-      const lang = fence[2].trim().split(/\s/)[0] ?? "", body: string[] = [];
-      const closeRe = new RegExp(`^\\s*${mark}{${minLen},}\\s*$`);
-      while (++i < lines.length && !closeRe.test(lines[i])) body.push(lines[i]);
-      out.push(<CodeBlock key={out.length} lang={lang} lines={body} />);
+      flush(i);
+      if (live && i === end - 1) break; // its language is still being written
+      const lang = fence[3].trim().split(/\s/)[0] ?? "", body: string[] = [], closes = new RegExp(`^\\s*${fence[2][0]}{${fence[2].length},}\\s*$`);
+      // code fenced inside a list's item: the item's indentation is not the code's
+      const inset = new RegExp(`^\\s{0,${fence[1].length}}`);
+      while (++i < end && !closes.test(lines[i])) body.push(lines[i].replace(inset, ""));
+      // while it is written: no empty line below the last one, nor the first backticks of its end
+      if (live && i >= end && /^\s*[`~]*$/.test(body.at(-1) ?? "x")) body.pop();
+      push(Math.min(i + 1, end), () => <CodeBlock lang={lang} lines={body} />);
       continue;
     }
     // a display formula: $$…$$ or \[…\] alone, on one line or several, and only once it is closed: "$$x$$ and more" is a
     // line with a formula in it, and an unclosed $$ stays text (it swallowed the rest of the answer)
     const opens = line.trim().startsWith("$$") ? "$$" : line.trim().startsWith("\\[") ? "\\]" : null;
     const first = opens ? line.trim().slice(2) : "", at = opens ? first.indexOf(opens) : -1;
-    const end = !opens ? -1 : at >= 0 ? (first.slice(at + 2).trim() ? -1 : i) : lines.findIndex((l, j) => j > i && l.trimEnd().endsWith(opens));
-    if (opens && end >= 0) {
-      flush();
-      const body = [first, ...lines.slice(i + 1, end + 1)].join("\n").trimEnd();
-      i = end;
-      out.push(<div key={out.length} className="math-block">{math(body.slice(0, body.lastIndexOf(opens)), true)}</div>);
+    const stop = !opens ? -1 : at >= 0 ? (first.slice(at + 2).trim() ? -1 : i) : lines.findIndex((l, j) => j > i && l.trimEnd().endsWith(opens));
+    if (opens && stop >= 0) {
+      flush(i);
+      const body = [first, ...lines.slice(i + 1, stop + 1)].join("\n").trimEnd();
+      i = stop;
+      push(i + 1, () => <div className="math-block">{math(body.slice(0, body.lastIndexOf(opens)), true)}</div>);
       continue;
     }
-    // a table: a row of cells, then a |---|:--:|--:| line that also says how each column aligns
-    if (line.trim().startsWith("|") && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? "")) {
-      flush();
-      const head = cells(line), align = cells(lines[i + 1]).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : "left") as "left" | "right" | "center");
-      const rows: string[][] = [];
+    // (one still being written waits for its end, unless an empty line says it is none)
+    if (live && opens && at < 0 && !lines.slice(i, -1).some((l) => !l.trim())) break;
+    // a table: a row of cells, then a |---|:--:|--:| line that also says how each column aligns (while it is written, a last
+    // line that begins as a row is its header already)
+    const next = lines[i + 1];
+    if (line.trim().startsWith("|") && (/^\s*\|?\s*:?-{2,}/.test(next ?? "") || (live && (i === end - 1 || (i === end - 2 && /^[\s|:-]*$/.test(next)))))) {
+      flush(i);
+      const align = cells(next ?? "").map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "c" : "r") : "l")).join(""), rows: string[] = [];
       i += 1;
-      while (i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) rows.push(cells(lines[++i]));
-      // a short cell ("+2 −1") stays on one line; a long one wraps, its code too (a long path crushed the other columns)
-      const cell = (c: string, j: number) => ({ textAlign: align[j], whiteSpace: c.length <= 12 ? "nowrap" as const : undefined });
-      out.push(
-        <div key={out.length} className="table-wrap"><table>
-          <thead><tr>{head.map((c, j) => <th key={j} style={cell(c, j)}>{inline(c, canPeek)}</th>)}</tr></thead>
-          <tbody>{rows.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j} style={cell(c, j)}>{inline(c, canPeek)}</td>)}</tr>)}</tbody>
-        </table></div>,
-      );
+      while (i + 1 < end && lines[i + 1].trim().startsWith("|") && !(live && i + 2 === end && HELD.test(lines[i + 1]))) rows.push(lines[++i]);
+      push(Math.min(i + 1, end), (live) => (
+        <div className="table-wrap"><table>
+          <thead><Row row={line} align={align} peek={peek} live={live && !rows.length} head /></thead>
+          <tbody>{rows.map((r, k) => <Row key={k} row={r} align={align} peek={peek} live={live && k === rows.length - 1} />)}</tbody>
+        </table></div>
+      ));
       continue;
     }
-    const h = line.match(/^(#{1,6})\s+(.*)/), item = line.match(/^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)/), q = line.match(/^>\s?(.*)/);
-    if (!line.trim()) { if (!(list && /^\s+\S/.test(lines[i + 1] ?? ""))) flush(); }
+    const h = line.match(/^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/), item = line.match(/^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)/), q = line.match(/^\s*>\s?(.*)/);
+    if (!line.trim()) { if (list && /^\s+\S/.test(lines[i + 1] ?? "")) { blank = true; continue; } flush(i); }
     // a paragraph's line with === or --- right under it is a heading (setext): # and ## again, not a rule
-    else if (para.length && !list && !quote.length && /^ {0,3}(=+|-{2,})\s*$/.test(line)) {
-      const title = para.join(" ");
+    else if (para.length && /^ {0,3}(=+|-{2,})\s*$/.test(line)) {
+      const title = para.join(" "), Tag = line.trim()[0] === "=" ? "h2" : "h3";
       para = [];
-      out.push(line.trim()[0] === "=" ? <h2 key={out.length}>{inline(title, canPeek)}</h2> : <h3 key={out.length}>{inline(title, canPeek)}</h3>);
+      push(i + 1, (live) => <Tag>{words(title, live)}</Tag>);
     }
     // a rule: ---, *** or ___ alone on a line (before a list item: "* * *" is one too)
-    else if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flush(); out.push(<hr key={out.length} />); }
+    else if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flush(i); push(i + 1, () => <hr />); }
     else if (h) {
       // a heading reads as one: # and ## as section titles, the rest as a bold lead-in (until desktop 0.1.74 every heading
       // was a bold paragraph)
-      flush();
+      flush(i);
       const Tag = h[1].length === 1 ? "h2" : h[1].length === 2 ? "h3" : "h4";
-      out.push(<Tag key={out.length}>{inline(h[2], canPeek)}</Tag>);
+      push(i + 1, (live) => <Tag>{words(h[2], live)}</Tag>);
     }
-    else if (q) { if (para.length || list) flush(); quote.push(q[1]); }
+    else if (q) { if (para.length || list) flush(i); quote.push(q[1]); }
     else if (item) {
       const indent = item[1].length, ordered = !!item[3], start = ordered ? Number(item[3]) : 1;
-      if (para.length || quote.length || (list && indent <= list.indent + 1 && list.ordered !== ordered)) flush();
+      if (para.length || quote.length || (list && indent <= list.indent + 1 && list.ordered !== ordered)) flush(i);
       if (!list) list = { ordered, start, indent, items: [] };
-      place(indent, ordered, start).items.push({ text: item[4] });
+      place(indent, ordered, start).items.push([item[4]]);
     }
-    else if (list && /^\s+/.test(line)) deepest().text += ` ${line.trim()}`;
-    else { if (list || quote.length) flush(); para.push(line.trim()); }
+    else if (list && /^\s+/.test(line)) {
+      // more of an item: after an empty line a paragraph of its own, of the item it is indented to
+      let l: List = list, sub = under(l);
+      while (sub && (!blank || line.search(/\S/) > sub.indent)) { l = sub; sub = under(l); }
+      const it = l.items.at(-1)!;
+      if (blank || typeof it.at(-1) !== "string") it.push(line.trim());
+      else it[it.length - 1] += ` ${line.trim()}`;
+    }
+    else { if (list || quote.length) flush(i); para.push(line.trim()); }
+    blank = false;
   }
-  flush();
-  return <>{out}</>;
+  flush(end);
+  return out.map((b, i) => <Block key={i} src={b.src} peek={peek} live={live && i === out.length - 1} draw={b.draw} />);
 }
+
+/** A model's words. `live`: they are still being written, so what is open at their end is drawn as it will read closed. */
+export const Markdown = memo(({ text, live = false }: { text: string; live?: boolean }) => <>{blocks(text, useContext(MarkdownPeekCtx), live)}</>);
 
 /** A check that the parser keeps its shapes: `npx tsx -e 'import("./src/lib/markdown.tsx").then(m => m.demo())'`. */
 export async function demo() {
@@ -373,8 +472,34 @@ export async function demo() {
     ["See [`calc.py`](https://example.com) and https://en.wikipedia.org/wiki/Rust_(lang).", (h) => h.includes('><code>calc.py</code></a>') && h.includes('href="https://en.wikipedia.org/wiki/Rust_(lang)"')],
     ["```sql\nSELECT id FROM users WHERE active = true;\n```", (h) => h.includes('tok-keyword">SELECT') && h.includes('tok-keyword">FROM') && h.includes('tok-keyword">WHERE')],
     ["```md\n# Title\nUse for in if\n```", (h) => !h.includes("tok-comment") && !h.includes("tok-keyword")],
+    // review 31 (D3): marks inside marks, the tags and entities answers use, blocks inside quotes and list items
+    ["**2 * 3 = 6** and ***both*** and **bold `code * x`**", (h) => h.includes("<strong>2 * 3 = 6</strong>") && h.includes("<strong><em>both</em></strong>") && h.includes("<strong>bold <code>code * x</code></strong>")],
+    ["an _em_ word, snake_case_name and __init__", (h) => h.includes("<em>em</em>") && h.includes("snake_case_name and __init__")],
+    ["a<br>b, <kbd>Esc</kbd>, H<sub>2</sub>O, x<sup>2</sup>, a &lt; b[^1] <script>x</script>", (h) => h.includes("a<br/>b, <kbd>Esc</kbd>, H<sub>2</sub>O, x<sup>2</sup>, a &lt; b<sup>1</sup> &lt;script&gt;")],
+    ["``a ` b`` and ```x```", (h) => h.includes("<code>a ` b</code> and <code>x</code>") && !h.includes("<pre")],
+    ["> [!NOTE]\n> - one\n>   - two\n>\n> ```sh\n> ls\n> ```\n> > deeper", (h) => h.includes("<blockquote><p><strong>Note</strong></p><ul><li>one<ul><li>two</li></ul></li></ul><div") && h.includes("<blockquote><p>deeper</p></blockquote></blockquote>")],
+    ["1. one\n\n   more of one\n   and on\n   - sub\n\n   last of one\n2. two", (h) => h.includes("<ol><li><p>one</p><p>more of one and on</p><ul><li>sub</li></ul><p>last of one</p></li><li>two</li></ol>")],
+    ["- run\n\n  ```py\n  if x:\n      y()\n  ```\n- then", (h) => h.includes("\n</span><span>    y()\n")],
   ];
   for (const [t, ok] of cases) if (!ok(md(t))) throw new Error(`markdown: ${JSON.stringify(t)}\n${md(t)}`);
+  // while it is written: no mark shows before what it marks, at any point; finished, the text is what it says
+  const live = (t: string) => renderToStaticMarkup(<Markdown text={t} live />);
+  for (const t of ["Here is **something `with code` in it** and ~~struck~~ or *that* one.", "See [the `calc.py` page](https://example.com/a_b/c.html) for more.", "So $O(n \\log n)$, \\(x_i\\) and $$a^2$$ in all.",
+    "Three:\n- **first** one\n- [x] done\n1. one", "## A title\n\n> **Note**\n> - one\n\n---\n\nend", "| File | Lines |\n|---|--:|\n| `a.ts` | **two** |\n\nend", "$$\n\\frac{a}{b}\n$$\n\nend", "```ts\nlet a\n```\n\nend"]) {
+    for (let n = 1; n <= t.length; n++) {
+      const seen = live(t.slice(0, n)).replace(/<[^>]*>/g, "");
+      if (/[*~$|#\]\\`]|https|&gt;|--|^- |\[/.test(seen)) throw new Error(`markdown: ${JSON.stringify(t.slice(0, n))} shows ${JSON.stringify(seen)} while written`);
+    }
+    if (live(`${t}\n\nx`) !== md(`${t}\n\nx`)) throw new Error(`markdown: ${JSON.stringify(t)} reads otherwise once written`);
+  }
+  for (const [t, want] of [["it costs $5", "it costs $5"], ["set $HOME_DIR to the place you", "set $HOME_DIR to the place you"], ["2 * 3", "2 * 3"], ["all *.tsx files", "all *.tsx files"], ["a ** b", "a ** b"], ["f(a_b", "f(a_b"], ["see `a[0` or", "see `a[0` or"]])
+    if (closed(t) !== want) throw new Error(`markdown: ${JSON.stringify(t)} closed as ${JSON.stringify(closed(t))}`);
+  // marks left open over a long text are read once, not every way
+  for (const t of ["**a `b` ", "***a ", "*a ", "_a_b ", "``a ` ", "[a `b` ", "<kbd>a ", "> ", "**a *b "]) {
+    const t0 = performance.now(), long = t + "word `x` * y_z **".repeat(3) + t.repeat(1500);
+    md(long); live(long);
+    if (performance.now() - t0 > 1500) throw new Error(`markdown: ${JSON.stringify(t)} left open took ${Math.round(performance.now() - t0)} ms`);
+  }
   // a link streaming in, its ")" not yet there: the window froze on one (2026-12-12); 40 more characters took ~2^40 steps
   { const t0 = performance.now(), h = md(`Sources:\n- [Tweet](https://x.com/someone/status/${"2131502215454212426".repeat(4)}`);
     if (performance.now() - t0 > 200 || !h.includes("[Tweet](")) throw new Error(`markdown: an unclosed link took ${Math.round(performance.now() - t0)} ms`); }

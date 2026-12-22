@@ -139,11 +139,23 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   cell ("+2 −1") stays on one line; code in a cell may break anywhere, so a long path does not crush the other columns.
 - TeX in answers is drawn as MathML by the system (`lib/math.tsx`): `$…$` by pandoc's rule (the opening $ has no space
   after it, the closing one none before it and no digit after it: `$O(k)$` and `$k$` are math, "$5 per month, or $12"
-  stays money), `\(…\)`, `$$…$$` (in a line too, read before `$…$`) and `\[…\]` (design review 12).
+  stays money), `\(…\)`, `$$…$$` (in a line too, read before `$…$`) and `\[…\]` (design review 12). A formula is drawn
+  whole or shows its TeX, never a command's name among the symbols. The math font is named (STIX Two Math, Cambria Math,
+  …), and one wider than the column scrolls by itself (design review 31).
 - Answers read as chat apps have them: a single newline in a paragraph or a quote is a line break (a paragraph is read
   whole, so **bold** or a link may run over it); `---` alone is a rule, and under a paragraph's line a heading (`===`
   too); code spans are read before math; an unclosed `$$` stays text;
-  `- [x]` and `- [ ]` are task items with a drawn box (not a form's checkbox); `~~struck~~` is struck and muted.
+  `- [x]` and `- [ ]` are task items with a drawn box (not a form's checkbox); `~~struck~~` is struck and muted. What is
+  in a quote is read as an answer is; a list item keeps its paragraphs apart. Of HTML only `<br>`, `<kbd>`, `<sub>` and
+  `<sup>` are read.
+- An answer being written reads as it will once done (`live` in lib/markdown.tsx, design review 31): a mark still open
+  is drawn closed, one that is only begun is held back, a formula waits until it is whole. Only the block that changes is
+  drawn again. A new kind of mark needs its half-written form in `demo()`.
+- The page follows an answer at its end and otherwise holds what is being read where it stands on screen, whatever is
+  added, folded or dropped around it (`lib/follow.ts`). Any scroll up stops the following; the end, the arrow or sending
+  a message starts it. A control you click stays under the pointer. While words are selected, nothing moves them.
+- A copy from an answer is what the page shows (`lib/copy.ts`): numbers, bullets, `[x]`, TeX, cells with tabs between
+  them; as HTML in plain tags without the window's look. The window's own words (a code block's header) are never in it.
 - Code in answers has its own four tokens (`code-keyword` = live-ink, `code-string` ochre, `code-number` plum,
   `code-comment` = faint, italic), so syntax never borrows the result colours. A step's code and the review's are
   coloured by the file's language, from its extension (`langOf`, lib/markdown.tsx: its comment marks, `#`, `//` and
@@ -559,7 +571,7 @@ at a time, and a second click on its button shuts it); completion menu and attac
 in it, lib/chrome.ts, only after the pointer really moves onto its element: a row that slides under a still pointer gets
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code
-block with its language and copy; code row (components/DiffView.tsx `CodeRow`: a diff's or a file's line, its gutter, sign,
+block with its language and copy, which stay in view while a long one goes by; code row (components/DiffView.tsx `CodeRow`: a diff's or a file's line, its gutter, sign,
 colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's tabs (`WorkPanel`, App.tsx), a subagent's avatar,
 the subagents' pill and popover, the Subagents tab and its detail, a subagent's transcript row (components/Subagents.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
 (`UsageLine`, SettingsView.tsx; its states `usageState`, lib/health.ts), sparkline, stat tile and

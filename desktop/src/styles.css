@@ -282,10 +282,13 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer pre { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card);
   font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
 /* a fenced block: its language and copy over it, one bordered box */
-.prose-answer .code-block { margin: 12px 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+.prose-answer .code-block { margin: 12px 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: clip; }
 .prose-answer .code-block pre { margin: 0; padding: 12px 16px; border: 0; border-radius: 0; background: none; tab-size: 4; }
 .prose-answer .code-head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.prose-answer .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--field) 55%, transparent);
+/* it stays in view while a long block goes by, so its copy button does too; its words are no part of the code (a sticky
+   part stops at its scroller's padding, the transcript's 28 px) */
+.tz-doc-edges { --code-top: -28px; }
+.prose-answer .code-head { position: sticky; top: var(--code-top, 0px); z-index: 1; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--field) 55%, var(--card));
   border-bottom: 1px solid var(--line-soft); font-family: var(--font-ui); font-size: 11.5px; color: var(--faint); }
 .prose-answer .code-head button { display: inline-flex; flex: none; min-height: 24px; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
 .prose-answer .code-head button:hover { background: var(--color-hover); color: var(--ink); }
@@ -314,7 +317,16 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .file-link { max-width: 100%; overflow-wrap: anywhere; text-align: inherit; text-decoration-style: dotted; }
 .prose-answer .file-link:hover { text-decoration-style: solid; }
 .prose-answer blockquote { margin: 12px 0; padding: 4px 16px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
+.prose-answer blockquote > :first-child { margin-top: 0; }
 .prose-answer blockquote > :last-child { margin-bottom: 0; }
+/* an item with more than one paragraph */
+.prose-answer li > p { margin: 0 0 6px; }
+.prose-answer li:has(> p) + li { margin-top: 10px; }
+.prose-answer li > :last-child { margin-bottom: 0; }
+.prose-answer kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
+  font-family: var(--font-ui); font-size: 0.78em; white-space: nowrap; }
+.prose-answer :is(sub, sup) { font-size: 0.75em; line-height: 0; position: relative; vertical-align: baseline; }
+.prose-answer sup { top: -0.5em; } .prose-answer sub { bottom: -0.25em; }
 /* a rule (---), struck text, and a task item's box in the bullet's place: drawn, not a form's checkbox */
 .prose-answer hr { margin: 16px 0; border: 0; border-top: 1px solid var(--line); }
 .prose-answer del { color: var(--muted); }
@@ -332,8 +344,19 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer tr:last-child td { border-bottom: 0; }
 .prose-answer th:last-child, .prose-answer td:last-child { padding-right: 0; }
 /* math set by the system's MathML (lib/markdown.tsx: $…$ that hold TeX) */
-.prose-answer math { font-size: 1.08em; }
+/* its font by name: Chromium's `math` was Times on a Mac, which has no tall brackets nor big sums (Windows has Cambria Math,
+   Linux one of the others) */
+.prose-answer math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Noto Sans Math", math; font-size: 1.08em; }
+/* the reset above takes the browser's own room inside math away: a matrix's rows lay over each other */
+.prose-answer mtd { padding: 0.5ex 0.4em; }
+.prose-answer mfrac { padding-inline: 1px; }
 .prose-answer math[display=block] { margin: 4px 0 12px; }
+/* a formula wider than the column scrolls by itself (the whole conversation went sideways, review 31) */
+.prose-answer .math-block { overflow-x: auto; overflow-y: hidden; }
+.prose-answer .math-wide { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+.prose-answer .math-boxed { border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 6px; }
+.prose-answer .math-overline { border-top: 1px solid; padding-top: 2px; }
+.prose-answer .math-underline { border-bottom: 1px solid; padding-bottom: 2px; }
 .tok-keyword { color: var(--code-keyword); } .tok-string { color: var(--code-string); }
 .tok-number { color: var(--code-number); } .tok-comment { color: var(--code-comment); font-style: italic; }
 /* a code row's gutter (components/DiffView.tsx CodeRow): its line number or +/− drawn from data-n, so a copy of the code
