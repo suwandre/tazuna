@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 39 (C2): nothing is asked about that can't be read whole first; a question's box stays small, and says that the rest
+  is above. The transcript keeps the line you read, and follows only its end. A table whose words would be cut is no table any more but a
+  block for each row, not a table to scroll sideways. A run of steps opens as a run. `/diff` asks git the way the window's Review does
+  (`changes.rs`), so there is one answer to what changed. A plain mode for screen readers, one that only adds lines, is a
+  feature of its own and not built; what a redrawn screen can do is done: the terminal's cursor stands where one types, and a
+  screen that stands still is silent.
 - 2026-12-22, review 38 (C1): the terminal names a model only where one can run. What is missing is said once, in the
   welcome, in the window's words, with the ways to get it; no carousel, no wizard, no new command. A message is held only
   where tazuna knows that nothing can take it (`claude auth status` answers yes for API keys, key helpers, Bedrock and

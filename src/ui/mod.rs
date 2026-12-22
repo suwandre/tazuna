@@ -336,6 +336,13 @@ pub struct Tty<W: std::io::Write = std::io::Stdout> {
     /// Rows that moved are moved by the terminal (`Shown::scroll`); TAZUNA_NO_SCROLL=1 draws them, for a terminal that
     /// gets scroll margins wrong.
     scroll: bool,
+    /// Where the hidden cursor was left, while nothing was sent since (`hide_cursor`).
+    left: Option<(u16, u16)>,
+}
+
+thread_local! {
+    /// Where the frame's typing goes (`caret_in`): the terminal's own cursor rests there.
+    static CARET: std::cell::Cell<Option<(u16, u16)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The cells the terminal shows (None: not known). A space whose text colour alone changed looks the same, and is not
@@ -580,13 +587,14 @@ impl<W: std::io::Write> Tty<W> {
     fn blank_at(&mut self, size: ratatui::layout::Size) {
         use ratatui::style::{Color, Modifier};
         self.shown.forget();
+        self.left = None;
         let blank = Seen { ch: ' ', fg: Color::Reset, bg: Color::Reset, underline: Color::Reset, modifier: Modifier::empty() };
         self.shown.width = size.width as usize;
         self.shown.cells = vec![Some(blank); size.width as usize * size.height as usize];
     }
 
     pub fn new(writer: W) -> Self {
-        Tty { inner: ratatui::backend::CrosstermBackend::new(writer), shown: Shown::default(), scroll: std::env::var_os("TAZUNA_NO_SCROLL").is_none() }
+        Tty { inner: ratatui::backend::CrosstermBackend::new(writer), shown: Shown::default(), scroll: std::env::var_os("TAZUNA_NO_SCROLL").is_none(), left: None }
     }
 }
 
@@ -607,6 +615,9 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         let mut cursor: Option<(u16, u16)> = None;
         // the cells to draw, as references (a list of the cells themselves took 300 KB for a full frame at 120x40)
         let given: Vec<(u16, u16, &'a ratatui::buffer::Cell)> = content.collect();
+        if !given.is_empty() {
+            self.left = None;
+        }
         // the cells a move leaves to draw that the frame did not give (they were the same where they were)
         let mut made: Vec<ratatui::buffer::Cell> = Vec::new();
         // rows that moved: the terminal moves them, and what still differs is drawn, in this order (Ok: one of `given`,
@@ -741,18 +752,33 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
     }
     fn append_lines(&mut self, n: u16) -> std::io::Result<()> {
         self.shown.forget();
+        self.left = None;
         self.inner.append_lines(n)
     }
+    /// ratatui's, after every frame: hidden, and left where the typing goes. It stayed where the last cell was drawn (the
+    /// clock, a spinner), and that is where an input method opens its window and what a magnifier follows (review 39). A
+    /// frame that drew nothing sends nothing.
     fn hide_cursor(&mut self) -> std::io::Result<()> {
-        self.inner.hide_cursor()
+        let to = CARET.get();
+        if to.is_some() && to == self.left {
+            return Ok(());
+        }
+        self.inner.hide_cursor()?;
+        if let Some((x, y)) = to {
+            ratatui::crossterm::queue!(self.inner.writer_mut(), ratatui::crossterm::cursor::MoveTo(x, y))?;
+            self.left = to;
+        }
+        Ok(())
     }
     fn show_cursor(&mut self) -> std::io::Result<()> {
+        self.left = None;
         self.inner.show_cursor()
     }
     fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
         self.inner.get_cursor_position()
     }
     fn set_cursor_position<P: Into<ratatui::layout::Position>>(&mut self, position: P) -> std::io::Result<()> {
+        self.left = None;
         self.inner.set_cursor_position(position)
     }
     fn clear(&mut self) -> std::io::Result<()> {
@@ -762,6 +788,7 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
     }
     fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> std::io::Result<()> {
         self.shown.forget();
+        self.left = None;
         self.inner.clear_region(clear_type)
     }
     fn size(&self) -> std::io::Result<ratatui::layout::Size> {
@@ -1202,6 +1229,8 @@ pub struct Areas {
     pub list: Option<Rect>,
     pub list_links: Vec<(Rect, String)>,
     pub list_rows: Vec<(Rect, usize)>,
+    /// How far up from its end the transcript stands (`stay`): the caller holds `View::scroll` to it.
+    pub scroll: usize,
     /// The open list's last scroll that still fills its panel: the caller holds the list's scroll to it.
     pub list_top: Option<usize>,
     /// The open `/diff` preview's last scroll that still fills its right pane (prevents PgDn/j overshoot; review 25, C3).
@@ -1215,7 +1244,10 @@ pub struct Areas {
 /// One file this conversation changed, with its lines added and removed (git).
 #[derive(Clone)]
 pub struct Changed {
+    /// From the repository's root (`changed_at` finds it).
     pub path: String,
+    /// The name it had, for a renamed one.
+    pub from: Option<String>,
     pub added: u64,
     pub removed: u64,
     /// The diff as the agent's edit tools wrote it, for a file git shows no change in now (committed during the
@@ -1317,7 +1349,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     }
     // a modal over the screen: what is behind it fades to the border colour, so the modal reads on its own (a user
     // found the list mixed into the transcript and panels, 2026-11-05; a terminal cannot blur)
-    if v.tasks.is_some() || v.rewind.is_some() || v.sessions.is_some() || v.diff.is_some() || v.models.is_some() || v.list.is_some() || v.login.is_some() {
+    let over = v.tasks.is_some() || v.rewind.is_some() || v.sessions.is_some() || v.diff.is_some() || v.models.is_some() || v.list.is_some() || v.login.is_some();
+    if over {
         let area = f.area();
         // (a message held for want of a model stays readable: the list opened because of it, review 38)
         let held = areas.composer.filter(|_| v.cant_run.is_some() && !v.input.is_empty());
@@ -1369,7 +1402,23 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
         (areas.list, areas.list_links, areas.list_rows, top) = draw_list(f, p, th, v.clock_ms, band);
         areas.list_top = Some(top);
     }
+    // (zen names its box only while something is typed: it is what is under the transcript)
+    let below = Rect { y: areas.transcript.bottom(), height: full.bottom().saturating_sub(areas.transcript.bottom()), ..full };
+    CARET.set(caret_in(f.buffer_mut(), (!over).then_some(areas.composer.unwrap_or(below)), th));
     areas
+}
+
+/// Where typing goes in this frame: the drawn cursor in the message box (the question's "?" while one waits there and
+/// nothing is typed), or, in what opened over the screen (no box then), its field's or the row that is picked.
+fn caret_in(buf: &ratatui::buffer::Buffer, composer: Option<Rect>, th: &Theme) -> Option<(u16, u16)> {
+    let find = |r: Rect, mark: &str, ours: &dyn Fn(&ratatui::buffer::Cell) -> bool| {
+        (r.y..r.bottom()).rev().flat_map(|y| (r.x..r.right()).map(move |x| (x, y))).find(|&at| buf.cell(at).is_some_and(|c| c.symbol() == mark && ours(c)))
+    };
+    match composer {
+        Some(r) => find(r, CURSOR, &|_| true).or_else(|| find(r, "?", &|c| c.fg == th.warn)),
+        // what is behind it has lost its colours: the mark in the accent, or in the picked row's fill, is its own
+        None => [CURSOR, "›"].iter().find_map(|mark| find(buf.area, mark, &|c| c.fg == th.accent || c.modifier.contains(Modifier::REVERSED))),
+    }
 }
 
 /// One frame for everything that opens over the screen: a rounded grey border matching Cockpit, the title on its left
@@ -1677,7 +1726,7 @@ pub fn written_by_tools(s: &Session, skip: &[String]) -> Vec<Changed> {
         let i = match out.iter().position(|c| c.path == f) {
             Some(i) => i,
             None => {
-                out.push(Changed { path: f.clone(), added: 0, removed: 0, diff: Some(vec![format!("+++ {f} (as the agent wrote it: git shows no change here now)")]) });
+                out.push(Changed { path: f.clone(), from: None, added: 0, removed: 0, diff: Some(vec!["as the agent wrote it: git shows no change here now".into()]) });
                 out.len() - 1
             }
         };
@@ -1710,7 +1759,7 @@ fn changed_span(a: &str, b: &str) -> Option<(usize, usize)> {
 /// the file shows where it went (else the bar), a line of the file above and under it and the lines it kept as context,
 /// its removed and added lines on bands of the err and ok colours mixed into the background, and the words a line changed
 /// on a stronger band against the line that replaced it. No syntax colours: a grammar engine is not worth its size here.
-fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize, limit: usize) -> Vec<Prefixed> {
+fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize, limit: usize, left_out: &dyn Fn(usize) -> String) -> Vec<Prefixed> {
     let tabs = |l: &str| l.replace('\t', "    ");
     let (o, n): (Vec<String>, Vec<String>) = (old.lines().map(tabs).collect(), new.lines().map(tabs).collect());
     let (or, nr): (Vec<&str>, Vec<&str>) = (o.iter().map(String::as_str).collect(), n.iter().map(String::as_str).collect());
@@ -1742,7 +1791,7 @@ fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize
     let mut out: Vec<Prefixed> = Vec::new();
     for (i, (a, b, sign, text, mark)) in rows.iter().enumerate() {
         if i == limit {
-            out.push((Line::from(vec![Span::raw("    "), Span::styled(format!("… +{}", lines_n(rows.len() - limit)), st(th.faint))]), vec![]));
+            out.push((Line::from(vec![Span::raw("    "), Span::styled(left_out(rows.len() - limit), st(th.faint))]), vec![]));
             break;
         }
         let (fg, band) = match sign {
@@ -1832,7 +1881,6 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
 /// wrapping, and scroll counter). Filters generated caches/build output by default (`g` toggles), keeps split mode
 /// stable even on binary files, omits `+0`/`−0`, and fits height to content instead of leaving 20 blank rows (review 24, C2).
 fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect) -> (Vec<(Rect, usize)>, usize) {
-    let cwd = std::env::current_dir().unwrap_or_default();
     let real_idx: Vec<usize> = files.iter().enumerate().filter(|(_, c)| !is_generated(&c.path)).map(|(i, _)| i).collect();
     let gen_n = files.len() - real_idx.len();
     let vis_idx: Vec<usize> = if p.show_gen || real_idx.is_empty() { (0..files.len()).collect() } else { real_idx };
@@ -1890,8 +1938,9 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
         let r = Rect::new(left_area.x, y, left_area.width, 1);
         hits.push((r, fi));
         let hover = mouse.is_some_and(|(x, my)| r.contains(ratatui::layout::Position::new(x, my)));
-        let path = plain(&c.path);
-        let gone = c.diff.is_some() && !cwd.join(&c.path).exists();
+        // alone, a renamed file has both its names; beside the diff that says the old one
+        let path = plain(&c.from.as_ref().filter(|_| !split).map_or(c.path.clone(), |was| format!("{was} → {}", c.path)));
+        let gone = c.diff.is_some() && !changed_at(&c.path).exists();
         let name = if path.width() > room { format!("…{}", path.chars().rev().take(room.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { path };
         let (a, d) = fmt_counts(c);
         let (ba, bd) = ((c.added as f64 / most as f64 * 12.0).ceil() as usize, (c.removed as f64 / most as f64 * 12.0).ceil() as usize);
@@ -1923,7 +1972,7 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
         f.render_widget(Paragraph::new(sep), Rect::new(sep_x, inner.y, 1, inner.height));
         let right = Rect::new(sep_x + 2, inner.y, inner.width.saturating_sub(left_w + 2), inner.height);
         if diff_lines.is_empty() {
-            f.render_widget(Paragraph::new(Line::from(Span::styled("binary file or no text diff", st(th.faint)))), right);
+            f.render_widget(Paragraph::new(Line::from(Span::styled("nothing to show", st(th.faint)))), right);
         } else {
             let slice: Vec<Line<'static>> = diff_lines.into_iter().skip(scroll_at).take(right.height as usize).collect();
             f.render_widget(Paragraph::new(slice), right);
@@ -1938,8 +1987,8 @@ fn render_diff_preview(diff: &[String], path: &str, th: &Theme, rw: usize, do_wr
     if diff.is_empty() {
         return vec![];
     }
-    let start = diff.iter().position(|l| l.starts_with("@@")).unwrap_or(0);
-    let body = &diff[start..];
+    // what there is to say of the file beside its lines ("new file", "renamed from a.rs"), over its pieces
+    let (notes, body) = diff.split_at(diff.iter().position(|l| l.starts_with("@@")).unwrap_or(diff.len()));
     let lang = path.rsplit('.').next().and_then(code_lang_of);
     // first pass: attach (old_line, new_line, kind, text)
     let mut parsed: Vec<(Option<usize>, Option<usize>, char, String)> = Vec::with_capacity(body.len());
@@ -1987,7 +2036,7 @@ fn render_diff_preview(diff: &[String], path: &str, th: &Theme, rw: usize, do_wr
     let has_nums = parsed.iter().any(|r| r.0.is_some() || r.1.is_some());
     let nw = parsed.iter().flat_map(|r| [r.0, r.1]).flatten().max().map_or(0, |m| m.to_string().len());
     let cell = |x: Option<usize>| x.map_or(String::new(), |x| x.to_string());
-    let mut out = Vec::new();
+    let mut out: Vec<Line<'static>> = notes.iter().flat_map(|n| wrap_words(&plain(n), rw.max(8))).map(|n| Line::from(Span::styled(n, st(th.dim)))).collect();
     for (i, (a, b, kind, text)) in parsed.into_iter().enumerate() {
         if kind == '@' {
             out.push(Line::from(Span::styled(ellipsis(&text, rw), st(th.accent))));
@@ -2551,18 +2600,22 @@ fn wrap_words(s: &str, w: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut line = String::new();
     for word in s.split(' ').filter(|x| !x.is_empty()) {
-        let mut word: Vec<char> = word.chars().collect();
-        let n = line.chars().count();
-        if n > 0 && n + 1 + word.len() > w {
+        let mut word = word;
+        let n = line.width();
+        if n > 0 && n + 1 + word.width() > w {
             out.push(std::mem::take(&mut line));
         }
-        while word.len() > w {
-            out.push(word.drain(..w).collect());
+        // columns, not characters: 日本語 takes six (review 39)
+        while word.width() > w {
+            let mut taken = 0;
+            let cut = word.char_indices().find(|(k, c)| { taken += c.width().unwrap_or(0); taken > w && *k > 0 }).map_or(word.len(), |(k, _)| k);
+            out.push(word[..cut].to_string());
+            word = &word[cut..];
         }
         if !line.is_empty() {
             line.push(' ');
         }
-        line.extend(word);
+        line.push_str(word);
     }
     if !line.is_empty() || out.is_empty() {
         out.push(line);
@@ -3150,6 +3203,12 @@ fn rel_to(cwd: &str, p: &str) -> String {
     p.strip_prefix(cwd).filter(|_| !cwd.is_empty()).map(|r| r.trim_start_matches(['/', '\\'])).unwrap_or(p).to_string()
 }
 
+/// Where a changed file is on disk: its path starts at the repository's root, not at the folder tazuna was started in.
+pub fn changed_at(path: &str) -> std::path::PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    repo_root(&cwd.to_string_lossy()).map_or(cwd, std::path::PathBuf::from).join(path)
+}
+
 /// The repository root above `cwd` (git rev-parse --show-toplevel, canonical, with `/`), asked once per folder.
 pub fn repo_root(cwd: &str) -> Option<String> {
     static KEPT: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
@@ -3170,7 +3229,10 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
     let arg = |k: &str| tool_arg(t, k);
     match short_name(&t.name) {
         _ if i.is_null() => "…".to_string(), // input is still streaming
-        "bash" => strip_cd(arg("command").lines().next().unwrap_or_default(), &s.cwd).to_string(),
+        "bash" => match command_lines(t, s).split_first() {
+            Some((first, rest)) if !rest.is_empty() => format!("{first} … +{}", lines_n(rest.len())),
+            first => first.map_or(String::new(), |(l, _)| l.to_string()),
+        },
         "read" | "write" | "edit" => rel(s, arg("path")),
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
@@ -3180,6 +3242,11 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
         _ => i.to_string(),
     }
+}
+
+/// A command's lines, without its `cd <the project's folder> &&` (`strip_cd`).
+fn command_lines<'a>(t: &'a Tool, s: &Session) -> Vec<&'a str> {
+    strip_cd(tool_arg(t, "command").trim(), &s.cwd).lines().collect()
 }
 
 /// A command without a leading `cd <the project's folder> &&`: models put it before most commands, and the folder is where
@@ -3286,15 +3353,12 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
             continue;
         }
         // a run of tool calls collapses into one line in grouped designs
-        let foldable = |b: &Block| matches!(b, Block::Tool(_) | Block::Thinking { .. });
-        let mut group_end = i + 1;
-        // an opened block stays out of a folded run
-        if o.group_tools && !v.expand_all && foldable(b) && !v.open.contains(&i) {
-            while group_end < s.blocks.len() && foldable(&s.blocks[group_end]) && !v.open.contains(&group_end) {
-                group_end += 1;
-            }
-        }
-        let grouped = o.group_tools && !v.expand_all && foldable(b) && !v.open.contains(&i);
+        let run = o.group_tools && !v.expand_all && foldable(b);
+        let group_end = if run { run_end(&s.blocks, i) } else { i + 1 };
+        // a run of one step opens as that step does; a longer one as its line with its steps under it, each to open itself
+        let steps = group_end - i > 1;
+        let unfolded = run && steps && run_open(v, i, group_end);
+        let grouped = run && !unfolded && (steps || !v.open.contains(&i));
         let open = v.expand_all || v.open.contains(&i);
         let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_)));
         if i > 0 && !after_tool {
@@ -3302,10 +3366,33 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
             owners.push(None);
         }
         let before = lines.len();
-        let rows = || {
-            let body = if grouped { group_lines(&s.blocks[i..group_end], s, v, th, o, width) } else { block_lines(b, i, s, v, th, o, open, width) };
-            body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>()
-        };
+        let wrapped = |body: Vec<Prefixed>| body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>();
+        let hovered = |row: usize| v.hover == Some(row);
+        if unfolded {
+            lines.extend(wrapped(group_lines(&s.blocks[i..group_end], s, v, th, o, true, width)));
+            owners.resize(lines.len(), Some(RUN_ROW + i));
+            if hovered(RUN_ROW + i) {
+                lines[before..].iter_mut().for_each(|l| l.style = l.style.bg(th.surface));
+            }
+            for (k, step) in s.blocks[i..group_end].iter().enumerate().map(|(k, b)| (i + k, b)) {
+                let from = lines.len();
+                let mut body = block_lines(step, k, s, v, th, o, v.open.contains(&k), width.saturating_sub(2));
+                for (l, cont) in &mut body {
+                    l.spans.insert(0, Span::raw("  "));
+                    cont.insert(0, Span::raw("  "));
+                }
+                lines.extend(wrapped(body));
+                owners.resize(lines.len(), Some(k));
+                if hovered(k) {
+                    lines[from..].iter_mut().for_each(|l| l.style = l.style.bg(th.surface));
+                }
+            }
+            last_rows = lines.len() - before;
+            i = group_end;
+            continue;
+        }
+        let rows = || wrapped(if grouped { group_lines(&s.blocks[i..group_end], s, v, th, o, false, width) } else { block_lines(b, i, s, v, th, o, open, width) });
+        let owner = if grouped && steps { RUN_ROW + i } else { i };
         match steady(b, i, s, v, open).filter(|_| !grouped) {
             Some(key) => lines.extend(kept_rows(i, key, th, width, s.blocks.len(), rows)),
             None => lines.extend(rows()),
@@ -3319,13 +3406,13 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
         }
         // the block under the mouse is shaded: a click opens or closes it. Your message is on the surface already: a step
         // past it, so a folded long one shows it opens (design review 13)
-        if v.hover.is_some_and(|h| (i..group_end).contains(&h)) {
+        if hovered(owner) {
             let shade = if matches!(b, Block::Prompt(_)) { th.field } else { th.surface };
             for l in &mut lines[before..] {
                 l.style = l.style.bg(shade);
             }
         }
-        owners.resize(lines.len(), Some(i));
+        owners.resize(lines.len(), Some(owner));
         last_rows = lines.len() - before;
         i = group_end;
     }
@@ -3346,6 +3433,11 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
         lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled("queued, goes after this reply", st(th.faint))]));
         owners.resize(lines.len(), None);
     }
+    if let Some(t) = asked_elsewhere(s, v) {
+        lines.push(Line::default());
+        lines.extend(tool_lines(&t, s, v, th, o, true, true, width).into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
+        owners.resize(lines.len(), None);
+    }
     let tail = lines.len() - before;
     let footer = background_lines(s, v, th, width);
     if !footer.is_empty() {
@@ -3357,6 +3449,58 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
         }
     }
     (lines, (last_rows, tail), owners)
+}
+
+/// The call the question is about, where no step here is that call: an agent asks for one of its own. Its step is drawn at
+/// the end of this conversation, so that what the question's box has no room for can be read here too.
+fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
+    let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
+    let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
+    (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion")).then(|| Tool {
+        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None,
+    })
+}
+
+/// The line of a run of steps (zen folds one into a line) is owned by `RUN_ROW + its first block`: a click there shows
+/// the steps under it, or folds them again. Until review 39 it was its first block's: a click on "ran 8 tools ▸" opened
+/// that one alone, and left "ran 7 tools ▸" under it.
+pub const RUN_ROW: usize = usize::MAX / 2;
+
+/// A block a run folds into one line with the ones beside it.
+fn foldable(b: &Block) -> bool {
+    matches!(b, Block::Tool(_) | Block::Thinking { .. })
+}
+
+/// Where the run of steps that starts at block `i` ends.
+fn run_end(blocks: &[Block], i: usize) -> usize {
+    i + blocks[i..].iter().take_while(|b| foldable(b)).count()
+}
+
+/// The run shows its steps: a click on its line asked for them, or one of them is open.
+fn run_open(v: &View, i: usize, end: usize) -> bool {
+    v.open.contains(&(RUN_ROW + i)) || (i..end).any(|k| v.open.contains(&k))
+}
+
+/// A click on the transcript's row of `row` (a block, or a run's line) opens it, or closes it again. A run with one call
+/// shows that one open at once. The line clicked stays where it is.
+pub fn toggle(s: &Session, v: &mut View, row: usize) {
+    HOLD.set(true);
+    let Some(i) = row.checked_sub(RUN_ROW).filter(|i| *i < s.blocks.len()) else {
+        if !v.open.remove(&row) {
+            v.open.insert(row);
+        }
+        return;
+    };
+    let end = run_end(&s.blocks, i);
+    if run_open(v, i, end) {
+        v.open.retain(|k| *k != row && !(i..end).contains(k));
+        return;
+    }
+    v.open.insert(row);
+    let mut calls = (i..end).filter(|k| matches!(s.blocks[*k], Block::Tool(_)));
+    if let (Some(one), None) = (calls.next(), calls.next()) {
+        v.open.insert(one);
+    }
 }
 
 /// The rows of the blocks that no longer change (a finished reply, your message), kept from frame to frame. Every frame
@@ -3512,11 +3656,44 @@ pub fn above_note(top_line: usize) -> String {
     if top_line == 0 { String::new() } else { format!("↑ {} above (wheel or PgUp)", lines_n(top_line)) }
 }
 
-/// Draws the transcript tail (or the scrolled position); returns the newest block's rows when following.
-/// Draws the transcript's lines that fit, `scroll` rows up from the end. Returns the newest block's rows (when at the
-/// bottom) and the block on each screen row.
-/// Also returns the transcript line on the area's first row (a mouse selection holds lines, not rows).
-pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), owners): (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>), scroll: usize, th: &Theme) -> (Option<Rect>, Vec<Option<usize>>, usize) {
+/// Where the last frame's transcript stood: whose it was, its length, its place on screen, how far up it was, its first line,
+/// and that line as the block it belongs to and how far into it (blocks come and fold above it, lines only under it).
+#[derive(Clone, Copy)]
+struct Place { of: usize, len: usize, area: Rect, scroll: usize, top: usize, at: Option<(usize, usize)> }
+
+thread_local! {
+    static PLACE: std::cell::Cell<Option<Place>> = const { std::cell::Cell::new(None) };
+    /// The next frame starts with the line this one did, at the end too: a step was opened (`toggle`).
+    static HOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The rows up from the end that keep what is being read where it is: scrolled up, a reply that went on ran away under the
+/// reader, a paragraph each 80 ms, and a step opened at the end pushed its own line out of sight (review 39). Never past the
+/// start, so that scrolling back down answers at once.
+fn stay(of: usize, area: Rect, owners: &[Option<usize>], scroll: usize) -> usize {
+    let (len, height) = (owners.len(), area.height as usize);
+    let hold = HOLD.take();
+    let clamped = |scroll: usize| if len <= height { 0 } else { scroll.min(len - height + usize::from(height > 2)) };
+    let Some(was) = PLACE.get().filter(|p| p.of == of && (hold || p.scroll > 0 && scroll > 0)) else { return clamped(scroll) };
+    let top = was.at.and_then(|(o, by)| {
+        // a step alone, or in its run's line: zen folds what cockpit lists
+        let runs = |o: usize| owners.iter().rposition(|x| x.is_some_and(|x| x >= RUN_ROW && x < TASK_ROW && x - RUN_ROW <= o));
+        let from = owners.iter().position(|x| *x == Some(o)).or_else(|| if o >= RUN_ROW { owners.iter().position(|x| *x == Some(o - RUN_ROW)) } else { runs(o) })?;
+        let to = owners[from..].iter().position(|x| x.is_some() && *x != owners[from]).map_or(len, |k| from + k);
+        Some((from + by).min(to.saturating_sub(1)))
+    }).unwrap_or(was.top);
+    if !hold && top == was.top && len == was.len && area == was.area {
+        return clamped(scroll);
+    }
+    let top = (top + was.scroll).saturating_sub(scroll);
+    if top + height >= len { 0 } else { len - height + usize::from(height > 2) - top }
+}
+
+/// Draws the transcript's lines that fit, `scroll` rows up from the end, or what `stay` makes of that (`of`: whose
+/// transcript it is). Returns the newest block's rows (when at the bottom), the block on each screen row, the transcript
+/// line on the area's first row (a mouse selection holds lines, not rows), and the rows up from the end it stands at.
+pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), owners): (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>), scroll: usize, of: usize, th: &Theme) -> (Option<Rect>, Vec<Option<usize>>, usize, usize) {
+    let scroll = stay(of, area, &owners, scroll);
     let (start, h, marked) = transcript_window(lines.len(), area.height, scroll);
     let max_scroll = lines.len().saturating_sub(h);
     let visible: Vec<Line> = lines.into_iter().skip(start).take(h).collect();
@@ -3529,13 +3706,19 @@ pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), o
         f.render_widget(Paragraph::new(Span::styled(pill, Style::new().fg(th.ink2).bg(th.field))), at);
     }
 
+    let at = (0..=start.min(owners.len().saturating_sub(1))).rev().find_map(|k| Some((k, (*owners.get(k)?)?))).map(|(k, o)| {
+        let from = (0..k).rev().find(|j| owners[*j].is_some_and(|x| x != o)).map_or(0, |j| j + 1);
+        let from = (from..=k).find(|j| owners[*j].is_some()).unwrap_or(k);
+        (o, start - from)
+    });
+    PLACE.set(Some(Place { of, len: owners.len(), area, scroll, top: start, at }));
     let rows = owners.into_iter().skip(start).take(h).collect();
     // the newest block's rows, above the rows of no block under it
     let last = (scroll == 0 && last_rows > 0 && shown > tail).then(|| {
         let rows = last_rows.min(shown - tail) as u16;
         Rect { y: area.y + (shown - tail) as u16 - rows, height: rows, ..area }
     });
-    (last, rows, start)
+    (last, rows, start, scroll)
 }
 
 /// The transcript's lines `height` rows show, `scroll` rows up from the end: the first, how many, and whether the last
@@ -3940,7 +4123,8 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let mut out = vec![(Line::from(spans), vec![])];
             if open && has_text {
                 let gutter = || vec![Span::raw("    "), Span::styled(BAR, st(th.faint))];
-                let limit = if v.expand_all { TOOL_LINES * 2 } else { 200 };
+                let full = v.open.contains(&i);
+                let limit = if full { 400 } else { TOOL_LINES * 2 };
                 let body: Vec<&str> = text.trim().lines().collect();
                 for l in body.iter().take(limit) {
                     let mut sp = gutter();
@@ -3949,13 +4133,13 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 }
                 if body.len() > limit {
                     let mut sp = gutter();
-                    sp.push(Span::styled(format!("… +{}", lines_n(body.len() - limit)), st(th.faint)));
+                    sp.push(Span::styled(format!("… +{}{}", lines_n(body.len() - limit), if v.live && !full { ", click to show" } else { "" }), st(th.faint)));
                     out.push((Line::from(sp), gutter()));
                 }
             }
             out
         }
-        Block::Tool(t) => tool_lines(t, s, v, th, o, open, width),
+        Block::Tool(t) => tool_lines(t, s, v, th, o, open, v.open.contains(&i), width),
         Block::Done(d) => {
             let (glyph, word, color) = match (d.stopped, d.ok) {
                 (true, _) => ("■", "Stopped", th.dim),
@@ -4189,11 +4373,19 @@ fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Ve
     out
 }
 
-fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize) -> Vec<Prefixed> {
+/// `full`: a click opened this one call, so it shows whole; ctrl-o opens every call, each up to a screenful.
+#[allow(clippy::too_many_arguments)]
+fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, full: bool, width: usize) -> Vec<Prefixed> {
     let arg = |k: &str| tool_arg(t, k);
     let name = short_name(&t.name);
+    // the call a question is about shows what it would do, all of it: a script stood here as its first line, and the
+    // question under it as its first rows, so "y" allowed lines nobody had seen (review 39). An agent at work is no such
+    // thing: the question is about a call of its own (`asked_elsewhere` draws that one, without an id)
+    let itself = || s.asked.front().is_some_and(|(n, i)| *n == t.name && *i == t.input);
+    let waits = (asked(t, s, v) && !matches!(name, "ExitPlanMode" | "AskUserQuestion") && (!matches!(name, "Agent" | "Task") || itself())) || t.id.is_empty();
+    let open = open || waits;
     let (glyph, gcolor) = match (&t.result, t.error) {
-        (None, _) if asked(t, s, v) => ("?", th.warn),
+        (None, _) if waits || asked(t, s, v) => ("?", th.warn),
         // cut off when its run was stopped: it has an end and no result
         (None, _) if t.done_ms.is_some() => ("■", th.dim),
         (None, _) => (spinner(v.clock_ms), th.accent),
@@ -4213,7 +4405,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
         (Some(_), "write") => lines_n(arg("content").lines().count()),
         (Some(r), _) => lines_n(r.lines().count()),
         (None, _) if t.done_ms.is_some() => "stopped".to_string(),
-        (None, _) if asked(t, s, v) => "waits for your answer".to_string(),
+        (None, _) if waits || asked(t, s, v) => "waits for your answer".to_string(),
         (None, _) => String::new(),
     });
     if let Some((n, last)) = &t.sub {
@@ -4226,10 +4418,24 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     }
     let gutter = || vec![Span::raw("    "), Span::styled(BAR, st(th.faint))];
     // closed, the call is one short summary (a subagent's whole prompt ran 25 rows, 2026-11-02); opened (a click, or
-    // ctrl-o for all), its full input and output
-    let summary = tool_summary(t, s);
-    let cut = !open && summary.chars().count() > SUMMARY_CHARS;
-    let summary = if cut { format!("{}…", summary.chars().take(SUMMARY_CHARS).collect::<String>()) } else { summary };
+    // ctrl-o for all), its full input and output. A command of several lines: the first and how many follow, opened all of
+    // them under each other (a script ran as "python3 - <<'PY'", and what it did stood nowhere, review 39)
+    // a character that hides or turns words round shows as the question shows it, `�`: here is where a command is read
+    let safe = |l: &str| crate::session::shown(&l.replace('\t', "    "), usize::MAX);
+    let mut script: Vec<String> = if name == "bash" { command_lines(t, s).into_iter().map(safe).collect() } else { vec![] };
+    let summary = match (script.is_empty(), name) {
+        (false, _) => script.remove(0),
+        // asked about: what the question asks with, whole, not the call's short name ("fetch example.com")
+        (_, "read" | "write" | "edit" | "Grep" | "Glob") => tool_summary(t, s),
+        _ if waits => safe(&t.input["url"].as_str().map_or_else(|| t.input.to_string(), String::from)),
+        _ => tool_summary(t, s),
+    };
+    let long = !open && summary.chars().count() > SUMMARY_CHARS;
+    let mut summary = if long { format!("{}…", summary.chars().take(SUMMARY_CHARS).collect::<String>()) } else { summary };
+    if !open && !script.is_empty() {
+        summary.push_str(&format!("{} +{}", if long { "" } else { " …" }, whole(&lines_n(script.len()))));
+    }
+    let cut = long || !script.is_empty();
     let prompt = if matches!(name, "Agent" | "Task") { t.input["prompt"].as_str().unwrap_or_default() } else { "" };
     let more = cut || !prompt.is_empty() || (!t.declined() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
     if more && !matches!(name, "edit" | "TodoWrite") {
@@ -4248,15 +4454,27 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
         head.push(Span::styled(meta.clone(), st(th.faint)));
     }
     let mut out = vec![(Line::from(head), vec![Span::raw("         ")])];
+    // a click opens one call whole; ctrl-o opens all, each up to a screenful
+    let limit = if name == "edit" && !open { TOOL_LINES } else if name == "TodoWrite" { 30 } else if full { 400 } else { TOOL_LINES * 2 };
+    // what the limit leaves out, and that a click has it (the mouse opens no replay's rows)
+    let left_out = |n: usize| format!("… +{}{}", lines_n(n), if v.live && !full { ", click to show" } else { "" });
+    if open {
+        let most = if waits { script.len() } else { limit };
+        out.extend(script.iter().take(most).map(|l| {
+            let in_at = 9 + l.len() - l.trim_start().len();
+            (Line::from(vec![Span::raw("         "), Span::styled(l.clone(), st(th.dim))]), vec![Span::raw(" ".repeat((in_at + 2).min(width / 2)))])
+        }));
+        if script.len() > most {
+            out.push((Line::from(vec![Span::raw("         "), Span::styled(left_out(script.len() - most), st(th.faint))]), vec![Span::raw("         ")]));
+        }
+    }
     if !fits && !meta.is_empty() {
         out.push((Line::from(vec![Span::raw("         "), Span::styled(meta.trim_start().to_string(), st(th.faint))]), vec![Span::raw("         ")]));
     }
-    // a click opens one call whole; ctrl-o opens all, each up to a screenful
-    let limit = if name == "edit" && !open { TOOL_LINES } else if name == "TodoWrite" { 30 } else if v.open.is_empty() || v.expand_all { TOOL_LINES * 2 } else { 400 };
     // edits always show their diff: it is the most useful thing on screen; an opened write its content, as all new
     match name {
-        "edit" => return [out, diff_rows(arg("old"), arg("new"), t.at.clone(), th, width, limit)].concat(),
-        "write" if open => return [out, diff_rows("", arg("content"), Some((1, None, None)), th, width, limit)].concat(),
+        "edit" => return [out, diff_rows(arg("old"), arg("new"), t.at.clone(), th, width, limit, &left_out)].concat(),
+        "write" if open => return [out, diff_rows("", arg("content"), Some((1, None, None)), th, width, limit, &left_out)].concat(),
         "read" if open && !t.declined() && !t.error => {
             // strip internal "[read #N]" header and draw clean tabular line numbers in a faint gutter
             let raw = t.result.as_deref().unwrap_or_default();
@@ -4276,7 +4494,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
                 out.push((Line::from(sp), vec![Span::raw(" ".repeat(5 + nw))]));
             }
             if body.len() > limit {
-                out.push((Line::from(vec![Span::raw("    "), Span::styled(format!("… +{}", lines_n(body.len() - limit)), st(th.faint))]), vec![]));
+                out.push((Line::from(vec![Span::raw("    "), Span::styled(left_out(body.len() - limit), st(th.faint))]), vec![]));
             }
             return out;
         }
@@ -4321,7 +4539,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     }
     if body.len() > limit {
         let mut spans = gutter();
-        spans.push(Span::styled(format!("… +{}", lines_n(body.len() - limit)), st(th.faint)));
+        spans.push(Span::styled(left_out(body.len() - limit), st(th.faint)));
         out.push((Line::from(spans), gutter()));
     }
     out
@@ -4333,7 +4551,8 @@ fn lines_n(n: usize) -> String {
 }
 
 /// One quiet line for a run of tool calls: "⌁ ran 4 commands · bash ×3 read ×1 · 210 lines".
-fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> Vec<Prefixed> {
+/// `open`: its steps are drawn under it.
+fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize) -> Vec<Prefixed> {
     let tools: Vec<&Tool> = blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).collect();
     let thought: u64 = blocks.iter().map(|b| if let Block::Thinking { tokens, .. } = b { *tokens } else { 0 }).sum();
     let approx = if blocks.iter().any(|b| matches!(b, Block::Thinking { exact: false, .. })) { "~" } else { "" };
@@ -4389,19 +4608,22 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, wi
         spans.push(Span::styled(format!("   {}", whole(&format!("{said_no} declined"))), st(th.faint)));
     }
     // show ▸ chevron on folded Zen tool group so users see it opens on click or ctrl-o (review 24, C5)
-    if !busy && waits.is_none() {
-        spans.push(Span::styled(FOLD_SHUT, st(th.faint)));
+    if open || (!busy && waits.is_none()) {
+        spans.push(Span::styled(if open { FOLD_OPEN } else { FOLD_SHUT }, st(th.faint)));
     }
     let mut out = vec![(Line::from(spans), vec![Span::raw("  ")])];
     if waits.is_some() && ran == 0 && thought == 0 && said_no == 0 {
         out.clear(); // nothing ran before the question
+    }
+    if open {
+        return out;
     }
     // what the question is about, as the other designs show it: the command, the edit's diff, the file's content. Zen
     // asked "allow edit: main.rs" with only the file's name above it (design review 11)
     // a plan to approve is the text above the question, a question to the user is the question: their call's raw JSON says
     // neither again; any other tool is its one-line summary
     if let Some(t) = waits.filter(|t| !matches!(t.name.as_str(), "ExitPlanMode" | "AskUserQuestion")) {
-        out.extend(tool_lines(t, s, v, th, o, matches!(short_name(&t.name), "bash" | "edit" | "write"), width));
+        out.extend(tool_lines(t, s, v, th, o, false, false, width));
     }
     if let Some(t) = running {
         out.push((Line::from(vec![Span::raw("  "), Span::styled(tool_summary(t, s), st(th.faint).add_modifier(Modifier::ITALIC))]), vec![Span::raw("  ")]));
@@ -4409,52 +4631,93 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, wi
     out
 }
 
-/// Just enough markdown for agent replies: headings, bullets, code fences, `code`, **bold**.
+/// Just enough markdown for agent replies, read as the window reads it (desktop lib/markdown.tsx): headings, lists, quotes
+/// (what is in one is read the same way), code fences, tables, rules, TeX, `code`, **bold**, *italic*.
 fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
+    md_blocks(&text.lines().collect::<Vec<_>>(), th, width, 0)
+}
+
+/// A code fence's opening line: the columns before it, its mark, how many of them, and what follows. Three or more, and as
+/// many close it, so an example with ``` in it stands whole in ````; a line with more backticks after them is a code word
+/// in a paragraph ("```x```").
+fn fence(line: &str) -> Option<(usize, char, usize, &str)> {
+    let t = line.trim_start();
+    let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = t.chars().take_while(|c| *c == mark).count();
+    (n >= 3 && !(mark == '`' && t[n..].contains('`'))).then(|| (line.len() - t.len(), mark, n, t[n..].trim()))
+}
+
+fn closes_fence(line: &str, mark: char, n: usize) -> bool {
+    let t = line.trim();
+    t.len() >= n && t.chars().all(|c| c == mark)
+}
+
+/// A line without the first `inset` columns of its indentation: code fenced inside a list's item, whose own that is.
+fn without_inset(line: &str, inset: usize) -> &str {
+    &line[line.bytes().take(inset).take_while(|b| matches!(b, b' ' | b'\t')).count()..]
+}
+
+/// The last fenced code block of a text, as `/copy code` takes it (one still being written too).
+pub fn last_code(md: &str) -> Option<String> {
+    let (mut last, mut lines) = (None, md.lines());
+    while let Some(l) = lines.next() {
+        if let Some((inset, mark, n, _)) = fence(l) {
+            last = Some(lines.by_ref().take_while(|l| !closes_fence(l, mark, n)).map(|l| without_inset(l, inset)).collect::<Vec<_>>().join("\n"));
+        }
+    }
+    last.filter(|s| !s.trim().is_empty())
+}
+
+/// A row that is drawn already (code, a table) moved `by` columns in, as what it belongs to is.
+fn moved_in(rows: Vec<Prefixed>, by: usize) -> Vec<Prefixed> {
+    if by == 0 {
+        return rows;
+    }
+    rows.into_iter().map(|(mut l, cont)| {
+        l.spans.insert(0, Span::raw(" ".repeat(by)));
+        (l, cont)
+    }).collect()
+}
+
+fn md_blocks(lines: &[&str], th: &Theme, width: usize, depth: usize) -> Vec<Prefixed> {
     let mut out: Vec<Prefixed> = Vec::new();
-    let mut in_code = false;
-    let mut code_lang: Option<&str> = None;
-    let lines: Vec<&str> = text.lines().collect();
+    // how far in a line starts: a tab as four columns, and never past half of a narrow column
+    let indent = |l: &str| l.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>().min(width / 2);
     let mut i = 0;
     while i < lines.len() {
         let raw = lines[i];
         i += 1;
-        // a table: `| a | b |` rows, the second a `|---|---|` rule
-        if !in_code && raw.trim_start().starts_with('|') && lines.get(i).is_some_and(|n| is_rule(n)) {
+        // a table: a row of cells, then a `|---|---|` rule (its outer pipes may be missing, then as many cells in both)
+        if let Some(rule) = lines.get(i).filter(|n| is_rule(n)) && (raw.trim_start().starts_with('|') || raw.contains('|') && cells(raw).len() == cells(rule).len()) {
+            let piped = raw.trim_start().starts_with('|');
             let mut rows = vec![cells(raw)];
-            let right: Vec<bool> = cells(lines[i]).iter().map(|c| c.ends_with(':') && !c.starts_with(':')).collect();
+            let align: Vec<char> = cells(rule).iter().map(|c| match (c.starts_with(':'), c.ends_with(':')) { (true, true) => 'c', (false, true) => 'r', _ => 'l' }).collect();
             i += 1;
-            while i < lines.len() && lines[i].trim_start().starts_with('|') {
+            while i < lines.len() && if piped { lines[i].trim_start().starts_with('|') } else { lines[i].contains('|') } {
                 rows.push(cells(lines[i]));
                 i += 1;
             }
-            out.extend(table(&rows, &right, th, width));
+            out.extend(moved_in(table(&rows, &align, th, width - indent(raw)), indent(raw)));
             continue;
         }
-        if let Some(lang) = raw.trim_start().strip_prefix("```") {
-            in_code = !in_code;
-            if in_code {
-                let tag = lang.trim().split_whitespace().next().unwrap_or_default();
-                code_lang = (!tag.is_empty()).then_some(tag);
-                // A fence with no language still needs a visible boundary.
-                if width >= 8 {
-                    let label = format!(" {} ", ellipsis(code_lang.unwrap_or("code"), width - 4));
-                    let rule_w = width.max(4);
-                    let tail = "─".repeat(rule_w.saturating_sub(2 + label.width()));
-                    out.push((Line::from(vec![
-                        Span::styled("──", st(th.border)),
-                        Span::styled(label, st(th.faint)),
-                        Span::styled(tail, st(th.border)),
-                    ]), vec![]));
-                }
-            } else {
-                code_lang = None;
+        if let Some((inset, mark, n, lang)) = fence(raw) {
+            let tag = lang.split_whitespace().next();
+            let (by, mut rows) = (indent(raw), vec![]);
+            let width = width - by;
+            // A fence with no language still needs a visible boundary.
+            if width >= 8 {
+                let label = format!(" {} ", ellipsis(tag.unwrap_or("code"), width - 4));
+                let tail = "─".repeat(width.saturating_sub(2 + label.width()));
+                rows.push((Line::from(vec![Span::styled("──", st(th.border)), Span::styled(label, st(th.faint)), Span::styled(tail, st(th.border))]), vec![]));
             }
-            continue;
-        }
-        if in_code {
-            let hang = 1 + raw.chars().take_while(|c| c.is_whitespace()).count() + 4;
-            out.extend(code_rows(raw, hang, st(th.ink2), code_lang, th, width));
+            while i < lines.len() && !closes_fence(lines[i], mark, n) {
+                let l = without_inset(lines[i], inset);
+                let hang = 1 + l.chars().take_while(|c| c.is_whitespace()).count() + 4;
+                rows.extend(code_rows(l, hang, st(th.ink2), tag, th, width));
+                i += 1;
+            }
+            i += 1; // the closing line
+            out.extend(moved_in(rows, by));
             continue;
         }
         let t = raw.trim_start();
@@ -4474,21 +4737,47 @@ fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
             out.push((Line::from(Span::styled("─".repeat(width.max(1)), st(th.border))), vec![]));
             continue;
         }
-        if let Some(q) = t.strip_prefix('>') {
+        if t.starts_with('>') {
+            // a quote's lines behind one bar, what is in them read as an answer's are: a list, code, a quote of its own (its
+            // text was drawn as written). GitHub's "[!NOTE]" is its title
+            let mut quoted = vec![];
+            i -= 1;
+            while let Some(q) = lines.get(i).and_then(|l| l.trim_start().strip_prefix('>')) {
+                quoted.push(q.strip_prefix(' ').unwrap_or(q));
+                i += 1;
+            }
+            let title = quoted[0].trim().strip_prefix("[!").and_then(|k| k.strip_suffix(']')).filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_uppercase()))
+                .map(|k| format!("**{}{}**", &k[..1], k[1..].to_lowercase()));
+            if let Some(t) = &title {
+                quoted[0] = t;
+            }
             let bar = || Span::styled(BAR, st(th.accent));
-            let words = inline(q.trim_start_matches('>').trim_start(), th).into_iter().map(|mut w| {
-                if w.style.fg == Some(th.text) {
+            let rows = if depth < 8 && width > 12 { md_blocks(&quoted, th, width - BAR.width(), depth + 1) } else { quoted.iter().map(|l| (Line::from(inline(l, th)), vec![])).collect() };
+            out.extend(rows.into_iter().map(|(mut l, mut cont)| {
+                for w in l.spans.iter_mut().filter(|w| w.style.fg == Some(th.text)) {
                     w.style = w.style.fg(th.ink2);
                 }
-                w
-            });
-            out.push((Line::from([vec![bar()], words.collect()].concat()), vec![bar()]));
-        } else if let Some(h) = t.strip_prefix('#').filter(|h| h.trim_start_matches('#').starts_with(char::is_whitespace)) {
+                l.spans.insert(0, bar());
+                cont.insert(0, bar());
+                (l, cont)
+            }));
+            continue;
+        }
+        // the words of a line in rows: `<br>` starts another under the first one's words (`hang`)
+        let words = |lead: Vec<Span<'static>>, text: &str, hang: usize| -> Vec<Prefixed> {
+            let cont = if hang > 0 { vec![Span::raw(" ".repeat(hang))] } else { vec![] };
+            split_br(text).into_iter().enumerate().map(|(k, part)| (Line::from([if k == 0 { lead.clone() } else { cont.clone() }, inline(part, th)].concat()), cont.clone())).collect()
+        };
+        let by = indent(raw);
+        let pad = Span::raw(" ".repeat(by));
+        if let Some(h) = t.strip_prefix('#').filter(|h| h.trim_start_matches('#').starts_with(char::is_whitespace)) {
             if out.last().is_some_and(|(l, _)| l.width() > 0) {
                 out.push((Line::default(), vec![]));
             }
             let level = 1 + h.bytes().take_while(|&b| b == b'#').count();
-            let title = h.trim_start_matches('#').trim().to_string();
+            // "## Title ##": the marks after a space are none of its words
+            let title = h.trim_start_matches('#').trim();
+            let title = Some(title.trim_end_matches('#')).filter(|t| t.ends_with(' ')).map_or(title, str::trim_end);
             let (mark, style) = match level {
                 1 => ("▍ ", st(th.text).add_modifier(Modifier::BOLD)),
                 2 => ("▎ ", st(th.text).add_modifier(Modifier::BOLD)),
@@ -4498,42 +4787,68 @@ fn markdown(text: &str, th: &Theme, width: usize) -> Vec<Prefixed> {
             if !mark.is_empty() {
                 spans.push(Span::styled(mark, st(th.accent)));
             }
-            spans.extend(inline(&title, th).into_iter().map(|s| {
+            spans.extend(inline(title, th).into_iter().map(|s| {
                 let ink = if s.style.fg == Some(th.text) { style } else { s.style.add_modifier(Modifier::BOLD) };
                 s.style(ink)
             }));
             out.push((Line::from(spans), vec![Span::raw(if mark.is_empty() { "" } else { "  " })]));
-        } else if let Some((num, item)) = t.split_once(". ").filter(|(n, _)| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())) {
-            let indent = " ".repeat(raw.len() - t.len());
-            let mut spans = vec![Span::raw(indent.clone()), Span::styled(format!("{num}. "), st(th.dim))];
-            spans.extend(inline(item, th));
-            out.push((Line::from(spans), vec![Span::raw(format!("{indent}{}", " ".repeat(num.len() + 2)))]));
-        } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-            let indent = " ".repeat(raw.len() - t.len());
+        } else if let Some((num, item)) = t.split_once([' ', '\t']).filter(|(n, _)| (2..=4).contains(&n.len()) && n.ends_with(['.', ')']) && n[..n.len() - 1].bytes().all(|b| b.is_ascii_digit())) {
+            out.extend(words(vec![pad, Span::styled(format!("{num} "), st(th.dim))], item.trim_start(), by + num.len() + 1));
+        } else if let Some(item) = t.strip_prefix(['-', '*', '+']).and_then(|r| r.strip_prefix([' ', '\t'])) {
             let (mark, item) = match item.get(..4) {
                 Some("[x] " | "[X] ") => (Span::styled("☑ ", st(th.ok)), &item[4..]),
                 Some("[ ] ") => (Span::styled("☐ ", st(th.faint)), &item[4..]),
                 _ => (Span::styled("• ", st(th.dim)), item),
             };
-            let mut spans = vec![Span::raw(indent.clone()), mark];
-            spans.extend(inline(item, th));
-            out.push((Line::from(spans), vec![Span::raw(format!("{indent}  "))]));
+            out.extend(words(vec![pad, mark], item.trim_start(), by + 2));
         } else {
-            out.push((Line::from(inline(raw, th)), vec![]));
+            // more of an item, or a paragraph: its rows under each other (a backslash that ends one only breaks the line)
+            let t = t.strip_suffix('\\').filter(|b| !b.ends_with('\\') && lines.get(i).is_some_and(|n| !n.trim().is_empty())).unwrap_or(t);
+            out.extend(words(if by > 0 { vec![pad] } else { vec![] }, t, by));
         }
     }
     out
 }
 
+/// A line cut where it says `<br>`, but not in a code word.
+fn split_br(text: &str) -> Vec<&str> {
+    let (mut out, mut from, mut at, mut code) = (vec![], 0, 0, false);
+    while let Some(k) = text[at..].find(['`', '<']) {
+        at += k;
+        let tag = ["<br>", "<br/>", "<br />"].into_iter().find(|t| text[at..].starts_with(t)).filter(|_| !code);
+        match tag {
+            Some(t) => {
+                out.push(text[from..at].trim_end());
+                at += t.len();
+                from = at + (text[at..].len() - text[at..].trim_start().len());
+                at = from;
+            }
+            None => {
+                code ^= text[at..].starts_with('`');
+                at += 1;
+            }
+        }
+    }
+    out.push(&text[from..]);
+    out
+}
+
 /// Inline markdown: handles nested **`code`** without leaking bold across the rest of the line, keeping `code` literal.
+/// "***both***" is bold and italic, "``a ` b``" one code word, and a mark behind a backslash is only itself.
 fn inline(s: &str, th: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    let mut bold = false;
+    let (mut bold, mut both) = (false, false);
     let mut buf = String::new();
-    let flush_buf = |buf: &mut String, bold: bool, spans: &mut Vec<Span<'static>>| {
+    let flush_buf = |buf: &mut String, bold: bool, both: bool, spans: &mut Vec<Span<'static>>| {
         if buf.is_empty() { return; }
         let seg = std::mem::take(buf);
         let style = if bold { st(th.text).add_modifier(Modifier::BOLD) } else { st(th.text) };
+        let style = if both { style.add_modifier(Modifier::ITALIC) } else { style };
+        // plain words, most of a reply: nothing below would change them
+        if !seg.bytes().any(|b| b"[$\\&<~*_".contains(&b)) && !seg.contains("://") {
+            spans.push(Span::styled(seg, style));
+            return;
+        }
         for (text, url) in links(&seg) {
             if url.is_some() {
                 spans.push(Span::styled(text, style.fg(th.accent).add_modifier(Modifier::UNDERLINED)));
@@ -4544,43 +4859,125 @@ fn inline(s: &str, th: &Theme) -> Vec<Span<'static>> {
                     spans.push(Span::styled(run, style.add_modifier(Modifier::ITALIC)));
                     continue;
                 }
+                let run = put_by(&run);
                 let struck = run.matches("~~").count() % 2 == 0;
                 for (k, piece) in if struck { run.split("~~").collect() } else { vec![run.as_str()] }.into_iter().enumerate() {
                     let base = if k % 2 == 1 { style.add_modifier(Modifier::CROSSED_OUT) } else { style };
                     for (part, em) in emphasis(piece) {
-                        spans.push(Span::styled(part, if em { base.add_modifier(Modifier::ITALIC) } else { base }));
+                        spans.push(Span::styled(said_plain(&part), if em { base.add_modifier(Modifier::ITALIC) } else { base }));
                     }
                 }
             }
         }
     };
     let mut rest = s;
+    // no closing `**` further on: not looked for again at each one that opens (a long text of them took its length squared)
+    let mut unclosed = false;
     while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('`') {
-            if let Some(end) = after.find('`') {
-                flush_buf(&mut buf, bold, &mut spans);
+        if rest.starts_with('`') {
+            let n = rest.bytes().take_while(|b| *b == b'`').count();
+            let after = &rest[n..];
+            // as many backticks close it
+            let mut at = 0;
+            let end = loop {
+                let Some(k) = after[at..].find('`').map(|k| at + k) else { break None };
+                let run = after[k..].bytes().take_while(|b| *b == b'`').count();
+                if run == n { break Some(k); }
+                at = k + run;
+            };
+            if let Some(end) = end {
+                flush_buf(&mut buf, bold, both, &mut spans);
                 let mut cs = Style::new().fg(th.text).bg(th.field);
                 if bold { cs = cs.add_modifier(Modifier::BOLD); }
-                spans.push(Span::styled(after[..end].to_string(), cs));
-                rest = &after[end + 1..];
-                continue;
+                spans.push(Span::styled(if n > 1 { after[..end].trim() } else { &after[..end] }.to_string(), cs));
+                rest = &after[end + n..];
+            } else {
+                buf.push_str(&rest[..n]);
+                rest = after;
             }
+            continue;
+        }
+        // a link whole: `links` reads it, the marks in its title with it
+        if let Some((_, _, len)) = rest.starts_with('[').then(|| link_at(rest, buf.ends_with('!'))).flatten() {
+            buf.push_str(&rest[..len]);
+            rest = &rest[len..];
+            continue;
+        }
+        // a mark behind a backslash: both go on, `put_by` takes the backslash out where the words are read
+        if rest.starts_with('\\') && rest[1..].starts_with(['*', '`']) {
+            buf.push_str(&rest[..2]);
+            rest = &rest[2..];
+            continue;
+        }
+        // the star of an italic word that ends with the bold ("**a *b***")
+        if bold && !both && rest.starts_with("***") && !rest.starts_with("****") && buf.matches('*').count() % 2 == 1 {
+            buf.push('*');
+            rest = &rest[1..];
+            continue;
         }
         if let Some(after) = rest.strip_prefix("**") {
-            if bold || after.contains("**") {
-                flush_buf(&mut buf, bold, &mut spans);
+            let closes = |a: &str| a.match_indices("**").any(|(k, _)| k > 0 && !a[..k].ends_with(char::is_whitespace));
+            if bold || (!unclosed && !after.starts_with(char::is_whitespace) && closes(after)) {
+                flush_buf(&mut buf, bold, both, &mut spans);
+                // the third star of "***" is the italic one's: it opens after the bold and closes before it
+                let third = after.starts_with('*') && if bold { both } else { !after[1..].starts_with(['*', ' ']) && after[1..].contains("***") };
+                both = if bold { false } else { third };
                 bold = !bold;
-                rest = after;
+                rest = if third { &after[1..] } else { after };
                 continue;
             }
+            unclosed |= !bold && !after.starts_with(char::is_whitespace);
         }
-        let ch = rest.chars().next().unwrap();
-        buf.push(ch);
-        rest = &rest[ch.len_utf8()..];
+        // on to the next byte that can be a mark (all ASCII, so never inside a character)
+        let first = rest.chars().next().map_or(0, char::len_utf8);
+        let to = first + rest[first..].bytes().position(|b| b"`[\\*".contains(&b)).unwrap_or(rest.len() - first);
+        buf.push_str(&rest[..to]);
+        rest = &rest[to..];
     }
-    flush_buf(&mut buf, bold, &mut spans);
+    flush_buf(&mut buf, bold, both, &mut spans);
     spans.retain(|s| !s.content.is_empty());
     spans
+}
+
+/// The marks a backslash makes plain (`put_by`), each held as a noncharacter (Unicode's, no text has one) until its words are read.
+const PLAIN_MARKS: [char; 10] = ['*', '_', '~', '`', '#', '|', '<', '>', '&', '$'];
+
+/// Words without the few tags and entities answers use for want of a mark ("H<sub>2</sub>O", "a &lt; b"), and with each
+/// mark behind a backslash held apart, so that emphasis does not take it.
+fn put_by(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    'next: while let Some(k) = rest.find(['\\', '&', '<']) {
+        out.push_str(&rest[..k]);
+        rest = &rest[k..];
+        if let Some(i) = rest.strip_prefix('\\').and_then(|r| PLAIN_MARKS.iter().position(|m| r.starts_with(*m))) {
+            out.extend(char::from_u32(0xFDD0 + i as u32));
+            rest = &rest[2..];
+            continue;
+        }
+        for (mark, said) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&nbsp;", " ")] {
+            if let Some(r) = rest.strip_prefix(mark) {
+                out.push_str(said);
+                rest = r;
+                continue 'next;
+            }
+        }
+        for (open, close, said) in [("<kbd>", "</kbd>", ""), ("<sub>", "</sub>", ""), ("<sup>", "</sup>", "^")] {
+            if let Some((what, r)) = rest.strip_prefix(open).and_then(|r| r.split_once(close)).filter(|(w, _)| !w.is_empty() && !w.contains('<')) {
+                out.push_str(said);
+                out.push_str(what);
+                rest = r;
+                continue 'next;
+            }
+        }
+        out.push_str(&rest[..1]);
+        rest = &rest[1..];
+    }
+    out + rest
+}
+
+fn said_plain(s: &str) -> String {
+    s.chars().map(|c| (c as u32).checked_sub(0xFDD0).and_then(|i| PLAIN_MARKS.get(i as usize)).copied().unwrap_or(c)).collect()
 }
 
 /// Text split into plain runs and simple maths (true), the maths as text (`math`) without its `$$…$$`, `\(…\)`, `\[…\]`
@@ -4659,20 +5056,26 @@ fn math(body: &str) -> Option<String> {
     Some(out)
 }
 
-/// Text split into plain runs and `*emphasised*` ones (true), without their asterisks. An asterisk counts only where
-/// emphasis can start or end: not before or after a space, and a closing one not inside a word, so `a * b`, `2*3*4` and
-/// `*.rs` stay as they are.
+/// Text split into plain runs and `*emphasised*` or `_emphasised_` ones (true), without their marks. A mark counts only
+/// where emphasis can start or end: not before or after a space, and not inside a word, so `a * b`, `2*3*4`, `*.rs`,
+/// `snake_case` and `__init__` stay as they are.
 fn emphasis(s: &str) -> Vec<(String, bool)> {
     let c: Vec<char> = s.chars().collect();
-    let opens = |i: usize| c[i] == '*' && c.get(i + 1).is_some_and(|n| !n.is_whitespace() && *n != '*') && (i == 0 || !c[i - 1].is_alphanumeric());
-    let closes = |i: usize| c[i] == '*' && i > 0 && !c[i - 1].is_whitespace() && c.get(i + 1).is_none_or(|n| !n.is_alphanumeric());
+    let beside = |m: char, x: Option<&char>| x.is_none_or(|x| !(x.is_alphanumeric() || m == '_' && *x == '_'));
+    let opens = |i: usize| matches!(c[i], '*' | '_') && c.get(i + 1).is_some_and(|n| !n.is_whitespace() && *n != c[i]) && beside(c[i], i.checked_sub(1).map(|p| &c[p]));
+    let closes = |m: char, i: usize| c[i] == m && !c[i - 1].is_whitespace() && c[i - 1] != m && beside(m, c.get(i + 1));
     let (mut out, mut plain, mut i) = (vec![], String::new(), 0);
+    // a mark with no close further on is not looked for again
+    let mut open: Vec<char> = vec!['*', '_'];
     while i < c.len() {
-        if opens(i) && let Some(end) = (i + 2..c.len()).find(|&k| closes(k)) {
-            out.push((std::mem::take(&mut plain), false));
-            out.push((c[i + 1..end].iter().collect(), true));
-            i = end + 1;
-            continue;
+        if open.contains(&c[i]) && opens(i) {
+            if let Some(end) = (i + 2..c.len()).find(|&k| closes(c[i], k)) {
+                out.push((std::mem::take(&mut plain), false));
+                out.push((c[i + 1..end].iter().collect(), true));
+                i = end + 1;
+                continue;
+            }
+            open.retain(|m| *m != c[i]);
         }
         plain.push(c[i]);
         i += 1;
@@ -4691,38 +5094,33 @@ fn links(s: &str) -> Vec<(String, Option<String>)> {
         // bare addresses inside plain text
         let mut t = text.as_str();
         while let Some(at) = t.find("https://").or_else(|| t.find("http://")) {
-            let end = t[at..].find(|c: char| c.is_whitespace()).map_or(t.len(), |e| at + e);
-            let url = t[at..end].trim_end_matches(['.', ',', ';', ':', ')', '!', '?']);
+            let end = t[at..].find(|c: char| c.is_whitespace() || matches!(c, '<' | '>')).map_or(t.len(), |e| at + e);
+            // what ends the sentence is none of it, but a bracket it opened itself is ("…/wiki/Rust_(lang)")
+            let mut url = &t[at..end];
+            while let Some(c) = url.chars().last().filter(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?') || *c == ')' && url.matches('(').count() < url.matches(')').count()) {
+                url = &url[..url.len() - c.len_utf8()];
+            }
             if !safe_url(url) {
                 break;
             }
-            out.push((t[..at].to_string(), None));
+            let (before, after) = (&t[..at], &t[at + url.len()..]);
+            // "<https://…>": the brackets are its marks
+            let (before, after) = before.strip_suffix('<').zip(after.strip_prefix('>')).unwrap_or((before, after));
+            out.push((before.to_string(), None));
             out.push((url.to_string(), Some(url.to_string())));
-            t = &t[at + url.len()..];
+            t = after;
         }
         out.push((t.to_string(), None));
         text.clear();
     };
     while let Some(open) = rest.find('[') {
-        let link = rest[open..].find("](").map(|c| open + c).and_then(|close| {
-            let end = close + 2 + rest[close + 2..].find(')')?;
-            let (title, url) = (&rest[open + 1..close], &rest[close + 2..end]);
-            if title.is_empty() || title.contains('[') { return None; }
-            if safe_url(url) { return Some((title.to_string(), Some(url.to_string()), end)); }
-            // A project reference is readable text, never an OSC 8 link or a file to launch.
-            let path = url.strip_prefix("./").unwrap_or(url);
-            let file = path.split('#').next()?.rsplit('/').next()?;
-            if !file.contains('.') || path.starts_with('/') || path.contains("..") || !path.chars().all(|c| c.is_alphanumeric() || "-._/#".contains(c)) {
-                return None;
-            }
-            Some((if title == url { title.to_string() } else { format!("{title} ({url})") }, None, end))
-        });
-        match link {
-            Some((title, url, end)) => {
-                text.push_str(&rest[..open]);
+        match link_at(&rest[open..], rest[..open].ends_with('!')) {
+            Some((title, url, len)) => {
+                // a picture's "!" goes with its marks: it is its words here
+                text.push_str(rest[..open].strip_suffix('!').unwrap_or(&rest[..open]));
                 flush(&mut text, &mut out);
                 out.push((title, url));
-                rest = &rest[end + 1..];
+                rest = &rest[open + len..];
             }
             None => {
                 text.push_str(&rest[..open + 1]);
@@ -4733,6 +5131,31 @@ fn links(s: &str) -> Vec<(String, Option<String>)> {
     text.push_str(rest);
     flush(&mut text, &mut out);
     out
+}
+
+/// The `[title](address)` that `s` starts with: its title without marks of its own ("[`main.rs`](src/main.rs)"), where it
+/// goes (None: a file here, its path in the title), and how long it is. `picture`: it is one, whose title may be missing.
+fn link_at(s: &str, picture: bool) -> Option<(String, Option<String>, usize)> {
+    // (a title of 2,000 at most: a line of brackets is not read to its end at each of them)
+    let close = s.as_bytes().windows(2).take(2000).position(|w| w == b"](")?;
+    // the bracket that ends the address, past those it holds itself
+    let mut deep = 0;
+    let end = close + 2 + s[close + 2..].char_indices().take(2048).find(|(_, c)| { deep += i32::from(*c == '(') - i32::from(*c == ')'); deep < 0 || c.is_whitespace() })?.0;
+    let (title, url) = (s[1..close].replace(['`'], "").replace("**", ""), &s[close + 2..end]);
+    let title = if title.is_empty() && picture { url.to_string() } else { title };
+    if deep >= 0 || title.is_empty() || title.contains('[') {
+        return None;
+    }
+    if safe_url(url) {
+        return Some((title, Some(url.to_string()), end + 1));
+    }
+    // A project reference is readable text, never an OSC 8 link or a file to launch.
+    let path = url.strip_prefix("./").unwrap_or(url);
+    let file = path.split('#').next()?.rsplit('/').next()?;
+    if !file.contains('.') || path.starts_with('/') || path.contains("..") || !path.chars().all(|c| c.is_alphanumeric() || "-._/#:".contains(c)) {
+        return None;
+    }
+    Some((if title == url { title } else { format!("{title} ({url})") }, None, end + 1))
 }
 
 /// An address safe to hand to a terminal or a browser: http(s), printable ASCII, no spaces or control characters (it
@@ -4796,7 +5219,7 @@ fn cells(row: &str) -> Vec<String> {
     let r = row.trim();
     let r = r.strip_prefix('|').unwrap_or(r);
     let r = r.strip_suffix('|').unwrap_or(r);
-    // A shell pipeline in an inline code span is one cell; an escaped pipe is literal.
+    // A shell pipeline in an inline code span is one cell; an escaped pipe is literal, there too.
     let mut cells = Vec::new();
     let mut cell = String::new();
     let mut code = false;
@@ -4804,7 +5227,7 @@ fn cells(row: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match c {
             '`' => { code = !code; cell.push(c); }
-            '\\' if !code && chars.peek() == Some(&'|') => cell.extend(chars.next()),
+            '\\' if chars.peek() == Some(&'|') => cell.extend(chars.next()),
             '|' if !code => { cells.push(cell.trim().to_string()); cell.clear(); }
             _ => cell.push(c),
         }
@@ -4813,10 +5236,10 @@ fn cells(row: &str) -> Vec<String> {
     cells
 }
 
-/// The `|---|:---:|` line under a table's header.
+/// The `|---|:---:|` line under a table's header (its outer pipes may be missing).
 fn is_rule(line: &str) -> bool {
     let c = cells(line);
-    line.trim_start().starts_with('|') && !c.is_empty() && c.iter().all(|x| x.contains('-') && x.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+    line.contains('|') && !c.is_empty() && c.iter().all(|x| x.contains('-') && x.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
 }
 
 /// Extension/info-string -> normalized language id for CLI syntax tinting.
@@ -4939,68 +5362,99 @@ fn code_rows(text: &str, hang: usize, style: Style, lang: Option<&str>, th: &The
 }
 
 /// A markdown table as the window draws it: a quiet header, one rule under it, the rows under each other with no grid
-/// and no blank row between them; a `---:` column stands to the right. Its columns are fitted to `width`: a column wider
-/// than its share wraps inside its cell. Too narrow for that, the rows read as "a   b   c". Until 0.1.193 a full grid of
-/// box lines with a rule between wrapped rows (design review 11, desktop/mockups/v8.html).
-fn table(rows: &[Vec<String>], right: &[bool], th: &Theme, width: usize) -> Vec<Prefixed> {
+/// and no blank row between them; a `---:` column stands to the right, a `:---:` one in the middle. Its columns are fitted
+/// to `width`: a column wider than its share wraps inside its cell, between words. Where the columns cannot hold their
+/// words, each row is a block of its own (`table_as_blocks`): eight columns each cut "billing-worker" in three. Until
+/// 0.1.193 a full grid of box lines with a rule between wrapped rows (design review 11, desktop/mockups/v8.html).
+fn table(rows: &[Vec<String>], align: &[char], th: &Theme, width: usize) -> Vec<Prefixed> {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
+    // each cell's lines (`<br>` starts another), read once
+    let cells: Vec<Vec<Vec<Line<'static>>>> = rows.iter().enumerate().map(|(r, row)| (0..n).map(|c| {
+        split_br(row.get(c).map_or("", String::as_str)).into_iter().map(|t| {
+            let spans = inline(t, th).into_iter();
+            Line::from(if r == 0 { spans.map(|s| { let st = s.style.fg(th.faint); s.style(st) }).collect() } else { spans.collect::<Vec<_>>() })
+        }).collect()
+    }).collect()).collect();
     let room = width.saturating_sub(2 * n.saturating_sub(1));
-    if n == 0 || room < 3 * n {
-        return rows.iter().map(|r| (Line::from(inline(&r.join("   "), th)), vec![])).collect();
-    }
-    let cell = |r: usize, c: usize| -> Vec<Span<'static>> {
-        let spans = inline(rows[r].get(c).map_or("", String::as_str), th);
-        if r == 0 { spans.into_iter().map(|s| { let st = s.style.fg(th.faint); s.style(st) }).collect() } else { spans }
-    };
-    let natural: Vec<usize> = (0..n).map(|c| (0..rows.len()).map(|r| cell(r, c).iter().map(|s| s.content.width()).sum::<usize>()).max().unwrap_or(0).max(1)).collect();
+    let widest = |c: usize, of: &dyn Fn(&Line) -> usize| cells.iter().flat_map(|r| &r[c]).map(of).max().unwrap_or(0).max(1);
+    let natural: Vec<usize> = (0..n).map(|c| widest(c, &|l| l.width())).collect();
     let mut w = natural.clone();
     if natural.iter().sum::<usize>() > room {
         // a short column (12 or less) stays whole, a long one keeps its longest word whole (a path cut mid-word reads
-        // badly); 8 columns each when even that does not fit. The rest is shared in proportion to what each still wants.
-        let word = |c: usize| (0..rows.len()).flat_map(|r| cell(r, c)).flat_map(|s| s.content.split(' ').map(|x| x.width()).collect::<Vec<_>>()).max().unwrap_or(1);
-        let mut base: Vec<usize> = (0..n).map(|c| if natural[c] <= 12 { natural[c] } else { natural[c].min(word(c)) }).collect();
-        if base.iter().sum::<usize>() > room {
-            base = natural.iter().map(|&x| x.min(8)).collect();
-        }
-        if base.iter().sum::<usize>() > room {
-            // Even eight per column overflows in a split pane. Leave every header
-            // and value in its own column rather than wrapping the whole row.
-            for b in &mut base { *b = (*b).min(room / n); }
-        }
-        let spare = room.saturating_sub(base.iter().sum());
+        // badly) and 16 columns for its words; then a word past 20 is cut, then a short column wraps between its words. The
+        // rest is shared in proportion to what each still wants.
+        let word = |c: usize| widest(c, &|l| l.spans.iter().flat_map(|s| s.content.split(' ')).map(|x| x.width()).max().unwrap_or(0));
+        let words: Vec<usize> = (0..n).map(word).collect();
+        let base = [(12, usize::MAX), (12, 20), (0, 20)].into_iter()
+            .map(|(short, most)| (0..n).map(|c| if natural[c] <= short { natural[c] } else { natural[c].min(words[c].min(most).max(if natural[c] > 32 { 16 } else { 1 })) }).collect::<Vec<_>>())
+            .find(|b| b.iter().sum::<usize>() <= room);
+        let Some(base) = base else { return table_as_blocks(&cells, th, width) };
+        let spare = room - base.iter().sum::<usize>();
         let want: usize = natural.iter().zip(&base).map(|(a, b)| a - b).sum();
         w = natural.iter().zip(&base).map(|(&a, &b)| b + (a - b) * spare / want.max(1)).collect();
     }
     let mut out: Vec<Prefixed> = vec![];
-    for r in 0..rows.len() {
-        let cols: Vec<Vec<Line<'static>>> = (0..n).map(|c| {
-            let mut ls = wrap(Line::from(cell(r, c)), w[c], &[]);
-            for l in &mut ls {
-                if let Some(last) = l.spans.last_mut() {
-                    last.content = last.content.trim_end().to_string().into();
-                }
-            }
-            ls
-        }).collect();
-        let h = cols.iter().map(Vec::len).max().unwrap_or(1);
-        for k in 0..h {
+    for (r, row) in cells.iter().enumerate() {
+        let cols: Vec<Vec<Line<'static>>> = row.iter().zip(&w).map(|(cell, w)| in_column(cell, *w)).collect();
+        for k in 0..cols.iter().map(Vec::len).max().unwrap_or(1) {
             let mut sp = vec![];
             for (c, col) in cols.iter().enumerate() {
                 let l = col.get(k).cloned().unwrap_or_default();
-                let pad = " ".repeat(w[c].saturating_sub(l.spans.iter().map(|s| s.content.width()).sum()));
-                let to_right = right.get(c).copied().unwrap_or(false);
-                if to_right {
-                    sp.push(Span::raw(pad.clone()));
+                let pad = w[c].saturating_sub(l.width());
+                let left = match align.get(c) { Some('r') => pad, Some('c') => pad / 2, _ => 0 };
+                if left > 0 {
+                    sp.push(Span::raw(" ".repeat(left)));
                 }
                 sp.extend(l.spans);
                 if c + 1 < n {
-                    sp.push(Span::raw(format!("{}  ", if to_right { "" } else { pad.as_str() })));
+                    sp.push(Span::raw(" ".repeat(pad - left + 2)));
                 }
             }
             out.push((Line::from(sp), vec![]));
         }
         if r == 0 {
             out.push((Line::from(Span::styled("─".repeat(w.iter().sum::<usize>() + 2 * (n - 1)), st(th.border))), vec![]));
+        }
+    }
+    out
+}
+
+/// A cell's lines wrapped to its column, no space left at a row's end.
+fn in_column(cell: &[Line<'static>], w: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line<'static>> = cell.iter().flat_map(|l| wrap(l.clone(), w, &[])).collect();
+    for last in rows.iter_mut().filter_map(|l| l.spans.last_mut()) {
+        last.content = last.content.trim_end().to_string().into();
+    }
+    rows
+}
+
+/// A table too wide for its place: a block per row, each cell beside its column's name, the first one in bold.
+fn table_as_blocks(cells: &[Vec<Vec<Line<'static>>>], th: &Theme, width: usize) -> Vec<Prefixed> {
+    let names: Vec<Line<'static>> = cells[0].iter().map(|c| Line::from(c.iter().enumerate().flat_map(|(k, l)| [vec![Span::raw(if k > 0 { " " } else { "" })], l.spans.clone()].concat()).collect::<Vec<_>>())).collect();
+    let name_w = names.iter().map(Line::width).max().unwrap_or(0).clamp(1, (width * 2 / 5).max(1));
+    let value_w = width.saturating_sub(name_w + 2).max(1);
+    let mut out: Vec<Prefixed> = vec![];
+    // only its header so far (the reply is being written): the names
+    if cells.len() == 1 {
+        return names.into_iter().flat_map(|l| in_column(&[l], width.max(1))).map(|l| (l, vec![])).collect();
+    }
+    for row in &cells[1..] {
+        if !out.is_empty() {
+            out.push((Line::default(), vec![]));
+        }
+        for (c, cell) in row.iter().enumerate() {
+            let empty = cell.iter().all(|l| l.width() == 0);
+            let mut value = if empty { vec![Line::from(Span::styled("–", st(th.faint)))] } else { in_column(cell, value_w) };
+            if c == 0 {
+                value.iter_mut().flat_map(|l| &mut l.spans).for_each(|s| s.style = s.style.add_modifier(Modifier::BOLD));
+            }
+            let name = in_column(&names[c..=c], name_w);
+            for k in 0..value.len().max(name.len()) {
+                let mut l = name.get(k).cloned().unwrap_or_default();
+                l.spans.push(Span::raw(" ".repeat(name_w + 2 - l.width())));
+                l.spans.extend(value.get(k).cloned().unwrap_or_default().spans);
+                out.push((l, vec![]));
+            }
         }
     }
     out
@@ -5276,7 +5730,7 @@ pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, wi
 /// call itself whole up to ASK_ROWS rows, then the answers. One row with the call cut to fit ("sysctl vm.swapusa") was easy
 /// to miss and hid what was allowed (the user, 2026-11-23: "quite hidden, sometimes i dont realize until way later").
 fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool) -> Vec<Line<'static>> {
-    let (tool, note, call) = asking_parts(q, width);
+    let (tool, note, call, more) = asking_parts(q, width);
     // the answers are what to act on: the brightest text, their keys in the accent (design review 2026-11-19); no
     // "always" where it is not given (main.rs question_parts)
     let key = |k: &'static str| Span::styled(k, st(th.accent).add_modifier(Modifier::BOLD));
@@ -5293,6 +5747,10 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool) -> V
     let mut out = vec![Line::from(vec![Span::styled(" ? ", st(th.warn).add_modifier(Modifier::BOLD)), Span::styled(ask, st(th.warn).add_modifier(Modifier::BOLD))])];
     out.extend(note.into_iter().map(|l| Line::from(vec![Span::raw("   "), Span::styled(l, st(th.dim))])));
     out.extend(call.into_iter().map(|l| Line::from(vec![Span::raw("   "), Span::styled(l, st(th.text))])));
+    // what does not fit here is above, whole: in its step, or in one drawn for it (`asked_elsewhere`)
+    if more {
+        out.push(Line::from(vec![Span::raw("   "), Span::styled("… it goes on: all of it is above", st(th.warn))]));
+    }
     // a destructive command auto asked about: y chooses "allow", enter confirms it (main.rs question_key)
     let mut keys = vec![Span::raw("   ")];
     if confirm {
@@ -5323,21 +5781,22 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool) -> V
 const ASK_ROWS: usize = 6;
 
 /// A question's tool, its reason and its call wrapped to the box ("Bash: ls -la  (always = this command)", main.rs question):
-/// the reason by whole words on the rows it takes; a call past ASK_ROWS rows ends in "…" (its step in the transcript shows it
-/// whole).
-fn asking_parts(q: &str, width: u16) -> (String, Vec<String>, Vec<String>) {
+/// the reason by whole words on the rows it takes; a call's lines each on a row of its own, its indentation kept, their ⏎
+/// (session::shown) at their ends, so no line passes for tazuna's; and whether it goes on past ASK_ROWS rows.
+fn asking_parts(q: &str, width: u16) -> (String, Vec<String>, Vec<String>, bool) {
     let (head, note) = q.rsplit_once("  (").map_or((q, ""), |(h, n)| (h, n.strip_suffix(')').unwrap_or(n)));
     let (tool, call) = head.split_once(": ").unwrap_or(("this", head));
     let room = (width as usize).saturating_sub(4).max(10);
-    let mut rows: Vec<String> = call.lines().flat_map(|l| wrap_words(l, room)).collect();
-    if rows.len() > ASK_ROWS {
-        rows.truncate(ASK_ROWS);
-        if let Some(last) = rows.last_mut() {
-            last.push_str(" …");
-        }
-    }
+    let lines = call.split_inclusive(['\n', '⏎']).flat_map(|l| {
+        let l = l.trim_end_matches('\n');
+        let pad = " ".repeat((l.len() - l.trim_start().len()).min(room / 3));
+        wrap_words(l.trim_start(), room - pad.len()).into_iter().map(move |r| format!("{pad}{r}"))
+    });
+    let mut rows: Vec<String> = lines.take(ASK_ROWS + 1).collect();
+    let more = rows.len() > ASK_ROWS;
+    rows.truncate(ASK_ROWS);
     let reason = commas(&reason(note));
-    (tool.to_string(), if reason.is_empty() { vec![] } else { wrap_words(&reason, room) }, rows)
+    (tool.to_string(), if reason.is_empty() { vec![] } else { wrap_words(&reason, room) }, rows, more)
 }
 
 /// A question's note as the reason under it: auto's rule as a sentence ("once only · auto asks: git push --force: rewrites
@@ -6274,6 +6733,311 @@ mod tests {
         assert_eq!(l.last().unwrap().style.bg, Some(Design::Cockpit.theme().surface), "the block under the mouse is shaded");
     }
 
+    /// Design review 39: what a reply is written in, at the widths a terminal has. Text of rows without their colours.
+    fn said(md: &str, w: usize) -> Vec<String> {
+        markdown(md, Design::Zen.theme(), w).into_iter().flat_map(|(l, cont)| wrap(l, w, &cont)).map(|l| l.to_string().trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn a_table_too_wide_for_its_place_is_a_block_a_row() {
+        let md = "| Service | Owner | Language | Deploys per week | Error budget left | Last incident | Notes |\n|---|---|---|---:|---:|---|---|\n| api-gateway | Platform | Rust | 14 | 62.5% | 2026-11-02 | Rate limits moved to the edge |\n| billing-worker | Payments | Go | 3 | 97.1% | none | Retries are idempotent |";
+        let wide = said(md, 120);
+        assert!(wide[0].starts_with("Service") && wide.iter().any(|l| l.starts_with("api-gateway     Platform")), "{wide:#?}");
+        // seven columns in 60 were six letters each ("Servic", "e")
+        let narrow = said(md, 60);
+        assert_eq!(narrow[..4], ["Service            api-gateway", "Owner              Platform", "Language           Rust", "Deploys per week   14"], "{narrow:#?}");
+        assert!(narrow.contains(&String::new()) && narrow.contains(&"Service            billing-worker".to_string()), "{narrow:#?}");
+        for w in [20, 30, 60, 90] {
+            assert!(said(md, w).iter().all(|l| l.width() <= w), "{w}");
+        }
+        // aligned as its rule says, a pipe in code its own, `<br>` a row, and the outer pipes may be missing
+        assert_eq!(said("| a | b | c |\n|:--|:-:|--:|\n| one | x | 1 |\n| two | long one | 22 |", 40)[2..], ["one     x       1", "two  long one  22"]);
+        assert_eq!(said("| a | b |\n|---|---|\n| `x \\| y` | one<br>two |", 40)[2..], ["x | y  one", "       two"]);
+        assert_eq!(said("Name | Size\n--- | ---\nleft | 10 KB", 40), ["Name  Size", "───────────", "left  10 KB"]);
+        assert_eq!(said("either a | b\n---\nmore", 12), ["either a | b", "────────────", "more"], "a line with a pipe over a rule is no table");
+    }
+
+    #[test]
+    fn lists_quotes_and_fences_keep_their_shape() {
+        assert_eq!(said("1. Start the server\n\n   It binds first, then drops its rights.\n\n   ```sh\n   app serve\n   ```\n2) next", 30),
+            ["1. Start the server", "", "   It binds first, then drops", "   its rights.", "", "   ── sh ─────────────────────", "    app serve", "2) next"]);
+        assert_eq!(said("+ plus\n\t- under it, and long enough to wrap", 24), ["• plus", "    • under it, and long", "      enough to wrap"]);
+        assert_eq!(said("- [x] done\n  - [ ] open", 24), ["☑ done", "  ☐ open"]);
+        // a fence of four holds one of three, and tildes are a fence too
+        assert_eq!(said("````md\n```js\nlet a;\n```\n````\nafter", 20), ["── md ──────────────", " ```js", " let a;", " ```", "after"]);
+        assert_eq!(said("~~~py\nx = 1\n~~~\nafter", 20), ["── py ──────────────", " x = 1", "after"]);
+        assert_eq!(said("```let x = 1;``` in a line", 40), ["let x = 1; in a line"]);
+        assert_eq!(last_code("a\n````md\n```js\nlet a;\n```\n````\nb").as_deref(), Some("```js\nlet a;\n```"));
+        assert_eq!(said("> - one\n> - two\n>\n> > deep\n> > er", 20), ["▎ • one", "▎ • two", "▎", "▎ ▎ deep", "▎ ▎ er"]);
+        assert_eq!(said("> [!WARNING]\n> hot", 20), ["▎ Warning", "▎ hot"]);
+        assert_eq!(said("one\\\ntwo", 20), ["one", "two"]);
+    }
+
+    #[test]
+    fn marks_and_addresses_read_as_meant() {
+        let one = |md: &str| said(md, 100).join("|");
+        assert_eq!(one("***both*** and _it_ and **b *i***"), "both and it and b i");
+        assert_eq!(one("snake_case_name, 2 * 3 * 4, __init__.py, a_b_"), "snake_case_name, 2 * 3 * 4, __init__.py, a_b_");
+        assert_eq!(one(r"\*not\* and \_not\_ and C:\new\table"), r"*not* and _not_ and C:\new\table");
+        assert_eq!(one("see <https://x.dev/a> and https://x.dev/a_(b)."), "see https://x.dev/a and https://x.dev/a_(b).");
+        assert_eq!(one("![a chart](https://x.dev/c.png) ``a ` b``"), "a chart a ` b");
+        assert_eq!(one("[`main.rs`](src/main.rs:12)"), "main.rs (src/main.rs:12)");
+        let both = &markdown("***both***", Design::Zen.theme(), 40)[0].0.spans[0];
+        assert!(both.style.add_modifier.contains(Modifier::BOLD | Modifier::ITALIC), "{both:?}");
+    }
+
+    /// Text that opens marks and never closes them is read once, not once for each.
+    #[test]
+    fn marks_without_an_end_cost_no_more() {
+        let t = std::time::Instant::now();
+        for bit in ["[", "[a](", "*a ", "**a ", "_a ", "`a ``", "\\", "<", "<sub>", "&", "$", "~~", "***a ", "![", "https://x.dev/((", "<br", "|"] {
+            assert!(!markdown(&bit.repeat(20_000 / bit.len()), Design::Zen.theme(), 100).is_empty(), "{bit}");
+        }
+        assert!(t.elapsed().as_secs_f64() < 20.0, "{:?}", t.elapsed());
+    }
+
+    /// Any text at any width: no panic, no row wider than its place (what a model sends is not chosen).
+    #[test]
+    fn any_markdown_fits_its_width() {
+        let bits = ["|", "---|", "|---|", "\n", "\n\n", "- ", "  ", "\t", "1. ", "10) ", "> ", ">", "```", "````", "~~~", "`", "``", "**", "***", "*", "_", "~~", "[", "](", ")", "<", "<br>", "https://x.dev/", "\\", "$", "$$", "# ", "日本語", "👩🏽‍💻", "e\u{301}", "word", "a longer word", "supercalifragilistic", "!", "[!NOTE]", "[x] ", "\u{fdd0}"];
+        let mut seed = 39u64;
+        let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+        for _ in 0..4000 {
+            let md: String = (0..2 + next(28)).map(|_| bits[next(bits.len())]).collect();
+            let w = 12 + next(78);
+            for l in said(&md, w) {
+                assert!(l.width() <= w, "{w}: {l:?} of {md:?}");
+            }
+        }
+    }
+
+    /// Design review 39: a script's last line was allowed unseen. The step the question is about is open whole, the box says
+    /// that the call goes on, and an agent's call, which has no step here, gets one for as long as it is asked about.
+    #[test]
+    fn a_question_can_be_read_to_its_last_line() {
+        let script: String = std::iter::once("python3 - <<'PY'".to_string()).chain((1..60).map(|i| format!("  step({i})"))).chain(["shutil.rmtree('/x')".into(), "PY".into()]).collect::<Vec<_>>().join("\n");
+        let call = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": script}}]}});
+        let ask = serde_json::json!({"type": "harness_permission", "tool": "Bash", "input": {"command": script}});
+        let rows = |s: &Session, v: &View| transcript(s, v, Design::Zen.theme(), &zen::OPTS, 80).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>();
+        let mut s = Session::new("", "medium");
+        s.apply(&serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
+        let mut v = View { design: Design::Zen, asking: Some(format!("Bash: {}  (always = this command)", crate::session::shown(&script, 20_000))), ..live_view() };
+        // an agent's: no step of this conversation is that call
+        s.apply(&ask, 1.0);
+        let theirs = rows(&s, &v);
+        assert!(theirs.iter().any(|l| l.contains("waits for your answer")) && theirs.iter().any(|l| l.ends_with("shutil.rmtree('/x')")) && theirs.iter().any(|l| l.ends_with("  step(59)")), "{theirs:#?}");
+        // its own: once, in its step
+        let mut s = Session::new("", "medium");
+        s.apply(&serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
+        s.apply(&call, 1.0);
+        s.apply(&ask, 1.0);
+        let own = rows(&s, &v);
+        assert_eq!(own.iter().filter(|l| l.ends_with("shutil.rmtree('/x')")).count(), 1, "{own:#?}");
+        let boxed: Vec<String> = asking_rows(v.asking.as_ref().unwrap(), Design::Zen.theme(), 80, false, false).iter().map(|l| l.to_string()).collect();
+        assert!(boxed[1].ends_with("<<'PY'⏎") && boxed[2] == "     step(1)⏎" && boxed[7].contains("all of it is above"), "{boxed:#?}");
+        // answered: the step folds to its first line again, and says how many more there are
+        s.asked.clear();
+        v.asking = None;
+        let after = rows(&s, &v);
+        assert!(after.iter().any(|l| l.contains("python3 - <<'PY' … +61 lines")) && !after.iter().any(|l| l.contains("rmtree")), "{after:#?}");
+        // the same for every tool: what the question has no room for is in the step, and what hides in it is seen there
+        let long = "word ".repeat(120);
+        for (tool, input, last) in [
+            ("Bash", serde_json::json!({"command": format!("echo a\n{}\necho \u{202e}safe", "true\n".repeat(9))}), "echo �safe"),
+            ("mcp__notes__save", serde_json::json!({"title": "t", "zbody": format!("{long}the end")}), "the end"),
+            ("WebFetch", serde_json::json!({"url": format!("https://x.dev/?q={}the-end", "abcdefghij".repeat(60)), "prompt": "p"}), "the-end"),
+            ("Skill", serde_json::json!({"skill": "s", "args": format!("{long}the end")}), "the end"),
+            ("Task", serde_json::json!({"description": "d", "prompt": format!("{long}the end")}), "the end"),
+        ] {
+            for step in [true, false] {
+                let mut s = Session::new("", "medium");
+                s.apply(&serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
+                if step {
+                    s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": tool, "input": input}]}}), 1.0);
+                }
+                s.apply(&serde_json::json!({"type": "harness_permission", "tool": tool, "input": input}), 1.0);
+                let v = View { design: Design::Zen, asking: Some(format!("{tool}: x  (always = this tool)")), ..live_view() };
+                let all = rows(&s, &v).iter().map(|l| l.trim()).collect::<String>();
+                assert!(all.replace(' ', "").contains(&last.replace(' ', "")), "{tool}, step {step}: {all}");
+            }
+        }
+        // wide characters count as the columns they take
+        assert_eq!(wrap_words("日本語日本語 ab", 6), ["日本語", "日本語", "ab"]);
+    }
+
+    /// Design review 39: a click on "ran 3 tools ▸" opened the first of them alone.
+    #[test]
+    fn a_run_of_steps_opens_to_all_of_them() {
+        let mut s = Session::new("", "medium");
+        s.apply(&serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
+        let mut ran = |id: &str, cmd: &str, out: &str| {
+            s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}}), 1.0);
+            s.apply(&serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": out}]}}), 2.0);
+        };
+        ran("a", "echo a", "out of a");
+        ran("b", "one\ntwo", "out of b");
+        ran("c", "echo c", &(0..500).map(|i| format!("row {i}")).collect::<Vec<_>>().join("\n"));
+        s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}), 3.0);
+        s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "d", "name": "Bash", "input": {"command": "echo d"}}]}}), 4.0);
+        s.apply(&serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "d", "content": "out of d"}]}}), 5.0);
+        s.apply(&serde_json::json!({"type": "result", "subtype": "success", "duration_ms": 1_000, "total_cost_usd": 0.0}), 6.0);
+        let mut v = View { design: Design::Zen, ..live_view() };
+        let rows = |s: &Session, v: &View| { let t = transcript(s, v, Design::Zen.theme(), &zen::OPTS, 90); t.0.iter().map(|l| l.to_string().trim_end().to_string()).zip(t.2).collect::<Vec<_>>() };
+        let at = |r: &[(String, Option<usize>)], w: &str| r.iter().find(|(l, _)| l.contains(w)).unwrap_or_else(|| panic!("{w}: {r:#?}")).1.unwrap();
+        let shut = rows(&s, &v);
+        let run = at(&shut, "ran 3 tools");
+        toggle(&s, &mut v, run);
+        let open = rows(&s, &v);
+        assert!(["echo a", "one … +1 line", "echo c"].iter().all(|w| open.iter().any(|(l, _)| l.contains(w))) && !open.iter().any(|(l, _)| l.contains("out of")), "its steps, each shut: {open:#?}");
+        assert!(open.iter().any(|(l, _)| l.contains("ran 3 tools") && l.ends_with('▾')));
+        // one of them, by its own row: the command's other line and what it said; a long output to 400 rows
+        toggle(&s, &mut v, at(&open, "one … +1 line"));
+        toggle(&s, &mut v, at(&open, "echo c"));
+        let more = rows(&s, &v);
+        assert!(["two", "out of b", "row 399", "+100 lines"].iter().all(|w| more.iter().any(|(l, _)| l.contains(w))), "{more:#?}");
+        // everything open shows 20 rows of it, and that a click shows the rest
+        let all = View { expand_all: true, design: Design::Zen, ..live_view() };
+        assert!(rows(&s, &all).iter().any(|(l, _)| l.contains("+480 lines, click to show")));
+        toggle(&s, &mut v, run);
+        assert_eq!(rows(&s, &v), shut, "and shut again, all of it");
+        // a run of one opens to what it said at once
+        toggle(&s, &mut v, at(&shut, "ran 1 tool "));
+        assert!(rows(&s, &v).iter().any(|(l, _)| l.contains("out of d")));
+    }
+
+    /// Design review 39: scrolled up, what is read stays where it is while the reply goes on, steps come and fold, and one is
+    /// opened; at the end the view follows. The caller keeps `View::scroll` to what the frame says.
+    #[test]
+    fn what_is_being_read_stays_in_place() {
+        let text = |a: usize, b: usize| (a..b).map(|i| format!("Paragraph {i}.")).collect::<Vec<_>>().join("\n\n");
+        let begun = || {
+            let mut s = Session::new("", "medium");
+            s.blocks.push(Block::Prompt("go".into()));
+            s.blocks.push(Block::Text { text: text(0, 30), live: false });
+            s
+        };
+        let ran = |s: &mut Session, id: &str, rows: usize| {
+            s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": format!("echo {id}")}}]}}), 1.0);
+            s.apply(&serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": vec!["out"; rows].join("\n")}]}}), 2.0);
+        };
+        let draw_one = |s: &Session, v: &mut View, h: u16| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, h)).unwrap();
+            let mut areas = Areas::default();
+            term.draw(|f| areas = draw(f, s, v)).unwrap();
+            v.scroll = areas.scroll;
+            let b = term.backend().buffer();
+            (areas.transcript.y..areas.transcript.bottom()).map(|y| (0..80).map(|x| b[(x, y)].symbol()).collect::<String>().trim_matches([' ', '│']).to_string()).collect::<Vec<_>>()
+        };
+        for design in [Design::Zen, Design::Cockpit] {
+            let mut s = begun();
+            let mut v = View { design, ..live_view() };
+            s.blocks.push(Block::Text { text: text(30, 40), live: true });
+            let end = draw_one(&s, &mut v, 30);
+            assert!(end.iter().any(|l| l.starts_with("Paragraph 39.")) && v.scroll == 0, "{end:#?}");
+            v.scroll += 12;
+            let read = draw_one(&s, &mut v, 30);
+            let first = read.iter().find(|l| l.starts_with("Paragraph")).unwrap().clone();
+            let top = |r: &[String]| r.iter().find(|l| l.starts_with("Paragraph")).unwrap().clone();
+            // the reply goes on, then steps come under it, then they fold as the next words come
+            for upto in [45, 60, 90] {
+                *s.blocks.last_mut().unwrap() = Block::Text { text: text(30, upto), live: true };
+                assert_eq!(top(&draw_one(&s, &mut v, 30)), first, "{design:?} {upto}");
+            }
+            ran(&mut s, "a", 3);
+            ran(&mut s, "b", 3);
+            assert_eq!(top(&draw_one(&s, &mut v, 30)), first);
+            s.blocks.push(Block::Text { text: "after".into(), live: true });
+            assert_eq!(top(&draw_one(&s, &mut v, 30)), first);
+            // a page up and down again from there, and past the start and back: no dead way
+            v.scroll += 4;
+            assert_ne!(top(&draw_one(&s, &mut v, 30)), first);
+            v.scroll -= 4;
+            assert_eq!(top(&draw_one(&s, &mut v, 30)), first);
+            v.scroll += 100_000;
+            let start = draw_one(&s, &mut v, 30);
+            v.scroll -= 2;
+            assert_ne!(draw_one(&s, &mut v, 30), start, "down answers at once");
+            // the other design, the same words; everything open, the same words
+            v.scroll = 0;
+            draw_one(&s, &mut v, 30);
+            v.scroll = 60;
+            let here = top(&draw_one(&s, &mut v, 30));
+            v.design = if design == Design::Zen { Design::Cockpit } else { Design::Zen };
+            assert_eq!(top(&draw_one(&s, &mut v, 30)), here, "the other design");
+            v.expand_all = true;
+            assert_eq!(top(&draw_one(&s, &mut v, 30)), here, "ctrl-o");
+            // one row up from the end is one row up, and stays so
+            v.scroll = 0;
+            draw_one(&s, &mut v, 30);
+            v.scroll = 1;
+            draw_one(&s, &mut v, 30);
+            assert_eq!(v.scroll, 1);
+            draw_one(&s, &mut v, 30);
+            assert_eq!(v.scroll, 1);
+        }
+        // at the end, a step is opened: its line stays where it was clicked, and the end is a scroll away
+        let (mut s, mut v) = (begun(), View { design: Design::Zen, ..live_view() });
+        ran(&mut s, "c", 60);
+        s.blocks.push(Block::Text { text: "after".into(), live: false });
+        let shut = draw_one(&s, &mut v, 30);
+        let at = shut.iter().position(|l| l.contains("ran 1 tool")).unwrap();
+        let rows = transcript(&s, &v, Design::Zen.theme(), &zen::OPTS, 76);
+        let run = rows.0.iter().zip(&rows.2).find(|(l, _)| l.to_string().contains("ran 1 tool")).and_then(|(_, o)| *o).unwrap();
+        toggle(&s, &mut v, run);
+        let open = draw_one(&s, &mut v, 30);
+        assert!(open[at].contains("echo c") && open[at + 1].contains("out") && v.scroll > 0, "{open:#?}");
+        toggle(&s, &mut v, run);
+        assert_eq!((draw_one(&s, &mut v, 30), v.scroll), (shut, 0), "shut again: at the end, and following");
+        // another conversation in between: this one's place is its own
+        v.scroll = 10;
+        let mine = draw_one(&s, &mut v, 30);
+        let other = begun();
+        let mut theirs = View { design: Design::Zen, ..live_view() };
+        draw_one(&other, &mut theirs, 30);
+        assert_eq!(draw_one(&s, &mut v, 30), mine);
+    }
+
+    /// Design review 39: the terminal's own cursor rests where the typing goes, and a frame that draws nothing sends nothing.
+    #[test]
+    fn the_cursor_rests_where_the_typing_goes() {
+        let s = Session::new("", "medium");
+        let at = |v: &View, w: u16| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 24)).unwrap();
+            term.draw(|f| { draw(f, &s, v); }).unwrap();
+            let (x, y) = CARET.get().unwrap_or_else(|| panic!("no caret"));
+            let b = term.backend().buffer();
+            let from = |x: u16| (x..w).map(|x| b[(x, y)].symbol()).collect::<String>();
+            (b[(x, y)].symbol().to_string(), from(x))
+        };
+        for design in [Design::Zen, Design::Cockpit] {
+            for w in [50u16, 100] {
+                let v = View { design, ..live_view() };
+                assert_eq!(at(&v, w).0, "▍", "the empty box");
+                let typed = at(&View { design, input: "hello".into(), cursor: 3, ..live_view() }, w);
+                assert!(typed.1.starts_with("▍lo"), "{typed:?}");
+                let asked = at(&View { design, asking: Some("Bash: ls  (always = this command)".into()), ..live_view() }, w);
+                assert!(asked.1.starts_with("? Allow this command?"), "{asked:?}");
+                let list = at(&View { design, changed: vec![Changed { path: "a.rs".into(), from: None, added: 1, removed: 0, diff: Some(vec![]) }], diff: Some(DiffPanel { selected: 0, diff: vec![], scroll: 0, show_gen: false, wrap: false }), ..live_view() }, w);
+                assert!(list.1.starts_with("› a.rs"), "{list:?}");
+            }
+        }
+        use ratatui::backend::Backend;
+        let mut t = Tty::new(Vec::new());
+        CARET.set(Some((4, 2)));
+        t.hide_cursor().unwrap();
+        assert_eq!(String::from_utf8_lossy(t.inner.writer_mut()), "\x1b[?25l\x1b[3;5H");
+        t.inner.writer_mut().clear();
+        t.hide_cursor().unwrap();
+        t.draw(std::iter::empty()).unwrap();
+        t.hide_cursor().unwrap();
+        assert!(t.inner.writer_mut().is_empty(), "nothing drawn, nothing sent");
+        let c = ratatui::buffer::Cell::new("x");
+        t.draw([(0, 0, &c)].into_iter()).unwrap();
+        t.inner.writer_mut().clear();
+        t.hide_cursor().unwrap();
+        assert_eq!(String::from_utf8_lossy(t.inner.writer_mut()), "\x1b[?25l\x1b[3;5H", "back after a frame that drew");
+    }
+
     #[test]
     fn a_split_terminal_preserves_cells_and_composed_characters() {
         assert_eq!(cells(r"| `git status | head` | a\|b |"), ["`git status | head`", "a|b"]);
@@ -6606,7 +7370,7 @@ mod tests {
         let draw = |n: usize, scroll: usize| {
             let lines: Vec<Line<'static>> = (0..n).map(|i| Line::from(format!("line {i}"))).collect();
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 6)).unwrap();
-            term.draw(|f| { render_transcript(f, f.area(), (lines, (1, 0), vec![None; n]), scroll, th); }).unwrap();
+            term.draw(|f| { render_transcript(f, f.area(), (lines, (1, 0), vec![None; n]), scroll, 0, th); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..6).map(|y| (0..30).map(|x| b[(x, y)].symbol()).collect::<String>().trim().to_string()).collect::<Vec<_>>()
         };
@@ -6624,7 +7388,7 @@ mod tests {
     fn files_panel_totals_and_the_diff_view() {
         let s = Session::new("", "medium");
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
-        v.changed = (0..12).map(|i| Changed { path: format!("shared/src/testing/file{i}.ts"), added: 10 + i, removed: i, diff: None }).collect();
+        v.changed = (0..12).map(|i| Changed { path: format!("shared/src/testing/file{i}.ts"), added: 10 + i, removed: i, from: None, diff: None }).collect();
         let text = |v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
             term.draw(|f| { draw(f, &s, v); }).unwrap();
@@ -7133,7 +7897,7 @@ mod tests {
 
     #[test]
     fn the_diff_view_lists_files_and_long_notices_open() {
-        let files = vec![Changed { path: "tazuna/examples/studio.rs".into(), added: 868, removed: 0, diff: None }, Changed { path: "src/a.rs".into(), added: 3, removed: 2, diff: None }];
+        let files = vec![Changed { path: "tazuna/examples/studio.rs".into(), added: 868, removed: 0, from: None, diff: None }, Changed { path: "src/a.rs".into(), added: 3, removed: 2, from: None, diff: None }];
         let p = DiffPanel { selected: 0, diff: vec!["+//! a line of code".into()], scroll: 0, show_gen: false, wrap: true };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut hits = vec![];
@@ -7170,14 +7934,14 @@ mod tests {
 
     #[test]
     fn a_question_shows_its_call_whole() {
-        let (tool, note, call) = asking_parts("Bash: echo one; vm_stat | head -12; sysctl vm.swapusage  (always = this command)", 40);
-        assert_eq!((tool.as_str(), note), ("Bash", vec![]), "\"always = this command\" is no reason (design review 14)");
+        let (tool, note, call, more) = asking_parts("Bash: echo one; vm_stat | head -12; sysctl vm.swapusage  (always = this command)", 40);
+        assert_eq!((tool.as_str(), note, more), ("Bash", vec![], false), "\"always = this command\" is no reason (design review 14)");
         assert_eq!(call.join(" "), "echo one; vm_stat | head -12; sysctl vm.swapusage", "nothing cut at 40 columns: {call:?}");
         let long = format!("bash: {}  (once only: the agent is answering a chat's question)", "word ".repeat(200));
-        let (_, note, call) = asking_parts(&long, 40);
-        assert!(call.len() == ASK_ROWS && call.last().unwrap().ends_with('…') && note[0].starts_with("the agent is answering"), "{note:?}");
+        let (_, note, call, more) = asking_parts(&long, 40);
+        assert!(call.len() == ASK_ROWS && more && note[0].starts_with("the agent is answering"), "{note:?}");
         let rows = asking_rows(&long, Design::Cockpit.theme(), 40, false, false);
-        assert_eq!(rows.len(), 1 + note.len() + ASK_ROWS + 1, "what asks, its note under it, the call, the answers");
+        assert_eq!(rows.len(), 1 + note.len() + ASK_ROWS + 1 + 1, "what asks, its note under it, the call, that it goes on, the answers");
         assert!(!rows.last().unwrap().spans.iter().any(|s| s.content.contains("always")), "once only: no always");
         // what is typed while it waits stays in the box under it, and the answers wait for an empty box (design review 13)
         let v = View { asking: Some(long.clone()), input: "explain closures".into(), cursor: 16, ..live_view() };
@@ -7498,6 +8262,19 @@ mod tests {
         }
         assert!(sent_bytes < skipped, "fewer bytes: {sent_bytes} against {skipped}");
         assert!(scrolled > 100, "the terminal moved rows {scrolled} times");
+    }
+
+    /// What a long reply costs to lay out, as the whole of it is for each frame while it streams:
+    /// `cargo test --release markdown_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn markdown_time() {
+        let part = "| Service | Owner | Notes |\n|---|---|---:|\n| api-gateway | Platform | Rate limits moved to the edge; the old `X-RateLimit` header stays until March |\n| billing-worker | Payments | Retries are idempotent since the ledger change |\n\n1. Read the config\n   - from `~/.config/app.toml` first, and when it is missing from the environment\n     - `APP_PORT`\n2. Start the server\n\n```rust\nfn main() { println!(\"{}\", 1); }\nlet x = vec![1, 2, 3];\n```\n\n> a quote that says something\n\nA paragraph with **bold**, `code`, [a link](https://example.com/a) and *more* words that wrap over the edge of the screen. A paragraph with **bold**, `code`, [a link](https://example.com/a) and *more* words that wrap over the edge of the screen.\n\n";
+        for (name, text) in [("mixed", part.repeat(12)), ("prose", "Plain words that go on for a while, with a `name` here and there, and then some more of them to fill the row.\n\n".repeat(90)), ("table", format!("| a | b | c |\n|---|---|---|\n{}", "| one word | two words here | `three` of them |\n".repeat(200)))] {
+            let mut ms: Vec<f64> = (0..60).map(|_| { let t = std::time::Instant::now(); std::hint::black_box(markdown(&text, Design::Zen.theme(), 110)); t.elapsed().as_secs_f64() * 1e6 }).collect();
+            ms.sort_by(f64::total_cmp);
+            println!("{name}: {} characters, {:.0} µs", text.len(), ms[30]);
+        }
     }
 
     /// The time a streamed reply's frames take to draw, with rows moved by the terminal and without, alternating:
@@ -7846,7 +8623,7 @@ mod tests {
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
-        let git = [Changed { path: "main.rs".into(), added: 2, removed: 1, diff: None }];
+        let git = [Changed { path: "main.rs".into(), from: None, added: 2, removed: 1, diff: None }];
         assert_eq!(recap(&s, &git).as_deref(), Some("tazuna   3 turns   2 files changed +5 −1   $0.03 + $0.03 on Claude plan   4 min"));
         let mut unknown = Session::new("", "medium");
         unknown.blocks.push(run(5.0, None, false, vec![]));

@@ -414,13 +414,24 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 
 /// Path -> content hash for every file that differs from HEAD (read-only: `git status`, `git hash-object`).
 pub(crate) fn git_snapshot(cwd: &Path) -> Option<BTreeMap<String, String>> {
-    let status = git(cwd, &["status", "--porcelain", "--untracked-files=all"])?;
-    // "XY path" or "XY old -> new"
-    let paths: Vec<String> = status.lines().filter_map(|l| l.get(3..)).map(|p| p.rsplit(" -> ").next().unwrap_or(p).trim_matches('"').to_string()).collect();
-    let existing: Vec<&String> = paths.iter().filter(|p| cwd.join(p).is_file()).collect();
-    let mut args = vec!["hash-object", "--"];
-    args.extend(existing.iter().map(|p| p.as_str()));
-    let hashes = if existing.is_empty() { String::new() } else { git(cwd, &args)? };
+    let status = git(cwd, &["status", "--porcelain", "-z", "--untracked-files=all"])?;
+    // it names them from the repository's root, wherever it runs: from a folder in it none was found, all of them read as
+    // deleted, and an edit of a file that had changed before the conversation was missed (review 39)
+    let root = &crate::ui::repo_root(&cwd.to_string_lossy()).map_or(cwd.to_path_buf(), std::path::PathBuf::from);
+    // "XY path", a rename's old name after it. With -z the names are whole: "über.txt" came as "\303\274ber.txt", in quotes
+    let (mut paths, mut parts): (Vec<String>, _) = (vec![], status.split('\0'));
+    while let Some(l) = parts.next() {
+        let (Some(how), Some(path)) = (l.get(..2), l.get(3..)) else { continue };
+        paths.push(path.to_string());
+        if how.contains(['R', 'C']) {
+            parts.next();
+        }
+    }
+    let existing: Vec<&String> = paths.iter().filter(|p| root.join(p).is_file()).collect();
+    let mut hashes = String::new();
+    for some in existing.chunks(500) {
+        hashes.push_str(&git(root, &[&["hash-object", "--"][..], &some.iter().map(|p| p.as_str()).collect::<Vec<_>>()].concat())?);
+    }
     let mut snap: BTreeMap<String, String> = paths.iter().map(|p| (p.clone(), "deleted".to_string())).collect();
     for (p, h) in existing.into_iter().zip(hashes.lines()) {
         snap.insert(p.clone(), h.to_string());

@@ -95,7 +95,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         f.render_widget(Paragraph::new(pin_rows(q, v, th, pin.width.saturating_sub(2))).block(b), pin);
         (inner, pinned) = (rest, Some(pin));
     }
-    let (last_block, trows, top_line) = render_transcript(f, inner, lines, v.scroll, th);
+    let (last_block, trows, top_line, scroll) = render_transcript(f, inner, lines, v.scroll, std::ptr::from_ref(s).addr(), th);
     // what is above, on the transcript box's top edge, at its right (above_note)
     let above = above_note(top_line);
     if !above.is_empty() && main.width > 40 {
@@ -106,7 +106,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     if narrow {
         if !v.live {
             draw_replay_footer(f, composer, v, th);
-            return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, pin: pinned, ..Default::default() };
+            return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, scroll, pin: pinned, ..Default::default() };
         }
         let mut b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(if v.asking.is_some() { th.warn } else { th.border }));
         // the mode under a draft too: under 110 columns there is no session panel to say it, and the placeholder's pill goes
@@ -116,7 +116,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         }
         let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
         f.render_widget(Paragraph::new(hint).block(b), composer);
-        return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
+        return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, scroll, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
     }
 
     let tools = tool_tally(s);
@@ -409,7 +409,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         draw_replay_footer(f, composer, v, th);
     }
 
-    Areas { pulse: p_tools, last_block, transcript: inner, rows: trows, files: Some(p_files), cost: Some(p_cost), tool_rows, tokens: Some(p_tokens), bars: bars_at, top_line, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() }
+    Areas { pulse: p_tools, last_block, transcript: inner, rows: trows, files: Some(p_files), cost: Some(p_cost), tool_rows, tokens: Some(p_tokens), bars: bars_at, top_line, scroll, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() }
 }
 
 /// The pinned question's height: its two rows in a box.
@@ -422,7 +422,7 @@ fn pin_rows(q: &str, v: &View, th: &Theme, width: u16) -> Vec<Line<'static>> {
     let rows = asking_rows(q, th, width, v.confirm && v.input.is_empty(), false);
     let keys = if v.input.is_empty() { rows[rows.len() - 1].clone() } else { Line::from(Span::styled("   answer with an empty box", st(th.faint))) };
     let mut head = rows[0].clone();
-    let call = asking_parts(q, width).2.join(" ");
+    let call = asking_parts(q, width).2.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ");
     let room = (width as usize).saturating_sub(head.width() + 2);
     head.spans.push(Span::styled(format!("  {}", ellipsis(&call, room)), st(th.text)));
     vec![head, keys]

@@ -3436,9 +3436,9 @@ fn run_replay(term: &mut ui::Term, mut replay: Replay, a: &Args) -> Result<()> {
         if v.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_millis(4000)) {
             v.toast = None;
         }
-        term.draw(|f| {
-            let _ = fx.frame(f, &s, &v, dt);
-        })?;
+        let mut stands = v.scroll;
+        term.draw(|f| stands = fx.frame(f, &s, &v, dt).scroll)?;
+        v.scroll = stands;
 
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
@@ -3547,26 +3547,6 @@ fn scroll_mouse(v: &mut View, kind: MouseEventKind) {
         MouseEventKind::ScrollDown => v.scroll = v.scroll.saturating_sub(3),
         _ => {}
     }
-}
-
-/// Extracts the last fenced code block from a markdown reply, for `/copy code` (review 24, S5).
-fn last_code_block(md: &str) -> Option<String> {
-    let mut in_block = false;
-    let mut cur = Vec::new();
-    let mut last = None;
-    for line in md.lines() {
-        if line.trim_start().starts_with("```") {
-            if in_block {
-                last = Some(cur.join("\n"));
-                cur.clear();
-            }
-            in_block = !in_block;
-        } else if in_block {
-            cur.push(line);
-        }
-    }
-    if in_block && !cur.is_empty() { last = Some(cur.join("\n")); }
-    last.filter(|s| !s.trim().is_empty())
 }
 
 /// Scans real loaded instruction files (project CLAUDE.md/AGENTS.md, ~/.claude/CLAUDE.md, .claude/ & .tazuna/ rules)
@@ -3831,8 +3811,9 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     let i = &r["input"];
     let what = match ["command", "file_path", "path", "pattern", "url"].iter().find_map(|k| i[*k].as_str()) {
         _ if tool == "ExitPlanMode" => "approve this plan and start editing".to_string(),
-        Some(w) => session::shown(w, 400),
-        None => session::shown(&i.to_string(), 400),
+        // whole, as far as one can read: cut at 400 characters, a script's last lines were allowed unseen (review 39)
+        Some(w) => session::shown(w, 20_000),
+        None => session::shown(&i.to_string(), 20_000),
     };
     // a call the model wrote as text, an edits-mode write outside the project, or one in a turn a chat handed over, gets no "always": a or y both allow it once (live.rs)
     let note = if r["from_text"] == true {
@@ -3857,6 +3838,12 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
 /// project, and in ask its hand-offs asked before each command (17 in one desktop chat; the user, 2026-11-24).
 fn start_mode(chosen: &str, in_git: bool, profile: route::Profile) -> &str {
     if matches!(chosen, "auto" | "bypassPermissions") && !in_git && profile != route::Profile::Chat { "default" } else { chosen }
+}
+
+/// How far PgUp and PgDn move the transcript: what is on screen, two rows of it kept. It was 15 rows whatever the height:
+/// with a question open on a screen of 20 rows five are left, and two thirds of a script went by unseen (review 39).
+fn page(transcript: ratatui::layout::Rect) -> usize {
+    (transcript.height as usize).saturating_sub(2).max(1)
 }
 
 /// How long mode picks must stop before the mode reaches the agent: shift-tab from ask to full stepped through edits,
@@ -3942,25 +3929,18 @@ fn changed_since(start: Option<&std::collections::BTreeMap<String, String>>, cwd
     if paths.is_empty() {
         return vec![];
     }
-    // git status names the files from the repository's root: their counts asked there too, not from a subfolder
-    let root = ui::repo_root(&cwd.to_string_lossy()).map_or(cwd.to_path_buf(), PathBuf::from);
-    let numstat = std::process::Command::new("git").args(["diff", "--numstat", "HEAD", "--"]).args(&paths).current_dir(&root).output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    paths.into_iter().map(|p| {
-        let counts = numstat.lines().find_map(|l| {
-            let mut f = l.splitn(3, '\t');
-            let (a, d, path) = (f.next()?, f.next()?, f.next()?);
-            (path == p).then(|| (a.parse().unwrap_or(0), d.parse().unwrap_or(0)))
-        });
-        let (added, removed) = counts.unwrap_or_else(|| (std::fs::read_to_string(cwd.join(&p)).map_or(0, |t| t.lines().count() as u64), 0));
-        ui::Changed { path: p, added, removed, diff: None }
+    let mut counts: std::collections::HashMap<String, changes::Count> = changes::counts(cwd, &paths).unwrap_or_default().into_iter().map(|c| (c.path.clone(), c)).collect();
+    // a rename is one file, under its new name (where that is among them); one git shows no change in now is as it was
+    let was: std::collections::HashSet<String> = paths.iter().filter_map(|p| counts.get(p)?.from.clone()).collect();
+    paths.into_iter().filter(|p| !was.contains(p)).map(|p| {
+        let c = counts.remove(&p);
+        ui::Changed { path: p, added: c.as_ref().map_or(0, |c| c.added), removed: c.as_ref().map_or(0, |c| c.removed), from: c.and_then(|c| c.from), diff: None }
     }).collect()
 }
 
-/// A file's diff against HEAD, line by line; a new, untracked file as all added.
-/// Opens a changed file (relative to the working directory) at `line` in the user's editor; the toast says how it went.
+/// Opens a changed file (`ui::Changed`'s path) at `line` in the user's editor; the toast says how it went.
 fn open_file(path: &str, line: u32) -> String {
-    let full = std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.into());
+    let full = ui::changed_at(path);
     // a file that is gone (an agent's temporary worktree, removed after its commit): an editor would open an empty new
     // file at that path, which looks like the agent wrote nothing (2026-11-05)
     if !full.exists() {
@@ -4008,7 +3988,9 @@ fn turn_review(cwd: &std::path::Path, t: Option<&session::Change>, only: Option<
 
 /// A changed file's diff: the tools' own for a file git shows nothing for, else git's.
 fn diff_of(c: &ui::Changed) -> Vec<String> {
-    c.diff.clone().unwrap_or_else(|| file_diff(&c.path))
+    c.diff.clone().unwrap_or_else(|| {
+        changes::one(&std::env::current_dir().unwrap_or_default(), &c.path, c.from.as_deref()).unwrap_or_else(|e| vec![format!("git could not compare it: {e:#}")])
+    })
 }
 
 /// The list of one tool's calls (a click on its row in the tools panel): when, how long, how it ended, what it did.
@@ -4169,14 +4151,6 @@ fn model_calls(s: &Session) -> ui::ListPanel {
         open: Default::default(),
         pending: false,
     }
-}
-
-fn file_diff(path: &str) -> Vec<String> {
-    let out = std::process::Command::new("git").args(["diff", "HEAD", "--", path]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    if !out.trim().is_empty() {
-        return out.lines().map(String::from).collect();
-    }
-    std::fs::read_to_string(path).map(|t| std::iter::once(format!("+++ {path} (new file)")).chain(t.lines().map(|l| format!("+{l}"))).collect()).unwrap_or_default()
 }
 
 /// A conversation this large gets the /new hint after a task (then again at twice the size).
@@ -5674,8 +5648,10 @@ fn run_live(
             // the next paint too, for those fields
             (owed, painted_ms) = (news, now_ms);
             v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
+            let mut stands = v.scroll;
             let drew = term.draw(|f| {
                 let areas = fx.frame(f, drawn, &v, dt);
+                stands = areas.scroll;
                 (transcript, rows, links, files_area, diff_files) = (areas.transcript, areas.rows, areas.links, areas.files, areas.diff_files);
                 cost_area = areas.cost;
                 (tool_rows, tokens_area, bars, top_line) = (areas.tool_rows, areas.tokens, areas.bars, areas.top_line);
@@ -5692,6 +5668,7 @@ fn run_live(
                     }
                 }
             }).map(|_| ());
+            v.scroll = stands;
             if let Err(e) = drew {
                 lost = Some(e);
                 continue;
@@ -5962,10 +5939,8 @@ fn run_live(
                                         main_place = (std::mem::take(&mut v.scroll), std::mem::take(&mut v.open));
                                     }
                                 }
-                            } else if let Some(b) = block_at(transcript, &rows, m.column, m.row)
-                                && !v.open.remove(&b)
-                            {
-                                v.open.insert(b);
+                            } else if let Some(b) = block_at(transcript, &rows, m.column, m.row) {
+                                ui::toggle(viewing.as_ref().map_or(&s, |w| &w.2), &mut v, b);
                             }
                         }
                     },
@@ -6021,7 +5996,11 @@ fn run_live(
             _ => continue,
         };
         // the time since the key before this one: a key in a typing burst answers no question (answer_key_counts)
-        let since_key = last_key.replace(Instant::now()).map(|t| t.elapsed());
+        // Scrolling up to read what it asks is no typing: an "n" right after it went into the box (review 39)
+        let since_key = last_key.map(|t| t.elapsed());
+        if !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
+            last_key = Some(Instant::now());
+        }
         let after_answer = std::mem::take(&mut answered);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -6553,8 +6532,8 @@ fn run_live(
                 }
                 KeyCode::Up => v.scroll += 1,
                 KeyCode::Down => v.scroll = v.scroll.saturating_sub(1),
-                KeyCode::PageUp => v.scroll += 15,
-                KeyCode::PageDown => v.scroll = v.scroll.saturating_sub(15),
+                KeyCode::PageUp => v.scroll += page(transcript),
+                KeyCode::PageDown => v.scroll = v.scroll.saturating_sub(page(transcript)),
                 KeyCode::End => v.scroll = 0,
                 KeyCode::Char('o') if ctrl => v.expand_all = !v.expand_all,
                 _ => {}
@@ -7225,7 +7204,7 @@ fn run_live(
                     let arg = text["/copy".len()..].trim();
                     let note_msg = if arg == "code" {
                         let last = s.blocks.iter().rev().find_map(|b| if let session::Block::Text { text, .. } = b { Some(text.as_str()) } else { None });
-                        let code = last.and_then(last_code_block);
+                        let code = last.and_then(ui::last_code);
                         match code {
                             Some(block) => copy_note(&block),
                             None => "no fenced code block in the last reply".into(),
@@ -7486,8 +7465,8 @@ fn run_live(
                 }
             }
             KeyCode::Esc => ed.clear(),
-            KeyCode::PageUp => v.scroll += 15,
-            KeyCode::PageDown => v.scroll = v.scroll.saturating_sub(15),
+            KeyCode::PageUp => v.scroll += page(transcript),
+            KeyCode::PageDown => v.scroll = v.scroll.saturating_sub(page(transcript)),
             KeyCode::Char(c) if !ctrl => ed.type_char(c),
             _ => {}
         }
@@ -9163,7 +9142,7 @@ mod tests {
         s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w", "name": "write", "input": {"path": "x.txt", "content": "a\nb\n"}}]}}), 1.0);
         s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "w", "content": "ok"}]}}), 2.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 1_000, "total_cost_usd": 0.0}), 3.0);
-        let git = [ui::Changed { path: "sub/x.txt".into(), added: 2, removed: 0, diff: None }];
+        let git = [ui::Changed { path: "sub/x.txt".into(), from: None, added: 2, removed: 0, diff: None }];
         let recap = ui::recap(&s, &git).unwrap();
         assert!(recap.contains("1 file changed +2 −0"), "{recap}");
         let _ = std::fs::remove_dir_all(&repo);

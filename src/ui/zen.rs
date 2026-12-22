@@ -48,9 +48,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         split_row(f, top, Line::from(Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))), Line::from(right), None);
         if !one_row && !extra.is_empty() { split_row(f, under, Line::default(), Line::from(extra), None); }
         draw_replay_metadata(f, metadata, v, th);
-        let (last_block, trows, top_line) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, th);
+        let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
         draw_replay_footer(f, footer, v, th);
-        return Areas { pulse: top, last_block, transcript: body, rows: trows, top_line, ..Default::default() };
+        return Areas { pulse: top, last_block, transcript: body, rows: trows, top_line, scroll, ..Default::default() };
     }
     // the message box under the rule: the status on its right, and on its left the question, the draft on as many rows
     // as it takes (six at most, then it scrolls) with the `@` and `/` completions under it, or the placeholder. It was one
@@ -132,7 +132,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         split_row(f, under, Line::default(), Line::from(extra), None);
     }
 
-    let (last_block, trows, top_line) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, th);
+    let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
     let above = above_note(top_line);
     if !above.is_empty() {
         f.render_widget(Paragraph::new(Span::styled(above, st(th.faint))).alignment(ratatui::layout::Alignment::Center), air);
@@ -143,5 +143,5 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let status_area = if status_below { status_row } else { Rect { y: input.bottom().saturating_sub(1), height: 1, ..input } };
     split_row(f, status_area, Line::default(), status, None);
 
-    Areas { pulse: top, last_block, transcript: body, rows: trows, links: vec![], files: None, top_line, composer: typing.then_some(text), ..Default::default() }
+    Areas { pulse: top, last_block, transcript: body, rows: trows, links: vec![], files: None, top_line, scroll, composer: typing.then_some(text), ..Default::default() }
 }

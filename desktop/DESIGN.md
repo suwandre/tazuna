@@ -611,7 +611,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - An approval asks in its title ("Allow a shell command?", "Allow this edit?", else "Allow <tool>?"). One of an edit or a
   write shows what would change (the step's own diff rendering, an edit's without numbers: the window does not know the
   file's text before the turn ends; in a scroll of its own under the file's name, which is
-  the core's own made-safe path); a command shows as itself.
+  the core's own made-safe path); a command shows as itself, each line on its own and all of them: a script taller than its box
+  says how many lines there are to scroll through, and the box takes the focus (review 39; cut at 400 characters, its last lines
+  were allowed unseen).
 - A message answered by the router as a chat carries an `answered as a chat · send to agent` tag. One the agent answered in
   a chat's place (the chat said it needs live data or this computer, or you sent it there)
   carries `answered by the agent · why` the same way; a plain chat's answers have Send to agent beside Copy.

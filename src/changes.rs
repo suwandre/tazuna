@@ -1,4 +1,4 @@
-//! The desktop app's review (design review 34): the uncommitted work, the branch or one turn as files and pieces, how much
+//! The desktop app's review (design review 34), and the terminal's /diff (`counts`, `one`; review 39): the uncommitted work, the branch or one turn as files and pieces, how much
 //! of each the next commit holds, and a piece or a file staged, unstaged, reverted and put back.
 //!
 //! git is run from the repository's root with the user's settings for reading a diff put aside: coloured, without its
@@ -95,9 +95,9 @@ impl Repo {
 
     /// The user's index with every new file marked in it (their names, not their content), in a file of its own: one `git
     /// diff` then tells them with the rest, renames too. It was one git per new file (2,000 took 7 s, the core held). `of`:
-    /// that path alone. None: there are none, the user's own index does. With it, how many past `FILES` were left out (a
+    /// those paths alone. None: there are none, the user's own index does. With it, how many past `FILES` were left out (a
     /// folder of packages no one ignored).
-    fn with_new(&self, of: Option<&str>) -> (Option<Index>, usize) {
+    fn with_new(&self, of: &[&str]) -> (Option<Index>, usize) {
         let new = run(self.git().args(["ls-files", "--others", "--exclude-standard", "-z", "--"]).args(of), None).unwrap_or_default();
         // another repository inside this one is listed as its folder: not a file to compare
         let mut new: Vec<&[u8]> = new.split(|b| *b == 0).filter(|p| !p.is_empty() && !p.ends_with(b"/")).collect();
@@ -133,7 +133,7 @@ impl Repo {
     fn now(&self, path: &str, from: Option<&str>) -> Result<Option<File>> {
         let mut args = vec!["--binary", &self.base, "--", path];
         args.extend(from);
-        let (new, _) = self.with_new(Some(path));
+        let (new, _) = self.with_new(&[path]);
         Ok(self.diff(&args, new.as_ref(), usize::MAX, usize::MAX)?.into_iter().find(|f| f.path == path))
     }
 
@@ -469,7 +469,7 @@ fn fill(cwd: &Path, cmd: &Value, turn: Option<&crate::session::Change>, v: &mut 
     let scoped = |a: &[&str]| -> Vec<String> { a.iter().map(|a| a.to_string()).chain((!only.is_empty()).then(|| "--".to_string())).chain(only.iter().map(|p| p.to_string())).collect() };
     let diff = |a: &[&str], index: Option<&Index>| { let a = scoped(a); repo.diff(&a.iter().map(String::as_str).collect::<Vec<_>>(), index, share, all) };
     let mut over = 0;
-    let mut with_new = || { let (i, n) = repo.with_new(alone); over = n; i };
+    let mut with_new = || { let (i, n) = repo.with_new(alone.as_slice()); over = n; i };
     let (mut files, staged) = match cmd["scope"].as_str() {
         Some("turn") => {
             let Some(t) = turn else { return Ok(()) };
@@ -504,6 +504,84 @@ fn fill(cwd: &Path, cmd: &Value, turn: Option<&crate::session::Change>, v: &mut 
     v["files"] = files.iter().map(|f| facts(&repo, f, staged.as_deref(), &conflicts, on_disk)).collect();
     v["text"] = json!(files.iter().map(File::text).collect::<String>());
     Ok(())
+}
+
+/// A file that differs from the last commit: its name (and the one it had), its lines added and removed.
+pub struct Count {
+    pub path: String,
+    pub from: Option<String>,
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// Those of `paths` (from the repository's root) that differ from the last commit, new files and renames as such.
+pub fn counts(cwd: &Path, paths: &[String]) -> Result<Vec<Count>> {
+    let repo = Repo::at(cwd)?;
+    // more names than a command line holds well: the whole tree
+    let mut of: Vec<&str> = if paths.len() > 500 { vec![] } else { paths.iter().map(String::as_str).collect() };
+    let (new, _) = repo.with_new(&of);
+    // git pairs a rename's two names only where it is asked for both, and `git status` names the new one of a staged one
+    let left = text(&run(repo.git().args(["diff", "--cached", "--no-renames", "--no-ext-diff", "--diff-filter=D", "--name-only", "-z", &repo.base]), None)?);
+    if !of.is_empty() {
+        of.extend(left.split('\0').filter(|p| !p.is_empty()).take(500));
+    }
+    let mut c = repo.git();
+    c.args(["diff", "--numstat", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--no-rename-empty", &repo.base, "--"]).args(&of);
+    if let Some(i) = &new {
+        c.env("GIT_INDEX_FILE", &i.0);
+    }
+    // "added TAB removed TAB name", a rename's names after it: "added TAB removed TAB", old, new; "-" for a binary's counts
+    let out = text(&run(&mut c, None)?);
+    let (mut parts, mut files) = (out.split('\0'), vec![]);
+    while let Some((added, rest)) = parts.next().and_then(|l| l.split_once('\t')) {
+        let Some((removed, path)) = rest.split_once('\t') else { break };
+        let from = if path.is_empty() { parts.next() } else { None };
+        let path = if path.is_empty() { parts.next().unwrap_or_default() } else { path };
+        files.push(Count { path: path.into(), from: from.map(String::from), added: added.parse().unwrap_or(0), removed: removed.parse().unwrap_or(0) });
+    }
+    Ok(files)
+}
+
+/// One file's change against the last commit, for the terminal: a line of what it is beside its lines ("new file",
+/// "renamed from a.rs", "binary file") where there is something to say, then its pieces as git writes them.
+pub fn one(cwd: &Path, path: &str, from: Option<&str>) -> Result<Vec<String>> {
+    let repo = Repo::at(cwd)?;
+    let mut args = vec![repo.base.as_str(), "--", path];
+    args.extend(from);
+    let (new, _) = repo.with_new(&[path]);
+    let Some(f) = repo.diff(&args, new.as_ref(), ALONE, ALONE)?.into_iter().find(|f| f.path == path) else {
+        return Ok(vec!["the same as in the last commit".into()]);
+    };
+    let mode = |starts: &str| f.line(starts).map(text);
+    let mut said = vec![];
+    if let Some(from) = &f.from {
+        said.push(format!("renamed from {from}"));
+    }
+    if mode("new file mode ").is_some() {
+        said.push("new file".into());
+    }
+    if mode("deleted file mode ").is_some() {
+        said.push("deleted".into());
+    }
+    if let (Some(a), Some(b)) = (mode("old mode "), mode("new mode ")) {
+        said.push(match (a.ends_with("755"), b.ends_with("755")) {
+            (false, true) => "now a program (executable)".into(),
+            (true, false) => "no longer a program (executable)".into(),
+            _ => format!("its mode went from {a} to {b}"),
+        });
+    }
+    if f.is_binary() {
+        said.push("binary file".into());
+    } else if f.left_out {
+        said.push(format!("+{} −{}, too much to show here", f.added, f.removed));
+    } else if f.hunks.is_empty() {
+        said.push(if f.from.is_some() { "its lines as they were" } else { "no lines changed" }.into());
+    }
+    let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.join(", ")] };
+    for h in &f.hunks {
+        out.extend(text(&h.raw).lines().map(String::from));
+    }
+    Ok(out)
 }
 
 /// What a revert took out, to put it back: its patch, and the index's entries of its paths before it.
@@ -618,6 +696,78 @@ fn act(cwd: &Path, cmd: &Value, kept: &mut Vec<Reverted>) -> Result<Option<u64>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The terminal's /diff (review 39): the user's own git settings change nothing, a rename is one file, names are whole,
+    /// and it is the same from a folder in the project.
+    #[test]
+    fn the_terminals_diff_is_gits_own_whatever_the_settings() {
+        let t = T::new("terminal");
+        let long: String = (1..30).map(|i| format!("line {i}\n")).collect();
+        for (p, b) in [("src/keep.rs", long.as_str()), ("src/old.rs", &long), ("gone.txt", "x\ny\n"), ("über name.txt", "a\n"), ("back.txt", "same\n"), ("run.sh", "#!/bin/sh\n")] {
+            t.write(p, b);
+        }
+        t.commit();
+        for (k, v) in [("diff.external", "echo external"), ("color.ui", "always"), ("color.diff", "always"), ("diff.noprefix", "true"), ("diff.context", "0"), ("diff.wordRegex", "."), ("diff.renames", "false"), ("core.quotePath", "true")] {
+            t.git(&["config", k, v]);
+        }
+        t.write("src/keep.rs", long.replace("line 5\n", "line five\n"));
+        t.git(&["mv", "src/old.rs", "src/new.rs"]);
+        t.write("src/new.rs", format!("{long}one more\n"));
+        std::fs::remove_file(t.0.join("gone.txt")).unwrap();
+        t.write("über name.txt", "a\nb\n");
+        t.write("fresh.md", "# new\ntext\n");
+        t.write("pic.png", b"\x89PNG\0\0\x01");
+        #[cfg(unix)]
+        std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(t.0.join("run.sh")).unwrap().permissions(), 0o755);
+        let names: Vec<String> = ["src/keep.rs", "src/new.rs", "gone.txt", "über name.txt", "fresh.md", "pic.png", "back.txt"].map(String::from).into();
+        for at in [t.0.clone(), t.0.join("src")] {
+            let mut found: Vec<_> = counts(&at, &names).unwrap().into_iter().map(|c| (c.path, c.from, c.added, c.removed)).collect();
+            found.sort();
+            let is = |p: &str, from: Option<&str>, a, r| (p.to_string(), from.map(String::from), a, r);
+            assert_eq!(found, [is("fresh.md", None, 2, 0), is("gone.txt", None, 0, 2), is("pic.png", None, 0, 0), is("src/keep.rs", None, 1, 1), is("src/new.rs", Some("src/old.rs"), 1, 0), is("über name.txt", None, 1, 0)], "{at:?}: back.txt is as it was");
+            let shown = |p: &str, from: Option<&str>| one(&at, p, from).unwrap();
+            let keep = shown("src/keep.rs", None);
+            assert!(keep[0].starts_with("@@ -2,7 +2,7 @@") && keep.contains(&"-line 5".to_string()) && keep.contains(&"+line five".to_string()) && !keep.concat().contains('\u{1b}'), "{keep:#?}");
+            let new = shown("src/new.rs", Some("src/old.rs"));
+            assert!(new[0] == "renamed from src/old.rs" && new.last().unwrap() == "+one more", "{new:#?}");
+            assert_eq!(shown("gone.txt", None), ["deleted", "@@ -1,2 +0,0 @@", "-x", "-y"]);
+            assert_eq!(shown("fresh.md", None), ["new file", "@@ -0,0 +1,2 @@", "+# new", "+text"]);
+            assert_eq!(shown("pic.png", None), ["new file, binary file"]);
+            assert_eq!(shown("back.txt", None), ["the same as in the last commit"]);
+        }
+        // no repository: an error to say, not an empty diff
+        let none = std::env::temp_dir().join(format!("tazuna-no-repo-{}", std::process::id()));
+        std::fs::create_dir_all(&none).unwrap();
+        assert!(one(&none, "a", None).is_err());
+        let _ = std::fs::remove_dir(&none);
+        let _ = std::fs::remove_dir_all(&t.0);
+    }
+
+    /// The work tree's names and contents are read from the root, wherever it is asked (review 39: from a folder in the
+    /// project every changed file read as deleted, and a second edit of one was missed).
+    #[test]
+    fn a_snapshot_from_a_folder_sees_what_changes_again() {
+        let t = T::new("snapshot");
+        for p in ["src/a.rs", "top.txt", "old name.txt"] {
+            t.write(p, "one\n");
+        }
+        t.commit();
+        t.write("top.txt", "two\n");
+        t.write("ü.txt", "new\n");
+        t.git(&["mv", "old name.txt", "new name.txt"]);
+        let sub = t.0.join("src");
+        let before = crate::runlog::git_snapshot(&sub).unwrap();
+        t.write("top.txt", "three\n");
+        t.write("src/a.rs", "two\n");
+        let after = crate::runlog::git_snapshot(&sub).unwrap();
+        let mut changed = crate::runlog::changed(&before, &after);
+        changed.sort();
+        assert_eq!(changed, ["src/a.rs", "top.txt"]);
+        let root = crate::runlog::git_snapshot(&t.0).unwrap();
+        assert!(crate::runlog::changed(&after, &root).is_empty(), "the same from the root");
+        assert!(["ü.txt", "new name.txt"].iter().all(|p| format!("{root:?}").contains(p)) && !format!("{root:?}").contains("old name"), "{root:?}");
+        let _ = std::fs::remove_dir_all(&t.0);
+    }
 
     /// A repository of its own with its git's name, and what the tests ask of it.
     struct T(PathBuf);

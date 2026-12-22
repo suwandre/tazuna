@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, and a first start leads to a model
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, and the terminal shows all of a reply, a question and a change
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -34,7 +34,10 @@ kept, and can be removed. Turning off "Answer general questions as a chat" now h
 forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size. Rows in the sidebar, the end of a reply
 and what closes move or fade instead of jumping, and a working window uses about a quarter less of a processor core.
 In the terminal, a first start with nothing set up says so and names the ways to a model. A message sent before one is
-ready stays in the box, and a model that becomes ready while tazuna is open is noticed.
+ready stays in the box, and a model that becomes ready while tazuna is open is noticed. A question about a long command
+shows all of it before you answer, in the terminal and in the window. In the terminal, what you scrolled up to read stays
+where it is while the reply goes on, a click on "ran 8 tools" opens all eight, a table too wide for the screen becomes a
+block for each row, and `/diff` shows the changes whatever your git settings and folder are.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -183,6 +186,30 @@ ready stays in the box, and a model that becomes ready while tazuna is open is n
   `/model` opens on a provider that can run, not on the first one that lists the same model.
 - **Small and plain (terminal):** at 40 columns the status no longer pushes the prompt out of the message box. In a folder
   without a project, a chat no longer says that edits ask first, which was not so there. The mark stands on the column's edge.
+- **All of a command before you allow it:** a question showed about six rows of a script in the terminal, and 400 characters in
+  the window. What came after was never on screen, in one of our checks a line that deletes a folder. In the terminal the whole
+  command now stands above the question, its end right over it, also when a subagent asks; the question says that it goes on.
+  In the window it is there line by line, with the number of lines to scroll through. After reading with PgUp or PgDn, `y` or
+  `n` answers at once; it went into the message box.
+- **Reading while a reply goes on (terminal):** scrolled up, the text ran away under your eyes, 28 paragraphs in three seconds.
+  It stands still, and the mark at the bottom counts what came since. The step you click keeps its place too, and so does what
+  you read when you switch designs or open all steps. PgUp and PgDn move by what is on screen, not by 15 rows, which skipped lines in
+  a small terminal.
+- **Steps (terminal):** a click on "ran 8 tools" opens all of them; it opened the first. A command of several lines says how many
+  more there are, and shows them when it is open; only its first line could be seen. A click shows up to 400 rows of an output, and
+  with everything open (Ctrl+O) each says how many are left out after 20.
+- **Tables (terminal):** one whose columns don't fit is a block for each row, name beside value, when words would be cut. Columns
+  are centred or set right as the table says, `|` inside code and line breaks in a cell are read as such.
+- **Lists, quotes and code (terminal):** what belongs to an item stands under it, code too. A quote can hold a list or another
+  quote. A code block that holds code blocks stays one, and `/copy code` takes it whole. Bold with italic, `_italic_`, addresses
+  with brackets, pictures and marks behind a backslash no longer leave their signs in the text.
+- **`/diff` (terminal):** an external diff tool or forced colours in your git settings took the place of the changes, and from a
+  folder in the project every file read "binary file or no text diff". It shows the changes in each case. A renamed file is one file, with
+  the lines that differ. New, deleted, renamed and binary files say so, names with accents read as they are, and `o` opens
+  the right file from a subfolder. There, a second edit of a file that had already changed is noticed too.
+- **The cursor (terminal):** the terminal's own cursor rests where you type. It stood wherever the last character was drawn, which
+  is where Chinese, Japanese and Korean input opens its window and what a screen magnifier follows. A screen that stands still sends
+  nothing to the terminal; it sent 6 bytes a second.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -224,6 +251,13 @@ The first start, before → now, Mac arm64, 60 starts each in turn: to the first
 8,546,256 → 8,579,312 bytes; the desktop's own files are unchanged. From Enter to the list that helps 0.2 to 0.3 s. A new check in
 a real terminal (`desktop/review/welcome.py`), 96; the build before these changes passes 36. 663 Rust tests passed, 5
 ignored, and 34 for the desktop shell.
+
+The transcript, before → now, Mac arm64: laying out a reply of 9,000 characters once, as each frame does while it streams, 477 → 346 µs
+for a mix, 230 → 88 µs for plain text and 878 → 356 µs for one table of 200 rows. The whole terminal over a reply that
+streams for 8 s: 324 → 323 ms of CPU, 454 → 476 KB sent (its cursor goes back to the box after each frame). To the first
+screen 31.5 → 31.4 ms with nothing set up, 16.2 → 16.2 ms with Claude signed in. CLI 8,579,312 → 8,645,424 bytes; desktop JS + CSS
+398,177 → 398,379 bytes, by the same count. A new check in a real terminal (`desktop/review/transcript.py`), 94; the build before
+these changes passes 15. `work.cjs` has 136 now, 24 of them for the question. 674 Rust tests passed, 6 ignored, and 34 for the desktop shell.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

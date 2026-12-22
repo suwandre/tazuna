@@ -221,6 +221,24 @@ const tests = {
     same('narrow: nothing waits', await n.button.getAttribute('aria-label'), 'Conversations'); await n.core((w) => window.__core.ask(w), RETRY); await n.wait();
     same('narrow: the button says one does', await n.button.getAttribute('aria-label'), 'Conversations, 1 needs you'); await n.done();
   },
+  // a question about a script (review 39): every line on its own, and that there is more than the box shows
+  async script(b) {
+    const RETRY = 'retry test', lines = ["python3 - <<'PY'", ...Array.from({ length: 29 }, (_, i) => `step_${i + 1} = load('part-${i + 1}.json')`), "import shutil; shutil.rmtree('./build-folder')", 'PY'];
+    const ask = (t, what) => t.core(([w, what]) => window.__core.change(w, (v) => { v.asking = { tool: 'bash', what, note: 'always = this command', once: false, queued: 0 }; return v; }), [RETRY, what]);
+    await Promise.all([['light', 1440, 900], ['dark', 1440, 900], ['light', 820, 520]].map(async ([theme, w, h]) => {
+      const t = await open(b, { theme, w, h }), card = t.p.locator('[data-asking]'), pre = card.locator('pre'), n = `${theme} ${w}x${h}`;
+      await ask(t, lines.join('⏎')); await t.wait(750);
+      same(`${n}: each line on its own`, (await pre.innerText()).trim().split('\n').map((l) => l.replace('⏎', '')), lines);
+      check(`${n}: says how many there are`, (await card.innerText()).includes('32 lines: scroll to read them all'), await card.innerText());
+      const [box, c] = [await pre.evaluate((e) => ({ over: e.scrollHeight > e.clientHeight, h: e.clientHeight, wide: e.scrollWidth <= e.clientWidth })), await card.boundingBox()];
+      check(`${n}: it scrolls, down only`, box.over && box.wide && box.h > 80, box); check(`${n}: the answers stay in the window`, c.y >= 0 && c.y + c.height <= h && await card.getByRole('button', { name: /^Decline/ }).isVisible(), c);
+      // by keys: the box takes the focus, and its last line comes into sight
+      await pre.focus(); await t.k.press('End'); check(`${n}: the keyboard reads it to its last line`, await t.until(() => pre.evaluate((e) => document.activeElement === e && e.scrollTop + e.clientHeight >= e.scrollHeight - 2)), await pre.evaluate((e) => e.scrollTop));
+      await ask(t, `node -e "${'x'.repeat(4000)}"`); await t.wait(200); check(`${n}: one long line goes on too`, (await card.innerText()).includes('It goes on: scroll to read all of it') && await pre.evaluate((e) => e.scrollTop === 0), await card.innerText());
+      await ask(t, 'npm install tls-lib@2.4'); await t.wait(200); check(`${n}: a short command has no such note`, !/scroll/.test(await card.innerText()) && await pre.evaluate((e) => e.tabIndex < 0), await card.innerText());
+      await t.done();
+    }));
+  },
   // a reply that ends while another conversation is on screen: its row says how until it is opened, the notification too
   async away(b) {
     const RETRY = 'retry test', row = 'Fix the flaky retry test', title = 'The retry test fails on CI but passes locally';

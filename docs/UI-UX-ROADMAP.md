@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 38 (2026-12-22), which did C1; review 37 did D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 are not released. Next is C2. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 39 (2026-12-22), which did C2; review 38 did C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 and C2 are not released. Next is C3. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -61,10 +61,10 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   results below.
 - [x] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments. Done in review 38:
   results below.
-- [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
-  34: `/diff` still follows the user's git settings (an external diff tool, forced colours) and shows renames as two files;
-  seen in the code, not tried.
-- [ ] **C3 · Cockpit.** Switch designs mid-scroll, wide empty dashboard alternatives and long-run metric accuracy.
+- [x] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
+  34: `/diff` under the user's git settings, and renames. Done in review 39: results below.
+- [ ] **C3 · Cockpit.** Switch designs mid-scroll (what is read stays in place since review 39), wide empty dashboard
+  alternatives and long-run metric accuracy.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
   33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels. From review 36:
@@ -472,6 +472,43 @@ what is typed in the first 0.15 s; it did before.
 
 `review/welcome.py` checks all of this (96 checks; D9's build passes 36). On the same build: P0 64 in both engines, P0 in
 the terminal without a failure, 663 Rust tests. Played on a Mac; not on Linux or Windows.
+
+## C2 results (review 39, 2026-12-22)
+
+The real program in a terminal of its own with a scripted model, 40 to 200 columns, Zen and Cockpit, light and dark; the
+window's question in both engines.
+
+| Case | C1's build | Now |
+|---|---|---|
+| A question about a script of 31 lines | Six rows of it; the rest never shown | All of it above the question |
+| The same in the window | 400 characters, on one line | Every line, and how many there are |
+| `n` right after PgDn | Typed into the box | Answers |
+| Scrolled up while a reply goes on | Paragraph 10, three seconds later 38 | Paragraph 10 |
+| A click on "ran 8 tools" | Opens the first | Opens all eight; the line stays where it was |
+| A command of several lines, open | Its first line | All of them |
+| An output of 60 rows, clicked | 20 rows | All 60 (up to 400) |
+| Seven columns in 60 | "Servic / e", six letters each | A block for each row |
+| `\|` in code, `<br>`, `:---:`, no outer pipes | As written | Read as meant |
+| Code, or more words, in a list item | At the edge | Under the item |
+| Code in a code block | Falls apart at the inner fence | One block |
+| `***x***`, `_x_`, `<https://…>`, `…_(b)` | Signs left, the address cut | None left, the address whole |
+| `/diff` with an external tool, forced colours | The tool's words, raw headers | The changes |
+| `/diff` after a rename | A new file with 30 lines | One file, one line |
+| `/diff` from a folder in the project | "binary file or no text diff" | The changes |
+| `über name.txt` | `\303\274ber name.txt`, no lines | As it is |
+| The terminal's cursor | Where the last character was drawn | Where one types |
+| A screen that stands still | 6 bytes a second | Nothing |
+
+Screen readers: `NO_COLOR` holds, and the cursor stands where one types. A terminal program that redraws its screen is still hard to
+follow by ear; a plain mode that only adds lines is a feature for the user to ask for. VoiceOver itself was not run
+(it takes over the machine); it is part of Sign-off.
+
+Left as they are: `__bold__` and headings underlined with `===` stay as written. A cell that spans, a footnote and `<details>` have
+no terminal form. A type check after an edit still looks for a Go package from the folder tazuna runs in, not from the
+repository's top.
+
+`review/transcript.py` checks all of this (94 checks; C1's build passes 15), `work.cjs` the window's question. On the same build: P0
+64 in both engines, P0 in the terminal 25 without a failure, `welcome.py` 96, 674 Rust tests. Played on a Mac; not on Linux or Windows.
 
 ## Blocked or deliberately excluded
 

@@ -41,6 +41,29 @@ function answers(e: KeyboardEvent, onCard: boolean): boolean {
   return onCard || gap >= 800;
 }
 
+/** What is asked about, all of it: each line on its own (the core writes a line's end as ⏎), and where it is taller than its
+ * box, how much there is. Cut at 400 characters and with no sign that it scrolled, a script's last lines were allowed unseen
+ * (review 39). */
+function Whole({ text }: { text: string }) {
+  const box = useRef<HTMLPreElement>(null), [over, setOver] = useState(false), lines = text.split("⏎").length;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    const read = () => setOver(el.scrollHeight > el.clientHeight + 2), seen = new ResizeObserver(read);
+    read();
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [text]);
+  return (
+    <div className="mb-2.5">
+      <pre ref={box} {...(over ? { tabIndex: 0, role: "region", "aria-label": "What would run" } : {})}
+        className="max-h-[min(14rem,28vh)] overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{text.replaceAll("⏎", "⏎\n")}</pre>
+      {over && <div className="mt-1 pl-0.5 text-[11.5px] text-warn">{lines > 1 ? `${lines} lines: scroll to read them all` : "It goes on: scroll to read all of it"}</div>}
+    </div>
+  );
+}
+
 // tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
 // decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
 // key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
@@ -139,7 +162,7 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
             alone, design review 12); its own scroll, so the buttons stay in sight */}
         {input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
-          : <pre className="mb-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[12px] text-ink select-text">{shown}</pre>}
+          : <Whole text={shown} />}
         {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
         <div className="flex flex-wrap items-center gap-1.5">
           <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
