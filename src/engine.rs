@@ -409,6 +409,10 @@ pub fn serve(args: &[String]) -> Result<()> {
     let (call, api, price) = connect(&url, &key_env, &model)?;
 
     let (tx, rx) = std::sync::mpsc::channel();
+    // a session's engine (live.rs `own_resume`): its input closed means its tazuna is gone (a crash, a closed terminal), and
+    // the run stops as the user's stop would, its command too, its history saved. It went on alone, running commands and
+    // writing files (2026-12-22). A router's chat answer closes the input itself, right after its one message
+    let attached = args.iter().any(|a| a == "--attached");
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
@@ -419,6 +423,10 @@ pub fn serve(args: &[String]) -> Result<()> {
                     return;
                 }
             }
+        }
+        if attached {
+            STOPS_SENT.fetch_add(1, Ordering::SeqCst);
+            let _ = tx.send(json!({"type": "control_request", "request": {"subtype": "interrupt"}}));
         }
     });
     let cwd = std::env::current_dir()?;

@@ -303,7 +303,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
-        const f = current().failure = { text: lastError ? readableError(lastError) : b.stopped ? "" : "The reply ended without an answer.", raw: lastError, stopped: b.stopped, ask,
+        const f = current().failure = { text: lastError ? readableError(lastError) : b.stopped ? "" : "It ended before its answer was done.", cut: !lastError && !b.stopped, raw: lastError, stopped: b.stopped, ask,
           retrying: b.stopped && !!current().retrying };
         // an answer that only repeats its error is said once, in the error card ("Not logged in · Please run /login" twice)
         current().prose = current().prose.filter((p) => !(f.text && [f.text, f.raw].some((e) => e.trim() === p.trim())));
@@ -492,6 +492,17 @@ export function demoView() {
   const idle = { ...sw, activity: "Done" } as View, turns = [heldTurn(idle, undefined, 0), heldTurn(idle, { prompts: 1, at: 0 }, 500), heldTurn(idle, { prompts: 1, at: 0 }, 2500),
     heldTurn(idle, { prompts: 0, at: 0 }, 500), heldTurn({ ...idle, activity: "Tool" }, undefined, 0)];
   if (turns.join() !== "0,1500,0,0,-1") throw new Error(`held turns: ${turns}`);
+  // the queue waits after a reply that failed or was cut off, not after one you stopped or one that came
+  const fails = { ...done, ok: false } as const, ends = (...blocks: unknown[]) => failedLast({ ...idle, blocks } as View), mine = { kind: "prompt", text: "x" };
+  if ([ends(mine, fails), ends(mine, { ...fails, stopped: true }), ends(mine, done), ends(mine, fails, mine), ends(mine, fails, heldB), ends(), failedLast(null)].join() !== "true,false,false,false,true,false,false") throw new Error("failedLast");
+  // a sent message is in its conversation once that is saved with it; a command that adds none, once idle for 2 s
+  const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View;
+  if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, { ...f, prompts: 1 }, 1), landed(saved, { ...f, prompts: 1 }, 2500), landed({ ...saved, activity: "Tool" }, { ...f, prompts: 1 }, 2500),
+    landed(saved, { ...f, prompts: null }, 1), landed(saved, { ...f, prompts: null, text: "y" }, 1)].join() !== "false,false,true,false,true,false,true,false") throw new Error("landed");
+  // a view whose core is gone: nothing runs in it
+  const over = coreGone({ ...idle, activity: "Tool", asking: { tool: "Bash", what: "ls", note: "", once: false, queued: 0 }, blocks: [{ kind: "tool", id: "1", name: "Bash", input: null, error: false, running: true }, { kind: "text", text: "a", live: true }],
+    tasks: [{ running: true }], subagents: [{ status: "running" }] } as unknown as View, 5);
+  if (over.activity !== "Done" || over.asking || (over.blocks[0] as { running: boolean }).running || (over.blocks[1] as { live: boolean }).live || over.tasks![0].running || over.subagents![0].status !== "stopped") throw new Error(`coreGone: ${JSON.stringify(over)}`);
   if (usage({ ...v, context: 5000, context_window: null }).contextPct !== 0 || usage({ ...v, context: 5000 }).contextPct !== 3) throw new Error("context window");
   // an approval shows the asked call's change only: the exact path, else the one near match, else none (never a guess)
   const ed = (id: string, p: string) => ({ kind: "tool", id, name: "Edit", input: { file_path: p }, error: false, secs: 0, running: true });
@@ -630,6 +641,30 @@ export function heldTurn(v: View | null, last: { prompts: number; at: number } |
   const prompts = promptsIn(v), wait = last ? 2000 - (now - last.at) : 0;
   return last && prompts <= last.prompts && wait > 0 ? wait : 0;
 }
+
+/** The last reply failed or was cut off, and nothing went since: the messages behind it wait for you (three conversations'
+ * queues went one by one into a provider that was down, P0 review). One you stopped is no failure. */
+export function failedLast(v: View | null): boolean {
+  const b = [...(v?.blocks ?? [])].reverse().find((x) => x.kind === "done" || went(x));
+  return b?.kind === "done" && !b.ok && !b.stopped;
+}
+
+/** A sent message is in its conversation, which is saved under its id with it: nothing is lost with the window any more.
+ * `f.prompts`: how many of yours there were before it (null: an earlier one sent again, known by its words). A command
+ * that adds none is done with once idle for 2 s. */
+export function landed(v: View | null, f: { text: string; at: number; prompts: number | null }, now: number): boolean {
+  if (!v) return false;
+  const mine = v.blocks.filter(went);
+  const there = f.prompts === null ? mine[mine.length - 1]?.text.trim() === f.text.trim() : mine.length > f.prompts;
+  return there ? !!v.session_id : ["Ready", "Done"].includes(v.activity) && now - f.at > 2000;
+}
+
+/** A view whose core is gone: what it had written stays, and nothing in it runs or asks any more (it said "Working" for
+ * good, P0 review). */
+export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: "Done", asking: null, live: null, waiting: null, compacting: false, stopping: false,
+  blocks: v.blocks.map((b) => (b.kind === "tool" && b.running ? { ...b, running: false, stopped: true } : "live" in b && b.live ? { ...b, live: false } : b)),
+  tasks: v.tasks?.map((t) => (t.running ? { ...t, running: false, status: "stopped" } : t)),
+  subagents: v.subagents?.map((s) => (s.status === "running" ? { ...s, status: "stopped" as const, stopping: false, ended_at: now } : s)) });
 
 /** The messages waiting behind the reply now running (sent during it; the core holds them until it ends). */
 export const queued = (v: View) => messages(v).flatMap((m) => (m.role === "user" && m.queued ? [m.text] : []));

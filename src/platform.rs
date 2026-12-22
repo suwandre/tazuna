@@ -153,15 +153,94 @@ pub fn plain(p: &Path) -> String {
     s
 }
 
-/// A closed terminal ends a screen session, as it ends any program in it: the hangup's default action back where a
-/// launcher (`nohup`, a bench runner under it) left SIGHUP ignored. Without it the session outlived its terminal and
-/// spun a core for hours (2026-12-19): crossterm's reader retries a read that only returns EOF or EIO, inside its poll.
-/// Only for a screen; a headless run under `nohup` keeps the launcher's choice. Windows: nothing to do.
+/// The terminal closed or something asked tazuna to end (SIGHUP, SIGTERM; `end_with_terminal`).
+static TOLD_TO_LEAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The running claude's process (0: none): ended by the watchdog below when the loop cannot do it.
+static CLAUDE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// How long the loop has to leave by itself: the agent's stop (500 ms, live.rs `leave`) and the last writes.
+#[cfg(unix)]
+const LEAVE_MS: u64 = 1500;
+
+/// The loop ends as ctrl-d ends it: the agent stopped, the conversation logged, unsent words kept.
+pub fn told_to_leave() -> bool {
+    TOLD_TO_LEAVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn claude_runs(pid: Option<u32>) {
+    CLAUDE.store(pid.map_or(0, |p| p as i32), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A closed terminal ends a session, as it ends any program in it, also where a launcher (`nohup`, a bench runner under it)
+/// left SIGHUP ignored; so does SIGTERM. The loop is told first (`told_to_leave`): the default action alone ended tazuna
+/// and left its agent at work, running commands and writing files with nobody there (2026-12-22). crossterm's reader
+/// retries a read that only returns EOF or EIO, inside its poll, and a session spun a core for hours without its terminal
+/// (2026-12-19): after a hangup that read gets a pipe with one key in it, and the poll returns. A loop still there after
+/// LEAVE_MS gets the default action. Not for a headless run: under `nohup` it keeps the launcher's choice. Windows:
+/// nothing to do.
 pub fn end_with_terminal() {
     #[cfg(unix)]
-    // SAFETY: restores the default action of one signal; tazuna installs no handler of its own for it
-    unsafe {
-        libc::signal(libc::SIGHUP, libc::SIG_DFL);
+    {
+        use std::io::{Read, Write};
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static WAKE: AtomicI32 = AtomicI32::new(-1);
+        extern "C" fn told(signal: libc::c_int) {
+            TOLD_TO_LEAVE.store(true, Ordering::Relaxed);
+            let why = [signal as u8];
+            // SAFETY: write is async-signal-safe; the pipe stays open as long as the process
+            unsafe { libc::write(WAKE.load(Ordering::Relaxed), why.as_ptr().cast(), 1) };
+        }
+        // SAFETY: asks about one open file
+        let screen = unsafe { libc::isatty(0) } == 1;
+        // a thread that sleeps in a read until then: no wakeups while idle
+        let Ok((mut woken, wake)) = std::io::pipe() else { return };
+        WAKE.store(wake.into_raw_fd(), Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let mut why = [0u8];
+            if woken.read_exact(&mut why).is_err() {
+                return;
+            }
+            if screen && i32::from(why[0]) == libc::SIGHUP && let Ok((key, mut write)) = std::io::pipe() {
+                let _ = write.write_all(b"\r");
+                // SAFETY: stdin was the terminal that is gone; nothing else reads it
+                unsafe { libc::dup2(key.as_raw_fd(), 0) };
+                std::mem::forget(write);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(LEAVE_MS));
+            let claude = CLAUDE.load(Ordering::Relaxed);
+            // SAFETY: ends the child this process started, then this process
+            unsafe {
+                if claude > 0 {
+                    libc::kill(claude, libc::SIGKILL);
+                }
+                libc::tcflush(1, libc::TCOFLUSH);
+                libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                libc::kill(libc::getpid(), libc::SIGHUP);
+            }
+        });
+        // a terminal nobody reads any more (its window hung, a launcher only waiting for the end): macOS keeps a process that
+        // exits until its last output is read, for good, and that is now what puts the screen back. It gets a moment
+        extern "C" fn unread() {
+            if told_to_leave() {
+                for _ in 0..30 {
+                    let mut left: libc::c_int = 0;
+                    // SAFETY: asks one open file (none: an error) how much of its output waits
+                    if unsafe { libc::ioctl(1, libc::TIOCOUTQ, &mut left) } != 0 || left == 0 {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                // SAFETY: drops what waits there
+                unsafe { libc::tcflush(1, libc::TCOFLUSH) };
+            }
+        }
+        let told: extern "C" fn(libc::c_int) = told;
+        // SAFETY: the handler makes async-signal-safe calls only; a child gets the default actions back as it starts
+        unsafe {
+            libc::atexit(unread);
+            libc::signal(libc::SIGHUP, told as libc::sighandler_t);
+            libc::signal(libc::SIGTERM, told as libc::sighandler_t);
+        }
     }
 }
 
@@ -608,14 +687,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_screen_ends_with_its_terminal_even_under_nohup() {
-        // nohup's ignored SIGHUP, as a launcher hands it down; the test process ends with the default it started with
+        // nohup's ignored SIGHUP, as a launcher hands it down; the test process goes on with the defaults it started with
         // SAFETY: sets and reads one signal's action; nothing in the tests handles SIGHUP
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
             super::end_with_terminal();
             let mut now: libc::sigaction = std::mem::zeroed();
             assert_eq!(libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now), 0);
-            assert_eq!(now.sa_sigaction, libc::SIG_DFL, "a hangup would leave the session spinning without its terminal");
+            assert!(now.sa_sigaction != libc::SIG_DFL && now.sa_sigaction != libc::SIG_IGN, "a hangup is told to the loop, never ignored");
+            libc::signal(libc::SIGHUP, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
         }
     }
 

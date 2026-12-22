@@ -159,10 +159,10 @@ function ThreadRow({ t, active, sub, onClick, onRename, onHide, onContinue, onOp
       {twoLines ? (
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5 text-ink">{dot}<span data-tip-text className="truncate">{t.title}</span></span>
-          <span className="flex gap-2 text-[11.5px] text-faint"><Parts className="truncate" items={[place, t.twin]} /><span className="ml-auto flex-none tabular-nums group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span></span>
+          <span className="flex gap-2 text-[11.5px] text-faint"><Parts className="truncate" items={[place, t.twin]} /><span className="ml-auto flex-none tabular-nums group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span> : when(t.at)}</span></span>
         </span>
       ) : <span className="flex min-w-0 flex-1 items-center gap-1.5">{dot}<span data-tip-text className="truncate">{t.title}</span>
-          {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{when(t.at)}</span>}</span>}
+          {!sub && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span> : when(t.at)}</span>}</span>}
     </a>
       {onRename && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected group-hover:via-hover group-hover:to-hover group-has-[:focus-visible]:via-hover group-has-[:focus-visible]:to-hover" : "via-hover to-hover"}`}>
         <button tabIndex={0} title="Rename" aria-label={`Rename “${t.title}”`} onClick={(e) => { e.stopPropagation(); setTitle(t.title); setMode("rename"); }} className={icon}><Pencil size={12} strokeWidth={1.5} /></button>
@@ -380,7 +380,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   // an open one the lists do not hold (older than the twenty, or not saved yet) keeps a group of its own
   const shown = new Set(recent.map(({ t }) => t.id));
   // (not a blank one that has sent nothing: it showed as "New conversation" in its own Open group, review 18)
-  const idle = open.length > 1 ? open.filter((o) => (o.state === "idle" || o.state === "stopped") && !o.blank && !(o.id && shown.has(o.id))) : [];
+  const idle = open.filter((o) => (o.state === "stopped" || (o.state === "idle" && open.length > 1)) && !o.blank && !(o.id && shown.has(o.id)));
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
   // rows slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed to list

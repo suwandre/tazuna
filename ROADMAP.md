@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 28 (P0): messages queued behind a reply go on by themselves only after a reply that came. After one
+  that failed or was cut off they wait (window: on hold, with Send now; terminal, own loop: back in the box; claude
+  keeps its own queue). They went one after another into a provider that was down, each a failed call and maybe a billed
+  one. A turn or budget limit still lets the queue go on. And a session's agent now ends with its tazuna: it went on
+  running commands and writing files after its terminal was closed. A router's chat answer still closes its engine's
+  input itself, so only `--attached` engines stop.
 - 2026-12-21: the window's UI is set in Geist on Windows, reversing design review 14's system face there; macOS keeps San
   Francisco and Linux its own. The user disliked it, and Segoe UI has no medium weight, so every label, heading and total
   at 500 looked like plain text; where a tweak replaces the system font (the user's PC) its semibold is drawn as Segoe UI

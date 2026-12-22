@@ -575,6 +575,7 @@ fn main() -> Result<()> {
     // drove its keys (design review 13), and --run and --snapshot draw no screen. The palette follows it.
     if a.run.is_none() && a.snapshot.is_none() {
         platform::end_with_terminal(); // before the first read of the terminal, the background probe's
+        runlog::recover_open(&base); // before `-c` and the lists look for them
     }
     let asks = a.path.is_none() && a.run.is_none() && matches!(a.theme.as_str(), "auto" | "terminal");
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
@@ -694,6 +695,14 @@ fn main() -> Result<()> {
                 execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
             }
             let r = run_live(&mut term, &mut live, &a, route, earlier, probe);
+            let (rec, sid, unsent) = (live.rec_path.clone(), live.session_id().map(String::from), live.unsent);
+            let logged = live.logs.last().and_then(|l| l["meta"]["session_id"].as_str()).map(String::from);
+            // its recording closed, so Windows can remove it (`exit_line`). With the terminal gone the agent ends before
+            // anything is written there, which can fail
+            let mut live = Some(live);
+            if platform::told_to_leave() {
+                live = None;
+            }
             if enhanced {
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
             }
@@ -706,19 +715,22 @@ fn main() -> Result<()> {
             if let Ok((_, h)) = ratatui::crossterm::terminal::size() {
                 let _ = execute!(std::io::stdout(), ratatui::crossterm::cursor::MoveTo(0, h.saturating_sub(1)), ratatui::crossterm::style::Print("\r\n"));
             }
-            ratatui::restore();
-            let (rec, sid) = (live.rec_path.clone(), live.session_id().map(String::from));
-            let logged = live.logs.last().and_then(|l| l["meta"]["session_id"].as_str()).map(String::from);
-            drop(live); // its recording closed, so Windows can remove it
+            let _ = ratatui::try_restore();
+            drop(live);
             let cwd = std::env::current_dir().unwrap_or_default();
             let found = |id: &str| previous_session(&base, &cwd, Some(id)).filter(|(p, _)| p == id)
                 .map(|_| previous_session(&base, &cwd, None).is_some_and(|(p, _)| p == id));
             // what the conversation came to, over the way back to it (design review 13)
+            use std::io::Write;
+            let mut said = std::io::stdout();
             if let Ok(Some(recap)) = &r {
-                println!("{recap}");
+                let _ = writeln!(said, "{recap}");
             }
             if let Some(line) = exit_line(&rec, [sid.as_deref(), logged.as_deref()], found) {
-                println!("{line}");
+                let _ = writeln!(said, "{line}");
+                if unsent > 0 {
+                    let _ = writeln!(said, "{} not sent: back in the box when you resume", if unsent == 1 { "1 queued message was".into() } else { format!("{unsent} queued messages were") });
+                }
             }
             r.map(|_| ())
         }
@@ -782,7 +794,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
         s.replaying = false;
         // a notice also closes the old process's cost: the resumed process reports from $0
         s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
-        s.queued.clear(); // held in a process that is gone: never sent
+        s.process_gone();
         s.replayed(live.elapsed_ms(), last);
     }
 }
@@ -1736,6 +1748,7 @@ fn send_rejected(draft: &serde_json::Value) -> Option<serde_json::Value> {
 /// and the window starts the server again.
 fn app_server(a: &Args) -> Result<()> {
     use std::io::{BufRead, Write};
+    platform::end_with_terminal();
     // a conversation in one of tazuna's worktrees: its own ports for dev servers and tests (TAZUNA_PORT and the nine after)
     if let (Ok(base), Ok(here)) = (labels::dir(), std::env::current_dir())
         && let Ok(root) = worktree::root(&base).canonicalize()
@@ -1744,6 +1757,9 @@ fn app_server(a: &Args) -> Result<()> {
     {
         // SAFETY: before this process starts any thread; the agent's commands inherit it
         unsafe { std::env::set_var("TAZUNA_PORT", worktree::port(&name.to_string_lossy()).to_string()) };
+    }
+    if let Ok(base) = labels::dir() {
+        runlog::recover_open(&base);
     }
     let mut live = live::Live::new("", "")?;
     live.user_settings = a.user_settings;
@@ -1908,6 +1924,9 @@ fn app_server(a: &Args) -> Result<()> {
     // a mode picked but not yet given to the agent (`choose_mode`)
     let mut pending_mode: Option<(String, Instant)> = None;
     loop {
+        if platform::told_to_leave() {
+            return Ok(());
+        }
         changed |= settle_mode(&mut live, &mut s, &mut pending_mode, false);
         loop {
             match rx.try_recv() {
@@ -2038,6 +2057,7 @@ fn app_server(a: &Args) -> Result<()> {
                         // terminal's /resume list, for the sidebar
                         Some("sessions") => {
                             let base = labels::dir()?;
+                            runlog::recover_open(&base); // another conversation's core may have died since
                             let dirs: Vec<PathBuf> = match cmd["dirs"].as_array() {
                                 Some(ds) => ds.iter().filter_map(|d| d.as_str().map(PathBuf::from)).take(20).collect(),
                                 None => vec![cwd.clone()],
@@ -2093,6 +2113,13 @@ fn app_server(a: &Args) -> Result<()> {
                                 Some(e) => {
                                     if let Err(err) = restart_session(&mut live, &mut s, Some(&e)) {
                                         info(&mut s, format!("{err:#}"));
+                                    }
+                                    // left unsent in the terminal: the window's box takes it (its own queue it keeps itself)
+                                    let unsent = std::mem::take(&mut s.unsent).join("\n\n");
+                                    if !unsent.is_empty() {
+                                        let mut o = out.lock();
+                                        let _ = writeln!(o, "{}", json!({"type": "unsent", "text": unsent}));
+                                        let _ = o.flush();
                                     }
                                     (turn, undo_note) = (None, None);
                                     tool_runs.clear();
@@ -3324,6 +3351,9 @@ fn run_replay(term: &mut ui::Term, mut replay: Replay, a: &Args) -> Result<()> {
     let mut quit_at: Option<Instant> = None;
     let mut last = Instant::now();
     loop {
+        if platform::told_to_leave() {
+            return Ok(());
+        }
         let dt = last.elapsed();
         last = Instant::now();
         for (t, e) in replay.tick(dt.as_secs_f64() * 1000.0) {
@@ -4756,10 +4786,10 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
                     // its costs are final: without this, the next part's restart at $0 read as a stopped turn
                     s.apply(&json!({"type": "harness_process_end"}), part.last().map_or(0.0, |e| e.0));
                 }
+                s.process_gone();
             }
         }
         s.replaying = false;
-        s.queued.clear(); // held in a process that is gone: never sent
         // the replay's calls began "now" on its clock: the cache counts from when its last call began instead (an old
         // conversation read as warm for 5 minutes), the run log's last run where its recordings do not say; none where a
         // message from here starts a new conversation
@@ -5089,7 +5119,22 @@ fn run_live(
                 .unwrap_or_default()
         })
     };
+    // drawing on the terminal or reading it failed: it is gone
+    let mut lost: Option<std::io::Error> = None;
     loop {
+        if lost.is_some() || platform::told_to_leave() {
+            // the terminal closed, or something ended tazuna: the box's words are in the history (↑) wherever tazuna opens
+            // next, and in the box again with this conversation
+            let draft = ed.text.clone();
+            ed.shelve();
+            live.leave(&draft);
+            return lost.filter(|_| !platform::told_to_leave()).map_or(Ok(None), |e| Err(e.into()));
+        }
+        if !s.unsent.is_empty() {
+            let back = std::mem::take(&mut s.unsent).join("\n");
+            ed.set(if ed.text.is_empty() { back } else { format!("{}\n{back}", ed.text) });
+            s.apply(&json!({"type": "harness_info", "text": "what you had not sent is back in the box"}), live.elapsed_ms());
+        }
         // a run may change the work tree: what it began from is read before it starts (not while the session only starts up:
         // the first key waited for git status)
         if !live.idle() {
@@ -5400,7 +5445,7 @@ fn run_live(
             // the next paint too, for those fields
             (owed, painted_ms) = (news, now_ms);
             v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
-            term.draw(|f| {
+            let drew = term.draw(|f| {
                 let areas = fx.frame(f, drawn, &v, dt);
                 (transcript, rows, links, files_area, diff_files) = (areas.transcript, areas.rows, areas.links, areas.files, areas.diff_files);
                 cost_area = areas.cost;
@@ -5417,7 +5462,11 @@ fn run_live(
                         copied = Some(sel.text(&ui::transcript_lines(drawn, &v, transcript.width)));
                     }
                 }
-            })?;
+            }).map(|_| ());
+            if let Err(e) = drew {
+                lost = Some(e);
+                continue;
+            }
         }
         if let (Some(l), Some(top)) = (v.list.as_mut(), list_top) {
             l.scroll = l.scroll.min(top);
@@ -5441,6 +5490,7 @@ fn run_live(
 
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
+                live.leave("");
                 // git's files since the conversation began; the recap adds what its runs' tools wrote outside git
                 return Ok(ui::recap(&s, &changed_since(git_start.get().as_ref(), &std::env::current_dir().unwrap_or_default(), None)));
             }
@@ -5457,11 +5507,22 @@ fn run_live(
         let typed_ahead = ahead.take();
         // a drag at an edge scrolls every 40 ms; a redraw asked since the paint goes out on the next pass
         let wait = if rest && !redraw && sel.as_ref().is_none_or(|x| x.edge == 0) { REST_POLL_MS } else { 16 };
-        if typed_ahead.is_none() && !event::poll(Duration::from_millis(wait))? {
-            continue;
-        }
+        // a terminal that is gone fails here, often before its hangup arrives: left as told to
+        let next = match typed_ahead {
+            Some(k) => Ok(Some(Event::Key(k))),
+            None => event::poll(Duration::from_millis(wait)).and_then(|ready| ready.then(event::read).transpose()),
+        };
+        let next = match next {
+            Ok(Some(_)) if platform::told_to_leave() => continue, // the key that ended the wait (platform.rs), not the user's
+            Ok(Some(e)) => e,
+            Ok(None) => continue,
+            Err(e) => {
+                lost = Some(e);
+                continue;
+            }
+        };
         redraw = true; // any terminal event, including resize, paste and mouse movement
-        let key = match typed_ahead.map(Event::Key).map_or_else(event::read, Ok)? {
+        let key = match next {
             Event::FocusLost => {
                 focused = false;
                 continue;

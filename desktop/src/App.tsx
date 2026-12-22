@@ -2,7 +2,8 @@ import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, 
 import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
-import { Composer, DRAFT, MODES, PICK_MODEL, draftFiles, saveDraftFiles, saveDraftFrom, type Completions } from "./components/Composer";
+import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
+import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
 import { DiffView } from "./components/DiffView";
 import { FilePeek, PEEK_FILE, type PeekRequest } from "./components/FilePeek";
 import { ReviewView } from "./components/ReviewView";
@@ -35,7 +36,7 @@ import { ConvNumbers } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { asked, askedInput, batchOf, changedCount, clockOf, heldTurn, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
+import { asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { isFree } from "./components/ModelPicker";
 import { ModelServers } from "./components/ModelServers";
@@ -65,8 +66,6 @@ const TerminalPane = lazy(() => import("./components/Terminal"));
 
 const RECENT = "tazuna.projects";
 const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
-// messages queued behind a reply, per conversation, until the core takes them: after a restart they come back in the box
-const QUEUE = "tazuna.queued.";
 // the model new conversations of a kind start on ("chat", "project"): a non-Claude one the user picked by hand, until they
 // pick a Claude model again (Claude's stay the router's choice per task). A new chat started on Opus 5.5 right after the user
 // had picked another model, and failed while Claude was signed out (design review 12).
@@ -99,6 +98,10 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
   side?: string;
   /** creator mode: this conversation builds ("new") or changes ("edit") a panel in its folder */
   creator?: "new" | "edit" };
+/** A message waiting in the window: `agent`, past the router; `draft`, as the box had it. */
+type Held = { text: string; agent: boolean; draft?: SendDraft };
+/** The core of a conversation ended by itself (a crash, killed from outside). */
+const STOPPED = "tazuna stopped in this conversation. Everything up to here is kept.", REOPENING = "Opening it again…";
 const busyView = (v: View | null) => !!v && !["Ready", "Done"].includes(v.activity);
 /** Whether closing its core would end work: a reply, or subagents and commands a finished turn left running in the
  * background (they died with it when a conversation was closed as idle). */
@@ -124,6 +127,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // each place's number of conversations by project ("" for none), and the places whose whole history was asked for ("Show more")
   const [totals, setTotals] = useState<Record<string, Record<string, number>>>({});
   const [full, setFull] = useState<string[]>([]);
+  // saved conversations with words of yours that never went, from the window before this one, until each is opened
+  const [waiting, setWaiting] = useState<string[]>([]);
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
@@ -136,7 +141,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const idsOf = (t: Thread) => sessionIds(t.view, earlier.current[t.tid]);
   // a conversation not started yet has one draft wherever it is to go: changing Chat to a folder and back keeps the words
   // in the box (one per place swapped them, the user 2026-11-28); a started one keeps its own under its id
-  const draftKeyOf = (t: Thread) => idsOf(t)[0] ?? t.resume ?? "new";
+  // (one with a message sent and no id yet has a key of its own: words typed while its first reply starts are not the next
+  // new conversation's)
+  const began = useRef(new Set<string>());
+  const draftKeyOf = (t: Thread) => idsOf(t)[0] ?? t.resume ?? (began.current.has(t.tid) || asked(t.view, refusedIn(t.tid, t.view)).length ? startedKey(t.tid) : NEW);
   // the window's queue: when its last message went (and how many of yours the view had then), and the wait set for the next
   const sent = useRef<Record<string, { prompts: number; at: number }>>({});
   // each running reply's clock (`clockOf`), from every view of its conversation
@@ -151,13 +159,32 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     // leaves the conversation in the same render), and a new box takes what is kept, not a draft that came before it
     const key = draftKeyOf(t);
     // not twice: the box may have kept the words under its key already, when the refusal came before it cleared them
-    // (a refused send showed "write me a haiku\n\nwrite me a haiku", design review 13)
-    const kept = localStorage.getItem(DRAFT + key) ?? "";
-    if (draft.text && !kept.trimEnd().endsWith(draft.text.trimEnd())) localStorage.setItem(DRAFT + key, [kept, draft.text].filter(Boolean).join("\n\n"));
-    if (draft.files?.length) saveDraftFiles(key, [...new Set([...draftFiles(key), ...draft.files])]);
-    // the earlier conversation it continues from too (a refused send's chip, Continue in a new conversation's)
-    if (draft.earlier) saveDraftFrom(key, draft.earlier);
-    if (tid === activeRef.current) onDraftRejected(draft);
+    // (a refused send showed "write me a haiku\n\nwrite me a haiku", design review 13); with the earlier conversation it
+    // continues from (a refused send's chip, Continue in a new conversation's)
+    addDraft(key, draft);
+    // (the box takes all that is kept, not this one message: two that come back at once were one)
+    if (tid === activeRef.current) onDraftRejected(keptDraft(key));
+  };
+  // messages sent that their conversation does not hold yet (`landed`), kept in the page's storage meanwhile: with the app
+  // closed or its core gone in that moment, a first message was in no box and no list (P0 review)
+  const flights = useRef<Record<string, Flight[]>>({});
+  const inFlight = (tid: string) => !!flights.current[tid]?.length;
+  const fly = (tid: string, list: Flight[]) => { if (list.length) flights.current[tid] = list; else delete flights.current[tid]; saveFlights(tid, list); };
+  const settle = (tid: string, v = live.current[tid]?.view ?? null) => {
+    const all = flights.current[tid], left = all?.filter((f) => !landed(v, f, Date.now()));
+    if (left && left.length < all.length) fly(tid, left);
+  };
+  /** Every message of yours to a conversation goes through here. `prompts`: see `Flight`. */
+  const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null } = {}) => {
+    const t = live.current[tid], ahead = flights.current[tid] ?? [];
+    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? promptsIn(t?.view) + ahead.length : o.prompts };
+    fly(tid, [...ahead, f]);
+    began.current.add(tid);
+    setTick((n) => n + 1);
+    // a command that adds no message of yours: seen to be done once idle, with no view to say so
+    setTimeout(() => settle(tid), 2100);
+    try { await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false)); }
+    catch (e) { fly(tid, (flights.current[tid] ?? []).filter((x) => x !== f)); throw e; }
   };
   // a send the core refused (send_rejected: claude not found, an untrusted folder), its words put back in the box: its
   // error notice says so (`rejected`); a core before that field sends send_rejected before the view that brings the
@@ -208,22 +235,26 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (now === "asking") core.notify("tazuna asks", `${title}: ${v.asking!.tool.replace(/^mcp__lean__/, "")} ${v.asking!.what}`).catch(() => {});
     else if (now === "idle" && before === "working") core.notify("tazuna is done", title).catch(() => {});
   };
-  // the queue as it stands, saved while it holds anything; dropped once it empties in this window (not on a first view)
-  const queuedN = useRef<Record<string, number>>({});
+  // where each queue is saved now, while it holds anything; dropped once it empties in this window (not on a first view)
+  const queuedAt = useRef<Record<string, string>>({});
   // messages sent while a reply runs wait here, in the window, and go on one at a time, each when the reply before it has
   // ended: Stop puts all that wait back in the box. Sent to the core at once, they went to the agent the moment the reply
   // was stopped (design review 12). Every message of yours waits the same way, from the box or not (review comments, the
   // work panel's and the pull request's asks: `agent`, past the router).
-  const [held, setHeld] = useState<Record<string, { text: string; agent: boolean }[]>>({});
+  const [held, setHeld] = useState<Record<string, Held[]>>({});
   const heldRef = useRef(held);
   heldRef.current = held;
-  const hold = (tid: string, text: string, agent = false) => setHeld((m) => ({ ...m, [tid]: [...(m[tid] ?? []), { text, agent }] }));
+  const hold = (tid: string, text: string, agent = false, draft?: SendDraft) => setHeld((m) => ({ ...m, [tid]: [...(m[tid] ?? []), { text, agent, draft }] }));
   /** Send now: this held message first in its queue, and the reply stopped; the queue sends it as the stop ends the reply
    * (the drain below), the rest after it. Messages it was behind stay queued. */
   const sendHeldNow = (tid: string, text: string) => {
     setHeld((m) => { const q = m[tid] ?? [], i = q.findIndex((w) => w.text === text); return i < 0 ? m : { ...m, [tid]: [q[i], ...q.slice(0, i), ...q.slice(i + 1)] }; });
-    core.interruptIn(tid).catch(() => {});
+    released.current.add(tid);
+    const t = live.current[tid];
+    if (t?.error) reopen(tid); else if (busyView(t?.view ?? null)) core.interruptIn(tid).catch(() => {});
   };
+  // your Send now goes also where the queue is on hold (after a failed reply, or with its core gone)
+  const released = useRef(new Set<string>());
   /** A thread's held messages, taken out (Stop: back into its box). */
   const unhold = (tid: string) => { const q = heldRef.current[tid] ?? []; setHeld(({ [tid]: _, ...m }) => m); return q.map((w) => w.text); };
   /** Remove one specific held message from the queue without stopping the running reply (review 24, S2). */
@@ -235,23 +266,30 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
    * a restart it comes back in the box. From each view and whenever the window's queue changes (a long quiet command sends
    * no view, and a message queued then the app quit was lost). */
   const keepQueue = (tid: string, v: View | null) => {
-    const sid = sessionIds(v, earlier.current[tid])[0];
-    if (!sid || !v) return;
+    if (!v) return;
+    const key = sessionIds(v, earlier.current[tid])[0] ?? startedKey(tid), had = queuedAt.current[tid];
     const q = [...(busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
-    if (q.length) localStorage.setItem(QUEUE + sid, JSON.stringify(q));
-    else if (queuedN.current[tid]) localStorage.removeItem(QUEUE + sid);
-    queuedN.current[tid] = q.length;
+    if (q.length) { localStorage.setItem(QUEUE + key, JSON.stringify(q)); queuedAt.current[tid] = key; } else delete queuedAt.current[tid];
+    // (its id came, or its next session's: not left under the old one, to come back a second time)
+    if (had && had !== queuedAt.current[tid]) localStorage.removeItem(QUEUE + had);
   };
   useEffect(() => { for (const t of Object.values(live.current)) keepQueue(t.tid, t.view); }, [held]);
+  /** Messages of yours still to go there: it is not idle. */
+  const unsentIn = (tid: string) => inFlight(tid) || !!heldRef.current[tid]?.length;
   /** Too many idle conversations open: the oldest idle ones close (not the one on screen, nothing working or asking). */
   const trim = (keep: string) => {
-    const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !keepsWorking(t.view) && !t.view?.asking).sort((a, b) => b.used - a.used);
+    const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !keepsWorking(t.view) && !t.view?.asking && !unsentIn(t.tid)).sort((a, b) => b.used - a.used);
     for (const t of idle.slice(KEEP_OPEN - 1)) close(t.tid);
   };
   const close = (tid: string) => {
     const side = Object.values(live.current).find((t) => t.side === tid);
     if (side) close(side.tid);
     core.stop(tid).catch(() => {});
+    // one that never got an id: its box's words go on in the next new conversation's, as they do from place to place
+    const own = startedKey(tid);
+    if (hasDraft(own) && !hasDraft(NEW)) moveDraft(own, NEW);
+    if (queuedAt.current[tid] === own) localStorage.removeItem(QUEUE + own);
+    fly(tid, []); began.current.delete(tid); released.current.delete(tid); delete queuedAt.current[tid];
     // gone for what follows in the same tick too (a new one opened in its place must not find it)
     const { [tid]: _gone, ...left } = live.current;
     live.current = left;
@@ -291,21 +329,17 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void } = {}) => {
     if (path && !opts.creator) setProjects((p) => { const next = [path, ...p.filter((x) => x !== path)].slice(0, 12); localStorage.setItem(RECENT, JSON.stringify(next)); return next; });
     const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
-      : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error);
+      : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error && !unsentIn(t.tid));
     // an open one is reused; what was to follow its start (`then`) follows now
-    if (already) { show(already.tid); opts.then?.(already.tid); return; }
+    if (already) { bring(already.tid); opts.then?.(already.tid); return; }
     // messages it had queued when the window last closed were never sent: they go back in its box
-    const lost = resume && localStorage.getItem(QUEUE + resume);
-    if (lost) {
-      try { localStorage.setItem(DRAFT + resume, [localStorage.getItem(DRAFT + resume), ...JSON.parse(lost)].filter(Boolean).join("\n\n")); } catch { /* a broken entry is dropped */ }
-      localStorage.removeItem(QUEUE + resume);
-    }
+    if (resume) { takeQueue(resume); setWaiting((w) => w.filter((id) => id !== resume)); }
     // randomUUID needs a secure page, which some WebKit builds do not count the app's own pages as
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: null, error: null, used: Date.now(), creator: opts.creator, resume } }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
-    if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
+    if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
     core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume); opts.then?.(tid); })
@@ -315,17 +349,33 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   useEffect(() => {
     if (!inTauri) return;
     const offs = [
-      core.onExit((tid) => patch(tid, { error: "tazuna stopped. The app needs tazuna 0.1.128 or later (it carries its own; TAZUNA_BIN overrides)." })),
+      core.onExit((tid) => {
+        const v = live.current[tid]?.view;
+        // nothing goes on in it, and what it had not taken yet is yours again
+        const back = (flights.current[tid] ?? []).map((f) => f.draft ?? { text: f.text });
+        fly(tid, []); starting.current.delete(tid); was.current[tid] = "idle";
+        if (back.length) restoreDraft(tid, { text: joined(back.map((d) => d.text)), files: back.flatMap((d) => d.files ?? []), earlier: back.find((d) => d.earlier)?.earlier });
+        patch(tid, v ? { view: coreGone(v), error: STOPPED } : { error: "tazuna stopped. The app needs tazuna 0.1.128 or later (it carries its own; TAZUNA_BIN overrides)." });
+      }),
+      core.onUnsent(({ text }, tid) => restoreDraft(tid, { text })),
       // (its words as the box sent them: the text, then the attachments' paths, as its prompt block has them)
-      core.onSendRejected(({ text, files }, tid) => { rejected.current[tid] = { from: live.current[tid]?.view?.blocks.length ?? 0, back: composed({ text: text ?? "", files }), at: Date.now() }; restoreDraft(tid, { text, files }); }),
+      core.onSendRejected(({ text, files }, tid) => {
+        const words = composed({ text: text ?? "", files }), all = flights.current[tid] ?? [], f = all.find((x) => (x.draft ? composed(x.draft) : x.text) === words) ?? all[0];
+        rejected.current[tid] = { from: live.current[tid]?.view?.blocks.length ?? 0, back: words, at: Date.now() };
+        fly(tid, all.filter((x) => x !== f));
+        restoreDraft(tid, { text, files });
+      }),
       core.onView((v, tid) => {
         noteRefusal(tid, v);
         const c = clockOf(clocks.current[tid], v, Date.now());
         if (c) clocks.current[tid] = c; else delete clocks.current[tid];
-        const was = live.current[tid]?.view?.session_id;
+        const t = live.current[tid], was = t?.view?.session_id, key = t && draftKeyOf(t);
         // (a switch's view has no session until its first turn: the id before it is kept too)
         if (was && was !== v.session_id) earlier.current[tid] = [was, ...(earlier.current[tid] ?? []).filter((x) => x !== was)];
-        tell(tid, v); keepQueue(tid, v); hideFork(tid, v); patch(tid, { view: v, error: null });
+        // its id came, or its next session's: a draft left in it goes along, also with another conversation on screen
+        const now = t && draftKeyOf({ ...t, view: v });
+        if (key && now && key !== now && key !== NEW) moveDraft(key, now);
+        starting.current.delete(tid); settle(tid, v); tell(tid, v); keepQueue(tid, v); hideFork(tid, v); patch(tid, { view: v, error: null });
       }),
       // the quick-chat shortcut brought the window up: a new chat, its box focused
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
@@ -337,7 +387,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         if (!s.removed) setTotals((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.counts ?? {}])) }));
       }),
     ];
-    Promise.all(offs).then(() => open(null)).catch(() => {});
+    Promise.all(offs).then(() => { setWaiting(recover()); open(null); }).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
     return () => offs.forEach((p) => p.then((off) => off()));
   }, []);
@@ -368,8 +418,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (inTauri && dirs.length) core.sessions(dirs, false, full).catch(() => {});
   };
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
-  // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76)
-  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length]);
+  // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76); and once
+  // a core that was gone is back (its last reply ended with nobody to ask)
+  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length, !error]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
   // reply, as the lists: nothing else changes them)
   const refreshRemoved = () => {
@@ -386,25 +437,43 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     patch(t.tid, { view: null, error: null });
     core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat").catch((e) => patch(t.tid, { error: String(e) }));
   };
+  /** A conversation whose core is gone, started again where its recording ends (one with no id yet: from the start, its
+   * words in the box). */
+  const starting = useRef(new Set<string>());
+  const reopen = (tid: string) => {
+    const t = live.current[tid], id = t && (idsOf(t)[0] ?? t.resume);
+    if (!t || starting.current.has(tid)) return;
+    starting.current.add(tid);
+    delete sent.current[tid]; delete clocks.current[tid];
+    // (the messages and `error` stay until its first view: nothing is sent before it is back)
+    patch(tid, id ? { error: REOPENING, resume: id } : { error: null, view: null });
+    core.start(tid, t.folder ?? undefined, t.folder ? undefined : "chat", id ? null : startModel(t.folder))
+      .then(() => (id ? core.resumeIn(tid, id) : undefined)).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e) }); });
+  };
+  /** An open conversation on screen, its core started again where it is gone. */
+  const bring = (tid: string) => { show(tid); const t = live.current[tid]; if (t?.error && t.view) reopen(tid); };
   // where the box's draft is kept: the conversation's id once known (a resumed one's from the start), else its folder's
   // (after a change of model, before its first turn, the session before it: not a new chat's key)
   const draftKey = cur ? draftKeyOf(cur) : undefined;
   // a saved conversation being opened: its core is up and its messages are still on their way (the core's first view is
   // empty, the resumed one follows)
-  const resuming = !!cur?.resume && !error && !!view && view.session_id !== cur.resume && !view.blocks.some(went);
+  const comingIn = (t?: Thread) => !!t?.resume && !t.error && !!t.view && t.view.session_id !== t.resume && !t.view.blocks.some(went);
+  const resuming = comingIn(cur);
   // the first held message goes on once its conversation's reply has ended, the next once that one's reply has: a message
   // sent is taken when the view has one more of yours (a command that adds none: after 2 s idle)
   const [tick, setTick] = useState(0);
   useEffect(() => {
     for (const t of Object.values(threads)) {
       const q = held[t.tid], now = Date.now(), turn = heldTurn(t.view, sent.current[t.tid], now);
-      if (!q?.length || t.error || turn < 0) continue;
+      // (on hold after a failed reply until your Send now, or until a reply is answered again)
+      if (!q?.length || t.error || turn < 0 || comingIn(t) || (failedLast(t.view) && !released.current.has(t.tid))) continue;
       if (turn > 0) { clearTimeout(waits.current[t.tid]); waits.current[t.tid] = window.setTimeout(() => setTick((n) => n + 1), turn); continue; }
       sent.current[t.tid] = { prompts: promptsIn(t.view), at: now };
+      released.current.delete(t.tid);
       const [first] = q;
       setHeld((m) => ({ ...m, [t.tid]: (m[t.tid] ?? []).slice(1) }));
       // not taken (the core gone for a moment): back at the head of the queue, tried again after the wait
-      core.sendIn(t.tid, first.text, first.agent).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
+      deliver(t.tid, first.text, first).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
     }
   }, [threads, held, tick]);
   /** The id the saved lists know a conversation by: its session's, else an earlier one's they still hold. */
@@ -419,7 +488,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show, close, restart, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
+  return { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -511,7 +580,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now(), append: true }));
+  const { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, removed, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => setReviewTarget(target && { tid: active, target });
@@ -698,7 +767,19 @@ export default function App() {
   // the conversation runs on Claude (its CLI: no url) and setup says it is signed out
   const claudeOut = claude?.claude_login === false && !!view && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
   // the first message to a paid model asks once (per model; the cap in Settings holds after that)
-  const [paidAsk, setPaidAsk] = useState<{ text: string; draft: SendDraft; now?: boolean } | null>(null);
+  // the question before the first message to a paid model, in the conversation it was written in (another one opened
+  // meanwhile, and Send sent it there); its words are kept as one on its way, and go back into its box when you leave it
+  const [paidAsk, setPaidAskNow] = useState<{ tid: string; key: string; text: string; draft: SendDraft; now?: boolean } | null>(null);
+  const setPaidAsk = (ask: { text: string; draft: SendDraft; now?: boolean } | null) => {
+    const key = draftKey ?? NEW;
+    saveFlights("ask", ask ? [{ key, text: ask.text, draft: ask.draft, at: Date.now(), prompts: null }] : []);
+    setPaidAskNow(ask && { ...ask, tid: active, key });
+  };
+  useEffect(() => {
+    if (!paidAsk || paidAsk.tid === active) return;
+    if (paidAsk.key === draftKey) setDraft({ ...paidAsk.draft, append: true, n: Date.now() + Math.random() }); else addDraft(paidAsk.key, paidAsk.draft);
+    setPaidAsk(null);
+  }, [active]);
   const paidKey = choice ? `tazuna.paid-ok.${choice.model}|${choice.url}` : "";
   // the pull request of the conversation's branch (gh, through the core): asked when a folder's conversation shows and
   // after each finished reply; the header chip and the PR panel read it
@@ -836,7 +917,14 @@ export default function App() {
   /** A message of yours from anywhere but the box (review comments, the work panel, the pull request, "send to agent"): to
    * the agent, and during a reply it waits in the window's queue as the box's do (it jumped ahead of them, and Stop did not
    * bring it back) */
-  const say = (text: string, agent = true) => { if (busy) hold(active, text, agent); else core.send(text, agent).catch(() => {}); };
+  const say = (text: string, agent = true) => post(text, agent);
+  /** To the conversation on screen: behind its reply while one runs; with its core gone, once that is back. */
+  const post = (text: string, agent = false, draft?: SendDraft) => {
+    if (error && view) { hold(active, text, agent, draft); sendHeldNow(active, text); return; }
+    if (busy) { hold(active, text, agent, draft); return; }
+    const tid = active;
+    deliver(tid, text, { agent, draft }).catch((e) => { restoreDraft(tid, draft ?? { text }); console.error(e); });
+  };
   /** The box's model picker (it opens once no reply runs). */
   const chooseModel = () => window.dispatchEvent(new Event(PICK_MODEL));
   // the palette's actions that have a place of their own too (the model picker, the where-it-runs menu: design review 14)
@@ -1021,23 +1109,21 @@ export default function App() {
   const sendNow = (text: string, draft: SendDraft) => {
     // /create: part of the window (a panel or plugin) or something tazuna does (a command, skill or tool): asked first
     if (text.startsWith("/create ")) { setCreateAsk(text.slice(8).trim()); return; }
-    // during a reply it waits in the window, shown queued, and goes when the reply ends
-    if (busy) { hold(active, text); return; }
-    const send = (message: string, agent = false) => core.sendDraft(active, message, draft, agent);
-    const refused = (e: unknown) => { restoreDraft(active, draft); console.error(e); };
-    if (creator === "edit" && !view?.blocks.some(went)) { send(creatorMessage(text, true), true).catch(refused); return; }
-    if (!editing) { send(text).catch(refused); return; }
-    const { cp, keep } = editing;
+    if (!busy && creator === "edit" && !view?.blocks.some(went)) { post(creatorMessage(text, true), true, draft); return; }
+    if (busy || !editing) { post(text, false, draft); return; }
+    const { cp, keep } = editing, tid = active;
     setEditing(null);
-    core.rewind(cp, keep).then(() => send(text)).catch(refused);
+    core.rewind(cp, keep).then(() => deliver(tid, text, { draft, prompts: null })).catch((e) => { restoreDraft(tid, draft); console.error(e); });
   };
   const refused = refusedIn(active, view);
-  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true }))];
+  // why the queue does not go on by itself
+  const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
+  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
   // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
   const [stopAsked, setStopAsked] = useState<string | null>(null);
-  const sendHeldHere = (text: string) => { setStopAsked(active); sendHeldNow(active, text); };
+  const sendHeldHere = (text: string) => { if (busy) setStopAsked(active); sendHeldNow(active, text); };
   const stop = () => { setStopAsked(active); core.interrupt().catch(() => {}); const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true }); };
   // the core did not start: its reason and a way to try again, no conversation (until desktop 0.1.77 the demo's title,
   // plan and cost filled the window around a small red line)
@@ -1260,7 +1346,7 @@ export default function App() {
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
   const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => !folder || dir === folder).flatMap(([dir, rows]) => rows.map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
-    place: dir === home ? "chat" : base(dir), dir: dir === home ? null : dir, at: r.last_at }))).sort((a, b) => b.at - a.at).slice(0, 3);
+    place: dir === home ? "chat" : base(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
   const where = { label: folder ? base(folder) : "Chat", folder: !!folder, path: folder, pickFolder: pick,
     choices: [{ label: "Chat", hint: "no folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: base(p), hint: p, path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
@@ -1321,7 +1407,7 @@ export default function App() {
             draft={draft} numbersTop={numbersAt === "above"}
             numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"}
               onCompact={compact} /> : null}
-            above={paidAsk != null ? (
+            above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
                 <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}. Paid spend stops at your cap per 24 hours (Settings).</span>
                 <button onClick={() => {
@@ -1413,12 +1499,14 @@ export default function App() {
       core.move(id, sp.dir, sp.dir, sp.group ?? null).then(refreshSessions).catch(couldNot("file it"));
     }
   }, [sessions]);
+  // (a row whose box has words that never went, from the window before this one, says so)
+  const listRows = (...of: Parameters<typeof rowsOf>) => rowsOf(...of).map((r) => (waiting.includes(r.id) ? { ...r, unsent: true } : r));
   const sidebar = <Sidebar home={home} active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
-    chats={inTauri ? rowsOf(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
+    chats={inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
     onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
     onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
-    projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: rowsOf(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p), groups: groups[p] ?? [] })) : demo.projects}
+    projects={inTauri ? projects.map((p) => ({ name: isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), path: p, open: p === folder, threads: listRows(sessions[p], isWorktree(p) ? `${base(p.replace(/[\\/][^\\/]+$/, ""))} / ${base(p)}` : base(p), p), groups: groups[p] ?? [] })) : demo.projects}
     onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
     onOpenThread={inTauri ? (t, p) => open(p?.path ?? null, t.id) : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
     open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? base(t.folder) : "chat",
@@ -1522,12 +1610,12 @@ export default function App() {
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
-          onEdit={inTauri ? (e, text) => {
+          onEdit={inTauri && !error ? (e, text) => {
             const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.map((f) => f.path))).size;
             setEditing({ ...e, files, keep: files > 0 }); setDraft({ text, n: Date.now() });
           } : undefined} busy={busy} stopping={stopping} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
           // a compaction's own time while it runs (claude's own mid-turn: "Compacting the conversation 12 s", then the reply's again)
-          since={view?.compacting && view.compacting_since ? view.compacting_since : since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri ? () => { core.retry().catch(() => {}); } : undefined}
+          since={view?.compacting && view.compacting_since ? view.compacting_since : since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri && !error ? () => { core.retry().catch(() => {}); } : undefined}
           onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined}
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
@@ -1545,7 +1633,8 @@ export default function App() {
               <button onClick={() => core.trust().then(restart)} className={`${quietButton} font-medium`}>Trust folder</button>
             </div>
           )}
-          {error && !failed && <div className="mx-auto mb-2 max-w-[756px] px-7 text-[12.5px] text-bad">{error}</div>}
+          {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>
+            {error !== REOPENING && <button onClick={() => reopen(active)} title="Start it again where it ended" className={`${quietButton} font-medium`}>Reopen</button>}</div>}
           {folder && wtNotes[folder] && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
               <span className="flex-1">Worktree ready. {wtNotes[folder]}.</span>

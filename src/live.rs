@@ -692,6 +692,12 @@ pub struct Live {
     /// one that ended on its own just then leaves the next one to be stopped instead (`poll`).
     stop_wait: Option<String>,
     interrupts_sent: u64,
+    /// The front run's row on disk while it runs (`note_open`), for the lists after a crash.
+    open_run: crate::runlog::OpenRun,
+    /// tazuna is closing (`leave`), and whether a run was at work then: its engine gets a moment to save its history.
+    left: Option<bool>,
+    /// How many messages behind the run it left unsent.
+    pub unsent: usize,
     rec: File,
     pub rec_path: PathBuf,
     t0: Instant,
@@ -922,6 +928,9 @@ impl Live {
             cancel_queued: false,
             stop_wait: None,
             interrupts_sent: 0,
+            open_run: Default::default(),
+            left: None,
+            unsent: 0,
             rec,
             rec_path,
             t0: Instant::now(),
@@ -1463,6 +1472,7 @@ impl Live {
         self.recap_sent = went;
         (self.task, self.task_reviewed) = (text.to_string(), false);
         self.runs.push_back(run);
+        self.note_open();
         Ok(())
     }
 
@@ -2107,18 +2117,12 @@ impl Live {
     pub fn stop(&mut self) -> Option<(f64, Value)> {
         // the own loop's waiting messages, and the hand-offs the user typed (/agent); one a chat asked for stays
         // (the own loop's were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
-        let mut back: Vec<(String, String, bool)> = vec![];
-        self.held.retain(|h| match &h.2 {
-            None => !{ back.push((h.0.clone(), h.0.clone(), true)); true },
-            Some((_, line)) if *line == HANDOFF_SENT => !{ back.push((h.0.clone(), format!("/agent {}", h.0), false)); true },
-            Some(_) => true,
-        });
+        self.give_back_held();
         // a second stop kills the process (`interrupt`), and claude's queue goes with it
         if self.interrupting.is_some() {
-            back.extend(self.drop_queued().into_iter().map(|t| (t.clone(), t, false)));
-        }
-        for (text, draft, queued) in back {
-            self.give_back(&text, draft, queued);
+            for t in self.drop_queued() {
+                self.give_back(&t, t.clone(), false);
+            }
         }
         // claude without cancel_queued runs its queue after the stop, as before (nothing is said to come back)
         let cancel = self.cancel_queued && self.provider.is_none();
@@ -2126,6 +2130,68 @@ impl Live {
             self.stop_wait = self.runs.front().map(|r| r.prompt.clone());
         }
         self.interrupt_with(cancel)
+    }
+
+    /// The messages waiting here that the user typed go back to the box.
+    fn give_back_held(&mut self) {
+        let mut back: Vec<(String, String, bool)> = vec![];
+        self.held.retain(|h| match &h.2 {
+            None => !{ back.push((h.0.clone(), h.0.clone(), true)); true },
+            Some((_, line)) if *line == HANDOFF_SENT => !{ back.push((h.0.clone(), format!("/agent {}", h.0), false)); true },
+            Some(_) => true,
+        });
+        for (text, draft, queued) in back {
+            self.give_back(&text, draft, queued);
+        }
+    }
+
+    /// tazuna closes: the run at work is stopped and logged (its conversation was in no list when this was its first, and
+    /// its cost in no total), and what was not sent is recorded for when the conversation is opened again (session.rs
+    /// `unsent`): the messages behind the run, then `draft`, the box's text.
+    pub fn leave(&mut self, draft: &str) {
+        if self.left.is_some() {
+            return;
+        }
+        self.left = Some(!self.runs.is_empty());
+        let mut unsent: Vec<String> = vec![];
+        if !self.runs.is_empty() || !self.held.is_empty() {
+            let logged = self.logs.len();
+            let _ = self.stop();
+            self.held.clear(); // a chat's hand-off: nothing starts now
+            // its result, for the cost
+            let until = Instant::now() + std::time::Duration::from_millis(500);
+            loop {
+                unsent.extend(self.poll().iter().filter(|(_, e)| e["type"] == "harness_unqueued")
+                    .filter_map(|(_, e)| e["draft"].as_str().or(e["text"].as_str()).map(String::from)));
+                if self.runs.is_empty() || self.logs.len() > logged || Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if self.logs.len() == logged && let Some(mut run) = self.runs.pop_front() {
+                run.interrupted();
+                let line = run.cut(self.elapsed_ms(), &self.meta());
+                self.log(line);
+            }
+            // claude's own queue, where it did not give it back
+            unsent.extend(self.runs.drain(..).map(|r| r.prompt));
+            self.note_open();
+        }
+        self.unsent = unsent.len();
+        unsent.extend(Some(draft).filter(|d| !d.trim().is_empty()).map(String::from));
+        if !unsent.is_empty() {
+            self.record(json!({"type": "harness_left", "unsent": unsent}));
+        }
+    }
+
+    /// The front run's row in `open/` (runlog.rs `OpenRun`), once the conversation has an id to be found by.
+    fn note_open(&mut self) {
+        if self.mode == "headless" {
+            return;
+        }
+        let line = self.runs.front().filter(|r| !is_command(&r.prompt) && self.session_id().is_some()).map(|r| r.cut(self.elapsed_ms(), &self.meta()));
+        let name = self.rec_path.file_stem().map(|n| format!("{}.json", n.to_string_lossy())).unwrap_or_default();
+        self.open_run.set(&self.runs_log.with_file_name("open").join(name), line);
     }
 
     /// The messages queued behind the run in front, taken out before a restart drops claude's queue: never run, so not
@@ -2259,6 +2325,7 @@ impl Live {
                             e["tazuna_env"] = json!(set);
                         }
                         self.session_id = e["session_id"].as_str().map(String::from);
+                        self.note_open();
                         // the worktree claude keeps this session in, as its ~/.claude.json says (read only; nothing where
                         // it cannot be read): the window's "Worktree only" (session.rs)
                         if self.provider.is_none() && self.mode != "headless"
@@ -2554,6 +2621,9 @@ impl Live {
                     }
                     let code = self.child.take().and_then(|mut c| c.wait().ok()).and_then(|st| st.code());
                     self.stdin = None;
+                    if code != Some(0) {
+                        self.give_back_held(); // the next one would meet what ended this process
+                    }
                     self.end_runs();
                     out.push(self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()})));
                     let tail: Vec<&str> = stderr.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
@@ -2813,7 +2883,13 @@ impl Live {
             // read here, so the log's line below takes it from the run's cache
             self.tree_at_end = run.git_before.with(|b| b.is_some()).then(|| run.snapshot(&self.cwd)).flatten().map(|t| (Instant::now(), t));
             let line = run.finish(self.last_result.as_ref(), self.elapsed_ms(), &self.meta(), &self.cwd);
+            // the provider failed it (out of credit, down): what waited would fail the same way, one message after another
+            // (2026-12-22). Back to the box, as after a stop; a run that met its turn or budget limit lets it go on
+            if line["stop"] == "error" {
+                self.give_back_held();
+            }
             self.log(line);
+            self.note_open();
         }
         // nothing left for a stop to have stopped instead: a later run's failure is no stop's
         if self.runs.is_empty() {
@@ -2881,6 +2957,7 @@ impl Live {
             let line = run.finish(None, self.elapsed_ms(), &self.meta(), &self.cwd);
             self.log(line);
         }
+        self.note_open();
         self.proc_cost = 0.0;
         self.verifying = false;
         let out = self.send_held();
@@ -3398,6 +3475,7 @@ impl Live {
     /// saved (until 0.1.119 it was never passed, and an own-loop session always started empty). The chat profile's engine
     /// too: it resumed without the two below, so an edit or a retry there kept the message it went back before (review 12).
     fn own_resume(&mut self, cmd: &mut Command) {
+        cmd.arg("--attached"); // it ends with this process (engine.rs)
         if let Some(id) = &self.session_id {
             cmd.args(["--resume", id]);
             // "edit from here", a retry: the history up to before that message, in a fork (the original stays as it was)
@@ -3441,6 +3519,7 @@ impl Live {
             let _ = tx.send((g, Msg::Exited(err)));
         });
         self.stdin = child.stdin.take();
+        crate::platform::claude_runs(claude.then(|| child.id()));
         self.child = Some(child);
         self.own_engine = !claude;
         self.shell_dir = Some(self.cwd.clone());
@@ -3453,11 +3532,15 @@ impl Drop for Live {
         if let Some(d) = self.diag_dir.take() {
             let _ = std::fs::remove_dir_all(d);
         }
+        if self.mode != "headless" {
+            self.leave("");
+        }
+        let running = self.left.unwrap_or(!self.runs.is_empty());
         if let Some(mut c) = self.child.take() {
             // quitting mid-run (ctrl-d): the engine's command runs in a process group of its own, which killing the engine
-            // does not reach. Stop the run first and close stdin, and give the engine a moment to kill the command and
-            // end. claude's tool server does it by itself once claude is gone (mcp.rs `serve_in`).
-            if self.own_engine && !self.runs.is_empty() && let Some(mut stdin) = self.stdin.take() {
+            // does not reach. Stop the run first and close stdin, and give the engine a moment to kill the command, save its
+            // history and end. claude's tool server does it by itself once claude is gone (mcp.rs `serve_in`).
+            if self.own_engine && running && let Some(mut stdin) = self.stdin.take() {
                 let stop = json!({"type": "control_request", "request_id": "quit", "request": {"subtype": "interrupt"}});
                 let _ = writeln!(stdin, "{stop}").and_then(|_| stdin.flush());
                 drop(stdin);
@@ -4366,6 +4449,56 @@ mod tests {
         let t = stop(&e);
         assert!(e["text"].as_str().is_some_and(|t| t.starts_with("stopped")), "{e}");
         assert!(["since_ms", "lag_ms", "kill_ms", "wait_ms", "rest_ms"].iter().all(|k| t[k].is_u64()), "{e}");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// tazuna closing in the middle of a conversation's first reply: the run is logged (it was in no list), and the messages
+    /// behind it and the box's text are kept in the recording, in order, once. Until then a row in `open/` stands for a crash.
+    #[cfg(unix)]
+    #[test]
+    fn leaving_logs_the_run_and_keeps_what_was_not_sent() {
+        let open = |dir: &Path| std::fs::read_to_string(dir.join("open/rec.json")).unwrap_or_default();
+        let left = |dir: &Path| std::fs::read_to_string(dir.join("rec.jsonl")).unwrap().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|l| l["e"]["type"] == "harness_left").map(|l| l["e"]["unsent"].clone()).collect::<Vec<_>>();
+        let (mut live, dir) = stub::live("leave");
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
+        assert!(open(&dir).is_empty(), "no id to find it by yet");
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "s-1"}));
+        live.poll();
+        let row: Value = serde_json::from_str(&open(&dir)).unwrap();
+        assert!(row["prompt"] == "one" && row["meta"]["session_id"] == "s-1", "{row}");
+        live.send_typed("two").unwrap();
+        live.leave("half typed");
+        live.leave("half typed");
+        assert_eq!((live.unsent, left(&dir)), (1, vec![json!(["two", "half typed"])]));
+        drop(live);
+        let log = std::fs::read_to_string(dir.join("runs.jsonl")).unwrap();
+        assert!(log.lines().count() == 1 && log.contains(r#""prompt":"one""#) && log.contains("s-1"), "{log}");
+        assert!(!dir.join("open/rec.json").exists(), "logged: nothing left to recover");
+        std::fs::remove_dir_all(&dir).ok();
+        // nothing at work and nothing typed: nothing to say
+        let (mut live, dir) = stub::live("leave-idle");
+        live.leave("  ");
+        assert!(live.unsent == 0 && left(&dir).is_empty() && !dir.join("runs.jsonl").exists());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The own loop's queue does not go on into a provider that has just failed: it comes back to the box, in order.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_reply_gives_its_queue_back() {
+        let (mut live, dir) = stub::live("queue-failed");
+        live.provider = Some(("https://api.example".into(), "KEY".into()));
+        live.runs.push_back(Run::new("one", 0.0, &live.cwd));
+        live.send_typed("two").unwrap();
+        live.send_typed("three").unwrap();
+        stub::feed(&live, json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "HTTP 400"}));
+        let given: Vec<String> = (0..2).flat_map(|_| live.poll()).filter(|(_, e)| e["type"] == "harness_unqueued").map(|(_, e)| e["text"].as_str().unwrap().to_string()).collect();
+        assert_eq!(given, ["two", "three"]);
+        assert!(live.held.is_empty() && live.runs.is_empty(), "nothing goes on into it");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

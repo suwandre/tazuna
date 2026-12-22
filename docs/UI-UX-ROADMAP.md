@@ -1,8 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 27 (2026-12-21). **Start with P0**: exercise interrupted sends on a local fixture and check
-what the user can recover. Then work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each
-result with the version, platform and evidence. A check is not a request to add a feature. Keep the comparison IDs
+Resume here after review 28 (2026-12-22), which did P0. Work through the remaining desktop (D), CLI (C) and shared (S)
+checks. Record each result with the version, platform and evidence. A check is not a request to add a feature. Keep the comparison IDs
 stable; the original captures are local, not a dependency of this roadmap.
 
 Keep the small footprint and the paper-like desktop in [DESIGN.md](../desktop/DESIGN.md). Prioritize preserving
@@ -33,8 +32,8 @@ Each row lists the comparisons in ID order. These are 73 decisions, not 73 indiv
 
 Review 27 counted 118 outstanding items, grouped below. The starting point is 0.7.0, not the older review checkout.
 
-- [ ] **P0 · Interruption.** Exit mid-send; check queue ordering across crashes, simultaneous provider failures and
-  pasted images still in flight when switching threads.
+- [x] **P0 · Interruption.** Exit mid-send; check queue ordering across crashes, simultaneous provider failures and
+  pasted images still in flight when switching threads. Done in review 28: results below.
 - [ ] **D1 · Art direction.** Assess every screen in grayscale, disabled and pressed combinations, radii and shadows,
   and each accent against each background.
 - [ ] **D2 · Composer.** Native drag overlay and picture selection, partial multi-file paste order, arbitrary undo,
@@ -72,6 +71,29 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **Sign-off.** Native packaging, cross-harness measurements, CPU and memory profiles, manual screen-reader pass,
   independent frame review and native desktop competitor sessions. Record release smoke tests separately.
 
+## P0 results (review 28, 2026-12-22)
+
+0.9.0 against the changed build, on macOS (arm64): the real core with a scripted model on 127.0.0.1, the desktop's built
+window over a bridge in Chromium and WebKit, the terminal in a pty. $0. "Crash" is SIGKILL.
+
+| Check | 0.9.0 | Now |
+|---|---|---|
+| Quit or crash 60 or 400 ms after a new conversation's first message | Words in no box, conversation in no list | In the box, or listed with its reply cut off |
+| Crash in a first reply, two queued and one half typed | Conversation not listed, its queue out of reach | Listed as "Unsent"; all three in its box, in order |
+| Terminal: ctrl-d, closed window, kill in a reply | First reply: nothing to resume. Later: queue and typed text lost | Resumable; queue back in the box |
+| Closed terminal or crash while the own loop works | It went on alone, running commands and writing files | It stops |
+| The core dies with the window open | "Working" for good; new messages queued behind it | Says it stopped; Reopen, or just send |
+| Three conversations' providers fail at once, two queued each | All six sent into the outage | One try each; the rest on hold until a reply comes or Send now |
+| Images still being saved when another conversation opens | Lost | In the box they were pasted in |
+| Three images saved out of order | Attached in the order the saves ended | In the order pasted |
+| Typing on while a new conversation's first reply begins | The rest went in front of the beginning; a key could be lost | Every key, in order |
+| Another conversation opened at the paid-model question | Send sent the message to the one on screen | The question closes, its words go back in their box |
+
+Known limits: in the terminal on Claude, claude's own queue still goes on after a failed reply. Text typed in the
+terminal's box and not sent is lost on SIGKILL or a power cut. On the Claude path, a killed core leaves `claude` to
+finish the turn it is in (read from the code, not run: it needs paid calls). Windows and Linux were not run. After a
+crash in the first moments, a message can be both in the box and in the listed conversation.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -95,3 +117,5 @@ scans are not exhaustive native QA. Use `cargo test --locked`, build `desktop` w
 then serve `desktop/dist` locally. Run [workflows](../desktop/review/workflows.cjs) and
 [journeys](../desktop/review/journeys.cjs) in Chromium and WebKit with the fixture bridge. No model is needed.
 Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
+[sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so compare
+it with an unmodified build until it is brought up to date.

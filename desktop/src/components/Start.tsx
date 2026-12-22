@@ -34,7 +34,9 @@ export function CoreFailed({ error, folder, onRetry, onChat }: { error: string; 
 }
 
 /** `full`: its first message said whole (the title is made short from it), for the row's tooltip */
-export type StartItem = { id: string; title: string; full?: string; place: string; dir: string | null; at: number };
+export type StartItem = { id: string; title: string; full?: string; place: string; dir: string | null; at: number;
+  /** words of yours wait in its box, not sent (the sidebar's "Unsent") */
+  unsent?: boolean };
 export type StartProject = { path: string; name: string; count: number };
 
 /** Where a new project conversation often starts: a click puts the words in the box, to send or change (review 16; ZCode
@@ -100,7 +102,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
                 // tooltip was the cut title, "…and add…", design review 12)
                 <button key={s.id} onClick={() => onResume(s)} title={s.full || s.title} data-tip-clip={(s.full || s.title).toLowerCase() === s.title.toLowerCase() ? "" : undefined} className={row}>
                   <span className="min-w-0 flex-1"><span data-tip-text className="block truncate text-ink">{s.title}</span><span className="block truncate text-[11.5px] text-faint">{s.place}</span></span>
-                  <span className="relative flex-none text-[11.5px] tabular-nums text-faint"><span className="group-hover:invisible group-focus-visible:invisible">{age(s.at)}</span>
+                  <span className="relative flex-none text-[11.5px] tabular-nums text-faint"><span className="group-hover:invisible group-focus-visible:invisible">{s.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span> : age(s.at)}</span>
                     <ArrowUpRight aria-hidden="true" size={15} className="absolute right-0 top-0 hidden text-accent-ink group-hover:block group-focus-visible:block" /></span>
                 </button>
               ))}

@@ -522,6 +522,10 @@ pub struct Session {
     /// of the transcript only once they are sent (`harness_held_start`). They were drawn as sent, amid the reply's retries
     /// (design review 14).
     pub queued: std::collections::VecDeque<String>,
+    /// What a tazuna process that is gone left unsent in this conversation, in order: the messages behind its last reply,
+    /// then the box's text (`harness_left`). Back in the box when the conversation is opened again (main.rs); a message sent
+    /// since means the user has seen it.
+    pub unsent: Vec<String>,
     /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
@@ -677,6 +681,7 @@ impl Session {
             asking_since: None,
             asked_ms: 0.0,
             queued: Default::default(),
+            unsent: vec![],
             worktree: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
@@ -1226,6 +1231,12 @@ impl Session {
         out
     }
 
+    /// The end of a recording being replayed: its process is gone, and the messages it still held never went. One that
+    /// closed in order said so itself (`harness_left`); a crash left them queued.
+    pub fn process_gone(&mut self) {
+        self.unsent.extend(self.queued.drain(..));
+    }
+
     /// A run the process took with it (a hard stop, a crash): no result comes, so it ends here, with what it spent so far
     /// in the totals and its own receipt, and the call `cut` off as one whose cost nobody knows. Its calls went under the
     /// next answer's receipt and its spend left the conversation's total (design review 12).
@@ -1616,6 +1627,7 @@ impl Session {
             }
             (Some("harness_user"), _) if e["queued"] == true => self.queued.push_back(s(&e["text"])),
             (Some("harness_user"), _) => {
+                self.unsent.clear();
                 self.clock_on(at_ms);
                 self.ready_at = Some(at_ms);
                 self.last_prompt = s(&e["text"]);
@@ -1623,6 +1635,7 @@ impl Session {
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
             }
+            (Some("harness_left"), _) => self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect(),
             (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]), ..Default::default() })),
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
@@ -2593,6 +2606,27 @@ mod tests {
         assert!(s.first_token.is_none(), "the failed try's first token is gone");
         s.apply(&json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}}}), 13000.0);
         assert_eq!(s.first_token, Some(13000.0));
+    }
+
+    /// What a closed or crashed tazuna had not sent comes back when its recording is replayed: what it said it left, else the
+    /// messages still queued; one sent after that has made it old.
+    #[test]
+    fn a_replayed_recording_gives_back_what_was_not_sent() {
+        let user = |text: &str, queued: bool| if queued { json!({"type": "harness_user", "text": text, "queued": true}) } else { json!({"type": "harness_user", "text": text}) };
+        let mut s = Session::new("", "medium");
+        s.apply(&user("one", false), 0.0);
+        s.apply(&user("two", true), 1.0);
+        s.apply(&user("three", true), 2.0);
+        s.process_gone();
+        assert_eq!(s.unsent, ["two", "three"], "a crash");
+        assert!(s.queued.is_empty(), "nothing is drawn as waiting for a process that is gone");
+        let mut s = Session::new("", "medium");
+        s.apply(&user("one", false), 0.0);
+        s.apply(&json!({"type": "harness_left", "unsent": ["two", "half typed"]}), 1.0);
+        s.process_gone();
+        assert_eq!(s.unsent, ["two", "half typed"], "closed in order");
+        s.apply(&user("two, half typed", false), 2.0);
+        assert!(s.unsent.is_empty(), "sent since");
     }
 
     /// A mode change after the reply: claude reports it as a status with nothing in it, which left the finished session

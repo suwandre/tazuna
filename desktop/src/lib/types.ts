@@ -9,6 +9,8 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   model?: string;
   /** its first message in full, where the title is shortened from it: the row's tooltip */
   full?: string;
+  /** words of yours that never went wait in its box (the window closed or crashed with them), until it is opened */
+  unsent?: boolean;
   /** how many messages it holds (the saved list's count) */
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
@@ -99,7 +101,9 @@ export type Message =
       /** the earlier conversation's summary that went in front of it (`@`, "Continue from…"): its card */
       earlier?: { title: string; text: string; tokens: number };
       /** waiting in the window behind the reply (App's queue): "Send now" can stop the reply and send it at once */
-      held?: boolean }
+      held?: boolean;
+      /** the queue does not go on by itself, and why ("the last reply failed") */
+      hold?: string }
   | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; meta?: Meta; routedChat?: boolean; ask?: string;
       /** a plain chat's answer: "Send to agent" beside Copy */
       chat?: boolean;
@@ -125,7 +129,9 @@ export type Message =
  * reply you stopped without an error */
 export type Failure = { text: string; raw: string; stopped: boolean; /** the message it answered, for Retry */ ask: string;
   /** stopped by you while a call was being tried again */
-  retrying?: boolean };
+  retrying?: boolean;
+  /** cut off with no error said: tazuna or its agent ended in the middle of it */
+  cut?: boolean };
 export type Usage = { contextPct: number; contextUsed: string; contextMax: string;
   /** the model's whole window where the share is of less (`contextMax` usable: the own loop's input room), else empty */
   contextFull?: string; plan5h: number | null; plan5hReset: string; planWeek: number | null;

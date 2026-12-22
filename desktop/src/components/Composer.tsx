@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { DRAFT, attachSaved, boxFor, draftFiles, draftFrom, joined, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
@@ -90,18 +91,8 @@ type Props = {
   earlier?: (Earlier & { ago: string })[];
 };
 
-export const DRAFT = "tazuna.draft.";
-// drafts kept per place before desktop 0.1.142 ("new:<folder>", "new:chat"): the first one left becomes the one draft
-try {
-  if (typeof localStorage !== "undefined" && !localStorage.getItem(`${DRAFT}new`)) {
-    const old = Object.keys(localStorage).find((k) => k.startsWith(`${DRAFT}new:`) && localStorage.getItem(k));
-    if (old) { localStorage.setItem(`${DRAFT}new`, localStorage.getItem(old)!); localStorage.removeItem(old); }
-  }
-} catch { /* storage unavailable */ }
 /** The window event that opens the box's model picker (once no reply runs): `window.dispatchEvent(new Event(PICK_MODEL))`. */
 export const PICK_MODEL = "tazuna-pick-model";
-const DRAFT_FILES = "tazuna.draft-files.";
-const DRAFT_FROM = "tazuna.draft-from.";
 const PROMPT_HISTORY = "tazuna.prompt-history";
 const readHistory = (): string[] => { try { const v = JSON.parse(localStorage.getItem(PROMPT_HISTORY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
 const pushHistory = (prompt: string) => {
@@ -109,14 +100,6 @@ const pushHistory = (prompt: string) => {
   if (!t) return;
   const old = readHistory().filter((x) => x !== t);
   try { localStorage.setItem(PROMPT_HISTORY, JSON.stringify([...old.slice(-99), t])); } catch { /* ignore */ }
-};
-export const draftFiles = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(DRAFT_FILES + key) ?? "[]"); } catch { return []; } };
-export const saveDraftFiles = (key: string, files: string[]) => {
-  if (files.length) localStorage.setItem(DRAFT_FILES + key, JSON.stringify(files)); else localStorage.removeItem(DRAFT_FILES + key);
-};
-const draftFrom = (key: string): Earlier | null => { try { const v = JSON.parse(localStorage.getItem(DRAFT_FROM + key) ?? "null"); return v?.id && v?.title ? v : null; } catch { return null; } };
-export const saveDraftFrom = (key: string, from: Earlier | null) => {
-  if (from) localStorage.setItem(DRAFT_FROM + key, JSON.stringify(from)); else localStorage.removeItem(DRAFT_FROM + key);
 };
 
 export type Completions = { commands: [string, string][]; files: string[] };
@@ -232,6 +215,9 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     if (el.style.height !== h) el.style.height = h;
   }, []);
   useLayoutEffect(resize, [text, resize]);
+  // a box that opens with words in it goes on after them (its caret was before them: typing on while the start page gave way
+  // to the conversation put the rest in front of the beginning)
+  useLayoutEffect(() => { const el = box.current; if (el && el === document.activeElement) el.setSelectionRange(el.value.length, el.value.length); }, []);
   useEffect(() => {
     const container = box.current?.parentElement;
     if (!container) return;
@@ -254,11 +240,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   const savedAt = useRef(draftKey);
   useEffect(() => {
     if (!draftKey) return;
-    if (savedAt.current && savedAt.current !== draftKey) {
-      localStorage.removeItem(DRAFT + savedAt.current);
-      saveDraftFiles(savedAt.current, []);
-      saveDraftFrom(savedAt.current, null);
-    }
+    if (savedAt.current && savedAt.current !== draftKey) moveDraft(savedAt.current, draftKey);
     savedAt.current = draftKey;
     if (text) localStorage.setItem(DRAFT + draftKey, text); else localStorage.removeItem(DRAFT + draftKey);
     saveDraftFiles(draftKey, files);
@@ -271,20 +253,19 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
       seen.current = draft.n;
       completion.current = null;
       // appended words the box already ends with (kept under its key for a box that mounts later) are not added again
-      if (draft.text || !draft.append) setText((t) => (draft.append && t.trim() ? (t.trimEnd().endsWith(draft.text.trimEnd()) ? t : `${t.trimEnd()}\n\n${draft.text}`) : draft.text));
+      if (draft.text || !draft.append) setText((t) => (draft.append && t.trim() ? joined([t, draft.text]) : draft.text));
       if (draft.files) setFiles((f) => [...new Set([...f, ...draft.files!])]);
       if (draft.earlier) setFrom(draft.earlier);
       box.current?.focus();
     }
   }, [draft?.n]);
   const attach = (paths: string[]) => paths.length && setFiles((f) => [...new Set([...f, ...paths])]);
-  const [pasting, setPasting] = useState(0);
-  const paste = async (image: Promise<string | null>) => {
-    setPasting((n) => n + 1);
-    try { const path = await image; if (path) attach([path]); }
-    catch { toast("Could not attach the image. Try choosing the file instead.", { kind: "error" }); }
-    finally { setPasting((n) => n - 1); }
-  };
+  // pasted images are files first: they go to the box they were pasted in, in that order, also with another conversation on
+  // screen by then (they were lost, or came in the order the saves ended: P0 review)
+  const kept = draftKey ?? "", pasting = useSaving(kept);
+  useLayoutEffect(() => boxFor(kept, (paths) => { attach(paths); }), [kept]);
+  const paste = (images: Promise<string | null>[]) =>
+    attachSaved(kept, images, () => toast("Could not attach the image. Try choosing the file instead.", { kind: "error" }));
   useEffect(() => {
     if (!onDrop) return;
     const off = onDrop(attach, setDragging);
@@ -355,7 +336,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { completion.current = null; histIdx.current = null; setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { completion.current = null; histIdx.current = null; if (draftKey) typed(draftKey, e.target.value); setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // A file copied in Finder brings its name as text too: the image alone goes in
@@ -365,9 +346,9 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
             const images = [...files].filter((f) => f.type.startsWith("image/"));
             if (images.length) {
               e.preventDefault();
-              for (const image of images) void paste(onPasteImage(image));
+              paste(images.map((image) => onPasteImage(image)));
             } else if (!files.length && !types.length && onPasteClipboardImage) {
-              void paste(onPasteClipboardImage());
+              paste([onPasteClipboardImage()]);
             }
           }}
           onKeyDown={(e) => {

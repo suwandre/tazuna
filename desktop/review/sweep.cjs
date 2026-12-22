@@ -1476,6 +1476,8 @@ const log = [];
     const receipt = (p) => p.locator("button[title^='The receipt']").last();
     try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/lib/fromView.ts").then((m) => m.demoView())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push("ok compact-check-demoView"); }
     catch (e) { log.push(`FAIL compact-check-demoView: ${String(e.stderr || e).split("\n").find((l) => /Error/.test(l)) ?? e}`); }
+    try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/lib/drafts.ts").then((m) => m.demoDrafts())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push("ok drafts-check"); }
+    catch (e) { log.push(`FAIL drafts-check: ${String(e.stderr || e).split("\n").find((l) => /Error/.test(l)) ?? e}`); }
     for (const theme of ["dark", "light"]) for (const [w, h] of [[1440, 900], [1100, 750]]) {
       const T = `compact-${theme}-${w}`, [ctx, p] = await ctxOf({ theme, w, h, mac: true });
       await open(p, "Move the session store");

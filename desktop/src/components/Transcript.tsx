@@ -507,8 +507,8 @@ export function UserMessage({ message: m }: { message: Message }) {
           </span>
         )}
       </div>
-      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>After this reply{m.held && <Sep />}
-        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
+      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>{m.hold ? `On hold: ${m.hold}` : "After this reply"}{m.held && <Sep />}
+        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={m.hold ? "Send this message now; the ones behind it follow once it is answered" : stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
           : "Stop the reply and send this message now (a command still running stops too)"} className={textAction}>{stopping ? "Stopping…" : "Send now"}</button>}
         {m.held && onEditHeld && <button onClick={() => onEditHeld(m.text)} title="Move back into the message box to edit"
           className={textAction}>Edit</button>}
@@ -593,9 +593,9 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
         <div className="flex items-start gap-2.5">
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : "The provider could not answer"}</div>
+            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : "The provider could not answer"}</div>
             <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
-            {onChooseModel && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={`mt-1 ${textAction}`}>Change model</button>}
+            {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={`mt-1 ${textAction}`}>Change model</button>}
             {f.raw && f.raw !== f.text && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className="mt-1 text-[12px] text-muted hover:text-ink">{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             {raw && <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">{f.raw}</pre>}
           </div>

@@ -4,7 +4,7 @@
 //! cost, how each turn used the prompt cache, and what changed in the repo: the data the router and Jev will learn from.
 
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{collections::BTreeMap, path::{Path, PathBuf}, process::Command};
 
 /// Per-turn token counts: [input, cache write, cache read, output].
 type Turn = [u64; 4];
@@ -271,6 +271,17 @@ impl Run {
 
     /// Builds the log line. `result` is claude's last result event, or None if the process died first.
     pub fn finish(self, result: Option<&Value>, at_ms: f64, meta: &Value, cwd: &Path) -> Value {
+        let git = self.git_before.with(|before| git_changes(cwd, before, self.snapshot(cwd)));
+        self.line(result, at_ms, meta, git)
+    }
+
+    /// The line of a run tazuna does not see to its end (it is closing, or the row `OpenRun` keeps for a crash), without its
+    /// changed files: git status takes 110 ms at 100,000 files.
+    pub fn cut(&self, at_ms: f64, meta: &Value) -> Value {
+        self.line(None, at_ms, meta, Value::Null)
+    }
+
+    fn line(&self, result: Option<&Value>, at_ms: f64, meta: &Value, git: Value) -> Value {
         let verify = match (self.verify_rounds.last(), &self.verify_cmd) {
             _ if self.interrupted => "skipped",
             (Some((true, _)), _) => "verified",
@@ -322,17 +333,78 @@ impl Run {
             "cache_misses": self.cache_misses(),
             "per_turn": self.turns,
             "tools": self.tools.iter().map(|(k, (c, f))| (k.clone(), json!({"calls": c, "failed": f}))).collect::<serde_json::Map<_, _>>(),
-            "git": self.git_before.with(|before| git_changes(cwd, before, self.snapshot(cwd))),
+            "git": git,
         });
         // the plan's share of `cost_usd`, where a plan's run moved on to a billed model: the usage page and the spend cap
         // leave it out of the paid money
         if self.plan_cost > 0.0 {
             line["plan_cost_usd"] = json!((self.plan_cost * 1e6).round() / 1e6);
         }
-        if let Some(l) = self.lane {
-            line["lane"] = l;
+        if let Some(l) = &self.lane {
+            line["lane"] = l.clone();
         }
         line
+    }
+}
+
+/// The run at work now, as its log line would be if tazuna ended here: kept in `open/` beside the run log, locked while this
+/// process lives. A conversation is listed by its runs' lines, and those came at each run's end: one left in its first reply
+/// (the window closed, a crash) was in no list, its messages gone with it (2026-12-22). `recover_open` logs what a crash left.
+#[derive(Default)]
+pub struct OpenRun(Option<(PathBuf, std::fs::File)>);
+
+impl OpenRun {
+    /// `line`: the front run's, None when nothing runs. `at`: this session's file.
+    pub fn set(&mut self, at: &Path, line: Option<Value>) {
+        use std::io::{Seek, Write};
+        let Some(line) = line else {
+            if let Some((_, f)) = &self.0 {
+                let _ = f.set_len(0);
+            }
+            return;
+        };
+        if self.0.is_none() {
+            let made = at.parent().map(std::fs::create_dir_all).transpose()
+                .and_then(|_| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(at));
+            let Some(f) = made.ok().filter(|f| f.try_lock().is_ok()) else { return };
+            self.0 = Some((at.to_path_buf(), f));
+        }
+        if let Some((_, f)) = &mut self.0 {
+            let _ = f.set_len(0).and_then(|_| f.rewind()).and_then(|_| f.write_all(line.to_string().as_bytes()));
+        }
+    }
+}
+
+impl Drop for OpenRun {
+    fn drop(&mut self) {
+        if let Some((p, f)) = self.0.take() {
+            drop(f); // Windows removes no open file
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// The runs of tazuna processes that are gone without logging them (a crash, a power cut), into the run log. A file another
+/// process holds locked is a run at work.
+pub fn recover_open(base: &Path) {
+    use std::io::{Read, Write};
+    for p in std::fs::read_dir(base.join("open")).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).open(&p) else { continue };
+        if f.try_lock().is_err() {
+            continue;
+        }
+        let mut text = String::new();
+        let _ = f.read_to_string(&mut text);
+        // just made by a process about to lock it
+        if text.is_empty() && f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() < 60)) {
+            continue;
+        }
+        if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["meta"]["session_id"].is_string()) {
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(base.join("runs.jsonl")).and_then(|mut log| log.write_all(format!("{text}\n").as_bytes()));
+        }
+        let _ = f.set_len(0); // one that waited for the lock finds nothing
+        drop(f);
+        let _ = std::fs::remove_file(&p);
     }
 }
 
@@ -481,6 +553,36 @@ mod tests {
         assert_eq!(worktree(&line), (num("insertion"), num("deletion")), "{whole}");
         assert_eq!(worktree(&line), (4, 7));
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// A run is in `open/` while its process works at it. One whose process is gone is logged by the next tazuna, once; one
+    /// still locked, or that ended in order, is not.
+    #[test]
+    fn a_run_left_by_a_crash_is_logged_by_the_next_tazuna() {
+        let base = std::env::temp_dir().join(format!("tazuna-open-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let logged = || std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
+        let left = |name: &str| base.join("open").join(name);
+        let row = |id: &str| json!({"prompt": "hi", "meta": {"session_id": id}});
+        let mut run = OpenRun::default();
+        run.set(&left("a.json"), Some(row("s-1")));
+        run.set(&left("a.json"), Some(row("s-2"))); // the next run's, in place of the first
+        assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(left("a.json")).unwrap()).unwrap(), row("s-2"));
+        recover_open(&base);
+        assert!(logged().is_empty() && left("a.json").exists(), "a run at work is its own process's to log");
+        run.set(&left("a.json"), None);
+        drop(run);
+        assert!(!left("a.json").exists(), "ended in order: nothing left");
+        // a crash: the file stays, and nobody holds it
+        std::fs::write(left("b.json"), row("s-3").to_string()).unwrap();
+        std::fs::write(left("c.json"), "{\"meta\": {\"sess").unwrap(); // cut off in the middle of a write
+        std::fs::write(left("d.json"), "").unwrap(); // just made: another process is about to lock it
+        recover_open(&base);
+        recover_open(&base);
+        assert_eq!(logged().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>(), [row("s-3")]);
+        assert!(!left("b.json").exists() && !left("c.json").exists() && left("d.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

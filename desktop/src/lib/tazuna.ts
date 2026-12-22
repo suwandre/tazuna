@@ -490,6 +490,8 @@ export const core = {
   send: (text: string, agent = false) => to("send", { text, agent }),
   sendDraft: (tid: string, text: string, draft: SendDraft, agent = false) => invoke("send", { tid, text, draft, agent }),
   onSendRejected: (cb: (m: SendDraft, tid: string) => void) => on<SendDraft>("send_rejected", cb),
+  /** what the terminal had not sent in a conversation resumed here, for its box (newer cores) */
+  onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
   trust: () => to("trust"),
   pickFolder: () => invoke<string | null>("pick_folder"),
   /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails when another app holds it */
